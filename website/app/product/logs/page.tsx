@@ -71,6 +71,7 @@ export default function LogsPage() {
                 width={1600}
                 height={900}
                 priority
+                fetchPriority="high"
                 className="w-full h-auto rounded-[12px]"
                 style={{
                   border: "1px solid var(--hair-2)",

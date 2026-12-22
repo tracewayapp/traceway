@@ -43,7 +43,7 @@ Waiting for authorization...
 
 Sign in to the dashboard if you are not already, check that the code on the page matches the one in your terminal, and click **Approve**:
 
-<img src="/cli/login-approval.png" alt="The Device login page: Traceway CLI is requesting read-only access to your Traceway account, with the code MF6H-T2S1 to compare with the terminal, and Approve and Deny buttons" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/cli/login-approval.png" alt="The Device login page: Traceway CLI is requesting read-only access to your Traceway account, with the code MF6H-T2S1 to compare with the terminal, and Approve and Deny buttons" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={840} height={704} decoding="async" loading="lazy" />
 
 The terminal then confirms the login:
 
@@ -65,7 +65,7 @@ traceway login --url https://cloud.tracewayapp.com --no-browser
 
 The CLI prints the same link and code and does not try to open anything. Open the link on your laptop or phone, type the code from the terminal, and click **Continue**:
 
-<img src="/cli-auth/device-code-entry.png" alt="The Device login page asking to enter the code shown in your terminal, with an empty XXXX-XXXX field and a Continue button" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/cli-auth/device-code-entry.png" alt="The Device login page asking to enter the code shown in your terminal, with an empty XXXX-XXXX field and a Continue button" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={840} height={436} decoding="async" loading="lazy" />
 
 The page then shows the approval screen from above. Click **Approve** and the terminal on the server confirms the login.
 
@@ -79,15 +79,15 @@ A job that runs without a person at the keyboard logs in with a token. A token b
 2. Click **New Token**.
 3. Give the token a **Name** that says where it will run, leave **Access** on **Read only**, and pick an **Expiration**: 7, 30, 60 or 90 days, or **No expiration**.
 
-<img src="/cli-auth/token-dialog.png" alt="The New Token dialog with the name github-actions, Access set to Read only and Expiration set to 30 days" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/cli-auth/token-dialog.png" alt="The New Token dialog with the name github-actions, Access set to Read only and Expiration set to 30 days" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={896} height={800} decoding="async" loading="lazy" />
 
 4. Click **New Token** and copy the token. This is the only time it is shown, so put it in your CI's secret store right away.
 
-<img src="/cli-auth/token-created.png" alt="The Token created dialog: copy your token now, you won't be able to see it again, with a token that starts with twp_ and a copy button" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/cli-auth/token-created.png" alt="The Token created dialog: copy your token now, you won't be able to see it again, with a token that starts with twp_ and a copy button" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={896} height={656} decoding="async" loading="lazy" />
 
 The token is now in the list, with the first characters of the token, its access, when it was last used and when it expires:
 
-<img src="/cli-auth/account-tokens.png" alt="The Account page on the Personal Access Tokens tab, with the New Token button at the top right and one token in the list: github-actions, prefix twp_6BYWmkfS, Read only, last used Nov 26, expires Dec 26, and a bin icon to revoke it" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/cli-auth/account-tokens.png" alt="The Account page on the Personal Access Tokens tab, with the New Token button at the top right and one token in the list: github-actions, prefix twp_6BYWmkfS, Read only, last used Nov 26, expires Dec 26, and a bin icon to revoke it" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2000} height={1580} decoding="async" loading="lazy" />
 
 ### Log in with the token
 

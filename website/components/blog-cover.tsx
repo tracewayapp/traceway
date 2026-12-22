@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { getPublicImageDimensions } from "@/lib/image-dimensions";
 
 const W = 1200;
 const H = 520;
@@ -373,16 +374,27 @@ export function BlogCover({
   slug,
   cover,
   className,
+  priority = false,
 }: {
   slug: string;
   cover?: string;
   className?: string;
+  priority?: boolean;
 }) {
   if (cover?.startsWith("/")) {
+    const dims = getPublicImageDimensions(cover);
     return (
       <div className={`blog-cover ${className ?? ""}`}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={cover} alt="" />
+        <img
+          src={cover}
+          alt=""
+          width={dims?.width ?? 1200}
+          height={dims?.height ?? 630}
+          loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : undefined}
+          decoding="async"
+        />
       </div>
     );
   }

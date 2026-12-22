@@ -7,20 +7,45 @@ import { HOLIDAY_SEASON_SCRIPT } from "@/components/holiday";
 import { SITE_OPEN_GRAPH } from "@/lib/share";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-import "@fontsource-variable/jetbrains-mono/wght.css";
-import "@fontsource/ibm-plex-mono/400.css";
-import "@fontsource/ibm-plex-mono/500.css";
-import "@fontsource/ibm-plex-mono/600.css";
-import "@fontsource-variable/inter/wght.css";
 import "./globals.css";
 
-// Inter for Latin text, preloaded with a fallback sized to its metrics, so the headline does
-// not rewrap when the font arrives. The @fontsource copy above still covers other scripts.
 const inter = localFont({
   src: "../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
   weight: "100 900",
   variable: "--font-inter",
+  display: "swap",
   adjustFontFallback: "Arial",
+});
+
+const jetbrainsMono = localFont({
+  src: "../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2",
+  weight: "100 800",
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+  preload: true,
+});
+
+const ibmPlexMono = localFont({
+  src: [
+    {
+      path: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2",
+      weight: "400",
+      style: "normal",
+    },
+    {
+      path: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2",
+      weight: "500",
+      style: "normal",
+    },
+    {
+      path: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2",
+      weight: "600",
+      style: "normal",
+    },
+  ],
+  variable: "--font-ibm-plex-mono",
+  display: "swap",
+  preload: false,
 });
 
 // Dark-only site, no theme toggle.
@@ -49,7 +74,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${inter.variable} ${jetbrainsMono.variable} ${ibmPlexMono.variable}`}
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: HOLIDAY_SEASON_SCRIPT }} />
       </head>

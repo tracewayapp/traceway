@@ -31,7 +31,7 @@ The agent reads the error, its traces and its logs through the `traceway` CLI, a
 2. Log in as that member and open **Account** at the bottom of the sidebar. It opens on the **Personal Access Tokens** tab.
 3. Click **New Token**, enter a **Name**, leave **Access** on **Read only**, and pick an **Expiration**. The runs stop when the token expires, so note the date or pick **No expiration**.
 
-<img src="/auto-fix/read-token-dialog.png" alt="The New Token dialog with the name auto-fix (GitHub Actions), Access set to Read only and Expiration set to 90 days" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/auto-fix/read-token-dialog.png" alt="The New Token dialog with the name auto-fix (GitHub Actions), Access set to Read only and Expiration set to 90 days" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={896} height={800} decoding="async" loading="lazy" />
 
 4. Click **New Token** and copy the token. It starts with `twp_` and is shown only once.
 
@@ -145,12 +145,12 @@ A GitHub channel opens the issue and a rule decides which errors get one. This s
 3. Enter `traceway` under **Labels**. This is the label the workflow in step 4 waits for.
 4. Click **New Channel**.
 
-<img src="/auto-fix/github-channel-dialog.png" alt="The New Channel dialog: Name is GitHub issues (auto-fix), Type is GitHub, the Personal Access Token is filled in, Repository Owner is acme, Repository Name is checkout-api and Labels is traceway" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/auto-fix/github-channel-dialog.png" alt="The New Channel dialog: Name is GitHub issues (auto-fix), Type is GitHub, the Personal Access Token is filled in, Repository Owner is acme, Repository Name is checkout-api and Labels is traceway" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={896} height={1204} decoding="async" loading="lazy" />
 
 5. Switch to the **Rules** tab and click **New Rule**.
 6. Enter a **Name**, pick the channel you just created under **Channel**, and set **Rule Type** to **New Issue**. Click **New Rule**.
 
-<img src="/auto-fix/new-issue-rule-dialog.png" alt="The New Rule dialog: Name is New issue to GitHub, Channel is GitHub issues (auto-fix) and Rule Type is New Issue, which fires when a completely new error type is detected for the first time in the project" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/auto-fix/new-issue-rule-dialog.png" alt="The New Rule dialog: Name is New issue to GitHub, Channel is GitHub issues (auto-fix) and Rule Type is New Issue, which fires when a completely new error type is detected for the first time in the project" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={1484} decoding="async" loading="lazy" />
 
 Only **New Issue** and **Error Regression** rules start a fix, because only their issues name an exception. An issue from any other rule type sent to this channel is skipped by the workflow. [Alerts](/learn/alerts) covers channels and rules in full.
 

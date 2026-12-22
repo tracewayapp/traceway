@@ -16,12 +16,12 @@ Ask your coding agent to investigate an error, explain a slow request, or check 
 Open a project in Traceway and select **Connection** in the sidebar. Click **Connect agent** in the box at the top. The same box appears on the dashboard while a project has no data yet, and when you set up your first projects. Once an agent is connected, the box names it and offers **Connect another tool**.
 
 <picture className="agent-connection-shot" data-theme="light">
-  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-light.png" />
-  <img src="/mcp/connect-agent-desktop-light.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." />
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-light.png" width={732} height={812} />
+  <img src="/mcp/connect-agent-desktop-light.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." width={1056} height={796} decoding="async" fetchPriority="high" />
 </picture>
 <picture className="agent-connection-shot" data-theme="dark">
-  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-dark.png" />
-  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." />
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-dark.png" width={732} height={812} />
+  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." width={1056} height={796} decoding="async" loading="lazy" />
 </picture>
 
 Pick your coding tool in the dialog. Your agent gets read-only access across all your organizations. You don’t need to share a password or project token.
@@ -88,13 +88,13 @@ The server does not answer until you approve the client in a browser. Claude Cod
 4. Check the organizations. The login is not limited to one of them: the client reads every project of every organization in the list.
 5. Click **Approve**.
 
-<img src="/mcp/mcp-consent.png" alt="The Connect an AI agent page: Claude Code (traceway) wants read-only access to Traceway on your behalf. Signed in as Alex Morgan, alex@acme.com, with a Not you? link. It will reach every project of two organizations: Acme (Owner, 3 projects, Read) and Globex (Member, 2 projects, Read). Approve and Deny buttons below" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/mcp/mcp-consent.png" alt="The Connect an AI agent page: Claude Code (traceway) wants read-only access to Traceway on your behalf. Signed in as Alex Morgan, alex@acme.com, with a Not you? link. It will reach every project of two organizations: Acme (Owner, 3 projects, Read) and Globex (Member, 2 projects, Read). Approve and Deny buttons below" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={856} height={968} decoding="async" loading="lazy" />
 
 ### Paste the redirect URL into the client
 
 Claude Code, and other clients that wait for the browser on `localhost`, take the approval as a redirect URL pasted into the terminal. That URL points at the machine running the agent, so opening it in the browser you approved from does nothing. After **Approve** the page shows it as text to paste:
 
-<img src="/mcp/mcp-paste-redirect.png" alt="Approved. One step left: copy this redirect URL and paste it into the terminal where Claude Code (traceway) asks Or paste the redirect URL here:. A box holding http://localhost:59117/callback?code=...&state=... with a copy button on its right, and a blue Finish in browser button below it" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/mcp/mcp-paste-redirect.png" alt="Approved. One step left: copy this redirect URL and paste it into the terminal where Claude Code (traceway) asks Or paste the redirect URL here:. A box holding http://localhost:59117/callback?code=...&state=... with a copy button on its right, and a blue Finish in browser button below it" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={856} height={772} decoding="async" loading="lazy" />
 
 1. Click the copy button on the right of the URL.
 2. Paste it in the terminal at `Or paste the redirect URL here:` and press Enter.

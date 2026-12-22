@@ -22,7 +22,7 @@ Incidents are managed per status page. The incident history of a status page lis
 1. Open **Monitors** in the sidebar and switch to the **Status Pages** tab. Only owners and admins see this tab.
 2. In the row of your status page, click the **Incidents** icon. It is the first of the three icons at the end of the row.
 
-<img src="/incidents/status-pages-incidents-icon.png" alt="The Status Pages tab of the Monitors page with two status pages, Acme Payments and Acme Status. Each row ends with three icons: Incidents, Edit and Delete" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/incidents/status-pages-incidents-icon.png" alt="The Status Pages tab of the Monitors page with two status pages, Acme Payments and Acme Status. Each row ends with three icons: Incidents, Edit and Delete" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1848} height={728} decoding="async" fetchPriority="high" />
 
 The page **Incidents · &lt;status page name&gt;** opens with the newest incident first. An incident that a monitor opened shows the monitor's name under its title, and one that was recorded by hand shows **manual**. Each is marked **Ongoing** or **Resolved**.
 
@@ -34,7 +34,7 @@ A new automatic incident is public with the title "&lt;monitor name&gt; is down"
 2. Click **Rename** (it reads **Set title** while the incident has no title of its own), type a title such as "Card payments are failing at checkout", and click **Save**.
 3. Pick a status in the dropdown, type the message, and press Enter or click the send button.
 
-<img src="/incidents/incident-updates.png" alt="The incident history of the Acme Payments status page. The ongoing incident Card payments are failing at checkout is expanded: Rename and Write post-mortem buttons, a status dropdown set to Monitoring next to a message field, and the timeline with an Identified update above the automatic Investigating entry" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/incidents/incident-updates.png" alt="The incident history of the Acme Payments status page. The ongoing incident Card payments are failing at checkout is expanded: Rename and Write post-mortem buttons, a status dropdown set to Monitoring next to a message field, and the timeline with an Identified update above the automatic Investigating entry" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1848} height={944} decoding="async" loading="lazy" />
 
 The statuses are the ones your users know from other status pages:
 
@@ -52,7 +52,7 @@ You do not close an automatic incident yourself. It resolves when the monitor re
 
 Every change is on the public status page the next time it loads, in the **Past Incidents** section:
 
-<img src="/incidents/public-past-incidents.png" alt="The Past Incidents section of the public status page, grouped by day. Card payments are failing at checkout shows its timeline of Resolved, Monitoring, Identified and Investigating entries with times in UTC, and an older incident Refunds delayed by our payment provider shows one Resolved entry" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/incidents/public-past-incidents.png" alt="The Past Incidents section of the public status page, grouped by day. Card payments are failing at checkout shows its timeline of Resolved, Monitoring, Identified and Investigating entries with times in UTC, and an older incident Refunds delayed by our payment provider shows one Resolved entry" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1720} height={1104} decoding="async" loading="lazy" />
 
 ## Step 3: Write the post-mortem
 
@@ -64,7 +64,7 @@ A post-mortem is the internal write-up: what happened, why, and what you change.
 4. Click **Add tags**, type a tag such as `payments`, press Enter, and repeat for each tag. Then click **Apply Tags**.
 5. Click **Update Post-Mortem**. Nothing is saved before that, including the tags.
 
-<img src="/incidents/post-mortem-editor.png" alt="The post-mortem editor: the title Card payments failed after a provider certificate rotation, a row of pills with the linked incident and the tags payments, tls and provider, and the document with Summary, Impact and Timeline sections. Activity, Delete and Update Post-Mortem buttons are at the top right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/incidents/post-mortem-editor.png" alt="The post-mortem editor: the title Card payments failed after a provider certificate rotation, a row of pills with the linked incident and the tags payments, tls and provider, and the document with Summary, Impact and Timeline sections. Activity, Delete and Update Post-Mortem buttons are at the top right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1828} height={1254} decoding="async" loading="lazy" />
 
 The incident now shows **View post-mortem** in the incident history, and a **Post-mortem** link on the monitor's page.
 
@@ -81,7 +81,7 @@ Monitors do not catch everything. Record an incident yourself for an outage they
 5. If the outage is already over, tick **Already resolved (recording it after the fact)** and set **Resolved at**.
 6. Click **New Incident**.
 
-<img src="/incidents/record-incident-dialog.png" alt="The Record Incident dialog for the Acme Payments status page with the title Refunds delayed by our payment provider, a first update message, Started at and Resolved at fields, and the Already resolved checkbox" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/incidents/record-incident-dialog.png" alt="The Record Incident dialog for the Acme Payments status page with the title Refunds delayed by our payment provider, a first update message, Started at and Resolved at fields, and the Already resolved checkbox" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={1024} decoding="async" loading="lazy" />
 
 The incident is on the status page at once. If it is still open, its timeline starts with **Investigating** and your message, and you close it with the **Resolve** button or by posting a **Resolved** update. If you recorded it as already resolved, it has one **Resolved** entry with your message.
 
@@ -95,7 +95,7 @@ Only an incident recorded by hand has a **Delete** button. Deleting it removes t
 
 The **Post-Mortems** tab lists the documents of the current project. The search box matches titles, content and tags, so "certificate" finds the write-up even when the title never mentions it. Click a tag in the list to filter by it. Several tags narrow the list to the documents that carry all of them.
 
-<img src="/incidents/post-mortems-tab.png" alt="The Post-Mortems tab of the Monitors page: a search box, and a table of two post-mortems with their tags, a Linked marker in the Incident column, and who updated them when" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/incidents/post-mortems-tab.png" alt="The Post-Mortems tab of the Monitors page: a search box, and a table of two post-mortems with their tags, a Linked marker in the Incident column, and who updated them when" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1828} height={1028} decoding="async" loading="lazy" />
 
 A post-mortem is only found in the project it was written in. Opened under another project, it answers "Post-mortem not found".
 
@@ -109,7 +109,7 @@ Deleting an incident or its monitor does not delete the post-mortem. It only los
 
 **Activity** at the top of the document lists every edit: who created it, who edited it, when, and what changed (title, content, tags or incident link). A save that changes nothing is not recorded.
 
-<img src="/incidents/post-mortem-activity.png" alt="The Activity panel of a post-mortem: Maya Chen edited the content, tags, and below it Maya Chen created this post-mortem, each with a date and time" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/incidents/post-mortem-activity.png" alt="The Activity panel of a post-mortem: Maya Chen edited the content, tags, and below it Maya Chen created this post-mortem, each with a date and time" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={896} height={460} decoding="async" loading="lazy" />
 
 ## How incidents work
 
@@ -133,7 +133,7 @@ The public status page shows the title and the timeline of each incident: status
 
 The probe's error message stays internal. You see it on the monitor's page, next to the incident, and it is never sent to the status page. Post-mortems are internal too.
 
-<img src="/incidents/monitor-incidents-card.png" alt="The Incidents card on a monitor's page: the incident Card payments are failing at checkout with its start and end time, the internal error message status code 404 not in expected set [200], a Post-mortem link and a Resolved badge" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/incidents/monitor-incidents-card.png" alt="The Incidents card on a monitor's page: the incident Card payments are failing at checkout with its start and end time, the internal error message status code 404 not in expected set [200], a Post-mortem link and a Resolved badge" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1764} height={344} decoding="async" loading="lazy" />
 
 ### Where you see incidents
 

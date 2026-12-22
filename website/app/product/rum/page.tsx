@@ -138,6 +138,7 @@ export default function RumPage() {
                 width={2880}
                 height={1620}
                 priority
+                fetchPriority="high"
                 className="w-full h-auto rounded-[12px]"
                 style={{ border: "1px solid var(--hair-2)", boxShadow: "0 24px 80px rgba(0, 0, 0, 0.45)" }}
               />

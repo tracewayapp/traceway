@@ -28,8 +28,8 @@ const NUMBERED = DIFF.reduce<{ rows: (Row & { n?: number })[]; next: number }>(
   { rows: [], next: 6 },
 ).rows;
 
-const ADD = "#1baf7a";
-const DEL = "#e34948";
+const ADD = "#0d7a53";
+const DEL = "#c93035";
 
 const CHECKS = [
   { name: "dashboards / validate", state: "Passed", done: true },

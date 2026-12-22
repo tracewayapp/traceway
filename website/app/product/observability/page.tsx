@@ -241,9 +241,9 @@ export default function ObservabilityPage() {
           </div>
           <p className="mt-8 text-[15px] text-fg-2">
             More on each signal:{" "}
-            <Link href="/product/logs" className="text-[color:var(--a2)] hover:underline">Logs</Link>,{" "}
-            <Link href="/product/traces" className="text-[color:var(--a2)] hover:underline">Traces</Link> and{" "}
-            <Link href="/product/metrics" className="text-[color:var(--a2)] hover:underline">Metrics</Link>.
+            <Link href="/product/logs" className="text-[color:var(--a2)] underline decoration-current/40 underline-offset-2 hover:decoration-current">Logs</Link>,{" "}
+            <Link href="/product/traces" className="text-[color:var(--a2)] underline decoration-current/40 underline-offset-2 hover:decoration-current">Traces</Link> and{" "}
+            <Link href="/product/metrics" className="text-[color:var(--a2)] underline decoration-current/40 underline-offset-2 hover:decoration-current">Metrics</Link>.
           </p>
         </section>
       </div>

@@ -40,8 +40,9 @@
 .sev-body { color: #d5dbe6; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
-  .sev-head, .sev-row { grid-template-columns: 40px 68px minmax(0, 1fr); gap: 4px 10px; }
-  .sev-time, .sev-service { display: none; }
+  .sev-head, .sev-row { grid-template-columns: 54px minmax(0, 1fr) auto; gap: 4px 12px; }
+  .sev-time { display: none; }
+  .sev-service { grid-area: 1 / 3; }
   .sev-head span:nth-child(5) { display: none; }
   .sev-body { grid-column: 1 / -1; }
 }

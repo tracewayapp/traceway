@@ -27,7 +27,7 @@ fn activity(db: &Connection, org: i64, c: &Call) -> Result {
     let rows=db.prepare_cached("SELECT e.*,coalesce(p.name,'') AS project_name,coalesce(u.email,'') AS user_email,
         coalesce(t.name,c.name,'') AS credential_name
         FROM agent_write_events e
-        LEFT JOIN projects p ON p.id=e.project_id
+        LEFT JOIN projects p ON CAST(p.id AS TEXT)=e.project_id
         LEFT JOIN users u ON u.id=e.user_id
         LEFT JOIN personal_access_tokens t ON t.id=e.credential_ref AND e.credential_kind='pat'
         LEFT JOIN oauth_clients c ON c.id=e.credential_ref AND e.credential_kind='oauth'

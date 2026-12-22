@@ -60,6 +60,7 @@ impl Admission {
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .filter(|n| (1..=1024).contains(n))
+            .or_else(ext::ingest_slots_per_cpu)
             .unwrap_or(4);
         let capacity = Self::capacity("INGEST_MAX_CONCURRENT", per_cpu, 4);
         let seconds = env::var("INGEST_ADMISSION_WAIT_SECONDS")

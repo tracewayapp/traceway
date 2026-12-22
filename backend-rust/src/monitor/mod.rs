@@ -449,12 +449,6 @@ fn edit(
     let project = p.id.as_str();
     let uid = user.id;
     let id = at.unwrap_or(0);
-    if base == CHECKS && at.is_none() && companion::get().is_some() {
-        let input = bind(&c.body, CHECK)?;
-        named(&input)?;
-        valid_check(0, &input, &Value::Null)?;
-        companion::limit("check", p.org, 0)?;
-    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut reset = false;
@@ -573,7 +567,12 @@ fn edit(
                 "Browser probes run Playwright code on a runner. A person must write the test by hand, test it manually and review it before saving the probe in the dashboard.",
             ));
         }
-        save_check(&tx, id, project, &input, &old, named(&input)?)?;
+        let name = named(&input)?;
+        if at.is_none() {
+            valid_check(0, &input, &Value::Null)?;
+            ext::limit_check(&tx, p.org)?;
+        }
+        save_check(&tx, id, project, &input, &old, name)?;
     } else if base == CHANNELS {
         let input = bind(
             &gobind::finite(&c.body).unwrap_or_else(|| c.body.to_vec()),

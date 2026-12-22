@@ -170,6 +170,7 @@ struct Conn {
 #[derive(Clone)]
 pub struct Client(Arc<Conn>);
 impl Client {
+    #[allow(dead_code)]
     pub fn set_read_deadline(&self, at: Option<Instant>) {
         self.0.rd.guard().set_deadline(at)
     }

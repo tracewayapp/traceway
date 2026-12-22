@@ -169,6 +169,51 @@ pub fn send(cfg: &Value, msg: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn send_raw(to: &[&str], subject: &str, html: &str, plain: &str) -> anyhow::Result<()> {
+    let setting = |key| env::var(key).unwrap_or_default();
+    if setting("SMTP_ENABLED") != "true" {
+        crate::monitoring::log_local(&format!(
+            "[EMAIL LOG] To: {}\nSubject: {subject}\nBody:\n{plain}",
+            to.join(", ")
+        ));
+        return Ok(());
+    }
+    let mut builder = Message::builder()
+        .from(setting("SMTP_FROM").parse()?)
+        .subject(subject);
+    for address in to {
+        anyhow::ensure!(
+            !address.contains(['\n', '\r']),
+            "invalid email address: {address}"
+        );
+        builder = builder.to(address.parse::<Mailbox>()?);
+    }
+    let message = builder.multipart(
+        MultiPart::alternative()
+            .singlepart(SinglePart::plain(plain.to_owned()))
+            .singlepart(SinglePart::html(html.to_owned())),
+    )?;
+    let host = setting("SMTP_HOST");
+    let username = setting("SMTP_USERNAME");
+    let port = match setting("SMTP_PORT").as_str() {
+        "" => 587,
+        s => s.parse()?,
+    };
+    let tls = TlsParameters::new(host.clone())?;
+    let mut client = SmtpTransport::builder_dangerous(&host)
+        .port(port)
+        .timeout(Some(Duration::from_secs(10)));
+    if username.is_empty() {
+        client = client.tls(Tls::Opportunistic(tls));
+    } else {
+        client = client
+            .tls(Tls::Required(tls))
+            .credentials(Credentials::new(username, setting("SMTP_PASSWORD")));
+    }
+    client.build().send(&message)?;
+    Ok(())
+}
+
 pub fn preview(c: &Call) -> Result<Response> {
     if env::var("EMAIL_PREVIEW_ENABLED").as_deref() != Ok("true") {
         return Err(err(404, ""));

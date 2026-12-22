@@ -388,7 +388,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     ) {
         return profiles::ingest(app, c, id, data);
     }
-    let upload = companion::Upload::new(*org, id);
+    let upload = ext::Upload::new(*org, id);
     let allowed = upload.allowed;
     let retry = retryable;
     let started = Instant::now();
@@ -749,7 +749,7 @@ fn logs(
     batch: ExportLogsServiceRequest,
     c: &Call,
     outcome: &client_logs::Outcome,
-    upload: &companion::Upload,
+    upload: &ext::Upload,
 ) -> Result<()> {
     let Project {
         id,

@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{env, thread, time::Duration};
 use traceway_rust::browser::Harness;
-use traceway_rust::monitoring;
+use traceway_rust::runner_monitoring as monitoring;
 
 fn log(line: &str) {
     eprintln!(

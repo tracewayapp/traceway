@@ -125,10 +125,20 @@ headers="-nostdinc -isystem $zig_lib/include"
 for folder in "$arch-linux-musl" generic-musl "${arch/x86_64/x86}-linux-any" any-linux-any; do
     headers+=" -isystem $zig_lib/libc/include/$folder"
 done
-cd "$here/.."
+manifest="${STATIC_BUILD_MANIFEST:-$here/../Cargo.toml}"
+package="${STATIC_BUILD_PACKAGE:-traceway-rust}"
+bin="${STATIC_BUILD_BIN:-traceway-rust}"
+features="${STATIC_BUILD_FEATURES-pgch}"
+manifest_dir="$(cd "$(dirname "$manifest")" && pwd)"
+cd "$manifest_dir"
+feature_args=()
+if [ -n "$features" ]; then
+    feature_args=(--features "$features")
+fi
 # The dashes keep cargo-zigbuild from setting its own, which bindgen would read first.
-env "BINDGEN_EXTRA_CLANG_ARGS_$target=$headers" cargo zigbuild --release --locked -p traceway-rust --bin traceway-rust --features pgch --target "$target"
-built="${CARGO_TARGET_DIR:-target}/$target/release/traceway-rust"
+env "BINDGEN_EXTRA_CLANG_ARGS_$target=$headers" cargo zigbuild --release --locked \
+    --manifest-path "$manifest" -p "$package" --bin "$bin" "${feature_args[@]}" --target "$target"
+built="${CARGO_TARGET_DIR:-$manifest_dir/target}/$target/release/$bin"
 if command -v file >/dev/null; then
     file "$built" | grep -Eq 'statically linked|static-pie linked' || fail "$built is not static"
 fi

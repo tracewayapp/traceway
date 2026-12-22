@@ -165,7 +165,7 @@ fn web_identity(file: &str, role: &str) -> Result<Key> {
         .unwrap_or_else(|| format!("https://sts.{region}.amazonaws.com"));
     let token = fs::read_to_string(file)?;
     let session = setting(&["AWS_ROLE_SESSION_NAME"]).unwrap_or_else(|| "traceway".into());
-    let response = traceway_rust::egress::builder()
+    let response = crate::egress::builder()
         .timeout(Duration::from_secs(10))
         .build()?
         .post(url)

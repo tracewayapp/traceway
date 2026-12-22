@@ -10,9 +10,9 @@ An implementation of the Traceway backend, the Playwright runner and both CLI ed
 | Running from source | [Build and run locally](#build-and-run-locally) |
 | PostgreSQL + ClickHouse, DuckDB | [Other storage builds](#other-storage-builds) |
 | One file for a server without libpq and OpenSSL | [Static build](#static-build) |
-| With an application built on the Go backend, such as Traceway Cloud | [Companion](#companion) |
+| Extending in Rust (e.g. Traceway Cloud as a single Rust binary) | [Extensions](#extensions) |
 
-All Rust code lives in this directory. The server uses Axum, the CLIs Clap and reqwest. No binary here starts or needs a Go process, except that an application written in Go runs as a companion.
+All Rust code lives in this directory. The server uses Axum, the CLIs Clap and reqwest. No binary here starts or needs a Go process.
 
 Start with [the behavior and edge-case catalog](BEHAVIOR.md) and [the measurements](BENCHMARKS.md), including [mixed traffic, large-batch ingest and overload](LOAD.md). Run `./check.sh --require-coverage --missing` to detect regressions in the route and command inventories.
 
@@ -106,10 +106,10 @@ cp target/release/traceway-rust "$lab/rust-duckdb"
 SERVER="$lab/rust-duckdb" PEER="$lab/go-duckdb" tests/duckdb.sh
 
 (cd ../backend && go build -tags 'transactional_pg telemetry_ch' -o "$lab/go-pgch" ./cmd/traceway)
-(cd ../backend && go build -tags 'transactional_pg telemetry_ch' -o "$lab/companion" ./app/companion/example)
 cargo build --release --locked -p traceway-rust --features pgch
+cargo build --release --locked -p traceway-rust --features pgch --example ext_example
 cp target/release/traceway-rust "$lab/rust-pgch"
-SERVER="$lab/rust-pgch" PEER="$lab/go-pgch" COMPANION="$lab/companion" tests/pgch.sh
+SERVER="$lab/rust-pgch" PEER="$lab/go-pgch" EXTENSION_BIN="target/release/examples/ext_example" tests/pgch.sh
 ```
 
 The DuckDB build needs a local DuckDB shared library. Adjust DUCKDB_LIB_DIR for its installation. Tests here used DuckDB 2.0.1 with the file format pinned to v1.5.0 for the Go reader. The configuration database stays in SQLite.
@@ -120,20 +120,22 @@ The external build needs libpq and Clang at build time. The test scripts need in
 
 `static-build/build.sh <aarch64|x86_64> OUT` writes a `pgch` server that needs nothing from the host it runs on, for either architecture from either one. It links against musl with mimalloc as the allocator, and builds OpenSSL and libpq from pinned, checksummed sources; the first run takes several minutes, later ones reuse them. It needs Rust, Python 3 with venv, libclang, perl, make, curl, bison and flex. Certificates are read from the host's usual places (`/etc/ssl`, `/etc/pki/tls`, or `SSL_CERT_FILE`). `TRACEWAY_FRONTEND_DIR` embeds another build of the dashboard than the committed one.
 
-## Companion
+## Extensions
 
-An application built on the Go backend (`tracewaybackend.Run` with its own routes, hooks and migrations, as Traceway Cloud is) keeps working with the Rust server by running next to it. `tracewaybackend.RunCompanion("127.0.0.1:8090")` serves only what the application registered, and the Rust server is started with `TRACEWAY_COMPANION_URL=http://127.0.0.1:8090`. Both need the same databases and `JWT_SECRET`, PostgreSQL and ClickHouse, and the companion starts first because it runs the migrations of both.
+`traceway-rust` is a library crate (`traceway_rust::run(Extensions)`) that exposes the same extension points as the Go backend in-process, so an embedding application such as Traceway Cloud compiles into one single Rust binary (`../traceway-cloud/cloud-rust`).
 
-| Extension point in Go | With the Rust server |
+| Extension point in Go | In `traceway_rust::Extensions` (`src/ext.rs`) |
 |---|---|
-| `controllers.ExtensionRoutes` | Every `/api` request without a route of its own is forwarded, streamed in both directions |
-| `hooks.RegisterIngestPermissionHook` | Asked for the organization of an upload, at most once a second. If the companion does not answer, the last answer stays in use, and before the first one uploads are accepted |
-| `ProjectLimitHook`, `MemberLimitHook`, `CheckLimitHook`, `OrganizationLimitHook` | Asked before the change. If the companion does not answer, the change is refused with 503 |
-| `hooks.RegisterReportHook` | Batches of what was stored, resent until confirmed |
-| `PostRegistrationHooks`, `PostRegistrationRequestHooks`, `hooks.RegisterAlertHook` | A row in `extension_events`, written in the transaction it belongs to, run by the companion and repeated if it fails. A registration waits for it for up to five seconds |
-| `PostStartupHooks`, migrations, email templates | Run in the companion |
+| `controllers.ExtensionRoutes` | `route`: async handler for every `/api/*` request and `OPTIONS` not matched by core |
+| `hooks.RegisterIngestPermissionHook` | `ingest_permission`: called directly in-process on every ingest |
+| `ProjectLimitHook`, `MemberLimitHook`, `CheckLimitHook`, `OrganizationLimitHook` | `project_limit`, `member_limit`, `check_limit`, `organization_limit`: called inside the database transaction |
+| `hooks.RegisterReportHook` | `report`: called directly in-process after ingest commits |
+| `PostRegistrationHooks`, `PostRegistrationRequestHooks` | `post_registration`: called inside the registration/org-create transaction with the request cookies |
+| `hooks.RegisterAlertHook` | `alert`: called inside the alert notification transaction |
+| `migrations.ExtensionPostgresMigrations` | `pg_migrations`: applied under PostgreSQL's advisory lock in their own `schema_migrations_*` table |
+| `cmd.PostStartupHooks` | `post_startup` (and `shutdown` for clean `SIGTERM` flush) |
 
-`tests/companion.py` runs an example application (`../backend/app/companion/example`) both ways, inside the Go backend and next to the Rust server, and expects the same of both.
+`tests/extensions.py` exercises `examples/ext_example.rs` on PostgreSQL + ClickHouse.
 
 ## Local Linux package
 
@@ -244,7 +246,7 @@ SERVER="$package/traceway-server-pgch" TEST_REAL_LEASE=1 python3 tests/storage.p
 | Queries and dashboards | Prometheus and Loki HTTP APIs, selectors, range functions, subqueries, rollup resolution and bucket boundaries, native histogram rates and quantiles, field discovery, label functions, aggregations and pipelines, widget queries, imports, templates and signed embeds | Upstream language conformance, long-term retention transitions, all template functions, cancellation and memory bounds |
 | Monitoring | HTTP, TCP, TLS and Playwright checks, GET and POST restart behavior, artifacts, incident and status page history, post-mortems, SLOs, graceful lease handoff and crash takeover, alert evaluations, grouped thresholds across restarts, SLO recovery, scheduling, escalation, signed webhooks, local SMTP and Slack-compatible delivery | Concurrent crash recovery during notification delivery, every rule transition and recovery, live provider delivery and retries |
 | CLI and MCP | Both editions, profile separation, setup files, resource reads and writes, token refresh, stdio and HTTP sessions, tool discovery and invocation | Exhaustive argument, tool, output and error comparisons |
-| Extensions | An application next to the server: its routes, limits, ingest permissions, usage reports, registration and alert hooks, its restart and outage | Other applications than the example and Traceway Cloud |
+| Extensions | An embedding Rust application (`examples/ext_example.rs`): its migrations, routes, limits, ingest permissions, usage reports, transactional registration hooks, alert hooks, and SSE streaming | Other applications than the example and Traceway Cloud |
 | Operations | Docker images, static build, local Linux package, bundled UI and status domains, bootstrap, trusted proxies, body progress and admission, self-monitoring requests, handler spans, statements, tasks, exceptions, logs and metrics on the server and the runner, shutdown export, log caps, local file expiry, histogram compaction, three storage configurations, in-place Go upgrades and cross-runtime restarts | The self-monitoring metrics without a Rust counterpart, online migrations and repair jobs |
 
 Main database writes share one connection, as they do on SQLite in Go; reads have their own. SQLite telemetry uses one writer. The two databases commit independently, and a ClickHouse write can fail after another table has been written. Statistics are computed in the database, with two exceptions that need memory for what they read: endpoint and task lists on SQLite hold the durations of one group at a time, and the AI lists on SQLite and DuckDB hold every group before they cut the page. A latency rule leaves out event streams, which the Go server counts. The test runs use disposable data and local services: no run here has carried production traffic.

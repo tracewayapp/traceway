@@ -10,7 +10,7 @@ use std::sync::{
 
 #[cfg(feature = "duckdb")]
 pub mod duck;
-mod otel;
+pub(crate) mod otel;
 pub mod sql;
 use crate::unwind;
 pub use otel::{
@@ -357,7 +357,7 @@ pub fn ingest_batch(
     max("traceway.ingest.batch.bytes", bytes as f64, &tags);
 }
 
-mod runtime;
+pub(crate) mod runtime;
 
 /// Go's time.Duration.Round(time.Millisecond).String().
 pub fn go_millis(d: Duration) -> String {

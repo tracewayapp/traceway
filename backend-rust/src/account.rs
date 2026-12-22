@@ -145,13 +145,12 @@ pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {
         }
         Ok(())
     };
-    if companion::get().is_some() && FRAMEWORKS.split(", ").any(|s| s == framework) {
-        allowed(&*app.read()?)?;
-        companion::limit("project", org, 0)?;
-    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
     allowed(&tx)?;
+    if FRAMEWORKS.split(", ").any(|s| s == framework) {
+        ext::limit_project(&tx, org)?;
+    }
     let id = insert_project(&tx, org, name, framework, user, 422)?;
     let mut row = projects(&tx, user, &c.base)?
         .into_iter()

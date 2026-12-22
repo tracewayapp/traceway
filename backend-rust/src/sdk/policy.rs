@@ -23,7 +23,7 @@ fn fields(name: &str) -> &'static str {
 }
 /// Go's ApplyPermission: switches off what the plan would drop at ingest anyway. The same goes into
 /// `limits`, so that a capture cannot bring it back.
-pub fn limit(settings: &mut Value, allowed: companion::Permission) {
+pub fn limit(settings: &mut Value, allowed: ext::Permission) {
     if !allowed.replay {
         settings["replay"]["mode"] = json!("off");
         settings["limits"]["replay"] = json!("off");

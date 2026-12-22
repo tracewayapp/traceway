@@ -121,6 +121,7 @@ fn async_insert() -> bool {
     *ON.get_or_init(|| {
         set("CH_ASYNC_INSERT")
             .or_else(|| set("CH_ASYNC_INSERT_DEFAULT"))
+            .or_else(crate::ext::async_insert_default)
             .unwrap_or_default()
     })
 }
@@ -233,7 +234,7 @@ impl Store {
         }
         let db = Self {
             // clickhouse-go speaks the native protocol straight to the server, never through a proxy.
-            client: traceway_rust::egress::trusted(Client::builder().no_proxy())
+            client: crate::egress::trusted(Client::builder().no_proxy())
                 .redirect(reqwest::redirect::Policy::none())
                 // Go's DialTimeout and clickhouse-go's ReadTimeout; the default is 30 seconds in all.
                 .connect_timeout(Duration::from_secs(10))

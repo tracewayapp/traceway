@@ -1,3 +1,4 @@
+use crate::egress;
 use crate::{aws, monitoring};
 use anyhow::{Context, Result, ensure};
 use reqwest::{
@@ -12,7 +13,6 @@ use std::{
     sync::OnceLock,
     time::Duration,
 };
-use traceway_rust::egress;
 
 struct S3 {
     bucket: Bucket,

@@ -1,7 +1,7 @@
 use super::*;
+use crate::gourl::{go_url, port};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use subtle::ConstantTimeEq;
-use traceway_rust::gourl::{go_url, port};
 use url::Url;
 
 fn redirect(raw: &str) -> Option<Url> {

@@ -271,7 +271,7 @@ pub fn export(
     protobuf: bool,
     symbols_enabled: bool,
     client: bool,
-    upload: &companion::Upload,
+    upload: &ext::Upload,
 ) -> Result<Response> {
     let started = Instant::now();
     let kept = upload.allowed.data;

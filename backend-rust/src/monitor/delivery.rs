@@ -212,7 +212,7 @@ pub fn notify(
         |r| r.get(0),
     )?;
     let delivery = format!("delivery-{id}");
-    companion::alert_fired(tx, project, rule, &delivery, msg)
+    ext::alert_fired(tx, project, rule, &delivery, msg)
 }
 
 pub fn drain(app: &App) -> Result<bool> {

@@ -18,6 +18,7 @@ struct Claims {
 }
 pub struct Identity {
     pub id: i64,
+    pub email: String,
     pub kind: &'static str,
     pub reference: String,
     pub scope: String,
@@ -78,8 +79,8 @@ pub fn identity(app: &App, token: &str) -> Result<Identity> {
     let unauthorized = || err(401, "");
     let user = if token.starts_with("twp_") || token.starts_with("tww_") {
         let db = app.read()?;
-        let (pat, used): (Identity, Option<String>) = db.query_row("SELECT p.user_id,p.id,p.scope,p.last_used_at FROM personal_access_tokens p JOIN users u ON u.id=p.user_id WHERE p.token_hash=? AND p.revoked=false AND (p.expires_at IS NULL OR p.expires_at>?)",
-            params![hash(token),now()],|r|Ok((Identity{id:r.get(0)?,kind:"pat",reference:r.get(1)?,scope:r.get(2)?},r.get(3)?))).optional()?.ok_or_else(unauthorized)?;
+        let (pat, used): (Identity, Option<String>) = db.query_row("SELECT p.user_id,u.email,p.id,p.scope,p.last_used_at FROM personal_access_tokens p JOIN users u ON u.id=p.user_id WHERE p.token_hash=? AND p.revoked=false AND (p.expires_at IS NULL OR p.expires_at>?)",
+            params![hash(token),now()],|r|Ok((Identity{id:r.get(0)?,email:r.get(1)?,kind:"pat",reference:r.get(2)?,scope:r.get(3)?},r.get(4)?))).optional()?.ok_or_else(unauthorized)?;
         touch(&pat.reference, used.as_deref());
         pat
     } else {
@@ -101,6 +102,7 @@ pub fn identity(app: &App, token: &str) -> Result<Identity> {
         }
         Identity {
             id: claims.id,
+            email: claims.email,
             kind: if claims.scope.is_empty() {
                 "session"
             } else {
@@ -212,16 +214,14 @@ pub fn audit(app: &App, c: &Call, status: u16) -> Result<()> {
         VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,c.method,route,path,status,now()])?;
     Ok(())
 }
-pub fn issue(
+pub fn sign_token(
     app: &App,
-    db: &Connection,
     id: i64,
     email: &str,
     scope: &str,
     cid: &str,
-    family: &str,
-) -> Result {
-    let ttl = if scope.is_empty() { 604800 } else { 900 };
+    ttl: i64,
+) -> Result<String> {
     let t = Utc::now().timestamp();
     let claims = Claims {
         id,
@@ -232,12 +232,25 @@ pub fn issue(
         nbf: t,
         exp: t + ttl,
     };
-    let token = encode(
+    encode(
         &Header::default(),
         &claims,
         &EncodingKey::from_secret(app.secret.as_bytes()),
     )
-    .map_err(internal)?;
+    .map_err(internal)
+}
+
+pub fn issue(
+    app: &App,
+    db: &Connection,
+    id: i64,
+    email: &str,
+    scope: &str,
+    cid: &str,
+    family: &str,
+) -> Result {
+    let ttl = if scope.is_empty() { 604800 } else { 900 };
+    let token = sign_token(app, id, email, scope, cid, ttl)?;
     if scope.is_empty() {
         return Ok(json!({"access_token":token}));
     }
@@ -278,7 +291,7 @@ fn captcha_request(
         .build()
 }
 
-fn verify_captcha(secret: &str, token: &str, ip: IpAddr) -> Result<()> {
+pub(crate) fn verify_captcha(secret: &str, token: &str, ip: IpAddr) -> Result<()> {
     if token.is_empty() {
         return Err(err(400, "captcha verification required"));
     }
@@ -378,18 +391,34 @@ pub fn login(app: &App, c: &Call) -> Result {
     let mut scope = "";
     let id = if register {
         may_register(&tx, &input.email)?;
+        let created_at = Utc::now();
+        let created_at_str = stamp(created_at);
         tx.execute(
             "INSERT INTO users(email,name,password,created_at) VALUES (?,?,?,?)",
-            params![input.email, input.name, password, now()],
+            params![input.email, input.name, password, created_at_str],
         )?;
         let id = tx.last_insert_rowid();
         tx.execute(
             "INSERT INTO organizations(name,timezone,created_at) VALUES (?,?,?)",
-            params![input.organization_name, input.timezone, now()],
+            params![input.organization_name, input.timezone, created_at_str],
         )?;
         let org = tx.last_insert_rowid();
-        tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES (?,?,'owner',?)",params![id,org,now()])?;
-        companion::organization_created(&tx, org, id, &c.cookies)?;
+        tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES (?,?,'owner',?)",params![id,org,created_at_str])?;
+        ext::organization_created(
+            &tx,
+            ext::CreatedOrg {
+                id: org,
+                name: input.organization_name.clone(),
+                timezone: input.timezone.clone(),
+                created_at,
+            },
+            ext::CreatedUser {
+                id,
+                email: input.email.clone(),
+                name: input.name.clone(),
+            },
+            &c.cookies,
+        )?;
         if input.project_name.is_empty() != input.framework.is_empty() {
             return Err(err(
                 400,
@@ -435,10 +464,6 @@ pub fn login(app: &App, c: &Call) -> Result {
         &["token", "refreshToken", "expiresIn", "user", "project"],
     );
     tx.commit()?;
-    drop(db);
-    if register {
-        companion::organization_ready();
-    }
     Ok(result)
 }
 

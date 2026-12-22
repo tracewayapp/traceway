@@ -112,9 +112,6 @@ It reads the variables above, with the same defaults. Only these are its own:
 
 ```
 CLICKHOUSE_HTTP_URL=                  # pgch build. ClickHouse's HTTP interface, which the Rust backend uses instead of the native protocol. Unset = derived from CLICKHOUSE_SERVER and CLICKHOUSE_TLS: https://<host>:8443, or http://<host>:8123 with CLICKHOUSE_TLS=false. The scheme decides on TLS
-INGEST_SLOTS_PER_CPU=4                # what a Go application sets with middleware.IngestSlotsPerCPU; INGEST_MAX_CONCURRENT wins
-CH_ASYNC_INSERT_DEFAULT=false         # what a Go application sets with chdb.AsyncInsertDefault; CH_ASYNC_INSERT wins
-TRACEWAY_COMPANION_URL=               # pgch build. http://127.0.0.1:<port> of an application's companion (tracewaybackend.RunCompanion): unknown /api routes are forwarded there, and permissions, limits, usage reports, new organizations and alerts go through its hooks. The companion needs the same JWT_SECRET. Unset = no companion
+INGEST_SLOTS_PER_CPU=4                # overrides middleware.IngestSlotsPerCPU (or Extensions.ingest_slots_per_cpu); INGEST_MAX_CONCURRENT wins
+CH_ASYNC_INSERT_DEFAULT=false         # overrides chdb.AsyncInsertDefault (or Extensions.async_insert_default); CH_ASYNC_INSERT wins
 ```
-
-`RunCompanion` takes its address as an argument, so the companion itself has no variable in core; Traceway Cloud reads `TRACEWAY_COMPANION_ADDR` for it.

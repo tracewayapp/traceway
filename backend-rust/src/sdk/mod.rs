@@ -60,7 +60,7 @@ fn evaluate(
     p: &str,
     attrs: &Query,
     uid: &Uuid,
-    allowed: companion::Permission,
+    allowed: ext::Permission,
 ) -> Result {
     let mut matched = vec![];
     let mut settings = json!({"schemaVersion":1});
@@ -190,7 +190,7 @@ fn manage(
     c: &Call,
     p: &str,
     user: &auth::Identity,
-    allowed: companion::Permission,
+    allowed: ext::Permission,
 ) -> Result {
     check(db, p)?;
     let method = c.method.as_str();
@@ -341,9 +341,9 @@ pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result
     }
     // Asked before the database is taken, which the companion may need to answer.
     let allowed = if c.path == "sdk-config/preview" {
-        companion::permission(Some(p.org))
+        ext::permission(Some(p.org))
     } else {
-        companion::ALL
+        ext::ALL
     };
     let mut db = app.db()?;
     let tx = db.transaction()?;

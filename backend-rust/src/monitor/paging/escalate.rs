@@ -94,7 +94,7 @@ pub fn trigger(
     let (count, page): (i64, i64) = tx.query_row("INSERT INTO pages(organization_id,project_id,policy_id,policy_snapshot,rule_id,rule_name,rule_type,subject,body,url,severity,urgency,dedup_key,last_event_at,next_escalation_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?14,?14,?14) ON CONFLICT(dedup_key) WHERE status<>'resolved' DO UPDATE SET event_count=pages.event_count+1,last_event_at=excluded.last_event_at,updated_at=excluded.updated_at RETURNING event_count,id",
         params![org,project,policy,definition,rule,text(msg,"RuleName"),text(msg,"RuleType"),text(msg,"Subject"),text(msg,"Body"),text(msg,"URL"),text(msg,"Severity"),urgency,key,at],|row| Ok((row.get(0)?, row.get(1)?)))?;
     Ok(if count == 1 {
-        companion::alert_fired(tx, project, rule, &format!("page-{page}"), msg)?;
+        ext::alert_fired(tx, project, rule, &format!("page-{page}"), msg)?;
         PageOutcome::Opened
     } else {
         PageOutcome::Deduped

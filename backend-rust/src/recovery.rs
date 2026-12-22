@@ -116,16 +116,6 @@ pub fn admin(app: &App, c: &Call, user: i64) -> Result<Response> {
     let parts = c.path.split('/').collect::<Vec<_>>();
     let org = parts[1].parse::<i64>().map_err(|_| invalid())?;
     let invited = (c.method == "POST").then(|| invitee(&c.body)).transpose()?;
-    if let Some((email, _)) = &invited
-        && companion::get().is_some()
-    {
-        {
-            let db = app.read()?;
-            administers(&db, org, user)?;
-            invitable(&db, org, email)?;
-        }
-        companion::limit("member", org, 0)?;
-    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
     administers(&tx, org, user)?;
@@ -163,6 +153,7 @@ pub fn admin(app: &App, c: &Call, user: i64) -> Result<Response> {
         ("POST", []) => {
             let (email, role) = invited.as_ref().ok_or_else(invalid)?;
             invitable(&tx, org, email)?;
+            ext::limit_member(&tx, org)?;
             let token = Uuid::new_v4().to_string();
             tx.execute("INSERT INTO invitations(organization_id,email,role,token,invited_by,status,expires_at,created_at) VALUES(?,?,?,?,?,'pending',?,?)",params![org,email,role,token,user,stamp(Utc::now()+chrono::Duration::days(7)),now()])?;
             let (name, inviter) = tx.query_row(

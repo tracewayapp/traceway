@@ -90,30 +90,52 @@ impl Store {
         let (schema, database) = names.split_once('|').unwrap_or(("public", &names));
         let lock = migrate_lock(schema, database);
         self.command(&format!("SELECT pg_advisory_lock({lock})"))?;
-        let result = self.own_migrations().and_then(|()| others());
+        let result = self
+            .own_migrations()
+            .and_then(|()| {
+                for set in crate::ext::pg_migrations() {
+                    self.migrate_set(set.table, set.files)?;
+                }
+                Ok(())
+            })
+            .and_then(|()| others());
         self.command(&format!("SELECT pg_advisory_unlock({lock})"))?;
         result
     }
     fn own_migrations(&self) -> anyhow::Result<()> {
+        self.migrate_set("schema_migrations", crate::PG)
+    }
+    fn migrate_set(&self, table: &str, files: &[(&str, &str)]) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !table.is_empty()
+                && table
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            "invalid migration table name: {table}"
+        );
         let db = self;
         db.command("BEGIN")?;
         db.command("SELECT pg_advisory_xact_lock(824737010)")?;
-        db.command("CREATE TABLE IF NOT EXISTS schema_migrations(version bigint PRIMARY KEY,dirty boolean NOT NULL)")?;
-        let current = db.query("SELECT version,dirty FROM schema_migrations", vec![])?;
+        db.command(&format!(
+            "CREATE TABLE IF NOT EXISTS {table}(version bigint PRIMARY KEY,dirty boolean NOT NULL)"
+        ))?;
+        let current = db.query(&format!("SELECT version,dirty FROM {table}"), vec![])?;
         let mut applied = 0;
         if let Some(row) = current.first() {
-            anyhow::ensure!(!row.get::<_, bool>(1)?, "Postgres migrations are dirty");
+            anyhow::ensure!(
+                !row.get::<_, bool>(1)?,
+                "Postgres migrations ({table}) are dirty"
+            );
             applied = row.get(0)?;
         }
-        for &(name, sql) in crate::PG {
-            let version = name[..4].parse::<i64>()?;
+        for &(name, sql) in files {
+            let prefix = name.split('_').next().unwrap_or(name);
+            let version = prefix.parse::<i64>()?;
             if version > applied {
                 db.command(sql)
-                    .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
-                db.command("DELETE FROM schema_migrations")?;
-                db.command(&format!(
-                    "INSERT INTO schema_migrations VALUES ({version},false)"
-                ))?;
+                    .map_err(|e| anyhow::anyhow!("{table}/{name}: {e}"))?;
+                db.command(&format!("DELETE FROM {table}"))?;
+                db.command(&format!("INSERT INTO {table} VALUES ({version},false)"))?;
             }
         }
         db.command("COMMIT")?;
@@ -220,7 +242,7 @@ impl Store {
             );
             Ok(1)
         } else {
-            self.run(sql, args)?.cmd_tuples().map_err(failure)
+            Ok(self.run(sql, args)?.cmd_tuples().unwrap_or(0))
         }
     }
     pub fn query(&self, sql: &str, args: Vec<Value>) -> Result<Vec<Row>> {

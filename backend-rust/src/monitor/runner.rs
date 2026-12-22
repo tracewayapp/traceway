@@ -25,9 +25,7 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
         !cloud_mode(),
         "embedded browser checks are disabled in cloud mode"
     );
-    let harness = Arc::new(traceway_rust::browser::Harness::load(
-        "/opt/traceway-playwright",
-    )?);
+    let harness = Arc::new(crate::browser::Harness::load("/opt/traceway-playwright")?);
     let count = env::var("SYNTHETICS_BROWSER_CONCURRENCY")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -52,7 +50,7 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
     }
     Ok(())
 }
-fn run_next(app: &App, owner: &str, harness: &traceway_rust::browser::Harness) -> Result<bool> {
+fn run_next(app: &App, owner: &str, harness: &crate::browser::Harness) -> Result<bool> {
     let Some(_attempt) = app.executor.enter() else {
         return Ok(false);
     };

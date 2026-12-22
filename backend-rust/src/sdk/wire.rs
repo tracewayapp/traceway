@@ -249,7 +249,7 @@ pub fn poll(app: &App, c: &Call) -> Result<Response> {
         return Ok(response.response());
     };
     let attrs = flatten(d);
-    let allowed = companion::permission(project.org);
+    let allowed = ext::permission(project.org);
     let db = app.read()?;
     let Ok(result) = evaluate(&db, p, &attrs, &uid, allowed) else {
         response.error = Some(Failure {

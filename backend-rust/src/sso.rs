@@ -449,11 +449,11 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
             "projectName and framework must be provided together",
         ));
     }
-    if !setup {
-        companion::limit("organization", user, 0)?;
-    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    if !setup {
+        ext::limit_organization(&tx, user)?;
+    }
     if setup
         && !tx
             .prepare("SELECT 1 FROM users WHERE id=?")?
@@ -480,13 +480,33 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
             )
         });
     }
+    let created_at = Utc::now();
+    let created_at_str = stamp(created_at);
     tx.execute(
         "INSERT INTO organizations(name,timezone,created_at) VALUES(?,?,?)",
-        params![name, timezone, now()],
+        params![name, timezone, created_at_str],
     )?;
     let id = tx.last_insert_rowid();
-    tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES (?,?,'owner',?)",params![user,id,now()])?;
-    companion::organization_created(&tx, id, user, &c.cookies)?;
+    tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES (?,?,'owner',?)",params![user,id,created_at_str])?;
+    let (user_email, user_name): (String, String) =
+        tx.query_row("SELECT email,name FROM users WHERE id=?", [user], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    ext::organization_created(
+        &tx,
+        ext::CreatedOrg {
+            id,
+            name: name.into(),
+            timezone: timezone.into(),
+            created_at,
+        },
+        ext::CreatedUser {
+            id: user,
+            email: user_email,
+            name: user_name,
+        },
+        &c.cookies,
+    )?;
     let mut result = json!({"id":id,"name":name,"role":"owner","timezone":timezone});
     if setup {
         if !project.is_empty() {
@@ -503,8 +523,6 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
         crate::go_json::order(&mut result, &["token", "user", "project"]);
     }
     tx.commit()?;
-    drop(db);
-    companion::organization_ready();
     Ok(result)
 }
 

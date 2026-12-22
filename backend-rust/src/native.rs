@@ -646,7 +646,7 @@ pub fn ingest(
             | "ios"
             | "react-native"
     );
-    let upload = companion::Upload::new(org, project);
+    let upload = ext::Upload::new(org, project);
     let allowed = upload.allowed;
     let refused = if recordings {
         !allowed.replay

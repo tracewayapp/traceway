@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 
 pub struct Events<'a> {
     counts: RefCell<BTreeMap<String, i64>>,
-    upload: &'a companion::Upload,
+    upload: &'a ext::Upload,
 }
 
 impl<'a> Events<'a> {
-    pub fn new(upload: &'a companion::Upload) -> Self {
+    pub fn new(upload: &'a ext::Upload) -> Self {
         Self {
             counts: Default::default(),
             upload,

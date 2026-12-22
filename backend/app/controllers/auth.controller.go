@@ -23,9 +23,7 @@ var PostRegistrationHooks []func(tx *sql.Tx, org *models.Organization, user *mod
 // or headers.
 var PostRegistrationRequestHooks []func(c *gin.Context, tx *sql.Tx, org *models.Organization, user *models.User) error
 
-// RunPostRegistrationHooks is exported for the companion (app/companion), which runs them for a
-// server that is not written in Go.
-func RunPostRegistrationHooks(c *gin.Context, tx *sql.Tx, org *models.Organization, user *models.User) error {
+func runPostRegistrationHooks(c *gin.Context, tx *sql.Tx, org *models.Organization, user *models.User) error {
 	for _, hook := range PostRegistrationHooks {
 		if err := hook(tx, org, user); err != nil {
 			return err
@@ -200,7 +198,7 @@ func (a authController) Register(c *gin.Context) {
 		return
 	}
 
-	if err := RunPostRegistrationHooks(c, tx, org, user); err != nil {
+	if err := runPostRegistrationHooks(c, tx, org, user); err != nil {
 		c.AbortWithError(http.StatusInternalServerError, err)
 		return
 	}

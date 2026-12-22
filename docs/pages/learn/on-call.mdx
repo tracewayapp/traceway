@@ -27,9 +27,9 @@ A team is the group of people who answer for a set of projects. Schedules belong
 3. Enter a **Name** and a **Description**, tick the **Members**, and under **Owned projects** tick the projects this team answers for.
 4. Click **New Team**.
 
-<img src="/on-call/oncall-teams.png" alt="The On-Call page with the Teams tab selected. The team Shoply Engineering is listed with its six members, its owned projects Shoply API and Shoply Storefront, and two schedules, and a New Team button sits on the right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-teams.png" alt="The On-Call page with the Teams tab selected. The team Shoply Engineering is listed with its six members, its owned projects Shoply API and Shoply Storefront, and two schedules, and a New Team button sits on the right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3200} height={2064} decoding="async" loading="lazy" />
 
-<img src="/on-call/oncall-team-dialog.png" alt="The team dialog with a name, a description, the ticked members, their order, and the owned projects Shoply API and Shoply Storefront" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-team-dialog.png" alt="The team dialog with a name, a description, the ticked members, their order, and the owned projects Shoply API and Shoply Storefront" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1024} height={1844} decoding="async" loading="lazy" />
 
 A project has at most one owning team. The issue detail page uses that link to show who is on call for the project you are looking at.
 
@@ -43,7 +43,7 @@ A schedule answers one question: who is on call right now. It belongs to a team,
 2. Enter a **Name**, pick the **Team**, and pick the **Timezone** the responders live in. Handoff times are read in this timezone. Leave it empty to use the organization's timezone.
 3. Click **New Schedule**. The new schedule opens below the list, still without layers.
 
-<img src="/on-call/new-schedule-dialog.png" alt="The New Schedule dialog with the name Platform secondary, a description, the team Platform and the timezone Europe/Berlin" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/new-schedule-dialog.png" alt="The New Schedule dialog with the name Platform secondary, a description, the team Platform and the timezone Europe/Berlin" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={896} height={956} decoding="async" loading="lazy" />
 
 4. Click **Edit Layers**, then **Add Layer**, and fill in the layer:
 
@@ -59,7 +59,7 @@ A schedule answers one question: who is on call right now. It belongs to a team,
 5. Add more layers if different people cover different hours. A layer further down the list wins where two overlap.
 6. Click **Update Schedule**.
 
-<img src="/on-call/oncall-layer-editor.png" alt="The Schedules tab with the schedule Shoply Primary On-Call open. The layer editor shows a Daytime layer handing off daily at 9:00 AM across five members and an Overnight layer restricted to 6:00 PM through 9:00 AM, and the timeline underneath shows one row per layer and a combined Schedule row" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-layer-editor.png" alt="The Schedules tab with the schedule Shoply Primary On-Call open. The layer editor shows a Daytime layer handing off daily at 9:00 AM across five members and an Overnight layer restricted to 6:00 PM through 9:00 AM, and the timeline underneath shows one row per layer and a combined Schedule row" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3200} height={3602} decoding="async" loading="lazy" />
 
 The timeline under the editor shows the result. There is one row per layer, and the bottom **Schedule** row is who actually gets paged. Read it for gaps before you move on: where no layer covers a moment, nobody is on call, and an escalation step that targets the schedule reaches nobody.
 
@@ -76,7 +76,7 @@ A policy is the ordered list of who to wake, and how long to wait before moving 
 5. Click **Add Step** for each further level, for example a second schedule and then the whole team.
 6. Set **Repeat** and **Urgency** if you need them (see below), check the **Preview**, and click **New Policy**.
 
-<img src="/on-call/oncall-policy-dialog.png" alt="The policy dialog with three levels: the schedule Shoply Primary On-Call with 5 minutes, the schedule Shoply Secondary On-Call with 10 minutes, and the user Maya Torres with 15 minutes. Repeat is 2, Urgency is Auto, and the Preview shows the chain" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-policy-dialog.png" alt="The policy dialog with three levels: the schedule Shoply Primary On-Call with 5 minutes, the schedule Shoply Secondary On-Call with 10 minutes, and the user Maya Torres with 15 minutes. Repeat is 2, Urgency is Auto, and the Preview shows the chain" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1344} height={2459} decoding="async" loading="lazy" />
 
 A target is one of:
 
@@ -106,7 +106,7 @@ Paging is wired in through [Alerts](/learn/alerts). A channel of the type **Esca
 3. Click **New Channel**.
 4. On the **Rules** tab, create a rule or edit one, and select this channel as its **Channel**.
 
-<img src="/on-call/oncall-channel-dialog.png" alt="The New Channel dialog with Type set to Escalation policy, an Escalation Policy dropdown, and a note that testing an escalation channel opens a real page" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-channel-dialog.png" alt="The New Channel dialog with Type set to Escalation policy, an Escalation Policy dropdown, and a note that testing an escalation channel opens a real page" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={896} height={840} decoding="async" loading="lazy" />
 
 From now on, when one of those rules fires, a page opens and the policy starts at level 1.
 
@@ -130,9 +130,9 @@ This is the step teams forget. Paging still works without it, because a responde
 3. Click **New Contact Method**.
 4. Click the paper plane icon in the method's row to send yourself a test message.
 
-<img src="/on-call/oncall-contact-method-dialog.png" alt="The New Contact Method dialog with Type set to Email and an optional email field that defaults to the account email" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-contact-method-dialog.png" alt="The New Contact Method dialog with Type set to Email and an optional email field that defaults to the account email" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={896} height={612} decoding="async" loading="lazy" />
 
-<img src="/on-call/contact-methods-tab.png" alt="The Contact Methods tab of the Account page listing a Slack method and an Email method, each with an Enabled switch and icons to test, edit and delete" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/contact-methods-tab.png" alt="The Contact Methods tab of the Account page listing a Slack method and an Email method, each with an Enabled switch and icons to test, edit and delete" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1828} height={660} decoding="async" loading="lazy" />
 
 The **Enabled** switch silences a method without deleting it.
 
@@ -146,7 +146,7 @@ By default a page notifies all your enabled contact methods at once. Notificatio
 2. Under **High urgency**, click **Add step**, choose a contact method and the number of minutes after which it is tried. Add a step for each further method.
 3. Do the same under **Low urgency**, then click **Update Notification Rules**.
 
-<img src="/on-call/notification-rules-tab.png" alt="The Notification Rules tab of the Account page. High urgency notifies Slack after 0 minutes and the account email after 5 minutes, low urgency notifies Slack only" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/notification-rules-tab.png" alt="The Notification Rules tab of the Account page. High urgency notifies Slack after 0 minutes and the account email after 5 minutes, low urgency notifies Slack only" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1828} height={1132} decoding="async" loading="lazy" />
 
 A typical high urgency chain nudges you quietly first and then gets louder: Slack at once, a push notification after 2 minutes, SMS after 5. Delays count from the moment the page reaches you. Acknowledging cancels every step that has not fired yet, so taking the incident in the first thirty seconds means your phone never rings.
 
@@ -159,12 +159,12 @@ Send a test page through the channel from step 4. It is a real page and runs the
 1. Open **Alerts**, select the **Channels** tab and click the paper plane icon in the row of your escalation channel.
 2. Click **Send Test**.
 
-<img src="/on-call/test-channel-dialog.png" alt="The Test Channel dialog: testing Platform pager opens a real page and notifies whoever is on call, exactly as a firing rule would, with Cancel and Send Test buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/test-channel-dialog.png" alt="The Test Channel dialog: testing Platform pager opens a real page and notifies whoever is on call, exactly as a firing rule would, with Cancel and Send Test buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1024} height={396} decoding="async" loading="lazy" />
 
 3. Open **On-Call**. The **Pages** tab shows `Test page from channel "<name>"` as **Open**, and the person on call for level 1 receives it through their contact methods.
 4. Acknowledge it from the notification or with the single check mark in the row, then resolve it with the double check mark.
 
-<img src="/on-call/test-page-open.png" alt="The Pages tab of the On-Call page with one row: Test page from channel Platform pager, severity Info, low urgency, level 1 of 2, status Open, and the acknowledge and resolve icons on the right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/test-page-open.png" alt="The Pages tab of the On-Call page with one row: Test page from channel Platform pager, severity Info, low urgency, level 1 of 2, status Open, and the acknowledge and resolve icons on the right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1828} height={908} decoding="async" loading="lazy" />
 
 Two things to know about the test:
 
@@ -177,7 +177,7 @@ To check the rotation without paging anyone, read the timeline of the schedule o
 
 The **Pages** tab is the queue of the current project, and the badge on **On-Call** in the sidebar counts its open pages. For the pages of every project at once, use the organization's [On-Call page](/learn/organization-overview#on-call).
 
-<img src="/on-call/oncall-pages.png" alt="The On-Call page with the Pages tab selected and one page in the queue: Check “Payments Provider” is down, critical and high urgency, at level 1 of 3 and acknowledged" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-pages.png" alt="The On-Call page with the Pages tab selected and one page in the queue: Check “Payments Provider” is down, critical and high urgency, at level 1 of 3 and acknowledged" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3200} height={2064} decoding="async" loading="lazy" />
 
 | Status | Meaning |
 |--------|---------|
@@ -189,7 +189,7 @@ The **Pages** tab is the queue of the current project, and the badge on **On-Cal
 
 Neither needs write access to the project. A responder with a read-only role who is paged at 3am can still take the incident and close it out.
 
-<img src="/on-call/oncall-page-detail.png" alt="The detail view of an acknowledged page: the rule, the event count, the escalation chain with level 1 highlighted, and a delivery timeline showing an email that was sent and who acknowledged" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-page-detail.png" alt="The detail view of an acknowledged page: the rule, the event count, the escalation chain with level 1 highlighted, and a delivery timeline showing an email that was sent and who acknowledged" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1120} height={1304} decoding="async" loading="lazy" />
 
 Click a row to open the detail view. It shows the escalation chain with the current level highlighted, and every delivery attempt with its outcome. That log is the thing to read when somebody says they never got paged. Personal destinations are masked in it: a phone number shows its last four digits, an email override its first character and domain. Account emails are shown in full, since everyone in the organization can already see them.
 
@@ -197,7 +197,7 @@ Click a row to open the detail view. It shows the escalation chain with the curr
 
 Every notification addressed to a person carries its own acknowledge link. It opens a summary of the page with an acknowledge button and needs no session, so it works from a phone with no password manager in reach.
 
-<img src="/on-call/oncall-ack-link.png" alt="The acknowledge page opened from a link: the page's subject, severity, project, rule and event count, and a line saying who acknowledged it and when" style={{ maxWidth: '520px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-ack-link.png" alt="The acknowledge page opened from a link: the page's subject, severity, project, rule and event count, and a line saying who acknowledged it and when" style={{ maxWidth: '520px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1440} height={1120} decoding="async" loading="lazy" />
 
 The link can acknowledge that one page and nothing else. It gives no dashboard access, cannot resolve, and stops working once the page is resolved. Opening it only shows the page, so an email scanner that follows links cannot acknowledge your incident by accident. The acknowledgement is attributed to the person the notification was addressed to, and the page records that it came in through a link.
 
@@ -212,11 +212,11 @@ An override puts someone else on call for a stretch of time without touching the
 3. Pick the **User** who covers, the **Start** and the **End**. The times are in your local timezone. An override can cover at most 30 days.
 4. Click **New Override**.
 
-<img src="/on-call/oncall-override-dialog.png" alt="The Add Override dialog with a user, a start and an end" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-override-dialog.png" alt="The Add Override dialog with a user, a start and an end" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={896} height={864} decoding="async" loading="lazy" />
 
 An override beats every layer, and where two overrides overlap the one created most recently wins. It shows on the timeline as a dashed block labelled `OVERRIDE` and ends on its own when its time is up.
 
-<img src="/on-call/oncall-schedule-detail.png" alt="A schedule with its timeline and override list. The Schedule row contains a dashed block labelled OVERRIDE, and the override is listed below with a delete icon" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-schedule-detail.png" alt="A schedule with its timeline and override list. The Schedule row contains a dashed block labelled OVERRIDE, and the override is listed below with a delete icon" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3200} height={2064} decoding="async" loading="lazy" />
 
 An override can be deleted by whoever created it, by the person covering, or by an organization owner or admin.
 
@@ -224,7 +224,7 @@ An override can be deleted by whoever created it, by the person covering, or by 
 
 The **Overview** tab shows who is on call right now for every team and schedule, and who is up next.
 
-<img src="/on-call/oncall-overview.png" alt="The Overview tab showing, per team and schedule, the person on call now and who takes over next" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-overview.png" alt="The Overview tab showing, per team and schedule, the person on call now and who takes over next" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3200} height={2064} decoding="async" loading="lazy" />
 
 The issue detail page shows the same for the project you are looking at, so you know who to pull in without leaving the stack trace.
 

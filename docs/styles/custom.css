@@ -101,7 +101,8 @@ html[class~="dark"] {
 }
 
 html.dark .agent-connection-shot[data-theme="light"],
-html:not(.dark) .agent-connection-shot[data-theme="dark"] {
+html:not(.dark) .agent-connection-shot[data-theme="dark"],
+html:not(.giving-season) .holiday-ornament {
   display: none;
 }
 
@@ -389,7 +390,7 @@ footer.nx-bg-gray-100 hr {
 }
 
 footer.nx-bg-gray-100 .nx-text-gray-600 {
-  color: var(--fg-3) !important;
+  color: var(--fg-2) !important;
 }
 
 /* =========================================================================
@@ -922,6 +923,12 @@ li:has(> .sdk-selector) > span:first-child {
   line-height: 1.5;
   color: var(--fg-2) !important;
   min-width: 0;
+}
+
+.agent-skills-text a,
+.setup-skill-note a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .agent-skills-cmd {

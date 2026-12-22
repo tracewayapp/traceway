@@ -1,0 +1,44 @@
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/*.png
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/*.svg
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/*.webp
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/*.ico
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/dashboards/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/logs/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/rum/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/spans/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/mcp/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/on-call/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/flutter/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/agent-write-access/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/session-capture/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/holiday/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400

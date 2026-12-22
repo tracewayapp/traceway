@@ -81,7 +81,14 @@ export default function OtelLanguages() {
             {group.items.map((item) => (
               <Link key={item.href} href={item.href} className="otel-lang">
                 {item.icon ? (
-                  <img className="otel-lang-icon" src={item.icon} alt="" />
+                  <img
+                    className="otel-lang-icon"
+                    src={item.icon}
+                    alt=""
+                    width={24}
+                    height={24}
+                    decoding="async"
+                  />
                 ) : (
                   <Glyph name={item.glyph} />
                 )}

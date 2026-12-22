@@ -115,6 +115,7 @@ export function Crop({
         width={width}
         height={height}
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className="absolute block h-auto"
         style={{
           width: `${(width / box.w) * 100}%`,
@@ -137,6 +138,7 @@ export function Shot({ img, className = "", priority = false }: { img: Img; clas
         width={img.width}
         height={img.height}
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className="block h-auto w-full"
       />
     </div>

@@ -104,6 +104,7 @@ export function ProductCarousel() {
           if (offset > n / 2) offset -= n;
           const p = placement(offset);
           const isFront = offset === 0;
+          const isVisibleInDeck = Math.abs(offset) <= 2;
           const hiddenOnPhone = Math.abs(offset) === 2 ? "hidden md:block" : "";
           return (
             <button
@@ -111,8 +112,8 @@ export function ProductCarousel() {
               type="button"
               onClick={() => setFront(i)}
               aria-label={isFront ? slide.alt : `Show ${slide.product}`}
-              tabIndex={isFront || Math.abs(offset) > 2 ? -1 : 0}
-              aria-hidden={Math.abs(offset) > 2}
+              tabIndex={isFront || !isVisibleInDeck ? -1 : 0}
+              aria-hidden={!isVisibleInDeck}
               className={`absolute left-1/2 top-0 w-[86%] md:w-[72%] aspect-[1600/1050] overflow-hidden rounded-[12px] border border-hair-2 bg-ink-1 ${hiddenOnPhone} ${isFront ? "cursor-default" : "cursor-pointer"}`}
               style={{
                 transform: p.transform,
@@ -122,14 +123,17 @@ export function ProductCarousel() {
                 transition: "transform 450ms cubic-bezier(0.4, 0, 0.2, 1), opacity 450ms ease, box-shadow 450ms ease",
               }}
             >
-              <Image
-                src={slide.src}
-                alt={slide.alt}
-                width={slide.width}
-                height={slide.height}
-                priority={i === 0}
-                className="absolute inset-0 h-full w-full object-cover object-top"
-              />
+              {isVisibleInDeck && (
+                <Image
+                  src={slide.src}
+                  alt={slide.alt}
+                  width={slide.width}
+                  height={slide.height}
+                  priority={i === 0}
+                  fetchPriority={i === 0 ? "high" : "low"}
+                  className="absolute inset-0 h-full w-full object-cover object-top"
+                />
+              )}
             </button>
           );
         })}
@@ -140,7 +144,7 @@ export function ProductCarousel() {
           {SLIDES.map((slide, i) => {
             const active = i === front;
             return (
-              <li key={slide.src}>
+              <li key={slide.src} role="presentation">
                 <button
                   type="button"
                   role="tab"

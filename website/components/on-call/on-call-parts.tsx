@@ -221,6 +221,7 @@ export function HeroShot({ img, className, priority }: { img: Shot; className?: 
       width={img.width}
       height={img.height}
       priority={priority}
+      fetchPriority={priority ? "high" : undefined}
       className={cn("block h-auto w-full rounded-[12px]", className)}
       style={{ border: "1px solid var(--hair-2)", boxShadow: "0 24px 80px rgba(0, 0, 0, 0.45)" }}
     />

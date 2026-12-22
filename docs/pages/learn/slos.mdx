@@ -23,13 +23,13 @@ Start with the availability of the endpoint your users depend on most. The other
 7. Click **Preview last 24h**. The share of good events and the counts of the last 24 hours appear next to the button, for example `Last 24h: 99.95% (19,990 / 20,000)`.
 8. Click **New SLO**.
 
-<img src="/slos/new-slo.png" alt="The New SLO panel: Name is Checkout availability, Description is Checkout requests that did not fail on our side, Indicator is Endpoint, Target is 99.9 percent, Window is 30 days, the Endpoint is POST /api/checkout, Good when is Status below 500, and below it a Preview last 24h button and an Enabled checkbox" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/slos/new-slo.png" alt="The New SLO panel: Name is Checkout availability, Description is Checkout requests that did not fail on our side, Indicator is Endpoint, Target is 99.9 percent, Window is 30 days, the Endpoint is POST /api/checkout, Good when is Status below 500, and below it a Preview last 24h button and an Enabled checkbox" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px' }} width={1520} height={1280} decoding="async" loading="lazy" />
 
 The preview in step 7 is worth the click. `Last 24h: no events matched` means the name or a filter matches nothing, so the SLO would stay empty. A share below your target means the SLO would start out breached: pick a target the service meets today, and raise it later.
 
 The SLO is in the list as soon as you save it, with the status **No data**. Its numbers appear within about a minute, once the first matching events are counted, and the history of the window fills in over the next few minutes.
 
-<img src="/slos/slos-list.png" alt="The SLOs page with a New SLO button and two SLOs. Checkout availability, an endpoint SLO with a 99.9% target over 30 days, has no numbers yet and the status No data. Storefront availability, a monitor SLO with the same target, shows a current SLI of 100.00%, 100.0% of its budget left, a burn rate of 0.0x and the status Meeting" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/slos/slos-list.png" alt="The SLOs page with a New SLO button and two SLOs. Checkout availability, an endpoint SLO with a 99.9% target over 30 days, has no numbers yet and the status No data. Storefront availability, a monitor SLO with the same target, shows a current SLI of 100.00%, 100.0% of its budget left, a burn rate of 0.0x and the status Meeting" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2224} height={828} decoding="async" loading="lazy" />
 
 In this picture Checkout availability has not counted a request yet. Storefront availability, a monitor SLO, already has data.
 
@@ -47,7 +47,7 @@ An SLO notifies nobody by itself. A breached SLO turns red in the list and count
 6. Leave **Preset** on **Fast**. It sets the long window to 60 minutes, the short window to 5 minutes and the threshold to 14.4.
 7. Click **New Rule**.
 
-<img src="/slos/burn-rate-rule.png" alt="The New Rule dialog: Name is Checkout availability is burning fast, Channel is Platform pager, Rule Type is SLO Burn Rate, and under Rule Configuration the SLO is Checkout availability, the Fast preset is selected, Long window is 60 minutes, Short window is 5 minutes and Burn rate threshold is 14.4" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/slos/burn-rate-rule.png" alt="The New Rule dialog: Name is Checkout availability is burning fast, Channel is Platform pager, Rule Type is SLO Burn Rate, and under Rule Configuration the SLO is Checkout availability, the Fast preset is selected, Long window is 60 minutes, Short window is 5 minutes and Burn rate threshold is 14.4" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={2276} decoding="async" loading="lazy" />
 
 With the Fast preset the rule fires when the budget burned 14.4 times faster than the target allows over both the last hour and the last five minutes. At that speed a 30-day budget is gone in about two days. The rule fires once when the burn starts and sends a recovery notice when it stops.
 
@@ -61,7 +61,7 @@ One rule catches the fast burns. Most teams add two more per SLO: the **Slow** p
 2. Click the row to open the SLO.
 3. Scroll to the **Alert rules** card. It lists every rule that reads this SLO, with its channel and whether it is on.
 
-<img src="/slos/slo-alert-rules.png" alt="The Alert rules card on the page of the Checkout availability SLO, with the buttons Manage alert rules and View requests. It lists two rules that are both On: Checkout availability is burning fast, an SLO Burn Rate rule at 14.4x over 60 and 5 minutes that sends to Platform pager, and Checkout availability used 80% of its budget, an SLO Budget Consumed rule at 80% that sends to #checkout-alerts" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/slos/slo-alert-rules.png" alt="The Alert rules card on the page of the Checkout availability SLO, with the buttons Manage alert rules and View requests. It lists two rules that are both On: Checkout availability is burning fast, an SLO Burn Rate rule at 14.4x over 60 and 5 minutes that sends to Platform pager, and Checkout availability used 80% of its budget, an SLO Budget Consumed rule at 80% that sends to #checkout-alerts" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1764} height={454} decoding="async" loading="lazy" />
 
 A burn-rate rule cannot be fired by hand, because it reads real events. To make sure the notification would arrive, send a test through its channel: [Alerts, check that it works](/learn/alerts#check-that-it-works).
 
@@ -82,7 +82,7 @@ Each row of the list shows the target and the window, the **Current SLI** over t
 
 Click a row to open the SLO. Its page adds the burn rate over the last six hours and two charts, **SLI** with the target as a line and **Error budget consumed**, for the range you pick at the top. The range cannot be longer than the SLO's window and opens on the whole window.
 
-<img src="/slos/slo-page.png" alt="The page of the Storefront availability SLO: status Meeting, kind Monitor, target 99.9% over a 30-day window, with Edit and Delete buttons. Four tiles show a current SLI of 100.00%, 100.0% of the error budget left, and burn rates of 0.0x over one hour and over six hours. The SLI chart below is a flat line at 100 above the dashed target line at 99.9" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/slos/slo-page.png" alt="The page of the Storefront availability SLO: status Meeting, kind Monitor, target 99.9% over a 30-day window, with Edit and Delete buttons. Four tiles show a current SLI of 100.00%, 100.0% of the error budget left, and burn rates of 0.0x over one hour and over six hours. The SLI chart below is a flat line at 100 above the dashed target line at 99.9" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1764} height={1062} decoding="async" loading="lazy" />
 
 While the history of a new SLO is still being computed, a note above the charts says how many days of the range it covers.
 
@@ -188,11 +188,11 @@ After saving, use [SLO Burn Rate](#burn-rate-alerting) or **SLO Budget Consumed*
 
 **One SLO per** creates a separate objective for each value of a release, device or other dimension that was reported so far (up to 20). Each gets its own error budget, so you see a regression that an aggregate can hide. A value that shows up later, such as the next release, needs its own SLO.
 
-<img src="/rum/slos-releases.png" alt="The SLOs page of a browser project with two metric SLOs, Fast interactions (0.2.0) and Fast interactions (0.1.0), one per release. Both count INP observations at most 200 ms against a 90% target over 30 days. The 0.2.0 release is breached with a burn rate of 10x, the 0.1.0 release is meeting its target" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/rum/slos-releases.png" alt="The SLOs page of a browser project with two metric SLOs, Fast interactions (0.2.0) and Fast interactions (0.1.0), one per release. Both count INP observations at most 200 ms against a 90% target over 30 days. The 0.2.0 release is breached with a burn rate of 10x, the 0.1.0 release is meeting its target" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2880} height={2200} decoding="async" loading="lazy" />
 
 The histogram supplies estimated good and total observations, including sampling weights. Bucket boundary interpolation makes threshold counts approximate. Missing observations contribute neither success nor failure: **Slices without data count as bad** is not supported for distributions. A page without an interaction has no INP observation; it is not a zero-latency interaction. Monitor telemetry delivery separately.
 
-<img src="/rum/slo-detail.png" alt="The page of the breached Fast interactions (0.2.0) SLO: a current SLI of 0.00% against a 90% target, an error budget at minus 900%, burn rates of 10x over one hour and over six hours, and the SLI and Error budget consumed charts" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/rum/slo-detail.png" alt="The page of the breached Fast interactions (0.2.0) SLO: a current SLI of 0.00% against a 90% target, an error budget at minus 900%, burn rates of 10x over one hour and over six hours, and the SLI and Error budget consumed charts" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2880} height={2200} decoding="async" loading="lazy" />
 
 Pair the objective with multi-window burn-rate alerts to distinguish sustained budget consumption from a brief spike. A fast frontend can still crash, so retain a separate session-reliability objective where session reporting is enabled.
 

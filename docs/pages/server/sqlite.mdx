@@ -151,6 +151,24 @@ SQLite telemetry database opened at /data/traceway_telemetry.db (page cache: 32 
 
 The sign of a cache that is too large is a container that restarts with exit code 137 (`OOMKilled`) when a dashboard opens or during heavy ingest, with nothing in the application log before the restart.
 
+## Disk space
+
+The hourly retention pass deletes old telemetry rows and then shrinks `traceway_telemetry.db` by the space they used.
+
+This only works on files created with SQLite's `auto_vacuum` setting on. Earlier versions created the telemetry file without it, and such a file keeps its largest size: new rows reuse the free space, but the disk space is not returned. To check, stop the container and run:
+
+```bash
+sqlite3 traceway-data/traceway_telemetry.db "PRAGMA auto_vacuum"
+```
+
+`2` means the file shrinks by itself. If it prints `0`, convert the file once, with the container still stopped:
+
+```bash
+sqlite3 traceway-data/traceway_telemetry.db "PRAGMA auto_vacuum = 2; VACUUM;"
+```
+
+`VACUUM` rewrites the whole database, so it needs free disk space for a second copy of the remaining data and can take a while on a large file.
+
 ## SSO (optional)
 
 Adds **Continue with Google** / **Continue with GitHub** buttons to the login and register pages. See the [SSO guide](/server/sso) for the full provider setup walkthrough.

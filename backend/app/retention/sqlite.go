@@ -3,6 +3,7 @@ package retention
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/tracewayapp/lit/v2"
@@ -138,8 +139,10 @@ func reclaimTelemetryDisk(ctx context.Context) {
 		}
 		return
 	}
+	if err := releaseFreePages(ctx); err != nil {
+		traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: telemetry incremental vacuum failed: %w", err))
+	}
 	for _, stmt := range []string{
-		"PRAGMA incremental_vacuum",
 		"PRAGMA optimize",
 		"PRAGMA wal_checkpoint(TRUNCATE)",
 	} {
@@ -150,6 +153,39 @@ func reclaimTelemetryDisk(ctx context.Context) {
 			traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: telemetry maintenance %q failed: %w", stmt, err))
 		}
 	}
+}
+
+// vacuumBatchPages bounds how long one incremental vacuum holds the write lock.
+const vacuumBatchPages = 10_000
+
+func releaseFreePages(ctx context.Context) error {
+	previous := int64(math.MaxInt64)
+	for {
+		var free int64
+		if err := db.TelemetryDB.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free); err != nil {
+			return err
+		}
+		// The count does not move on a file created without auto_vacuum.
+		if free == 0 || free >= previous {
+			return nil
+		}
+		previous = free
+		if err := vacuumBatch(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// The pragma frees one page per result row, so Exec would stop after the first.
+func vacuumBatch(ctx context.Context) error {
+	rows, err := db.TelemetryDB.QueryContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", vacuumBatchPages))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+	}
+	return rows.Err()
 }
 
 // histogramMinuteWindow is how long histogram rows stay at minute grain before the

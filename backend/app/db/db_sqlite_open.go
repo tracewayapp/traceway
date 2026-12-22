@@ -35,10 +35,16 @@ func openSQLite(path string, telemetry bool) (*sql.DB, error) {
 	if path == ":memory:" {
 		dsn = path
 	} else {
-		params := []string{
+		var params []string
+		if telemetry {
+			// Has to run before journal_mode(WAL), which creates the file:
+			// SQLite ignores a change of auto_vacuum after that.
+			params = append(params, "_pragma=auto_vacuum(incremental)")
+		}
+		params = append(params,
 			"_pragma=journal_mode(WAL)",
 			"_pragma=busy_timeout(5000)",
-		}
+		)
 		if telemetry {
 			params = append(params,
 				"_pragma=synchronous(NORMAL)",
@@ -46,7 +52,6 @@ func openSQLite(path string, telemetry bool) (*sql.DB, error) {
 				"_pragma=temp_store(MEMORY)",
 				"_pragma=mmap_size(1073741824)",
 				"_pragma=wal_autocheckpoint(50000)",
-				"_pragma=auto_vacuum(incremental)",
 			)
 		} else {
 			params = append(params, "_pragma=foreign_keys(ON)")

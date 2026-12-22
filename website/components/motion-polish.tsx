@@ -84,6 +84,7 @@ export function MotionPolish() {
             if (!f.getAttribute("data-w")) return;
             f.style.width = "0%";
           });
+          void mount.offsetWidth;
           rafIds.push(
             requestAnimationFrame(() => {
               fills.forEach((f) => {

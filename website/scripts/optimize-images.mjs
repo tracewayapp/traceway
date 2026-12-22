@@ -11,7 +11,7 @@ const CACHE_DIR = path.resolve(".next/cache/img");
 const ALL_WIDTHS = [96, 256, 384, 512, 640, 750, 960, 1280, 1920];
 const CONCURRENCY = 8;
 
-const IMG_URL_RE = /\/_img\/(\d+)(\/[^"'\s,>\\]+\.(?:png|jpe?g|webp))\.webp/gi;
+const IMG_URL_RE = /\/_img\/([a-z0-9]+)\/(\d+)(\/[^"'\s,>\\]+\.(?:png|jpe?g|webp))\.webp/gi;
 const CLIENT_ASSET_RE = /\/(?:images|blog|videos)\/[^"'`\s\\<>]+\.(?:png|jpe?g|webp)/gi;
 
 function walk(dir, filter, results = []) {
@@ -36,7 +36,7 @@ function addTarget(targets, origPath, width) {
   set.add(width);
 }
 
-async function processJob({ origPath, width }) {
+async function processJob({ imgHash, origPath, width }) {
   const srcPath = path.join(PUBLIC_DIR, origPath);
   if (!fs.existsSync(srcPath)) {
     return { status: "missing" };
@@ -48,7 +48,7 @@ async function processJob({ origPath, width }) {
     .update(`${origPath}|${stat.mtimeMs}|${stat.size}|${width}|v2`)
     .digest("hex");
   const cachePath = path.join(CACHE_DIR, `${hash}.webp`);
-  const destPath = path.join(OUT_DIR, "_img", String(width), `${origPath}.webp`);
+  const destPath = path.join(OUT_DIR, "_img", imgHash, String(width), `${origPath}.webp`);
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
 
   if (fs.existsSync(cachePath)) {
@@ -88,11 +88,13 @@ async function main() {
   fs.mkdirSync(CACHE_DIR, { recursive: true });
 
   const targets = new Map();
+  let imgHash = "v1";
 
   for (const htmlFile of walk(OUT_DIR, (n) => n.endsWith(".html"))) {
     const content = fs.readFileSync(htmlFile, "utf8");
     for (const m of content.matchAll(IMG_URL_RE)) {
-      addTarget(targets, m[2], Number(m[1]));
+      imgHash = m[1];
+      addTarget(targets, m[3], Number(m[2]));
     }
   }
 
@@ -100,7 +102,8 @@ async function main() {
   for (const jsFile of walk(chunksDir, (n) => n.endsWith(".js"))) {
     const content = fs.readFileSync(jsFile, "utf8");
     for (const m of content.matchAll(IMG_URL_RE)) {
-      addTarget(targets, m[2], Number(m[1]));
+      imgHash = m[1];
+      addTarget(targets, m[3], Number(m[2]));
     }
     for (const m of content.matchAll(CLIENT_ASSET_RE)) {
       const origPath = m[0];
@@ -114,7 +117,7 @@ async function main() {
   const jobs = [];
   for (const [origPath, widths] of targets) {
     for (const width of widths) {
-      jobs.push({ origPath, width });
+      jobs.push({ imgHash, origPath, width });
     }
   }
 

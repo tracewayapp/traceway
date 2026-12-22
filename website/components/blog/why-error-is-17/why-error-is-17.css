@@ -1,0 +1,68 @@
+.sev-play { margin: 36px 0; }
+.sev-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; font: 13px var(--font-mono); color: var(--fg-3); }
+.sev-filter {
+  padding: 6px 12px;
+  border: 1px solid var(--hair-2);
+  border-radius: 8px;
+  background: var(--ink-1);
+  color: var(--fg-1);
+  font: 500 13px var(--font-mono);
+  cursor: pointer;
+}
+.sev-filter:hover { border-color: var(--fg-3); }
+.sev-filter.is-on { border-color: var(--blue-bright); background: #3d7bff1f; color: var(--fg-0); }
+.sev-filter:focus-visible { outline: 2px solid var(--blue-bright); outline-offset: 2px; }
+
+.sev-window { border: 1px solid var(--hair-2); border-radius: 10px; overflow: hidden; background: #0b0e16; font: 12.5px/1.45 var(--font-mono); color: #c9d0dc; }
+.sev-query { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #1f2533; background: #11151f; color: #7f8899; }
+.sev-q { flex: 1; min-width: 0; padding: 0; background: none; border: 0; color: #e3e7ef; font: 13px var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sev-q.is-empty { color: #7f8899; }
+.sev-count { white-space: nowrap; font-variant-numeric: tabular-nums; color: #aab2c3; }
+
+.sev-head, .sev-row { display: grid; grid-template-columns: 96px 112px 54px 72px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 0 14px; }
+.sev-head { padding-top: 8px; padding-bottom: 6px; border-bottom: 1px solid #1a1f2b; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #6c7485; }
+.blog-body ul.sev-rows, .sev-rows { margin: 0; padding: 0; list-style: none; }
+.blog-body .sev-rows li.sev-row, .sev-rows .sev-row { margin: 0; padding-top: 5px; padding-bottom: 5px; border-bottom: 1px solid #151a24; font: 12.5px/1.45 var(--font-mono); letter-spacing: 0; color: #c9d0dc; }
+.blog-body .sev-rows li.sev-row:last-child, .sev-rows .sev-row:last-child { border-bottom: 0; }
+.sev-row:hover { background: #121826; }
+.sev-time { color: #6c7485; font-variant-numeric: tabular-nums; }
+.sev-service { color: #9aa3b5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sev-number { justify-self: start; min-width: 30px; padding: 0 6px; border-radius: 4px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sev-number.is-none { background: #1c2130; color: #8a93a5; }
+.sev-number.is-trace { background: #1c2130; color: #a9b2c4; }
+.sev-number.is-debug { background: #2a1d4a; color: #b79dff; }
+.sev-number.is-info { background: #16264a; color: #8fb2ff; }
+.sev-number.is-warn { background: #3a2a0b; color: #ffc44d; }
+.sev-number.is-error { background: #3d1322; color: #ff7d9c; }
+.sev-number.is-fatal { background: #ff4f7b; color: #12060a; }
+.sev-text { color: #e3e7ef; }
+.sev-text.is-empty { color: #5d6575; font-style: italic; }
+.sev-body { color: #d5dbe6; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .sev-head, .sev-row { grid-template-columns: 40px 68px minmax(0, 1fr); gap: 4px 10px; }
+  .sev-time, .sev-service { display: none; }
+  .sev-head span:nth-child(5) { display: none; }
+  .sev-body { grid-column: 1 / -1; }
+}
+
+.sev-figure { margin: 36px 0; border: 1px solid var(--hair-2); border-radius: 12px; overflow: hidden; background: #000; }
+.sev-figure svg { display: block; width: 100%; height: auto; }
+.sev-figure .sev-narrow { display: none; }
+@media (max-width: 640px) {
+  .sev-figure .sev-wide { display: none; }
+  .sev-figure .sev-narrow { display: block; }
+}
+.sev-fx-flash, .sev-fx-dot { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .sev-figure .sev-fx-flash { animation: sev-flash 6s ease-in-out infinite both; }
+  .sev-figure .sev-fx-dot { animation: sev-dot 6s cubic-bezier(0.45, 0, 0.55, 1) infinite both; }
+}
+@keyframes sev-flash { 0% { opacity: 0 } 3% { opacity: 1 } 12% { opacity: 1 } 20%, 100% { opacity: 0 } }
+@keyframes sev-dot {
+  0% { transform: translateX(0); opacity: 0 }
+  3% { transform: translateX(0); opacity: 1 }
+  33% { transform: translateX(396px); opacity: 1 }
+  38%, 100% { transform: translateX(396px); opacity: 0 }
+}

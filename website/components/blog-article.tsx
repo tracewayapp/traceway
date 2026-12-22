@@ -13,6 +13,8 @@ import { TraceExplorer } from "@/components/blog/traces-vs-spans/trace-explorer"
 import { InpDiagram } from "@/components/blog/core-web-vitals/diagrams";
 import { P75Bars } from "@/components/blog/core-web-vitals/p75-bars";
 import { ShopPlayground } from "@/components/blog/core-web-vitals/shop-playground";
+import { LineJourney } from "@/components/blog/why-error-is-17/line-journey";
+import { SeverityFilter } from "@/components/blog/why-error-is-17/severity-filter";
 import { BlogPostCard } from "@/components/blog-post-card";
 import { BlogSubscribe } from "@/components/blog-subscribe";
 import { BlogToc } from "@/components/blog-toc";
@@ -55,6 +57,8 @@ export async function BlogArticle({
       InpDiagram,
       P75Bars,
       ShopPlayground,
+      LineJourney,
+      SeverityFilter,
     },
     options: {
       mdxOptions: {

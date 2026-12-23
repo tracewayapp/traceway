@@ -73,6 +73,16 @@ class Handover(DatabaseCase):
         self.api("PUT", f"synthetics/checks/{check}", body | dict(intervalSeconds=30))
         self.until(lambda: self.hits.count("/ok"), 1)
 
+    def test_an_open_incident_is_not_opened_again(self):
+        check, body = self.check()
+        self.idle(check)
+        self.sql(f"""INSERT INTO check_incidents(check_id,project_id,started_at,error_message)
+            VALUES({check},'{self.c.project}','{iso(time.time())}','earlier');""")
+        self.api("PUT", f"synthetics/checks/{check}", body | dict(config=dict(url="http://127.0.0.1:1/")))
+        self.sql(f"UPDATE synthetic_checks SET next_run_at='{iso(time.time())}' WHERE id={check};")
+        self.until(lambda: self.sql(f"SELECT current_status FROM synthetic_checks WHERE id={check}"), ["down"])
+        self.assertEqual(self.sql("SELECT error_message FROM check_incidents WHERE resolved_at IS NULL"), ["earlier"])
+
     @unittest.skipUnless(POSTGRES, "row locks")
     def test_pausing_while_a_run_finishes(self):
         self.sql("""CREATE FUNCTION linger() RETURNS TRIGGER LANGUAGE plpgsql AS $$

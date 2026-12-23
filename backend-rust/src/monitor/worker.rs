@@ -647,11 +647,22 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     };
     tx.execute("UPDATE synthetic_checks SET last_run_at=?1,consecutive_failures=?2,last_state_change_at=CASE WHEN current_status!=?3 THEN ?1 ELSE last_state_change_at END,current_status=?3 WHERE id=?4",params![at,failures,new,id])?;
     let history = if old != new && (new == "down" || old == "down") {
-        let incident = if new == "down" {
-            tx.execute("INSERT INTO check_incidents(project_id,check_id,started_at,error_message) VALUES(?,?,?,?)",params![project,id,at,err])?;
-            Some(tx.last_insert_rowid())
-        } else {
-            tx.query_row("UPDATE check_incidents SET resolved_at=? WHERE check_id=? AND resolved_at IS NULL RETURNING id",params![at,id],|r|r.get(0)).optional()?
+        let open = tx.query_row("SELECT id FROM check_incidents WHERE check_id=? AND resolved_at IS NULL ORDER BY id DESC LIMIT 1",[id],|r|r.get::<_,i64>(0)).optional()?;
+        let incident = match (new, open) {
+            ("down", Some(_)) => None,
+            ("down", None) => {
+                tx.execute("INSERT INTO check_incidents(project_id,check_id,started_at,error_message) VALUES(?,?,?,?)",params![project,id,at,err])?;
+                Some(tx.last_insert_rowid())
+            }
+            (_, open) => {
+                if let Some(open) = open {
+                    tx.execute(
+                        "UPDATE check_incidents SET resolved_at=? WHERE id=?",
+                        params![at, open],
+                    )?;
+                }
+                open
+            }
         };
         if let Some(incident) = incident {
             tx.execute(

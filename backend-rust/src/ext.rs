@@ -340,10 +340,37 @@ pub(crate) fn alert_fired(
         body: plan::field(msg, "Body").into(),
     };
     for hook in &ext.alert {
-        if let Err(e) = hook(tx, alert.clone()) {
-            monitoring::capture_error("alert hook failed", &e.1);
-        }
+        run_alert_hook(tx, hook, &alert)?;
     }
+    Ok(())
+}
+
+/// A failing hook undoes its own work and never the customer's alert: Postgres aborts the whole
+/// transaction on a failed statement until it is rolled back to a savepoint. The number keeps a
+/// hook that opens a savepoint of the same name from taking the rollback of its own failure.
+fn run_alert_hook(tx: &Connection, hook: &AlertHook, alert: &Alert) -> Result<()> {
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let savepoint = format!("alert_hook_{call}");
+    let run = |sql: &str| tx.execute(&format!("{sql} {savepoint}"), []).map(|_| ());
+    run("SAVEPOINT")?;
+    let failure = match unwind::tick(|| hook(tx, alert.clone())) {
+        Some(Ok(())) => match run("RELEASE SAVEPOINT") {
+            Ok(()) => return Ok(()),
+            Err(e) => e.to_string(),
+        },
+        Some(Err(e)) => e.1.to_string(),
+        None => "alert hook panicked".into(),
+    };
+    monitoring::capture_error(
+        &format!(
+            "alert hook failed (delivery={}, rule={})",
+            alert.delivery_id, alert.rule_id
+        ),
+        &failure,
+    );
+    run("ROLLBACK TO SAVEPOINT")?;
+    run("RELEASE SAVEPOINT")?;
     Ok(())
 }
 

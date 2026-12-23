@@ -105,7 +105,15 @@ fn main() -> anyhow::Result<()> {
         }));
 
     let s = state.clone();
-    ext.alert.push(Arc::new(move |_tx, alert: Alert| {
+    ext.alert.push(Arc::new(move |tx, alert: Alert| {
+        if alert.subject.contains("HookPanic") || alert.body.contains("HookPanic") {
+            tx.execute("INSERT INTO example_ext_notes(note) VALUES ('panic')", [])?;
+            panic!("the alert hook panicked");
+        }
+        if alert.subject.contains("HookFailure") || alert.body.contains("HookFailure") {
+            tx.execute("INSERT INTO example_ext_notes(note) VALUES ('failure')", [])?;
+            tx.execute("INSERT INTO no_such_table VALUES (1)", [])?;
+        }
         let mut st = s.lock().unwrap();
         st.alerts.push(json!({
             "ProjectID": alert.project_id,

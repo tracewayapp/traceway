@@ -196,6 +196,22 @@ class Extensions(unittest.TestCase):
                 self.assertIn("OrderError", alert["Subject"] + alert["Body"])
             self.assertNotEqual(by_rule[rules["email"]]["DeliveryID"], by_rule[rules["email2"]]["DeliveryID"])
 
+    def test_a_failing_alert_hook_keeps_the_alert(self):
+        with application() as c:
+            c.register()
+            channel = c.call("POST", "notification-channels", dict(name="mail", channelType="email",
+                             config=dict(recipients=["sink@example.com"])), scoped=True, status=201)
+            c.call("POST", "notification-rules", dict(name="new", ruleType="new_error", config={}, channelId=channel["id"]),
+                   scoped=True, status=201)
+            notes = state(c)["notes"]
+            history = lambda: [f["subject"] for f in c.call("POST", "notification-history", dict(pagination=dict(page=1, pageSize=20)), scoped=True)["data"]]
+            for i, name in enumerate(("HookPanic", "HookFailure", "OrderError")):
+                row = dict(stackTrace=f"{name}: broken\n    main.go:{12 + i}", recordedAt=iso(AT), attributes={}, isMessage=False)
+                c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[row])]), token=c.ingest)
+                self.assertTrue(until(lambda: any(name in s for s in history()), 30), (name, history()))
+            self.assertEqual(state(c)["notes"], notes, "a failed hook leaves nothing behind")
+            self.assertEqual(len(state(c)["alerts"]), 1)
+
     def test_agents(self):
         with application() as c:
             org = c.register()["organizations"][0]["id"]

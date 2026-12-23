@@ -3,6 +3,7 @@
 
 Like compare_reads.py, but the requests also write: both servers start from the same database files and go through the same
 steps. Ids and times a server makes up are replaced by their order of appearance before the answers are compared.
+WITHOUT_QUERIES=1 leaves out the widgets, imports and SLOs that hold a PromQL, LogQL or TraceQL query.
 
     REFERENCE=/path/to/traceway-go SERVER=backend-java/bin/traceway-java python3 backend-java/tools/compare_dashboards.py
 """
@@ -94,6 +95,38 @@ def metric_reads(ask):
                  dict(name="unknown.metric", metricType="gauge"), dict(name="jobs.done", metricType="odd"), {}, []]:
         ask("PUT", "metrics/registry", body)
     ask("GET", "metrics/discover")
+
+
+QUERIES = [("promql", q) for q in (
+               "avg(system_cpu_utilization) by (state)", "rate(jobs_done[$__rate_interval])", 'sum(jobs_done{queue=~"mail|sms"})',
+               '{"system.network.io", direction="receive"}', "histogram_quantile(0.9, sum(rate(rpc_duration[$__rate_interval])))",
+               "rate(rpc_duration[5m])", "vector(42)", "missing_metric", "up[5m]", "up(", "", "rate(jobs_done[$nope])", '"text"',
+               "count_over_time(jobs_done[$__range])", "sum(jobs_done) / 0", "x" * 17000)] + [("logql", q) for q in (
+               'sum(count_over_time({service_name=~".+"}[$__auto]))', 'sum by (detected_level) (count_over_time({service_name=~".+"}[5m]))',
+               'rate({service_name=~".+"} |= "a" [$__auto])', '{service_name=~".+"}', "", "{", 'sum(count_over_time({a="$x"}[1m]))',
+               'topk(1, sum by (service_name) (bytes_over_time({service_name=~".+"}[10m])))')] + [("traceql", q) for q in (
+               "{} | rate()", "{} | count_over_time() by (resource.service.name)", "{ status = error } | rate()",
+               "{} | quantile_over_time(duration, .5, .9)", "{}", "{", "", "{} | avg_over_time(duration) by (name)")]
+
+
+def query_sources(ask, one):
+    window = {"from": iso(NOW - 5400), "to": iso(NOW)}
+    for kind, query in QUERIES:
+        source = dict(type=kind, query=query)
+        ask("POST", one + "/widgets", widget(kind + query[:20], sources=[source]))
+        for extra in [{}, dict(intervalMinutes=5), dict(wholeRange=True)]:
+            ask("POST", "metrics/query", dict(window, queries=[source], **extra))
+        ask("POST", "metrics/query", dict(window, queries=[dict(source, tagFilters=dict(server_name="web-1")), SOURCE]))
+        ask("POST", "metrics/query", dict(window, queries=[dict(source, instant=True)]))
+        objective = dict(type=kind, query=query, operator="lt", threshold=2)
+        for minutes in (1, 5):
+            ask("POST", "slos/preview", dict(sliKind="metric", sliConfig=objective, bucketMinutes=minutes))
+        ask("POST", "slos", dict(name=kind, targetPercent=90, windowDays=7, sliKind="metric", sliConfig=objective, bucketMinutes=5))
+        panel = dict(type="timeseries", title="P", datasource=dict(type=dict(promql="prometheus", logql="loki", traceql="tempo")[kind]),
+                     targets=[dict(refId="A", expr=query, query=query, queryType="traceql", legendFormat="{{state}}")])
+        ask("POST", "dashboards/import/grafana", dict(grafana=dict(title=kind + " board", panels=[panel, dict(panel, type="gauge")])))
+    ask("GET", "dashboards/library")
+    ask("GET", one)
 
 
 def saved_filters(ask):
@@ -219,17 +252,18 @@ def embeds(ask, one, project):
 
 
 def objectives(ask):
-    kinds = [("endpoint", dict(endpoint="", good="availability"), {}), ("endpoint", dict(endpoint="", good="latency", thresholdMs=40), {}),
-             ("task", dict(task="", good="success"), {}), ("session", {}, {}), ("span", dict(name="x", good="success"), {}),
-             ("metric", dict(name="system.cpu.utilization", aggregation="avg", comparator="lt", threshold=0.5), dict(bucketMinutes=5)),
-             ("metric", dict(name="rpc.duration", aggregation="p95", comparator="lt", threshold=50, missing="bad"), dict(bucketMinutes=15)),
-             ("metric", dict(name="jobs.done", aggregation="median", comparator="lt", threshold=1), {}), ("monitor", dict(checkId=1), {}),
+    kinds = [("endpoint", dict(endpoint="", good="availability"), {}), ("endpoint", dict(endpoint="", good="latency", latencyThresholdMs=40), {}),
+             ("task", dict(taskName=""), {}), ("task", dict(taskName="nope"), {}), ("session", {}, {}), ("span", dict(serviceName="", name="", kind=2, good="latency", latencyThresholdMs=20), {}),
+             ("metric", dict(metricName="system.cpu.utilization", aggregation="avg", operator="lt", threshold=0.5), dict(bucketMinutes=5)),
+             ("metric", dict(metricName="rpc.duration", aggregation="p95", operator="lt", threshold=50, missingIsBad=True), dict(bucketMinutes=15)),
+             ("metric", dict(metricName="jobs.done", aggregation="median", operator="lt", threshold=1), {}), ("monitor", dict(checkIds=[1]), {}), ("metric", dict(metricName="rpc.duration", aggregation="distribution", operator="lte", threshold=10), {}),
              ("nope", {}, {}), ("endpoint", dict(endpoint="x", good="odd"), {}), ("endpoint", [], {}), ("metric", {}, dict(bucketMinutes=7))]
     base = dict(name="Objective", targetPercent=99, windowDays=7)
     for kind, config, extra in kinds:
         ask("POST", "slos/preview", dict(sliKind=kind, sliConfig=config, **extra))
         made = ask("POST", "slos", dict(base, sliKind=kind, sliConfig=config, **extra))
         if isinstance(made, dict) and "id" in made:
+            time.sleep(.3)  # The worker scores a new objective at once; the answer to the update shows whether it has.
             ask("PUT", f"slos/{made['id']}", dict(base, name="Changed", sliKind=kind, sliConfig=config, targetPercent=95.5, **extra))
     good = dict(base, sliKind="endpoint", sliConfig=dict(endpoint="", good="availability"))
     for change in [dict(name=""), dict(name="n" * 300), dict(targetPercent=100), dict(targetPercent=0), dict(windowDays=8), dict(enabled=False),
@@ -313,6 +347,8 @@ def main():
                 saved_filters(run.ask)
                 one = dashboards(run.ask, project, other["id"], org)
                 grafana(run.ask)
+                if not os.getenv("WITHOUT_QUERIES"):
+                    query_sources(run.ask, one)
                 embeds(run.ask, one, project)
                 objectives(run.ask)
                 run.ask("DELETE", one)

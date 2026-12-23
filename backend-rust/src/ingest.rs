@@ -688,8 +688,13 @@ pub fn string_attr<'a>(kvs: &'a [KeyValue], key: &str) -> &'a str {
         })
         .unwrap_or_default()
 }
+/// The time of a record in nanoseconds, read as the signed number the Go server takes it for: past
+/// 2262 a DateTime64(9) column has no value, and one such row would refuse the whole insert.
 pub fn otel_time(t: u64) -> String {
-    stamp(DateTime::from_timestamp((t / 1_000_000_000) as i64, (t % 1_000_000_000) as u32).unwrap())
+    const FIRST_WHOLE_SECOND: i64 = i64::MIN / 1_000_000_000 * 1_000_000_000;
+    stamp(DateTime::from_timestamp_nanos(
+        (t as i64).max(FIRST_WHOLE_SECOND),
+    ))
 }
 pub fn otel_id(bytes: &[u8], n: usize) -> String {
     if bytes.len() == n && bytes.iter().any(|b| *b != 0) {

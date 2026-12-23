@@ -65,7 +65,7 @@ public record RawJson(String text) {
     }
 
     /** {@code json.Compact} plus the HTML escaping Marshal applies to a RawMessage. */
-    static String compact(String s) {
+    public static String compact(String s) {
         StringBuilder b = new StringBuilder(s.length());
         boolean inString = false;
         for (int i = 0; i < s.length(); i++) {

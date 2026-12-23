@@ -14,6 +14,7 @@ import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.core.json.JsonReadFeature;
+import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonDeserializer;
@@ -31,6 +32,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.type.LogicalType;
+import com.tracewayapp.traceway.util.GoFloat;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -74,6 +76,7 @@ public final class GoJson {
                 .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(10000)
                         .maxStringLength(Integer.MAX_VALUE).maxNumberLength(Integer.MAX_VALUE).build())
                 .disable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
+                .enable(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)
                 .build();
         factory.setCharacterEscapes(new GoCharacterEscapes(escapeHtml));
         JsonMapper mapper = JsonMapper.builder(factory)
@@ -247,8 +250,7 @@ public final class GoJson {
         if (abs == 0) {
             return negative ? "-0" : "0";
         }
-        String shortest = float32 ? Float.toString((float) abs) : Double.toString(abs);
-        BigDecimal dec = new BigDecimal(shortest).stripTrailingZeros();
+        BigDecimal dec = float32 ? GoFloat.shortest((float) abs) : GoFloat.shortest(abs);
         StringBuilder out = new StringBuilder();
         if (negative) {
             out.append('-');

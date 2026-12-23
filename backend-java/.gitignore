@@ -1,0 +1,4 @@
+target/
+bin/traceway-java
+bin/traceway-java-duckdb
+bin/traceway-java-pgch

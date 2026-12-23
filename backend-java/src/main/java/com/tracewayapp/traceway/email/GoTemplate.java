@@ -11,7 +11,8 @@ import java.util.regex.Pattern;
  * The subset of Go's html/template the email templates use: {@code {{.A.B}}}, {@code {{if X}}}/{@code {{if not X}}}
  * with {@code {{else}}}, {@code {{range X}}} and {@code {{end}}}. Values are escaped for where they appear: HTML
  * text, a quoted attribute, a URL attribute ({@code href}/{@code src}: unsafe schemes become {@code #ZgotmplZ}) or a
- * style attribute. Fields resolve on records (Go name {@code Field} is component {@code field}) and maps.
+ * style attribute. Fields resolve on records (Go name {@code Field} is component or method
+ * {@code field}) and maps.
  */
 public final class GoTemplate {
     private sealed interface Node permits Text, Action, If, Range {}
@@ -179,11 +180,17 @@ public final class GoTemplate {
             for (RecordComponent rc : v.getClass().getRecordComponents()) {
                 if (rc.getName().equalsIgnoreCase(goName)) {
                     try {
+                        rc.getAccessor().setAccessible(true);
                         return rc.getAccessor().invoke(v);
                     } catch (ReflectiveOperationException e) {
                         throw new IllegalStateException(e);
                     }
                 }
+            }
+            try {
+                return v.getClass().getMethod(Character.toLowerCase(goName.charAt(0)) + goName.substring(1)).invoke(v);
+            } catch (ReflectiveOperationException e) {
+                // Reported below.
             }
         }
         throw new IllegalArgumentException("can't evaluate field " + goName + " in type " + v.getClass().getSimpleName());
@@ -243,17 +250,22 @@ public final class GoTemplate {
             }
         }
         StringBuilder b = new StringBuilder();
-        for (byte raw : s.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
-            int c = raw & 0xff;
+        byte[] bytes = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        for (int i = 0; i < bytes.length; i++) {
+            int c = bytes[i] & 0xff;
             boolean keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-                    || "-._~:/?#[]@!$&'()*+,;=%".indexOf(c) >= 0;
+                    || "-._~:/?#[]@!$&*+,;=".indexOf(c) >= 0 || c == '%' && escaped(bytes, i);
             if (keep) {
                 b.append((char) c);
             } else {
-                b.append('%').append(String.format("%02X", c));
+                b.append(String.format("%%%02x", c));
             }
         }
         return html(b.toString());
+    }
+
+    private static boolean escaped(byte[] b, int i) {
+        return i + 2 < b.length && Character.digit(b[i + 1], 16) >= 0 && Character.digit(b[i + 2], 16) >= 0;
     }
 
     /** cssValueFilter: a value with characters that could leave the declaration becomes ZgotmplZ. */

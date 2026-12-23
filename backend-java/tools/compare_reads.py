@@ -411,10 +411,14 @@ def main():
                 for line in found[:int(os.getenv("DIFFERENCES", "6"))]:
                     print("   ", line)
         kinds = {}
-        for _, path, _ in asked:
-            kinds[path.split("?")[0].split("/")[0]] = kinds.get(path.split("?")[0].split("/")[0], 0) + 1
-        refused = sum(a[0] != 200 for a in both[0])
-        print(f"{len(asked)} requests compared ({refused} refused by the reference), {wrong} differ: {kinds}")
+        for (_, path, _), (status, _, answer) in zip(asked, both[0]):
+            kind = kinds.setdefault(re.split("[?/]", path)[0], dict(asked=0, refused=0, empty=0))
+            kind["asked"] += 1
+            kind["refused"] += status != 200
+            kind["empty"] += status == 200 and isinstance(answer, dict) and "data" in answer and not answer["data"]
+        for name, kind in kinds.items():
+            print(f"{name}: {kind['asked']} asked, {kind['refused']} refused by the reference, {kind['empty']} lists without rows")
+        print(f"{len(asked)} requests compared, {wrong} differ")
     return wrong > 0
 
 

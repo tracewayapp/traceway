@@ -90,9 +90,6 @@ fn main() -> anyhow::Result<()> {
     let s = state.clone();
     ext.post_registration
         .push(Arc::new(move |tx, org, user, cookies| {
-            if org.name == "Slow provider" {
-                std::thread::sleep(std::time::Duration::from_secs(4));
-            }
             let mut st = s.lock().unwrap();
             if st.failing {
                 return Err(Context::err(500, "the billing provider is down"));

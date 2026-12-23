@@ -289,10 +289,6 @@ pub(crate) fn limit_organization(tx: &Connection, user_id: i64) -> Result<()> {
     )
 }
 
-pub(crate) fn follows_registrations() -> bool {
-    get().is_some_and(|e| !e.post_registration.is_empty())
-}
-
 pub(crate) fn organization_created(
     tx: &Connection,
     org: CreatedOrg,
@@ -444,11 +440,6 @@ impl Context {
     /// Main database writer connection (serialized; keep transactions short).
     pub fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.0.db()
-    }
-
-    /// Main database for a transaction that creates an organization and waits for another service in it.
-    pub fn signup(&self) -> Result<Box<dyn std::ops::DerefMut<Target = Connection> + '_>> {
-        self.0.signup()
     }
 
     /// Main database read-only pooled connection (on `pgch`) or main connection (on SQLite).

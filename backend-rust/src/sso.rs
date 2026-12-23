@@ -449,7 +449,7 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
             "projectName and framework must be provided together",
         ));
     }
-    let mut db = app.signup()?;
+    let mut db = app.db()?;
     let tx = db.transaction()?;
     if !setup {
         ext::limit_organization(&tx, user)?;

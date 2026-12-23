@@ -5,9 +5,8 @@ use postgres::Role;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // With the writer, the 25 connections Go's pool opens.
-pub const READERS: usize = 14;
+pub const READERS: usize = 18;
 pub const LOOKUPS: usize = 6;
-pub const SIGNUPS: usize = 4;
 
 impl crate::pool::Session for Connection {
     fn usable(&self) -> bool {
@@ -21,13 +20,6 @@ impl crate::pool::Session for Connection {
 pub fn readers() -> crate::pool::Pool<Connection> {
     crate::pool::Pool::new(READERS, || {
         Ok(Connection::Pg(postgres::Store::connect(Role::Reader)?))
-    })
-}
-/// Writers for transactions that wait for another service, such as one that creates the payment
-/// provider's customer of a new organization. The one writer everyone else shares never does.
-pub fn signups() -> crate::pool::Pool<Connection> {
-    crate::pool::Pool::new(SIGNUPS, || {
-        Ok(Connection::Pg(postgres::Store::connect(Role::Writer)?))
     })
 }
 /// Of their own, so that uploads do not wait behind pages.

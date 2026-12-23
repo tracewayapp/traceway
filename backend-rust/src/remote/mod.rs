@@ -4,7 +4,7 @@ mod pool;
 mod postgres;
 pub mod repair;
 pub use clickhouse::TRANSIENT;
-pub use pool::{LOOKUPS, Lease, READERS, SIGNUPS, lookups, readers, signups};
+pub use pool::{LOOKUPS, Lease, READERS, lookups, readers};
 pub use postgres::{UNAVAILABLE, gave_up_since};
 use rusqlite::{
     Error, Result, ToSql,

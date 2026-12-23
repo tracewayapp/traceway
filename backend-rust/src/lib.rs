@@ -376,8 +376,6 @@ struct App {
     readers: pool::Pool<Connection>,
     #[cfg(feature = "pgch")]
     lookups: pool::Pool<Connection>,
-    #[cfg(feature = "pgch")]
-    signups: pool::Pool<Connection>,
     #[cfg(not(feature = "pgch"))]
     views: views::Views,
     telemetry: Mutex<telemetry::Connection>,
@@ -413,15 +411,6 @@ impl App {
         #[cfg(feature = "pgch")]
         db.revive()?;
         Ok(db)
-    }
-    /// The main database for a transaction that creates an organization. An extension's hook in it may
-    /// wait for another service, which must not hold up every other write.
-    fn signup(&self) -> Result<Box<dyn std::ops::DerefMut<Target = Connection> + '_>> {
-        #[cfg(feature = "pgch")]
-        if ext::follows_registrations() {
-            return Ok(Box::new(self.signups.get()?));
-        }
-        Ok(Box::new(self.db()?))
     }
     /// The main database for a lookup. On PostgreSQL it waits for no writer and cannot write.
     #[cfg(feature = "pgch")]
@@ -1725,8 +1714,6 @@ async fn serve(
         readers: remote::readers(),
         #[cfg(feature = "pgch")]
         lookups: remote::lookups(),
-        #[cfg(feature = "pgch")]
-        signups: remote::signups(),
         #[cfg(not(feature = "pgch"))]
         views: views::open(&telemetry_db, &path)?,
         #[cfg(feature = "duckdb")]

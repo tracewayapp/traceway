@@ -108,6 +108,80 @@ fn category(record: &LogRecord) -> usize {
     }
 }
 
+fn review(
+    about: &BTreeMap<String, String>,
+    ip: IpAddr,
+    dropped: usize,
+    limit: usize,
+) -> BTreeMap<String, String> {
+    let mut fields: BTreeMap<_, _> = [
+        "device.id",
+        "device.model.name",
+        "service.instance.id",
+        "user.id",
+        "user_agent.original",
+    ]
+    .into_iter()
+    .filter_map(|k| Some((k, about.get(k).filter(|v| !v.is_empty())?.clone())))
+    .collect();
+    fields.insert("client.ip", ip.to_canonical().to_string());
+    fields.insert("traceway.review.reason", "client_log_rate_limit".into());
+    fields.insert("traceway.logs.dropped", dropped.to_string());
+    fields.insert("traceway.logs.limit_30s", limit.to_string());
+    fields.into_iter().map(|(k, v)| (k.into(), v)).collect()
+}
+
+/// The messages of one native report. An older SDK's `captureMessage` rows share the allowance of
+/// the ordinary log records an OpenTelemetry SDK sends from the same address.
+#[derive(Default)]
+pub struct Messages {
+    left: usize,
+    limit: usize,
+    flag: bool,
+    pub outcome: Outcome,
+}
+impl Messages {
+    pub fn admit(app: &App, project: &str, ip: IpAddr, count: usize) -> Self {
+        if count == 0 {
+            return Self::default();
+        }
+        let mut guard = app.client_logs.guard();
+        let ([_, _, left], flag, saturated) =
+            guard.admit(project, ip, [0, 0, count], Instant::now());
+        Self {
+            left,
+            limit: guard.limit,
+            flag,
+            outcome: Outcome {
+                dropped: count - left,
+                saturated,
+                ..Default::default()
+            },
+        }
+    }
+    /// Whether the next message is stored. The first one that is not names the device to review.
+    pub fn keep(
+        &mut self,
+        ip: IpAddr,
+        session: Option<&str>,
+        about: Option<&BTreeMap<String, String>>,
+    ) -> bool {
+        if self.left > 0 {
+            self.left -= 1;
+            return true;
+        }
+        if std::mem::take(&mut self.flag) {
+            let none = BTreeMap::new();
+            let fields = review(about.unwrap_or(&none), ip, self.outcome.dropped, self.limit);
+            self.outcome.review = Some(fields);
+            self.outcome.session = session
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .map(|id| id.to_string());
+        }
+        false
+    }
+}
+
 #[derive(Default)]
 pub struct Outcome {
     pub dropped: usize,
@@ -154,36 +228,14 @@ pub fn throttle(
                     return true;
                 }
                 if flag && result.review.is_none() {
-                    let mut fields = resource
+                    let about = resource
                         .resource
                         .as_ref()
-                        .map(|r| ingest::attrs(&r.attributes))
-                        .unwrap_or_default();
-                    let attrs = ingest::attrs(&r.attributes);
-                    result.session = [&attrs, &fields]
-                        .iter()
-                        .find_map(|m| Uuid::parse_str(m.get("session.id")?).ok())
-                        .map(|id| id.to_string());
-                    fields.extend(attrs);
-                    fields.retain(|k, v| {
-                        !v.is_empty()
-                            && matches!(
-                                k.as_str(),
-                                "device.id"
-                                    | "device.model.name"
-                                    | "service.instance.id"
-                                    | "user.id"
-                                    | "user_agent.original"
-                            )
-                    });
-                    fields.insert("client.ip".into(), ip.to_canonical().to_string());
-                    fields.insert(
-                        "traceway.review.reason".into(),
-                        "client_log_rate_limit".into(),
-                    );
-                    fields.insert("traceway.logs.dropped".into(), result.dropped.to_string());
-                    fields.insert("traceway.logs.limit_30s".into(), limit.to_string());
-                    result.review = Some(fields);
+                        .map_or(&[][..], |r| &r.attributes);
+                    let mut fields = ingest::attrs(about);
+                    fields.extend(ingest::attrs(&r.attributes));
+                    result.session = issues::session_id(&[&r.attributes, about]);
+                    result.review = Some(review(&fields, ip, result.dropped, limit));
                 }
                 false
             });

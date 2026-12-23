@@ -734,19 +734,18 @@ pub fn ingest(
         )?)
     })?;
     let custom: Vec<String> = serde_json::from_value(custom).unwrap_or_default();
-    let client = matches!(
-        framework.as_str(),
-        "react"
-            | "vuejs"
-            | "svelte"
-            | "nextjs"
-            | "remix"
-            | "jquery"
-            | "flutter"
-            | "android"
-            | "ios"
-            | "react-native"
-    );
+    let client = sdk::is_client(&framework);
+    let is_message = |e: &&Exception| e.is_message;
+    let messages = frames.iter().flat_map(|f| f.stack_traces.iter().flatten());
+    let messages = messages.filter(is_message).count();
+    if !recordings {
+        monitoring::logs_received(messages);
+    }
+    let mut quota = if client {
+        client_logs::Messages::admit(app, project, ip, messages)
+    } else {
+        Default::default()
+    };
     let upload = ext::Upload::new(org, project);
     let allowed = upload.allowed;
     let refused = if recordings {
@@ -854,6 +853,12 @@ pub fn ingest(
         }
         let resolving = (!recordings).then(|| monitoring::span("report.resolve_stack_traces"));
         for e in frame.stack_traces.into_iter().flatten() {
+            if client
+                && e.is_message
+                && !quota.keep(ip, e.session_id.as_deref(), e.attributes.as_ref())
+            {
+                continue;
+            }
             if !allowed.exceptions {
                 continue;
             }
@@ -907,6 +912,8 @@ pub fn ingest(
         let _failing = monitoring::error_context("error inserting metricPointsToInsert");
         points.finish()?;
     }
+    let outcome = quota.outcome;
+    outcome.record(&stored, project, &events)?;
     stored.finish()?;
     // Go writes each kind after converting every frame: the conversion span ends where the
     // write time starts, and each kind's writes follow in Go's order.
@@ -938,6 +945,12 @@ pub fn ingest(
     tx.flush_table("spans_v2")?;
     tx.commit()?;
     if !recordings {
+        if client {
+            monitoring::logs_dropped(outcome.dropped, outcome.saturated);
+        }
+        if allowed.exceptions {
+            monitoring::logs_accepted(messages - outcome.dropped);
+        }
         monitoring::ingest_batch(
             "native",
             "report",
@@ -958,7 +971,12 @@ pub fn ingest(
     } else {
         data.len().saturating_sub(replay_bytes)
     });
-    Ok(Json(json!({})).into_response())
+    let mut answer = Json(json!({})).into_response();
+    if outcome.dropped > 0 {
+        let headers = answer.headers_mut();
+        headers.insert("X-Traceway-Dropped-Logs", outcome.dropped.into());
+    }
+    Ok(answer)
 }
 
 /// AutoRegisterMetrics: a metric seen for the first time gets a registry entry with its default

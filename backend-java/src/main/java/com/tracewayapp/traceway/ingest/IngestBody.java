@@ -1,17 +1,20 @@
 package com.tracewayapp.traceway.ingest;
 
+import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.http.RequestBody;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.util.GzipReader;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Duration;
+import java.util.Map;
 import java.util.function.LongSupplier;
 
 /**
@@ -27,11 +30,15 @@ public final class IngestBody {
     private final RequestBody wire;
     private final InputStream content;
     private final long limit;
+    private final boolean gzip;
+    private long decodedBytes;
+    private long decodedNanos;
 
-    private IngestBody(RequestBody wire, InputStream content, long limit) {
+    private IngestBody(RequestBody wire, InputStream content, long limit, boolean gzip) {
         this.wire = wire;
         this.content = content;
         this.limit = limit;
+        this.gzip = gzip;
     }
 
     /** {@code UseGzip}: caps the raw and the decompressed body, so gzip cannot raise the limit. */
@@ -42,8 +49,7 @@ public final class IngestBody {
             wire.guard(IDLE, TOTAL);
             wire.limit(limit);
             if (!c.header("Content-Encoding").equals("gzip")) {
-                c.set(KEY, new IngestBody(wire, wire.stream(), limit));
-                c.next();
+                new IngestBody(wire, wire.stream(), limit, false).handOn(c);
                 return;
             }
             GzipReader content;
@@ -55,10 +61,32 @@ public final class IngestBody {
                 return;
             }
             try (content) {
-                c.set(KEY, new IngestBody(wire, content, limit));
-                c.next();
+                new IngestBody(wire, content, limit, true).handOn(c);
             }
         };
+    }
+
+    private void handOn(Ctx c) throws Exception {
+        c.set(KEY, this);
+        long before = wire.readNanos();
+        try {
+            c.next();
+        } finally {
+            recordWire(wire);
+            if (gzip) {
+                long network = wire.buffered() ? 0 : wire.readNanos() - before;
+                Monitoring.setAttribute("ingest.body.decoded_bytes", decodedBytes);
+                Monitoring.setAttribute("ingest.body.gunzip_ms", Math.max(decodedNanos - network, 0) / 1_000_000);
+            }
+        }
+    }
+
+    /** Says on the request span how large the upload was and how long the client took to send it. */
+    public static void recordWire(RequestBody wire) {
+        long millis = wire.readNanos() / 1_000_000;
+        Monitoring.setAttribute("ingest.body.wire_bytes", wire.wireBytes());
+        Monitoring.setAttribute("ingest.body.network_ms", millis);
+        Monitoring.metricMax("traceway.ingest.body.network_ms", millis, Map.of());
     }
 
     /** The body behind {@link IngestMiddleware#USE_GZIP}. */
@@ -68,11 +96,18 @@ public final class IngestBody {
 
     /** Reads everything; a body over the limit is a {@link BodyErrors.MaxBytesException}. */
     public byte[] readAll() throws IOException {
-        return readUpTo(content, limit);
+        long start = System.nanoTime();
+        try {
+            byte[] body = readUpTo(content, limit);
+            decodedBytes = body.length;
+            return body;
+        } finally {
+            decodedNanos = System.nanoTime() - start;
+        }
     }
 
     /** Reads the stream to its end, or fails with {@link BodyErrors.MaxBytesException} past {@code max} bytes. */
-    static byte[] readUpTo(InputStream in, long max) throws IOException {
+    public static byte[] readUpTo(InputStream in, long max) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] chunk = new byte[16 << 10];
         int count;
@@ -93,9 +128,10 @@ public final class IngestBody {
     public static boolean discardOversized(Ctx c, Throwable error) {
         IngestBody body = of(c);
         // A client that reads the answer only after its upload is complete must get to that point.
-        if (!(error instanceof BodyErrors.MaxBytesException) || body == null || !body.wire.drain(body.limit)) {
+        if (!(error instanceof BodyErrors.MaxBytesException tooLarge) || body == null || !body.wire.drain(body.limit)) {
             return false;
         }
+        Bodies.reportDiscarded(c, tooLarge, AuthContext.projectId(c));
         c.header("X-Traceway-Discarded", "body_too_large");
         c.json(200, GoJson.h("discarded", "body_too_large"));
         return true;

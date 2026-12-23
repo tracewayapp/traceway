@@ -78,4 +78,15 @@ class GoJsonTest {
         assertThrows(Exception.class, () -> GoJson.decode("{\"flag\":\"true\"}", Request.class));
         assertThrows(Exception.class, () -> GoJson.decode("{} x", Request.class));
     }
+
+    @Test
+    void timesAreStrictRfc3339() {
+        assertEquals("2026-03-08T13:00:00.123456789Z",
+                GoJson.formatTime(GoJson.parseTime("2026-03-08T14:00:00.12345678999+01:00").toInstant()));
+        for (String bad : new String[] {"2026-03-08t14:00:00Z", "2026-03-08T14:00:00z", "2026-03-08 14:00:00Z", "2026-03-08T14:00Z",
+                "2026-03-08T14:00:00+01", "2026-03-08T14:00:00", "2026-03-08", "2026-03-08T14:00:00123Z", "2026-02-30T00:00:00Z",
+                "2026-03-08T24:00:00Z", ""}) {
+            assertThrows(IllegalArgumentException.class, () -> GoJson.parseTime(bad), bad);
+        }
+    }
 }

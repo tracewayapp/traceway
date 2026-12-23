@@ -1,0 +1,54 @@
+package com.tracewayapp.traceway.alerting;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.tracewayapp.traceway.alerting.AlertModels.FiredNotification;
+import com.tracewayapp.traceway.alerting.AlertModels.NotificationHistoryEntry;
+import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.oncall.OncallModels.Page;
+import com.tracewayapp.traceway.oncall.PageRepository;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Searches match the text as written, wildcards and escape characters included. */
+class SearchTest {
+    private static final List<String> SUBJECTS = List.of("disk 90% full", "disk 90 full", "rate_limit", "rateXlimit", "stop!",
+            "path C:\\temp", "\u00c9CART", "plain");
+
+    @Test
+    void wildcardsAreLiteral(@TempDir Path dir) throws Exception {
+        TestServer server = new TestServer(dir, Map.of());
+        Instant now = Instant.now();
+        for (int i = 0; i < SUBJECTS.size(); i++) {
+            String subject = SUBJECTS.get(i);
+            int n = i;
+            FiredNotificationRepository.get().insert(new FiredNotification(server.project, 1, "new_error", "rule", "slack", "Ops",
+                    "info", subject, "", "sent", "", "", "", now.plusSeconds(i)));
+            Db.transaction(tx -> tx.execute("INSERT INTO pages (organization_id, project_id, policy_snapshot, rule_name, rule_type,"
+                    + " subject, body, url, severity, status, dedup_key, last_event_at, created_at, updated_at)"
+                    + " VALUES (?, ?, '{}', 'rule', 'new_error', ?, '', '', 'info', 'open', ?, ?, ?, ?)", server.organization,
+                    server.project, subject, "k" + n, now, now, now));
+        }
+        Map<String, List<String>> found = Map.of("90% F", List.of("disk 90% full"), "_", List.of("rate_limit"), "!", List.of("stop!"),
+                "C:\\T", List.of("path C:\\temp"), "%", List.of("disk 90% full"), "!%", List.of(), "RULE", SUBJECTS);
+        found.forEach((search, subjects) -> {
+            assertEquals(subjects.stream().sorted().toList(), history(server, search), search);
+            List<Page> pages = Db.transaction(tx ->
+                    PageRepository.get().findByOrganization(tx, server.organization, "", search, null, null, 50, 0));
+            assertEquals(subjects.stream().sorted().toList(), pages.stream().map(Page::subject).sorted().toList(), search);
+            assertEquals(subjects.size(), Db.<Integer, RuntimeException>transaction(tx ->
+                    PageRepository.get().countByOrganization(tx, server.organization, "", search, null, null)), search);
+        });
+        assertEquals(List.of("\u00c9CART"), history(server, "\u00c9cart"));
+        assertEquals(SUBJECTS.size(), history(server, "ops").size());
+    }
+
+    private static List<String> history(TestServer server, String search) {
+        return FiredNotificationRepository.get().findByProject(server.project, 1, 50, search, null, null).items().stream()
+                .map(NotificationHistoryEntry::subject).sorted().toList();
+    }
+}

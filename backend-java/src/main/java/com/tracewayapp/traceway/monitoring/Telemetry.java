@@ -70,8 +70,8 @@ final class Telemetry {
         this.logger = sdk.getLogsBridge().get(SCOPE);
     }
 
-    static Telemetry exportingTo(ConnectionString target, Map<String, String> env) {
-        Resource resource = resource(env);
+    static Telemetry exportingTo(ConnectionString target, Map<String, String> env, String name, String version) {
+        Resource resource = resource(env, name, version);
         String endpoint = target.base() + "/api/otel/v1/";
         String authorization = "Bearer " + target.token();
 
@@ -110,9 +110,16 @@ final class Telemetry {
         return new Telemetry(sdk, resource.getAttribute(SERVICE_NAME));
     }
 
-    /** The host name, then {@code OTEL_RESOURCE_ATTRIBUTES}, then {@code OTEL_SERVICE_NAME}. */
     static Resource resource(Map<String, String> env) {
-        AttributesBuilder attributes = Attributes.builder().put(SERVICE_NAME, shortHostname());
+        return resource(env, "", "");
+    }
+
+    /** The given name or the host's, then {@code OTEL_RESOURCE_ATTRIBUTES}, then {@code OTEL_SERVICE_NAME}. */
+    static Resource resource(Map<String, String> env, String name, String version) {
+        AttributesBuilder attributes = Attributes.builder().put(SERVICE_NAME, name.isEmpty() ? shortHostname() : name);
+        if (!version.isEmpty()) {
+            attributes.put("service.version", version);
+        }
         for (String pair : env.getOrDefault("OTEL_RESOURCE_ATTRIBUTES", "").strip().split(",")) {
             int equals = pair.indexOf('=');
             // A malformed entry is skipped, not a reason to report nothing at all.

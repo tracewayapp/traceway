@@ -50,8 +50,13 @@ public final class Monitoring {
 
     /** Starts reporting to the project of a connection string. The token is what loop protection looks for. */
     public static ConnectionString setup(String connectionString) {
+        return setup(connectionString, "", "");
+    }
+
+    /** As {@link #setup(String)}, under a service name and version of its own; empty for the host name and none. */
+    public static ConnectionString setup(String connectionString, String serviceName, String version) {
         ConnectionString target = ConnectionString.parse(connectionString);
-        current = Telemetry.exportingTo(target, System.getenv());
+        current = Telemetry.exportingTo(target, System.getenv(), serviceName, version);
         return target;
     }
 

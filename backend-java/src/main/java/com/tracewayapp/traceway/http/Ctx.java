@@ -16,6 +16,7 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -443,7 +444,7 @@ public final class Ctx {
             url += query;
         }
         boolean hadContentType = responseHeaders.has("Content-Type");
-        responseHeaders.set("Location", url);
+        responseHeaders.set("Location", escapeNonAscii(url));
         if (!hadContentType && (method.equals("GET") || method.equals("HEAD"))) {
             responseHeaders.set("Content-Type", "text/html; charset=utf-8");
         }
@@ -453,6 +454,22 @@ public final class Ctx {
             String text = "<a href=\"" + GoUrl.htmlEscape(url) + "\">" + StatusText.of(code) + "</a>.\n\n";
             out.writeBytes(text.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    /** {@code http.hexEscapeNonASCII}: a Location is ASCII, with lowercase escapes for the rest. */
+    private static String escapeNonAscii(String s) {
+        if (s.chars().allMatch(ch -> ch < 0x80)) {
+            return s;
+        }
+        StringBuilder b = new StringBuilder(s.length() + 16);
+        for (byte raw : s.getBytes(StandardCharsets.UTF_8)) {
+            if (raw >= 0) {
+                b.append((char) raw);
+            } else {
+                b.append('%').append(HexFormat.of().toHexDigits(raw));
+            }
+        }
+        return b.toString();
     }
 
     /**

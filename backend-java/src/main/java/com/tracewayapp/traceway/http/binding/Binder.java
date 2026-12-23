@@ -57,7 +57,9 @@ public final class Binder {
             throw new BindException("EOF", null);
         }
         try {
-            return BASE.forType(type).readValue(body);
+            T value = BASE.forType(type).readValue(body);
+            // Go leaves the zero struct when the body is null.
+            return value != null || !type.isRecordType() ? value : BASE.forType(type).readValue("{}");
         } catch (JsonEOFException e) {
             throw new BindException("unexpected EOF", e);
         } catch (JsonParseException e) {

@@ -18,7 +18,8 @@ import java.util.Arrays;
 /**
  * Go's {@code json.RawMessage} / {@code models.JSONText}: a JSON value kept as the text it arrived in. Numbers, key
  * order and duplicate keys survive; it serializes compacted and HTML-escaped, as Go's Marshal does. A field that was
- * absent is {@code null}; an explicit JSON {@code null} is the text {@code null}.
+ * absent is {@code null}; an explicit JSON {@code null} is the text {@code null}. Empty text is an empty JSONText: written as
+ * {@code null}, stored as {@code {}}.
  */
 @JsonSerialize(using = RawJson.Serializer.class)
 @JsonDeserialize(using = RawJson.Deserializer.class)
@@ -55,6 +56,14 @@ public record RawJson(String text) {
         }
     }
 
+    /** Whether both hold the same JSON value; false when either is not valid. Numbers compare as Go's float64. */
+    public static boolean sameValue(RawJson a, RawJson b) {
+        JsonNode left = treeOrNull(a);
+        JsonNode right = treeOrNull(b);
+        return left != null && right != null && left.equals((x, y) -> x.equals(y)
+                || x.isNumber() && y.isNumber() && x.doubleValue() == y.doubleValue() ? 0 : 1, right);
+    }
+
     /** {@code json.Compact} plus the HTML escaping Marshal applies to a RawMessage. */
     static String compact(String s) {
         StringBuilder b = new StringBuilder(s.length());
@@ -86,7 +95,7 @@ public record RawJson(String text) {
     static final class Serializer extends JsonSerializer<RawJson> {
         @Override
         public void serialize(RawJson v, JsonGenerator gen, SerializerProvider p) throws IOException {
-            gen.writeRawValue(v.text.isEmpty() ? "{}" : compact(v.text));
+            gen.writeRawValue(v.text.isEmpty() ? "null" : compact(v.text));
         }
     }
 

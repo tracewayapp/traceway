@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.util;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
 
 /** The {@code fmt} verbs whose Java counterparts print something else. */
 public final class GoFormat {
@@ -20,9 +19,14 @@ public final class GoFormat {
         return Double.doubleToRawLongBits(v) < 0 ? "-" + s : s;
     }
 
-    /** {@code len(s)}: the length in UTF-8 bytes. */
-    public static int byteLength(String s) {
-        return s.getBytes(StandardCharsets.UTF_8).length;
+    /** {@code strconv.Atoi}, or null when it fails. A number no id can have reads as -1. */
+    public static Integer atoi(String s) {
+        try {
+            long v = Long.parseLong(s);
+            return v == (int) v ? (int) v : -1;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** {@code utf8.RuneCountInString}. */

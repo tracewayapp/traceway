@@ -75,6 +75,10 @@ public final class OncallModels {
         }
     }
 
+    static <T> List<T> nz(List<T> list) {
+        return list == null ? List.of() : list;
+    }
+
     static String nz(String s) {
         return s == null ? "" : s;
     }
@@ -123,7 +127,12 @@ public final class OncallModels {
     public record UserContactMethod(int id, int userId, String methodType, RawJson config, boolean enabled,
                                     boolean verified, @JsonIgnore String verificationCodeHash,
                                     @JsonIgnore Instant verificationExpiresAt, @JsonIgnore int verificationAttempts,
-                                    Instant createdAt) {}
+                                    Instant createdAt) {
+        UserContactMethod withId(int v) {
+            return new UserContactMethod(v, userId, methodType, config, enabled, verified, verificationCodeHash,
+                    verificationExpiresAt, verificationAttempts, createdAt);
+        }
+    }
 
     public record UserNotificationRule(int id, int userId, String urgency, int position, int delayMinutes,
                                        int contactMethodId, Instant createdAt) {}

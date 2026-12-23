@@ -44,6 +44,32 @@ public interface Adapter {
         };
     }
 
+    /** What is wrong with a config, or null when a channel can be saved with it. */
+    static String problem(String channelType, RawJson config) {
+        try {
+            create(channelType, config).validate();
+            return null;
+        } catch (InvalidException e) {
+            return e.getMessage();
+        }
+    }
+
+    /** Sends a test message now; the message to show when it could not be delivered, or null. */
+    static String test(String channelType, RawJson config, NotificationMessage message) {
+        Adapter adapter;
+        try {
+            adapter = create(channelType, config);
+        } catch (InvalidException e) {
+            return e.getMessage();
+        }
+        try {
+            adapter.send(message);
+            return null;
+        } catch (Exception e) {
+            return "Test notification failed: " + Dispatch.message(e);
+        }
+    }
+
     final class Structs {
         private Structs() {}
 

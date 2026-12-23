@@ -26,4 +26,12 @@ class GoFloatTest {
         assertEquals(Double.NEGATIVE_INFINITY, GoFloat.parse("-inf"));
         assertEquals(Double.POSITIVE_INFINITY, GoFloat.parse("infinity"));
     }
+
+    @Test
+    void shortestDigitsFollowTheWidth() {
+        assertEquals("0.1", GoFloat.shortest(0.1).toPlainString());
+        assertEquals("0.1", GoFloat.shortest(0.1f).toPlainString());
+        assertEquals("0.10000000149011612", GoFloat.shortest((double) 0.1f).toPlainString());
+        assertEquals(0, new java.math.BigDecimal("5E-324").compareTo(GoFloat.shortest(Double.MIN_VALUE)));
+    }
 }

@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.util;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.util.regex.Pattern;
 
 /** Go's {@code strconv.FormatFloat}. */
@@ -8,6 +9,7 @@ public final class GoFloat {
     private static final Pattern NUMBER =
             Pattern.compile("[+-]?(\\d++(\\.\\d*+)?|\\.\\d++)([eE][+-]?\\d++)?|[+-]?0[xX]\\p{XDigit}*+\\.?\\p{XDigit}*+[pP][+-]?\\d++");
     private static final Pattern INFINITE = Pattern.compile("[+-]?inf(inity)?", Pattern.CASE_INSENSITIVE);
+    private static final MathContext ONE_DIGIT = new MathContext(1);
 
     private GoFloat() {}
 
@@ -30,6 +32,19 @@ public final class GoFloat {
         }
     }
 
+    /** The fewest digits that read back as {@code f}. Java writes at least two, so 5e-324 comes out as 4.9E-324. */
+    public static BigDecimal shortest(double f) {
+        BigDecimal digits = new BigDecimal(Double.toString(f)).stripTrailingZeros();
+        BigDecimal one = digits.round(ONE_DIGIT);
+        return digits.precision() == 2 && one.doubleValue() == f ? one : digits;
+    }
+
+    public static BigDecimal shortest(float f) {
+        BigDecimal digits = new BigDecimal(Float.toString(f)).stripTrailingZeros();
+        BigDecimal one = digits.round(ONE_DIGIT);
+        return digits.precision() == 2 && one.floatValue() == f ? one : digits;
+    }
+
     /** {@code FormatFloat(f, 'g', -1, 64)}: the shortest text that reads back, with an exponent below 1e-4 or from 1e6. */
     public static String formatG(double f) {
         if (Double.isNaN(f)) {
@@ -41,7 +56,7 @@ public final class GoFloat {
         if (f == 0) {
             return 1 / f < 0 ? "-0" : "0";
         }
-        BigDecimal shortest = new BigDecimal(Double.toString(f)).stripTrailingZeros();
+        BigDecimal shortest = shortest(f);
         int exponent = shortest.precision() - shortest.scale() - 1;
         if (exponent >= -4 && exponent < 6) {
             return shortest.toPlainString();
@@ -61,6 +76,6 @@ public final class GoFloat {
         if (Double.isNaN(f) || Double.isInfinite(f) || f == 0) {
             return formatG(f);
         }
-        return new BigDecimal(Double.toString(f)).stripTrailingZeros().toPlainString();
+        return shortest(f).toPlainString();
     }
 }

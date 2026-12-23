@@ -314,7 +314,7 @@ impl<'a> Decoder<'a> {
                     | Kind::ArrayClose
             );
             let fits = match token.kind {
-                Kind::Eof if self.open.is_empty() && after_value => true,
+                Kind::Eof if self.open.is_empty() => true,
                 Kind::Eof => return Err(EOF.into()),
                 Kind::String if !self.value_next() => {
                     if !matches!(self.last, Kind::ObjectOpen | Kind::Comma) {
@@ -874,7 +874,8 @@ mod tests {
             );
         }
         for (body, want) in [
-            ("", "unexpected EOF"),
+            ("", "syntax error (line 1:1): unexpected token "),
+            (" \n", "syntax error (line 2:1): unexpected token "),
             ("{", "unexpected EOF"),
             ("{}x", "syntax error (line 1:3): invalid value x"),
             (

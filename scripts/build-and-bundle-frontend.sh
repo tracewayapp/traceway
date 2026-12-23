@@ -16,9 +16,9 @@ CURRENT_VERSION=$(node -p "require('./package.json').version")
 echo "Current version: $CURRENT_VERSION"
 
 # Ask if user wants to update version
-read -p "Do you want to update the version? (y/N): " UPDATE_VERSION
+read -r -p "Do you want to update the version? (y/N): " UPDATE_VERSION
 if [[ "$UPDATE_VERSION" =~ ^[Yy]$ ]]; then
-    read -p "Enter new version (current: $CURRENT_VERSION): " NEW_VERSION
+    read -r -p "Enter new version (current: $CURRENT_VERSION): " NEW_VERSION
     if [ -n "$NEW_VERSION" ]; then
         # Update version in package.json using npm
         npm version "$NEW_VERSION" --no-git-tag-version
@@ -29,7 +29,7 @@ if [[ "$UPDATE_VERSION" =~ ^[Yy]$ ]]; then
 fi
 
 # Ask for billing path
-read -p "Enter billing path (e.g., ../../traceway-cloud/frontend/src/lib/billing) or leave empty: " BILLING_PATH_INPUT
+read -r -p "Enter billing path (e.g., ../../traceway-cloud/frontend/src/lib/billing) or leave empty: " BILLING_PATH_INPUT
 if [ -n "$BILLING_PATH_INPUT" ]; then
     export BILLING_PATH="$BILLING_PATH_INPUT"
     echo "BILLING_PATH set to: $BILLING_PATH"
@@ -38,14 +38,14 @@ else
 fi
 
 # Ask for cloud mode
-read -p "Enable cloud mode? (y/N): " CLOUD_MODE_INPUT
+read -r -p "Enable cloud mode? (y/N): " CLOUD_MODE_INPUT
 if [[ "$CLOUD_MODE_INPUT" =~ ^[Yy]$ ]]; then
     export CLOUD_MODE=true
     echo "CLOUD_MODE enabled"
 fi
 
 # Ask for Turnstile site key
-read -p "Enter Cloudflare Turnstile site key or leave empty to disable captcha: " TURNSTILE_SITE_KEY_INPUT
+read -r -p "Enter Cloudflare Turnstile site key or leave empty to disable captcha: " TURNSTILE_SITE_KEY_INPUT
 if [ -n "$TURNSTILE_SITE_KEY_INPUT" ]; then
     export PUBLIC_TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY_INPUT"
     echo "Turnstile captcha enabled"
@@ -54,7 +54,7 @@ else
 fi
 
 # Ask for Traceway URL
-read -p "Enter Traceway connection string (e.g., token@https://host/api/report) or leave empty: " TRACEWAY_URL_INPUT
+read -r -p "Enter Traceway connection string (e.g., token@https://host/api/report) or leave empty: " TRACEWAY_URL_INPUT
 if [ -n "$TRACEWAY_URL_INPUT" ]; then
     export TRACEWAY_URL="$TRACEWAY_URL_INPUT"
     echo "Traceway self-monitoring enabled"
@@ -63,7 +63,7 @@ else
 fi
 
 # Ask for sourcemap upload token
-read -p "Enter sourcemap upload token or leave empty to skip upload: " SOURCEMAP_TOKEN_INPUT
+read -r -p "Enter sourcemap upload token or leave empty to skip upload: " SOURCEMAP_TOKEN_INPUT
 
 # Build frontend
 if [[ "${1:-}" = --localdist ]]; then
@@ -76,14 +76,14 @@ npm run build
 # Clean and copy to backend static folder
 rm -rf "$ROOT_DIR/backend/static/dist"
 mkdir -p "$ROOT_DIR/backend/static/dist"
-cp -r "$ROOT_DIR/frontend/build/"* "$ROOT_DIR/backend/static/dist/"
+cp -R "$ROOT_DIR/frontend/build/"* "$ROOT_DIR/backend/static/dist/"
 
 # Cloud embeds dist with the localdist build tag. Leave the checked-in
 # self-hosted dashboard untouched when bundling a Cloud release.
 if [[ "${1:-}" != --localdist ]]; then
     rm -rf "$ROOT_DIR/backend/static/frontend"
     mkdir -p "$ROOT_DIR/backend/static/frontend"
-    cp -r "$ROOT_DIR/frontend/build/"* "$ROOT_DIR/backend/static/frontend/"
+    cp -R "$ROOT_DIR/frontend/build/"* "$ROOT_DIR/backend/static/frontend/"
     echo "Committed frontend copy updated in backend/static/frontend/"
 fi
 

@@ -35,7 +35,8 @@ record McpServer(Catalog catalog, String instanceUrl) {
 
     // Results, in the order Go writes their members.
 
-    private record Initialized(Map<String, Object> capabilities, String instructions, String protocolVersion, Implementation serverInfo) {}
+    private record Initialized(Map<String, Object> capabilities, String instructions, String protocolVersion,
+            Implementation serverInfo) {}
 
     private record Implementation(String name, String title, String version) {}
 
@@ -45,7 +46,8 @@ record McpServer(Catalog catalog, String instanceUrl) {
     private record ToolList(long ttlMs, String cacheScope, List<ListedTool> tools) {}
 
     /** Schemas are written with HTML characters escaped, unlike the texts around them. */
-    private record ListedTool(Effect.Annotations annotations, String description, RawJson inputSchema, String name, RawJson outputSchema) {
+    private record ListedTool(Effect.Annotations annotations, String description, RawJson inputSchema, String name,
+            RawJson outputSchema) {
         ListedTool(Tool tool) {
             this(tool.annotations(), tool.description(), escaped(tool.inputSchema()), tool.name(), escaped(tool.outputSchema()));
         }
@@ -61,9 +63,11 @@ record McpServer(Catalog catalog, String instanceUrl) {
 
     private record Content(String uri, String mimeType, String text) {}
 
-    private record SkillList(@OmitEmpty String resultType, @OmitEmpty long ttlMs, @OmitEmpty String cacheScope, List<SkillEntry> skills) {}
+    private record SkillList(@OmitEmpty String resultType, @OmitEmpty long ttlMs, @OmitEmpty String cacheScope,
+            List<SkillEntry> skills) {}
 
-    private record SkillAnswer(@OmitEmpty String resultType, @OmitEmpty long ttlMs, @OmitEmpty String cacheScope, SkillEntry skill) {}
+    private record SkillAnswer(@OmitEmpty String resultType, @OmitEmpty long ttlMs, @OmitEmpty String cacheScope,
+            SkillEntry skill) {}
 
     private record PromptAnswer(List<PromptMessage> messages) {}
 
@@ -229,7 +233,8 @@ record McpServer(Catalog catalog, String instanceUrl) {
         if (skill == null) {
             throw invalid("No skill is served at " + in.uri());
         }
-        return cacheable(in._meta()) ? new SkillAnswer("complete", SKILLS_TTL_MS, "public", skill) : new SkillAnswer("", 0, "", skill);
+        return cacheable(in._meta()) ? new SkillAnswer("complete", SKILLS_TTL_MS, "public", skill)
+                : new SkillAnswer("", 0, "", skill);
     }
 
     private RawJson prompt(Method.GetPrompt in) throws RpcException {

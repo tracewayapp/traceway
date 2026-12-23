@@ -110,7 +110,8 @@ enum Method {
     record ListTools(@Nullable Map<String, Object> _meta, String cursor) {}
 
     @GoStruct("mcp.CallToolParamsRaw")
-    record CallTool(@Nullable Map<String, Object> _meta, String name, @Nullable RawJson arguments, @Nullable RawJson inputResponses) {}
+    record CallTool(@Nullable Map<String, Object> _meta, String name, @Nullable RawJson arguments,
+            @Nullable RawJson inputResponses) {}
 
     @GoStruct("mcp.ListPromptsParams")
     record ListPrompts(@Nullable Map<String, Object> _meta, String cursor) {}

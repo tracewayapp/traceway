@@ -9,7 +9,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | Go file | Domain | Status | Notes |
 |---|---|---|---|
 | `ack.controller.go` | oncall | done | oncall.AckController |
-| `agent_connection.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `agent_connection.controller.go` | agentauth | done | agentauth.AgentConnectionController |
 | `ai_trace.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `auth.controller.go` | accounts | done | AuthController (login, scoped login, register, login bundle, has-organizations) |
 | `chart.go` | telemetry | todo | routes registered, handler is Stub.todo |
@@ -25,7 +25,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `dashboard_template.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
 | `dashboard_widgets.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
 | `dashboards.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
-| `device_auth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `device_auth.controller.go` | agentauth | done | agentauth.DeviceAuthController; services/authserver is DeviceFlow, RefreshFlow and AuthorizationFlow |
 | `distributed_trace.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `email_preview.controller.go` | alerting | done | alerting.EmailPreviewController |
 | `endpoint.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
@@ -52,8 +52,8 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `notification_channel.controller.go` | alerting | done | alerting.NotificationChannelController, one *Adapter per channel type |
 | `notification_history.controller.go` | alerting | partial | alerting.NotificationHistoryController; FiredNotificationRepository has only its SQLite version, DuckDB and ClickHouse are missing |
 | `notification_rule.controller.go` | alerting | done | alerting.NotificationRuleController |
-| `oauth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `oauth_authorize.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `oauth.controller.go` | agentauth | done | agentauth.sso.SsoController; the login session is sealed with AES-GCM instead of gorilla/securecookie, so a login under way does not survive a switch between the servers |
+| `oauth_authorize.controller.go` | agentauth | done | agentauth.OauthAuthorizeController |
 | `oncall.controller.go` | oncall | done | oncall.OncallController, ScheduleResolver |
 | `opampcontrollers/opamp.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
 | `organization.controller.go` | accounts | done | OrganizationController |
@@ -85,8 +85,8 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `session.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `session_detail.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `session_timeline.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `setup.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `setup_token.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `setup.controller.go` | agentauth | done | agentauth.SetupController, agentauth.SetupPlan |
+| `setup_token.controller.go` | agentauth | done | agentauth.SetupTokenController |
 | `slo.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
 | `sourcemap.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `span_explorer.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
@@ -121,7 +121,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | DiscardOversizedReport | todo | ingest |
 | ingest_prefetch, ingest_admission, use_gzip_decompress | todo | ingest.IngestMiddleware |
 | use_runner_auth | done | monitors.RunnerAuth |
-| use_setup_auth | todo | agentauth.SetupAuth (denies everything) |
+| use_setup_auth | done | agentauth.SetupAuth |
 | self_monitoring | todo |  |
 
 ## Subsystems and workers
@@ -141,7 +141,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | middleware.InitIngestDrain and the ingest admission gates | ingest | todo | ingest.IngestMiddleware pass-through placeholders |
 | services.InitEmail, SendEmail, RenderEmail | core | done | email.EmailService, email.GoTemplate (the html/template subset the templates use), SMTP with STARTTLS/AUTH PLAIN |
 | services.InitTurnstile | accounts | done | accounts.Turnstile |
-| services.InitOAuth (SSO providers) | agentauth | todo |  |
+| services.InitOAuth (SSO providers) | agentauth | done | agentauth.sso.SsoService |
 | PostStartupHooks | core | n/a | Module.start |
 | outbox.StartDrain (+ RegisterSender, RegisterTerminalHook) | alerting | done | outbox.Drain, sending through alerting.Dispatch |
 | oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | done | oncall.Escalator, oncall.Pager |
@@ -154,9 +154,9 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | sourcemapbackfill.Start | ingest | todo |  |
 | GuardBodyReads, ReadHeaderTimeout, MaxBytesReader, head limits (431) | core | done | http.RequestBody, http.HttpServer |
 | configureClientIP, warnOnUntrustedForwardedFor, SecurityHeaders | core | done | http.ClientIp, middleware.ForwardedForWarning, middleware.SecurityHeaders |
-| compressResponses (gzhttp) | core | partial | gzip, Vary and the uncompressed prefixes done; gzhttp prefers zstd when a client offers it, the Java server answers gzip |
+| compressResponses (gzhttp) | core | done | http.Compression: gzip and zstd as gzhttp chooses them, Vary, the uncompressed prefixes |
 | static assets: createSPAHandler, /assets, /_app, favicon, robots, /embed/dashboard, status custom domains | core | done | app.CoreModule; the custom-domain lookup is app.StatusDomains, which monitors installs |
 | /health, /version, /.well-known/* | core | done |  |
-| /mcp, /mcp/write (services/mcpmount) | mcp | partial | bearer check with the resource_metadata challenge done (mcp.McpAuth); the MCP server itself is Stub.todo |
+| /mcp, /mcp/write (services/mcpmount) | mcp | done | mcp.protocol (Streamable HTTP with sessions), mcp.catalog, mcp.tools (cli/pkg/mcpserver and cli/pkg/client); knowledge and skills are packaged from `cli/`; tools call the API through mcp.api.InProcessTransport |
 | notifySystemd, startMigrationHeartbeat | core | todo | no sd_notify |
 | ShutdownOnSignal / Shutdown | core | partial | SIGTERM stops Jetty, then Module.stop in reverse order; worker handoff belongs to each worker |

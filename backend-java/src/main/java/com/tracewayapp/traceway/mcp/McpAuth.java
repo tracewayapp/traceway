@@ -8,7 +8,6 @@ import com.tracewayapp.traceway.auth.Scopes;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,9 +18,6 @@ import java.util.List;
  */
 public final class McpAuth {
     private McpAuth() {}
-
-    /** PATs carry no expiry; the MCP layer still wants one (patExpiryHorizon). */
-    static final Duration PAT_EXPIRY_HORIZON = Duration.ofDays(3650);
 
     public static Handler requireBearer(String path, boolean write) {
         return c -> {
@@ -42,8 +38,7 @@ public final class McpAuth {
                 reject(c, 401, "invalid token", "invalid_token", metadata, write);
                 return;
             }
-            Instant expires = identity.expires() == null ? Instant.now().plus(PAT_EXPIRY_HORIZON) : identity.expires();
-            if (expires.isBefore(Instant.now())) {
+            if (identity.expires() != null && identity.expires().isBefore(Instant.now())) {
                 reject(c, 401, "token expired", "invalid_token", metadata, write);
                 return;
             }

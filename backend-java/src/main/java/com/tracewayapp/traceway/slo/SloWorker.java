@@ -49,9 +49,14 @@ final class SloWorker {
     private int ticks;
 
     SloWorker(Config config) {
+        this(config, Duration.ofSeconds(setting(config.sloComputeTimeoutSecs, 30, 3600)));
+    }
+
+    /** @param timeout how long one objective may take */
+    SloWorker(Config config, Duration timeout) {
         poll = Config.pollSeconds(config.sloPollSeconds, 60);
         threads = setting(config.sloComputeWorkers, 4, 64);
-        timeout = Duration.ofSeconds(setting(config.sloComputeTimeoutSecs, 30, 3600));
+        this.timeout = timeout;
         shards = new Shards(poll);
     }
 
@@ -159,7 +164,7 @@ final class SloWorker {
         }
     }
 
-    private SloHealth.Tick compute(List<Slo> slos, Instant now, long started) {
+    SloHealth.Tick compute(List<Slo> slos, Instant now, long started) {
         long backfillUntil = System.nanoTime() + BACKFILL_BUDGET.toNanos();
         List<Run> runs = slos.stream().map(Run::new).toList();
         long[] phases = new long[3];
@@ -300,6 +305,10 @@ final class SloWorker {
         String name = "SLO " + run.slo.id() + " (" + run.slo.sliKind() + ")";
         Log.error(run.timedOut ? name + " of project " + run.slo.projectId() + " timed out after " + timeout.toSeconds() + "s"
                 : "failed to compute " + name, run.error);
+    }
+
+    int instances() {
+        return shards.instances();
     }
 
     SloHealth health() {

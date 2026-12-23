@@ -13,7 +13,7 @@ import com.tracewayapp.traceway.sdkconfig.SdkConfigCache;
 import com.tracewayapp.traceway.sdkconfig.document.Evaluation;
 import com.tracewayapp.traceway.sdkconfig.document.RenderedSettings;
 import com.tracewayapp.traceway.sdkconfig.document.RuleSet;
-import com.tracewayapp.traceway.sdkconfig.document.SdkFrameworks;
+import com.tracewayapp.traceway.sdkconfig.SdkFrameworks;
 import com.tracewayapp.traceway.util.GzipReader;
 import com.tracewayapp.traceway.util.Uuids;
 
@@ -51,7 +51,7 @@ public final class OpampController {
             return;
         }
         Project project = AuthContext.project(c);
-        if (project == null || !SdkFrameworks.isSupported(project.framework())) {
+        if (project == null || !SdkFrameworks.supportsRemoteConfig(project.framework())) {
             c.json(403, GoJson.error("OpAMP is only available for browser, Flutter, iOS, Android and React Native projects"));
             return;
         }

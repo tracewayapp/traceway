@@ -34,7 +34,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.time.format.DateTimeParseException;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -210,11 +209,7 @@ public final class GoJson {
 
     /** Go's {@code time.Time.UnmarshalJSON}: RFC 3339 with an optional fraction. */
     public static OffsetDateTime parseTime(String s) {
-        try {
-            return OffsetDateTime.parse(s);
-        } catch (DateTimeParseException e) {
-            throw new IllegalArgumentException("parsing time \"" + s + "\" as \"2006-01-02T15:04:05Z07:00\": cannot parse");
-        }
+        return GoTime.parse(s);
     }
 
     // ---- numbers -------------------------------------------------------------------------------------------

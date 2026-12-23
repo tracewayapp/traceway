@@ -9,6 +9,8 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.ingest.client.ClientMetrics;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsHealth;
 import com.tracewayapp.traceway.outbox.Outbox;
+import com.tracewayapp.traceway.slo.SloHealth;
+import com.tracewayapp.traceway.slo.Slos;
 import com.tracewayapp.traceway.telemetry.store.IngestCounters;
 
 import java.util.List;
@@ -52,7 +54,7 @@ public final class HealthDeepController {
                 dropped.values().stream().mapToLong(Long::longValue).sum(), IngestCounters.insertFailures(),
                 IngestCounters.ingestRejections(), IngestCounters.spanTimeFallbacks(), DuckDbStats.read(),
                 part("outbox", Outbox::healthSnapshot), part("synthetics", () -> SyntheticsHealth.get().snapshot()),
-                part("slo", SloHealth::read), ClientMetrics.pipeline().snapshot());
+                part("slo", Slos::health), ClientMetrics.pipeline().snapshot());
         c.json(Db.storage() == Storage.PGCH && !clickhouse.reachable() ? 503 : 200, response);
     }
 

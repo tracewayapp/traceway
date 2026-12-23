@@ -12,6 +12,7 @@ on:
       - "Dockerfile.rust-experimental"
       # Embedded in the Rust server.
       - "backend/app/migrations/**"
+      - "backend/app/symbolicator/sourcemap/scopes/oxc-shim/src/**"
       - ".github/workflows/rust-backend.yml"
   pull_request:
     types: [labeled]

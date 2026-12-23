@@ -49,10 +49,11 @@ RUN mkdir -p /opt/duckdb && if [ "$STORAGE" = duckdb ]; then \
 WORKDIR /app/backend-rust
 
 COPY backend-rust/ ./
-# What the build embeds from the Go backend: migrations, the email templates and the word lists.
+# What the build takes from the Go backend: migrations, the email templates, the word lists and the bundle scan.
 COPY backend/app/migrations/ /app/backend/app/migrations/
 COPY backend/app/services/emailtemplates/ /app/backend/app/services/emailtemplates/
 COPY backend/app/services/contentflag/terms/ /app/backend/app/services/contentflag/terms/
+COPY backend/app/symbolicator/sourcemap/scopes/oxc-shim/src/ /app/backend/app/symbolicator/sourcemap/scopes/oxc-shim/src/
 COPY --from=frontend-builder /app/frontend/build /app/backend/static/frontend/
 
 ENV DUCKDB_LIB_DIR=/opt/duckdb DUCKDB_INCLUDE_DIR=/opt/duckdb

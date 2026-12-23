@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors.runner;
 
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitors.browser.BrowserException;
 import com.tracewayapp.traceway.monitors.browser.Playwright;
 import com.tracewayapp.traceway.monitors.browser.Sandbox;
@@ -24,6 +25,7 @@ import java.util.concurrent.SynchronousQueue;
  */
 public final class Runner {
     static final String VERSION = "1.0.0";
+    private static volatile int exitCode;
     private static final Duration POLL_RETRY = Duration.ofSeconds(5);
     private static final Duration REPORT_RETRY = Duration.ofSeconds(2);
     private static final int REPORT_ATTEMPTS = 3;
@@ -71,10 +73,19 @@ public final class Runner {
                     + "SYNTHETICS_BROWSER_SANDBOX=bwrap before pointing this runner at a shared instance.");
         }
         if (!config.monitoring().isEmpty()) {
-            say("self-monitoring disabled: %s", "TRACEWAY_RUNNER_MONITORING is not supported by this runner yet");
+            try {
+                Monitoring.setup(config.monitoring(), config.name(), VERSION);
+                say("self-monitoring enabled (server name: %s)", config.name());
+            } catch (IllegalArgumentException e) {
+                say("self-monitoring disabled: %s", e.getMessage());
+            }
         }
         Runner runner = new Runner(config, sandbox);
-        Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("shutdown").unstarted(runner::stop));
+        Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("shutdown").unstarted(() -> {
+            runner.stop();
+            // Being asked to stop is no failure: without this the JVM would end with the signal's 143.
+            Runtime.getRuntime().halt(exitCode);
+        }));
         say("traceway-runner %s (%s): polling %s (workers: %d, harness: %s, sandbox: %s)", VERSION, config.name(),
                 config.baseUrl(), config.workers(), config.harness(), sandbox);
         runner.start();
@@ -88,7 +99,8 @@ public final class Runner {
 
     private static void exit(String message) {
         say("%s", message);
-        System.exit(1);
+        exitCode = 1;
+        System.exit(exitCode);
     }
 
     void start() {
@@ -113,6 +125,7 @@ public final class Runner {
             Thread.currentThread().interrupt();
         }
         say("traceway-runner stopped");
+        Monitoring.shutdown(Duration.ofSeconds(5));
     }
 
     // ---- polling ---------------------------------------------------------------------------------------------
@@ -152,7 +165,7 @@ public final class Runner {
                 return;
             }
             try {
-                execute(job);
+                Monitoring.runTask("browser_run", () -> execute(job));
             } catch (RuntimeException e) {
                 // One broken run must not cost the worker.
                 say("run %d (check %d): panicked: %s", job.runId(), job.checkId(), e);
@@ -162,6 +175,8 @@ public final class Runner {
 
     private void execute(RunnerClient.Job job) {
         Duration timeout = Duration.ofSeconds(job.timeoutSeconds() < 5 || job.timeoutSeconds() > 120 ? 60 : job.timeoutSeconds());
+        Monitoring.setAttribute("check_id", job.checkId());
+        Monitoring.setAttribute("run_id", job.runId());
         say("run %d (check %d): executing", job.runId(), job.checkId());
         long started = System.nanoTime();
         RunnerClient.Result result;
@@ -169,9 +184,11 @@ public final class Runner {
             result = result(within(timeout, ctx -> playwright.run(ctx, job.script(), job.env(), timeout)), started);
         } catch (BrowserException e) {
             result = new RunnerClient.Result("down", millisSince(started), "browser run failed to start: " + e.getMessage(), "", "");
+            Monitoring.captureOnSpan("browser run %d (check %d) failed to start".formatted(job.runId(), job.checkId()), e);
         }
         say("run %d (check %d): %s", job.runId(), job.checkId(), result.status());
-        report(job.runId(), result);
+        Monitoring.setAttribute("status", result.status());
+        report(job, result);
     }
 
     private static RunnerClient.Result result(Playwright.Result run, long started) {
@@ -188,7 +205,7 @@ public final class Runner {
     }
 
     /** Tries a few times; after that the server gives the run to somebody else and would drop the result anyway. */
-    private void report(int runId, RunnerClient.Result result) {
+    private void report(RunnerClient.Job job, RunnerClient.Result result) {
         IOException last = null;
         for (int attempt = 0; attempt < REPORT_ATTEMPTS && !stopping; attempt++) {
             if (attempt > 0 && !pause(REPORT_RETRY)) {
@@ -196,7 +213,7 @@ public final class Runner {
             }
             try {
                 within(RunnerClient.RESULT_TIMEOUT, ctx -> {
-                    client.report(ctx, runId, result);
+                    client.report(ctx, job.runId(), result);
                     return null;
                 });
                 return;
@@ -204,7 +221,11 @@ public final class Runner {
                 last = e;
             }
         }
-        say("run %d: failed to report result: %s", runId, last == null ? "the runner is stopping" : last.getMessage());
+        if (last == null) {
+            last = new IOException("the runner is stopping");
+        }
+        say("run %d: failed to report result: %s", job.runId(), last.getMessage());
+        Monitoring.captureOnSpan("failed to report result for run %d (check %d)".formatted(job.runId(), job.checkId()), last);
     }
 
     // ---- stopping --------------------------------------------------------------------------------------------

@@ -1,0 +1,131 @@
+package com.tracewayapp.traceway.sdkconfig;
+
+import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.db.Db;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Semaphore;
+
+/**
+ * Records when a capture reached a client, was applied there and sent its first data. Each stage happens once, so it is
+ * written once per process and never on the request: a poll or an upload only notes it, and one thread writes what was
+ * noted. A write on the request would hold its admission slot while it waits for the single SQLite connection.
+ */
+public final class CaptureProgressRecorder {
+    public enum Stage { DELIVERED, APPLIED, RECEIVED }
+
+    record Key(UUID projectId, UUID captureId, Stage stage) {}
+
+    interface Writer {
+        void write(Map<Key, Instant> batch) throws Exception;
+    }
+
+    /** What may wait for the writer; a stage noted while it is full is noted again by a later poll or upload. */
+    static final int MAX_PENDING = 1024;
+    /** Bounds memory when clients send ids of captures that do not exist; starting over costs one more update per stage. */
+    static final int MAX_RECORDED = 16_384;
+    /** Outlives the longest capture, 24 hours. */
+    private static final Duration RECORDED_TTL = Duration.ofHours(25);
+    private static final Duration PRUNE_INTERVAL = Duration.ofHours(1);
+    private static final Duration ERROR_REPORT_INTERVAL = Duration.ofMinutes(1);
+
+    public static final CaptureProgressRecorder SHARED = new CaptureProgressRecorder(CaptureProgressRecorder::store, Clock.systemUTC());
+
+    private final Writer writer;
+    private final Clock clock;
+    private final Map<Key, Instant> pending = new HashMap<>();
+    private final Map<Key, Instant> recorded = new HashMap<>();
+    private final Semaphore wake = new Semaphore(0);
+    private Instant lastPrune = Instant.EPOCH;
+    private Instant lastError = Instant.EPOCH;
+
+    CaptureProgressRecorder(Writer writer, Clock clock) {
+        this.writer = writer;
+        this.clock = clock;
+    }
+
+    /** Notes that a client reached a stage, stamped with now, and returns at once. A stage already written is ignored. */
+    public void mark(UUID projectId, UUID captureId, Stage stage) {
+        Key key = new Key(projectId, captureId, stage);
+        synchronized (this) {
+            if (recorded.containsKey(key) || pending.containsKey(key) || pending.size() >= MAX_PENDING) {
+                return;
+            }
+            pending.put(key, clock.instant());
+        }
+        wake.release();
+    }
+
+    Thread start() {
+        return Thread.ofVirtual().name("capture-progress").start(() -> {
+            try {
+                while (true) {
+                    wake.acquire();
+                    wake.drainPermits();
+                    drain();
+                }
+            } catch (InterruptedException e) {
+                // Stopped with the module.
+            }
+        });
+    }
+
+    /**
+     * Writes everything pending in one transaction. Entries stay pending meanwhile, so a stage noted again is not queued
+     * twice; a failed batch is dropped and comes back with the next report.
+     */
+    void drain() {
+        Map<Key, Instant> batch;
+        synchronized (this) {
+            batch = Map.copyOf(pending);
+        }
+        if (batch.isEmpty()) {
+            return;
+        }
+        Exception failure = null;
+        try {
+            writer.write(batch);
+        } catch (Exception e) {
+            failure = e;
+        }
+        if (settle(batch, failure == null)) {
+            Log.error("recording progress of " + batch.size() + " capture stages", failure);
+        }
+    }
+
+    /** Returns whether a failure is to be reported. */
+    private synchronized boolean settle(Map<Key, Instant> batch, boolean written) {
+        Instant now = clock.instant();
+        for (Key key : batch.keySet()) {
+            pending.remove(key);
+            if (written) {
+                recorded.put(key, now);
+            }
+        }
+        if (!now.isBefore(lastPrune.plus(PRUNE_INTERVAL))) {
+            recorded.values().removeIf(at -> now.isAfter(at.plus(RECORDED_TTL)));
+            lastPrune = now;
+        }
+        if (recorded.size() > MAX_RECORDED) {
+            recorded.clear();
+        }
+        if (written || now.isBefore(lastError.plus(ERROR_REPORT_INTERVAL))) {
+            return false;
+        }
+        lastError = now;
+        return true;
+    }
+
+    private static void store(Map<Key, Instant> batch) {
+        Db.transaction(tx -> {
+            batch.forEach((key, at) ->
+                    SdkConfigRepository.get().markCaptureProgress(tx, key.projectId, key.captureId, key.stage, at));
+            return null;
+        });
+    }
+}

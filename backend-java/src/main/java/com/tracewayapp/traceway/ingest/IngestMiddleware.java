@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.ingest;
 
-import com.tracewayapp.traceway.app.Stub;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.http.Ctx;
@@ -28,7 +27,13 @@ public final class IngestMiddleware {
                 new AdmissionGate.Rejection("ingest saturated, retry later", "2", IngestCounters::ingestRejected));
         /** A slot costs 64 KB at most and only touches memory, so there are many and none is waited for. */
         static final Handler CLIENT_METRICS = gate("client_metrics",
-                EnvNumber.positive("CLIENT_METRICS_MAX_CONCURRENT", Math.max(CPUS * 64, 256)), Duration.ZERO, new AdmissionGate.Rejection("metrics ingest is busy", "60"));
+                EnvNumber.positive("CLIENT_METRICS_MAX_CONCURRENT", Math.max(CPUS * 64, 256)),
+                Duration.ZERO, new AdmissionGate.Rejection("metrics ingest is busy", "60"));
+        /** A wave of polls must not take slots from ingest. A rejected client keeps its last config, so it may wait a minute. */
+        static final Handler OPAMP = gate("opamp", EnvNumber.positive("OPAMP_MAX_CONCURRENT", Math.max(CPUS * 4, 8)),
+                Duration.ofSeconds(1), new AdmissionGate.Rejection("remote config is busy, retry later", "60"));
+        static final Handler UPLOAD = gate("upload", EnvNumber.positive("UPLOAD_MAX_CONCURRENT", 4),
+                Duration.ofSeconds(30), new AdmissionGate.Rejection("upload queue saturated, retry later", "2"));
 
         private static Handler gate(String name, int capacity, Duration wait, AdmissionGate.Rejection rejection) {
             return new AdmissionGate(name, capacity, AdmissionGate.waitersFor(capacity), wait, rejection);
@@ -49,8 +54,8 @@ public final class IngestMiddleware {
 
     public static final Handler INGEST_ADMISSION = c -> IngestDrain.run(c, Gates.INGEST);
     public static final Handler METRICS_ADMISSION = c -> IngestDrain.run(c, isClient(c) ? Gates.CLIENT_METRICS : Gates.INGEST);
-    public static final Handler OPAMP_ADMISSION = Stub.passThrough("OpampAdmission");
-    public static final Handler UPLOAD_ADMISSION = Stub.passThrough("UploadAdmission");
+    public static final Handler OPAMP_ADMISSION = c -> Gates.OPAMP.handle(c);
+    public static final Handler UPLOAD_ADMISSION = c -> Gates.UPLOAD.handle(c);
     /** Handlers behind it read the body through {@link IngestBody}. */
     public static final Handler USE_GZIP = IngestBody.limitedTo(() -> reportMaxBytes);
 

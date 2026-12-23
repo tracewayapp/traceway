@@ -3,11 +3,19 @@ use base64::Engine;
 
 use subtle::ConstantTimeEq;
 
+/// Go's BrowserMode: anything but the two exact names is off.
+pub fn mode() -> &'static str {
+    match env::var("SYNTHETICS_BROWSER_MODE").as_deref() {
+        Ok("remote") => "remote",
+        Ok("embedded") => "embedded",
+        _ => "off",
+    }
+}
 pub fn remote() -> bool {
-    env::var("SYNTHETICS_BROWSER_MODE").is_ok_and(|s| s.trim().eq_ignore_ascii_case("remote"))
+    mode() == "remote"
 }
 fn embedded() -> bool {
-    env::var("SYNTHETICS_BROWSER_MODE").is_ok_and(|s| s.trim().eq_ignore_ascii_case("embedded"))
+    mode() == "embedded"
 }
 pub fn active() -> bool {
     remote() || embedded()

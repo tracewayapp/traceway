@@ -144,8 +144,7 @@ def serve(binary, directory, secret, *, settings=None):
                 try:
                     c.call("GET", "has-organizations", status=404 if env.get("CLOUD_MODE") == "true" else 200)
                     break
-                # The Rust server takes its port before it migrates, so an early request can also wait too long.
-                except (ConnectionError, TimeoutError):
+                except ConnectionError:
                     c.conn.close()
                     time.sleep(.05)
             else:

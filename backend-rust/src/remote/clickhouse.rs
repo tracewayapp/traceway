@@ -261,7 +261,8 @@ impl Store {
             url,
             user: setting("CLICKHOUSE_USERNAME", "default"),
             password: setting("CLICKHOUSE_PASSWORD", ""),
-            database: setting("CLICKHOUSE_DATABASE", "traceway"),
+            // Unset is the user's default database, as it is for clickhouse-go.
+            database: setting("CLICKHOUSE_DATABASE", ""),
             batches: RefCell::default(),
             partitions: RefCell::default(),
             until: std::cell::Cell::default(),
@@ -346,7 +347,6 @@ impl Store {
             .basic_auth(&self.user, Some(&self.password))
             .header(ACCEPT_ENCODING, "lz4")
             .query(&[
-                ("database", self.database.as_str()),
                 ("date_time_input_format", "best_effort"),
                 ("output_format_json_quote_64bit_integers", "0"),
                 ("output_format_json_validate_utf8", "1"),
@@ -354,6 +354,9 @@ impl Store {
                 ("wait_end_of_query", "1"),
                 ("enable_http_compression", "1"),
             ]);
+        if !self.database.is_empty() {
+            request = request.query(&[("database", &self.database)]);
+        }
         let insert = !data.is_empty();
         if !insert {
             data = sql.as_bytes().to_vec()

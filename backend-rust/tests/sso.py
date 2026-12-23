@@ -1,16 +1,22 @@
-"""Loopback OIDC issuer for browser redirects, setup and account recovery."""
+"""Loopback OIDC issuer for browser redirects, setup and account recovery. With PEER set to a Go server,
+Mixed starts a sign-in on one of the two and finishes it on the other."""
 import base64
 import hashlib
 import hmac
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
+import secrets
 import socket
+import subprocess
+import tempfile
 from threading import Thread
 import time
 import unittest
 from urllib.parse import urlsplit, parse_qs, urlencode
-from server import fresh
+from server import CLICKHOUSE, fresh, serve
 
 SECRET = 'local-sso-' * 4
 
@@ -20,6 +26,10 @@ def encode(data):
 
 
 class Issuer(BaseHTTPRequestHandler):
+    @property
+    def user(self):
+        return getattr(self.server,'user','reader')
+
     def log_message(self,*args):
         pass
 
@@ -33,7 +43,7 @@ class Issuer(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path=='/userinfo':
-            self.send(dict(sub='user',email='reader@example.net',email_verified=True,name='Reader'))
+            self.send(dict(sub=self.user,email=self.user+'@example.net',email_verified=True,name=self.user))
         else:
             url = self.server.url
             self.send(dict(issuer=url, authorization_endpoint=url+getattr(self.server,'login','/login'),token_endpoint=url+'/token',
@@ -41,7 +51,7 @@ class Issuer(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers['content-length']))
-        claims = dict(iss=self.server.url,sub='user',aud='web',exp=int(time.time())+600,iat=int(time.time()))
+        claims = dict(iss=self.server.url,sub=self.user,aud='web',exp=int(time.time())+600,iat=int(time.time()))
         alg = getattr(self.server,'alg','HS256')
         jwt = encode(json.dumps(dict(alg=alg,typ='JWT')).encode())+b'.'+encode(json.dumps(claims).encode())
         sig = encode(hmac.digest(SECRET.encode(),jwt,hashlib.sha256))
@@ -146,6 +156,162 @@ class Sso(unittest.TestCase):
                 location = [h for h in head if h.lower().startswith(b'location: ')]
                 self.assertEqual(len(location), 1, head)
                 self.assertTrue(location[0][10:].startswith(issuer.url.encode()+sent+b'?client_id=web&'), location)
+
+
+class Tunnel(BaseHTTPRequestHandler):
+    """A proxy that opens no connection and remembers the ones asked for."""
+    def log_message(self,*args):
+        pass
+
+    def do_CONNECT(self):
+        self.server.asked.append(self.path)
+        self.send_error(502)
+
+
+class Mixed(unittest.TestCase):
+    attributes = 'Path=/; Expires=; Max-Age={}; HttpOnly;{} SameSite=Lax'
+
+    def setUp(self):
+        self.servers = os.environ['SERVER'], os.getenv('PEER') or os.environ['SERVER']
+        self.issuer = self.listen(Issuer)
+        self.issuer.url = 'http://127.0.0.1:'+str(self.issuer.server_port)
+        self.proxy = self.listen(Tunnel)
+        self.proxy.asked = []
+        self.secret = secrets.token_hex(32)
+        self.home = self.enterContext(tempfile.TemporaryDirectory())
+
+    def listen(self,handler):
+        server = ThreadingHTTPServer(('127.0.0.1',0),handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        Thread(target=server.serve_forever,daemon=True).start()
+        return server
+
+    def up(self,binary,**settings):
+        proxy = 'http://127.0.0.1:'+str(self.proxy.server_port)
+        return serve(binary,Path(self.home),self.secret,settings=dict(
+            OIDC_CLIENT_ID='web',OIDC_CLIENT_SECRET=SECRET,OIDC_DISCOVERY_URL=self.issuer.url+'/discovery',
+            GOOGLE_CLIENT_ID='web',GOOGLE_CLIENT_SECRET=SECRET,GITHUB_CLIENT_ID='web',GITHUB_CLIENT_SECRET=SECRET,
+            HTTPS_PROXY=proxy,**{'APP_BASE_URL':'http://traceway.test',**settings}))
+
+    def visit(self,c,path,jar):
+        """One request of a browser holding these cookies. Returns where it is sent."""
+        conn = HTTPConnection('127.0.0.1',c.conn.port,timeout=15)
+        self.addCleanup(conn.close)
+        conn.request('GET','/api/auth/'+path,headers={'Cookie':'; '.join(k+'='+v for k,v in jar.items())} if jar else {})
+        r = conn.getresponse()
+        r.read()
+        self.cookies = []
+        for line in r.headers.get_all('Set-Cookie') or []:
+            pair, _, rest = line.partition('; ')
+            name, _, value = pair.partition('=')
+            self.cookies.append('; '.join('Expires=' if a.startswith('Expires=') else a for a in rest.split('; ')))
+            if value:
+                jar[name] = value
+            else:
+                jar.pop(name,None)
+        return r.status, urlsplit(r.getheader('Location'))
+
+    def begin(self,c,jar,provider='oidc'):
+        status, to = self.visit(c,'start/'+provider,jar)
+        self.assertEqual(status,307)
+        return parse_qs(to.query)['state'][0]
+
+    def finish(self,c,jar,state,provider='oidc',code='example'):
+        status, to = self.visit(c,'callback/'+provider+'?'+urlencode(dict(state=state,code=code)),jar)
+        self.assertEqual(status,303)
+        return to
+
+    def refused(self,c,jar,state,reason='oauth_failed',**kw):
+        to = self.finish(c,jar,state,**kw)
+        self.assertEqual((to.path,to.query),('/login','error='+reason))
+
+    def signed_in(self,c,jar,state):
+        to = self.finish(c,jar,state)
+        self.assertEqual(to.path,'/auth/callback',to.query)
+        self.assertEqual(jar,{})
+        result = parse_qs(to.fragment)
+        return result['token'][0], result['needsSetup'][0]
+
+    @unittest.skipUnless(CLICKHOUSE,'two servers need PostgreSQL (tests/storage.py case)')
+    def test_finish_elsewhere(self):
+        s = json.loads(os.environ['TEST_DATABASES'])
+        env = dict(PATH=os.environ['PATH'],PGPASSWORD=s['POSTGRES_PASSWORD'],PGHOST=s['POSTGRES_HOST'],
+                   PGPORT=str(s['POSTGRES_PORT']),PGUSER=s['POSTGRES_USERNAME'],PGDATABASE=s['POSTGRES_DATABASE'])
+        with self.up(self.servers[0]) as a, self.up(self.servers[1]) as b:
+            for start, end in ((a,b),(b,a)):
+                with self.subTest(start=self.servers[start is b],end=self.servers[end is b]):
+                    self.finish_elsewhere(start,end,env)
+
+    def finish_elsewhere(self,start,end,env):
+        jar = {}
+        state = self.begin(start,jar)
+        self.assertEqual(self.cookies,[self.attributes.format(600,'')])
+        used = dict(jar)
+        # Neither an address without a code nor a cookie that was changed uses the sign-in up.
+        self.refused(end,dict(jar),state,code='')
+        self.refused(end,{},state)
+        (name, value), = jar.items()
+        self.refused(end,{name:value[:40]+('A' if value[40]!='A' else 'B')+value[41:]},state)
+        token, _ = self.signed_in(end,jar,state)
+        self.assertEqual(self.cookies[-1],self.attributes.format(0,''))
+        for c in (start,end):
+            c.call('GET','me/invitations',token=token)
+            self.refused(c,dict(used),state)
+
+        state = self.begin(start,jar)
+        used = dict(jar)
+        self.refused(end,jar,state[:-4]+'AA==')
+        self.refused(end,used,state)
+
+        jar = {}
+        state = self.begin(start,jar)
+        subprocess.run(['psql','-qX','-c',"UPDATE oauth_sessions SET expires_at=now()"],env=env,check=True)
+        self.refused(end,jar,state)
+
+        # The other providers have fixed addresses: asking for a token is as far as this goes.
+        for provider, host in (('google','oauth2.googleapis.com'),('github','github.com')):
+            jar = {}
+            state = self.begin(start,jar,provider)
+            self.proxy.asked.clear()
+            self.refused(end,dict(jar),state+'A',provider=provider)
+            self.assertEqual(self.proxy.asked,[])
+            jar = {}
+            state = self.begin(start,jar,provider)
+            self.refused(end,jar,state,provider=provider)
+            self.assertIn(host+':443',self.proxy.asked)
+
+    @unittest.skipUnless(CLICKHOUSE,'two servers need PostgreSQL (tests/storage.py case)')
+    def test_setup_and_invitations(self):
+        with self.up(self.servers[0],OAUTH_SESSION_SECRET='another-'*8) as a, \
+                self.up(self.servers[1],OAUTH_SESSION_SECRET='another-'*8) as b:
+            jar = {}
+            owner, needs = self.signed_in(b,jar,self.begin(a,jar))
+            self.assertEqual(needs,'true')
+            made = a.call('POST','auth/finish-setup',dict(organizationName='Lab',timezone='UTC'),token=owner,status=201)
+            org = made['organizations'][0]['id']
+            for start, end in ((a,b),(b,a)):
+                self.issuer.user = 'guest'+str(end.conn.port)
+                self.refused(end,jar,self.begin(start,jar),'invite_required')
+                start.call('POST',f'organizations/{org}/invitations',dict(email=self.issuer.user+'@example.net',role='user'),
+                           token=owner,status=201)
+                guest, needs = self.signed_in(end,jar,self.begin(start,jar))
+                self.assertEqual(needs,'true')
+                invitation, = start.call('GET','me/invitations',token=guest)['invitations']
+                joined = end.call('POST',f"me/invitations/{invitation['id']}/accept",token=guest)
+                self.assertEqual([o['id'] for o in joined['organizations']],[org])
+                self.assertEqual(self.signed_in(end,jar,self.begin(start,jar))[1],'false')
+
+    def test_finish_after_a_switch(self):
+        for start, end in (self.servers,self.servers[::-1]):
+            with self.subTest(start=start,end=end):
+                jar = {}
+                with self.up(start,APP_BASE_URL='https://traceway.test') as c:
+                    state = self.begin(c,jar)
+                    self.assertEqual(self.cookies,[self.attributes.format(600,' Secure;')])
+                with self.up(end,APP_BASE_URL='https://traceway.test') as c:
+                    self.signed_in(c,jar,state)
+                    self.assertEqual(self.cookies[-1],self.attributes.format(0,' Secure;'))
 
 
 if __name__ == '__main__':

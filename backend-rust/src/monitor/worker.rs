@@ -683,11 +683,7 @@ pub fn start(app: &Arc<App>) {
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|n| *n >= 5)
         .unwrap_or(15);
-    let mode = env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_default();
-    let mode = match mode.as_str() {
-        "embedded" | "remote" => mode.as_str(),
-        _ => "off",
-    };
+    let mode = runner::mode();
     let sandbox = match env::var("SYNTHETICS_BROWSER_SANDBOX").as_deref() {
         Ok("bwrap") if mode == "embedded" => "bwrap",
         _ => "off",

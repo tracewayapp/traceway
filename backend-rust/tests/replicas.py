@@ -1,11 +1,15 @@
 """What one replica tells the others on PostgreSQL (tests/storage.py case replicas.Replicas)."""
 import json
 import os
+import secrets
 import subprocess
+import tempfile
+import threading
 import time
 import unittest
+from pathlib import Path
 
-from server import fresh
+from server import fresh, serve
 
 
 @unittest.skipUnless(json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres",
@@ -37,6 +41,25 @@ class Replicas(unittest.TestCase):
             lines = [line for line in heard.splitlines() if "notification" in line]
             self.assertEqual([("project" in x.split('"')[1], c.project in x, second in x) for x in lines],
                              [(True, True, False), (True, True, False), (True, False, True), (False, True, False)], heard)
+
+    def test_two_first_starts(self):
+        """ClickHouse applies a migration twice unless one server waits for the other."""
+        binaries = os.environ["SERVER"], os.getenv("PEER") or os.environ["SERVER"]
+        secret, failed = secrets.token_hex(32), []
+
+        def start(binary):
+            try:
+                with tempfile.TemporaryDirectory() as home, serve(binary, Path(home), secret):
+                    pass
+            except Exception as e:
+                failed.append(f"{binary}: {e}")
+
+        threads = [threading.Thread(target=start, args=(b,)) for b in binaries]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(failed, [])
 
 
 if __name__ == "__main__":

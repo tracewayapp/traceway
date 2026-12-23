@@ -2,6 +2,9 @@ use super::*;
 use plan::field;
 use reqwest::blocking::Client;
 
+mod pending;
+pub use pending::COOKIE;
+
 fn setting(k: &str) -> String {
     env::var(k).unwrap_or_default()
 }
@@ -248,9 +251,6 @@ fn query_escape(s: &str) -> String {
 fn failed(c: &Call, reason: &str) -> Response {
     redirect(format!("{}/login?error={reason}", c.base))
 }
-fn binding(provider: &str, state: &str, cookie: &str) -> String {
-    auth::hash(&format!("{provider}\n{state}\n{cookie}"))
-}
 pub fn browser(app: &App, c: &Call) -> Result<Response> {
     let start = c.path.starts_with("auth/start/");
     let name = c.path.rsplit('/').next().unwrap();
@@ -269,7 +269,6 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
                 .flat_map(|_| *Uuid::new_v4().as_bytes())
                 .collect::<Vec<_>>(),
         );
-        let cookie = auth::opaque("");
         let callback = provider.callback(c);
         let mut params = [
             ("client_id", provider.id.as_str()),
@@ -293,42 +292,32 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
                 .collect::<Vec<_>>()
                 .join("&")
         );
-        let db = app.db()?;
-        db.execute("DELETE FROM oauth_sessions WHERE expires_at<=?", [now()])?;
-        db.execute(
-            "INSERT INTO oauth_sessions(id,data,expires_at) VALUES(?,?,?)",
-            params![
-                binding(name, &state, &cookie),
-                name.as_bytes(),
-                stamp(Utc::now() + chrono::Duration::minutes(10))
-            ],
-        )?;
-        let secure = if c.base.starts_with("https://") {
-            "; Secure"
-        } else {
-            ""
-        };
+        let cookie = pending::start(app, c, name, &url)?;
         let mut response = frontend::redirect(&c.method, StatusCode::TEMPORARY_REDIRECT, &url);
-        response.headers_mut().insert(
-            "set-cookie",
-            format!("tw_sso={cookie}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax{secure}")
-                .parse()
-                .map_err(internal)?,
-        );
+        response
+            .headers_mut()
+            .insert("set-cookie", cookie.parse().map_err(internal)?);
         return Ok(response);
     }
     let code = get(&c.query, "code");
-    let state = get(&c.query, "state");
-    if code.is_empty()
-        || state.is_empty()
-        || c.sso_cookie.is_empty()
-        || app.db()?.execute(
-            "DELETE FROM oauth_sessions WHERE id=? AND expires_at>?",
-            params![binding(name, state, &c.sso_cookie), now()],
-        )? != 1
-    {
+    if code.is_empty() {
         return fail();
     }
+    let Some(matches) = pending::take(app, c, name, get(&c.query, "state"))? else {
+        return fail();
+    };
+    let mut response = if matches {
+        complete(app, c, provider, code)?
+    } else {
+        failed(c, "oauth_failed")
+    };
+    let cookie = pending::cleared(c).parse().map_err(internal)?;
+    response.headers_mut().insert("set-cookie", cookie);
+    Ok(response)
+}
+fn complete(app: &App, c: &Call, provider: &Provider, code: &str) -> Result<Response> {
+    let name = provider.name;
+    let fail = || Ok(failed(c, "oauth_failed"));
     let Ok(info) = provider.exchange(c, code) else {
         return fail();
     };

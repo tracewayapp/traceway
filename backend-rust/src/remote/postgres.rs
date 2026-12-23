@@ -40,7 +40,7 @@ impl Store {
         result
     }
     fn dial(read_only: bool) -> Result<Self> {
-        let opts = [
+        let mut opts = vec![
             ("host", setting("POSTGRES_HOST", "localhost")),
             ("port", setting("POSTGRES_PORT", "5432")),
             ("user", setting("POSTGRES_USERNAME", "traceway")),
@@ -56,6 +56,14 @@ impl Store {
             ("keepalives_count", "3".into()),
             ("tcp_user_timeout", "60000".into()),
         ];
+        // lib/pq verifies against the system's authorities unless PGSSLROOTCERT names others; libpq
+        // refuses to connect without a file in the home directory.
+        if setting("POSTGRES_SSLMODE", "").starts_with("verify-")
+            && setting("PGSSLROOTCERT", "").is_empty()
+            && let Some(file) = crate::egress::root_file()
+        {
+            opts.push(("sslrootcert", file));
+        }
         let conn = libpq::Connection::with_params(
             &opts.iter().map(|(k, v)| (*k, v.as_str())).collect(),
             false,

@@ -14,6 +14,9 @@ case_test service_auth.Credentials.test_disabled
 case_test rate_limits.Limits.test_windows
 case_test rate_limits.Limits.test_shared_oauth
 case_test shards.Leases
+for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/settings.py); do
+    case_test "settings.Settings.$test"
+done
 case_test replicas.Replicas
 case_test crash.Crash
 case_test parity_ops_moveover
@@ -22,6 +25,10 @@ for test in outage.Outage.test_{a_moment_without_clickhouse_loses_no_insert,a_sl
     case_test "$test"
 done
 if [[ -n ${PEER:-} ]]; then
+    PEER="$(realpath "$PEER")" case_test replicas.Replicas.test_two_first_starts
+    for test in finish_elsewhere setup_and_invitations finish_after_a_switch; do
+        PEER="$(realpath "$PEER")" case_test "sso.Mixed.test_$test"
+    done
     SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases
     SHARD_PEER="$(realpath "$PEER")" case_test crash.Crash
     GO_SERVER="$(realpath "$PEER")" case_test upgrade.Upgrade
@@ -39,7 +46,8 @@ for test in client_logs.Quotas.test_{log_budget,native_messages} parity_ingest.I
             issues.Issues.test_grouping native.Native.test_{ingest,what_go_reads_is_no_refusal} symbols.Symbols.test_{debug_id_and_rotation,replay,stale_index,large_upload} \
             monitors.Monitors.test_{list_order,incident,issue_notifications} queries.Queries.test_{promql,promql_operators} tokens.Tokens.test_write_scope device.Device.test_{approval,pkce} \
             mobile.Mobile.test_{android,otel,grouping} dwarf.Dwarf.test_{ios,fat,dart,flutter} channels.Channels.test_{validation,delivery,ack_link} probes.Probes.test_{https,tcp,restricted} runner.Runner.test_{disabled,remote} queries.Queries.test_{logql,logql_pipelines} \
-            search_literals.Literals.test_{history,pages,logs} ch_monitor.Reporter.test_disks self_monitoring.Stores self_monitoring.ChildSpans self_monitoring.StoreErrors; do
+            search_literals.Literals.test_{history,pages,logs} ch_monitor.Reporter.test_disks self_monitoring.Stores self_monitoring.ChildSpans self_monitoring.StoreErrors \
+            shutdown.Shutdown.test_closed_while_migrating; do
     case_test "$test"
 done
 # Query paths: TraceQL, PromQL, LogQL and the lists read from ClickHouse.

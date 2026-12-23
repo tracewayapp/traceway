@@ -174,6 +174,13 @@ pub fn check_settings() -> anyhow::Result<()> {
     }
     match env::var("SYMBOLICATOR_PARSER").unwrap_or_default().as_str() {
         "" | "goja" => Ok(()),
+        // A Go server built with it runs with this set, and the same file has to start this one.
+        "oxc" => {
+            eprintln!(
+                "WARNING: SYMBOLICATOR_PARSER=oxc is not available in this build; function names use its own parser"
+            );
+            Ok(())
+        }
         other => anyhow::bail!(
             "symbolicator parser init failed: scopes: unknown bundle parser {other:?} (available: goja)"
         ),

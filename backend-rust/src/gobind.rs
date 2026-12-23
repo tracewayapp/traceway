@@ -369,7 +369,7 @@ pub fn time(s: &str) -> Checked<DateTime<Utc>> {
 }
 /// The character at the start of `rest` as Go's JSON decoder names it: strconv.Quote of the rune
 /// in single quotes, or of the byte when it does not start valid UTF-8.
-fn quote_char(rest: &[u8]) -> String {
+pub fn quote_char(rest: &[u8]) -> String {
     let len = rest
         .first()
         .map_or(1, |&c| match c {
@@ -390,7 +390,7 @@ fn quote_char(rest: &[u8]) -> String {
     };
     format!("'{inner}'")
 }
-fn go_escape(c: char) -> String {
+pub fn go_escape(c: char) -> String {
     match c {
         '\\' => "\\\\".into(),
         '\x07' => "\\a".into(),
@@ -736,28 +736,6 @@ pub fn finite(body: &[u8]) -> Option<Vec<u8>> {
         }
     }
     (at > 0).then(|| [&out[..], &body[at..]].concat())
-}
-/// The text of the first JSON token of a valid body, as protojson quotes it in its errors.
-pub fn first_token(body: &[u8]) -> String {
-    let body = body.trim_ascii_start();
-    let end = match body.first() {
-        Some(b'"') => {
-            let mut scan = Scan {
-                b: body,
-                i: 1,
-                numbers: vec![],
-                depth: 0,
-            };
-            let _ = scan.string();
-            scan.i
-        }
-        Some(b'[' | b'{') => 1,
-        _ => body
-            .iter()
-            .position(|c| !c.is_ascii_alphanumeric() && !matches!(c, b'-' | b'+' | b'.'))
-            .unwrap_or(body.len()),
-    };
-    String::from_utf8_lossy(&body[..end]).into_owned()
 }
 /// The body with every `-0` written as `0`: serde reads `-0` as a float, which no integer field
 /// takes, where Go reads it into an integer as 0. `None` when there is none.

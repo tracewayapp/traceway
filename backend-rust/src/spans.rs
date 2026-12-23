@@ -329,7 +329,7 @@ pub fn export(
                         rejected += i64::from(insert == 0);
                         continue;
                     }
-                    let day = s.start_time_unix_nano / 86_400_000_000_000;
+                    let day = day(s);
                     if inserts.get(&day).copied().unwrap_or(0) != insert {
                         continue;
                     }

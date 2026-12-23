@@ -229,7 +229,7 @@ final class Executor {
                 return;
             }
         }
-        release(Duration.ofNanos(Math.max(0, deadline - System.nanoTime())));
+        release(deadline);
     }
 
     /** Waits on this monitor until the condition holds; false when the time is over first. */
@@ -244,24 +244,37 @@ final class Executor {
         return true;
     }
 
-    /** On a thread of its own, because waiting for the database connection has no limit that fits a shutdown. */
-    private void release(Duration limit) {
+    /**
+     * On a thread of its own, because waiting for the database connection has no limit that fits a shutdown. The interrupt
+     * only ends the wait early: a connection can be handed over just before it arrives, so the clock decides whether the
+     * runs go back.
+     */
+    private void release(long deadline) {
         Thread release = Thread.ofVirtual().start(() -> {
             try {
-                Db.main().withHandle(h -> {
-                    CheckRunRepository.get().releaseClaimedBy(h, owner, Instant.now(), limit);
-                    return null;
+                Db.main().inTransaction(tx -> {
+                    CheckRunRepository.get().releaseClaimedBy(tx, owner, Instant.now(), timeLeft(deadline));
+                    return timeLeft(deadline);
                 });
             } catch (RuntimeException e) {
                 Log.error("failed to release claimed synthetic runs on shutdown", e);
             }
         });
         try {
-            if (!release.join(limit)) {
+            if (!release.join(Duration.ofNanos(Math.max(0, deadline - System.nanoTime())))) {
                 release.interrupt();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** Throws once the deadline has passed, which rolls back the transaction it is called in. */
+    private static Duration timeLeft(long deadline) {
+        long left = deadline - System.nanoTime();
+        if (left <= 0) {
+            throw new IllegalStateException(CallContext.DEADLINE_EXCEEDED);
+        }
+        return Duration.ofNanos(left);
     }
 }

@@ -15,6 +15,7 @@ import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.middleware.Cors;
 import com.tracewayapp.traceway.middleware.RateLimit;
 import com.tracewayapp.traceway.middleware.Transactional;
+import com.tracewayapp.traceway.ops.retention.PruneWorker;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Duration;

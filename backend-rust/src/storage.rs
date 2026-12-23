@@ -6,6 +6,7 @@ use reqwest::{
     blocking::{Client, RequestBuilder, Response},
 };
 use rusty_s3::{Bucket, S3Action, UrlStyle};
+use std::os::unix::fs::PermissionsExt;
 use std::{
     env, fs,
     io::{ErrorKind, Write},
@@ -138,7 +139,9 @@ pub fn write(key: impl AsRef<Path>, data: &[u8]) -> Result<()> {
         let file = root().join(key);
         let dir = file.parent().context("missing object parent")?;
         fs::create_dir_all(dir)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        let mut tmp = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o644))
+            .tempfile_in(dir)?;
         tmp.write_all(data)?;
         tmp.persist(file)?;
     }

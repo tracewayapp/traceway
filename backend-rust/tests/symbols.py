@@ -1,5 +1,6 @@
 """Verify JS stack symbolication via the upload and issue APIs."""
 import json
+import os
 from pathlib import Path
 import random
 import statistics
@@ -17,6 +18,7 @@ RESOLVED = "Error: boom\nabcd()\n    tests/fixtures/simple/original.js:2:10"
 
 class Symbols(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
         self.c = self.enterContext(fresh())
         self.c.register(framework="react")
         self.token = self.rotate()
@@ -147,6 +149,11 @@ class Symbols(unittest.TestCase):
                 (maps/f"{name}.js.tw").write_bytes(content)
                 self.assertIn(function, self.stack(frame.replace("app.js", name+".js") + f"\nmain()\n    {name}.html:1:1")[0])
                 self.assertEqual((maps/f"{name}.js.tw").read_bytes(), content if name == "other" else built)
+
+    def test_file_mode(self):
+        """A server running as another user has to be able to read a file, whichever server wrote it."""
+        self.upload("app.js")
+        self.assertEqual(self.stored("sourcemaps", self.c.project, "app.js.map").stat().st_mode & 0o777, 0o644)
 
     def test_replay(self):
         from issues import batch, ID, PATH

@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.http;
 
 import com.tracewayapp.traceway.config.Log;
 import org.eclipse.jetty.http.HttpCompliance;
+import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.PreEncodedHttpField;
@@ -324,6 +325,9 @@ public final class HttpServer {
                 String value = v.replace('\r', ' ').replace('\n', ' ');
                 if (value.chars().anyMatch(ch -> ch < ' ' || ch == 0x7f)) {
                     to.add(new PreEncodedHttpField(e.getKey(), value));
+                } else if (value.equals("keep-alive")) {
+                    // Jetty leaves out a known header that says nothing new, so it must not recognize this one.
+                    to.add(new HttpField(null, e.getKey(), value));
                 } else {
                     to.add(e.getKey(), value);
                 }

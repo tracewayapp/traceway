@@ -546,6 +546,29 @@ pub fn winning(scope: &str) -> String {
         "(SELECT *,row_number() OVER (PARTITION BY project_id,trace_id,span_id ORDER BY duration DESC,otlp DESC) AS version FROM spans_v2 WHERE {scope}) WHERE version=1"
     )
 }
+/// The exact start of a stored span: ClickHouse keeps `recorded_at` in whole seconds.
+pub const START: &str = if cfg!(any(feature = "pgch", feature = "duckdb")) {
+    "start_time_unix_nano"
+} else {
+    "CAST(start_time_unix_nano AS INTEGER)"
+};
+/// Reads a `START` column.
+pub fn started(r: &telemetry::Row, column: &str) -> telemetry::Result<DateTime<Utc>> {
+    #[cfg(feature = "duckdb")]
+    let nanos = r.get::<_, u64>(column)?;
+    #[cfg(not(feature = "duckdb"))]
+    let nanos = match r.get::<_, rusqlite::types::Value>(column)? {
+        rusqlite::types::Value::Text(s) => s.parse().unwrap_or_default(),
+        rusqlite::types::Value::Integer(n) => n.max(0) as u64,
+        rusqlite::types::Value::Real(n) => n as u64,
+        _ => 0,
+    };
+    Ok(DateTime::from_timestamp(
+        (nanos / 1_000_000_000) as i64,
+        (nanos % 1_000_000_000) as u32,
+    )
+    .unwrap_or_default())
+}
 pub fn topology(r: &telemetry::Row, preview: bool) -> telemetry::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     let at = display_date(s("recorded_at")?);
@@ -556,7 +579,7 @@ pub fn topology(r: &telemetry::Row, preview: bool) -> telemetry::Result<Value> {
         row["parentSpanId"] = json!(parent)
     }
     row["name"] = json!(s("name")?);
-    row["startTime"] = json!(at);
+    row["startTime"] = json!(display_date(stamp(started(r, "start_time_unix_nano")?)));
     row["duration"] = json!(r.get::<_, i64>("duration")?);
     row["recordedAt"] = json!(at);
     for (col, key) in [("span_kind", "spanKind"), ("status_code", "statusCode")] {
@@ -809,10 +832,10 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         )
         .map_err(|e| unread(e, until))?;
     let order = match q.order_by.as_str() {
-        "duration desc" => "duration DESC,recorded_at DESC",
-        "duration asc" => "duration,recorded_at DESC",
-        "start_time asc" => "recorded_at,span_id",
-        _ => "recorded_at DESC,span_id DESC",
+        "duration desc" => format!("duration DESC,{START} DESC"),
+        "duration asc" => format!("duration,{START} DESC"),
+        "start_time asc" => format!("{START},span_id"),
+        _ => format!("{START} DESC,span_id DESC"),
     };
     let read = || {
         db.prepare(&format!(

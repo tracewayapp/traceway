@@ -3,7 +3,10 @@ package com.tracewayapp.traceway.symbolication;
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.db.Repositories;
+import com.tracewayapp.traceway.ops.health.SymbolCacheStats;
 import com.tracewayapp.traceway.storage.ObjectStore;
+import com.tracewayapp.traceway.symbolication.cache.CacheStats;
 import com.tracewayapp.traceway.symbolication.service.SymbolFileIdentity;
 import com.tracewayapp.traceway.symbolication.service.UploadedSymbols;
 import com.tracewayapp.traceway.symbolication.upload.SymbolFileReader;
@@ -37,6 +40,14 @@ public final class SymbolicationModule implements Module {
         Symbolicator.install(symbols);
         UploadListener.install(symbols);
         SymbolFileReader.install(new SymbolFileIdentity());
+        Repositories.register(SymbolCacheStats.Source.class, () -> healthOf(symbols.stats()));
+    }
+
+    private static SymbolCacheStats healthOf(UploadedSymbols.Stats stats) {
+        CacheStats cache = stats.cache();
+        return new SymbolCacheStats(cache.entries(), cache.bytes(), cache.negativeEntries(), cache.lastLoadMillis(),
+                stats.warmupBacklog(), cache.hits(), cache.misses(), cache.evictions(), cache.failures(), cache.notFound(),
+                cache.negativeHits(), stats.storeHits(), stats.builds(), stats.warmupDropped(), cache.onDisk());
     }
 
     private static UploadedSymbols open(Config config) {

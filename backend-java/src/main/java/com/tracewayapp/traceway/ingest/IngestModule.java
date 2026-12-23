@@ -20,6 +20,9 @@ import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.SqlMetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.report.ReportHandler;
 import com.tracewayapp.traceway.middleware.Cors;
+import com.tracewayapp.traceway.sdkconfig.CaptureProgressRecorder;
+import com.tracewayapp.traceway.sdkconfig.SdkConfigCache;
+import com.tracewayapp.traceway.sdkconfig.opamp.OpampController;
 import com.tracewayapp.traceway.telemetry.store.AiTraceRepository;
 import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
 import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
@@ -94,6 +97,8 @@ public final class IngestModule implements Module {
 
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
+        OpampController opamp = new OpampController(SdkConfigCache.SHARED, CaptureProgressRecorder.SHARED,
+                app.config().opampHeartbeatSeconds());
         api.options("/report", Cors.CORS_REPORT);
         api.post("/report", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_REPORT_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMiddleware.USE_GZIP, new ReportHandler());
         api.options("/recordings", Cors.CORS_REPORT);
@@ -109,7 +114,7 @@ public final class IngestModule implements Module {
         api.post("/otel/v1/logs", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, new LogExport());
         api.post("/otel/v1development/profiles", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, Stub.todo("otelcontrollers.OtelController.ExportProfiles"));
         api.options("/otel/v1/opamp", Cors.OPAMP_CORS);
-        api.post("/otel/v1/opamp", Cors.OPAMP_CORS, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.OPAMP_ADMISSION, Stub.todo("opampcontrollers.OpampController.Poll"));
+        api.post("/otel/v1/opamp", Cors.OPAMP_CORS, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.OPAMP_ADMISSION, opamp::poll);
         api.post("/sourcemaps/upload", ServiceAuth.USE_SOURCE_MAP_AUTH, IngestMiddleware.UPLOAD_ADMISSION, Stub.todo("SourceMapController.Upload"));
         api.post("/symbols/upload", ServiceAuth.USE_SOURCE_MAP_AUTH, IngestMiddleware.UPLOAD_ADMISSION, Stub.todo("SymbolsController.Upload"));
     }

@@ -386,7 +386,7 @@ public final class JsonSyntax {
         return new SyntaxException("invalid character '" + shown + "' " + context);
     }
 
-    /** Go's {@code %#q}: in back quotes when the text allows it. */
+    /** The way encoding/json shows a sequence: in back quotes when every character can be seen, else like strconv.Quote. */
     private String quoteSequence(int start, int end) {
         StringBuilder quoted = new StringBuilder();
         boolean raw = true;
@@ -398,7 +398,9 @@ public final class JsonSyntax {
                 continue;
             }
             String character = new String(text, i, length, StandardCharsets.UTF_8);
-            raw &= !(character.equals("`") || (text[i] >= 0 && text[i] < 0x20 && text[i] != '\t') || text[i] == 0x7f);
+            int code = character.codePointAt(0);
+            raw &= code != '`' && code != 0xfffd && code != 0xad && !Character.isISOControl(code)
+                    && !Character.isWhitespace(code) && !Character.isSpaceChar(code);
             quoted.append(character.equals("\"") ? "\\\"" : escaped(character));
             i += length;
         }

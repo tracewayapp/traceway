@@ -20,23 +20,44 @@ import java.util.Map;
  * Go's {@code json.Decoder} with {@code DisallowUnknownFields} over the records of this package. A document is refused with
  * the first problem in document order and Go's words for it, since the dashboard shows them, and a name that comes twice is
  * decoded into what the first one left, as Go does.
+ *
+ * <p>{@link #decodeReported} reads what clients report instead, where a name this server does not know is skipped.
  */
 final class DocumentDecoder {
     private final JsonParser json;
     private final String root;
+    private final boolean skipsUnknown;
 
-    private DocumentDecoder(JsonParser json, String root) {
+    private DocumentDecoder(JsonParser json, String root, boolean skipsUnknown) {
         this.json = json;
         this.root = root;
+        this.skipsUnknown = skipsUnknown;
     }
 
     /** @throws InvalidDocumentException with the message of Go's decode error */
     static <T extends Record> T decode(String text, Class<T> type) throws InvalidDocumentException {
         try (JsonParser json = GoJson.MAPPER.getFactory().createParser(text)) {
-            DocumentDecoder decoder = new DocumentDecoder(json, type.getSimpleName());
+            DocumentDecoder decoder = new DocumentDecoder(json, type.getSimpleName(), false);
             json.nextToken();
             Object empty = decoder.zero(type);
             return type.cast(json.currentToken() == JsonToken.VALUE_NULL ? empty : decoder.record(type, empty, ""));
+        } catch (IOException e) {
+            throw new InvalidDocumentException(String.valueOf(e.getMessage()));
+        }
+    }
+
+    /** Reads one array and nothing after it, like {@code json.Unmarshal}. */
+    static <T extends Record> List<T> decodeReported(String text, Class<T> element) throws InvalidDocumentException {
+        try (JsonParser json = GoJson.MAPPER.getFactory().createParser(text)) {
+            if (json.nextToken() != JsonToken.START_ARRAY) {
+                throw new InvalidDocumentException("not an array");
+            }
+            List<T> items = new DocumentDecoder(json, element.getSimpleName(), true).list(element, element, null, "").stream()
+                    .map(element::cast).toList();
+            if (json.nextToken() != null) {
+                throw new InvalidDocumentException("more than one value");
+            }
+            return items;
         } catch (IOException e) {
             throw new InvalidDocumentException(String.valueOf(e.getMessage()));
         }
@@ -109,6 +130,11 @@ final class DocumentDecoder {
         while (json.nextToken() != JsonToken.END_OBJECT) {
             String name = json.currentName();
             int field = find(fields, name);
+            if (field < 0 && skipsUnknown) {
+                json.nextToken();
+                json.skipChildren();
+                continue;
+            }
             if (field < 0) {
                 throw new InvalidDocumentException("json: unknown field " + GoQuote.quote(name));
             }

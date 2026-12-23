@@ -21,7 +21,7 @@ struct Report {
 #[serde(default, rename_all = "camelCase")]
 struct Frame {
     traces: Option<Vec<Option<Run>>>,
-    metrics: Option<Vec<Metric>>,
+    metrics: Option<Vec<Option<Metric>>>,
     stack_traces: Option<Vec<Exception>>,
     sessions: Option<Vec<Session>>,
     session_recordings: Option<Vec<Option<Segment>>>,
@@ -32,12 +32,14 @@ struct Run {
     id: String,
     endpoint: String,
     is_task: bool,
+    #[serde(deserialize_with = "time")]
     recorded_at: Option<DateTime<Utc>>,
     duration: i64,
     status_code: i64,
     body_size: i64,
     #[serde(rename = "clientIP")]
     client_ip: String,
+    #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
     spans: Option<Vec<Option<Child>>>,
 }
@@ -48,7 +50,9 @@ struct Child {
     parent_span_id: String,
     name: String,
     duration: i64,
+    #[serde(deserialize_with = "time")]
     start_time: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
 }
 #[derive(Default, Deserialize)]
@@ -56,7 +60,9 @@ struct Child {
 struct Metric {
     name: String,
     value: f64,
+    #[serde(deserialize_with = "texts")]
     tags: Option<Fields>,
+    #[serde(deserialize_with = "time")]
     recorded_at: Option<DateTime<Utc>>,
 }
 #[derive(Default, Deserialize)]
@@ -65,10 +71,13 @@ struct Exception {
     trace_id: Option<String>,
     session_id: Option<String>,
     stack_trace: String,
+    #[serde(deserialize_with = "texts")]
     debug_ids: Option<Fields>,
     is_task: bool,
     is_message: bool,
+    #[serde(deserialize_with = "time")]
     recorded_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
     session_recording_id: Option<String>,
 }
@@ -76,8 +85,11 @@ struct Exception {
 #[serde(default, rename_all = "camelCase")]
 struct Session {
     id: String,
+    #[serde(deserialize_with = "time")]
     started_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "time")]
     ended_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
 }
 #[derive(Default, Deserialize, serde::Serialize)]
@@ -187,7 +199,7 @@ fn recording_preserves_raw_fields_and_go_timestamp_precision() {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Recordings {
-    #[serde(rename = "debugIds")]
+    #[serde(rename = "debugIds", deserialize_with = "texts")]
     debug_ids: Option<Fields>,
     segments: Vec<Option<Segment>>,
 }
@@ -197,7 +209,28 @@ fn year_one() -> DateTime<Utc> {
     DateTime::from_timestamp_secs(-62_135_596_800).unwrap_or_default()
 }
 fn recorded(t: Option<DateTime<Utc>>) -> String {
-    stamp(t.unwrap_or_else(year_one))
+    let t = t.unwrap_or_else(year_one);
+    // The Go server's ClickHouse client writes the zero time as 1970.
+    if cfg!(feature = "pgch") && t == year_one() {
+        return stamp(DateTime::UNIX_EPOCH);
+    }
+    stamp(t)
+}
+fn time<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> std::result::Result<Option<DateTime<Utc>>, D::Error> {
+    let text = Option::<String>::deserialize(de)?;
+    text.map(|s| gobind::time(&s).map_err(serde::de::Error::custom))
+        .transpose()
+}
+/// A `map[string]string`, where a null is the empty string.
+fn texts<'de, D: serde::Deserializer<'de>>(de: D) -> std::result::Result<Option<Fields>, D::Error> {
+    let fields = Option::<BTreeMap<String, Option<String>>>::deserialize(de)?;
+    Ok(fields.map(|f| {
+        f.into_iter()
+            .map(|(k, v)| (k, v.unwrap_or_default()))
+            .collect()
+    }))
 }
 fn id(s: &str) -> Option<Uuid> {
     Uuid::parse_str(s).ok().filter(|v| !v.is_nil())
@@ -309,6 +342,11 @@ impl Batch<'_, '_> {
         }
         .encode_to_vec();
         node.fields.remove("traceway.debug_ids");
+        if let Some(session) = node.fields.get_mut("session.id")
+            && let Ok(id) = Uuid::parse_str(session)
+        {
+            *session = id.to_string()
+        }
         let at = if start == 0 || start > 4_294_967_295_000_000_000 {
             now()
         } else {
@@ -873,7 +911,13 @@ pub fn ingest(
             }
         }
         drop(resolving);
-        for m in frame.metrics.into_iter().flatten().filter(|_| allowed.data) {
+        for m in frame
+            .metrics
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|_| allowed.data)
+        {
             let mut tags = m.tags.unwrap_or_default();
             if !batch.server.is_empty() {
                 tags.insert("server_name".into(), batch.server.to_owned());

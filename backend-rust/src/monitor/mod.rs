@@ -391,7 +391,7 @@ fn save_check(
         db.execute("INSERT INTO synthetic_checks(project_id,name,check_type,enabled,interval_seconds,timeout_seconds,config,failure_threshold,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?9,?9,?9)",
             params![project,name,kind,enabled,interval,timeout,config,threshold,at])?;
     } else {
-        db.execute("UPDATE synthetic_checks SET name=?,enabled=?,interval_seconds=?,timeout_seconds=?,config=?,failure_threshold=?,updated_at=? WHERE id=? AND project_id=?",params![name,enabled,interval,timeout,config,threshold,at,id,project])?;
+        db.execute("UPDATE synthetic_checks SET name=?,enabled=?,interval_seconds=?,timeout_seconds=?,config=?,failure_threshold=?,updated_at=?7,next_run_at=?7 WHERE id=? AND project_id=?",params![name,enabled,interval,timeout,config,threshold,at,id,project])?;
         if !enabled && old["enabled"] == true {
             db.execute(
                 "DELETE FROM check_runs WHERE check_id=? AND status='queued' AND claimed_by=''",

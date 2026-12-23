@@ -1,0 +1,77 @@
+"""Work another instance began or left behind: runs, incidents, pages and deliveries that Go and Rust share."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import threading
+import time
+import unittest
+
+from cancellation import DatabaseCase
+from server import PAGE, fresh, iso
+
+POSTGRES = "POSTGRES_HOST" in os.getenv("TEST_DATABASES", "")
+FAST = dict(SYNTHETICS_POLL_SECONDS="5", OUTBOX_POLL_SECONDS="5", ONCALL_POLL_SECONDS="5")
+
+
+class Receiver(BaseHTTPRequestHandler):
+    def answer(self):
+        self.rfile.read(int(self.headers.get("content-length") or 0))
+        self.server.hits.append(self.path)
+        time.sleep(4 if self.path == "/slow" else 0)
+        self.send_response(200)
+        self.send_header("content-length", "0")
+        self.end_headers()
+    do_GET = do_POST = answer
+
+    def log_message(self, *_):
+        pass
+
+
+class Handover(DatabaseCase):
+    def setUp(self):
+        receiver = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
+        receiver.daemon_threads, receiver.hits = True, []
+        threading.Thread(target=receiver.serve_forever, daemon=True).start()
+        self.addCleanup(receiver.shutdown)
+        self.url, self.hits = f"http://127.0.0.1:{receiver.server_port}", receiver.hits
+        self.c = self.enterContext(fresh(**FAST))
+        self.root = f"organizations/{self.c.register()['organizations'][0]['id']}/"
+
+    def api(self, method, path, body=None, status=200):
+        return self.c.call(method, path, body, scoped=True, status=status)
+
+    def until(self, read, expected, timeout=20):
+        end = time.monotonic() + timeout
+        while (actual := read()) != expected and time.monotonic() < end:
+            time.sleep(.05)
+        self.assertEqual(actual, expected)
+
+    def check(self, path="/ok", **fields):
+        body = dict(name="Site", checkType="http", intervalSeconds=86400, timeoutSeconds=5, failureThreshold=1,
+                    config=dict(url=self.url + path)) | fields
+        return self.api("POST", "synthetics/checks", body, 201)["id"], body
+
+    def idle(self, check):
+        """A monitor that already ran and is not due."""
+        self.until(lambda: self.sql(f"SELECT current_status FROM synthetic_checks WHERE id={check}"), ["up"])
+        self.hits.clear()
+
+    def escalation(self, target, name="Duty"):
+        step = dict(delayMinutes=5, targets=[target])
+        policy = self.api("POST", self.root + "escalation-policies", dict(name=name, definition=dict(steps=[step])), 201)
+        return self.api("POST", "notification-channels",
+                        dict(name=name, channelType="escalation", config=dict(policyId=policy["id"])), 201)["id"]
+
+    def pager(self, name="Pager"):
+        hook = self.api("POST", "notification-channels",
+                        dict(name=name, channelType="webhook", config=dict(url=self.url + "/page")), 201)
+        return self.escalation(dict(type="channel", id=hook["id"]))
+
+    def test_an_edited_monitor_runs_at_once(self):
+        check, body = self.check()
+        self.idle(check)
+        self.api("PUT", f"synthetics/checks/{check}", body | dict(intervalSeconds=30))
+        self.until(lambda: self.hits.count("/ok"), 1)
+
+if __name__ == "__main__":
+    unittest.main()

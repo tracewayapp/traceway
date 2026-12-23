@@ -1,12 +1,12 @@
 package com.tracewayapp.traceway.queries.tracequery;
 
 import com.google.protobuf.ByteString;
-import com.tracewayapp.traceway.db.Database;
-import com.tracewayapp.traceway.db.SqlTimes;
-import com.tracewayapp.traceway.db.TelemetryFixture;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
+import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
 import com.tracewayapp.traceway.telemetry.store.SpanContext;
+import com.tracewayapp.traceway.telemetry.store.SpanRepository;
 import com.tracewayapp.traceway.telemetry.store.SpanRow;
 import com.tracewayapp.traceway.telemetry.store.SpanTimes;
 import com.tracewayapp.traceway.telemetry.store.SpanWrite;
@@ -27,19 +27,24 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Test traces, in memory and in a SQLite database. */
-final class TraceFixture {
+/** Test traces, in memory and in an embedded store. */
+final class TraceFixture implements AutoCloseable {
     static final Instant T0 = Instant.parse("2026-01-01T12:00:00Z");
     static final int TRACES = 40;
     private static final Instant MEMORY_START = Instant.ofEpochSecond(1_700_000_000);
 
     final UUID project = UUID.randomUUID();
     final SpanStore store;
-    private final Database database;
+    private final TelemetryDatabase databases;
 
-    TraceFixture(Path directory) {
-        database = TelemetryFixture.create(directory);
-        store = new SqliteSpanStore(database);
+    TraceFixture(Path directory, Storage storage) {
+        databases = new TelemetryDatabase(directory, storage);
+        store = new EmbeddedSpanStore(Db.telemetry());
+    }
+
+    @Override
+    public void close() {
+        databases.close();
     }
 
     /** A span of a test trace: the span itself without ids and times, and the rest of what it needs. */
@@ -202,23 +207,7 @@ final class TraceFixture {
     }
 
     void insert(List<SpanWrite> writes) {
-        database.inTransaction(handle -> {
-            var batch = handle.prepareBatch("INSERT INTO spans_v2 (project_id, trace_id, span_id, parent_span_id, name, span_kind, status_code,"
-                + " service_name, start_time_unix_nano, end_time_unix_nano, duration, recorded_at, span_attributes, otlp)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-            for (SpanWrite span : writes) {
-                SpanRow row = row(span);
-                Object[] values = {span.projectId().toString(), span.traceId(), span.spanId(), span.parentSpanId(), span.name(), span.spanKind(),
-                    span.statusCode(), span.serviceName(), Long.toUnsignedString(row.source().getStartTimeUnixNano()),
-                    Long.toUnsignedString(row.source().getEndTimeUnixNano()), span.duration(), SqlTimes.fixedNano(row.recordedAt()),
-                    GoJson.encodeString(row.attributes()), row.payload()};
-                for (int i = 0; i < values.length; i++) {
-                    batch.bind(i, values[i]);
-                }
-                batch.add();
-            }
-            return batch.execute();
-        });
+        SpanRepository.get().insertNative(writes);
     }
 
     /** A request to the api every 30 seconds, every fifth with a failed query, and a job of the worker with every fourth. */

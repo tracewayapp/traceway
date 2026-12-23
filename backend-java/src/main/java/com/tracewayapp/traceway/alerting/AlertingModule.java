@@ -17,6 +17,8 @@ import com.tracewayapp.traceway.outbox.OutboxRepository;
 import com.tracewayapp.traceway.outbox.SqlOutboxRepository;
 import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.slo.SloController;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import com.tracewayapp.traceway.telemetry.store.RowWriter;
 
 /**
  * The alerting domain. Routes are registered exactly as {@code controllers/routes.go} registers them (same paths, same
@@ -42,10 +44,10 @@ public final class AlertingModule implements Module {
         Repositories.register(NotificationRuleRepository.class, new SqlNotificationRuleRepository());
         Repositories.register(NotificationRuleFiringRepository.class, new SqlNotificationRuleFiringRepository());
         Repositories.register(NotificationRuleStateRepository.class, new SqlNotificationRuleStateRepository());
-        if (Db.storage() == Storage.SQLITE) {
-            Repositories.register(FiredNotificationRepository.class, new SqliteFiredNotificationRepository());
-            Repositories.register(AlertReads.class, new SqliteAlertReads());
-            Repositories.register(IssueArchive.class, new SqliteIssueArchive());
+        if (Db.storage() != Storage.PGCH) {
+            Repositories.register(FiredNotificationRepository.class, new EmbeddedFiredNotificationRepository(RowWriter.of(Db.storage())));
+            Repositories.register(AlertReads.class, new EmbeddedAlertReads(EmbeddedDialect.of(Db.storage())));
+            Repositories.register(IssueArchive.class, new EmbeddedIssueArchive());
         }
         ProjectHooks.addBeforeDelete(Outbox::cancelForProject);
         Drain.configure(Dispatch::send, Dispatch::onDelivered);

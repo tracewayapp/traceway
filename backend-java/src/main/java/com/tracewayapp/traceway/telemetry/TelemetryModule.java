@@ -10,6 +10,16 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Router;
 import com.tracewayapp.traceway.telemetry.read.AiReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedAiReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedEndpointReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedExceptionReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedLogReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedMetricReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedProfileReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedSessionReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedSpanReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedTaskReads;
 import com.tracewayapp.traceway.telemetry.read.EndpointReads;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
 import com.tracewayapp.traceway.telemetry.read.LogReads;
@@ -17,15 +27,6 @@ import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.ProfileReads;
 import com.tracewayapp.traceway.telemetry.read.SessionReads;
 import com.tracewayapp.traceway.telemetry.read.SpanReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteAiReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteEndpointReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteExceptionReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteLogReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteMetricReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteProfileReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteSessionReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteSpanReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteTaskReads;
 import com.tracewayapp.traceway.telemetry.read.TaskReads;
 
 /**
@@ -40,16 +41,17 @@ public final class TelemetryModule implements Module {
 
     @Override
     public void init(App app) {
-        if (Db.storage() == Storage.SQLITE) {
-            Repositories.register(EndpointReads.class, new SqliteEndpointReads());
-            Repositories.register(TaskReads.class, new SqliteTaskReads());
-            Repositories.register(ExceptionReads.class, new SqliteExceptionReads());
-            Repositories.register(AiReads.class, new SqliteAiReads());
-            Repositories.register(SessionReads.class, new SqliteSessionReads());
-            Repositories.register(SpanReads.class, new SqliteSpanReads());
-            Repositories.register(LogReads.class, new SqliteLogReads());
-            Repositories.register(MetricReads.class, new SqliteMetricReads());
-            Repositories.register(ProfileReads.class, new SqliteProfileReads());
+        if (Db.storage() != Storage.PGCH) {
+            EmbeddedDialect dialect = EmbeddedDialect.of(Db.storage());
+            Repositories.register(EndpointReads.class, new EmbeddedEndpointReads(dialect));
+            Repositories.register(TaskReads.class, new EmbeddedTaskReads(dialect));
+            Repositories.register(ExceptionReads.class, new EmbeddedExceptionReads(dialect));
+            Repositories.register(AiReads.class, new EmbeddedAiReads(dialect));
+            Repositories.register(SessionReads.class, new EmbeddedSessionReads(dialect));
+            Repositories.register(SpanReads.class, new EmbeddedSpanReads(dialect));
+            Repositories.register(LogReads.class, new EmbeddedLogReads(dialect));
+            Repositories.register(MetricReads.class, new EmbeddedMetricReads(dialect));
+            Repositories.register(ProfileReads.class, new EmbeddedProfileReads(dialect));
         }
     }
 

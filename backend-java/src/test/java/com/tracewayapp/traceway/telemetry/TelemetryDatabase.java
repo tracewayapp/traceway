@@ -1,35 +1,40 @@
 package com.tracewayapp.traceway.telemetry;
 
+import com.tracewayapp.traceway.alerting.AlertStores;
+import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
-import com.tracewayapp.traceway.monitors.MonitorDatabase;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
-import com.tracewayapp.traceway.telemetry.read.LogReads;
-import com.tracewayapp.traceway.telemetry.read.SessionReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteLogReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteSessionReads;
-import com.tracewayapp.traceway.telemetry.store.LogRecordRepository;
-import com.tracewayapp.traceway.telemetry.store.SessionRecordingRepository;
-import com.tracewayapp.traceway.telemetry.store.SessionRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteLogRecordRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteSessionRecordingRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteSessionRepository;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedSliReads;
+import com.tracewayapp.traceway.telemetry.read.HistogramReads;
+import com.tracewayapp.traceway.telemetry.read.SliReads;
+import com.tracewayapp.traceway.telemetry.store.EmbeddedRepositories;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** Fresh SQLite databases with the repositories of sessions and logs. */
+/** Fresh databases with every telemetry repository of an embedded store. */
 public final class TelemetryDatabase implements AutoCloseable {
-    private final MonitorDatabase databases;
-
-    public TelemetryDatabase(Path dir) {
-        databases = new MonitorDatabase(dir);
-        Repositories.register(LogRecordRepository.class, new SqliteLogRecordRepository());
-        Repositories.register(SessionRepository.class, new SqliteSessionRepository());
-        Repositories.register(SessionRecordingRepository.class, new SqliteSessionRecordingRepository());
-        Repositories.register(LogReads.class, new SqliteLogReads());
-        Repositories.register(SessionReads.class, new SqliteSessionReads());
+    public TelemetryDatabase(Path dir, Storage storage) {
+        try {
+            Db.init(new Config(storage, name -> name.equals("SQLITE_PATH") ? dir.resolve("traceway.db").toString() : ""));
+            Db.migrate();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        EmbeddedDialect dialect = EmbeddedDialect.of(storage);
+        EmbeddedRepositories.register(storage);
+        new TelemetryModule().init(null);
+        Repositories.register(HistogramReads.class, new EmbeddedHistogramReads(dialect));
+        Repositories.register(SliReads.class, new EmbeddedSliReads(dialect));
+        AlertStores.register(storage);
     }
 
     /** What an SDK logs as an event of a browser session. */
@@ -44,6 +49,15 @@ public final class TelemetryDatabase implements AutoCloseable {
 
     @Override
     public void close() {
-        databases.close();
+        try {
+            Db.main().close();
+            if (Db.duckDb() == null) {
+                Db.telemetry().close();
+            } else {
+                Db.duckDb().close();
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 }

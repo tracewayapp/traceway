@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.queries.QueryError;
 import com.tracewayapp.traceway.queries.promql.engine.FloatPoints;
 import com.tracewayapp.traceway.queries.promql.engine.QueryValue;
@@ -20,6 +22,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,6 +31,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** The cases of Go's engine_sqlite_test.go. */
+@OnEmbeddedStores
 class LogEngineTest {
     private static final Instant T0 = LogFixture.T0;
     private static final Duration MINUTE = Duration.ofMinutes(1);
@@ -35,13 +39,23 @@ class LogEngineTest {
 
     @TempDir
     Path directory;
+    private final Storage storage;
     private LogFixture logs;
     private List<LogLine> lines;
     private LogLimits limits = LogLimits.DEFAULT;
 
+    LogEngineTest(Storage storage) {
+        this.storage = storage;
+    }
+
+    @AfterEach
+    void close() {
+        logs.close();
+    }
+
     @BeforeEach
     void insert() {
-        logs = new LogFixture(directory);
+        logs = new LogFixture(directory, storage);
         lines = logs.insertTestLogs();
     }
 

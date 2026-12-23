@@ -1,11 +1,16 @@
 package com.tracewayapp.traceway.queries.sql;
 
 import com.tracewayapp.traceway.db.Database;
+import com.tracewayapp.traceway.db.Dialect;
+import com.tracewayapp.traceway.db.SqlTimes;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -69,7 +74,7 @@ public final class SqlRead {
             database.withHandle(handle -> {
                 try (PreparedStatement statement = handle.getConnection().prepareStatement(text())) {
                     for (int i = 0; i < arguments.size(); i++) {
-                        statement.setObject(i + 1, arguments.get(i));
+                        statement.setObject(i + 1, argument(arguments.get(i), database));
                     }
                     ScheduledFuture<?> watch = watch(statement, interruption);
                     try (ResultSet rows = statement.executeQuery()) {
@@ -84,6 +89,13 @@ public final class SqlRead {
             interruption.check("storage read");
             throw new StoreException(e);
         }
+    }
+
+    private static Object argument(Object value, Database database) {
+        if (!(value instanceof Instant time)) {
+            return value;
+        }
+        return database.dialect() == Dialect.SQLITE ? SqlTimes.fixedNano(time) : LocalDateTime.ofInstant(time, ZoneOffset.UTC);
     }
 
     private static void read(ResultSet rows, Interruption interruption, RowReader reader) throws SQLException {

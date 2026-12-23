@@ -26,9 +26,9 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `dashboard_widgets.controller.go` | dashboards | partial | WidgetController, StarController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
 | `dashboards.controller.go` | dashboards | partial | DashboardController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
 | `device_auth.controller.go` | agentauth | done | agentauth.DeviceAuthController; services/authserver is DeviceFlow, RefreshFlow and AuthorizationFlow |
-| `distributed_trace.controller.go` | telemetry | done | DistributedTraceController, DistributedTrace, SpanParents; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
+| `distributed_trace.controller.go` | telemetry | done | DistributedTraceController, DistributedTrace, SpanParents |
 | `email_preview.controller.go` | alerting | done | alerting.EmailPreviewController |
-| `endpoint.controller.go` | telemetry | done | EndpointController; read.EndpointReads; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
+| `endpoint.controller.go` | telemetry | done | EndpointController; read.EndpointReads |
 | `endpoint_detail.controller.go` | telemetry | done | EndpointController.detail, OccurrenceErrors |
 | `escalation_policy.controller.go` | oncall | done | oncall.EscalationPolicyController |
 | `exception_stack_trace.controller.go` | telemetry | done | IssueController, Recordings; read.ExceptionReads, ExceptionRecording; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
@@ -94,7 +94,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `symbols.controller.go` | symbolication.upload | done | SymbolsController |
 | `synthetic_check.controller.go` | monitors | done | monitors.api.SyntheticCheckController; check_results on SQLite only, DuckDB and ClickHouse missing |
 | `synthetic_runner.controller.go` | monitors | done | monitors.api.SyntheticRunnerController |
-| `task.controller.go` | telemetry | done | TaskController; read.TaskReads; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
+| `task.controller.go` | telemetry | done | TaskController; read.TaskReads |
 | `task_detail.controller.go` | telemetry | done | TaskController.detail, OccurrenceErrors |
 | `team.controller.go` | oncall | done | oncall.TeamController |
 | `trace_exceptions.go` | telemetry | done | OccurrenceErrors |

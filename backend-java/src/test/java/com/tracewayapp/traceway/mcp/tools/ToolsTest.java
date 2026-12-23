@@ -192,11 +192,17 @@ class ToolsTest {
             {"schemaVersion":1,"name":"Worker","widgets":[{"id":"queue","title":"Queue","widgetType":"line_chart",\
             "config":{"sources":[{"type":"metric","name":"queue.depth","aggregation":"max"}]}}]}""";
 
-    private static String dashboardProblem(String document, String mode) throws Exception {
-        return DashboardDocuments.problem(SegmentJson.read(document.getBytes(StandardCharsets.UTF_8)).decodeObject(), mode);
+    /** Null when the document is sent. */
+    private String dashboardProblem(String document, String mode) throws Exception {
+        try {
+            call("import_dashboards", "{" + PROJECT + ", mode: '" + mode + "', data: " + document + "}");
+            return null;
+        } catch (Tool.CallException e) {
+            return e.getMessage();
+        }
     }
 
-    private static void assertDashboard(boolean valid, String document) throws Exception {
+    private void assertDashboard(boolean valid, String document) throws Exception {
         assertEquals(valid, dashboardProblem(document, "create") == null, document);
     }
 

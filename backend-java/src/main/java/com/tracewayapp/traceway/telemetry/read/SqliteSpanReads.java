@@ -101,7 +101,7 @@ public final class SqliteSpanReads implements SpanReads {
                     Map<String, SpanAttributes> attributes = new HashMap<>();
                     while (rows.next()) {
                         String text = row.text("attributes");
-                        attributes.put(row.text("span_id"), new SpanAttributes(Database.stringMap(text), row.text("omitted"),
+                        attributes.put(row.text("span_id"), new SpanAttributes(Database.stringMap(text), row.textOrNull("omitted"),
                                 text.getBytes(StandardCharsets.UTF_8).length));
                     }
                     return attributes;
@@ -115,7 +115,7 @@ public final class SqliteSpanReads implements SpanReads {
                 .first(row -> row.bytes("otlp")));
     }
 
-    private static Sql matching(SpanSearch search) {
+    static Sql matching(SpanSearch search) {
         Sql scope = new Window(search.projectId(), search.from(), search.to()).where()
                 .addIf(!search.traceId().isEmpty(), " AND trace_id = ?", search.traceId());
         Sql matching = winners("*", scope).add(" WHERE 1 = 1")

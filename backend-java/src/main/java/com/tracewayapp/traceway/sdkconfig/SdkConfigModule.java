@@ -9,7 +9,12 @@ import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Router;
 import com.tracewayapp.traceway.ingest.CaptureProgress;
+import com.tracewayapp.traceway.ingest.sessions.RecordingReasons;
+import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Transactional;
+import com.tracewayapp.traceway.sdkconfig.document.InvalidDocumentException;
+import com.tracewayapp.traceway.sdkconfig.document.Trigger;
+import com.tracewayapp.traceway.sdkconfig.document.TriggerStep;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +33,16 @@ public final class SdkConfigModule implements Module {
         Repositories.register(SdkConfigRepository.class, new SqlSdkConfigRepository());
         CaptureProgress.onDataReceived((projectId, captureId) ->
                 CaptureProgressRecorder.SHARED.mark(projectId, captureId, CaptureProgressRecorder.Stage.RECEIVED));
+        RecordingReasons.readStepsWith(SdkConfigModule::firedSteps);
+    }
+
+    private static RecordingReasons.Steps firedSteps(String triggerId, String json) {
+        try {
+            List<TriggerStep> steps = Trigger.parseReportedSteps(triggerId, json);
+            return new RecordingReasons.Steps(GoJson.encodeString(steps), steps.stream().map(step -> step.match().label()).toList());
+        } catch (InvalidDocumentException e) {
+            return null;
+        }
     }
 
     @Override

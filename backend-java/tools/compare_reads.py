@@ -164,9 +164,10 @@ def metrics():
     def gauge(name, rows):
         return dict(name=name, gauge=dict(dataPoints=[dict(timeUnixNano=str(int(t * 1e9)), asDouble=v, attributes=attributes(a))
                                                       for t, v, a in rows]))
-    times = [NOW - 60 * m for m in range(1, 25)]
     hosts = []
-    for h in ("web-1", "web-2"):
+    for i, h in enumerate(("web-1", "web-2")):
+        # Not both at once: the reference orders servers that reported at the same time at random.
+        times = [NOW - 60 * m - i for m in range(1, 25)]
         rows = [
             gauge("system.cpu.utilization", [(t, v, dict(state=s, cpu="0")) for t in times for s, v in (("idle", .7), ("user", .2))]),
             gauge("system.memory.utilization", [(t, .4 + t % 7 / 100, dict(state="used")) for t in times]),
@@ -378,8 +379,8 @@ def main():
         with serve(reference, stored, secret) as c:
             bundle = c.register()
             org = bundle["organizations"][0]["id"]
-            other = c.call("POST", "projects", dict(name="Billing", framework="opentelemetry"), status=201)
-            web = c.call("POST", "projects", dict(name="Web", framework="react"), status=201)
+            other = c.call("POST", "projects", dict(name="Billing", framework="opentelemetry"), status=201, scoped=True)
+            web = c.call("POST", "projects", dict(name="Web", framework="react"), status=201, scoped=True)
             seed(c, other, web)
             token, project = c.token, c.project
         asked = list(requests(project, web["id"], org))
@@ -410,10 +411,14 @@ def main():
                 for line in found[:int(os.getenv("DIFFERENCES", "6"))]:
                     print("   ", line)
         kinds = {}
-        for _, path, _ in asked:
-            kinds[path.split("?")[0].split("/")[0]] = kinds.get(path.split("?")[0].split("/")[0], 0) + 1
-        refused = sum(a[0] != 200 for a in both[0])
-        print(f"{len(asked)} requests compared ({refused} refused by the reference), {wrong} differ: {kinds}")
+        for (_, path, _), (status, _, answer) in zip(asked, both[0]):
+            kind = kinds.setdefault(re.split("[?/]", path)[0], dict(asked=0, refused=0, empty=0))
+            kind["asked"] += 1
+            kind["refused"] += status != 200
+            kind["empty"] += status == 200 and isinstance(answer, dict) and "data" in answer and not answer["data"]
+        for name, kind in kinds.items():
+            print(f"{name}: {kind['asked']} asked, {kind['refused']} refused by the reference, {kind['empty']} lists without rows")
+        print(f"{len(asked)} requests compared, {wrong} differ")
     return wrong > 0
 
 

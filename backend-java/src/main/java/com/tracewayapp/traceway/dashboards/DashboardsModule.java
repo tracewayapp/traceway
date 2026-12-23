@@ -5,6 +5,8 @@ import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
 import com.tracewayapp.traceway.dashboards.backfill.DashboardBackfills;
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.http.Router;
@@ -13,13 +15,12 @@ import com.tracewayapp.traceway.metrics.SqlSavedFilterRepository;
 import com.tracewayapp.traceway.middleware.RateLimit;
 import com.tracewayapp.traceway.middleware.Transactional;
 import com.tracewayapp.traceway.projects.ProjectHooks;
+import com.tracewayapp.traceway.slo.Slos;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
-import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteHistogramReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteMetricReads;
 import java.time.Duration;
 
-/** Dashboards, their templates and share links, saved filters and the metric reads that fill widgets. */
+/** Dashboards, their templates and share links, saved filters, the metric reads that fill widgets, and SLOs. */
 public final class DashboardsModule implements Module {
     @Override
     public String name() {
@@ -31,10 +32,22 @@ public final class DashboardsModule implements Module {
         Repositories.register(DashboardRepository.class, new SqlDashboardRepository());
         Repositories.register(DashboardTemplateRepository.class, new SqlDashboardTemplateRepository());
         Repositories.register(SavedFilterRepository.class, new SqlSavedFilterRepository());
-        Repositories.register(MetricReads.class, new SqliteMetricReads());
-        Repositories.register(HistogramReads.class, new SqliteHistogramReads());
+        if (Db.storage() == Storage.SQLITE) {
+            Repositories.register(HistogramReads.class, new SqliteHistogramReads());
+        }
         ProjectHooks.addAfterInsert(TemplateInstaller::ensureBrowserDefault);
         ProjectHooks.addPopulateDashboards(TemplateInstaller::populateDefaults);
+        Slos.init(app.config());
+    }
+
+    @Override
+    public void start(App app) {
+        Slos.start();
+    }
+
+    @Override
+    public void stop(App app) {
+        Slos.stop();
     }
 
     @Override

@@ -13,7 +13,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** {@code validateRuleConfig}: the rule types whose configuration is checked when a rule is saved. */
-final class RuleConfigs {
+public final class RuleConfigs {
     private RuleConfigs() {}
 
     private static final Set<String> PERCENTILES = Set.of("p50", "p75", "p90", "p95", "p99");
@@ -117,7 +117,7 @@ final class RuleConfigs {
     }
 
     /** The SLO a rule watches, 0 for a rule of another type. */
-    static long sloTarget(String type, RawJson config) {
+    public static long sloTarget(String type, RawJson config) {
         record Target(long sloId) {}
         if (!type.startsWith("slo_")) {
             return 0;

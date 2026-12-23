@@ -114,6 +114,11 @@
       <version>4.2.0</version>
     </dependency>
     <dependency>
+      <groupId>com.github.luben</groupId>
+      <artifactId>zstd-jni</artifactId>
+      <version>1.5.7-9</version>
+    </dependency>
+    <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-nop</artifactId>
       <version>2.0.20</version>
@@ -166,6 +171,23 @@
         <targetPath>emailtemplates</targetPath>
         <includes>
           <include>*.gohtml</include>
+        </includes>
+      </resource>
+      <!-- What the MCP servers serve: knowledge chunks and the skill sources. -->
+      <resource>
+        <directory>../cli/pkg/mcpserver/knowledge</directory>
+        <targetPath>mcp/knowledge</targetPath>
+        <includes>
+          <include>*.md</include>
+          <include>learn/*.md</include>
+        </includes>
+      </resource>
+      <resource>
+        <directory>../cli/pkg/skills</directory>
+        <targetPath>mcp/skills</targetPath>
+        <includes>
+          <include>templates/*.tmpl.md</include>
+          <include>setup/*.md</include>
         </includes>
       </resource>
     </resources>

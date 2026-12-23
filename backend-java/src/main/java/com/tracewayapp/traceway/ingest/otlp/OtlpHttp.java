@@ -1,0 +1,100 @@
+package com.tracewayapp.traceway.ingest.otlp;
+
+import com.google.protobuf.CodedInputStream;
+import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.Message;
+import com.tracewayapp.traceway.http.BodyErrors;
+import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.RequestBody;
+import com.tracewayapp.traceway.ingest.IngestBody;
+import com.tracewayapp.traceway.ingest.IngestMiddleware;
+import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.middleware.Bodies;
+import com.tracewayapp.traceway.util.GzipReader;
+import com.tracewayapp.traceway.util.ProtoJson;
+
+import java.io.IOException;
+
+/** OTLP over HTTP: protobuf or JSON, plain or gzipped, answered in the format it came in. */
+public final class OtlpHttp {
+    private static final int MAX_NESTING = 10_000;
+    private static final String PROTOBUF = "application/x-protobuf";
+
+    /** An export that cannot be read. The message is what the sender is told. */
+    static final class UnreadableException extends IOException {
+        UnreadableException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    record Decoded<T>(T request, int bytes) {}
+
+    private OtlpHttp() {}
+
+    /** Reads the body, bounding both the raw and the decompressed size, so gzip cannot raise the limit. */
+    public static byte[] readBody(Ctx c, long maxBytes) throws IOException {
+        RequestBody body = c.requestBody();
+        body.guard(IngestMiddleware.OTLP_IDLE, IngestMiddleware.OTLP_TOTAL);
+        body.limit(maxBytes);
+        if (!c.header("Content-Encoding").equalsIgnoreCase("gzip")) {
+            return body.buffer();
+        }
+        try (GzipReader content = openGzip(body)) {
+            return IngestBody.readUpTo(content, maxBytes);
+        }
+    }
+
+    private static GzipReader openGzip(RequestBody body) throws IOException {
+        try {
+            return new GzipReader(body.stream());
+        } catch (GzipReader.GzipException e) {
+            throw new UnreadableException("failed to create gzip reader: " + e.getMessage(), e);
+        }
+    }
+
+    /** @param hexIds OTLP/JSON writes the trace and span ids of this signal as hex */
+    @SuppressWarnings("unchecked")
+    static <T extends Message> Decoded<T> decode(Ctx c, long maxBytes, T prototype, boolean hexIds) throws IOException {
+        byte[] body = readBody(c, maxBytes);
+        Message.Builder request = prototype.newBuilderForType();
+        if (isProtobuf(c)) {
+            CodedInputStream input = CodedInputStream.newInstance(body);
+            input.setRecursionLimit(MAX_NESTING);
+            try {
+                request.mergeFrom(input);
+                input.checkLastTagWas(0);
+            } catch (InvalidProtocolBufferException e) {
+                throw new UnreadableException("failed to unmarshal protobuf: proto: cannot parse invalid wire-format data", e);
+            }
+        } else {
+            try {
+                ProtoJson.merge(body, request, hexIds);
+            } catch (IOException e) {
+                throw new UnreadableException((hexIds ? "failed to decode OTLP JSON: " : "failed to unmarshal JSON: ") + e.getMessage(), e);
+            }
+        }
+        return new Decoded<>((T) request.build(), body.length);
+    }
+
+    public static boolean isProtobuf(Ctx c) {
+        String type = c.header("Content-Type");
+        return type.contains(PROTOBUF) || type.contains("application/protobuf");
+    }
+
+    /** Answers an export whose body could not be read. */
+    public static void reject(Ctx c, IOException error) {
+        if (error instanceof BodyErrors.MaxBytesException) {
+            c.json(413, GoJson.error("request body exceeds the size limit"));
+        } else {
+            Bodies.rejectIngestBindError(c, error, error.getMessage());
+        }
+    }
+
+    public static void respond(Ctx c, Message response) {
+        if (isProtobuf(c)) {
+            c.data(200, PROTOBUF, response.toByteArray());
+        } else {
+            c.data(200, "application/json", ProtoJson.write(response));
+        }
+    }
+}

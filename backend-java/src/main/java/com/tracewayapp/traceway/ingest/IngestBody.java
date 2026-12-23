@@ -72,7 +72,7 @@ public final class IngestBody {
     }
 
     /** Reads the stream to its end, or fails with {@link BodyErrors.MaxBytesException} past {@code max} bytes. */
-    static byte[] readUpTo(InputStream in, long max) throws IOException {
+    public static byte[] readUpTo(InputStream in, long max) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] chunk = new byte[16 << 10];
         int count;

@@ -10,6 +10,7 @@ import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.client.ClientMetrics;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.ops.health.HealthDeepController;
+import com.tracewayapp.traceway.ops.moveover.ClickHouseLegacyRepository;
 import com.tracewayapp.traceway.ops.moveover.LegacyRepository;
 import com.tracewayapp.traceway.ops.moveover.SqliteLegacyRepository;
 import com.tracewayapp.traceway.ops.report.IngestTelemetry;
@@ -33,6 +34,8 @@ public final class OpsModule implements Module {
         IngestMetrics.install(new IngestTelemetry());
         if (Db.telemetry() != null && Db.duckDb() == null) {
             Repositories.register(LegacyRepository.class, new SqliteLegacyRepository());
+        } else if (Db.clickhouse() != null) {
+            Repositories.register(LegacyRepository.class, new ClickHouseLegacyRepository());
         }
     }
 

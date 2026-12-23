@@ -712,16 +712,22 @@ pub fn hourly(
     let end = Utc::now();
     let start = stamp(end - chrono::Duration::days(1));
     let end = stamp(end);
-    let mut trend=db.prepare_cached("SELECT replace(substr(CAST(recorded_at AS VARCHAR),1,13),' ','T') AS hour,COUNT(*) FROM exceptions_v2
-        WHERE project_id=? AND exception_hash=? AND recorded_at BETWEEN ? AND ? GROUP BY hour ORDER BY hour")?;
-    let mut out = HashMap::new();
-    for hash in hashes {
-        let points=trend.query_map([project,hash,&start,&end],|r|Ok(json!({
-            "timestamp":format!("{}:00:00Z",r.get::<_,String>(0)?),"count":r.get::<_,u64>(1)?
-        })))?.collect::<telemetry::Result<Vec<_>>>()?;
-        if !points.is_empty() {
-            out.insert(hash.to_string(), points);
-        }
+    let mut out = HashMap::<_, Vec<_>>::new();
+    if hashes.is_empty() {
+        return Ok(out);
+    }
+    let marks = vec!["?"; hashes.len()].join(",");
+    let mut args = vec![project, &start, &end];
+    args.extend(hashes);
+    let mut stmt = db.prepare(&format!(
+        "SELECT exception_hash,replace(substr(CAST(recorded_at AS VARCHAR),1,13),' ','T') AS hour,COUNT(*) FROM exceptions_v2
+        WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND exception_hash IN ({marks}) GROUP BY exception_hash,hour ORDER BY exception_hash,hour"
+    ))?;
+    let mut rows = stmt.query(telemetry::params_from_iter(args))?;
+    while let Some(r) = rows.next()? {
+        out.entry(r.get(0)?).or_default().push(json!({
+            "timestamp":format!("{}:00:00Z",r.get::<_,String>(1)?),"count":r.get::<_,u64>(2)?
+        }));
     }
     Ok(out)
 }

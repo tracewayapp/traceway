@@ -34,8 +34,12 @@ public final class Tls {
     /** A connection after its handshake and the certificate the server presented. */
     public record Connection(SSLSocket socket, X509Certificate peer) {}
 
-    /** {@code http.ErrSchemeMismatch}. */
-    static final String PLAIN_HTTP = "http: server gave HTTP response to HTTPS client";
+    private static final String NOT_TLS = "tls: first record does not look like a TLS handshake";
+
+    /** Whether a failed handshake is a server that answered in plain HTTP. */
+    static boolean answeredInPlainHttp(NetException e, Socket raw) {
+        return e.getMessage().equals(NOT_TLS) && raw instanceof WireSocket wire && wire.head().equals("HTTP/");
+    }
 
     private static final Map<String, String> ALERTS = Map.ofEntries(
             Map.entry("close_notify", "close notify"), Map.entry("unexpected_message", "unexpected message"),
@@ -65,6 +69,9 @@ public final class Tls {
      */
     public static Connection handshake(CallContext ctx, Socket raw, String serverName, Config config) throws NetException {
         Verifier verifier = new Verifier(serverName, config.skipVerify());
+        if (raw instanceof WireSocket wire) {
+            wire.forgetHead();
+        }
         try {
             SSLContext context = SSLContext.getInstance("TLS");
             context.init(null, new TrustManager[] {verifier}, null);
@@ -79,7 +86,7 @@ public final class Tls {
             return new Connection(socket, verifier.leaf);
         } catch (IOException e) {
             CallContext.closeQuietly(raw);
-            throw new NetException(ctx.failure() != null ? ctx.failure() : describe(e, raw), e);
+            throw new NetException(ctx.failure() != null ? ctx.failure() : describe(e), e);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("TLS is unavailable", e);
         }
@@ -105,7 +112,7 @@ public final class Tls {
     }
 
     /** Go's text for a failure of the TLS layer, during or after the handshake. */
-    static String describe(IOException e, Socket raw) {
+    static String describe(IOException e) {
         boolean truncated = false;
         for (Throwable t = e; t != null; t = t.getCause()) {
             if (t instanceof CertificateVerifier.RefusedException refused) {
@@ -123,8 +130,7 @@ public final class Tls {
             return "remote error: tls: " + ALERTS.getOrDefault(name, name.replace('_', ' '));
         }
         if (message.contains("Unsupported or unrecognized SSL message")) {
-            return raw instanceof WireSocket w && w.head().equals("HTTP/") ? PLAIN_HTTP
-                    : "tls: first record does not look like a TLS handshake";
+            return NOT_TLS;
         }
         if (truncated || message.contains("terminated the handshake")) {
             return "EOF";

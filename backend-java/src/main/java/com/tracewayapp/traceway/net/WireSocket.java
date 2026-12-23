@@ -34,6 +34,11 @@ public final class WireSocket extends Socket {
         return new String(head, 0, headLength, java.nio.charset.StandardCharsets.ISO_8859_1);
     }
 
+    /** Starts over with the next bytes: what follows belongs to another protocol layer. */
+    void forgetHead() {
+        headLength = 0;
+    }
+
     private NetException failure(String op, IOException e) {
         if (e instanceof NetException n) {
             return n;

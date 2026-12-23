@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.app;
 
 import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.http.HttpServer;
 import com.tracewayapp.traceway.http.Router;
 
 import java.time.Duration;
@@ -9,6 +10,7 @@ import java.time.Duration;
 public final class App {
     private final Config config;
     private final Router router;
+    private volatile HttpServer http;
     /** {@code System.nanoTime()} at which the shutdown has to be over; null while the server runs. */
     private volatile Long shutdownDeadline;
 
@@ -23,6 +25,16 @@ public final class App {
 
     public Router router() {
         return router;
+    }
+
+    /** The server, once it is about to listen; for a handler that calls the API itself. */
+    public HttpServer http() {
+        return http;
+    }
+
+    /** Called by {@code Main} before the server starts. */
+    public void servedBy(HttpServer server) {
+        http = server;
     }
 
     /** True from the start of the shutdown: a handler that waits has to answer now. */

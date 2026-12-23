@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.json;
 
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
@@ -51,13 +52,16 @@ final class GoTime {
             throw outOfRange("second");
         }
         int nanos = fraction();
-        ZoneOffset offset = offset();
+        int offset = offset();
         if (next < text.length()) {
             throw new IllegalArgumentException("parsing time " + quote(text) + ": extra text: "
                     + quote(text.substring(next)));
         }
         try {
-            return OffsetDateTime.of(year, month, day, hour, minute, second, nanos, offset);
+            LocalDateTime local = LocalDateTime.of(year, month, day, hour, minute, second, nanos);
+            // Go takes offsets of up to a day. Java ends at 18 hours, so past that the moment is kept and the offset is not.
+            return Math.abs(offset) <= ZoneOffset.MAX.getTotalSeconds() ? local.atOffset(ZoneOffset.ofTotalSeconds(offset))
+                    : local.minusSeconds(offset).atOffset(ZoneOffset.UTC);
         } catch (DateTimeException e) {
             throw outOfRange("day");
         }
@@ -101,10 +105,11 @@ final class GoTime {
         return nanos;
     }
 
-    private ZoneOffset offset() {
+    /** In seconds. */
+    private int offset() {
         if (next < text.length() && text.charAt(next) == 'Z') {
             next++;
-            return ZoneOffset.UTC;
+            return 0;
         }
         int start = next;
         boolean shaped = text.length() >= start + 6 && (text.charAt(start) == '+' || text.charAt(start) == '-')
@@ -122,12 +127,7 @@ final class GoTime {
         }
         next += 6;
         int seconds = (hours * 60 + minutes) * 60;
-        try {
-            return ZoneOffset.ofTotalSeconds(text.charAt(start) == '-' ? -seconds : seconds);
-        } catch (DateTimeException e) {
-            // Java ends at 18 hours; no place on earth is past 14.
-            throw outOfRange("time zone offset hour");
-        }
+        return text.charAt(start) == '-' ? -seconds : seconds;
     }
 
     private IllegalArgumentException expected(int at, String part) {

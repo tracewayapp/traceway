@@ -26,8 +26,8 @@ final class WholeRange {
             case "min" -> points.stream().mapToDouble(TimePoint::value).min().orElse(0);
             case "max" -> points.stream().mapToDouble(TimePoint::value).max().orElse(0);
             case "last" -> points.stream().max(Comparator.comparing(TimePoint::timestamp)).map(TimePoint::value).orElse(0.0);
-            case "rate" -> sum(points, TimePoint::value) * (intervalMinutes * 60.0)
-                    / Math.max(1, Duration.between(from, to).toNanos() / 1e9);
+            case "rate" -> sum(points, TimePoint::value)
+                    * (intervalMinutes * 60.0 / Math.max(1, Duration.between(from, to).toNanos() / 1e9));
             default -> sum(points, TimePoint::value);
         }))));
         return merged;

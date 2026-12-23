@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.alerting.ClosesDatabases;
 import com.tracewayapp.traceway.alerting.NotificationMessage;
 import com.tracewayapp.traceway.alerting.TestServer;
 import com.tracewayapp.traceway.db.Db;
@@ -20,9 +21,11 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code outbox_sqlite_test.go}. */
+@ExtendWith(ClosesDatabases.class)
 class DrainTest {
     private final List<String> sent = Collections.synchronizedList(new ArrayList<>());
     private final List<String> finished = Collections.synchronizedList(new ArrayList<>());

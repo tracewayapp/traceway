@@ -14,7 +14,12 @@ public final class DeepStack {
 
     /** @param length of the query; what it throws is thrown to the caller */
     public static <T> T call(int length, Supplier<T> work) {
-        if (length <= SHORT_QUERY || Thread.currentThread() instanceof DeepThread) {
+        return length <= SHORT_QUERY ? work.get() : call(work);
+    }
+
+    /** For work that may recurse into what it reads, whatever the query. */
+    public static <T> T call(Supplier<T> work) {
+        if (Thread.currentThread() instanceof DeepThread) {
             return work.get();
         }
         DeepThread thread = new DeepThread(work);

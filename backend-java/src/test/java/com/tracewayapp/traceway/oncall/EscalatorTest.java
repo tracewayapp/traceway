@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.tracewayapp.traceway.accounts.AuthTokens;
 import com.tracewayapp.traceway.accounts.OrganizationRepository;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleWithChannel;
+import com.tracewayapp.traceway.alerting.ClosesDatabases;
 import com.tracewayapp.traceway.alerting.NotificationMessage;
 import com.tracewayapp.traceway.alerting.TestServer;
 import com.tracewayapp.traceway.db.Db;
@@ -38,9 +39,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code escalator_test.go} and {@code rules_chain_test.go}. */
+@ExtendWith(ClosesDatabases.class)
 class EscalatorTest {
     private static final Map<String, String> TWILIO = Map.of("TWILIO_ACCOUNT_SID", "ACtest", "TWILIO_AUTH_TOKEN", "test-token",
             "TWILIO_FROM_NUMBER", "+15005550006");

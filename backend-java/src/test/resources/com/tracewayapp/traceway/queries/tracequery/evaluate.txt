@@ -1,0 +1,58 @@
+# A query and the spans of the request trace it selects, a | between spansets.
+{ } => GET /orders,SELECT,SELECT,pool.acquire,cache.get,process
+{ name = "SELECT" } => SELECT,SELECT
+{ name != "SELECT" && resource.service.name = "api" } => GET /orders,pool.acquire,cache.get
+{ status = error } => SELECT
+{ status != error && kind = client } => SELECT,cache.get
+{ duration >= 100ms } => GET /orders,SELECT
+{ span:duration < 5ms } => cache.get
+{ .http.status_code >= 500 } => process
+{ span.http.status_code = 200 } => cache.get
+{ span.http.status_code = "200" } =>
+{ .http.status_code > 100.5 } => cache.get,process
+{ .env = "prod" && kind = server } => GET /orders
+{ resource.env = "prod" && span.env = "prod" } =>
+{ .db.system = nil && .http.status_code != nil } => cache.get,process
+{ name =~ "SEL.*" } => SELECT,SELECT
+{ name =~ "SEL" } =>
+{ name !~ "S.*|p.*" } => GET /orders,cache.get
+{ event.exception.message =~ ".*deadlock.*" } => SELECT
+{ event:name = "exception" && event:timeSinceStart = 50ms } => SELECT
+{ span.tags = "b" } => process
+{ span.tags != "c" } => process
+{ rootName = "GET /orders" && rootServiceName = "api" && kind = consumer } => process
+{ traceDuration > 250ms && span:childCount = 4 } => GET /orders
+{ trace:id = "00000000000000000000000000000001" && span:parentID = "" } => GET /orders
+{ .http.status_code * 2 = 1000 } => process
+{ duration * 2 > 200ms && duration - 20ms < 110ms } => SELECT
+{ !(kind = client) && name != "GET /orders" } => pool.acquire,process
+{ nestedSetLeft = 1 && nestedSetRight = 12 && nestedSetParent = -1 } => GET /orders
+{ nestedSetParent = 4 && nestedSetLeft = 5 && nestedSetRight = 6 } => pool.acquire
+{ instrumentation:name = "test" && kind = internal } => pool.acquire
+{ kind = server } > { kind = client } => SELECT,SELECT,cache.get
+{ kind = server } >> { kind = internal } => pool.acquire
+{ kind = server } > { kind = internal } =>
+{ status = error } < { name = "GET /orders" } => GET /orders
+{ status = error } < { name = "SELECT" } =>
+{ name = "pool.acquire" } < { } => SELECT
+{ name = "pool.acquire" } << { } => GET /orders,SELECT
+{ status = error } ~ { kind = client } => SELECT,cache.get
+{ kind = server } !> { } => GET /orders,pool.acquire
+{ name = "GET /orders" } !>> { } => GET /orders
+{ name = "pool.acquire" } &< { } => SELECT,pool.acquire
+{ name = "cache.get" } &~ { kind = consumer } => cache.get,process
+{ kind = server } &> { status = error } => GET /orders,SELECT
+{ kind = server } &>> { kind = internal } => GET /orders,pool.acquire
+{ status = error } && { name = "process" } => SELECT,process
+{ status = error } && { name = "missing" } =>
+{ status = error } || { name = "process" } => SELECT,process
+{ } | count() > 5 => GET /orders,SELECT,SELECT,pool.acquire,cache.get,process
+{ } | count() > 6 =>
+{ kind = client } | avg(duration) > 50ms => SELECT,SELECT,cache.get
+{ kind = client } | max(duration) = 120ms => SELECT,SELECT,cache.get
+{ kind = client } | sum(duration) > 200ms =>
+{ } | by(resource.service.name) => GET /orders,SELECT,SELECT,pool.acquire,cache.get | process
+{ } | by(resource.service.name) | count() = 1 => process
+{ } | by(kind) | { status = error } => SELECT
+{ } | by(kind) | coalesce() => GET /orders,SELECT,SELECT,pool.acquire,cache.get,process
+({ kind = client } | count() > 2) && { kind = consumer } => SELECT,SELECT,cache.get,process

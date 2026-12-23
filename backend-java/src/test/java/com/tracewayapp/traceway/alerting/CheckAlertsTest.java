@@ -14,9 +14,11 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code check_state_test.go} and {@code oncall/check_alert_test.go}. */
+@ExtendWith(ClosesDatabases.class)
 class CheckAlertsTest {
     private static final String DOWN = "[HS API] Check \"api health\" is down";
     private static final String UP = "[HS API] Check \"api health\" recovered";

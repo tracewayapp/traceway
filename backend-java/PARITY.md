@@ -19,7 +19,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `clientcontrollers/profile_ingest.controller.go` | profiling | done | ProfileIngestController; pprof decoding in profiling.pprof, OTLP profiles in OtlpProfileDecoder |
 | `clientcontrollers/recordings.controller.go` | ingest | done | ingest.recordings.RecordingsHandler |
 | `contact_method.controller.go` | oncall | done | oncall.ContactMethodController |
-| `dashboard.controller.go` | telemetry | done | HomeController, HomeMetrics, SetupGuide; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
+| `dashboard.controller.go` | telemetry | done | HomeController, HomeMetrics, SetupGuide |
 | `dashboard_embed.controller.go` | dashboards | done | EmbedController, EmbedLink (tokens in Go's format), EmbedWidgets |
 | `dashboard_io.controller.go` | dashboards | partial | TransferController, dashboards/grafana; needs LogQuery and WidgetQueries (java/engines) for query sources |
 | `dashboard_template.controller.go` | dashboards | done | TemplateController, TemplateInstaller |
@@ -130,7 +130,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 |---|---|---|---|
 | cmd/run.go: services.InitJWT, TRUSTED_PROXIES check, exitOnMisconfiguration | core | done | Main, auth.Jwt, http.IpAddresses |
 | cmd/run.go: db.Init, chdb.Init, migrations.Run | core | done | db.Db, db.Connections, db.Migrations (sqlite, sqlite_telemetry, duckdb_telemetry; golang-migrate ledgers for pg and ch); ClickHouse over HTTP (db.ClickHouse) |
-| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. Go's ClickHouse native pool gauges have no counterpart over HTTP; the source map cache needs to register an ops.health.SymbolCacheStats.Source to be reported |
+| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. Go's ClickHouse native pool gauges have no counterpart over HTTP |
 | cmd/run.go: storage.Init (local disk / S3) | ingest | done | storage.LocalStore, storage.S3Store |
 | backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | done | dashboards/backfill, from DashboardsModule.migrated |
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |

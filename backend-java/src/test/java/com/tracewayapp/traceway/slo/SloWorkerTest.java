@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.alerting.ClosesDatabases;
 import com.tracewayapp.traceway.alerting.TestServer;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
@@ -18,6 +19,8 @@ import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
 import com.tracewayapp.traceway.monitors.store.CheckResultRepository;
 import com.tracewayapp.traceway.monitors.store.SqliteCheckResultRepository;
+import com.tracewayapp.traceway.queries.logquery.LogStore;
+import com.tracewayapp.traceway.queries.logquery.SqliteLogStore;
 import com.tracewayapp.traceway.queries.promquery.MetricStore;
 import com.tracewayapp.traceway.queries.promquery.SqliteMetricStore;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
@@ -25,6 +28,7 @@ import com.tracewayapp.traceway.telemetry.histogram.HistogramPoint;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.model.HistogramCell;
+import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.model.MetricPoint;
 import com.tracewayapp.traceway.telemetry.model.SessionUpsert;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
@@ -35,6 +39,7 @@ import com.tracewayapp.traceway.telemetry.read.SqliteMetricReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.telemetry.store.SqliteEndpointRepository;
 import com.tracewayapp.traceway.telemetry.store.SqliteExceptionRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteLogRecordRepository;
 import com.tracewayapp.traceway.telemetry.store.SqliteMetricHistogramRepository;
 import com.tracewayapp.traceway.telemetry.store.SqliteMetricPointRepository;
 import com.tracewayapp.traceway.telemetry.store.SqliteSessionRepository;
@@ -50,8 +55,10 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
+@ExtendWith(ClosesDatabases.class)
 class SloWorkerTest {
     private static final Duration WEEK = Duration.ofDays(7);
     private static final String AVAILABILITY = "{\"endpoint\":\"\",\"good\":\"availability\"}";
@@ -71,6 +78,7 @@ class SloWorkerTest {
         Repositories.register(CheckResultRepository.class, new SqliteCheckResultRepository());
         Repositories.register(MetricRegistryRepository.class, new SqlMetricRegistryRepository());
         Repositories.register(MetricStore.class, new SqliteMetricStore(Db.telemetry()));
+        Repositories.register(LogStore.class, new SqliteLogStore(Db.telemetry()));
         worker = new SloWorker(config);
     }
 
@@ -416,6 +424,28 @@ class SloWorkerTest {
         worker.run(end.plusSeconds(1));
         assertEquals(100 / 3.0, load(slo.id()).currentSli(), 1e-9);
         assertEquals("breached", load(slo.id()).status());
+    }
+
+    @Test
+    void aLogQueryGivesOneNumberPerSlice() throws Exception {
+        Instant end = Computation.floor(now, Duration.ofMinutes(5));
+        Instant start = end.minus(Duration.ofMinutes(15));
+        for (int m : new int[] {1, 5, 12}) {
+            log(project, start.plus(Duration.ofMinutes(m)));
+        }
+        log(UUID.randomUUID(), end);
+        Slo slo = create("metric", """
+                {"type":"logql","query":"sum(count_over_time({service_name=\\"api\\"} |= \\"failed\\" [$__auto]))",\
+                "operator":"lt","threshold":2,"missingIsBad":true}""", 99, 5);
+        change("UPDATE slos SET sli_since = ? WHERE id = ?", start, slo.id());
+
+        assertEquals(List.of(new SliBucket(start, 0, 1), new SliBucket(start.plusSeconds(300), 0, 1),
+                new SliBucket(start.plusSeconds(600), 1, 1)), SliceReader.read(load(slo.id()), start, end));
+    }
+
+    private static void log(UUID project, Instant at) {
+        new SqliteLogRecordRepository().insert(List.of(new LogRecord(UUID.randomUUID(), project, at, "", "", 0, "", 0, "api", "failed",
+                "", Map.of(), "", "", "", Map.of(), Map.of())));
     }
 
     @Test

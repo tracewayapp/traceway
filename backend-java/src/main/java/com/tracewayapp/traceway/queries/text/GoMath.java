@@ -18,7 +18,8 @@ public final class GoMath {
         return Math.scalb(x, -exponent(x));
     }
 
-    private static int exponent(double x) {
+    /** The power of two of {@code frexp}: the smallest above the absolute value, or the value itself doubled when it is one. */
+    public static int exponent(double x) {
         if (x == 0) {
             return 0;
         }
@@ -209,6 +210,12 @@ public final class GoMath {
     /** Like {@link Math#min(double, double)}, except that negative infinity wins over NaN. */
     public static double min(double x, double y) {
         return x == Double.NEGATIVE_INFINITY || y == Double.NEGATIVE_INFINITY ? Double.NEGATIVE_INFINITY : Math.min(x, y);
+    }
+
+    /** To the nearest whole number, halves away from zero. */
+    public static double round(double x) {
+        double whole = x < 0 ? Math.ceil(x) : Math.floor(x);
+        return Math.abs(x - whole) >= 0.5 ? whole + Math.copySign(1, x) : whole;
     }
 
     /** A conversion to int64 as amd64 does it: what does not fit becomes the smallest value. */

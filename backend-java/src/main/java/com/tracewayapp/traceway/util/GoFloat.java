@@ -1,10 +1,34 @@
 package com.tracewayapp.traceway.util;
 
 import java.math.BigDecimal;
+import java.util.regex.Pattern;
 
 /** Go's {@code strconv.FormatFloat}. */
 public final class GoFloat {
+    private static final Pattern NUMBER =
+            Pattern.compile("[+-]?(\\d++(\\.\\d*+)?|\\.\\d++)([eE][+-]?\\d++)?|[+-]?0[xX]\\p{XDigit}*+\\.?\\p{XDigit}*+[pP][+-]?\\d++");
+    private static final Pattern INFINITE = Pattern.compile("[+-]?inf(inity)?", Pattern.CASE_INSENSITIVE);
+
     private GoFloat() {}
+
+    /** {@code ParseFloat(s, 64)}, or null when it is an error: no spaces, no type suffix, no overflow. */
+    public static Double parse(String s) {
+        if (INFINITE.matcher(s).matches()) {
+            return s.startsWith("-") ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+        }
+        if (s.equalsIgnoreCase("nan")) {
+            return Double.NaN;
+        }
+        if (!NUMBER.matcher(s).matches()) {
+            return null;
+        }
+        try {
+            double value = Double.parseDouble(s);
+            return Double.isInfinite(value) ? null : value;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
 
     /** {@code FormatFloat(f, 'g', -1, 64)}: the shortest text that reads back, with an exponent below 1e-4 or from 1e6. */
     public static String formatG(double f) {

@@ -48,7 +48,7 @@ final class SqliteInserts {
         });
     }
 
-    private static void bind(PreparedStatement statement, Object[] values) throws SQLException {
+    static void bind(PreparedStatement statement, Object[] values) throws SQLException {
         for (int i = 0; i < values.length; i++) {
             int column = i + 1;
             switch (values[i]) {

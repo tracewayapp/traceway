@@ -52,4 +52,22 @@ public final class GoStrings {
         }
         return bytes;
     }
+
+    /**
+     * {@code s[:max]} on the UTF-8 bytes. A character cut in half reads as one U+FFFD per remaining byte, which is how Go
+     * writes such a string to JSON.
+     */
+    public static String truncateUtf8(String s, int max) {
+        int bytes = 0;
+        for (int i = 0; i < s.length(); ) {
+            int width = Character.charCount(s.codePointAt(i));
+            int size = utf8Length(s.substring(i, i + width));
+            if (bytes + size > max) {
+                return s.substring(0, i) + "\uFFFD".repeat(max - bytes);
+            }
+            bytes += size;
+            i += width;
+        }
+        return s;
+    }
 }

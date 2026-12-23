@@ -35,6 +35,13 @@ func AvailableParsers() []string {
 	return names
 }
 
-func Parse(bundle []byte) ([]Transition, error) {
+// Parse turns a parser's panic into an error: goja panics on escapes it cannot
+// handle, and a bundle without function names must not cost the whole source map.
+func Parse(bundle []byte) (transitions []Transition, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			transitions, err = nil, fmt.Errorf("scopes: %s panicked: %v", activeBundleParser, r)
+		}
+	}()
 	return bundleParsers[activeBundleParser](bundle)
 }

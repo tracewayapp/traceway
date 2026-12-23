@@ -1,5 +1,6 @@
 """Verify JS stack symbolication via the upload and issue APIs."""
 import json
+import os
 from pathlib import Path
 import random
 import statistics
@@ -17,6 +18,7 @@ RESOLVED = "Error: boom\nabcd()\n    tests/fixtures/simple/original.js:2:10"
 
 class Symbols(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
         self.c = self.enterContext(fresh())
         self.c.register(framework="react")
         self.token = self.rotate()
@@ -98,6 +100,60 @@ class Symbols(unittest.TestCase):
         self.upload("other.js")
         self.send()
         self.verify(1)
+
+    def stack(self, text):
+        """The stored stack and hash of one more exception."""
+        row = dict(recordedAt=iso(AT), stackTrace=text)
+        seen = {r["exceptionHash"]: r["count"] for r in self.rows()}
+        self.c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[row])]), token=self.c.ingest)
+        row, = [r for r in self.rows() if r["count"] != seen.get(r["exceptionHash"], 0)]
+        return row["stackTrace"].strip(), row["exceptionHash"]
+
+    def rows(self):
+        return self.c.call("POST","exception-stack-traces", {**PAGE,**WINDOW}, scoped=True)["data"] or []
+
+    def files(self, **files):
+        body = "".join(f'--test\r\nContent-Disposition: form-data; name="files"; filename="{k.replace("__",".")}"\r\n\r\n{v}\r\n'
+                       for k, v in files.items()) + "--test--\r\n"
+        self.assertEqual(self.c.call("POST", "sourcemaps/upload", body.encode(), token=self.token, headers={
+            "Content-Type":"multipart/form-data; boundary=test"}), {"uploaded":len(files)})
+
+    def test_functions(self):
+        """Frames are named by the function around them, and an unnamed source still has a name."""
+        webpack = FIXTURE.parent/"webpack"
+        self.files(bundle__js=(webpack/"bundle.js").read_text(), bundle__js__map=(webpack/"bundle.js.map").read_text(),
+                   e__js__map='{"version":3,"sources":[""],"names":[],"mappings":"AACC"}')
+        frames = "".join(f"\nmin()\n    https://site.test/bundle.js:1:{c}" for c in (40, 100, 200))
+        self.assertEqual(self.stack("Error: x"+frames)[0], "Error: x\nmin()\n    webpack:///./bar.js:1:18\nmin()\n    webpack:///./foo.js:2:19"
+                         "\n__webpack_require__()\n    webpack:///webpack/bootstrap:19:22")
+        self.assertEqual(self.stack("Error: x\na()\n    https://site.test/e.js:1:1"),
+                         ("Error: x\na()\n    <unknown>:2:2", "bbe75d5153481417"))
+
+    def test_shared_index(self):
+        """The compiled index is the one the Go server reads and writes; a broken one is replaced."""
+        frame = "Error: x\nmin()\n    https://site.test/app.js:1:11"
+        maps = self.stored("sourcemaps", self.c.project)
+        self.upload("app.js")
+        self.assertIn("abcd()", self.stack(frame)[0])
+        for _ in range(50):
+            if (maps/"app.js.tw").exists():
+                break
+            time.sleep(.1)
+        built = (maps/"app.js.tw").read_bytes()
+        self.assertEqual(built[:8], b"TWSM\1\0\0\0")
+        for name, content, function in [("other", built.replace(b"abcd", b"wxyz"), "wxyz()"), ("cut", built[:-1], "abcd()"),
+                                        ("version", b"TWSM\2" + built[5:], "abcd()"), ("empty", b"", "abcd()")]:
+            with self.subTest(name=name):
+                for end in ("", ".map"):
+                    (maps/f"{name}.js{end}").write_bytes((maps/f"app.js{end}").read_bytes())
+                (maps/f"{name}.js.tw").write_bytes(content)
+                self.assertIn(function, self.stack(frame.replace("app.js", name+".js") + f"\nmain()\n    {name}.html:1:1")[0])
+                self.assertEqual((maps/f"{name}.js.tw").read_bytes(), content if name == "other" else built)
+
+    def test_file_mode(self):
+        """A server running as another user has to be able to read a file, whichever server wrote it."""
+        self.upload("app.js")
+        self.assertEqual(self.stored("sourcemaps", self.c.project, "app.js.map").stat().st_mode & 0o777, 0o644)
 
     def test_replay(self):
         from issues import batch, ID, PATH

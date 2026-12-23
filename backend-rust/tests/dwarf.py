@@ -185,6 +185,35 @@ class Dwarf(unittest.TestCase):
                                      status=422, headers={"Content-Type": "multipart/form-data; boundary=test"})
                 self.assertEqual(answer, {"error": "app-arm64.symbols is not a valid Dart symbols file: " + error})
 
+    def test_cpp(self):
+        """C++ functions go by the short name the Go server prints, not the linkage name."""
+        self.start("ios")
+        self.upload((FIXTURES/"ios/fixtures/cpp/shop.dsym").read_bytes(), "shop")
+        build = "4c4c448055553144a101f12b7a1daa02"
+        trace = "E: x\n" + "*** "*8 + "\nos: ios arch: arm64\n" + "\n".join(
+            f"#{i:02d} {build} {at:#x} shop" for i, at in enumerate(range(0x4000, 0x40b0, 16)))
+        self.c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[dict(recordedAt=iso(AT), stackTrace=trace)])]),
+                    token=self.c.ingest)
+        row, = self.c.call("POST", "exception-stack-traces", {**PAGE, **WINDOW}, scoped=True)["data"]
+        self.assertEqual(row["stackTrace"].strip().split("\n"), ["E: x"] + [f"#{i}  {frame}" for i, frame in enumerate([
+            "buy (shop.cpp:9:35)", "buy (shop.cpp)", "tax (shop.cpp:6:70)", "buy (shop.cpp:9:70)", "buy (shop.cpp:9:35)",
+            "buy (shop.cpp:9:80)", "total (shop.cpp:10:36)", "entry (shop.cpp:12)", "entry (shop.cpp:12:112)",
+            "entry (shop.cpp:12:71)", "main (shop.cpp:13)", "main (shop.cpp:13:47)"])])
+
+    def test_flutter_paths(self):
+        """Files of a package are named the way Dart imports them, wherever it was checked out."""
+        self.start("flutter")
+        fixture, = (FIXTURES/"dart/fixtures").glob("flutter-*")
+        trace = (fixture/"trace.txt").read_text()
+        debug = re.search("build_id: '(.+)'", trace)[1]
+        self.upload((fixture/"app.darwin-arm64.symbols").read_bytes(), "app.symbols", arch="arm64", debug_id=debug)
+        head = trace[:trace.index("    #00")]
+        stack = head + "    #00 abs 0000 _kDartIsolateSnapshotInstructions+0x104000\n"
+        self.c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[dict(recordedAt=iso(AT), stackTrace=stack)])]),
+                    token=self.c.ingest)
+        row, = self.c.call("POST", "exception-stack-traces", {**PAGE, **WINDOW}, scoped=True)["data"]
+        self.assertIn("#0  _SemanticsSortGroup.compareTo (package:flutter/src/semantics/semantics.dart:4038:37)", row["stackTrace"])
+
     def test_flutter(self):
         self.start("flutter")
         fixture, = (FIXTURES/"dart/fixtures").glob("flutter-*")

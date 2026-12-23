@@ -12,7 +12,8 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
     sync::OnceLock,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 struct S3 {
@@ -21,7 +22,11 @@ struct S3 {
     client: Client,
 }
 static REMOTE: OnceLock<S3> = OnceLock::new();
-const VALIDITY: Duration = Duration::from_secs(60);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// For the whole transfer and its repetitions, which the AWS SDK leaves open: a symbol file may be 250 MB.
+const TIMEOUT: Duration = Duration::from_secs(300);
+/// A repetition sends the address signed for the first attempt.
+const VALIDITY: Duration = Duration::from_secs(360);
 
 fn setting(name: &str) -> Option<String> {
     env::var(name).ok().filter(|s| !s.is_empty())
@@ -54,9 +59,8 @@ pub fn init() -> Result<()> {
     }
     // The AWS SDK follows only the redirects that keep the method: 307 and 308.
     let client = egress::builder()
-        .connect_timeout(Duration::from_secs(30))
-        // For the whole transfer, which the AWS SDK leaves open: a symbol file may be 250 MB.
-        .timeout(Duration::from_secs(300))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if matches!(attempt.status().as_u16(), 307 | 308) && attempt.previous().len() < 10 {
                 attempt.follow()
@@ -100,24 +104,51 @@ fn checked(path: &Path) -> Result<&str> {
     path.to_str().context("invalid UTF-8 object key")
 }
 
-fn send(req: RequestBuilder, deleting: bool) -> Result<Response> {
-    let res = req.send().map_err(reqwest::Error::without_url)?;
-    let status = res.status();
-    ensure!(
-        status.is_success() || (deleting && status == StatusCode::NOT_FOUND),
-        "object storage returned {status}"
-    );
-    Ok(res)
+/// S3 answers 500 or 503 now and then in normal service. The AWS SDK makes three attempts.
+fn send(req: RequestBuilder, deleting: bool, timeout: Duration) -> Result<Response> {
+    let deadline = Instant::now() + timeout;
+    let mut pause = Duration::from_millis(200);
+    for last in [false, false, true] {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let attempt = req.try_clone().context("request cannot be repeated")?;
+        let result = attempt.timeout(left).send();
+        let again = match &result {
+            Ok(res) => res.status().is_server_error() || res.status().as_u16() == 429,
+            Err(_) => true,
+        };
+        if again && !last && Instant::now() + pause < deadline {
+            thread::sleep(pause);
+            pause *= 4;
+            continue;
+        }
+        let res = result.map_err(reqwest::Error::without_url)?;
+        let status = res.status();
+        ensure!(
+            status.is_success() || (deleting && status == StatusCode::NOT_FOUND),
+            "object storage returned {status}"
+        );
+        return Ok(res);
+    }
+    unreachable!()
 }
 
+/// Whether a read failed because there is no such object.
+pub fn not_found(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == ErrorKind::NotFound)
+        || e.to_string().contains("404")
+}
 pub fn read(key: impl AsRef<Path>) -> Result<Vec<u8>> {
+    read_within(key, TIMEOUT)
+}
+pub fn read_within(key: impl AsRef<Path>, timeout: Duration) -> Result<Vec<u8>> {
     let key = checked(key.as_ref())?;
     if let Some(s) = REMOTE.get() {
         let url = s
             .bucket
             .get_object(Some(&s.creds.get()?), key)
             .sign(VALIDITY);
-        return Ok(send(s.client.get(url), false)?
+        return Ok(send(s.client.get(url), false, timeout)?
             .bytes()
             .map_err(reqwest::Error::without_url)?
             .to_vec());
@@ -149,6 +180,7 @@ pub fn write(key: impl AsRef<Path>, data: &[u8]) -> Result<()> {
                 .header("Content-Type", "application/json")
                 .body(data.to_vec()),
             false,
+            TIMEOUT,
         )?;
     } else {
         put(&root().join(key), data)?;
@@ -162,7 +194,7 @@ pub fn delete(key: impl AsRef<Path>) -> Result<()> {
             .bucket
             .delete_object(Some(&s.creds.get()?), key)
             .sign(VALIDITY);
-        send(s.client.delete(url), true)?;
+        send(s.client.delete(url), true, TIMEOUT)?;
     } else if let Err(e) = fs::remove_file(root().join(key))
         && e.kind() != ErrorKind::NotFound
     {

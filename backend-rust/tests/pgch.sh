@@ -47,7 +47,8 @@ for test in client_logs.Quotas.test_{log_budget,native_messages} parity_ingest.I
             monitors.Monitors.test_{list_order,incident,issue_notifications} queries.Queries.test_{promql,promql_operators} tokens.Tokens.test_write_scope device.Device.test_{approval,pkce} \
             mobile.Mobile.test_{android,otel,grouping} dwarf.Dwarf.test_{ios,fat,dart,flutter} channels.Channels.test_{validation,delivery,ack_link} probes.Probes.test_{https,tcp,restricted} runner.Runner.test_{disabled,remote} queries.Queries.test_{logql,logql_pipelines} \
             search_literals.Literals.test_{history,pages,logs} ch_monitor.Reporter.test_disks self_monitoring.Stores self_monitoring.ChildSpans self_monitoring.StoreErrors \
-            shutdown.Shutdown.test_closed_while_migrating; do
+            shutdown.Shutdown.test_closed_while_migrating \
+            upload_queue.Uploads.test_store_errors symbols.Symbols.test_shared_index symbols.Symbols.test_functions symbols.Symbols.test_file_mode mobile.Mobile.test_retrace dwarf.Dwarf.test_cpp dwarf.Dwarf.test_flutter_paths; do
     case_test "$test"
 done
 # Query paths: TraceQL, PromQL, LogQL and the lists read from ClickHouse.

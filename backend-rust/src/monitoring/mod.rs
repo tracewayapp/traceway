@@ -746,22 +746,23 @@ fn report(app: &App, b: &mut Baselines, tick: u64) {
         "traceway.ingest.in_flight",
         IN_FLIGHT.load(Ordering::Relaxed) as f64,
     );
-    if let Some((entries, bytes, parse_ms, counts)) = symbols::cache_stats() {
-        metric("traceway.sourcemap.entries", entries as f64);
-        metric("traceway.sourcemap.bytes", bytes as f64);
-        metric("traceway.sourcemap.parse_ms", parse_ms);
-        for (name, total) in [
-            "traceway.sourcemap.hits.delta",
-            "traceway.sourcemap.misses.delta",
-            "traceway.sourcemap.evictions.delta",
-            "traceway.sourcemap.load_failures.delta",
-            "traceway.sourcemap.not_found.delta",
-        ]
-        .into_iter()
-        .zip(counts)
-        {
-            emit_delta(b, name, total);
-        }
+    let maps = symbols::stats();
+    metric("traceway.sourcemap.entries", maps.entries as f64);
+    metric("traceway.sourcemap.bytes", maps.bytes as f64);
+    metric("traceway.sourcemap.negative_entries", maps.refused as f64);
+    metric("traceway.sourcemap.parse_ms", maps.parse_ms);
+    let c = maps.counts;
+    for (name, total) in [
+        ("traceway.sourcemap.hits.delta", c.hits),
+        ("traceway.sourcemap.misses.delta", c.misses),
+        ("traceway.sourcemap.evictions.delta", c.evictions),
+        ("traceway.sourcemap.load_failures.delta", c.failures),
+        ("traceway.sourcemap.not_found.delta", c.not_found),
+        ("traceway.sourcemap.negative_hits.delta", c.negative_hits),
+        ("traceway.sourcemap.store_hits.delta", c.store_hits),
+        ("traceway.sourcemap.builds.delta", c.builds),
+    ] {
+        emit_delta(b, name, total);
     }
     emit_delta(
         b,

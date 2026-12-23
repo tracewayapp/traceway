@@ -3,9 +3,6 @@ package com.tracewayapp.traceway.telemetry.read;
 import com.tracewayapp.traceway.db.Database;
 
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -13,8 +10,6 @@ import java.util.TreeMap;
 
 public final class EmbeddedProfileReads implements ProfileReads {
     private static final Set<String> SORTABLE = Set.of("total_value", "sample_count", "profile_count", "last_seen");
-    private static final int SPARKLINE_BUCKETS = 16;
-    private static final Duration LONGEST = Duration.ofNanos(Long.MAX_VALUE);
     private static final Duration LABEL_DEADLINE = Duration.ofSeconds(10);
     private static final int MAX_STACKS = 50_000;
     private static final int MAX_DIMENSION_VALUES = 100;
@@ -33,7 +28,7 @@ public final class EmbeddedProfileReads implements ProfileReads {
         Sql where = window.where().addIf(!search.isEmpty(), " AND instr(lower(service_name), lower(?)) > 0", search);
         long total = Sql.of("SELECT COUNT(*) FROM (SELECT 1 FROM profiles WHERE ").add(where)
                 .add(" GROUP BY service_name, profile_type) AS profile_groups").number();
-        Map<List<String>, List<Double>> sparklines = new HashMap<>();
+        ProfileSparklines sparklines = new ProfileSparklines(window);
         List<Group> groups = Sql.of("SELECT service_name, profile_type, MAX(unit) AS unit, MAX(is_gauge) AS is_gauge,"
                         + " COUNT(*) AS profile_count, SUM(sample_count) AS sample_count, SUM(total_value) AS total_value,"
                         + " MAX(recorded_at) AS last_seen FROM profiles WHERE ").add(where)
@@ -41,31 +36,19 @@ public final class EmbeddedProfileReads implements ProfileReads {
                         + order.keyword() + " LIMIT ? OFFSET ?", page.size(), page.offset())
                 .list(row -> new Group(row.text("service_name"), row.text("profile_type"), row.text("unit"), row.flag("is_gauge"),
                         row.number("profile_count"), row.number("sample_count"), row.number("total_value"), row.time("last_seen"),
-                        sparklines.computeIfAbsent(List.of(row.text("service_name"), row.text("profile_type")),
-                                key -> new ArrayList<>())));
+                        sparklines.of(row.text("service_name"), row.text("profile_type"))));
         if (!groups.isEmpty()) {
             fillSparklines(window, sparklines);
         }
         return new Page<>(groups, total);
     }
 
-    /** Fills the lists of the listed groups; the ones no row falls into stay empty. */
-    private void fillSparklines(Window window, Map<List<String>, List<Double>> sparklines) {
-        Duration range = Duration.between(window.from(), window.to());
-        long seconds = Math.max(1, (range.compareTo(LONGEST) > 0 ? LONGEST : range).toSeconds() / SPARKLINE_BUCKETS);
-        long first = window.from().getEpochSecond() / seconds * seconds;
-        Sql.of("SELECT service_name, profile_type, " + dialect.bucket("recorded_at", seconds)
+    private void fillSparklines(Window window, ProfileSparklines sparklines) {
+        Sql.of("SELECT service_name, profile_type, " + dialect.bucket("recorded_at", sparklines.bucketSeconds())
                 + " AS bucket, CAST(SUM(total_value) AS DOUBLE) AS value FROM profiles WHERE ").add(window.where())
                 .add(" GROUP BY service_name, profile_type, bucket")
                 .list(row -> {
-                    List<Double> sparkline = sparklines.get(List.of(row.text("service_name"), row.text("profile_type")));
-                    if (sparkline != null) {
-                        if (sparkline.isEmpty()) {
-                            sparkline.addAll(Collections.nCopies(SPARKLINE_BUCKETS, 0.0));
-                        }
-                        int bucket = (int) Math.clamp((row.number("bucket") - first) / seconds, 0, SPARKLINE_BUCKETS - 1);
-                        sparkline.set(bucket, sparkline.get(bucket) + row.decimal("value"));
-                    }
+                    sparklines.add(row.text("service_name"), row.text("profile_type"), row.number("bucket"), row.decimal("value"));
                     return null;
                 });
     }

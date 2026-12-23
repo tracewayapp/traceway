@@ -46,16 +46,21 @@ public record VisitorPaths(int sessions, List<Node> nodes, List<Link> links, Lis
          * the range count.
          */
         Sql filterRows() {
+            return filterRows(Sql.of("?", from));
+        }
+
+        /** @param start {@code from} as the store compares it */
+        Sql filterRows(Sql start) {
             if (needsAttributes()) {
-                return Sql.of(" OR timestamp >= ?", from);
+                return Sql.of(" OR timestamp >= ").add(start);
             }
             if (filters.isEmpty()) {
                 return Sql.of("");
             }
             if (filters.stream().anyMatch(AttributeFilter::contains)) {
-                return Sql.of(" OR (timestamp >= ? AND event_name <> '')", from);
+                return Sql.of(" OR (timestamp >= ").add(start).add(" AND event_name <> '')");
             }
-            return Sql.of(" OR (timestamp >= ? AND event_name IN ", from)
+            return Sql.of(" OR (timestamp >= ").add(start).add(" AND event_name IN ")
                     .addIn(filters.stream().map(AttributeFilter::value).toList()).add(")");
         }
     }

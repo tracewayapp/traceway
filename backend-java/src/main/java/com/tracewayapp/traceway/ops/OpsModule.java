@@ -11,6 +11,7 @@ import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.client.ClientMetrics;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.ops.health.HealthDeepController;
+import com.tracewayapp.traceway.ops.moveover.ClickHouseLegacyRepository;
 import com.tracewayapp.traceway.ops.moveover.EmbeddedLegacyRepository;
 import com.tracewayapp.traceway.ops.moveover.LegacyRepository;
 import com.tracewayapp.traceway.ops.report.IngestTelemetry;
@@ -34,6 +35,8 @@ public final class OpsModule implements Module {
         IngestMetrics.install(new IngestTelemetry());
         if (Db.storage() != Storage.PGCH) {
             Repositories.register(LegacyRepository.class, new EmbeddedLegacyRepository());
+        } else {
+            Repositories.register(LegacyRepository.class, new ClickHouseLegacyRepository());
         }
     }
 

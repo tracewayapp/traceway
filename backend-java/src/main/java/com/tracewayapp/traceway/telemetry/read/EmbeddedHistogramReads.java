@@ -11,10 +11,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.function.Function;
 
 /** The embedded stores keep dimensions and buckets as JSON, so rows are merged here and not in SQL. */
 public final class EmbeddedHistogramReads implements HistogramReads {
@@ -32,14 +30,12 @@ public final class EmbeddedHistogramReads implements HistogramReads {
 
     @Override
     public HistogramSeries.Result query(Window window, String name, int intervalMinutes, Map<String, String> tagFilters,
-                                        Function<Map<String, String>, String> group, int maxGroups) {
+                                        List<String> groupBy, int maxGroups) {
         HistogramSeries series = new HistogramSeries(intervalMinutes, maxGroups);
-        Map<String, Optional<String>> groups = new HashMap<>();
+        Map<String, String> groups = new HashMap<>();
         Sql.of(SELECT).add(named(window, name)).add(matching(tagFilters)).list(row -> {
-            Optional<String> key = groups.computeIfAbsent(row.text("dims"), dims -> Optional.ofNullable(group.apply(dims(dims))));
-            if (key.isPresent()) {
-                series.add(row.time("recorded_at"), key.get(), histogram(row), row.integer("grain_seconds"));
-            }
+            String key = groups.computeIfAbsent(row.text("dims"), dims -> MetricGroups.key(dims(dims), groupBy));
+            series.add(row.time("recorded_at"), key, histogram(row), row.integer("grain_seconds"));
             return null;
         });
         return series.result();

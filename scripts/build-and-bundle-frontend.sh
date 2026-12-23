@@ -1,6 +1,11 @@
 #!/bin/bash
 set -e
 
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --localdist ) ]]; then
+    echo "Usage: $0 [--localdist]" >&2
+    exit 1
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 
@@ -61,7 +66,11 @@ fi
 read -p "Enter sourcemap upload token or leave empty to skip upload: " SOURCEMAP_TOKEN_INPUT
 
 # Build frontend
-npm install
+if [[ "${1:-}" = --localdist ]]; then
+    npm ci
+else
+    npm install
+fi
 npm run build
 
 # Clean and copy to backend static folder
@@ -69,10 +78,14 @@ rm -rf "$ROOT_DIR/backend/static/dist"
 mkdir -p "$ROOT_DIR/backend/static/dist"
 cp -r "$ROOT_DIR/frontend/build/"* "$ROOT_DIR/backend/static/dist/"
 
-rm -rf "$ROOT_DIR/backend/static/frontend"
-mkdir -p "$ROOT_DIR/backend/static/frontend"
-cp -r "$ROOT_DIR/frontend/build/"* "$ROOT_DIR/backend/static/frontend/"
-echo "Committed frontend copy updated in backend/static/frontend/"
+# Cloud embeds dist with the localdist build tag. Leave the checked-in
+# self-hosted dashboard untouched when bundling a Cloud release.
+if [[ "${1:-}" != --localdist ]]; then
+    rm -rf "$ROOT_DIR/backend/static/frontend"
+    mkdir -p "$ROOT_DIR/backend/static/frontend"
+    cp -r "$ROOT_DIR/frontend/build/"* "$ROOT_DIR/backend/static/frontend/"
+    echo "Committed frontend copy updated in backend/static/frontend/"
+fi
 
 if [ -n "$SOURCEMAP_TOKEN_INPUT" ]; then
     APP_VERSION=${NEW_VERSION:-$CURRENT_VERSION}

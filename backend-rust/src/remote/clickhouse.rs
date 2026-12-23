@@ -137,7 +137,14 @@ struct Slots {
     used: std::sync::Mutex<usize>,
     freed: std::sync::Condvar,
 }
-struct Slot(&'static Slots);
+thread_local! {
+    /// The results this thread is still reading. ClickHouse has finished those statements
+    /// (wait_end_of_query), so a thread runs one at a time and one turn is enough for it: waiting for a
+    /// second while holding the first, enough threads would wait for each other.
+    static READING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+/// Stays on the thread that took it.
+struct Slot(&'static Slots, std::marker::PhantomData<*const ()>);
 impl Slots {
     const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -159,6 +166,13 @@ impl Slots {
         })
     }
     fn acquire(&'static self, patience: Duration) -> Option<Slot> {
+        if READING.get() == 0 {
+            self.wait(patience)?;
+        }
+        READING.set(READING.get() + 1);
+        Some(Slot(self, std::marker::PhantomData))
+    }
+    fn wait(&self, patience: Duration) -> Option<()> {
         let used = self.used.guard();
         let (mut used, waited) = self
             .freed
@@ -168,13 +182,16 @@ impl Slots {
             return None;
         }
         *used += 1;
-        Some(Slot(self))
+        Some(())
     }
 }
 impl Drop for Slot {
     fn drop(&mut self) {
-        *self.0.used.guard() -= 1;
-        self.0.freed.notify_one();
+        READING.set(READING.get() - 1);
+        if READING.get() == 0 {
+            *self.0.used.guard() -= 1;
+            self.0.freed.notify_one();
+        }
     }
 }
 
@@ -526,8 +543,7 @@ impl Store {
     }
     pub fn execute(&self, sql: &str, mut args: Vec<Value>) -> Result<usize> {
         if sql.starts_with("DELETE FROM ") {
-            let (sql, params) = bind(sql, &args)?;
-            self.request(&sql, vec![], &params)?;
+            self.query_command(sql, args)?;
             return Ok(0);
         }
         let (table, fields) = sql
@@ -896,6 +912,22 @@ mod tests {
         );
         let args: Vec<_> = args.iter().map(|(_, v)| v.as_str()).collect();
         assert_eq!(args, ["a\"b", "$.v"]);
+    }
+
+    #[test]
+    fn a_read_inside_a_read_waits_for_nobody() {
+        let slots: &'static Slots = Box::leak(Box::new(Slots::new(1)));
+        let outer = slots.acquire(Duration::ZERO).unwrap();
+        let inner = slots.acquire(Duration::ZERO).unwrap();
+        drop(outer);
+        let elsewhere = || {
+            std::thread::spawn(|| slots.acquire(Duration::ZERO).is_some())
+                .join()
+                .unwrap()
+        };
+        assert!(!elsewhere());
+        drop(inner);
+        assert!(elsewhere());
     }
 
     #[test]

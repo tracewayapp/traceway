@@ -126,8 +126,8 @@ impl Reporter {
         {
             return None;
         }
-        let route = if crate::ext::monitored(method, path) {
-            path.to_owned()
+        let route = if let Some(route) = crate::ext::monitored_route(method, path) {
+            route.to_owned()
         } else if path.starts_with("/api/") {
             format!("/api{}", routes::pattern(method, &path[4..])?)
         } else if matches!(path, "/health" | "/version" | "/mcp" | "/mcp/write")

@@ -96,6 +96,7 @@ public final class Main {
             System.exit(2);
         }
         Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("shutdown").unstarted(() -> {
+            app.markShuttingDown();
             server.stop();
             for (Module m : modules.reversed()) {
                 try {

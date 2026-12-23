@@ -1580,6 +1580,10 @@ pub fn run(extensions: Extensions) -> anyhow::Result<()> {
         .thread_stack_size(STACK)
         .build()?
         .block_on(run_async(startup))
+// A request holds a thread while it waits for a database, so there are more of them than ClickHouse
+// connections and the statements waiting for one: pages that need no ClickHouse keep answering.
+const BLOCKING: usize = 4096;
+
 }
 async fn run_async(startup: Vec<ext::PostStartupHook>) -> anyhow::Result<()> {
     let reporter = monitoring::Reporter::start();
@@ -1609,6 +1613,7 @@ async fn serve(
                     | "e7e45a50bcc0f78bf9cf470d4600937c1eeb0bda41d7eba67e3951a536f39221"
             ),
         "JWT_SECRET must be unique and at least 32 bytes"
+        .max_blocking_threads(BLOCKING)
     );
     #[cfg(not(feature = "pgch"))]
     let path = env::var("SQLITE_PATH").unwrap_or("traceway.db".into());

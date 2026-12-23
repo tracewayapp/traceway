@@ -1,9 +1,11 @@
 """PostgreSQL and ClickHouse outages under a running server (tests/storage.py case outage.Outage)."""
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import secrets
+import subprocess
 import tempfile
 import threading
 import time
@@ -104,6 +106,32 @@ class Outage(unittest.TestCase):
         found = json.dumps(c.call("GET", "metrics/discover", scoped=True))
         for i in range(8):
             self.assertIn(f"slow.{i}", found)
+
+    def test_pages_answer_while_clickhouse_does_not(self):
+        c = self.c
+        self.http.hold.clear()
+        readers = [self.other() for _ in range(600)]
+
+        def read(o):
+            o.conn.timeout = 60
+            try:
+                o.query()
+            except (AssertionError, OSError):
+                pass
+        threads = [threading.Thread(target=read, args=(o,), daemon=True) for o in readers]
+        for t in threads:
+            t.start()
+        time.sleep(3)
+        started = time.monotonic()
+        c.call("GET", "projects")
+        c.call("POST", "saved-filters", dict(page="logs", name="meanwhile", query="search=a"), scoped=True, status=201)
+        self.assertLess(time.monotonic() - started, 2)
+        # Like Go's pool, a read that finds every connection busy gives up after 10 seconds.
+        time.sleep(12)
+        self.assertLessEqual(sum(t.is_alive() for t in threads), 64)
+        self.http.hold.set()
+        for t in threads:
+            t.join(30)
 
     def test_a_deleted_rule_and_a_new_error(self):
         """Deleting a rule clears its cooldowns while alerts are being written for it."""

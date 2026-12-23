@@ -1,4 +1,5 @@
 use super::*;
+use crate::unwind::Lock;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use lz4_flex::frame::{FrameDecoder, FrameEncoder};
 use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span};
@@ -38,6 +39,9 @@ const ASYNC_INSERT: &[(&str, &str)] = &[
 // Errors worth a retry carry this prefix, so ingest answers them with 503 and Retry-After (Go's
 // IsTransientStorageError with transientClickHouseCodes and chdb.IsConnError).
 const READ_LIMIT: u64 = 60;
+const CONNECTIONS: usize = 64;
+// clickhouse-go's ReadTimeout.
+const READ_TIMEOUT: Duration = Duration::from_secs(300);
 pub const TRANSIENT: &str = "clickhouse unavailable";
 const TRANSIENT_CODES: &[i32] = &[
     159, 160, 164, 202, 203, 209, 210, 236, 241, 242, 243, 252, 319, 394, 425, 999,
@@ -124,6 +128,54 @@ fn async_insert() -> bool {
             .or_else(crate::ext::async_insert_default)
             .unwrap_or_default()
     })
+}
+
+/// Go's connection pool: an HTTP client opens as many connections as it is asked for, so what is in
+/// flight is counted here. A statement waits as long for its turn as Go does for a connection.
+struct Slots {
+    size: usize,
+    used: std::sync::Mutex<usize>,
+    freed: std::sync::Condvar,
+}
+struct Slot(&'static Slots);
+impl Slots {
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    fn new(size: usize) -> Self {
+        Self {
+            size,
+            used: Default::default(),
+            freed: Default::default(),
+        }
+    }
+    fn shared() -> &'static Self {
+        static SLOTS: std::sync::OnceLock<Slots> = std::sync::OnceLock::new();
+        SLOTS.get_or_init(|| {
+            Self::new(if async_insert() {
+                crate::ext::async_insert_connections().map_or(CONNECTIONS, |n| n.max(CONNECTIONS))
+            } else {
+                CONNECTIONS
+            })
+        })
+    }
+    fn acquire(&'static self, patience: Duration) -> Option<Slot> {
+        let used = self.used.guard();
+        let (mut used, waited) = self
+            .freed
+            .wait_timeout_while(used, patience, |used| *used >= self.size)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if waited.timed_out() {
+            return None;
+        }
+        *used += 1;
+        Some(Slot(self))
+    }
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        *self.0.used.guard() -= 1;
+        self.0.freed.notify_one();
+    }
 }
 
 // The HTTP interface of the server Go reaches over the native protocol: 8123, or 8443 with TLS. Like Go,
@@ -236,9 +288,8 @@ impl Store {
             // clickhouse-go speaks the native protocol straight to the server, never through a proxy.
             client: crate::egress::trusted(Client::builder().no_proxy())
                 .redirect(reqwest::redirect::Policy::none())
-                // Go's DialTimeout and clickhouse-go's ReadTimeout; the default is 30 seconds in all.
+                // Go's DialTimeout.
                 .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(300))
                 // Shorter than ClickHouse keeps an idle connection (10 seconds in older versions), so
                 // an insert is never written to one the server has just closed.
                 .pool_idle_timeout(Duration::from_secs(5))
@@ -308,14 +359,38 @@ impl Store {
         let (sql, params) = bind(sql, &args)?;
         self.request(&sql, vec![], &params).map(drop)
     }
-    fn request(&self, sql: &str, data: Vec<u8>, params: &[(String, String)]) -> Result<Response> {
+    fn request(
+        &self,
+        sql: &str,
+        data: Vec<u8>,
+        params: &[(String, String)],
+    ) -> Result<(Response, Slot)> {
         let rows = if data.is_empty() {
             0
         } else {
             data.iter().filter(|b| **b == b'\n').count().max(1)
         };
         crate::monitoring::sql::traced("clickhouse", &self.database, sql, rows, || {
-            self.send_request(sql, data, params)
+            let until = self.until.get();
+            let left = |most: Duration| {
+                until.map_or(most, |until| {
+                    most.min(until.saturating_duration_since(std::time::Instant::now()))
+                })
+            };
+            let ended = |e: Error| {
+                if until.is_some() && left(Duration::MAX).is_zero() {
+                    failure("context deadline exceeded")
+                } else {
+                    e
+                }
+            };
+            let slot = Slots::shared()
+                .acquire(left(Slots::PATIENCE))
+                .ok_or_else(|| ended(unavailable("every connection stayed in use")))?;
+            let response = self
+                .send_request(sql, data, params, left(READ_TIMEOUT))
+                .map_err(ended)?;
+            Ok((response, slot))
         })
     }
     fn send_request(
@@ -349,10 +424,12 @@ impl Store {
             if data.len() > COMPRESSED_FROM {
                 let mut packed = FrameEncoder::new(Vec::with_capacity(data.len() / 4));
                 packed.write_all(&data).map_err(failure)?;
+        timeout: Duration,
                 data = packed.finish().map_err(failure)?;
                 request = request.header(CONTENT_ENCODING, "lz4");
             }
         }
+            .timeout(timeout)
         let response = request.body(data).send().map_err(unavailable)?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
@@ -567,7 +644,7 @@ impl Store {
             params.push(("max_execution_time".into(), limit.to_string()));
         }
         let sql = format!("{sql} FORMAT JSONCompactEachRowWithNames");
-        let response = self.request(&sql, vec![], &params)?;
+        let (response, slot) = self.request(&sql, vec![], &params)?;
         let mut stream = Stream {
             source: BufReader::with_capacity(64 << 10, decoded(response)),
             line: vec![],
@@ -590,6 +667,7 @@ fn decoded(response: Response) -> Box<dyn Read + Send> {
     {
         Box::new(FrameDecoder::new(response))
     } else {
+            _slot: slot,
         Box::new(response)
     }
 }
@@ -616,6 +694,7 @@ impl Stream {
             .map_err(failure)?
             .into_iter()
             .map(|c| c.0)
+    _slot: Slot,
             .collect::<Vec<_>>();
         if self.otlp {
             let part = |i: usize| match values.get(i) {

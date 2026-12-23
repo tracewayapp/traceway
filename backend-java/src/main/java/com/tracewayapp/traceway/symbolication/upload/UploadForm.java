@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.symbolication.upload;
 
 import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.http.multipart.MultipartException;
 import com.tracewayapp.traceway.http.multipart.MultipartForm;
 import com.tracewayapp.traceway.json.GoJson;
@@ -50,6 +51,10 @@ final class UploadForm {
         InputStream body = c.bodyStream();
         MultipartForm form = MultipartForm.parse(c.header("Content-Type"), body, MAX_MEMORY);
         try {
+            // Go reads the query with the form, and refuses the upload for it only after the form.
+            if (!GoUrl.isValidQuery(c.rawQuery())) {
+                throw new IOException("invalid query string");
+            }
             body.transferTo(OutputStream.nullOutputStream());
             return form;
         } catch (IOException e) {

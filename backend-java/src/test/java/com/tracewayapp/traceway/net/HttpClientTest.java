@@ -263,6 +263,26 @@ class HttpClientTest {
         assertThrows(NetException.class, () -> ProxyEnv.of(Map.of("HTTP_PROXY", "p", "REQUEST_METHOD", "GET")).forUrl(target));
     }
 
+    /** A slow connection makes the client try the next address of a name, so more than one may come. */
+    private static void answerInPlainText(ServerSocket server) {
+        while (!server.isClosed()) {
+            try {
+                Socket c = server.accept();
+                Thread.startVirtualThread(() -> {
+                    try (c) {
+                        c.getInputStream().read();
+                        c.getOutputStream().write("HTTP/1.1 400 Bad Request\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                        c.getInputStream().readAllBytes();
+                    } catch (IOException e) {
+                        // The client closed the connection.
+                    }
+                });
+            } catch (IOException e) {
+                // The test is over.
+            }
+        }
+    }
+
     @Test
     void checksCertificatesLikeGo(@TempDir Path dir) throws Exception {
         Path store = dir.resolve("k.p12");
@@ -282,15 +302,7 @@ class HttpClientTest {
         try (Server server = new Server(context.getServerSocketFactory().createServerSocket(0),
                 h -> "HTTP/1.1 200 OK\r\n\r\nsecure".getBytes(StandardCharsets.UTF_8));
              ServerSocket plain = new ServerSocket(0)) {
-            Thread.startVirtualThread(() -> {
-                try (Socket c = plain.accept()) {
-                    c.getInputStream().read();
-                    c.getOutputStream().write("HTTP/1.1 400 Bad Request\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
-                    c.getInputStream().readAllBytes();
-                } catch (IOException e) {
-                    // The client closed the connection.
-                }
-            });
+            Thread.startVirtualThread(() -> answerInPlainText(plain));
             String port = ":" + server.socket.getLocalPort();
             assertEquals("tls: failed to verify certificate: x509: certificate signed by unknown authority",
                     fetch(DIRECT, get("https://localhost" + port)));

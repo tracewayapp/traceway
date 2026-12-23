@@ -122,6 +122,12 @@ class Parity(unittest.TestCase):
                 [row] = self.prom("query", query=query, time=AT)["data"]["result"]
                 self.assertAlmostEqual(float(row["value"][1]), want)
 
+    def test_grafana_label_names(self):
+        for name in ("host.name", "host_name", "U__host_2e_name"):
+            with self.subTest(name=name):
+                found = self.prom(f"label/{name}/values", **{"match[]": "hosted", "start": AT - 60, "end": AT + 60})
+                self.assertEqual(found["data"], ["h1", "h2"])
+
     def test_widgets_name_the_language(self):
         for query, want in [(" ", "a PromQL source needs a query"), ("sum(", "PromQL: 1:5: parse error: unclosed left parenthesis"),
                             ("up{job=\"$job\"}", "PromQL: $job is not a variable a dashboard has; use $__interval, $__rate_interval or $__range")]:

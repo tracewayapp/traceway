@@ -82,8 +82,7 @@ public final class SqliteTaskReads implements TaskReads {
             default -> Comparator.comparingDouble(s -> (double) s.count() * (double) (s.p95Duration() - s.p50Duration()));
         };
         stats.sort(order.ascending() ? comparator : comparator.reversed());
-        // Unlike the endpoints list, a page past the end is null here.
-        return new Page<>(page.offset() > stats.size() ? null : Page.cut(stats, page), total);
+        return new Page<>(Ordering.page(stats, page), total);
     }
 
     @Override

@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.db.Database;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -59,9 +60,13 @@ public record Row(ResultSet columns) {
         return map == null || map.isEmpty() ? null : map;
     }
 
-    /** A comma separated list ({@code tool_names}); an empty column is null. */
+    /** A comma-separated list ({@code tool_names}) without its empty entries; null when nothing is left. */
     public List<String> csv(String column) throws SQLException {
         String value = columns.getString(column);
-        return value == null || value.isEmpty() ? null : List.of(value.split(",", -1));
+        if (value == null) {
+            return null;
+        }
+        List<String> values = Arrays.stream(value.split(",")).filter(entry -> !entry.isEmpty()).toList();
+        return values.isEmpty() ? null : values;
     }
 }

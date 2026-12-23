@@ -101,7 +101,7 @@ public final class SqliteSpanReads implements SpanReads {
                     Map<String, SpanAttributes> attributes = new HashMap<>();
                     while (rows.next()) {
                         String text = row.text("attributes");
-                        attributes.put(row.text("span_id"), new SpanAttributes(Database.stringMap(text), row.text("omitted"),
+                        attributes.put(row.text("span_id"), new SpanAttributes(Database.stringMap(text), row.textOrNull("omitted"),
                                 text.getBytes(StandardCharsets.UTF_8).length));
                     }
                     return attributes;

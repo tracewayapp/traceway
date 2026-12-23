@@ -115,9 +115,9 @@ func runAtomicExtension(db *sql.DB, files source.Driver, name string) error {
 		return err
 	}
 	defer tx.Rollback()
-	// Shared with the Rust migrator. The normal driver commits a dirty
-	// marker before executing each statement, including on first install.
-	if _, err := tx.Exec("SELECT pg_advisory_xact_lock(824737010)"); err != nil {
+	// The normal driver commits a dirty marker before executing each
+	// statement, including on first install.
+	if _, err := tx.Exec(takeMigrationLock); err != nil {
 		return err
 	}
 	table := pq.QuoteIdentifier(name)
@@ -173,6 +173,30 @@ func runAtomicExtension(db *sql.DB, files source.Driver, name string) error {
 	return tx.Commit()
 }
 
+// Shared with the Rust migrator.
+const takeMigrationLock = "SELECT pg_advisory_xact_lock(824737010)"
+
+// ClickHouse has no lock of its own: two servers starting together would both
+// apply a migration, and the second one fails and may leave the ledger dirty.
+func lockTelemetryMigrations() (func(), error) {
+	conn, err := sql.Open("postgres", postgresURL())
+	if err != nil {
+		return nil, err
+	}
+	tx, err := conn.Begin()
+	if err == nil {
+		_, err = tx.Exec(takeMigrationLock)
+	}
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("lock migrations in postgres: %w", err)
+	}
+	return func() {
+		_ = tx.Rollback()
+		conn.Close()
+	}, nil
+}
+
 func runMainDBMigrations(dbType string) error {
 	if dbType == "sqlite" {
 		if err := runMigrationsOn(db.DB, migrationsSqliteFS, "sqlite", "schema_migrations", sqliteTrackingDDL); err != nil {
@@ -181,6 +205,14 @@ func runMainDBMigrations(dbType string) error {
 		return nil
 	}
 
+	if err := runMigrationsPostgres(postgresURL()); err != nil {
+		return fmt.Errorf("postgres migrations failed: %w", err)
+	}
+
+	return nil
+}
+
+func postgresURL() string {
 	cfg := config.Config
 
 	pgPort := cfg.PostgresPort
@@ -193,12 +225,6 @@ func runMainDBMigrations(dbType string) error {
 		pgPort = "5432"
 	}
 
-	pgConnStr := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
+	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
 		url.QueryEscape(cfg.PostgresUsername), url.QueryEscape(cfg.PostgresPassword), cfg.PostgresHost, pgPort, cfg.PostgresDatabase, pgSSLMode)
-
-	if err := runMigrationsPostgres(pgConnStr); err != nil {
-		return fmt.Errorf("postgres migrations failed: %w", err)
-	}
-
-	return nil
 }

@@ -9,8 +9,8 @@ import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.core.json.JsonReadFeature;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -24,6 +24,8 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
+import com.fasterxml.jackson.databind.deser.std.NumberDeserializers;
+import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -35,11 +37,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.time.format.DateTimeParseException;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * JSON exactly as Go's encoding/json and gin write and read it.
@@ -66,10 +65,10 @@ public final class GoJson {
 
     private static ObjectMapper build(boolean escapeHtml) {
         JsonFactory factory = JsonFactory.builder()
-                .enable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
                 // encoding/json nests 10000 deep and has no limit on a string or a number.
                 .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(10000)
                         .maxStringLength(Integer.MAX_VALUE).maxNumberLength(Integer.MAX_VALUE).build())
+                .enable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
                 .disable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
                 .build();
         factory.setCharacterEscapes(new GoCharacterEscapes(escapeHtml));
@@ -107,6 +106,9 @@ public final class GoJson {
         module.addSerializer(Float.class, new FloatSerializer());
         module.addSerializer(float.class, new FloatSerializer());
         module.addDeserializer(Instant.class, new InstantDeserializer());
+        module.addDeserializer(String.class, new UnicodeStringDeserializer());
+        module.addDeserializer(double.class, new FiniteDoubleDeserializer(double.class, 0d));
+        module.addDeserializer(Double.class, new FiniteDoubleDeserializer(Double.class, null));
         module.addDeserializer(OffsetDateTime.class, new OffsetDateTimeDeserializer());
         module.addDeserializer(java.util.UUID.class, new UuidDeserializer());
         mapper.registerModule(module);
@@ -215,23 +217,9 @@ public final class GoJson {
         return b.append(s);
     }
 
-    private static final Pattern RFC3339 =
-            Pattern.compile("(\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d)(?:(\\.\\d{1,9})\\d*)?(Z|[+-]\\d\\d:\\d\\d)");
-
-    /**
-     * Go's {@code time.Time.UnmarshalJSON}: RFC 3339 with an optional fraction. Java's own parser also takes a lowercase
-     * {@code t}, a time without seconds and a short offset, which Go refuses.
-     */
+    /** Go's {@code time.Time.UnmarshalJSON}: RFC 3339 with an optional fraction. */
     public static OffsetDateTime parseTime(String s) {
-        Matcher m = RFC3339.matcher(s);
-        try {
-            if (!m.matches()) {
-                throw new DateTimeParseException("not RFC 3339", s, 0);
-            }
-            return OffsetDateTime.parse(m.group(1) + (m.group(2) == null ? "" : m.group(2)) + m.group(3));
-        } catch (DateTimeParseException e) {
-            throw new IllegalArgumentException("parsing time \"" + s + "\" as \"2006-01-02T15:04:05Z07:00\": cannot parse");
-        }
+        return GoTime.parse(s);
     }
 
     // ---- numbers -------------------------------------------------------------------------------------------
@@ -312,6 +300,42 @@ public final class GoJson {
         @Override
         public void serialize(OffsetDateTime value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
             gen.writeString(formatTime(value));
+        }
+    }
+
+    /** Go reads an escaped half of a surrogate pair as U+FFFD. */
+    static final class UnicodeStringDeserializer extends StringDeserializer {
+        @Override
+        public String deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            String text = super.deserialize(p, ctxt);
+            for (int i = 0; text != null && i < text.length(); i++) {
+                if (Character.isSurrogate(text.charAt(i))) {
+                    return whole(text);
+                }
+            }
+            return text;
+        }
+
+        private static String whole(String text) {
+            StringBuilder out = new StringBuilder(text.length());
+            text.codePoints().forEach(c -> out.appendCodePoint(c >= 0xD800 && c <= 0xDFFF ? 0xFFFD : c));
+            return out.toString();
+        }
+    }
+
+    /** A number past the range of a double does not fit one, rather than being infinite. */
+    static final class FiniteDoubleDeserializer extends NumberDeserializers.DoubleDeserializer {
+        FiniteDoubleDeserializer(Class<Double> type, Double missing) {
+            super(type, missing);
+        }
+
+        @Override
+        public Double deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            Double value = super.deserialize(p, ctxt);
+            if (value != null && value.isInfinite()) {
+                throw ctxt.weirdNumberException(value, Double.class, "out of range");
+            }
+            return value;
         }
     }
 

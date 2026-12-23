@@ -1,10 +1,6 @@
 package com.tracewayapp.traceway.util;
 
-import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
@@ -13,6 +9,8 @@ import com.google.protobuf.Descriptors.OneofDescriptor;
 import com.google.protobuf.Message;
 import com.google.protobuf.MessageOrBuilder;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.util.ProtoJsonReader.Kind;
+import com.tracewayapp.traceway.util.ProtoJsonReader.Token;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -22,6 +20,7 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -31,11 +30,7 @@ import java.util.Set;
  */
 public final class ProtoJson {
     private static final Set<String> ID_FIELDS = Set.of("trace_id", "span_id", "parent_span_id");
-    private static final int MAX_DEPTH = 2000;
-    private static final JsonFactory JSON = JsonFactory.builder()
-            .streamReadConstraints(StreamReadConstraints.builder()
-                    .maxNestingDepth(MAX_DEPTH).maxStringLength(Integer.MAX_VALUE).build())
-            .build();
+    private static final int MAX_DEPTH = 10_000;
 
     private ProtoJson() {}
 
@@ -52,50 +47,73 @@ public final class ProtoJson {
      * @param hexIds read trace and span ids as the hex OTLP/JSON uses, not as base64
      */
     public static void merge(byte[] json, Message.Builder builder, boolean hexIds) throws IOException {
-        try (JsonParser parser = JSON.createParser(json)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                throw unexpected(parser, "an object");
-            }
-            readMessage(parser, builder, hexIds);
-            if (parser.nextToken() != null) {
-                throw unexpected(parser, "the end of the document");
-            }
+        ProtoJsonReader in = new ProtoJsonReader(json);
+        readMessage(in, builder, hexIds, MAX_DEPTH);
+        Token end = in.read();
+        if (end.kind() != Kind.END) {
+            throw in.unexpected(end);
         }
     }
 
-    private static void readMessage(JsonParser parser, Message.Builder builder, boolean hexIds) throws IOException {
+    private static void readMessage(ProtoJsonReader in, Message.Builder builder, boolean hexIds, int depthLeft) throws IOException {
+        if (depthLeft == 0) {
+            throw tooDeep();
+        }
+        Token open = in.read();
+        if (open.kind() != Kind.OBJECT_OPEN) {
+            throw in.unexpected(open);
+        }
         Descriptor type = builder.getDescriptorForType();
         Set<FieldDescriptor> seen = new HashSet<>();
         Set<OneofDescriptor> seenOneofs = new HashSet<>();
-        for (JsonToken token = parser.nextToken(); token != JsonToken.END_OBJECT; token = parser.nextToken()) {
-            String name = parser.currentName();
-            FieldDescriptor field = fieldNamed(type, name);
-            token = parser.nextToken();
+        for (Token name = in.read(); name.kind() != Kind.OBJECT_CLOSE; name = in.read()) {
+            if (name.kind() != Kind.NAME) {
+                throw in.unexpected(name);
+            }
+            FieldDescriptor field = fieldNamed(type, name.text());
             if (field == null) {
-                parser.skipChildren();
+                in.skipValue();
                 continue;
             }
             if (!seen.add(field)) {
-                throw new ProtoJsonException("duplicate field \"" + name + "\"");
+                throw in.invalid(name, "duplicate field " + in.raw(name));
             }
-            if (token == JsonToken.VALUE_NULL) {
+            if (in.peek().kind() == Kind.NULL) {
+                in.read();
+                continue;
+            }
+            if (field.isRepeated()) {
+                readList(in, builder, field, hexIds, depthLeft);
                 continue;
             }
             OneofDescriptor oneof = field.getRealContainingOneof();
             if (oneof != null && !seenOneofs.add(oneof)) {
-                throw new ProtoJsonException("error parsing \"" + name + "\", oneof " + oneof.getFullName() + " is already set");
+                throw in.invalid(name, "error parsing " + in.raw(name) + ", oneof " + oneof.getFullName() + " is already set");
             }
-            if (!field.isRepeated()) {
-                builder.setField(field, readValue(parser, builder, field, hexIds));
-                continue;
-            }
-            if (token != JsonToken.START_ARRAY) {
-                throw unexpected(parser, "an array for " + name);
-            }
-            while (parser.nextToken() != JsonToken.END_ARRAY) {
-                builder.addRepeatedField(field, readValue(parser, builder, field, hexIds));
+            Object value = readValue(in, builder, field, hexIds, depthLeft);
+            if (value != null) {
+                builder.setField(field, value);
             }
         }
+    }
+
+    private static void readList(ProtoJsonReader in, Message.Builder builder, FieldDescriptor field, boolean hexIds, int depthLeft)
+            throws IOException {
+        Token open = in.read();
+        if (open.kind() != Kind.ARRAY_OPEN) {
+            throw in.unexpected(open);
+        }
+        while (in.peek().kind() != Kind.ARRAY_CLOSE) {
+            Object value = readValue(in, builder, field, hexIds, depthLeft);
+            if (value != null) {
+                builder.addRepeatedField(field, value);
+            }
+        }
+        in.read();
+    }
+
+    private static ProtoJsonException tooDeep() {
+        return new ProtoJsonException("proto: exceeded max recursion depth");
     }
 
     private static FieldDescriptor fieldNamed(Descriptor type, String name) {
@@ -111,112 +129,99 @@ public final class ProtoJson {
         return null;
     }
 
-    private static Object readValue(JsonParser parser, Message.Builder parent, FieldDescriptor field, boolean hexIds)
+    /** Null for the name of an enum value this version does not know, which leaves the field unset. */
+    private static Object readValue(ProtoJsonReader in, Message.Builder parent, FieldDescriptor field, boolean hexIds, int depthLeft)
             throws IOException {
-        JsonToken token = parser.currentToken();
-        return switch (field.getJavaType()) {
-            case MESSAGE -> {
-                if (token != JsonToken.START_OBJECT) {
-                    throw unexpected(parser, "an object for " + field.getJsonName());
-                }
-                Message.Builder child = parent.newBuilderForField(field);
-                readMessage(parser, child, hexIds);
-                yield child.build();
+        if (field.getJavaType() == FieldDescriptor.JavaType.MESSAGE) {
+            Message.Builder child = parent.newBuilderForField(field);
+            readMessage(in, child, hexIds, depthLeft - 1);
+            return child.build();
+        }
+        Token token = in.read();
+        if (field.getJavaType() == FieldDescriptor.JavaType.ENUM && token.kind() == Kind.STRING) {
+            return field.getEnumType().findValueByName(token.text());
+        }
+        Object value = switch (field.getJavaType()) {
+            case STRING -> token.kind() == Kind.STRING ? token.text() : null;
+            case BYTE_STRING -> token.kind() == Kind.STRING ? bytes(field, token.text(), hexIds) : null;
+            case BOOLEAN -> token.kind() == Kind.BOOL ? (Object) in.raw(token).equals("true") : null;
+            case INT -> {
+                BigInteger number = integer(in, token, field);
+                yield number == null ? null : (Object) number.intValue();
             }
-            case STRING -> {
-                if (token != JsonToken.VALUE_STRING) {
-                    throw unexpected(parser, "a string for " + field.getJsonName());
-                }
-                yield parser.getText();
+            case LONG -> {
+                BigInteger number = integer(in, token, field);
+                yield number == null ? null : (Object) number.longValue();
             }
-            case BYTE_STRING -> {
-                if (token != JsonToken.VALUE_STRING) {
-                    throw unexpected(parser, "a string for " + field.getJsonName());
-                }
-                yield hexIds && ID_FIELDS.contains(field.getName())
-                        ? hex(parser.currentName(), parser.getText())
-                        : base64(field, parser.getText());
+            case DOUBLE -> decimal(in, token);
+            case FLOAT -> {
+                Double number = decimal(in, token);
+                yield number == null ? null : (Object) number.floatValue();
             }
-            case BOOLEAN -> {
-                if (!token.isBoolean()) {
-                    throw unexpected(parser, "a boolean for " + field.getJsonName());
-                }
-                yield parser.getBooleanValue();
+            case ENUM -> {
+                BigInteger number = token.kind() == Kind.NUMBER ? integer(in, token, field) : null;
+                yield number == null ? null : field.getEnumType().findValueByNumberCreatingIfUnknown(number.intValue());
             }
-            case INT -> integer(parser, field).intValue();
-            case LONG -> integer(parser, field).longValue();
-            case DOUBLE -> decimal(parser, field);
-            case FLOAT -> (float) decimal(parser, field);
-            case ENUM -> enumValue(parser, field);
+            case MESSAGE -> throw new IllegalStateException();
+        };
+        if (value == null) {
+            throw in.invalid(token, "invalid value for " + field.getType().name().toLowerCase(Locale.ROOT) + " field "
+                    + field.getJsonName() + ": " + in.raw(token));
+        }
+        return value;
+    }
+
+    private static ByteString bytes(FieldDescriptor field, String text, boolean hexIds) {
+        try {
+            if (hexIds && ID_FIELDS.contains(field.getName())) {
+                return ByteString.copyFrom(HexFormat.of().parseHex(text));
+            }
+            boolean urlSafe = text.indexOf('-') >= 0 || text.indexOf('_') >= 0;
+            return ByteString.copyFrom((urlSafe ? Base64.getUrlDecoder() : Base64.getDecoder()).decode(text));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Numbers may be sent as strings, but only bare ones: no surrounding space, no hexadecimal, no plus sign. */
+    private static String numberText(ProtoJsonReader in, Token token) {
+        return switch (token.kind()) {
+            case NUMBER -> in.raw(token);
+            case STRING -> ProtoJsonReader.isNumber(token.text()) ? token.text() : null;
+            default -> null;
         };
     }
 
-    private static ByteString hex(String name, String text) throws ProtoJsonException {
-        try {
-            return ByteString.copyFrom(HexFormat.of().parseHex(text));
-        } catch (IllegalArgumentException e) {
-            throw new ProtoJsonException("invalid hexadecimal " + name);
+    /** Null when the token is no whole number in the field's range. */
+    private static BigInteger integer(ProtoJsonReader in, Token token, FieldDescriptor field) {
+        String text = numberText(in, token);
+        if (text == null) {
+            return null;
         }
-    }
-
-    private static ByteString base64(FieldDescriptor field, String text) throws ProtoJsonException {
-        boolean urlSafe = text.indexOf('-') >= 0 || text.indexOf('_') >= 0;
-        try {
-            return ByteString.copyFrom((urlSafe ? Base64.getUrlDecoder() : Base64.getDecoder()).decode(text));
-        } catch (IllegalArgumentException e) {
-            throw new ProtoJsonException("invalid value for bytes field " + field.getJsonName() + ": " + text);
-        }
-    }
-
-    private static BigInteger integer(JsonParser parser, FieldDescriptor field) throws IOException {
-        String text = numberText(parser, field);
         try {
             BigDecimal value = new BigDecimal(text);
             if (value.scale() < -100 || value.precision() > 100) {
-                throw new ArithmeticException();
+                return null;
             }
             BigInteger exact = value.toBigIntegerExact();
-            if (inRange(field, exact)) {
-                return exact;
-            }
+            return inRange(field, exact) ? exact : null;
         } catch (ArithmeticException | NumberFormatException e) {
-            // Reported below like a number out of range.
+            return null;
         }
-        throw new ProtoJsonException("invalid value for " + typeName(field) + " field " + field.getJsonName() + ": " + text);
     }
 
     private static boolean inRange(FieldDescriptor field, BigInteger value) {
         return switch (field.getType()) {
             case UINT32, FIXED32 -> value.signum() >= 0 && value.bitLength() <= 32;
             case UINT64, FIXED64 -> value.signum() >= 0 && value.bitLength() <= 64;
-            case INT32, SINT32, SFIXED32 -> value.bitLength() <= 31;
+            case INT32, SINT32, SFIXED32, ENUM -> value.bitLength() <= 31;
             default -> value.bitLength() <= 63;
         };
     }
 
-    private static String typeName(FieldDescriptor field) {
-        return field.getType().name().toLowerCase(java.util.Locale.ROOT);
-    }
-
-    /** Numbers may be sent as strings, but only bare ones: no surrounding space, no hexadecimal, no sign prefix. */
-    private static String numberText(JsonParser parser, FieldDescriptor field) throws IOException {
-        JsonToken token = parser.currentToken();
-        if (token.isNumeric()) {
-            return parser.getText();
-        }
-        if (token == JsonToken.VALUE_STRING) {
-            String text = parser.getText();
-            if (!text.isEmpty() && (text.charAt(0) == '-' || Character.isDigit(text.charAt(0)))) {
-                return text;
-            }
-            throw new ProtoJsonException("invalid value for " + typeName(field) + " field " + field.getJsonName() + ": \"" + text + "\"");
-        }
-        throw unexpected(parser, "a number for " + field.getJsonName());
-    }
-
-    private static double decimal(JsonParser parser, FieldDescriptor field) throws IOException {
-        if (parser.currentToken() == JsonToken.VALUE_STRING) {
-            switch (parser.getText()) {
+    private static Double decimal(ProtoJsonReader in, Token token) {
+        if (token.kind() == Kind.STRING) {
+            switch (token.text()) {
                 case "NaN" -> {
                     return Double.NaN;
                 }
@@ -229,34 +234,9 @@ public final class ProtoJson {
                 default -> { }
             }
         }
-        String text = numberText(parser, field);
-        try {
-            double value = Double.parseDouble(text);
-            if (!Double.isInfinite(value)) {
-                return value;
-            }
-        } catch (NumberFormatException e) {
-            // Reported below like a number out of range.
-        }
-        throw new ProtoJsonException("invalid value for double field " + field.getJsonName() + ": " + text);
-    }
-
-    private static EnumValueDescriptor enumValue(JsonParser parser, FieldDescriptor field) throws IOException {
-        if (parser.currentToken() == JsonToken.VALUE_STRING) {
-            EnumValueDescriptor value = field.getEnumType().findValueByName(parser.getText());
-            if (value == null) {
-                throw new ProtoJsonException("invalid value for enum field " + field.getJsonName() + ": \"" + parser.getText() + "\"");
-            }
-            return value;
-        }
-        if (!parser.currentToken().isNumeric()) {
-            throw unexpected(parser, "an enum value for " + field.getJsonName());
-        }
-        return field.getEnumType().findValueByNumberCreatingIfUnknown(parser.getIntValue());
-    }
-
-    private static ProtoJsonException unexpected(JsonParser parser, String wanted) {
-        return new ProtoJsonException("unexpected token " + parser.currentToken() + ", want " + wanted);
+        String text = numberText(in, token);
+        double value = text == null ? Double.NaN : Double.parseDouble(text);
+        return Double.isNaN(value) || Double.isInfinite(value) ? null : (Double) value;
     }
 
     /** The compact JSON of a message. */

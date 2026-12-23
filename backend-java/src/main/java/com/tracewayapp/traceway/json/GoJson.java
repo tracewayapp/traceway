@@ -106,6 +106,7 @@ public final class GoJson {
         module.addSerializer(float.class, new FloatSerializer());
         module.addDeserializer(Instant.class, new InstantDeserializer());
         module.addDeserializer(OffsetDateTime.class, new OffsetDateTimeDeserializer());
+        module.addDeserializer(java.util.UUID.class, new UuidDeserializer());
         mapper.registerModule(module);
         return mapper;
     }
@@ -327,6 +328,21 @@ public final class GoJson {
             } catch (IllegalArgumentException e) {
                 throw ctxt.weirdStringException(p.getText(), OffsetDateTime.class, e.getMessage());
             }
+        }
+    }
+
+    /** google/uuid's text forms: with or without dashes, in braces, as a urn. */
+    static final class UuidDeserializer extends JsonDeserializer<java.util.UUID> {
+        @Override
+        public java.util.UUID deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            if (p.currentToken() != JsonToken.VALUE_STRING) {
+                return (java.util.UUID) ctxt.handleUnexpectedToken(java.util.UUID.class, p);
+            }
+            java.util.UUID id = com.tracewayapp.traceway.util.Uuids.parse(p.getText());
+            if (id == null) {
+                throw ctxt.weirdStringException(p.getText(), java.util.UUID.class, "invalid UUID");
+            }
+            return id;
         }
     }
 

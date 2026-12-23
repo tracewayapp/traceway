@@ -694,6 +694,15 @@ fn escaped(buf: &mut Vec<u8>, s: &[u8]) {
     }
 }
 type BoundQuery = (String, Vec<(String, String)>);
+/// A time bound within what `DateTime` holds, as Go's `toDateTime` saturates it: a body without `fromDate` asks from
+/// year 1, which nine decimals cannot hold.
+fn saturated(time: &str) -> &str {
+    match time.as_bytes() {
+        [b'0'..=b'9', ..] if time < "1970" => "1970-01-01T00:00:00Z",
+        [b'0'..=b'9', ..] if time > "2106-02-07" => "2106-02-07T06:28:15Z",
+        _ => time,
+    }
+}
 fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
     static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?:recorded_at|bucket_start|fired_at|timestamp|started_at|ended_at|start_time|end_time)(?:[<>]?=|[<>]| BETWEEN (?:\?[0-9]* AND )?)$").unwrap()
@@ -711,11 +720,15 @@ fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
         match i.checked_sub(1).and_then(|i| args.get(i)) {
             Some(Value::Text(s)) => {
                 let key = KEY.is_match(prefix).then(|| s.strip_prefix("$."));
-                let key = key.flatten().and_then(|s| serde_json::from_str(s).ok());
+                let key: Option<String> = key.flatten().and_then(|s| serde_json::from_str(s).ok());
+                let time = TIME.is_match(prefix);
+                let text = key
+                    .as_deref()
+                    .unwrap_or(if time { saturated(s) } else { s });
                 let mut buf = vec![];
-                escaped(&mut buf, key.as_ref().unwrap_or(s).as_bytes());
+                escaped(&mut buf, text.as_bytes());
                 params.insert(format!("param_p{i}"), String::from_utf8(buf).unwrap());
-                if TIME.is_match(prefix) {
+                if time {
                     format!("parseDateTime64BestEffort({{p{i}:String}},9,'UTC')")
                 } else if prefix.ends_with("LIMIT ") || prefix.ends_with("OFFSET ") {
                     format!("{{p{i}:UInt64}}")
@@ -769,6 +782,26 @@ mod tests {
             exception_text("Code: 62. DB::Exception: Syntax error"),
             "Code: 62. DB::Exception: Syntax error"
         );
+    }
+
+    #[test]
+    fn time_bounds_saturate() {
+        for (at, kept) in [
+            ("0001-01-01T00:00:00.000000000Z", "1970-01-01T00:00:00Z"),
+            ("9999-12-31T00:00:00.000000000Z", "2106-02-07T06:28:15Z"),
+            (
+                "2026-01-02T03:04:05.000000006Z",
+                "2026-01-02T03:04:05.000000006Z",
+            ),
+        ] {
+            let (_, args) = bind(
+                "SELECT 1 FROM logs WHERE timestamp>=?1 AND body=?2",
+                &[Value::Text(at.into()), Value::Text(at.into())],
+            )
+            .unwrap();
+            assert_eq!(args[0].1, kept);
+            assert_eq!(args[1].1, at);
+        }
     }
 
     #[test]

@@ -156,6 +156,16 @@ class Traces(unittest.TestCase):
             found = self.post("spans/search", orderBy=order)["data"]
             self.assertEqual([s["name"] for s in found], want, order)
 
+    def test_open_range(self):
+        """A body without `fromDate` reads from the beginning."""
+        self.send()
+        body = dict(toDate=iso(AT+60), pagination=dict(page=1, pageSize=10))
+        for path in ("endpoints", "endpoints/grouped", "logs", "tasks", "exception-stack-traces", "sessions"):
+            with self.subTest(path=path):
+                found = self.c.call("POST", path, body, scoped=True)["pagination"]["total"]
+                if path.startswith("endpoints"):
+                    self.assertGreater(found, 0)
+
     def raw_bench(self):
         self.send()
         path = f"otel/spans/{TRACE}/{1:016x}?at=" + iso(AT)

@@ -21,7 +21,7 @@ struct Report {
 #[serde(default, rename_all = "camelCase")]
 struct Frame {
     traces: Option<Vec<Option<Run>>>,
-    metrics: Option<Vec<Metric>>,
+    metrics: Option<Vec<Option<Metric>>>,
     stack_traces: Option<Vec<Exception>>,
     sessions: Option<Vec<Session>>,
     session_recordings: Option<Vec<Option<Segment>>>,
@@ -32,12 +32,14 @@ struct Run {
     id: String,
     endpoint: String,
     is_task: bool,
+    #[serde(deserialize_with = "time")]
     recorded_at: Option<DateTime<Utc>>,
     duration: i64,
     status_code: i64,
     body_size: i64,
     #[serde(rename = "clientIP")]
     client_ip: String,
+    #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
     spans: Option<Vec<Option<Child>>>,
 }
@@ -48,7 +50,9 @@ struct Child {
     parent_span_id: String,
     name: String,
     duration: i64,
+    #[serde(deserialize_with = "time")]
     start_time: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
 }
 #[derive(Default, Deserialize)]
@@ -56,7 +60,9 @@ struct Child {
 struct Metric {
     name: String,
     value: f64,
+    #[serde(deserialize_with = "texts")]
     tags: Option<Fields>,
+    #[serde(deserialize_with = "time")]
     recorded_at: Option<DateTime<Utc>>,
 }
 #[derive(Default, Deserialize)]
@@ -65,10 +71,13 @@ struct Exception {
     trace_id: Option<String>,
     session_id: Option<String>,
     stack_trace: String,
+    #[serde(deserialize_with = "texts")]
     debug_ids: Option<Fields>,
     is_task: bool,
     is_message: bool,
+    #[serde(deserialize_with = "time")]
     recorded_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
     session_recording_id: Option<String>,
 }
@@ -76,8 +85,11 @@ struct Exception {
 #[serde(default, rename_all = "camelCase")]
 struct Session {
     id: String,
+    #[serde(deserialize_with = "time")]
     started_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "time")]
     ended_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
 }
 #[derive(Default, Deserialize, serde::Serialize)]
@@ -187,7 +199,7 @@ fn recording_preserves_raw_fields_and_go_timestamp_precision() {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Recordings {
-    #[serde(rename = "debugIds")]
+    #[serde(rename = "debugIds", deserialize_with = "texts")]
     debug_ids: Option<Fields>,
     segments: Vec<Option<Segment>>,
 }
@@ -197,7 +209,28 @@ fn year_one() -> DateTime<Utc> {
     DateTime::from_timestamp_secs(-62_135_596_800).unwrap_or_default()
 }
 fn recorded(t: Option<DateTime<Utc>>) -> String {
-    stamp(t.unwrap_or_else(year_one))
+    let t = t.unwrap_or_else(year_one);
+    // The Go server's ClickHouse client writes the zero time as 1970.
+    if cfg!(feature = "pgch") && t == year_one() {
+        return stamp(DateTime::UNIX_EPOCH);
+    }
+    stamp(t)
+}
+fn time<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> std::result::Result<Option<DateTime<Utc>>, D::Error> {
+    let text = Option::<String>::deserialize(de)?;
+    text.map(|s| gobind::time(&s).map_err(serde::de::Error::custom))
+        .transpose()
+}
+/// A `map[string]string`, where a null is the empty string.
+fn texts<'de, D: serde::Deserializer<'de>>(de: D) -> std::result::Result<Option<Fields>, D::Error> {
+    let fields = Option::<BTreeMap<String, Option<String>>>::deserialize(de)?;
+    Ok(fields.map(|f| {
+        f.into_iter()
+            .map(|(k, v)| (k, v.unwrap_or_default()))
+            .collect()
+    }))
 }
 fn id(s: &str) -> Option<Uuid> {
     Uuid::parse_str(s).ok().filter(|v| !v.is_nil())
@@ -309,6 +342,11 @@ impl Batch<'_, '_> {
         }
         .encode_to_vec();
         node.fields.remove("traceway.debug_ids");
+        if let Some(session) = node.fields.get_mut("session.id")
+            && let Ok(id) = Uuid::parse_str(session)
+        {
+            *session = id.to_string()
+        }
         let at = if start == 0 || start > 4_294_967_295_000_000_000 {
             now()
         } else {
@@ -734,19 +772,18 @@ pub fn ingest(
         )?)
     })?;
     let custom: Vec<String> = serde_json::from_value(custom).unwrap_or_default();
-    let client = matches!(
-        framework.as_str(),
-        "react"
-            | "vuejs"
-            | "svelte"
-            | "nextjs"
-            | "remix"
-            | "jquery"
-            | "flutter"
-            | "android"
-            | "ios"
-            | "react-native"
-    );
+    let client = sdk::is_client(&framework);
+    let is_message = |e: &&Exception| e.is_message;
+    let messages = frames.iter().flat_map(|f| f.stack_traces.iter().flatten());
+    let messages = messages.filter(is_message).count();
+    if !recordings {
+        monitoring::logs_received(messages);
+    }
+    let mut quota = if client {
+        client_logs::Messages::admit(app, project, ip, messages)
+    } else {
+        Default::default()
+    };
     let upload = ext::Upload::new(org, project);
     let allowed = upload.allowed;
     let refused = if recordings {
@@ -854,6 +891,12 @@ pub fn ingest(
         }
         let resolving = (!recordings).then(|| monitoring::span("report.resolve_stack_traces"));
         for e in frame.stack_traces.into_iter().flatten() {
+            if client
+                && e.is_message
+                && !quota.keep(ip, e.session_id.as_deref(), e.attributes.as_ref())
+            {
+                continue;
+            }
             if !allowed.exceptions {
                 continue;
             }
@@ -868,7 +911,13 @@ pub fn ingest(
             }
         }
         drop(resolving);
-        for m in frame.metrics.into_iter().flatten().filter(|_| allowed.data) {
+        for m in frame
+            .metrics
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|_| allowed.data)
+        {
             let mut tags = m.tags.unwrap_or_default();
             if !batch.server.is_empty() {
                 tags.insert("server_name".into(), batch.server.to_owned());
@@ -907,6 +956,8 @@ pub fn ingest(
         let _failing = monitoring::error_context("error inserting metricPointsToInsert");
         points.finish()?;
     }
+    let outcome = quota.outcome;
+    outcome.record(&stored, project, &events)?;
     stored.finish()?;
     // Go writes each kind after converting every frame: the conversion span ends where the
     // write time starts, and each kind's writes follow in Go's order.
@@ -933,11 +984,24 @@ pub fn ingest(
         }
     }
     let converted = started.elapsed();
-    // Go writes the spans first: when that fails nothing else is stored, so the SDK's retry repeats no row.
     #[cfg(feature = "pgch")]
-    tx.flush_table("spans_v2")?;
+    tx.commit_in_order(&[
+        "spans_v2",
+        "endpoints_v2",
+        "tasks_v2",
+        "sessions",
+        "exceptions_v2",
+        "metric_points",
+    ])?;
+    #[cfg(not(feature = "pgch"))]
     tx.commit()?;
     if !recordings {
+        if client {
+            monitoring::logs_dropped(outcome.dropped, outcome.saturated);
+        }
+        if allowed.exceptions {
+            monitoring::logs_accepted(messages - outcome.dropped);
+        }
         monitoring::ingest_batch(
             "native",
             "report",
@@ -958,7 +1022,12 @@ pub fn ingest(
     } else {
         data.len().saturating_sub(replay_bytes)
     });
-    Ok(Json(json!({})).into_response())
+    let mut answer = Json(json!({})).into_response();
+    if outcome.dropped > 0 {
+        let headers = answer.headers_mut();
+        headers.insert("X-Traceway-Dropped-Logs", outcome.dropped.into());
+    }
+    Ok(answer)
 }
 
 /// AutoRegisterMetrics: a metric seen for the first time gets a registry entry with its default

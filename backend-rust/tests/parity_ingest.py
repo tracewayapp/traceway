@@ -236,6 +236,34 @@ class Ingest(unittest.TestCase):
                                                      **PAGE), scoped=True)["data"]
         self.assertEqual(len(found), 1)
 
+    def test_histogram_as_protojson_writes_it(self):
+        point = dict(timeUnixNano=str(AT * 10**9), count="3", sum=6.0, bucketCounts=["1", "2.0", 0], explicitBounds=[1, 5],
+                     attributes=None)
+        metric = dict(name="wait", unit="ms", histogram=dict(dataPoints=[point],
+                                                             aggregationTemporality="AGGREGATION_TEMPORALITY_DELTA"))
+        self.send("metrics", dict(resourceMetrics=[dict(resource=resource(), scopeMetrics=[dict(metrics=[metric])])]))
+        time.sleep(0.5)
+        result = self.c.call("POST", "metrics/query", {"from": iso(AT - 60), "to": iso(AT + 60), "wholeRange": True,
+                                                       "queries": [dict(name="wait.count", aggregation="sum")]}, scoped=True)
+        self.assertIn('"value": 3', json.dumps(result["results"]))
+        twice = dict(resourceMetrics=[dict(scopeMetrics=[dict(metrics=[dict(gauge={}, sum={})])])])
+        refusal = self.send("metrics", twice, status=400)
+        self.assertIn("oneof opentelemetry.proto.metrics.v1.Metric.data is already set", refusal["error"])
+
+    def test_a_far_time_costs_no_other_record(self):
+        far = record(body="far")
+        for nanos in (2**63, 2**64 - 1, 10413792000 * 10**9):
+            far["timeUnixNano"] = str(nanos)
+            self.send("logs", log_batch([record(body=str(nanos)), far]))
+            self.assertIn(str(nanos), [r["body"] for r in self.logs()])
+
+    def test_a_span_without_a_time_in_a_long_export(self):
+        items = [span(i + 1) for i in range(101)]
+        for i, item in enumerate(items):
+            item["startTimeUnixNano"] = str((AT - (i + 2) * 86400) * 10**9)
+        items[-1]["startTimeUnixNano"] = "0"
+        self.send("traces", spans(items))
+
     def test_metric_tags(self):
         point = dict(timeUnixNano=str(AT * 10**9), asDouble=1.0, attributes=[kv("server_name", "point")])
         gauge = dict(name="load", gauge=dict(dataPoints=[point]))

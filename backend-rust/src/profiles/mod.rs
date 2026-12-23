@@ -170,6 +170,9 @@ pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
     for b in batches {
         b.persist(&tx, p, &key)?
     }
+    #[cfg(feature = "pgch")]
+    tx.commit_in_order(&["profiling_stacks", "profiling_samples", "profiles"])?;
+    #[cfg(not(feature = "pgch"))]
     tx.commit()?;
     if !key.is_empty() {
         let raw = data.to_vec();

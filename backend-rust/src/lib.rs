@@ -49,6 +49,7 @@ mod overview;
 mod plan;
 mod pool;
 mod profiles;
+mod protojson;
 mod protowire;
 mod proxies;
 mod query;

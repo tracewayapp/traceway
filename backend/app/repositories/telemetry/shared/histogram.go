@@ -244,13 +244,16 @@ func HistogramFromExplicit(bounds []float64, counts []uint64, sum float64, hasSu
 	return h
 }
 
+func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
 func (h *Histogram) finishFromBuckets(sum float64, hasSum bool, min, max float64, hasMinMax bool, weight float64) {
 	low, high := h.bucketRange()
-	if hasMinMax && min <= max {
+	if hasMinMax && min <= max && isFinite(min) && isFinite(max) {
 		low, high = min, max
 	}
 	h.Min, h.Max = low, high
-	if hasSum {
+	// A sum that is no number would spoil the sum and average of every distribution merged with this one.
+	if hasSum && isFinite(sum) {
 		h.Sum = sum * weight
 		return
 	}

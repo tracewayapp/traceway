@@ -97,11 +97,15 @@ impl Deref for Transaction<'_> {
     }
 }
 impl Transaction<'_> {
-    pub fn flush_table(&self, table: &str) -> Result<()> {
-        match self.db {
-            Connection::Pg(_) => Ok(()),
-            Connection::Ch(ch) => ch.flush_table(table),
+    /// ClickHouse has no transactions: these tables are written one after another, so whatever a retry
+    /// of the request must not find stored goes last.
+    pub fn commit_in_order(self, tables: &[&str]) -> Result<()> {
+        if let Connection::Ch(ch) = self.db {
+            for table in tables {
+                ch.flush_table(table)?
+            }
         }
+        self.commit()
     }
     pub fn commit(self) -> Result<()> {
         match self.db {

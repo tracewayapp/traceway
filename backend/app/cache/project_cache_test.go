@@ -60,3 +60,13 @@ func TestProjectCache_ConcurrentAllowlistReadWrite(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestProjectCache_KeepsAnEmptyLanguageListApartFromNone(t *testing.T) {
+	id := uuid.New()
+	ProjectCache.AddProject(&models.Project{Id: id, Token: "tok-" + id.String(), AiFlaggedLanguages: models.StringSlice{}})
+	t.Cleanup(func() { ProjectCache.RemoveProject(id) })
+
+	if got := ProjectCache.GetByToken("tok-" + id.String()).AiFlaggedLanguages; got == nil {
+		t.Fatal("an empty language list came back as nil, which scans with the default pack")
+	}
+}

@@ -20,7 +20,16 @@ pub enum K {
     Uint64,
 }
 
-pub struct Msg(&'static [(u64, K, bool, Option<&'static Msg>)]);
+pub type Field = (
+    u64,
+    K,
+    bool,
+    Option<&'static Msg>,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, i32)],
+);
+pub struct Msg(pub &'static [Field]);
 
 include!("protowire_schema.rs");
 
@@ -49,7 +58,7 @@ fn varint(b: &[u8]) -> Option<(u64, usize)> {
     None
 }
 
-fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push(v as u8 | 0x80);
         v >>= 7;
@@ -116,7 +125,7 @@ fn message(schema: &Msg, mut b: &[u8], depth: i64, out: &mut Vec<u8>) -> Result<
         b = &b[n..];
         let field = schema.0.iter().find(|f| f.0 == num);
         let used = match field {
-            Some(&(_, kind, _, sub)) if wire == wire_of(kind) => {
+            Some(&(_, kind, _, sub, ..)) if wire == wire_of(kind) => {
                 let used = match wire {
                     0 => varint(b).ok_or(DECODE)?.1,
                     1 => (b.len() >= 8).then_some(8).ok_or(DECODE)?,
@@ -142,7 +151,7 @@ fn message(schema: &Msg, mut b: &[u8], depth: i64, out: &mut Vec<u8>) -> Result<
                 out.extend_from_slice(&b[..used]);
                 used
             }
-            Some(&(_, kind, true, _))
+            Some(&(_, kind, true, ..))
                 if wire == 2 && !matches!(kind, K::String | K::Bytes | K::Message) =>
             {
                 let (data, used) = bytes(b).ok_or(DECODE)?;

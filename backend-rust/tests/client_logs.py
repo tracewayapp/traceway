@@ -37,6 +37,30 @@ class Quotas(unittest.TestCase):
             other=c.call("POST","projects",dict(name=framework,framework=framework),scoped=True,status=201)["token"]
             self.assertEqual(send(logs(3),other),{} if framework=="opentelemetry" else rejected(1))
 
+    def test_native_messages(self):
+        c=self.enterContext(fresh(CLIENT_LOG_LIMIT_30S="2"))
+        c.register(framework="react")
+        session="11111111-2222-4333-8444-555555555555"
+        def send(token,*messages):
+            rows=[dict(stackTrace=m,isMessage=True,recordedAt=iso(AT),sessionId=session,
+                       attributes={"device.id":"client-1","private":"x"}) for m in messages]
+            rows.append(dict(stackTrace="E: kept",recordedAt=iso(AT)))
+            c.call("POST","report",dict(collectionFrames=[dict(stackTraces=rows)]),token=token)
+            return c.last_headers.get("X-Traceway-Dropped-Logs")
+        self.assertIsNone(send(c.ingest,"one"))
+        self.assertEqual(send(c.ingest,"two","three","four"),"2")
+        self.assertEqual(send(c.ingest,"five"),"1")
+        def found():
+            data=c.call("POST","exception-stack-traces",{**PAGE,**WINDOW,"toDate":iso(AT+1200)},scoped=True)["data"]
+            return {v["stackTrace"]:(v["count"],v["exceptionHash"]) for v in data}
+        stored=found()
+        review="Client log volume exceeded: review this device or shared network"
+        self.assertEqual({k:v[0] for k,v in stored.items()},{"one":1,"two":1,"E: kept":3,review:1})
+        detail=str(c.call("POST","exception-stack-traces/"+stored[review][1],{**PAGE,**WINDOW,"toDate":iso(AT+1200)},scoped=True))
+        for text in ("client-1",session,"client_log_rate_limit"):
+            self.assertIn(text,detail)
+        self.assertNotIn("private",detail)
+
 
 if __name__=="__main__":
     unittest.main()

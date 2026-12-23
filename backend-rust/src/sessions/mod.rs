@@ -116,7 +116,20 @@ impl Batch {
 // not: an update that missed an end written at the same moment must not survive it.
 const END_LEAD: Delta = Delta::days(100 * 365);
 /// Stores the sessions. An end that is recorded stays when a later update comes without one.
-pub fn save(db: &telemetry::Connection, p: &str, rows: Vec<Session>, ip: &str) -> Result<()> {
+pub fn save(db: &telemetry::Connection, p: &str, mut rows: Vec<Session>, ip: &str) -> Result<()> {
+    if cfg!(feature = "pgch") {
+        // ClickHouse keeps both times as DateTime and refuses to compare one with a time it cannot hold.
+        let held = |t: Time| {
+            t.clamp(
+                Time::UNIX_EPOCH,
+                Time::UNIX_EPOCH + Delta::seconds(u32::MAX.into()),
+            )
+        };
+        for s in &mut rows {
+            s.start = held(s.start);
+            s.end = s.end.map(held);
+        }
+    }
     let mut ends = recorded_ends(db, p, &rows)?;
     let (column, value) = if cfg!(feature = "pgch") {
         (",version", ",?")

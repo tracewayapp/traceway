@@ -23,9 +23,9 @@ class Sessions(unittest.TestCase):
         self.c = self.enterContext(fresh())
         self.c.register(framework="react")
 
-    def send(self, *events):
+    def send(self, *events, status=200):
         self.c.call("POST", "otel/v1/logs", dict(resourceLogs=[dict(scopeLogs=[dict(logRecords=list(events))])]),
-                    token=self.c.ingest)
+                    token=self.c.ingest, status=status)
 
     def report(self, status=200, **frame):
         self.c.call("POST", "report", dict(collectionFrames=[frame]), token=self.c.ingest, status=status)
@@ -97,6 +97,30 @@ class Sessions(unittest.TestCase):
         self.assertEqual(clickhouse(counts).split(), ["0", "0", "0"])
         self.report(**frame)
         self.assertEqual(clickhouse(counts).split()[:2], ["1", "1"])
+
+    @unittest.skipUnless(CLICKHOUSE, "the embedded stores write a request in one transaction")
+    def test_a_retried_request_stores_its_errors_once(self):
+        """The tables of a request are written in an order: what a retry must not find stored goes last."""
+        lost = {"exception.type": "E", "exception.message": "lost"}
+        batch = [event("traceway.session.update", session(2), AT, AT), event("exception", session(2), AT, AT, **lost)]
+        frame = dict(metrics=[dict(name="load", value=1, recordedAt=iso(AT))], sessions=[dict(id=session(3), startedAt=iso(AT))],
+                     stackTraces=[dict(stackTrace="E: lost", recordedAt=iso(AT))],
+                     traces=[dict(id=str(UUID(int=78)), endpoint="GET /x", recordedAt=iso(AT), statusCode=200)])
+        for table, later, send in (
+                ("log_records", ("sessions", "exceptions_v2"),
+                 lambda status: self.send(*batch, status=status)),
+                ("endpoints_v2", ("sessions", "exceptions_v2", "metric_points"), lambda status: self.report(status, **frame))):
+            def counts():
+                return [clickhouse(f"SELECT count() FROM {name}").strip() for name in later]
+            for name in later:
+                clickhouse(f"TRUNCATE TABLE {name}")
+            clickhouse(f"ALTER TABLE {table} ADD CONSTRAINT refuse CHECK 0")
+            send(500)
+            time.sleep(1)
+            self.assertEqual(counts(), ["0"] * len(later), table)
+            clickhouse(f"ALTER TABLE {table} DROP CONSTRAINT refuse")
+            send(200)
+            self.assertEqual(counts(), ["1"] * len(later), table)
 
 
 if __name__ == "__main__":

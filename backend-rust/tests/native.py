@@ -139,6 +139,16 @@ class Native(unittest.TestCase):
             row, = db.execute("SELECT project_id,duration,client_ip FROM sessions WHERE id=?",(SESSION,))
         self.assertEqual(row,(self.c.project,15000000000,"127.0.0.1"))
 
+    def test_what_go_reads_is_no_refusal(self):
+        at="2026-12-19T10:00:00,5Z"
+        row=dict(name="load",value=1,recordedAt=at,tags={"a":None})
+        sessions=[dict(id=f"11111111-2222-4333-8444-{i:012}",attributes={"a":None},**extra) for i,extra in
+                  enumerate(({},dict(startedAt="0001-01-01T00:00:00Z"),dict(startedAt="9999-12-31T23:59:59Z")))]
+        self.send(dict(collectionFrames=[dict(metrics=[row],sessions=sessions)]))
+        for bad in ("2026-12-19t10:00:00z","2026-12-19 10:00:00Z","2026-12-19T10:00:60Z"):
+            answer=self.send(dict(collectionFrames=[dict(metrics=[{**row,"recordedAt":bad}])]),status=400)
+            self.assertTrue(answer["error"].startswith("parsing time"),answer)
+
     def test_boundaries(self):
         self.c.call("POST", "report", {}, token=self.c.token, status=401)
         self.send({"metrics":[{}]})

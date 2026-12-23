@@ -9,212 +9,6 @@ use opentelemetry_proto::tonic::{
 };
 use std::collections::BTreeMap;
 
-pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> Result<T> {
-    let raw = data.trim_ascii();
-    if raw == b"null" || (raw.is_empty() && !hex_ids) {
-        let token = if raw.is_empty() { "" } else { "null" };
-        return Err(err(
-            400,
-            &format!(
-                "failed to unmarshal JSON: proto: syntax error (line 1:1): unexpected token {token}"
-            ),
-        ));
-    }
-    if let Some(message) = refused_shape(raw, hex_ids) {
-        return Err(err(400, &message));
-    }
-    let snake = snake_keys(data);
-    let loose = || {
-        // protojson skips a number past the f64 range in a field it does not know.
-        let finite = crate::gobind::finite(data);
-        crate::go_json::from_slice(finite.as_deref().unwrap_or(data)).map(|mut doc: Value| {
-            if snake {
-                camel_keys(&mut doc)
-            }
-            enum_numbers(&mut doc);
-            serde_json::from_value(doc)
-        })
-    };
-    let read = if snake {
-        loose().and_then(|read| read)
-    } else {
-        crate::go_json::from_slice(data).or_else(|e| {
-            if e.is_eof() {
-                return Err(e);
-            }
-            loose().unwrap_or(Err(e))
-        })
-    };
-    read.map_err(|e| {
-        if e.is_eof() {
-            err(
-                400,
-                if hex_ids {
-                    "failed to decode OTLP JSON: unexpected end of JSON input"
-                } else {
-                    "failed to unmarshal JSON: proto: unexpected EOF"
-                },
-            )
-        } else {
-            shape::<T>(data, hex_ids)
-        }
-    })
-}
-/// protojson takes a field by its JSON name or by its name in the .proto file, such as `resource_spans`.
-fn snake_keys(data: &[u8]) -> bool {
-    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
-    let mut rest = data;
-    while let Some(i) = rest.iter().position(|b| *b == b'_') {
-        rest = &rest[i..];
-        rest = &rest[rest.iter().take_while(|b| word(b)).count()..];
-        if let Some(after) = rest.strip_prefix(b"\"")
-            && after.trim_ascii_start().starts_with(b":")
-        {
-            return true;
-        }
-    }
-    false
-}
-fn camel_keys(v: &mut Value) {
-    match v {
-        Value::Array(items) => items.iter_mut().for_each(camel_keys),
-        Value::Object(map) => {
-            for (key, mut value) in std::mem::take(map) {
-                camel_keys(&mut value);
-                let mut words = key.split('_');
-                let mut name = words.next().unwrap_or_default().to_owned();
-                for word in words {
-                    let (first, tail) = word.split_at_checked(1).unwrap_or((word, ""));
-                    name += &first.to_ascii_uppercase();
-                    name += tail
-                }
-                map.insert(name, value);
-            }
-        }
-        _ => {}
-    }
-}
-/// What Go answers for a body that is JSON but no OTLP object: the traces and logs paths read it
-/// into a map first, and protojson refuses invalid UTF-8 and unpaired surrogates in any string.
-fn refused_shape(raw: &[u8], hex_ids: bool) -> Option<String> {
-    if crate::gobind::syntax(raw).is_some() {
-        return None;
-    }
-    let kind = match raw.first()? {
-        b'{' => None,
-        b'[' => Some("array"),
-        b'"' => Some("string"),
-        b't' | b'f' => Some("bool"),
-        _ => Some("number"),
-    };
-    if let Some(kind) = kind {
-        if hex_ids {
-            return Some(format!(
-                "failed to decode OTLP JSON: json: cannot unmarshal {kind} into Go value of type map[string]jsontext.Value"
-            ));
-        }
-        let token = crate::gobind::first_token(raw);
-        return Some(format!(
-            "failed to unmarshal JSON: proto: syntax error (line 1:1): unexpected token {token}"
-        ));
-    }
-    let (mut i, mut line, mut column) = (0, 1, 0);
-    while i < raw.len() {
-        if raw[i] == b'\n' {
-            (line, column) = (line + 1, i + 1);
-        }
-        if raw[i] != b'"' {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        i += 1;
-        let mut text = vec![];
-        while i < raw.len() && raw[i] != b'"' {
-            if raw[i] != b'\\' {
-                text.push(raw[i]);
-                i += 1;
-                continue;
-            }
-            let hex = |at: usize| {
-                raw.get(at..at + 6)
-                    .filter(|e| e.starts_with(b"\\u"))
-                    .and_then(|e| std::str::from_utf8(&e[2..]).ok())
-                    .and_then(|h| u16::from_str_radix(h, 16).ok())
-            };
-            match hex(i) {
-                Some(0xd800..=0xdbff) if matches!(hex(i + 6), Some(0xdc00..=0xdfff)) => i += 12,
-                Some(0xd800..=0xdfff) => {
-                    return Some("failed to unmarshal JSON: proto: unexpected EOF".into());
-                }
-                Some(_) => i += 6,
-                None => i += 2,
-            }
-        }
-        if std::str::from_utf8(&text).is_err() {
-            return Some(format!(
-                "failed to unmarshal JSON: proto: syntax error (line {line}:{}): invalid UTF-8 in string",
-                start - column + 1
-            ));
-        }
-        i += 1;
-    }
-    None
-}
-// Go names what its decoder stopped at. serde gives the place, the token is read back from the text.
-pub fn shape<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> Error {
-    let Err(e) = crate::go_json::from_slice::<T>(data) else {
-        return invalid();
-    };
-    let message = e.to_string();
-    if !e.is_data() || !message.starts_with("invalid type: ") {
-        return invalid();
-    }
-    if hex_ids {
-        let kind = [
-            ("integer", "number"),
-            ("floating point", "number"),
-            ("string", "string"),
-            ("boolean", "bool"),
-            ("map", "object"),
-        ]
-        .iter()
-        .find(|(k, _)| message[14..].starts_with(k));
-        return match kind {
-            Some((_, kind)) if message.contains("expected a sequence") => err(
-                400,
-                &format!(
-                    "failed to decode OTLP JSON: json: cannot unmarshal {kind} into Go value of type []jsontext.Value"
-                ),
-            ),
-            _ => invalid(),
-        };
-    }
-    let line = data
-        .split(|b| *b == b'\n')
-        .nth(e.line().saturating_sub(1))
-        .unwrap_or_default();
-    let end = e.column().min(line.len());
-    let mut start = line[..end]
-        .iter()
-        .rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+')))
-        .map_or(0, |i| i + 1);
-    if start == end && end > 0 && matches!(line[end - 1], b'{' | b'[') {
-        start -= 1
-    }
-    if start == end {
-        return invalid();
-    }
-    err(
-        400,
-        &format!(
-            "failed to unmarshal JSON: proto: syntax error (line {}:{}): unexpected token {}",
-            e.line(),
-            start + 1,
-            String::from_utf8_lossy(&line[start..end])
-        ),
-    )
-}
 // Go writes the OTLP answer itself, so the content type carries no charset.
 pub fn accepted() -> Response {
     ([("content-type", "application/json")], "{}").into_response()
@@ -226,54 +20,19 @@ fn plain(mut answer: Response, protobuf: bool) -> Response {
     }
     answer
 }
-// protojson reads an enum from its name too, and drops a name it does not know.
-fn enum_numbers(v: &mut Value) {
-    use opentelemetry_proto::tonic::{
-        logs::v1::SeverityNumber,
-        metrics::v1::AggregationTemporality,
-        trace::v1::{span::SpanKind, status::StatusCode},
+fn decode<T: prost::Message + Default>(data: &[u8], c: &Call) -> Result<T> {
+    let (schema, hex_ids) = match c.path.as_str() {
+        "otel/v1/traces" => (&protowire::TRACES, true),
+        "otel/v1/logs" => (&protowire::LOGS, true),
+        _ => (&protowire::METRICS, false),
     };
-    match v {
-        Value::Array(items) => items.iter_mut().for_each(enum_numbers),
-        Value::Object(map) => {
-            for (key, value) in map.iter_mut() {
-                let lookup: Option<fn(&str) -> Option<i32>> = match key.as_str() {
-                    "severityNumber" | "severity_number" => {
-                        Some(|s| SeverityNumber::from_str_name(s).map(|e| e as i32))
-                    }
-                    "kind" => Some(|s| SpanKind::from_str_name(s).map(|e| e as i32)),
-                    "code" => Some(|s| StatusCode::from_str_name(s).map(|e| e as i32)),
-                    "aggregationTemporality" | "aggregation_temporality" => {
-                        Some(|s| AggregationTemporality::from_str_name(s).map(|e| e as i32))
-                    }
-                    _ => None,
-                };
-                match (lookup, &*value) {
-                    (Some(find), Value::String(name)) => *value = json!(find(name).unwrap_or(0)),
-                    (Some(_), Value::Null) => *value = json!(0),
-                    _ => enum_numbers(value),
-                }
-            }
-        }
-        _ => {}
-    }
-}
-fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
-    data: &[u8],
-    c: &Call,
-) -> Result<T> {
-    if c.protobuf {
-        let schema = match c.path.as_str() {
-            "otel/v1/traces" => &protowire::TRACES,
-            "otel/v1/logs" => &protowire::LOGS,
-            _ => &protowire::METRICS,
-        };
-        let fail = |e: &str| err(400, &format!("failed to unmarshal protobuf: {e}"));
-        let clean = protowire::check(schema, data).map_err(fail)?;
-        T::decode(&clean[..]).map_err(|_| fail(protowire::DECODE))
+    let fail = |e: &str| err(400, &format!("failed to unmarshal protobuf: {e}"));
+    let wire = if c.protobuf {
+        protowire::check(schema, data).map_err(fail)?
     } else {
-        otlp_json(data, !c.path.ends_with("/metrics"))
-    }
+        protojson::decode(schema, data, hex_ids).map_err(|e| err(400, &e))?
+    };
+    T::decode(&wire[..]).map_err(|_| fail(protowire::DECODE))
 }
 /// The project a telemetry token belongs to.
 #[derive(Clone)]
@@ -659,25 +418,53 @@ pub fn stored_attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
         if kv.key == "exception.stacktrace" {
             continue;
         }
-        let value = match kv.value.as_ref().and_then(|v| v.value.as_ref()) {
-            Some(v @ (Field::ArrayValue(_) | Field::KvlistValue(_))) => text(&AnyValue {
-                value: Some(v.clone()),
-            }),
-            Some(Field::BytesValue(b)) => {
-                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)
-            }
-            Some(Field::DoubleValue(x)) if x.is_nan() => "NaN".into(),
-            Some(Field::DoubleValue(x)) if x.is_infinite() => {
-                if *x > 0.0 { "+Inf" } else { "-Inf" }.into()
-            }
-            _ => match attrs(std::slice::from_ref(kv)).pop_first() {
-                Some((_, v)) => v,
-                None => continue,
-            },
+        let value = match typed_attrs(std::slice::from_ref(kv)).get_mut(&kv.key) {
+            None | Some(Value::Null) => continue,
+            Some(Value::String(s)) => std::mem::take(s),
+            Some(v) => crate::go_json::encode(v)
+                .ok()
+                .and_then(|v| String::from_utf8(v).ok())
+                .unwrap_or_default(),
         };
         out.insert(kv.key.clone(), value);
     }
-    out.remove("traceway.debug_ids");
+    out
+}
+/// The attributes in a span's JSON columns keep their types; bytes are base64, and a number JSON does
+/// not know is its text.
+pub fn typed_attrs(kvs: &[KeyValue]) -> Value {
+    fn value(v: Option<&AnyValue>) -> Value {
+        match v.and_then(|v| v.value.as_ref()) {
+            Some(Field::StringValue(s)) => json!(s),
+            Some(Field::IntValue(x)) => json!(x),
+            Some(Field::DoubleValue(x)) if x.is_finite() => json!(x),
+            Some(Field::DoubleValue(x)) => json!(go_float(*x)),
+            Some(Field::BoolValue(x)) => json!(x),
+            Some(Field::BytesValue(b)) => json!(base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                b
+            )),
+            Some(Field::ArrayValue(a)) => a.values.iter().map(|v| value(Some(v))).collect(),
+            Some(Field::KvlistValue(a)) => object(&a.values),
+            _ => Value::Null,
+        }
+    }
+    fn object(kvs: &[KeyValue]) -> Value {
+        let fields: BTreeMap<_, _> = kvs
+            .iter()
+            .map(|kv| (kv.key.clone(), value(kv.value.as_ref())))
+            .collect();
+        fields.into_iter().collect()
+    }
+    let mut out = object(kvs);
+    if let Some(fields) = out.as_object_mut() {
+        fields.shift_remove("traceway.debug_ids");
+        if let Some(Value::String(s)) = fields.get_mut("session.id")
+            && let Ok(id) = Uuid::parse_str(s)
+        {
+            *s = id.to_string()
+        }
+    }
     out
 }
 pub fn string_attr<'a>(kvs: &'a [KeyValue], key: &str) -> &'a str {
@@ -688,8 +475,13 @@ pub fn string_attr<'a>(kvs: &'a [KeyValue], key: &str) -> &'a str {
         })
         .unwrap_or_default()
 }
+/// The time of a record in nanoseconds, read as the signed number the Go server takes it for: past
+/// 2262 a DateTime64(9) column has no value, and one such row would refuse the whole insert.
 pub fn otel_time(t: u64) -> String {
-    stamp(DateTime::from_timestamp((t / 1_000_000_000) as i64, (t % 1_000_000_000) as u32).unwrap())
+    const FIRST_WHOLE_SECOND: i64 = i64::MIN / 1_000_000_000 * 1_000_000_000;
+    stamp(DateTime::from_timestamp_nanos(
+        (t as i64).max(FIRST_WHOLE_SECOND),
+    ))
 }
 pub fn otel_id(bytes: &[u8], n: usize) -> String {
     if bytes.len() == n && bytes.iter().any(|b| *b != 0) {
@@ -879,6 +671,14 @@ fn logs(
     sessions.write(&tx, id, ip)?;
     outcome.record(&rows, id, &events)?;
     rows.finish()?;
+    #[cfg(feature = "pgch")]
+    tx.commit_in_order(&[
+        "session_recording_reasons",
+        "log_records",
+        "sessions",
+        "exceptions_v2",
+    ])?;
+    #[cfg(not(feature = "pgch"))]
     tx.commit()?;
     drop(db);
     // Only once the upload is stored: a client resends one that failed.
@@ -1035,7 +835,11 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
     // before the write, which may take a while, and forgotten again if the write fails.
     let undo = histograms.commit(&mut cache);
     drop(cache);
-    if let Err(e) = tx.commit() {
+    #[cfg(feature = "pgch")]
+    let written = tx.commit_in_order(&["metric_points", "metric_histograms"]);
+    #[cfg(not(feature = "pgch"))]
+    let written = tx.commit();
+    if let Err(e) = written {
         undo.revert(&mut app.histograms.guard());
         return Err(e.into());
     }

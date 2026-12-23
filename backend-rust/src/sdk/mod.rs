@@ -21,15 +21,19 @@ fn heartbeat() -> i64 {
         .unwrap_or(300)
         .clamp(60, 86400)
 }
+/// The projects instrumented by a browser or app SDK.
+pub fn is_client(framework: &str) -> bool {
+    matches!(
+        framework,
+        "react" | "svelte" | "vuejs" | "jquery" | "react-native" | "flutter" | "android" | "ios"
+    )
+}
 fn check(db: &Connection, p: &str) -> Result<()> {
     let framework: String =
         db.query_row("SELECT framework FROM projects WHERE id=?", [p], |r| {
             r.get(0)
         })?;
-    if !matches!(
-        framework.as_str(),
-        "react" | "svelte" | "vuejs" | "jquery" | "react-native" | "flutter" | "android" | "ios"
-    ) {
+    if !is_client(&framework) {
         return Err(err(
             403,
             "Remote SDK configuration is only available for browser, Flutter, iOS, Android and React Native projects",

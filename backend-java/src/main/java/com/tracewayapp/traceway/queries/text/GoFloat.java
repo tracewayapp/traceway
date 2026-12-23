@@ -274,6 +274,16 @@ public final class GoFloat {
         }
     }
 
+    /** What Go's ParseFloat returns next to an error that is ignored: 0 for a syntax error, infinity for a number too large. */
+    public static double parseLenient(String s) {
+        try {
+            return parse(s);
+        } catch (NumberFormatException e) {
+            boolean isTooLarge = e.getMessage() != null && e.getMessage().endsWith("value out of range");
+            return !isTooLarge ? 0 : s.startsWith("-") ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+        }
+    }
+
     private static Double parseSpecial(String s) {
         int i = 0;
         boolean negative = false;

@@ -10,9 +10,9 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 |---|---|---|---|
 | `ack.controller.go` | oncall | done | oncall.AckController |
 | `agent_connection.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `ai_trace.controller.go` | telemetry | done | AiTraceController; reads in read.AiReads, AiConversations |
+| `ai_trace.controller.go` | telemetry | done | AiTraceController; reads in read.AiReads, AiConversations; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `auth.controller.go` | accounts | done | AuthController (login, scoped login, register, login bundle, has-organizations) |
-| `chart.go` | telemetry | done | read.Charts, ChartBinning, SqliteCharts |
+| `chart.go` | telemetry | done | read.Charts, ChartBinning, SqliteCharts; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `clientcontrollers/app_issue_fingerprint.go` | ingest | done | ingest.hash.ExceptionHash |
 | `clientcontrollers/client.controller.go` | ingest | done | ingest.report (ReportHandler, ReportConverter) |
 | `clientcontrollers/log_throttle.go` | ingest | done | ingest.report.MessageThrottle, ingest.ClientLogLimiter |
@@ -26,9 +26,9 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `dashboard_widgets.controller.go` | dashboards | partial | WidgetController, StarController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
 | `dashboards.controller.go` | dashboards | partial | DashboardController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
 | `device_auth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `distributed_trace.controller.go` | telemetry | done | DistributedTraceController, DistributedTrace, SpanParents |
+| `distributed_trace.controller.go` | telemetry | done | DistributedTraceController, DistributedTrace, SpanParents; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `email_preview.controller.go` | alerting | done | alerting.EmailPreviewController |
-| `endpoint.controller.go` | telemetry | done | EndpointController; read.EndpointReads |
+| `endpoint.controller.go` | telemetry | done | EndpointController; read.EndpointReads; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `endpoint_detail.controller.go` | telemetry | done | EndpointController.detail, OccurrenceErrors |
 | `escalation_policy.controller.go` | oncall | done | oncall.EscalationPolicyController |
 | `exception_stack_trace.controller.go` | telemetry | done | IssueController, Recordings; read.ExceptionReads, ExceptionRecording |
@@ -39,7 +39,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `instance_url.go` | projects | done | InstanceUrl |
 | `invitation.controller.go` | accounts | done | InvitationController |
 | `limits.go` | projects | done | ProjectHooks.Limit, AccountHooks.memberLimit / organizationLimit (cloud only; none registered) |
-| `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram |
+| `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `loki_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
 | `member.controller.go` | accounts | done | OrganizationController (members); schedule cleanup on removal is an AccountHooks.MEMBER_REMOVED hook the oncall domain registers |
 | `metric_logql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
@@ -57,7 +57,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `oncall.controller.go` | oncall | done | oncall.OncallController, ScheduleResolver |
 | `opampcontrollers/opamp.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
 | `organization.controller.go` | accounts | done | OrganizationController |
-| `organization_overview.controller.go` | monitors | done | telemetry.overview: OrganizationOverviewController, Servers, Issues |
+| `organization_overview.controller.go` | monitors | done | telemetry.overview: OrganizationOverviewController, Servers, Issues; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `otel_span.controller.go` | telemetry | done | SpanController.otlp |
 | `otelcontrollers/ai_attributes.go` | ingest | done | ingest.otlp.AiSpan, AiMessages, ToolCalls; contentflag.FlagMatcher |
 | `otelcontrollers/browser_metrics.go` | ingest | done | ingest.otlp.BrowserEvents |
@@ -82,25 +82,25 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `routes.go` | core | done | every route registered in the *Module classes with its Go middleware chain |
 | `saved_filter.controller.go` | queries | done | metrics/SavedFilterController |
 | `sdk_config.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
-| `session.controller.go` | telemetry | done | SessionController; read.SessionReads, SessionEnd |
+| `session.controller.go` | telemetry | done | SessionController; read.SessionReads, SessionEnd; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `session_detail.controller.go` | telemetry | done | SessionController.detail and recording, Recordings |
-| `session_timeline.controller.go` | telemetry | done | SessionTimelineController, SessionTimeline; read.Breadcrumbs |
+| `session_timeline.controller.go` | telemetry | done | SessionTimelineController, SessionTimeline; read.Breadcrumbs; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `setup.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `setup_token.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `slo.controller.go` | alerting | partial | slo/SloController; LogQL definitions need LogQuery, PromQL ones a registered MetricStore (java/engines) |
 | `sourcemap.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `span_explorer.controller.go` | telemetry | done | SpanController; read.SpanReads, SpanSearch, SpanGraphs |
+| `span_explorer.controller.go` | telemetry | done | SpanController; read.SpanReads, SpanSearch, SpanGraphs; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `status_page.controller.go` | monitors | done | monitors.api.StatusPageController, PublicStatusPages (custom domains through app.StatusDomains) |
 | `symbols.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `synthetic_check.controller.go` | monitors | done | monitors.api.SyntheticCheckController; check_results on SQLite only, DuckDB and ClickHouse missing |
 | `synthetic_runner.controller.go` | monitors | done | monitors.api.SyntheticRunnerController |
-| `task.controller.go` | telemetry | done | TaskController; read.TaskReads |
+| `task.controller.go` | telemetry | done | TaskController; read.TaskReads; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `task_detail.controller.go` | telemetry | done | TaskController.detail, OccurrenceErrors |
 | `team.controller.go` | oncall | done | oncall.TeamController |
 | `trace_exceptions.go` | telemetry | done | OccurrenceErrors |
 | `user_notification_rule.controller.go` | oncall | done | oncall.UserNotificationRuleController |
 | `user_preference.controller.go` | accounts | done | PreferencesController |
-| `visitor_paths.controller.go` | telemetry | done | VisitorPathsController; read.VisitorPaths, VisitorPathReader |
+| `visitor_paths.controller.go` | telemetry | done | VisitorPathsController; read.VisitorPaths, VisitorPathReader; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `wellknown.controller.go` | agentauth | done | agentauth.WellKnown, agentauth.Issuer |
 
 ## Middleware (`backend/app/middleware`)

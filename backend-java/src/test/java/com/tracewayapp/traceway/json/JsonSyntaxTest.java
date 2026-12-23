@@ -19,13 +19,15 @@ class JsonSyntaxTest {
     }
 
     @ParameterizedTest
-    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
-        "``|EOF",
+    @CsvSource(delimiter = '|', quoteCharacter = '~', value = {
+        "~~|EOF",
         "{\"a\":|unexpected EOF",
         "x|invalid character 'x' looking for beginning of value",
         "{x|invalid character 'x' looking for beginning of object key string",
         "{\"a\" 1}|invalid character '1' after object key",
-        "[1 2]|invalid character '2' after array element"})
+        "[1 2]|invalid character '2' after array element",
+        "\"\\q\"|invalid escape sequence `\\q` in string",
+        "\"\\ \"|invalid escape sequence \"\\\\ \" in string"})
     void wordsStreamErrorsAsGo(String text, String message) {
         assertEquals(Optional.of(message), JsonSyntax.streamError(bytes(text)));
     }

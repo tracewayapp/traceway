@@ -20,6 +20,10 @@ type ExtensionMigration struct {
 
 var ExtensionPostgresMigrations []ExtensionMigration
 
+// KeepPostgresRollback lets an embedding release pair defer the optional
+// index at 184. A Go binary built at 183 refuses any later ledger.
+var KeepPostgresRollback bool
+
 //go:embed sqlite/*.sql
 var migrationsSqliteFS embed.FS
 

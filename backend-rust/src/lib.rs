@@ -353,6 +353,7 @@ fn migrate(
 struct App {
     proxies: proxies::Proxies,
     reporter: Option<monitoring::Reporter>,
+    draining: Arc<tokio::sync::RwLock<bool>>,
     recordings: recordings::Queue,
     executor: monitor::Executor,
     client_metrics: Mutex<client_metrics::Pipeline>,
@@ -1210,10 +1211,29 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return Err(e);
     }
+    // Hold the permit in the blocking task even if the HTTP client disconnects.
+    // The self-monitoring exporter still needs this listener during shutdown.
+    let own_export = path.starts_with("otel/v1/")
+        && app
+            .reporter
+            .as_ref()
+            .is_some_and(|r| r.own_export(&parts.headers));
+    let accepted = if ingest && !own_export {
+        Some(
+            app.draining
+                .clone()
+                .try_read_owned()
+                .ok()
+                .filter(|v| !**v)
+                .ok_or_else(|| err(503, "server shutting down, retry later"))?,
+        )
+    } else {
+        None
+    };
     let stopped_early = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stopped = stopped_early.clone();
     let result = crate::blocking(move || {
-        let _permit = (permit, prefetch);
+        let _permit = (permit, prefetch, accepted);
         let short = cut.is_some();
         let (result, reached) = gobind::with_cut(cut, || call.run(&app));
         stopped.store(short && !reached, std::sync::atomic::Ordering::Relaxed);
@@ -1641,6 +1661,7 @@ async fn serve(
     let app = App {
         proxies,
         reporter,
+        draining: Arc::default(),
         recordings,
         executor: monitor::Executor::default(),
         client_metrics: Mutex::default(),
@@ -1698,7 +1719,7 @@ async fn serve(
     #[cfg(target_env = "gnu")]
     return_freed_memory()?;
     moveover::start(&app);
-    recordings::start(&app, uploads);
+    let recordings = recordings::start(&app, uploads);
     client_metrics::start(&app);
     monitoring::start(&app);
     for hook in startup {
@@ -1736,10 +1757,15 @@ async fn serve(
         _=tokio::signal::ctrl_c()=>Some(libc::SIGINT),
         Some(result)=servers.join_next()=>{result?; None}
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let seconds = env::var("SHUTDOWN_TIMEOUT_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|s| (1..=3600).contains(s))
+        .unwrap_or(25);
+    let deadline = Instant::now() + Duration::from_secs(seconds);
     let stopping = app.clone();
     // The listeners stay open meanwhile: this instance may be its own OTLP collector.
-    monitoring::blocking(move || shut_down(&stopping, deadline)).await?;
+    monitoring::blocking(move || shut_down(&stopping, deadline, recordings)).await?;
     let _ = shutdown.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(1), servers.join_all()).await;
     if let Some(signal) = signal {
@@ -1757,10 +1783,9 @@ async fn serve(
 // Go's cmd.Shutdown: hand SLO shards and claimed monitor runs back and save the
 // client metric cells, all under one deadline. Self-monitoring keeps exporting
 // throughout, with a snapshot halfway, and shuts down last.
-fn shut_down(app: &Arc<App>, deadline: Instant) {
+fn shut_down(app: &Arc<App>, deadline: Instant, recordings: Option<tokio::task::JoinHandle<()>>) {
     type Work = fn(&App);
     let drain: Work = |app| {
-        ext::shut_down();
         if let Err(e) = client_metrics::flush(app) {
             monitoring::capture_error("client metrics flush failed", &e.1)
         }
@@ -1785,7 +1810,19 @@ fn shut_down(app: &Arc<App>, deadline: Instant) {
             monitoring::capture_error("SLO handoff failed", &e.1)
         }
     });
-    let mut pending = workers.len();
+    let runtime = tokio::runtime::Handle::current();
+    start(Box::new(move |app| {
+        *runtime.block_on(app.draining.write()) = true;
+        app.recordings.close();
+        // The uploads run on Tokio while extensions flush their usage.
+        ext::shut_down();
+        if let Some(task) = recordings
+            && let Err(e) = runtime.block_on(task)
+        {
+            monitoring::capture(format!("recording batcher failed during shutdown: {e}"));
+        }
+    }));
+    let mut pending = workers.len() + 1;
     for work in workers {
         start(Box::new(work));
     }
@@ -1814,7 +1851,10 @@ fn shut_down(app: &Arc<App>, deadline: Instant) {
                     }
                 }));
             }
-            Err(_) => break,
+            Err(_) => {
+                monitoring::log("ERROR: shutdown deadline expired with unfinished work");
+                break;
+            }
         }
     }
     if let Some(reporter) = &app.reporter {

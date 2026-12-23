@@ -253,10 +253,14 @@ impl Store {
         };
         Ok(db)
     }
-    pub fn migrate(&self) -> anyhow::Result<()> {
-        let db = self;
-        db.send("CREATE TABLE IF NOT EXISTS schema_migrations(version Int64, dirty UInt8, sequence UInt64) ENGINE=MergeTree ORDER BY sequence",vec![])?;
-        let current = db.query(
+    pub fn preflight(&self, upgrade: bool) -> anyhow::Result<i64> {
+        if self.query(
+            "SELECT name FROM system.tables WHERE database=currentDatabase() AND name='schema_migrations'",
+            vec![],
+        )?.is_empty() {
+            return Ok(0);
+        }
+        let current = self.query(
             "SELECT version,dirty FROM schema_migrations ORDER BY sequence DESC LIMIT 1",
             vec![],
         )?;
@@ -265,8 +269,16 @@ impl Store {
             anyhow::ensure!(!row.get::<_, bool>(1)?, "ClickHouse migrations are dirty");
             applied = row.get(0)?;
         }
+        migration_target("ClickHouse", crate::CH, applied, upgrade)?;
+        Ok(applied)
+    }
+    pub fn migrate(&self, applied: i64) -> anyhow::Result<()> {
+        let db = self;
+        if applied == 0 {
+            db.send("CREATE TABLE IF NOT EXISTS schema_migrations(version Int64, dirty UInt8, sequence UInt64) ENGINE=MergeTree ORDER BY sequence",vec![])?;
+        }
         for &(name, sql) in crate::CH {
-            let version = name[..4].parse::<i64>()?;
+            let version = migration_version(name)?;
             if version <= applied {
                 continue;
             }
@@ -343,6 +355,7 @@ impl Store {
         }
         let response = request.body(data).send().map_err(unavailable)?;
         if !response.status().is_success() {
+            let status = response.status().as_u16();
             let header = response
                 .headers()
                 .get("x-clickhouse-exception-code")
@@ -355,7 +368,8 @@ impl Store {
                 .map_err(unavailable)?;
             let raw = exception_text(&String::from_utf8_lossy(&raw));
             let code = exception_code(header.as_deref(), &raw);
-            let transient = transient_exception(code, &raw);
+            let transient = transient_exception(code, &raw)
+                || (code.is_none() && matches!(status, 429 | 502 | 503 | 504));
             let msg = go_exception(&raw).chars().take(400).collect::<String>();
             return Err(if transient {
                 unavailable(msg)
@@ -838,6 +852,20 @@ mod tests {
             Some("60"),
             "Code: 60. DB::Exception: Table traceway.x does not exist."
         ));
+        for status in [
+            "429 Too Many Requests",
+            "502 Bad Gateway",
+            "503 Service Unavailable",
+            "504 Gateway Timeout",
+        ] {
+            assert!(classify(status, None, "upstream unavailable"));
+        }
+        assert!(!classify(
+            "503 Service Unavailable",
+            Some("62"),
+            "Code: 62. DB::Exception: Syntax error"
+        ));
+        assert!(!classify("500 Internal Server Error", None, "unknown"));
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);

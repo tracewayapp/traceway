@@ -25,10 +25,12 @@ if [[ -n ${PEER:-} ]]; then
     SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases
     SHARD_PEER="$(realpath "$PEER")" case_test crash.Crash
     GO_SERVER="$(realpath "$PEER")" case_test upgrade.Upgrade
+    RESTART="$(realpath "$PEER")" case_test shutdown.Shutdown.test_recording_is_readable_after_immediate_stop
     SERVER="$(realpath "$PEER")" case_test parity_follow.ParityFollow.test_clickhouse_outage_answers_503
     RESTART="$(realpath "$PEER")" case_test contract.Persistence
     RESTART="$(realpath "$PEER")" case_test series.Grouped.test_restart
     rust_server="$SERVER"
+    SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test shutdown.Shutdown.test_recording_is_readable_after_immediate_stop
     SERVER="$(realpath "$PEER")" SHARD_PEER="$rust_server" case_test crash.Crash
     SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test contract.Persistence
     SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test series.Grouped.test_restart

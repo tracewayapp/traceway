@@ -133,6 +133,9 @@ jobs:
           fi
           SERVER="$RUNNER_TEMP/rust-server" PEER="$RUNNER_TEMP/go-server" tests/${{ matrix.storage }}.sh
 
+      - name: Upgrade from released Go versions, write after rollback and reopen on Rust
+        run: tests/upgrade.sh target/release/traceway-rust "${{ matrix.storage }}"
+
   # What release-rust-experimental.yml publishes, built and used without publishing it.
   image:
     name: Image (${{ matrix.storage }}, ${{ matrix.runner }})

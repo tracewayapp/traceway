@@ -169,7 +169,13 @@ pub fn send(cfg: &Value, msg: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn send_raw(to: &[&str], subject: &str, html: &str, plain: &str) -> anyhow::Result<()> {
+pub fn send_raw(
+    to: &[&str],
+    subject: &str,
+    html: &str,
+    plain: &str,
+    reply_to: Option<&str>,
+) -> anyhow::Result<()> {
     let setting = |key| env::var(key).unwrap_or_default();
     if setting("SMTP_ENABLED") != "true" {
         crate::monitoring::log_local(&format!(
@@ -187,6 +193,10 @@ pub fn send_raw(to: &[&str], subject: &str, html: &str, plain: &str) -> anyhow::
             "invalid email address: {address}"
         );
         builder = builder.to(address.parse::<Mailbox>()?);
+    }
+    if let Some(address) = reply_to {
+        anyhow::ensure!(!address.contains(['\n', '\r']), "invalid reply address");
+        builder = builder.reply_to(address.parse::<Mailbox>()?);
     }
     let message = builder.multipart(
         MultiPart::alternative()

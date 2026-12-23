@@ -844,6 +844,44 @@ pub fn finished(
 pub fn start_span(name: &str) -> Option<Ctx> {
     current().map(|parent| Ctx::new(parent.0.trace, Some(&parent), None, name, INTERNAL, now()))
 }
+
+/// A leaf client call under an extension's current request. It can cross
+/// awaits without installing a thread-local guard on the executor.
+pub struct ClientSpan(Ctx);
+
+impl ClientSpan {
+    pub fn start(name: &str) -> Option<Self> {
+        current().map(|p| Self(Ctx::new(p.0.trace, Some(&p), None, name, CLIENT, now())))
+    }
+
+    pub fn text(&self, key: &str, value: impl Into<String>) {
+        self.0.set(string(key, value));
+    }
+
+    pub fn integer(&self, key: &str, value: i64) {
+        self.0.set(int(key, value));
+    }
+
+    pub fn number(&self, key: &str, value: f64) {
+        self.0.set(KeyValue {
+            key: key.into(),
+            value: any(Any::DoubleValue(value)),
+            ..Default::default()
+        });
+    }
+
+    pub fn error(&self, kind: &str, message: &str) {
+        self.text("error.type", kind);
+        self.0
+            .exception(exception_attrs(kind, message, ""), message);
+    }
+}
+
+impl Drop for ClientSpan {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
 impl Ctx {
     pub fn set_str(&self, key: &str, value: &str) {
         self.set(string(key, value))

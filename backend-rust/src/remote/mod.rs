@@ -19,8 +19,67 @@ fn failure(e: impl std::fmt::Display) -> Error {
 pub fn open() -> anyhow::Result<(Connection, Connection)> {
     let ch = clickhouse::Store::connect()?;
     let pg = postgres::Store::connect(false)?;
-    pg.migrate(|| ch.migrate())?;
+    pg.migrate(&ch)?;
     Ok((Connection::Pg(pg), Connection::Ch(ch)))
+}
+
+/// Open the same stores as the server without starting workers or applying
+/// migrations. A release check must run while the old process is still up.
+pub fn preflight_connections() -> anyhow::Result<(Connection, Connection)> {
+    let _ = dotenvy::from_path(".env");
+    let ch = clickhouse::Store::connect()?;
+    anyhow::ensure!(
+        ch.preflight(false)? > 0,
+        "missing ClickHouse migration history"
+    );
+    let pg = postgres::Store::connect(true)?;
+    Ok((Connection::Pg(pg), Connection::Ch(ch)))
+}
+
+fn migration_version(name: &str) -> anyhow::Result<i64> {
+    Ok(name.split('_').next().unwrap_or(name).parse()?)
+}
+
+/// golang-migrate refuses to start if a previously installed binary does not
+/// contain the migration recorded in the ledger. Separate that change from
+/// switching runtimes, including for the application's extension tables.
+fn migration_target(
+    table: &str,
+    files: &[(&str, &str)],
+    applied: i64,
+    upgrade: bool,
+) -> anyhow::Result<i64> {
+    let latest = files
+        .last()
+        .map(|f| migration_version(f.0))
+        .transpose()?
+        .unwrap_or(0);
+    if applied == 0 {
+        return Ok(latest);
+    }
+    anyhow::ensure!(
+        files
+            .iter()
+            .any(|f| migration_version(f.0).ok() == Some(applied)),
+        "{table} version {applied} is unknown to this binary (latest {latest})"
+    );
+    if !upgrade && applied != latest {
+        // The only missing change is an optional index. Keep the existing
+        // ledger and schema intact so the 183 Go release can still start.
+        if table == "schema_migrations"
+            && applied == 183
+            && files
+                .last()
+                .is_some_and(|f| f.0 == "0184_create_refresh_tokens_user_idx")
+        {
+            eprintln!("Deferring PostgreSQL index 184 for rollback compatibility with Go at 183");
+            return Ok(applied);
+        }
+        anyhow::bail!(
+            "{table} needs migrations from {applied} to {latest}. Back up both stores and stage a matching Go release first. For an offline migration only, set RUST_ALLOW_SCHEMA_UPGRADE=true"
+        );
+    }
+    Ok(latest)
 }
 
 pub enum Connection {
@@ -363,6 +422,24 @@ fn setting(name: &str, default: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cutover_keeps_go_rollback_possible() {
+        let pg = "schema_migrations";
+        let files = &[
+            ("0183_column", ""),
+            ("0184_create_refresh_tokens_user_idx", ""),
+        ];
+        assert_eq!(migration_target(pg, files, 0, false).unwrap(), 184);
+        assert_eq!(migration_target(pg, files, 183, false).unwrap(), 183);
+        assert_eq!(migration_target(pg, files, 183, true).unwrap(), 184);
+        assert_eq!(migration_target(pg, files, 184, false).unwrap(), 184);
+        assert!(migration_target(pg, files, 185, true).is_err());
+        assert!(migration_target("extension", files, 183, false).is_err());
+        assert!(migration_target(pg, &[("0183_x", ""), ("0184_other", "")], 183, false).is_err());
+        assert!(migration_target(pg, crate::PG, 177, false).is_err());
+        assert!(migration_target("ClickHouse", crate::CH, 122, false).is_err());
+    }
 
     #[test]
     fn only_rewrite_bind_positions() {

@@ -1,4 +1,4 @@
-"""Populate Go over HTTP, upgrade the same stores in place and restart Rust."""
+"""Exercise Go -> Rust -> Rust -> Go -> Rust on one set of persistent stores."""
 
 import gzip
 import json
@@ -33,8 +33,8 @@ class Upgrade(DatabaseCase):
         self.assertFalse(self.rust.samefile(self.go))
 
     @contextmanager
-    def rust_server(self):
-        with serve(self.rust, self.directory, self.key) as self.c:
+    def reopen(self, binary, **settings):
+        with serve(binary, self.directory, self.key, settings=settings) as self.c:
             self.c.token, self.c.project, self.c.ingest = self.token, self.project, self.ingest
             yield
 
@@ -127,7 +127,7 @@ class Upgrade(DatabaseCase):
     def raw(self):
         return self.call("GET", f"otel/spans/{TRACE}/{1:016x}?at={iso(AT)}")
 
-    def check_data(self, updated):
+    def check_data(self, updated, *, preferences=True):
         c = self.c
         projects = c.call("GET", "projects", token=self.pat)
         self.assertEqual({row["id"] for row in projects}, {self.project, self.web})
@@ -175,7 +175,8 @@ class Upgrade(DatabaseCase):
         if updated:
             (row,) = c.query(search="Rust after upgrade")["data"]
             self.assertEqual(row["body"], "Rust after upgrade")
-            self.assertEqual(c.call("GET", "me/preferences")["language"]["locale"], "zh-CN")
+            if preferences:
+                self.assertEqual(c.call("GET", "me/preferences")["language"]["locale"], "zh-CN")
             self.assertGreater(
                 self.call("GET", "saved-filters?page=spans")["data"][0]["id"], self.filter["id"]
             )
@@ -274,6 +275,8 @@ class Upgrade(DatabaseCase):
 
         if self.postgres:
             expected = tuple(int(migrations(kind)[-1][:4]) for kind in ("pg", "ch"))
+            if before == (183, 127) and expected == (184, 127):
+                expected = before
             self.assertEqual(after, expected)
             for old, new in zip(before, after):
                 self.assertLessEqual(old, new)
@@ -298,14 +301,32 @@ class Upgrade(DatabaseCase):
             self.seed()
         before = self.ledger()
 
-        with self.rust_server():
+        old = os.getenv("TEST_OLD_SCHEMA") == "1"
+        fallback = self.go
+        migration = {}
+        if self.postgres:
+            with self.assertRaises(RuntimeError):
+                with self.reopen(self.rust, CLICKHOUSE_HTTP_URL="http://127.0.0.1:0"):
+                    self.fail("Rust started without a usable ClickHouse HTTP listener")
+            self.assertEqual(self.ledger(), before)
+            if old:
+                with self.assertRaisesRegex(RuntimeError, "RUST_ALLOW_SCHEMA_UPGRADE"):
+                    with self.reopen(self.rust):
+                        self.fail("Rust silently made the previous Go release unusable")
+                self.assertEqual(self.ledger(), before)
+                with self.reopen(self.go):
+                    self.check_data(False)
+                fallback = Path(os.environ["GO_FALLBACK"]).resolve()
+                migration["RUST_ALLOW_SCHEMA_UPGRADE"] = "true"
+
+        with self.reopen(self.rust, **migration):
             self.check_data(False)
             self.update()
             self.check_data(True)
         upgraded = self.ledger()
         self.check_schema(before, upgraded)
 
-        with self.rust_server():
+        with self.reopen(self.rust):
             self.check_data(True)
             self.c.call(
                 "POST", "auth/token", {"grant_type": "refresh_token", "refresh_token": self.refresh}
@@ -313,6 +334,25 @@ class Upgrade(DatabaseCase):
             self.c.project = self.web
             self.symbols.c = self.c
             self.symbols.verify(2)
+        self.assertEqual(self.ledger(), upgraded)
+
+        with self.reopen(fallback):
+            self.check_data(True, preferences=not old or self.postgres)
+            batch = logs(1)
+            record = batch["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
+            record["body"]["stringValue"] = "Go after rollback"
+            record["timeUnixNano"] = str((AT + 159) * 10**9)
+            self.c.call("POST", "otel/v1/logs", batch, token=self.ingest)
+            pat = self.c.call("POST", "personal-access-tokens", {"name": "rollback"}, status=201)
+
+        with self.reopen(self.rust):
+            c = self.c
+            self.assertEqual(len(c.call("GET", "projects", token=pat["token"])), 2)
+            self.assertEqual(c.query(toDate=iso(AT + 300))["pagination"]["total"], 258)
+            for body in ("Go after rollback", "Rust after upgrade", "Order 255"):
+                self.assertEqual(c.query(search=body, toDate=iso(AT + 300))["pagination"]["total"], 1)
+            self.assertEqual(c.call("GET", "me/preferences")["language"]["locale"], "zh-CN")
+            self.assertEqual(self.raw(), self.original_span)
         self.assertEqual(self.ledger(), upgraded)
 
 

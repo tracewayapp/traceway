@@ -169,6 +169,7 @@ func run(standalone bool, opts ...Option) {
 		}
 	}
 
+	middleware.InitIngestDrain(selfMonitoringToken)
 	middleware.InitUseClientAuth()
 	middleware.InitUseAppAuth()
 	middleware.InitRequireWriteAccess()

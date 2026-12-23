@@ -127,3 +127,27 @@ func TestEnqueue_NoSingleton_NoOps(t *testing.T) {
 
 	Enqueue(makeJob())
 }
+
+func TestDrainWaitsForUploadsAndInsertsPartialBatch(t *testing.T) {
+	const n = 16
+	storage := &stubStorage{delay: time.Millisecond}
+	var inserted []models.SessionRecording
+	p := &pool{
+		workers: 3, jobs: make(chan Job, n), inserts: make(chan models.SessionRecording, n),
+		storage: storage,
+		insert: func(_ context.Context, rows []models.SessionRecording) error {
+			inserted = append(inserted, rows...)
+			return nil
+		},
+	}
+	p.start(t.Context())
+	for range n {
+		p.enqueue(makeJob())
+	}
+	p.drain()
+	p.enqueue(makeJob())
+	p.drain()
+	if storage.written.Load() != n || len(inserted) != n || p.dropped.Load() != 1 {
+		t.Fatalf("written=%d inserted=%d dropped=%d", storage.written.Load(), len(inserted), p.dropped.Load())
+	}
+}

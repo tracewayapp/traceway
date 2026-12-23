@@ -21,6 +21,9 @@ def docker(*args, check=True):
 
 
 image, storage = sys.argv[1:]
+env = json.loads(docker("image", "inspect", "-f", "{{json .Config.Env}}", image))
+blob_dir = "/app/storage" if storage == "pgch" else "/data/storage"
+assert f"STORAGE_PATH={blob_dir}" in env, f"{storage} must reuse the Go image's {blob_dir} mount"
 tag = f"traceway-image-test-{secrets.token_hex(4)}"
 secret = secrets.token_hex(32)
 base = ""

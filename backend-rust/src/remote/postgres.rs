@@ -78,7 +78,7 @@ impl Store {
     }
     /// Runs the migrations of both stores under the lock golang-migrate takes, so a Go server that
     /// starts on the same database never migrates at the same time.
-    pub fn migrate(&self, others: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    pub fn migrate(&self, ch: &clickhouse::Store) -> anyhow::Result<()> {
         let names: String = self
             .query(
                 "SELECT current_schema() || '|' || current_database()",
@@ -89,23 +89,37 @@ impl Store {
             .get(0)?;
         let (schema, database) = names.split_once('|').unwrap_or(("public", &names));
         let lock = migrate_lock(schema, database);
-        self.command(&format!("SELECT pg_advisory_lock({lock})"))?;
-        let result = self
-            .own_migrations()
-            .and_then(|()| {
-                for set in crate::ext::pg_migrations() {
-                    self.migrate_set(set.table, set.files)?;
-                }
-                Ok(())
-            })
-            .and_then(|()| others());
-        self.command(&format!("SELECT pg_advisory_unlock({lock})"))?;
+        let upgrade = setting("RUST_ALLOW_SCHEMA_UPGRADE", "") == "true";
+        self.command("BEGIN")?;
+        // One transaction keeps the core and extension ledgers together. Its
+        // locks are released on error, including a failed ClickHouse migration.
+        let result = (|| {
+            self.command(&format!("SELECT pg_advisory_xact_lock({lock})"))?;
+            self.command("SELECT pg_advisory_xact_lock(824737010)")?;
+            let telemetry = ch.preflight(upgrade)?;
+            let main = self.migrate_set("schema_migrations", crate::PG, upgrade)?;
+            anyhow::ensure!(
+                upgrade || (main == 0) == (telemetry == 0),
+                "Only one of PostgreSQL and ClickHouse has a migration history. Check both database names before upgrading"
+            );
+            for set in crate::ext::pg_migrations() {
+                self.migrate_set(set.table, set.files, upgrade)?;
+            }
+            ch.migrate(telemetry)?;
+            self.command("COMMIT")?;
+            Ok(())
+        })();
+        if result.is_err() {
+            self.rollback();
+        }
         result
     }
-    fn own_migrations(&self) -> anyhow::Result<()> {
-        self.migrate_set("schema_migrations", crate::PG)
-    }
-    fn migrate_set(&self, table: &str, files: &[(&str, &str)]) -> anyhow::Result<()> {
+    fn migrate_set(
+        &self,
+        table: &str,
+        files: &[(&str, &str)],
+        upgrade: bool,
+    ) -> anyhow::Result<i64> {
         anyhow::ensure!(
             !table.is_empty()
                 && table
@@ -114,12 +128,14 @@ impl Store {
             "invalid migration table name: {table}"
         );
         let db = self;
-        db.command("BEGIN")?;
-        db.command("SELECT pg_advisory_xact_lock(824737010)")?;
         db.command(&format!(
             "CREATE TABLE IF NOT EXISTS {table}(version bigint PRIMARY KEY,dirty boolean NOT NULL)"
         ))?;
         let current = db.query(&format!("SELECT version,dirty FROM {table}"), vec![])?;
+        anyhow::ensure!(
+            current.len() <= 1,
+            "Multiple PostgreSQL versions in {table}"
+        );
         let mut applied = 0;
         if let Some(row) = current.first() {
             anyhow::ensure!(
@@ -128,18 +144,17 @@ impl Store {
             );
             applied = row.get(0)?;
         }
+        let target = migration_target(table, files, applied, upgrade)?;
         for &(name, sql) in files {
-            let prefix = name.split('_').next().unwrap_or(name);
-            let version = prefix.parse::<i64>()?;
-            if version > applied {
+            let version = migration_version(name)?;
+            if version > applied && version <= target {
                 db.command(sql)
                     .map_err(|e| anyhow::anyhow!("{table}/{name}: {e}"))?;
                 db.command(&format!("DELETE FROM {table}"))?;
                 db.command(&format!("INSERT INTO {table} VALUES ({version},false)"))?;
             }
         }
-        db.command("COMMIT")?;
-        Ok(())
+        Ok(applied)
     }
     /// The error of a statement, marked as worth a retry when it is the connection that failed.
     fn lost(&self, e: Error) -> Error {

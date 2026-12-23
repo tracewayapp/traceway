@@ -40,8 +40,10 @@ SERVER="$release/traceway-rust" python3 tests/log_templates.py
 SERVER="$release/traceway-rust" python3 tests/loki_fields.py
 GO_SERVER="$reference/server" SERVER="$release/traceway-rust" python3 tests/upgrade.py
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
+SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/shutdown.py Shutdown.test_recording_is_readable_after_immediate_stop
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/series.py Grouped.test_restart
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence
+SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/shutdown.py Shutdown.test_recording_is_readable_after_immediate_stop
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/series.py Grouped.test_restart
 python3 tests/cli_surface.py "$reference" "$release"
 python3 tests/mcp_inputs.py "$reference" "$release"

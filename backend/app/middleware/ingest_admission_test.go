@@ -11,6 +11,58 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestIngestDrainWaitsAndAllowsSelfMonitoring(t *testing.T) {
+	d := ingestDrain{selfAuth: "Bearer self"}
+	r := gin.New()
+	started, release := make(chan struct{}), make(chan struct{})
+	r.POST("/api/otel/v1/logs", func(c *gin.Context) {
+		d.run(c, func(c *gin.Context) {
+			if c.GetHeader("Authorization") == "Bearer first" {
+				close(started)
+				<-release
+			}
+			c.Status(http.StatusNoContent)
+		})
+	})
+	send := func(token string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/otel/v1/logs", nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		r.ServeHTTP(response, request)
+		return response
+	}
+	go send("first")
+	<-started
+	done := make(chan struct{})
+	go func() { d.stop(); close(done) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for d.mu.TryRLock() {
+		d.mu.RUnlock()
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatal("shutdown never began")
+		}
+		runtime.Gosched()
+	}
+	select {
+	case <-done:
+		t.Fatal("returned before the accepted report")
+	default:
+	}
+	for i := 0; i < 2; i++ {
+		if res := send("later"); res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") != "2" {
+			t.Fatalf("new request while stopping: %+v", res)
+		}
+		if res := send("self"); res.Code != http.StatusNoContent {
+			t.Fatalf("self-monitoring export: %d", res.Code)
+		}
+		if i == 0 {
+			close(release)
+			<-done
+		}
+	}
+}
+
 func newAdmissionRouter(capacity int, wait time.Duration, release chan struct{}) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

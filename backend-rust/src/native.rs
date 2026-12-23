@@ -5,6 +5,7 @@ use opentelemetry_proto::tonic::{
     trace::v1::{ResourceSpans, ScopeSpans, Span, Status},
 };
 use prost::Message;
+use serde_json::value::{RawValue, to_raw_value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 type Fields = BTreeMap<String, String>;
@@ -82,14 +83,106 @@ struct Session {
 #[derive(Default, Deserialize, serde::Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Segment {
-    session_id: String,
     exception_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    session_id: String,
+    #[serde(skip_serializing_if = "is_zero_index")]
     segment_index: i32,
-    events: Value,
-    logs: Value,
-    actions: Value,
-    started_at: Option<DateTime<Utc>>,
-    ended_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "recording_items")]
+    events: Option<Box<RawValue>>,
+    #[serde(
+        deserialize_with = "recording_items",
+        skip_serializing_if = "Option::is_none"
+    )]
+    logs: Option<Box<RawValue>>,
+    #[serde(
+        deserialize_with = "recording_items",
+        skip_serializing_if = "Option::is_none"
+    )]
+    actions: Option<Box<RawValue>>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "recording_time"
+    )]
+    started_at: Option<DateTime<chrono::FixedOffset>>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "recording_time"
+    )]
+    ended_at: Option<DateTime<chrono::FixedOffset>>,
+}
+
+// ClientSessionRecording uses json.RawMessage. A missing field is omitted,
+// whereas an explicit null survives. Re-encoding the opaque rrweb objects
+// through floats would change both their contents and their metered size.
+fn recording_items<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> std::result::Result<Option<Box<RawValue>>, D::Error> {
+    let raw = Box::<RawValue>::deserialize(de)?;
+    if raw.get() == "null" {
+        return Ok(Some(raw));
+    }
+    let Ok(mut items) = serde_json::from_str::<Vec<&RawValue>>(raw.get()) else {
+        return Ok(None);
+    };
+    if !items.is_empty() && items.iter().all(|v| v.get().starts_with('{')) {
+        return Ok(Some(raw));
+    }
+    items.retain(|v| v.get().starts_with('{'));
+    to_raw_value(&items)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
+fn recording_time<S: serde::Serializer>(
+    value: &Option<DateTime<chrono::FixedOffset>>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    let Some(t) = value else {
+        return serializer.serialize_none();
+    };
+    let mut stamp = t.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
+    stamp.truncate(stamp.trim_end_matches('0').trim_end_matches('.').len());
+    if t.offset().local_minus_utc() == 0 {
+        stamp.push('Z');
+    } else {
+        stamp.push_str(&t.offset().to_string());
+    }
+    serializer.serialize_str(&stamp)
+}
+
+fn is_zero_index(index: &i32) -> bool {
+    *index == 0
+}
+
+#[test]
+fn recording_bytes_match_go_omitempty() {
+    let mut segment = Segment {
+        exception_id: "ex".into(),
+        events: Some(to_raw_value(&json!([{"value": "<"}])).unwrap()),
+        ..Default::default()
+    };
+    assert_eq!(
+        go_json::encode(&segment).unwrap(),
+        br#"{"exceptionId":"ex","events":[{"value":"\u003c"}]}"#
+    );
+    segment.session_id = "s".into();
+    segment.segment_index = 1;
+    segment.actions = Some(to_raw_value(&json!([])).unwrap());
+    assert_eq!(
+        go_json::encode(&segment).unwrap(),
+        br#"{"exceptionId":"ex","sessionId":"s","segmentIndex":1,"events":[{"value":"\u003c"}],"actions":[]}"#
+    );
+}
+
+#[test]
+fn recording_preserves_raw_fields_and_go_timestamp_precision() {
+    let input = br#"{"segments":[{"endedAt":"2026-12-19T10:00:00.120Z","startedAt":"2026-12-19T10:00:00+01:00","actions":null,"events":[42, { "id": 1.0, "x": "a \"b\" & <" }, null],"logs":[false]}]}"#;
+    let records: Recordings = payload(input, "RecordingsRequest").unwrap();
+    assert_eq!(
+        go_json::encode(&records.segments[0]).unwrap(),
+        br#"{"exceptionId":"","events":[{"id":1.0,"x":"a \"b\" \u0026 \u003c"}],"logs":[],"actions":null,"startedAt":"2026-12-19T10:00:00+01:00","endedAt":"2026-12-19T10:00:00.12Z"}"#
+    );
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -353,40 +446,48 @@ impl Batch<'_, '_> {
         } else {
             return Ok(None);
         };
-        let mut keep = false;
-        for v in [&mut item.events, &mut item.logs, &mut item.actions] {
-            if let Some(items) = v.as_array_mut() {
-                items.retain(Value::is_object);
-                keep |= !items.is_empty()
-            } else {
-                *v = Value::Null
-            }
-        }
-        if !keep {
+        if [&item.events, &item.logs, &item.actions]
+            .into_iter()
+            .flatten()
+            .all(|v| matches!(v.get(), "[]" | "null"))
+        {
             return Ok(None);
         }
         if self.js
-            && let Some(entries) = item.logs.as_array_mut()
+            && let Some(raw) = &item.logs
+            && let Ok(mut entries) =
+                serde_json::from_str::<Vec<BTreeMap<String, Box<RawValue>>>>(raw.get())
         {
-            for entry in entries {
-                if entry["level"]
-                    .as_str()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("error"))
-                    && let Some(text) = entry["message"].as_str()
+            let mut changed = false;
+            for entry in &mut entries {
+                let string = |key: &str| serde_json::from_str::<String>(entry.get(key)?.get()).ok();
+                if string("level").is_some_and(|s| s.eq_ignore_ascii_case("error"))
+                    && let Some(text) = string("message")
                 {
-                    entry["message"] = json!(symbols::recording(self.project, text, ids));
+                    let resolved = symbols::recording(self.project, &text, ids);
+                    if resolved != text {
+                        entry.insert(
+                            "message".to_owned(),
+                            to_raw_value(&resolved).map_err(internal)?,
+                        );
+                        changed = true;
+                    }
                 }
+            }
+            if changed {
+                item.logs = Some(to_raw_value(&entries).map_err(internal)?);
             }
         }
         Ok(Some(recordings::Job {
             project: self.project.to_string(),
             exception,
             key,
-            body: serde_json::to_vec(&item).map_err(internal)?,
+            // Native ingest subtracts this exact size from the data meter.
+            body: go_json::encode(&item).map_err(internal)?,
             recorded: now(),
             session,
             index: item.segment_index,
-            end: item.ended_at.map(stamp),
+            end: item.ended_at.map(|t| stamp(t.to_utc())),
         }))
     }
 }

@@ -111,19 +111,24 @@ impl Reporter {
         Some(Self { auth })
     }
 
+    pub fn own_export(&self, headers: &axum::http::HeaderMap) -> bool {
+        headers
+            .get("authorization")
+            .is_some_and(|v| v == self.auth.as_str())
+    }
+
     pub fn request(&self, req: &Request, peer: SocketAddr, client: IpAddr) -> Option<Ctx> {
         let path = req.uri().path();
         let method = req.method().as_str();
-        if req
-            .headers()
-            .get("authorization")
-            .is_some_and(|v| v == self.auth.as_str())
+        if self.own_export(req.headers())
             || matches!(path, "/api/otel/v1/opamp" | "/api/runners/poll")
             || (method == "GET" && (path == "/mcp" || path.starts_with("/mcp/")))
         {
             return None;
         }
-        let route = if path.starts_with("/api/") {
+        let route = if crate::ext::monitored(method, path) {
+            path.to_owned()
+        } else if path.starts_with("/api/") {
             format!("/api{}", routes::pattern(method, &path[4..])?)
         } else if matches!(path, "/health" | "/version" | "/mcp" | "/mcp/write")
             || routes::cors(path).is_some()

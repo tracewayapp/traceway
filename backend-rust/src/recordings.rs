@@ -13,7 +13,7 @@ pub struct Job {
     pub end: Option<String>,
 }
 pub struct Queue {
-    jobs: Sender<Job>,
+    jobs: Mutex<Option<Sender<Job>>>,
     last_drop: Mutex<(Option<Instant>, u64)>,
     counters: Arc<Counters>,
 }
@@ -40,7 +40,7 @@ impl Queue {
         let (jobs, rx) = channel(size("SESSION_RECORDING_UPLOAD_QUEUE_SIZE", 1, 2048));
         (
             Self {
-                jobs,
+                jobs: Mutex::new(Some(jobs)),
                 last_drop: Mutex::new((None, 0)),
                 counters: Arc::default(),
             },
@@ -50,19 +50,26 @@ impl Queue {
     pub fn stats(&self) -> (usize, usize, u64, u64, u64) {
         let c = &self.counters;
         (
-            self.jobs.max_capacity() - self.jobs.capacity(),
+            self.jobs
+                .guard()
+                .as_ref()
+                .map_or(0, |tx| tx.max_capacity() - tx.capacity()),
             c.in_flight.load(Relaxed),
             c.uploaded.load(Relaxed),
             c.dropped.load(Relaxed),
             c.failed.load(Relaxed),
         )
     }
+    pub fn close(&self) {
+        self.jobs.guard().take();
+    }
     pub fn enqueue(&self, job: Job) {
-        let full = self.jobs.try_send(job).is_err();
-        if full {
+        let jobs = self.jobs.guard();
+        let Some(tx) = jobs.as_ref() else { return };
+        let capacity = tx.max_capacity();
+        if tx.try_send(job).is_err() {
+            drop(jobs);
             self.counters.dropped.fetch_add(1, Relaxed);
-        }
-        if full {
             let mut last = self.last_drop.guard();
             last.1 += 1;
             if last
@@ -72,21 +79,20 @@ impl Queue {
                 let report = std::mem::take(&mut last.1);
                 last.0 = Some(Instant::now());
                 monitoring::capture(format!(
-                    "session recording uploader dropped {report} segments due to full queue (cap={})",
-                    self.jobs.max_capacity()
+                    "session recording uploader dropped {report} segments due to full queue (cap={capacity})"
                 ));
             }
         }
     }
 }
 
-pub fn start(app: &Arc<App>, rx: Receiver<Job>) {
+pub fn start(app: &Arc<App>, rx: Receiver<Job>) -> Option<tokio::task::JoinHandle<()>> {
     let workers = size("SESSION_RECORDING_UPLOAD_WORKERS", 0, 32);
     if workers == 0 {
         monitoring::log(
             "Session recording uploader disabled (SESSION_RECORDING_UPLOAD_WORKERS=0); segments will be dropped",
         );
-        return;
+        return None;
     }
     monitoring::log(&format!(
         "Started session recording uploader (workers={workers}, queue={})",
@@ -129,7 +135,8 @@ pub fn start(app: &Arc<App>, rx: Receiver<Job>) {
             }
         });
     }
-    tokio::spawn(batch(Arc::downgrade(app), uploads));
+    // The last sender disappears only after every worker has finished its uploads.
+    Some(tokio::spawn(batch(Arc::downgrade(app), uploads)))
 }
 
 async fn batch(app: std::sync::Weak<App>, mut rows: Receiver<Job>) {
@@ -138,14 +145,17 @@ async fn batch(app: std::sync::Weak<App>, mut rows: Receiver<Job>) {
     tick.tick().await;
     let mut items = Vec::new();
     loop {
-        tokio::select! {
-            _=tick.tick()=>{},
+        let finished = tokio::select! {
+            _=tick.tick()=>false,
             row=rows.recv()=>match row{
-                Some(row)=>{items.push(row);if items.len()<BATCH{continue}},
-                None=>break,
+                Some(row)=>{items.push(row);if items.len()<BATCH{continue} false},
+                None=>true,
             }
-        }
+        };
         if items.is_empty() {
+            if finished {
+                break;
+            }
             continue;
         }
         let Some(app) = app.upgrade() else { break };
@@ -163,6 +173,9 @@ async fn batch(app: std::sync::Weak<App>, mut rows: Receiver<Job>) {
             monitoring::capture(format!(
                 "failed to insert batch of {n} session recording rows: {e}"
             ));
+        }
+        if finished {
+            break;
         }
     }
 }

@@ -9,7 +9,8 @@ import tempfile
 import threading
 import unittest
 
-from server import Client,free_port,serve
+from server import AT,Client,free_port,iso,serve
+from sessions import session, event
 
 
 class Target(BaseHTTPRequestHandler):
@@ -30,6 +31,23 @@ class Shutdown(unittest.TestCase):
     def setUp(self):
         self.path=Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.secret=secrets.token_hex(32)
+
+    def test_recording_is_readable_after_immediate_stop(self):
+        sid = session(1)
+        with serve(os.environ['SERVER'], self.path, self.secret) as c:
+            c.register(framework='react')
+            token, project = c.token, c.project
+            start = event('session.start', sid, AT)
+            c.call('POST', 'otel/v1/logs',
+                   dict(resourceLogs=[dict(scopeLogs=[dict(logRecords=[start])])]), token=c.ingest)
+            segments = [dict(sessionId=sid, segmentIndex=i, endedAt=iso(AT+i+1),
+                             events=[dict(type=3, timestamp=(AT+i+1)*1000, data=dict(id=i, source=2))])
+                        for i in range(4)]
+            c.call('POST', 'recordings', dict(segments=segments), token=c.ingest)
+        with serve(os.getenv('RESTART') or os.environ['SERVER'], self.path, self.secret) as c:
+            c.token, c.project = token, project
+            recording = c.call('GET', f'sessions/{sid}/recording?startedAt={iso(AT)}', scoped=True)
+            self.assertEqual([e['data']['id'] for e in recording['events']], list(range(4)))
 
     def test_ports(self):
         blocked=self.enterContext(socket.socket())

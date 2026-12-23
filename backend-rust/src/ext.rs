@@ -154,6 +154,9 @@ pub type RouteHandler = Arc<
 /// Extension points wired into `traceway_rust::run`.
 #[derive(Default)]
 pub struct Extensions {
+    /// Exact method and path pairs whose requests can be traced as written.
+    /// Never register a URL carrying a token or a user-supplied path segment.
+    pub monitored_routes: &'static [(&'static str, &'static str)],
     pub ingest_slots_per_cpu: Option<usize>,
     pub async_insert_default: Option<bool>,
     pub pg_migrations: Vec<MigrationSet>,
@@ -171,6 +174,7 @@ pub struct Extensions {
 }
 
 struct Registered {
+    monitored_routes: &'static [(&'static str, &'static str)],
     ingest_slots_per_cpu: Option<usize>,
     #[cfg_attr(not(feature = "pgch"), allow(dead_code))]
     async_insert_default: Option<bool>,
@@ -193,6 +197,7 @@ static EXT: OnceLock<Registered> = OnceLock::new();
 pub(crate) fn install(ext: Extensions) -> Vec<PostStartupHook> {
     let startup = ext.post_startup;
     let _ = EXT.set(Registered {
+        monitored_routes: ext.monitored_routes,
         ingest_slots_per_cpu: ext.ingest_slots_per_cpu,
         async_insert_default: ext.async_insert_default,
         pg_migrations: ext.pg_migrations,
@@ -216,6 +221,10 @@ fn get() -> Option<&'static Registered> {
 
 pub(crate) fn ingest_slots_per_cpu() -> Option<usize> {
     get().and_then(|e| e.ingest_slots_per_cpu)
+}
+
+pub(crate) fn monitored(method: &str, path: &str) -> bool {
+    get().is_some_and(|ext| ext.monitored_routes.contains(&(method, path)))
 }
 
 #[cfg(feature = "pgch")]
@@ -546,7 +555,17 @@ impl Context {
 
     /// Sends an email using core's SMTP configuration (or logs in log-only mode).
     pub fn send_email(to: &[&str], subject: &str, html: &str, plain: &str) -> anyhow::Result<()> {
-        monitor::mail::send_raw(to, subject, html, plain)
+        monitor::mail::send_raw(to, subject, html, plain, None)
+    }
+
+    pub fn send_email_with_reply_to(
+        to: &[&str],
+        subject: &str,
+        html: &str,
+        plain: &str,
+        reply_to: &str,
+    ) -> anyhow::Result<()> {
+        monitor::mail::send_raw(to, subject, html, plain, Some(reply_to))
     }
 
     /// Looks up a user's role in an organization (`owner`, `admin`, `user`, `readonly`).
@@ -679,5 +698,8 @@ impl Context {
     }
 }
 
+pub use crate::monitoring::otel::ClientSpan;
+#[cfg(feature = "pgch")]
+pub use crate::remote::preflight_connections;
 pub use crate::{Connection, Error, Result};
 pub use rusqlite::{OptionalExtension, params, params_from_iter};

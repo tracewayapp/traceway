@@ -118,6 +118,29 @@ impl Formatter for GoFormatter {
         }
         CompactFormatter.write_string_fragment(writer, rest)
     }
+
+    // Go compacts RawMessage fields and HTML-escapes their strings, but
+    // preserves number spellings, escapes and the order of object members.
+    fn write_raw_fragment<W: ?Sized + Write>(
+        &mut self,
+        writer: &mut W,
+        fragment: &str,
+    ) -> io::Result<()> {
+        let (mut start, mut quoted, mut escaped) = (0, false, false);
+        for (i, b) in fragment.bytes().enumerate() {
+            if escaped {
+                escaped = false;
+            } else if b == b'"' {
+                quoted = !quoted;
+            } else if quoted {
+                escaped = b == b'\\';
+            } else if b.is_ascii_whitespace() {
+                self.write_string_fragment(writer, &fragment[start..i])?;
+                start = i + 1;
+            }
+        }
+        self.write_string_fragment(writer, &fragment[start..])
+    }
 }
 
 /// Go's decoder nests values up to 10000 deep, where serde_json stops at 128.

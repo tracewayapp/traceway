@@ -242,6 +242,6 @@ In the browser, `Traceway.getInstanceId()` returns the device id to capture or p
 
 ## Check a session’s SDK version
 
-Open a session and read the **SDK** row of its overview, separate from **App version**: the platform and the exact SDK package version that V2 session logs report, such as `JavaScript 2.2.0`, `Flutter 2.1.0`, `Android 2.1.0` or `iOS 2.1.0`. Browser sessions received through legacy ingestion read `JavaScript v1 · legacy ingestion`. Historical sessions without version metadata read **Not reported**; missing metadata does not prove that a session used v1.
+Open a session and read the **SDK** row of its overview, separate from **App version**: the platform and the exact SDK package version that V2 session logs report, such as `JavaScript 2.3.0`, `Flutter 2.3.0`, `Android 2.3.0` or `iOS 2.3.0`. Browser sessions received through legacy ingestion read `JavaScript v1 · legacy ingestion`. Historical sessions without version metadata read **Not reported**; missing metadata does not prove that a session used v1.
 
 OpAMP rules and targeted captures require the JavaScript SDK v2, the Flutter, Android or iOS SDK 2.x, or the React Native SDK 2.1 or later. V1 clients continue ingesting normally but do not apply remote settings.

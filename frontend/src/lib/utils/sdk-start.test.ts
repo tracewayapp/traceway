@@ -249,20 +249,20 @@ describe('start snippets', () => {
 
 describe('install lines', () => {
 	it('pins the browser and React Native packages to the JavaScript release', () => {
-		expect(getInstallCommand('react')).toBe('npm install @tracewayapp/react@2.2.0');
-		expect(getInstallCommand('svelte')).toBe('npm install @tracewayapp/svelte@2.2.0');
-		expect(getInstallCommand('vuejs')).toBe('npm install @tracewayapp/vue@2.2.0');
-		expect(getInstallCommand('jquery')).toBe('npm install @tracewayapp/jquery@2.2.0');
+		expect(getInstallCommand('react')).toBe('npm install @tracewayapp/react@2.3.0');
+		expect(getInstallCommand('svelte')).toBe('npm install @tracewayapp/svelte@2.3.0');
+		expect(getInstallCommand('vuejs')).toBe('npm install @tracewayapp/vue@2.3.0');
+		expect(getInstallCommand('jquery')).toBe('npm install @tracewayapp/jquery@2.3.0');
 		expect(getInstallCommand('react-native')).toBe(
-			'npm install @tracewayapp/react-native@2.2.0\ncd ios && USE_FRAMEWORKS=dynamic pod install'
+			'npm install @tracewayapp/react-native@2.3.0\ncd ios && USE_FRAMEWORKS=dynamic pod install'
 		);
 	});
 
 	it('keeps the Flutter, Android and iOS versions independent of the JavaScript release', () => {
-		expect(getInstallCommand('flutter')).toBe("flutter pub add 'traceway:^2.1.0'");
-		expect(getInstallCommand('android')).toBe('implementation("com.tracewayapp:traceway:2.1.0")');
+		expect(getInstallCommand('flutter')).toBe("flutter pub add 'traceway:^2.3.0'");
+		expect(getInstallCommand('android')).toBe('implementation("com.tracewayapp:traceway:2.3.0")');
 		expect(getInstallCommand('ios')).toBe(
-			'.package(url: "https://github.com/tracewayapp/traceway-ios.git", from: "2.1.0")'
+			'.package(url: "https://github.com/tracewayapp/traceway-ios.git", from: "2.3.0")'
 		);
 	});
 

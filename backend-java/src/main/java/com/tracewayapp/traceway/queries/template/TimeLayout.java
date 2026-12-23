@@ -8,7 +8,7 @@ import java.time.format.TextStyle;
 import java.util.Locale;
 
 /** Go's reference-time layouts, {@code Mon Jan 2 15:04:05 MST 2006}: {@code Time.Format} and {@code time.ParseInLocation}. */
-final class TimeLayout {
+public final class TimeLayout {
     private enum Field {
         NONE, LONG_MONTH, MONTH, NUM_MONTH, ZERO_MONTH, LONG_WEEKDAY, WEEKDAY, DAY, UNDER_DAY, ZERO_DAY, UNDER_YEAR_DAY,
         ZERO_YEAR_DAY, HOUR, HOUR12, ZERO_HOUR12, MINUTE, ZERO_MINUTE, SECOND, ZERO_SECOND, LONG_YEAR, YEAR, PM, LOWER_PM,
@@ -173,7 +173,7 @@ final class TimeLayout {
         return i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9';
     }
 
-    static String format(GoMoment time, String layout) {
+    public static String format(GoMoment time, String layout) {
         OffsetDateTime t = time.dateTime();
         StringBuilder out = new StringBuilder(layout.length() + 10);
         int from = 0;
@@ -272,7 +272,7 @@ final class TimeLayout {
     }
 
     /** {@code time.ParseInLocation}, null when the text does not fit the layout. */
-    static GoMoment parse(String layout, String text, GoMoment.Location location) {
+    public static GoMoment parse(String layout, String text, GoMoment.Location location) {
         try {
             return new Reader(layout, text, location).read();
         } catch (Mismatch | java.time.DateTimeException e) {

@@ -211,6 +211,12 @@ public final class GoMath {
         return x == Double.NEGATIVE_INFINITY || y == Double.NEGATIVE_INFINITY ? Double.NEGATIVE_INFINITY : Math.min(x, y);
     }
 
+    /** To the nearest whole number, halves away from zero. */
+    public static double round(double x) {
+        double whole = x < 0 ? Math.ceil(x) : Math.floor(x);
+        return Math.abs(x - whole) >= 0.5 ? whole + Math.copySign(1, x) : whole;
+    }
+
     /** A conversion to int64 as amd64 does it: what does not fit becomes the smallest value. */
     public static long toLong(double x) {
         return x >= -0x1p63 && x < 0x1p63 ? (long) x : Long.MIN_VALUE;

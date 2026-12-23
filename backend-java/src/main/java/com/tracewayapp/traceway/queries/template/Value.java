@@ -40,7 +40,7 @@ public record Value(Type type, Object data) {
         return new Value(Type.INT64, n);
     }
 
-    boolean isNil() {
+    public boolean isNil() {
         return type == null;
     }
 

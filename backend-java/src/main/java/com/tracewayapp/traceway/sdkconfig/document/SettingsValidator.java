@@ -106,7 +106,7 @@ final class SettingsValidator {
         }
     }
 
-    private static void validate(Trigger trigger) throws InvalidDocumentException {
+    static void validate(Trigger trigger) throws InvalidDocumentException {
         require(TRIGGER_ID.matcher(trigger.id()).matches(), "id must be 1-64 letters, digits, '.', '_' or '-'");
         require(isRateOrUnset(trigger.sampleRate()), "sampleRate must be between 0 and 1");
         Double cooldown = trigger.cooldownSeconds();

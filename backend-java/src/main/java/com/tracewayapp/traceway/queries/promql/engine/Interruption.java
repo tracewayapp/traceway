@@ -5,14 +5,21 @@ import java.time.Duration;
 /** What ends a query early: its deadline, or a client that went away. */
 public final class Interruption {
     private final long deadline;
+    private final Interruption outer;
     private volatile boolean canceled;
 
-    private Interruption(long deadline) {
+    private Interruption(long deadline, Interruption outer) {
         this.deadline = deadline;
+        this.outer = outer;
     }
 
     public static Interruption after(Duration timeout) {
-        return new Interruption(System.nanoTime() + timeout.toNanos());
+        return new Interruption(System.nanoTime() + timeout.toNanos(), null);
+    }
+
+    /** Ends with this one, or after the timeout when that is sooner. */
+    public Interruption within(Duration timeout) {
+        return new Interruption(System.nanoTime() + Math.min(timeout.toNanos(), remaining()), this);
     }
 
     public void cancel() {
@@ -20,7 +27,7 @@ public final class Interruption {
     }
 
     public boolean isCanceled() {
-        return canceled;
+        return canceled || outer != null && outer.isCanceled();
     }
 
     public boolean isExpired() {
@@ -34,7 +41,7 @@ public final class Interruption {
 
     /** Throws when the query should stop; {@code where} names what it was doing. */
     public void check(String where) {
-        if (canceled) {
+        if (isCanceled()) {
             throw new QueryException(QueryException.Kind.CANCELED, "query was canceled in " + where);
         }
         if (isExpired()) {

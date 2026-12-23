@@ -28,14 +28,19 @@ public final class Engine {
     public Result range(
         Expr expr, long start, long end, long step, long lookback, SeriesSource source, Interruption interruption
     ) {
-        if (expr.type() != ValueType.VECTOR && expr.type() != ValueType.SCALAR) {
-            throw QueryException.execution("invalid expression type \"" + expr.type().documented()
-                + "\" for range query, must be Scalar or instant Vector");
-        }
+        requireRangeable(expr);
         Run run = new Run(expr, start, end, step, lookback, source, interruption);
         List<Series> matrix = run.evaluate();
         run.query.checkInterruption();
         return new Result(sorted(matrix), run.query.annotations);
+    }
+
+    /** Throws for an expression whose value cannot be computed step by step. */
+    public static void requireRangeable(Expr expr) {
+        if (expr.type() != ValueType.VECTOR && expr.type() != ValueType.SCALAR) {
+            throw QueryException.execution("invalid expression type \"" + expr.type().documented()
+                + "\" for range query, must be Scalar or instant Vector");
+        }
     }
 
     private static QueryValue.Matrix sorted(List<Series> matrix) {

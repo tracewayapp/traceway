@@ -201,7 +201,7 @@ public final class ElfFile {
             if (size < 0) {
                 throw error(at + (long) i * bytes, "invalid section size", size);
             }
-            int flags = header.int32(8);
+            int flags = (int) header.word(8, wide);
             long compression = 0;
             long unpackedSize = size;
             if ((flags & FLAG_COMPRESSED) != 0) {

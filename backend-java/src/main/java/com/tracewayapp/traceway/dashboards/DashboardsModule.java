@@ -5,6 +5,8 @@ import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
 import com.tracewayapp.traceway.dashboards.backfill.DashboardBackfills;
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.http.Router;
@@ -30,7 +32,9 @@ public final class DashboardsModule implements Module {
         Repositories.register(DashboardRepository.class, new SqlDashboardRepository());
         Repositories.register(DashboardTemplateRepository.class, new SqlDashboardTemplateRepository());
         Repositories.register(SavedFilterRepository.class, new SqlSavedFilterRepository());
-        Repositories.register(HistogramReads.class, new SqliteHistogramReads());
+        if (Db.storage() == Storage.SQLITE) {
+            Repositories.register(HistogramReads.class, new SqliteHistogramReads());
+        }
         ProjectHooks.addAfterInsert(TemplateInstaller::ensureBrowserDefault);
         ProjectHooks.addPopulateDashboards(TemplateInstaller::populateDefaults);
         Slos.init(app.config());

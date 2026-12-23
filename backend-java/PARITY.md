@@ -20,11 +20,11 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `clientcontrollers/recordings.controller.go` | ingest | done | ingest.recordings.RecordingsHandler |
 | `contact_method.controller.go` | oncall | done | oncall.ContactMethodController |
 | `dashboard.controller.go` | telemetry | done | HomeController, HomeMetrics, SetupGuide |
-| `dashboard_embed.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
-| `dashboard_io.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
-| `dashboard_template.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
-| `dashboard_widgets.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
-| `dashboards.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
+| `dashboard_embed.controller.go` | dashboards | done | EmbedController, EmbedLink (tokens in Go's format), EmbedWidgets |
+| `dashboard_io.controller.go` | dashboards | partial | TransferController, dashboards/grafana; needs LogQuery and WidgetQueries (java/engines) for query sources |
+| `dashboard_template.controller.go` | dashboards | done | TemplateController, TemplateInstaller |
+| `dashboard_widgets.controller.go` | dashboards | partial | WidgetController, StarController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
+| `dashboards.controller.go` | dashboards | partial | DashboardController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
 | `device_auth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `distributed_trace.controller.go` | telemetry | done | DistributedTraceController, DistributedTrace, SpanParents |
 | `email_preview.controller.go` | alerting | done | alerting.EmailPreviewController |
@@ -42,12 +42,12 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram |
 | `loki_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
 | `member.controller.go` | accounts | done | OrganizationController (members); schedule cleanup on removal is an AccountHooks.MEMBER_REMOVED hook the oncall domain registers |
-| `metric_logql.go` | queries | todo | routes registered, handler is Stub.todo |
-| `metric_promql.go` | queries | todo | routes registered, handler is Stub.todo |
-| `metric_query.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `metric_logql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
+| `metric_promql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
+| `metric_query.controller.go` | queries | done | metrics/MetricQueryController, MetricDiscoveryController, MetricQueries |
 | `metric_record.controller.go` | telemetry | done | HomeController.stats |
-| `metric_traceql.go` | queries | todo | routes registered, handler is Stub.todo |
-| `metrics.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `metric_traceql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
+| `metrics.controller.go` | queries | done | metrics/MetricsController |
 | `multipart_upload.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `notification_channel.controller.go` | alerting | done | alerting.NotificationChannelController, one *Adapter per channel type |
 | `notification_history.controller.go` | alerting | partial | alerting.NotificationHistoryController; FiredNotificationRepository has only its SQLite version, DuckDB and ClickHouse are missing |
@@ -80,14 +80,14 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `project_batch.go` | projects | done | ProjectController.batchCreateProjects |
 | `prometheus_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
 | `routes.go` | core | done | every route registered in the *Module classes with its Go middleware chain |
-| `saved_filter.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `saved_filter.controller.go` | queries | done | metrics/SavedFilterController |
 | `sdk_config.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
 | `session.controller.go` | telemetry | done | SessionController; read.SessionReads, SessionEnd |
 | `session_detail.controller.go` | telemetry | done | SessionController.detail and recording, Recordings |
 | `session_timeline.controller.go` | telemetry | done | SessionTimelineController, SessionTimeline; read.Breadcrumbs |
 | `setup.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `setup_token.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `slo.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
+| `slo.controller.go` | alerting | partial | slo/SloController; LogQL definitions need LogQuery, PromQL ones a registered MetricStore (java/engines) |
 | `sourcemap.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `span_explorer.controller.go` | telemetry | done | SpanController; read.SpanReads, SpanSearch, SpanGraphs |
 | `status_page.controller.go` | monitors | done | monitors.api.StatusPageController, PublicStatusPages (custom domains through app.StatusDomains) |
@@ -132,7 +132,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | cmd/run.go: db.Init, chdb.Init, migrations.Run | core | done | db.Db, db.Connections, db.Migrations (sqlite, sqlite_telemetry, duckdb_telemetry; golang-migrate ledgers for pg and ch); ClickHouse over HTTP (db.ClickHouse) |
 | cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. Go's ClickHouse native pool gauges have no counterpart over HTTP; the source map cache needs to register an ops.health.SymbolCacheStats.Source to be reported |
 | cmd/run.go: storage.Init (local disk / S3) | ingest | done | storage.LocalStore, storage.S3Store |
-| backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | todo | put them in DashboardsModule.migrated |
+| backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | done | dashboards/backfill, from DashboardsModule.migrated |
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |
 | cmd/seed.go: embedded Run(opts...) | core | n/a | the Java server has no embedding API |
 | cache.ProjectCache (+ Postgres LISTEN project_cache_changed) | projects | done | projects.ProjectCache; PgNotify sends the NOTIFY in the write transaction, db.PgListener reloads the announced project and refreshes everything after a reconnect |
@@ -147,7 +147,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | done | oncall.Escalator, oncall.Pager |
 | notifications.StartEvaluator | alerting | partial | alerting.Evaluator (PolledRules, MetricSeries, HistogramSeries, ReleaseRegression, SloRules), EventAlerts, CheckAlerts; AlertReads has only its SQLite version, DuckDB and ClickHouse are missing |
 | synthetics.Start (+ RegisterTransitionWriter) | monitors | done | monitors.engine.Synthetics; the remote runner is monitors.runner.Runner (bin/traceway-java-runner) |
-| slo.Start | alerting | todo |  |
+| slo.Start | alerting | done | slo/SloWorker, started by DashboardsModule; its PostgreSQL shard leases have not run against PostgreSQL |
 | retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover (SQLite; DuckDB and ClickHouse need their own LegacyRepository). METRIC_ROLLUP_REPAIR, a ClickHouse worker, is not ported |
 | recordings.Start (session recording uploader) | ingest | done | ingest.recordings.RecordingUploader |
 | services.StartClientMetrics, metric histogram compaction | ingest | done | ingest.client.ClientMetrics, clientmetrics; MetricHistogramRepository.compact is run by ops.retention |

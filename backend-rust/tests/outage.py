@@ -4,12 +4,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import resource
 import secrets
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
+import uuid
 
 from native import frame
 from parity_follow import Proxy
@@ -163,6 +167,48 @@ class Outage(unittest.TestCase):
             c.call("GET", "projects", status=500)
             self.pg.open()
             c.call("GET", "projects")
+
+    def test_a_page_that_reads_clickhouse_twice(self):
+        end = datetime.now(timezone.utc)
+        window = urlencode({"from": (end - timedelta(hours=1)).isoformat(), "to": end.isoformat()})
+        path = f"sessions/{uuid.uuid4()}/timeline?{window}"
+        self.c.call("GET", path, scoped=True)
+        everyone = [self.other() for _ in range(100)]
+        self.http.hold.clear()
+        with ThreadPoolExecutor(100) as pool:
+            pages = [pool.submit(o.call, "GET", path, scoped=True) for o in everyone]
+            time.sleep(2)
+            self.http.hold.set()
+            started = time.monotonic()
+            for page in pages:
+                page.result()
+        self.assertLess(time.monotonic() - started, 8)
+
+    @unittest.skipIf(os.geteuid() == 0, "root starts as many threads as it likes")
+    def test_an_upload_without_a_thread_to_spare(self):
+        c = self.c
+        trace, now = secrets.token_hex(16), time.time_ns()
+
+        def span(name, parent, kind, **attributes):
+            return dict(traceId=trace, spanId=secrets.token_hex(8), parentSpanId=parent, name=name, kind=kind,
+                        startTimeUnixNano=str(now), endTimeUnixNano=str(now + 10**6),
+                        attributes=[dict(key=k.replace("_", ".", 1), value=dict(stringValue=v)) for k, v in attributes.items()])
+        root = span("GET /orders", "", 2, http_route="/orders") | dict(events=[dict(name="exception", timeUnixNano=str(now),
+            attributes=[dict(key="exception.type", value=dict(stringValue="Boom"))])])
+        root["attributes"].append(dict(key="http.request.method", value=dict(stringValue="GET")))
+        call = span("chat", root["spanId"], 3, input_value="question", output_value="answer")
+        call["attributes"] += [dict(key="openinference.span.kind", value=dict(stringValue="LLM"))]
+        for _ in range(3):
+            c.call("GET", "projects")
+        self.addCleanup(resource.prlimit, c.pid, resource.RLIMIT_NPROC, resource.prlimit(c.pid, resource.RLIMIT_NPROC))
+        resource.prlimit(c.pid, resource.RLIMIT_NPROC, (0, resource.prlimit(c.pid, resource.RLIMIT_NPROC)[1]))
+        c.call("POST", "otel/v1/traces", dict(resourceSpans=[dict(scopeSpans=[dict(spans=[root, call])])]), token=c.ingest)
+        at = datetime.fromtimestamp(now / 1e9, timezone.utc)
+        window = dict(fromDate=(at - timedelta(hours=1)).isoformat(), toDate=(at + timedelta(hours=1)).isoformat(),
+                      pagination=dict(page=1, pageSize=10))
+        for path in ("endpoints", "ai-traces/grouped", "exception-stack-traces"):
+            body = window | (dict(orderBy="last_seen", searchType="all") if path.startswith("exc") else {})
+            self.assertEqual(c.call("POST", path, body, scoped=True)["pagination"]["total"], 1, path)
 
     def test_a_slow_service_holds_up_no_write(self):
         class Bucket(BaseHTTPRequestHandler):

@@ -1625,6 +1625,19 @@ const STACK: usize = 256 << 20;
 // connections and the statements waiting for one: pages that need no ClickHouse keep answering.
 const BLOCKING: usize = 4096;
 
+/// Half of what the cgroup allows is left to the threads that requests start and to its other processes.
+fn blocking_threads() -> usize {
+    let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let own = own.lines().find_map(|l| l.strip_prefix("0::/"));
+    std::path::Path::new("/sys/fs/cgroup")
+        .join(own.unwrap_or_default())
+        .ancestors()
+        .filter_map(|dir| std::fs::read_to_string(dir.join("pids.max")).ok())
+        .filter_map(|limit| limit.trim().parse::<usize>().ok())
+        .fold(BLOCKING, |n, limit| n.min(limit / 2))
+        .max(1)
+}
+
 // glibc keeps what the threads of finished requests freed, under load more than the server uses.
 #[cfg(target_env = "gnu")]
 fn return_freed_memory() -> std::io::Result<()> {
@@ -1655,7 +1668,7 @@ pub fn run(extensions: Extensions) -> anyhow::Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(STACK)
-        .max_blocking_threads(BLOCKING)
+        .max_blocking_threads(blocking_threads())
         .build()?
         .block_on(run_async(startup))
 }

@@ -1,4 +1,5 @@
 """Issue grouping and retry behavior for OTLP log events."""
+import os
 import unittest
 from server import fresh, logs, WINDOW, PAGE, TRACE
 
@@ -51,6 +52,29 @@ class Issues(unittest.TestCase):
         self.assertEqual(row["count"], 1)
         self.assertEqual(sum(p["count"] for p in row["hourlyTrend"]), 2)
         self.assertEqual(self.query(orderBy="last_seen")["data"][0]["stackTrace"], "Order 20000")
+
+    @unittest.skipUnless("CLICKHOUSE_HTTP_URL" in os.getenv("TEST_DATABASES", ""), "counts ClickHouse statements")
+    def test_a_page_reads_all_trends_at_once(self):
+        from parity_metrics import clickhouse
+        body = batch()
+        record = body["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
+        names = ["".join(chr(97 + int(d)) for d in str(100 + i)) for i in range(30)]
+        body["resourceLogs"][0]["scopeLogs"][0]["logRecords"] = [record | dict(eventName="exception", attributes=[
+            dict(key=f"exception.{k}", value=dict(stringValue=v)) for k, v in
+            dict(type=f"Error{n}", message="no", stacktrace=f"Error{n}: no\n    at {n} (/srv/{n}.js:3:1)").items()]) for n in names]
+        self.c.call("POST", "otel/v1/logs", body, token=self.c.ingest)
+
+        def statements():
+            return int(clickhouse("SELECT sum(value) FROM system.events WHERE event='SelectQuery'"))
+        page = self.query(pagination=dict(page=1, pageSize=50))
+        self.assertGreater(len(page["data"]), 30)
+        self.assertTrue(all(row["hourlyTrend"] for row in page["data"]))
+        spent = []
+        for _ in range(5):
+            before = statements()
+            self.query(pagination=dict(page=1, pageSize=50))
+            spent.append(statements() - before)
+        self.assertLess(min(spent), 8, spent)
 
     def test_span_event(self):
         import traces

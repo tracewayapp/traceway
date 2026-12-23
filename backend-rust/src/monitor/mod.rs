@@ -452,11 +452,13 @@ fn edit(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut reset = false;
+    // Go locks the monitor before its runs and pages, so both take the locks in one order.
     #[cfg(feature = "pgch")]
-    if base == RULES && at.is_some() {
-        tx.prepare(
-            "SELECT id FROM notification_rules WHERE project_id=? AND id=? FOR NO KEY UPDATE",
-        )?
+    if (base == RULES || base == CHECKS) && at.is_some() && action != "run" {
+        tx.prepare(&format!(
+            "SELECT id FROM {} WHERE project_id=? AND id=? FOR NO KEY UPDATE",
+            table(base)
+        ))?
         .exists(params![project, id])?;
     }
     if c.method == "DELETE" {

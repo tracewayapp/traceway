@@ -616,6 +616,14 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     let at = now();
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    // The monitor is locked before its run, as pausing does: the other order deadlocks with it.
+    #[cfg(feature = "pgch")]
+    if !tx
+        .prepare("SELECT id FROM synthetic_checks WHERE project_id=? AND id=? FOR NO KEY UPDATE")?
+        .exists(params![project, id])?
+    {
+        return Ok(false);
+    }
     if tx.execute(
         "DELETE FROM check_runs WHERE id=? AND claimed_by=? AND claimed_by<>'' AND status IN ('claimed','queued')",
         params![run, owner],
@@ -623,12 +631,6 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     {
         return Ok(false);
     }
-    #[cfg(feature = "pgch")]
-    tx.query_row(
-        "SELECT id FROM synthetic_checks WHERE project_id=? AND id=? FOR NO KEY UPDATE",
-        params![project, id],
-        |_| Ok(()),
-    )?;
     let check = one(&tx, CHECKS, project, id)?;
     let old = text(&check, "currentStatus");
     let failures = if ok {
@@ -710,9 +712,13 @@ pub fn start(app: &Arc<App>) {
                 if state.executor.stopped() {
                     break;
                 }
-                if !crate::unwind::tick(|| execute(&state, &state.executor.owner))
-                    .is_some_and(|r| r.unwrap_or(false))
-                {
+                let pass = || {
+                    execute(&state, &state.executor.owner).unwrap_or_else(|e| {
+                        monitoring::capture_error("failed to execute a synthetic run", &e.1);
+                        false
+                    })
+                };
+                if !crate::unwind::tick(pass).unwrap_or(false) {
                     std::thread::sleep(Duration::from_millis(150))
                 }
             }

@@ -73,5 +73,18 @@ class Handover(DatabaseCase):
         self.api("PUT", f"synthetics/checks/{check}", body | dict(intervalSeconds=30))
         self.until(lambda: self.hits.count("/ok"), 1)
 
+    @unittest.skipUnless(POSTGRES, "row locks")
+    def test_pausing_while_a_run_finishes(self):
+        self.sql("""CREATE FUNCTION linger() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+                BEGIN IF OLD.claimed_by<>'' THEN PERFORM pg_sleep(1.5); END IF; RETURN NULL; END $$;
+            CREATE TRIGGER linger AFTER DELETE ON check_runs FOR EACH ROW EXECUTE FUNCTION linger();""")
+        check, _ = self.check()
+        self.until(lambda: self.sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event='PgSleep'"), ["1"])
+        # What a pause on another instance does: the monitor first, then its runs.
+        self.sql(f"""BEGIN; SELECT id FROM synthetic_checks WHERE id={check} FOR UPDATE;
+            UPDATE check_runs SET expires_at=created_at WHERE check_id={check}; COMMIT;""")
+        self.until(lambda: self.sql("SELECT count(*) FROM check_runs"), ["0"], 3)
+        self.assertEqual(self.sql(f"SELECT current_status FROM synthetic_checks WHERE id={check}"), ["up"])
+
 if __name__ == "__main__":
     unittest.main()

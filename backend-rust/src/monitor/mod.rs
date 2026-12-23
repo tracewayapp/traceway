@@ -391,7 +391,7 @@ fn save_check(
         db.execute("INSERT INTO synthetic_checks(project_id,name,check_type,enabled,interval_seconds,timeout_seconds,config,failure_threshold,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?9,?9,?9)",
             params![project,name,kind,enabled,interval,timeout,config,threshold,at])?;
     } else {
-        db.execute("UPDATE synthetic_checks SET name=?,enabled=?,interval_seconds=?,timeout_seconds=?,config=?,failure_threshold=?,updated_at=? WHERE id=? AND project_id=?",params![name,enabled,interval,timeout,config,threshold,at,id,project])?;
+        db.execute("UPDATE synthetic_checks SET name=?,enabled=?,interval_seconds=?,timeout_seconds=?,config=?,failure_threshold=?,updated_at=?7,next_run_at=?7 WHERE id=? AND project_id=?",params![name,enabled,interval,timeout,config,threshold,at,id,project])?;
         if !enabled && old["enabled"] == true {
             db.execute(
                 "DELETE FROM check_runs WHERE check_id=? AND status='queued' AND claimed_by=''",
@@ -452,11 +452,13 @@ fn edit(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut reset = false;
+    // Go locks the monitor before its runs and pages, so both take the locks in one order.
     #[cfg(feature = "pgch")]
-    if base == RULES && at.is_some() {
-        tx.prepare(
-            "SELECT id FROM notification_rules WHERE project_id=? AND id=? FOR NO KEY UPDATE",
-        )?
+    if (base == RULES || base == CHECKS) && at.is_some() && action != "run" {
+        tx.prepare(&format!(
+            "SELECT id FROM {} WHERE project_id=? AND id=? FOR NO KEY UPDATE",
+            table(base)
+        ))?
         .exists(params![project, id])?;
     }
     if c.method == "DELETE" {
@@ -645,7 +647,10 @@ fn edit(
         if at.is_none() {
             tx.execute("INSERT INTO notification_rules(project_id,name,channel_id,rule_type,config,severity,cooldown_minutes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?9,?9)",params![project,name,channel,kind,notification_config(cfg),severity,cooldown,uid,now()])?;
         } else {
-            if old["ruleType"] != kind || old["channelId"] != channel || old["config"] != *cfg {
+            if old["ruleType"] != kind
+                || old["channelId"] != channel
+                || !crate::go_json::same(&old["config"], cfg)
+            {
                 resolve_rule(&tx, &old)?;
                 reset = true;
             }

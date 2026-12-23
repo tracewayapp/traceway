@@ -237,8 +237,16 @@ impl Connection {
         {
             crate::monitoring::log("PostgreSQL closed the connection, opening a new one");
             *pg = postgres::Store::connect(false)?;
+            pg.bound_waits()?;
         }
         Ok(())
+    }
+    /// For a server that is about to answer requests. Its migrations and backfills wait for a peer's.
+    pub fn bound_waits(&self) -> Result<()> {
+        match self {
+            Self::Pg(pg) => pg.bound_waits(),
+            Self::Ch(_) => Ok(()),
+        }
     }
     pub fn try_clone(&self) -> Result<Self> {
         match self {

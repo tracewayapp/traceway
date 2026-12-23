@@ -146,6 +146,20 @@ impl Formatter for GoFormatter {
 /// Go's decoder nests values up to 10000 deep, where serde_json stops at 128.
 const MAX_DEPTH: usize = 10000;
 
+/// Equal once Go has decoded both into `any`, where 1 and 1.0 are one float64.
+pub fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len() && a.iter().all(|(k, a)| b.get(k).is_some_and(|b| same(a, b)))
+        }
+        _ => a == b,
+    }
+}
+
 /// Whether no array or object in the first value of `data` nests deeper than Go reads.
 pub fn within_depth(data: &[u8]) -> bool {
     let (mut depth, mut quoted, mut escaped) = (0usize, false, false);

@@ -132,17 +132,28 @@ pub fn validate(kind: &str, cfg: &Value, check_host: bool) -> Result<()> {
     Ok(())
 }
 
+/// Queues a run at the user's request, unless one is already waiting or executing.
 pub fn enqueue(db: &Connection, project: &str, id: i64, kind: &str) -> Result<()> {
+    if db
+        .prepare("SELECT 1 FROM check_runs WHERE check_id=?")?
+        .exists([id])?
+    {
+        return Err(validation("A run for this check is already queued."));
+    }
+    insert_run(db, project, id, kind)
+}
+
+fn insert_run(db: &Connection, project: &str, id: i64, kind: &str) -> Result<()> {
     let at = Utc::now();
     let expiry = if cfg!(feature = "pgch") {
         "?1::timestamptz + least(interval_seconds,300) * interval '1 second'"
     } else {
         "strftime('%Y-%m-%dT%H:%M:%fZ',?1,'+'||min(interval_seconds,300)||' seconds')"
     };
-    if db.execute(&format!("INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
+    db.execute(&format!("INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
         SELECT id,project_id,check_type,?1,{expiry},?1 FROM synthetic_checks
-        WHERE id=?2 AND project_id=?3 AND check_type=?4 AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=?2)"),
-        params![stamp(at),id,project,kind])?==0{return Err(validation("A run for this check is already queued."))}
+        WHERE id=?2 AND project_id=?3 AND check_type=?4"),
+        params![stamp(at),id,project,kind])?;
     Ok(())
 }
 
@@ -166,13 +177,13 @@ fn schedule(app: &App) -> Result<bool> {
             missed.push(item);
         }
     }
-    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp','browser') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) ORDER BY next_run_at LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp','browser') ORDER BY next_run_at LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for check in due {
         let id = number(&check, "id");
         // With browser checks off nothing could claim the run. The check only moves on, so it neither
         // fills the batch nor falls due all at once when they come back.
         if check["checkType"] != "browser" || runner::active() {
-            enqueue(
+            insert_run(
                 &tx,
                 text(&check, "projectId"),
                 id,
@@ -199,7 +210,7 @@ fn schedule(app: &App) -> Result<bool> {
         .fetch_add(missed.len() as u64, std::sync::atomic::Ordering::Relaxed);
     let busy = enqueued > 0 || !missed.is_empty();
     for (run, id, project, kind, scheduled) in missed {
-        let stored = app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed"]);
+        let stored = app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status,executed_by,tls_days_remaining) VALUES(?,?,?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed","scheduler",-1]);
         if let Err(e) = stored {
             monitoring::capture_error(
                 &format!("failed to record a missed synthetic run (check={id})"),
@@ -616,6 +627,14 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     let at = now();
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    // The monitor is locked before its run, as pausing does: the other order deadlocks with it.
+    #[cfg(feature = "pgch")]
+    if !tx
+        .prepare("SELECT id FROM synthetic_checks WHERE project_id=? AND id=? FOR NO KEY UPDATE")?
+        .exists(params![project, id])?
+    {
+        return Ok(false);
+    }
     if tx.execute(
         "DELETE FROM check_runs WHERE id=? AND claimed_by=? AND claimed_by<>'' AND status IN ('claimed','queued')",
         params![run, owner],
@@ -623,12 +642,6 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     {
         return Ok(false);
     }
-    #[cfg(feature = "pgch")]
-    tx.query_row(
-        "SELECT id FROM synthetic_checks WHERE project_id=? AND id=? FOR NO KEY UPDATE",
-        params![project, id],
-        |_| Ok(()),
-    )?;
     let check = one(&tx, CHECKS, project, id)?;
     let old = text(&check, "currentStatus");
     let failures = if ok {
@@ -645,11 +658,22 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     };
     tx.execute("UPDATE synthetic_checks SET last_run_at=?1,consecutive_failures=?2,last_state_change_at=CASE WHEN current_status!=?3 THEN ?1 ELSE last_state_change_at END,current_status=?3 WHERE id=?4",params![at,failures,new,id])?;
     let history = if old != new && (new == "down" || old == "down") {
-        let incident = if new == "down" {
-            tx.execute("INSERT INTO check_incidents(project_id,check_id,started_at,error_message) VALUES(?,?,?,?)",params![project,id,at,err])?;
-            Some(tx.last_insert_rowid())
-        } else {
-            tx.query_row("UPDATE check_incidents SET resolved_at=? WHERE check_id=? AND resolved_at IS NULL RETURNING id",params![at,id],|r|r.get(0)).optional()?
+        let open = tx.query_row("SELECT id FROM check_incidents WHERE check_id=? AND resolved_at IS NULL ORDER BY id DESC LIMIT 1",[id],|r|r.get::<_,i64>(0)).optional()?;
+        let incident = match (new, open) {
+            ("down", Some(_)) => None,
+            ("down", None) => {
+                tx.execute("INSERT INTO check_incidents(project_id,check_id,started_at,error_message) VALUES(?,?,?,?)",params![project,id,at,err])?;
+                Some(tx.last_insert_rowid())
+            }
+            (_, open) => {
+                if let Some(open) = open {
+                    tx.execute(
+                        "UPDATE check_incidents SET resolved_at=? WHERE id=?",
+                        params![at, open],
+                    )?;
+                }
+                open
+            }
         };
         if let Some(incident) = incident {
             tx.execute(
@@ -675,6 +699,9 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by,tls_days_remaining,screenshot_key,output_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err,executor,days,screenshot,output])?;
     Ok(true)
 }
+
+/// How many deliveries one process sends at a time, as in Go.
+const SENDERS: usize = 8;
 
 pub fn start(app: &Arc<App>) {
     rules::start(app);
@@ -706,9 +733,13 @@ pub fn start(app: &Arc<App>) {
                 if state.executor.stopped() {
                     break;
                 }
-                if !crate::unwind::tick(|| execute(&state, &state.executor.owner))
-                    .is_some_and(|r| r.unwrap_or(false))
-                {
+                let pass = || {
+                    execute(&state, &state.executor.owner).unwrap_or_else(|e| {
+                        monitoring::capture_error("failed to execute a synthetic run", &e.1);
+                        false
+                    })
+                };
+                if !crate::unwind::tick(pass).unwrap_or(false) {
                     std::thread::sleep(Duration::from_millis(150))
                 }
             }
@@ -725,23 +756,25 @@ pub fn start(app: &Arc<App>) {
             ESCALATOR.wait(Duration::from_secs(escalation));
         }
     });
-    let sender = weak.clone();
     let drain = rules::poll_seconds("OUTBOX_POLL_SECONDS", 15);
-    std::thread::spawn(move || {
-        while let Some(state) = sender.upgrade() {
-            let pass = || {
-                monitoring::task("outbox.drain", |t| {
-                    let result = delivery::drain(&state);
-                    t.outcome(&result);
-                    result
-                })
-                .unwrap_or(false)
-            };
-            while crate::unwind::tick(pass).unwrap_or(false) {}
-            drop(state);
-            OUTBOX.wait(Duration::from_secs(drain));
-        }
-    });
+    for _ in 0..SENDERS {
+        let sender = weak.clone();
+        std::thread::spawn(move || {
+            while let Some(state) = sender.upgrade() {
+                let pass = || {
+                    monitoring::task("outbox.drain", |t| {
+                        let result = delivery::drain(&state);
+                        t.outcome(&result);
+                        result
+                    })
+                    .unwrap_or(false)
+                };
+                while crate::unwind::tick(pass).unwrap_or(false) {}
+                drop(state);
+                OUTBOX.wait(Duration::from_secs(drain));
+            }
+        });
+    }
     std::thread::spawn(move || {
         while let Some(state) = weak.upgrade() {
             drop(state);

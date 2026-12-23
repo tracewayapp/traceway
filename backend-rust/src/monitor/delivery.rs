@@ -218,15 +218,22 @@ pub fn notify(
 pub fn drain(app: &App) -> Result<bool> {
     let claimed = now();
     let cutoff = stamp(Utc::now() - chrono::Duration::minutes(5));
-    let entry=app.db()?.query_row("UPDATE notification_outbox SET status='sending',claimed_at=?1,attempts=attempts+1
+    let lock = if cfg!(feature = "pgch") {
+        " FOR UPDATE SKIP LOCKED"
+    } else {
+        ""
+    };
+    let entry=app.db()?.query_row(&format!("UPDATE notification_outbox SET status='sending',claimed_at=?1,attempts=attempts+1
         WHERE id=(SELECT id FROM notification_outbox WHERE adapter_type IN ('webhook','email','slack','telegram','github','pushover','sms') AND kind IN ('rule','page','verification')
-        AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2)) ORDER BY next_attempt_at,id LIMIT 1)
+        AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2)) ORDER BY CASE WHEN kind='page' THEN 0 ELSE 1 END,next_attempt_at,id LIMIT 1{lock})
         AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2))
-        RETURNING id,adapter_config,message,attempts,coalesce(project_id,'00000000-0000-0000-0000-000000000000'),coalesce(rule_id,0),channel_name,adapter_type,page_notification_id",
+        RETURNING id,adapter_config,message,attempts,coalesce(project_id,'00000000-0000-0000-0000-000000000000'),coalesce(rule_id,0),channel_name,adapter_type,page_notification_id"),
         params![claimed,cutoff],|r|Ok((r.get::<_,i64>(0)?,r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,r.get::<_,usize>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?,r.get::<_,Option<i64>>(8)?))).optional()?;
     let Some((id, cfg, msg, attempt, project, rule, channel, adapter, notification)) = entry else {
         return Ok(false);
     };
+    // More rows may be due: another sender looks while this one waits for its receiver.
+    super::OUTBOX.notify();
     let adapters::Failure(error, permanent) = adapters::send(&adapter, &cfg, &msg)
         .err()
         .unwrap_or_else(|| adapters::Failure(String::new(), false));

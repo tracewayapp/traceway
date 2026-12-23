@@ -174,6 +174,8 @@ impl From<rusqlite::Error> for Error {
                 remote::TRANSIENT,
                 #[cfg(feature = "pgch")]
                 remote::UNAVAILABLE,
+                #[cfg(feature = "pgch")]
+                "lock timeout",
             ],
         )
     }
@@ -1746,6 +1748,8 @@ async fn serve(
     backfill::run(&app)?;
     drop(heartbeat);
     bootstrap::apply(&app)?;
+    #[cfg(feature = "pgch")]
+    unwind::connection(&app.main).bound_waits()?;
     let mut listeners = vec![];
     for socket in reserved {
         let addr = socket.local_addr()?;

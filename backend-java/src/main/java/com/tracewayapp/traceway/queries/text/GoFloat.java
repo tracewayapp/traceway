@@ -107,6 +107,87 @@ public final class GoFloat {
         return signed(f, exp < -4 || exp >= limit ? d.exponential() : d.plain());
     }
 
+    /** fmt's {@code %.<precision>e}. */
+    public static String e(double f, int precision) {
+        if (Double.isNaN(f) || Double.isInfinite(f)) {
+            return special(f);
+        }
+        String digits = "0";
+        int point = 1;
+        if (f != 0) {
+            Decimal d = Decimal.of(new BigDecimal(Math.abs(f)).round(new MathContext(precision + 1, RoundingMode.HALF_EVEN)));
+            digits = d.digits;
+            point = d.point;
+        }
+        return signed(f, new Decimal(digits + "0".repeat(precision + 1 - digits.length()), point).exponential());
+    }
+
+    /** {@code strconv.FormatFloat(f, 'e', -1, 64)}. */
+    public static String e(double f) {
+        if (Double.isNaN(f) || Double.isInfinite(f)) {
+            return special(f);
+        }
+        return signed(f, f == 0 ? "0e+00" : Decimal.shortest(Math.abs(f)).exponential());
+    }
+
+    /** fmt's {@code %x}, with a precision of -1 for as many digits as needed. */
+    public static String x(double f, int precision) {
+        if (Double.isNaN(f) || Double.isInfinite(f)) {
+            return special(f);
+        }
+        if (f == 0) {
+            return signed(f, "0x0" + (precision > 0 ? "." + "0".repeat(precision) : "") + "p+00");
+        }
+        long bits = Double.doubleToRawLongBits(f);
+        long mantissa = bits & (1L << 52) - 1;
+        int exponent = (int) (bits >>> 52 & 0x7ff) - 1023;
+        if (exponent == -1023) {
+            int shift = Long.numberOfLeadingZeros(mantissa) - 11;
+            mantissa <<= shift;
+            exponent = -1022 - shift;
+        }
+        mantissa |= 1L << 52;
+        if (precision >= 0 && precision < 13) {
+            int drop = 52 - 4 * precision;
+            long half = 1L << drop - 1;
+            long rest = mantissa & (1L << drop) - 1;
+            mantissa >>= drop;
+            if (rest > half || rest == half && (mantissa & 1) == 1) {
+                mantissa++;
+            }
+            mantissa <<= drop;
+            if (mantissa >>> 53 != 0) {
+                mantissa >>= 1;
+                exponent++;
+            }
+        }
+        String digits = String.format("%013x", mantissa & (1L << 52) - 1);
+        if (precision < 0) {
+            digits = digits.replaceAll("0+$", "");
+        } else {
+            digits = precision <= 13 ? digits.substring(0, precision) : digits + "0".repeat(precision - 13);
+        }
+        String text = "0x1" + (digits.isEmpty() ? "" : "." + digits) + "p" + (exponent < 0 ? "-" : "+");
+        return signed(f, text + (Math.abs(exponent) < 10 ? "0" : "") + Math.abs(exponent));
+    }
+
+    /** fmt's {@code %b}: the mantissa and the power of two. */
+    public static String b(double f) {
+        if (Double.isNaN(f) || Double.isInfinite(f)) {
+            return special(f);
+        }
+        long bits = Double.doubleToRawLongBits(f);
+        long mantissa = bits & (1L << 52) - 1;
+        int exponent = (int) (bits >>> 52 & 0x7ff);
+        if (exponent == 0) {
+            exponent++;
+        } else {
+            mantissa |= 1L << 52;
+        }
+        exponent -= 1023 + 52;
+        return signed(f, mantissa + "p" + (exponent >= 0 ? "+" : "") + exponent);
+    }
+
     /** {@code strconv.FormatFloat(f, 'f', -1, 64)}. */
     public static String f(double f) {
         if (Double.isNaN(f) || Double.isInfinite(f)) {

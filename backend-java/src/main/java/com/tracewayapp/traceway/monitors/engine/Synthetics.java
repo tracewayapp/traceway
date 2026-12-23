@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.monitors.engine;
 
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitors.browser.BrowserException;
 import com.tracewayapp.traceway.monitors.browser.Playwright;
 import com.tracewayapp.traceway.monitors.browser.Sandbox;
@@ -76,7 +77,8 @@ public final class Synthetics implements SyntheticsHealth {
         executor = new Executor(probes, finisher, this::wake);
         Log.logf("Starting synthetics scheduler (interval: %ds, browser mode: %s, sandbox: %s)", settings.poll().toSeconds(),
                 settings.browserMode(), sandbox);
-        loop("synthetics-scheduler", new WakeSignal(), true, () -> scheduler.tick(Instant.now()));
+        loop("synthetics-scheduler", new WakeSignal(), true,
+                () -> Monitoring.runTask("synthetics.schedule", () -> scheduler.tick(Instant.now())));
         loop("synthetics-executor", fastRuns, false,
                 () -> executor.executeBatch(Instant.now(), FAST_TYPES, settings.httpConcurrency()));
         if (settings.browserMode() == BrowserMode.EMBEDDED) {

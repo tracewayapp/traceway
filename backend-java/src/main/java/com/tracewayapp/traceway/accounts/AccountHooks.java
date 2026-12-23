@@ -43,7 +43,7 @@ public final class AccountHooks {
     /** {@code OrganizationLimitHook}, keyed by user. */
     public static volatile Limit organizationLimit;
 
-    static void runPostRegistration(Ctx c, Handle tx, Organization org, User user) throws Exception {
+    public static void runPostRegistration(Ctx c, Handle tx, Organization org, User user) throws Exception {
         for (PostRegistration h : POST_REGISTRATION) {
             h.run(tx, org, user);
         }

@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.alerting.AlertModels.NotificationRule;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleWithChannel;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.outbox.OutboxRepository;
 import com.tracewayapp.traceway.util.Worker;
 import java.time.Duration;
@@ -14,7 +15,8 @@ import java.util.List;
 final class Evaluator {
     private Evaluator() {}
 
-    private static final Worker WORKER = new Worker("notifications.evaluate", Evaluator::evaluate);
+    private static final Worker WORKER = new Worker("notifications.evaluate",
+            () -> Monitoring.runTask("notifications.evaluate", Evaluator::evaluate));
     private static final Worker PURGE = new Worker("notifications.purge", () -> Cooldowns.purge(Duration.ofHours(24)));
 
     static void start(Duration poll) {
@@ -49,7 +51,11 @@ final class Evaluator {
         try {
             rules = Db.transaction(tx -> NotificationRuleRepository.get().findEnabledPolledRules(tx));
         } catch (RuntimeException e) {
-            Log.error("failed to load polled notification rules", e);
+            Log.errorOnSpan("failed to load polled notification rules", e);
+            return;
+        }
+        if (rules.isEmpty()) {
+            Monitoring.skipTask();
             return;
         }
         for (NotificationRuleWithChannel rule : rules) {
@@ -65,7 +71,7 @@ final class Evaluator {
                         rule.ruleType(), rule.config(), rule.enabled(), rule.cooldownMinutes(), rule.severity(),
                         rule.snoozedUntil(), rule.createdBy(), rule.createdAt(), rule.updatedAt()), rule.projectId());
             } catch (Exception e) {
-                Log.error("notification evaluator error (rule=" + rule.id() + ", type=" + rule.ruleType() + ")", e);
+                Log.errorOnSpan("notification evaluator error (rule=" + rule.id() + ", type=" + rule.ruleType() + ")", e);
                 continue;
             }
             if (result.recovered() != null) {

@@ -45,6 +45,7 @@ public final class RequestBody {
     private ByteBuffer pending;
     private Content.Chunk pendingChunk;
     private boolean tooLarge;
+    private long readNanos;
 
     RequestBody(Request request) {
         this.request = request;
@@ -95,6 +96,16 @@ public final class RequestBody {
 
     public boolean tooLarge() {
         return tooLarge;
+    }
+
+    /** Bytes taken off the wire, discarded ones included. */
+    public long wireBytes() {
+        return consumed;
+    }
+
+    /** Time spent reading them, which is mostly waiting for the client to send. */
+    public long readNanos() {
+        return readNanos;
     }
 
     public boolean buffered() {
@@ -160,6 +171,15 @@ public final class RequestBody {
             bufferedPos += n;
             return n;
         }
+        long start = System.nanoTime();
+        try {
+            return readWire(b, off, len);
+        } finally {
+            readNanos += System.nanoTime() - start;
+        }
+    }
+
+    private int readWire(byte[] b, int off, int len) throws IOException {
         if (failed) {
             throw new BodyErrors.BodyTooSlowException("request body timed out");
         }

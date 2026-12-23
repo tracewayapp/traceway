@@ -27,6 +27,7 @@ com.tracewayapp.traceway
                        Bootstrap (BOOTSTRAP_FILE), StatusDomains, Stub
   http/                Jetty server, Router (gin semantics), Ctx (gin.Context), RequestBody, binding/
   json/                GoJson (encoding/json + gin), @OmitEmpty, @Nullable
+  monitoring/          self-monitoring: Monitoring (the API every domain calls), request and statement spans, reporters
   config/              Config (every env var of config.Cfg), Env (.env), Log, Storage
   db/                  Db (the db package), Database (JDBI per database), Connections, Migrations, ClickHouse,
                        Repositories (registry), SqlTimes, PgNotify
@@ -182,7 +183,31 @@ member removed, member/organization limits), `StatusDomains.install` (custom sta
 Start background work in `Module.start(app)` (databases migrated, caches loaded) on virtual threads or a
 `ScheduledExecutorService` with virtual threads; stop it in `Module.stop(app)`. Poll intervals come from `Config`
 (`Config.pollSeconds(cfg.outboxPollSeconds, 5)`). Startup backfills that Go runs right after migrations go in
-`Module.migrated(app)`. Log with `Log.logf` (`Log.local` for lines carrying a secret).
+`Module.migrated(app)`. Log with `Log.logf` (`Log.local` for lines carrying a secret). Wrap each tick in
+`Monitoring.runTask` (below).
+
+## Monitoring
+
+Package `monitoring` is Go's `app/traceway` + `app/monitoring`: the server reporting itself over OpenTelemetry. All of
+it is a no-op until `MONITORING_TRACEWAY_URL` is set, so call it unconditionally. Port every Go call site:
+
+| Go | Java |
+|---|---|
+| `traceway.RunTask(ctx, "outbox.drain", fn)` | `Monitoring.runTask("outbox.drain", () -> drain())` (rethrows what it throws, already reported) |
+| `traceway.SkipTask(ctx)` | `Monitoring.skipTask()` |
+| `traceway.CaptureException(fmt.Errorf("x: %w", err))` | `Log.error("x", e)` (stdout and an issue) or `Monitoring.captureException("x", e)` (issue only) |
+| `traceway.CaptureExceptionContext(ctx, err)` | `Monitoring.captureOnSpan("x", e)`: marks the current task or request failed |
+| `traceway.CaptureMessage(text)` | `Monitoring.captureMessage(text)` |
+| `ctx, span := traceway.StartSpan(ctx, "loading x"); defer span.End()` | `try (var _ = Monitoring.startSpan("loading x")) { ... }` |
+| `traceway.SetAttribute(ctx, k, v)` | `Monitoring.setAttribute(k, v)` (or `.set(k, v)` on a started span) |
+| `traceway.CaptureMetric`, `CaptureMetricWithTags` | `Monitoring.metric(name, value[, tags])` |
+| `traceway.CaptureMetricMax`, `CaptureCount` | `Monitoring.metricMax`, `Monitoring.count` |
+| `monitoring.RecordIngestBatch` and the other ingest counters | `IngestMetrics.batch(...)`, `logsReceived`, `rateLimited`, ... |
+| `config.LogEvent(ctx, fields, ...)` | `Log.event(fields, format, args...)` |
+
+The current request or task is the one of the running thread, so nothing takes a ctx. Work started on another thread
+loses it unless wrapped: `executor.submit(Monitoring.inherit(() -> ...))`. Request spans, errors given to
+`c.error`/`c.abortWithError`, uncaught exceptions and database statements are recorded without any call.
 
 ## Config
 

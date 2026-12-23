@@ -693,7 +693,7 @@ impl Call {
                         members::handle(app, self, user.id)?
                     }
                     _ if matches!(resource, "dashboard-templates" | "dashboards")
-                        && dashboards::unscoped(self)
+                        && dashboards::unscoped(app, self, user.id)
                         && !(user.kind != "session"
                             && documents::agent(self).is_some_and(|r| r.1)) =>
                     {

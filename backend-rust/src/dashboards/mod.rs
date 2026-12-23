@@ -494,15 +494,19 @@ fn projects(ids: &Option<Vec<Uuid>>, p: Option<&Project>) -> Vec<String> {
         .map(|ids| ids.iter().map(ToString::to_string).collect())
         .unwrap_or_else(|| p.into_iter().map(|p| p.id.clone()).collect())
 }
-pub fn unscoped(c: &Call) -> bool {
-    !c.query.contains_key("projectId")
-        && !matches!(
-            c.path.as_str(),
-            "dashboards/populate-defaults" | "dashboards/starred" | "dashboards/reorder"
-        )
-        && !(c.path == "dashboards" && c.method == "GET")
+/// Whether the request is about an organization's dashboards alone. The dashboard sends its current project with
+/// every request, so on a route that needs none, one the user cannot reach must not refuse the request.
+pub fn unscoped(app: &App, c: &Call, user: i64) -> bool {
+    let owned = !matches!(
+        c.path.as_str(),
+        "dashboards/populate-defaults" | "dashboards/starred" | "dashboards/reorder"
+    ) && !(c.path == "dashboards" && c.method == "GET")
         && !c.path.ends_with("/embed-token")
-        && !c.path.ends_with("/star")
+        && !c.path.ends_with("/star");
+    let applies = c.path == "dashboards" || c.path.ends_with("/install");
+    owned
+        && (!c.query.contains_key("projectId")
+            || !applies && account::access(app, c, user).is_err_and(|e| matches!(e.0, 400 | 403)))
 }
 pub fn handle(
     db: &Connection,

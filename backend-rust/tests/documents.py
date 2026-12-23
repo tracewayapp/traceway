@@ -129,6 +129,17 @@ class Documents(unittest.TestCase):
         f("DELETE", p)
         f("GET", p, status=404)
 
+    def test_project_hint(self):
+        f = self.c.call
+        d = self.call("POST", "dashboards", dict(name="Hint"), 201)
+        for hint in ("00000000-0000-4000-8000-000000000001", "zz"):
+            q = "?projectId=" + hint
+            for path in ("dashboards/library", "dashboard-templates", f"dashboards/{d['id']}", f"dashboards/{d['id']}/export"):
+                with self.subTest(path=path, hint=hint):
+                    f("GET", path + q)
+            f("PUT", f"dashboards/{d['id']}{q}", dict(name="Hint"))
+            f("GET", "dashboards" + q, status=400 if hint == "zz" else 403)
+
     def test_templates(self):
         f = self.call
         d = "dashboards"

@@ -28,7 +28,9 @@ var chatProviders = []struct {
 }{
 	{"ORCAROUTER", "orcarouter", "https://api.orcarouter.ai/v1/chat/completions", "orcarouter/auto"},
 	{"CHEAPER_INFERENCE", "cheaperinference", "https://api.cheaperinference.com/v1/chat/completions", "gpt-5.4-mini"},
-	{"UBERLLM", "uberllm", "https://api.uberllm.dev/v1/chat/completions", "openai/gpt-5.4-mini"},
+	{"MARTLLM", "martllm", "https://api.martllm.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
+	// UberLLM is MartLLM's old name; keep reading UBERLLM_API_KEY so existing .env files still work.
+	{"UBERLLM", "martllm", "https://api.martllm.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
 	{"WORLDROUTER", "worldrouter", "https://inference-api.worldrouter.ai/v1/chat/completions", "claude-sonnet-4-6:value-lite"},
 	{"NODECODE", "nodecode", "https://api.nodecode.ai/v1/chat/completions", "nodecode-cyber-v1"},
 	{"ATLARA", "atlara", "https://api.atlara.ai/v1/chat/completions", "DeepSeek-V4.1-Flash"},

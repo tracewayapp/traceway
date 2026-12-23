@@ -16,6 +16,9 @@ type ExtensionMigration struct {
 	Source embed.FS
 	Path   string
 	Table  string
+	// Atomic requires every statement in the set to support transactions.
+	// A failed installation leaves the previous schema and ledger intact.
+	Atomic bool
 }
 
 var ExtensionPostgresMigrations []ExtensionMigration

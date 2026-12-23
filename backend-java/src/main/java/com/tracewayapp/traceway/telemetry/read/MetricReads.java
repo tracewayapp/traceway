@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** The reads over metric_points behind the home page and the server overview. */
+/** The reads over metric_points. */
 public interface MetricReads {
     static MetricReads get() {
         return Repositories.get(MetricReads.class);
@@ -44,4 +44,34 @@ public interface MetricReads {
 
     /** The points by the values of the grouping tags; a sample without one of them is left out. */
     Map<List<String>, List<TimePoint>> series(Series series);
+
+    /** How many buckets a series may have. */
+    int MAX_BUCKETS = 2000;
+
+    /**
+     * What a chart asks for.
+     *
+     * @param aggregation avg (also for anything unknown), min, max, sum, count, last, or rate: the per-second increase of
+     *     every series, added up
+     * @param maxGroups 0 for no limit
+     */
+    record Query(Window window, String name, int intervalMinutes, String aggregation, Map<String, String> tagFilters,
+                 List<String> groupBy, int maxGroups) {
+        public Query withAggregation(String other) {
+            return new Query(window, name, intervalMinutes, other, tagFilters, groupBy, maxGroups);
+        }
+    }
+
+    /**
+     * @param byKey     the points by group; see {@link MetricGroups} for the keys
+     * @param truncated whether there were more groups than asked for
+     */
+    record Groups(Map<String, List<TimePoint>> byKey, boolean truncated) {}
+
+    Groups query(Query query);
+
+    /** By name; without the type and unit, which the registry holds. */
+    List<DiscoveredMetric> discover(Window window);
+
+    List<String> tagValues(Window window, String metric, String tagKey);
 }

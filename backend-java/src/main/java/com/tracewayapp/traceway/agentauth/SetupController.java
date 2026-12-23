@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.agentauth;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.tracewayapp.traceway.accounts.Models.Organization;
 import com.tracewayapp.traceway.accounts.OrganizationRepository;
 import com.tracewayapp.traceway.agentauth.SetupPlanRepository.SetupPlanRow;
@@ -42,8 +44,6 @@ final class SetupController {
     /** {@code SetupDraftResponse}. */
     record DraftResponse(String id, String status, SetupPlan payload, Instant createdAt, String requestedByEmail,
                          @OmitEmpty String rejectReason, String backendUrl, @OmitEmpty List<BatchProjectResponseItem> projects) {}
-
-    record RejectRequest(String reason) {}
 
     /** What an approved plan stores: which projects it stands for and whether it created them. */
     record PlanResult(UUID id, String status) {}
@@ -142,17 +142,12 @@ final class SetupController {
         c.json(200, GoJson.h("projects", ProjectBatch.response(c, results)));
     }
 
-    static void rejectDraft(Ctx c) {
+    static void rejectDraft(Ctx c) throws IOException {
         SetupPlanRow plan = decidablePlan(c);
         if (plan == null) {
             return;
         }
-        String reason;
-        try {
-            reason = GoText.trimSpace(c.bindJson(RejectRequest.class).reason());
-        } catch (Binder.BindException e) {
-            reason = "";
-        }
+        String reason = GoText.trimSpace(rejectReason(c.body()));
         if (GoText.runes(reason) > 500) {
             c.json(422, GoJson.error("Reason must be 500 characters or fewer"));
             return;
@@ -162,6 +157,29 @@ final class SetupController {
             return;
         }
         c.json(200, GoJson.h("status", "rejected"));
+    }
+
+    /**
+     * The optional reason. A body that is not JSON counts as none, and, as in Go's decoder, a value of another type
+     * is passed over while a later spelling of the key still counts.
+     */
+    static String rejectReason(byte[] body) {
+        String reason = "";
+        try (JsonParser in = GoJson.MAPPER.createParser(body)) {
+            if (in.nextToken() != JsonToken.START_OBJECT) {
+                return "";
+            }
+            while (in.nextToken() == JsonToken.FIELD_NAME) {
+                boolean named = in.currentName().equalsIgnoreCase("reason");
+                if (in.nextToken() == JsonToken.VALUE_STRING && named) {
+                    reason = in.getText();
+                }
+                in.skipChildren();
+            }
+            return reason;
+        } catch (IOException e) {
+            return "";
+        }
     }
 
     /** The pending plan of the {@code :id} parameter; null once this answered instead. */

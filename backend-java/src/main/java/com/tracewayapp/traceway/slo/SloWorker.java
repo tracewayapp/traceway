@@ -307,6 +307,10 @@ final class SloWorker {
                 : "failed to compute " + name, run.error);
     }
 
+    int instances() {
+        return shards.instances();
+    }
+
     SloHealth health() {
         SloHealth.Freshness freshness = null;
         try {

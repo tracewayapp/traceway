@@ -137,7 +137,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | cmd/seed.go: embedded Run(opts...) | core | n/a | the Java server has no embedding API |
 | cache.ProjectCache (+ Postgres LISTEN project_cache_changed) | projects | done | projects.ProjectCache; PgNotify sends the NOTIFY in the write transaction, db.PgListener reloads the announced project and refreshes everything after a reconnect |
 | cache.SdkConfigCache (+ LISTEN sdk_config_changed) | sdkconfig | todo |  |
-| services.InitSourceMapCache, EnableSymbolicatorDiskCache, scopes.SetParser | ingest | todo | SOURCEMAP_* in Config |
+| services.InitSourceMapCache, EnableSymbolicatorDiskCache, scopes.SetParser | symbols | done | SymbolicationModule; the `.tw` artifacts are read and written byte for byte as Go does |
 | middleware.InitIngestDrain and the ingest admission gates | ingest | done | ingest.IngestDrain, ingest.AdmissionGate |
 | services.InitEmail, SendEmail, RenderEmail | core | done | email.EmailService, email.GoTemplate (the html/template subset the templates use), SMTP with STARTTLS/AUTH PLAIN |
 | services.InitTurnstile | accounts | done | accounts.Turnstile |

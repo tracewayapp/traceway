@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.queries.promql.engine;
 
+import com.tracewayapp.traceway.queries.text.GoMath;
 import java.util.List;
 
 /** The scalar parameter of an aggregation at every step, such as the k of {@code topk}. */
@@ -15,8 +16,8 @@ final class AggregationParameter {
         double low = values.isEmpty() ? 0 : Double.MAX_VALUE;
         double high = values.isEmpty() ? 0 : -Double.MAX_VALUE;
         for (int i = 0; i < values.size(); i++) {
-            low = Math.min(low, values.value(i));
-            high = Math.max(high, values.value(i));
+            low = GoMath.min(low, values.value(i));
+            high = GoMath.max(high, values.value(i));
             nan |= Double.isNaN(values.value(i));
         }
         min = low;

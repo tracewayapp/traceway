@@ -4,7 +4,7 @@ use lettre::{
     message::{Mailbox, MultiPart, SinglePart},
     transport::smtp::{
         authentication::Credentials,
-        client::{Tls, TlsParameters},
+        client::{Certificate, Tls, TlsParameters},
     },
 };
 use minijinja::{AutoEscape, Environment};
@@ -148,24 +148,37 @@ pub fn send(cfg: &Value, msg: &Value) -> anyhow::Result<()> {
             .singlepart(SinglePart::plain(plain))
             .singlepart(SinglePart::html(html)),
     )?;
+    deliver(&message)
+}
+
+fn deliver(message: &Message) -> anyhow::Result<()> {
+    let setting = |key| env::var(key).unwrap_or_default();
     let host = setting("SMTP_HOST");
     let username = setting("SMTP_USERNAME");
     let port = match setting("SMTP_PORT").as_str() {
         "" => 587,
         s => s.parse()?,
     };
-    let tls = TlsParameters::new(host.clone())?;
+    // The system's authorities as well, like Go: a relay in the network often has a private one.
+    let mut tls = TlsParameters::builder(host.clone());
+    for der in crate::egress::root_ders() {
+        tls = tls.add_root_certificate(Certificate::from_der(der.to_vec())?);
+    }
+    let tls = tls.build()?;
     let mut client = SmtpTransport::builder_dangerous(&host)
         .port(port)
         .timeout(Some(Duration::from_secs(10)));
-    if username.is_empty() {
-        client = client.tls(Tls::Opportunistic(tls));
+    // net/smtp's PlainAuth sends a password without TLS to a relay on this machine only.
+    let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1");
+    client = client.tls(if username.is_empty() || local {
+        Tls::Opportunistic(tls)
     } else {
-        client = client
-            .tls(Tls::Required(tls))
-            .credentials(Credentials::new(username, setting("SMTP_PASSWORD")));
+        Tls::Required(tls)
+    });
+    if !username.is_empty() {
+        client = client.credentials(Credentials::new(username, setting("SMTP_PASSWORD")));
     }
-    client.build().send(&message)?;
+    client.build().send(message)?;
     Ok(())
 }
 
@@ -203,25 +216,7 @@ pub fn send_raw(
             .singlepart(SinglePart::plain(plain.to_owned()))
             .singlepart(SinglePart::html(html.to_owned())),
     )?;
-    let host = setting("SMTP_HOST");
-    let username = setting("SMTP_USERNAME");
-    let port = match setting("SMTP_PORT").as_str() {
-        "" => 587,
-        s => s.parse()?,
-    };
-    let tls = TlsParameters::new(host.clone())?;
-    let mut client = SmtpTransport::builder_dangerous(&host)
-        .port(port)
-        .timeout(Some(Duration::from_secs(10)));
-    if username.is_empty() {
-        client = client.tls(Tls::Opportunistic(tls));
-    } else {
-        client = client
-            .tls(Tls::Required(tls))
-            .credentials(Credentials::new(username, setting("SMTP_PASSWORD")));
-    }
-    client.build().send(&message)?;
-    Ok(())
+    deliver(&message)
 }
 
 pub fn preview(c: &Call) -> Result<Response> {

@@ -46,8 +46,12 @@ pub fn builder() -> ClientBuilder {
 pub fn trusted(builder: ClientBuilder) -> ClientBuilder {
     roots()
         .iter()
-        .cloned()
+        .map(|(_, root)| root.clone())
         .fold(builder, ClientBuilder::add_root_certificate)
+}
+/// The same roots for a client that is not reqwest's, as DER.
+pub(crate) fn root_ders() -> impl Iterator<Item = &'static [u8]> {
+    roots().iter().map(|(der, _)| der.as_slice())
 }
 
 fn pick(target: &Url, raw: &str, no_proxy: &str) -> Option<Url> {
@@ -199,28 +203,33 @@ fn use_proxy(target: &Url, no_proxy: &str) -> bool {
     true
 }
 
+/// The bundle Go's crypto/x509 loads first: SSL_CERT_FILE, else the first of the usual files that exists.
+pub(crate) fn root_file() -> Option<String> {
+    let files = match env::var("SSL_CERT_FILE").ok().filter(|f| !f.is_empty()) {
+        Some(file) => vec![file],
+        None => [
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/ssl/ca-bundle.pem",
+            "/etc/pki/tls/cacert.pem",
+            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+            "/etc/ssl/cert.pem",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    };
+    files.into_iter().find(|f| fs::read(f).is_ok())
+}
+
 // crypto/x509's Linux loader: SSL_CERT_FILE or the first bundle that exists, then every file
 // in SSL_CERT_DIR (colon separated) or the usual directories, skipping links within a directory.
-fn roots() -> &'static [Certificate] {
-    static ROOTS: OnceLock<Vec<Certificate>> = OnceLock::new();
+fn roots() -> &'static [(Vec<u8>, Certificate)] {
+    static ROOTS: OnceLock<Vec<(Vec<u8>, Certificate)>> = OnceLock::new();
     ROOTS.get_or_init(|| {
-        let mut pems = vec![];
-        let files = match env::var("SSL_CERT_FILE").ok().filter(|f| !f.is_empty()) {
-            Some(file) => vec![file],
-            None => [
-                "/etc/ssl/certs/ca-certificates.crt",
-                "/etc/pki/tls/certs/ca-bundle.crt",
-                "/etc/ssl/ca-bundle.pem",
-                "/etc/pki/tls/cacert.pem",
-                "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
-                "/etc/ssl/cert.pem",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
-        };
-        if let Some(pem) = files.iter().find_map(|f| fs::read(f).ok()) {
-            pems.push(pem);
-        }
+        let mut pems: Vec<_> = root_file()
+            .and_then(|f| fs::read(f).ok())
+            .into_iter()
+            .collect();
         let dirs = match env::var("SSL_CERT_DIR").ok().filter(|d| !d.is_empty()) {
             Some(dirs) => dirs.split(':').map(str::to_owned).collect(),
             None => vec!["/etc/ssl/certs".to_owned(), "/etc/pki/tls/certs".to_owned()],
@@ -243,12 +252,12 @@ fn roots() -> &'static [Certificate] {
             .iter()
             .flat_map(|pem| pem_certificates(pem))
             .filter(|der| seen.insert(der.clone()))
-            .filter_map(|der| Certificate::from_der(&der).ok())
+            .filter_map(|der| Certificate::from_der(&der).ok().map(|c| (der, c)))
             .collect();
-        let accepted = |certs: &[Certificate]| {
+        let accepted = |certs: &[(Vec<u8>, Certificate)]| {
             certs
                 .iter()
-                .cloned()
+                .map(|(_, root)| root.clone())
                 .fold(
                     reqwest::Client::builder().no_proxy(),
                     reqwest::ClientBuilder::add_root_certificate,

@@ -136,8 +136,12 @@ public final class PostMortemController {
         if (GoBytes.length(request.contentMd()) > MAX_CONTENT_BYTES) {
             throw Refusal.invalid("Content must be 200KB or smaller.");
         }
+        return normalizeTags(request.tags());
+    }
+
+    static List<String> normalizeTags(List<String> given) {
         Set<String> tags = new LinkedHashSet<>();
-        for (String raw : request.tags() == null ? List.<String>of() : request.tags()) {
+        for (String raw : given == null ? List.<String>of() : given) {
             String tag = raw == null ? "" : raw.strip().toLowerCase(Locale.ROOT).replaceAll("[\"\\\\,]", "");
             if (tag.isEmpty() || tags.contains(tag)) {
                 continue;

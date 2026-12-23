@@ -21,5 +21,6 @@ public final class Modules {
             new com.tracewayapp.traceway.oncall.OncallModule(),
             new com.tracewayapp.traceway.monitors.MonitorsModule(),
             new com.tracewayapp.traceway.sdkconfig.SdkConfigModule(),
-            new com.tracewayapp.traceway.mcp.McpModule());
+            new com.tracewayapp.traceway.mcp.McpModule(),
+            new com.tracewayapp.traceway.ops.OpsModule());
 }

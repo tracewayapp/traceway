@@ -35,7 +35,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `health_deep.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `health_deep_ch.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `health_deep_stub.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `incident.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `incident.controller.go` | monitors | done | monitors.api.IncidentController |
 | `instance_url.go` | projects | done | InstanceUrl |
 | `invitation.controller.go` | accounts | done | InvitationController |
 | `limits.go` | projects | done | ProjectHooks.Limit, AccountHooks.memberLimit / organizationLimit (cloud only; none registered) |
@@ -74,7 +74,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `page.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
 | `password_reset.controller.go` | accounts | done | PasswordResetController |
 | `pat.controller.go` | accounts | done | PatController |
-| `post_mortem.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `post_mortem.controller.go` | monitors | done | monitors.api.PostMortemController |
 | `profile.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `project.controller.go` | projects | done | ProjectController; outbox cancellation on delete is a ProjectHooks.BeforeDelete hook for alerting |
 | `project_batch.go` | projects | done | ProjectController.batchCreateProjects |
@@ -90,10 +90,10 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `slo.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
 | `sourcemap.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `span_explorer.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `status_page.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `status_page.controller.go` | monitors | done | monitors.api.StatusPageController, PublicStatusPages (custom domains through app.StatusDomains) |
 | `symbols.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `synthetic_check.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
-| `synthetic_runner.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `synthetic_check.controller.go` | monitors | done | monitors.api.SyntheticCheckController; check_results on SQLite only, DuckDB and ClickHouse missing |
+| `synthetic_runner.controller.go` | monitors | done | monitors.api.SyntheticRunnerController |
 | `task.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `task_detail.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `team.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
@@ -120,7 +120,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | api_errors, basic_auth_token | done | middleware.ApiErrors |
 | DiscardOversizedReport | todo | ingest |
 | ingest_prefetch, ingest_admission, use_gzip_decompress | todo | ingest.IngestMiddleware |
-| use_runner_auth | todo | monitors.RunnerAuth (denies everything) |
+| use_runner_auth | done | monitors.RunnerAuth |
 | use_setup_auth | todo | agentauth.SetupAuth (denies everything) |
 | self_monitoring | todo |  |
 
@@ -146,7 +146,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | outbox.StartDrain (+ RegisterSender, RegisterTerminalHook) | alerting | todo |  |
 | oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | todo |  |
 | notifications.StartEvaluator | alerting | todo |  |
-| synthetics.Start (+ RegisterTransitionWriter) | monitors | todo |  |
+| synthetics.Start (+ RegisterTransitionWriter) | monitors | done | monitors.engine.Synthetics; the remote runner is monitors.runner.Runner (bin/traceway-java-runner) |
 | slo.Start | alerting | todo |  |
 | retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles | telemetry | todo | the auth-token prune repository methods exist (PersonalAccessTokenRepository.pruneExpired, AgentWriteEventRepository.pruneOlderThan) |
 | recordings.Start (session recording uploader) | ingest | todo |  |

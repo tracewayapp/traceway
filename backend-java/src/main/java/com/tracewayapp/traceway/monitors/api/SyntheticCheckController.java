@@ -1,12 +1,12 @@
 package com.tracewayapp.traceway.monitors.api;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.tracewayapp.traceway.alerting.NotificationRuleRepository;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.auth.BearerIdentity;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.json.RawJson;
-import com.tracewayapp.traceway.monitors.CheckDeletion;
 import com.tracewayapp.traceway.monitors.CheckLimit;
 import com.tracewayapp.traceway.monitors.engine.Synthetics;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings;
@@ -20,6 +20,7 @@ import com.tracewayapp.traceway.monitors.store.CheckIncidentRepository;
 import com.tracewayapp.traceway.monitors.store.CheckResultRepository;
 import com.tracewayapp.traceway.monitors.store.CheckRunRepository;
 import com.tracewayapp.traceway.monitors.store.SyntheticCheckRepository;
+import com.tracewayapp.traceway.oncall.Pager;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.projects.ProjectRepository;
@@ -174,7 +175,9 @@ public final class SyntheticCheckController {
         Handle tx = Db.tx(c);
         find(tx, id, projectId);
         // Runs and incidents go with the check, but a page one of its alerts opened would stay open forever.
-        CheckDeletion.get().beforeDelete(tx, projectId, id, Instant.now());
+        NotificationRuleRepository.get().findByProjectWithChannel(tx, projectId).stream()
+                .filter(rule -> rule.ruleType().equals("check_down"))
+                .forEach(rule -> Pager.resolveRulePage(tx, rule.id(), "check:" + id));
         SyntheticCheckRepository.get().delete(tx, id, projectId);
         c.json(200, Map.of("deleted", true));
     }

@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.monitors.engine;
 
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings.BrowserMode;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
 import com.tracewayapp.traceway.monitors.model.CheckRun;
@@ -50,8 +51,11 @@ final class Scheduler {
         try {
             tick = Db.transaction(tx -> schedule(tx, now));
         } catch (RuntimeException e) {
-            Log.error("synthetics scheduler tick failed", e);
+            Log.errorOnSpan("synthetics scheduler tick failed", e);
             return;
+        }
+        if (tick.missed().isEmpty() && tick.queued() == 0) {
+            Monitoring.skipTask();
         }
         // After the commit: a crash in between leaves a gap in the history, never a duplicate.
         for (CheckRun run : tick.missed()) {
@@ -60,7 +64,7 @@ final class Scheduler {
                 CheckResultRepository.get().insert(new CheckResult(run.projectId(), run.checkId(), run.id(), run.checkType(),
                         run.scheduledFor(), now, CheckStatus.MISSED, 0, 0, "", "scheduler", "", "", -1), HISTORY_LIMIT);
             } catch (RuntimeException e) {
-                Log.error("failed to record missed check result (check=" + run.checkId() + " run=" + run.id() + ")", e);
+                Log.errorOnSpan("failed to record missed check result (check=" + run.checkId() + " run=" + run.id() + ")", e);
             }
         }
         if (tick.queued() > 0 || tick.moreDue()) {

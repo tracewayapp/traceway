@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.sdkconfig;
 
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -67,7 +68,7 @@ public final class CaptureProgressRecorder {
                 while (true) {
                     wake.acquire();
                     wake.drainPermits();
-                    drain();
+                    Monitoring.runTask("captureprogress.record", this::drain);
                 }
             } catch (InterruptedException e) {
                 // Stopped with the module.
@@ -85,6 +86,7 @@ public final class CaptureProgressRecorder {
             batch = Map.copyOf(pending);
         }
         if (batch.isEmpty()) {
+            Monitoring.skipTask();
             return;
         }
         Exception failure = null;
@@ -94,7 +96,7 @@ public final class CaptureProgressRecorder {
             failure = e;
         }
         if (settle(batch, failure == null)) {
-            Log.error("recording progress of " + batch.size() + " capture stages", failure);
+            Log.errorOnSpan("recording progress of " + batch.size() + " capture stages", failure);
         }
     }
 

@@ -143,6 +143,14 @@ public final class HttpServer {
             if (rawPath == null || rawPath.isEmpty()) {
                 rawPath = "/";
             }
+            String query = request.getHttpURI().getQuery();
+            // Go takes "#" in a request target as an ordinary character.
+            String fragment = request.getHttpURI().getFragment();
+            if (fragment != null && query == null) {
+                rawPath += "#" + fragment;
+            } else if (fragment != null) {
+                query += "#" + fragment;
+            }
             String path;
             try {
                 path = GoUrl.pathUnescape(rawPath);
@@ -150,7 +158,6 @@ public final class HttpServer {
                 plainError(response, callback, 400);
                 return;
             }
-            String query = request.getHttpURI().getQuery();
             Ctx c = new Ctx(this, request, response, request.getMethod(), path, rawPath, query == null ? "" : query);
             run(c);
             finish(c, callback);
@@ -293,7 +300,7 @@ public final class HttpServer {
         response.setStatus(status);
         HttpFields.Mutable headers = response.getHeaders();
         copyHeaders(h, headers);
-        if (Ctx.bodyAllowed(status) && !h.has("Content-Length") && !h.has("Transfer-Encoding")) {
+        if (Ctx.bodyAllowed(status) && !(head && body.length == 0) && !h.has("Content-Length") && !h.has("Transfer-Encoding")) {
             headers.put(HttpHeader.CONTENT_LENGTH, body.length);
         }
         response.write(true, head ? ByteBuffer.allocate(0) : ByteBuffer.wrap(body), callback);

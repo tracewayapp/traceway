@@ -186,6 +186,11 @@ Start background work in `Module.start(app)` (databases migrated, caches loaded)
 `Module.migrated(app)`. Log with `Log.logf` (`Log.local` for lines carrying a secret). Wrap each tick in
 `Monitoring.runTask` (below).
 
+`ops.Periodic.start(name, interval, work)` runs work now and then at an interval; `ops.retention.PruneWorker` is the
+daily delete of old main-database rows. On SIGTERM `ops.lifecycle.Termination` calls every `Module.stop` at the same
+time, while HTTP requests are still answered: a stop must not rely on another module's having ended, and should finish
+within `app.shutdownTimeLeft()`.
+
 ## Monitoring
 
 Package `monitoring` is Go's `app/traceway` + `app/monitoring`: the server reporting itself over OpenTelemetry. All of
@@ -202,7 +207,7 @@ it is a no-op until `MONITORING_TRACEWAY_URL` is set, so call it unconditionally
 | `traceway.SetAttribute(ctx, k, v)` | `Monitoring.setAttribute(k, v)` (or `.set(k, v)` on a started span) |
 | `traceway.CaptureMetric`, `CaptureMetricWithTags` | `Monitoring.metric(name, value[, tags])` |
 | `traceway.CaptureMetricMax`, `CaptureCount` | `Monitoring.metricMax`, `Monitoring.count` |
-| `monitoring.RecordIngestBatch` and the other ingest counters | `IngestMetrics.batch(...)`, `logsReceived`, `rateLimited`, ... |
+| `monitoring.RecordIngestBatch` and the other ingest counters | `ingest.IngestMetrics.get()`: `stored(...)`, `logsReceived`, `planLimited`, ... |
 | `config.LogEvent(ctx, fields, ...)` | `Log.event(fields, format, args...)` |
 
 The current request or task is the one of the running thread, so nothing takes a ctx. Work started on another thread

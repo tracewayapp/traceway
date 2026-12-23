@@ -21,6 +21,7 @@ import com.tracewayapp.traceway.monitors.store.SqliteCheckResultRepository;
 import com.tracewayapp.traceway.queries.promquery.MetricStore;
 import com.tracewayapp.traceway.queries.promquery.SqliteMetricStore;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
+import com.tracewayapp.traceway.telemetry.histogram.HistogramPoint;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.model.HistogramCell;
@@ -31,6 +32,7 @@ import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.SliBucket;
 import com.tracewayapp.traceway.telemetry.read.SqliteHistogramReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteMetricReads;
+import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.telemetry.store.SqliteEndpointRepository;
 import com.tracewayapp.traceway.telemetry.store.SqliteExceptionRepository;
 import com.tracewayapp.traceway.telemetry.store.SqliteMetricHistogramRepository;
@@ -170,6 +172,20 @@ class SloWorkerTest {
 
         assertEquals(new Events(75, 100), sum(slo, closed.minus(WEEK), closed));
         assertEquals("ok", load(slo.id()).status());
+    }
+
+    @Test
+    void anHourlyRowIsSpreadOverAChartOnly() {
+        Instant hour = now.truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(48));
+        SqliteMetricHistogramRepository repository = new SqliteMetricHistogramRepository();
+        repository.insertCells(List.of(cell(hour.plusSeconds(600), 8, 60)));
+        assertEquals(1, repository.compact(now.minus(Duration.ofHours(24))));
+        Instant end = hour.plusSeconds(3599);
+        List<HistogramPoint> points = new SqliteHistogramReads().query(new Window(project, hour, end), "browser.web_vital.lcp", 30,
+                Map.of(), List.of(), 1).groups().values().iterator().next();
+        assertEquals(List.of(60.0), points.stream().map(p -> p.histogram().count()).toList());
+        assertEquals(List.of(30.0, 30.0), HistogramPoint.spread(points, 30, hour, end).stream()
+                .map(p -> p.histogram().count()).toList());
     }
 
     private static String distribution(String operator) {
@@ -392,7 +408,7 @@ class SloWorkerTest {
         assertEquals(List.of(new SliBucket(start, 0, 1), new SliBucket(start.plusSeconds(300), 0, 1),
                 new SliBucket(start.plusSeconds(600), 1, 1)), SliceReader.read(load(slo.id()), start, end));
         worker.run(end.plusSeconds(1));
-        assertEquals(50, load(slo.id()).currentSli());
+        assertEquals(100 / 3.0, load(slo.id()).currentSli(), 1e-9);
         assertEquals("breached", load(slo.id()).status());
     }
 

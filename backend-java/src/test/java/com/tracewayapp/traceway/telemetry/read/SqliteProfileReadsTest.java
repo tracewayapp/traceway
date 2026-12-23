@@ -72,8 +72,8 @@ class SqliteProfileReadsTest {
         ProfileReads.Group cpu = page.rows().getLast();
         assertEquals(List.of(2L, 3L, 500L), List.of(cpu.profileCount(), cpu.sampleCount(), cpu.totalValue()));
         assertEquals(NOON.plusSeconds(60), cpu.lastSeen());
-        // Three hours in sixteen buckets of 675 s; noon falls into the sixth.
-        assertEquals(500.0, cpu.sparkline().get(5));
+        // Three hours in sixteen buckets of 675 s that start on multiples of it since the epoch, not at the window's start.
+        assertEquals(500.0, cpu.sparkline().get(6));
         assertEquals(16, cpu.sparkline().size());
         assertEquals(List.of("Billing"), reads.grouped(WINDOW, "bill", new Page.Request(1, 10), new SortOrder("nope", "asc")).rows()
                 .stream().map(ProfileReads.Group::serviceName).toList());

@@ -31,7 +31,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `endpoint.controller.go` | telemetry | done | EndpointController; read.EndpointReads; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `endpoint_detail.controller.go` | telemetry | done | EndpointController.detail, OccurrenceErrors |
 | `escalation_policy.controller.go` | oncall | done | oncall.EscalationPolicyController |
-| `exception_stack_trace.controller.go` | telemetry | done | IssueController, Recordings; read.ExceptionReads, ExceptionRecording |
+| `exception_stack_trace.controller.go` | telemetry | done | IssueController, Recordings; read.ExceptionReads, ExceptionRecording; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `health_deep.go` | ops | done | ops.health.HealthDeepController |
 | `health_deep_ch.go` | ops | done | ops.health.ClickHouseHealth (over HTTP) |
 | `health_deep_stub.go` | ops | done | the same controller: chReachable is false without ClickHouse |

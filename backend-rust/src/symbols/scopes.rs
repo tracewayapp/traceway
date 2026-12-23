@@ -52,7 +52,10 @@ pub fn transitions(src: &str) -> Vec<Transition> {
             events.push((end, false, i));
         }
     }
-    events.sort_by_key(|(at, start, _)| (*at, *start));
+    // Of functions that end together the innermost ends first, which finds it on top of the stack.
+    events.sort_unstable_by_key(|&(at, start, i)| {
+        (at, start, if start { i } else { usize::MAX - i })
+    });
     let mut out: Vec<Transition> = vec![];
     let mut open: Vec<usize> = vec![];
     for (n, &(at, start, scope)) in events.iter().enumerate() {

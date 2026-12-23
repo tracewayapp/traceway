@@ -197,6 +197,13 @@ fn spans_follow_gos_task_request_and_panic_rules() {
         attr(handler[0], "http.response.status_code"),
         Some(&Any::IntValue(500))
     );
+
+    drop(ClientSpan::start("chat in background"));
+    let call = spans().pop().unwrap();
+    assert_eq!(
+        (&call.name[..], call.kind, call.parent_span_id.len()),
+        ("chat in background", CLIENT, 0)
+    );
 }
 
 #[test]

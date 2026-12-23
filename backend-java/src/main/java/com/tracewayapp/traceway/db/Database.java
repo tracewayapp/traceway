@@ -91,6 +91,10 @@ public final class Database implements Closeable {
     }
 
     /** Opens a handle the caller must close. */
+    public <X extends Exception> void useHandle(org.jdbi.v3.core.HandleConsumer<X> callback) throws X {
+        jdbi.useHandle(callback);
+    }
+
     public Handle open() {
         return jdbi.open();
     }

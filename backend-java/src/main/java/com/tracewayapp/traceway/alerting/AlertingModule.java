@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.alerting;
 
+import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.app.Stub;
@@ -16,6 +17,12 @@ public final class AlertingModule implements Module {
     @Override
     public String name() {
         return "alerting";
+    }
+
+    private static volatile Config config;
+
+    static Config config() {
+        return config;
     }
 
     @Override

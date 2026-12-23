@@ -20,6 +20,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, HashSet},
     io::{BufRead, BufReader, Read, Write},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -515,26 +516,38 @@ impl Store {
     }
     pub fn flush(&self) -> Result<()> {
         self.partitions.take();
-        let mut batches = self.batches.take().unwrap_or_default().into_iter();
-        let Some((sql, rows)) = batches.next() else {
+        let tables = self.batches.take().unwrap_or_default();
+        let tables = tables
+            .into_iter()
+            .map(|table| Mutex::new(Some(table)))
+            .collect::<Vec<_>>();
+        let Some((first, others)) = tables.split_first() else {
             return Ok(());
+        };
+        let write = |db: &Self, table: &Mutex<Option<(String, Vec<u8>)>>| {
+            let Some((sql, rows)) = table.guard().take() else {
+                return Ok(());
+            };
+            db.send(&sql, rows)
         };
         // Each table waits for its own async insert flush, so they are written at the same time.
         std::thread::scope(|scope| {
-            let others = batches
-                .map(|(sql, rows)| {
+            let threads = others
+                .iter()
+                .map(|table| {
                     let db = self.writer();
                     std::thread::Builder::new()
                         .stack_size(2 << 20)
-                        .spawn_scoped(scope, move || db.send(&sql, rows))
+                        .spawn_scoped(scope, move || write(&db, table))
                 })
                 .collect::<Vec<_>>();
-            let mut result = self.send(&sql, rows);
-            for other in others {
-                let written = match other.map(std::thread::ScopedJoinHandle::join) {
+            let mut result = write(self, first);
+            for (thread, table) in threads.into_iter().zip(others) {
+                let written = match thread.map(std::thread::ScopedJoinHandle::join) {
                     Ok(Ok(written)) => written,
                     Ok(Err(panic)) => std::panic::resume_unwind(panic),
-                    Err(e) => Err(unavailable(e)),
+                    // The system gives no more threads.
+                    Err(_) => write(self, table),
                 };
                 result = result.and(written);
             }

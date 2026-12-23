@@ -19,7 +19,7 @@ fn password(req: &Value) -> Result<String> {
 }
 fn deliver(email: &str, msg: Value) {
     let cfg = json!({"recipients":[email]});
-    std::thread::spawn(move || {
+    crate::unwind::detached(move || {
         if let Err(e) = monitor::mail::send(&cfg, &msg) {
             monitoring::log(&format!("Failed to send email: {e}"))
         }

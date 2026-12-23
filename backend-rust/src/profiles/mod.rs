@@ -173,7 +173,7 @@ pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
     tx.commit()?;
     if !key.is_empty() {
         let raw = data.to_vec();
-        std::thread::spawn(move || {
+        crate::unwind::detached(move || {
             if let Err(e) = storage::write(&key, &raw) {
                 monitoring::capture(format!("failed to write profile archive (key={key}): {e}"));
             }

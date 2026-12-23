@@ -7,6 +7,22 @@ pub fn tick<T>(f: impl FnOnce() -> T) -> Option<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
+/// Work that outlives the request which starts it. The caller does it when the system gives no thread.
+pub fn detached<F: FnOnce() + Send + 'static>(work: F) {
+    fn run<F: FnOnce()>(work: &Mutex<Option<F>>) {
+        let work = work.guard().take();
+        if let Some(work) = work {
+            work()
+        }
+    }
+    let work = std::sync::Arc::new(Mutex::new(Some(work)));
+    let apart = work.clone();
+    let thread = std::thread::Builder::new().spawn(move || run(&apart));
+    if thread.is_err() {
+        run(&work)
+    }
+}
+
 pub trait Lock<T> {
     fn guard(&self) -> MutexGuard<'_, T>;
 }

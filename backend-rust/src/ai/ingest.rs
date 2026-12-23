@@ -428,7 +428,7 @@ pub fn upload(payloads: Vec<Payload>) {
     if payloads.is_empty() {
         return;
     }
-    std::thread::spawn(move || {
+    crate::unwind::detached(move || {
         for (key, content) in payloads {
             if let Err(e) = storage::write(&key, content.as_bytes()) {
                 monitoring::capture(format!(

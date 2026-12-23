@@ -46,6 +46,17 @@ struct Decoder<'a> {
 fn part_of_word(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'-' | b'+' | b'.' | b'_')
 }
+/// Looks no further than that character: this runs for every field of a body of megabytes.
+fn first_char(b: &[u8]) -> Option<char> {
+    let chunk = b[..b.len().min(4)].utf8_chunks().next()?;
+    Some(
+        chunk
+            .valid()
+            .chars()
+            .next()
+            .unwrap_or(char::REPLACEMENT_CHARACTER),
+    )
+}
 fn digits(b: &[u8]) -> usize {
     b.iter().take_while(|c| c.is_ascii_digit()).count()
 }
@@ -192,10 +203,10 @@ impl<'a> Decoder<'a> {
                     .take_while(|c| part_of_word(**c))
                     .count()
                 {
-                    0 => rest
-                        .utf8_chunks()
-                        .next()
-                        .map_or(1, |c| c.valid().chars().next().map_or(1, char::len_utf8)),
+                    0 => match first_char(rest) {
+                        Some(char::REPLACEMENT_CHARACTER) | None => 1,
+                        Some(c) => c.len_utf8(),
+                    },
                     n => n,
                 };
                 let found = String::from_utf8_lossy(&rest[..len]);
@@ -309,14 +320,7 @@ impl<'a> Decoder<'a> {
                     if !matches!(self.last, Kind::ObjectOpen | Kind::Comma) {
                         return Err(self.unexpected(&token));
                     }
-                    let Some(next) = self.data[self.at..].utf8_chunks().next() else {
-                        return Err(EOF.into());
-                    };
-                    let next = next
-                        .valid()
-                        .chars()
-                        .next()
-                        .unwrap_or(char::REPLACEMENT_CHARACTER);
+                    let next = first_char(&self.data[self.at..]).ok_or(EOF)?;
                     if next != ':' {
                         return Err(self.syntax(
                             self.at,

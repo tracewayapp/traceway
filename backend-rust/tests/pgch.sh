@@ -26,6 +26,9 @@ for test in outage.Outage.test_{a_slow_insert_holds_up_nobody,sessions_come_back
 done
 if [[ -n ${PEER:-} ]]; then
     PEER="$(realpath "$PEER")" case_test replicas.Replicas.test_two_first_starts
+    for test in finish_elsewhere setup_and_invitations finish_after_a_switch; do
+        PEER="$(realpath "$PEER")" case_test "sso.Mixed.test_$test"
+    done
     SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases
     SHARD_PEER="$(realpath "$PEER")" case_test crash.Crash
     GO_SERVER="$(realpath "$PEER")" case_test upgrade.Upgrade

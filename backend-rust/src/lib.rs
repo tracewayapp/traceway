@@ -468,7 +468,7 @@ struct Call {
     user: Option<auth::Identity>,
     audit: bool,
     sso_cookie: String,
-    /// The Cookie header without `tw_sso`.
+    /// The Cookie header without the one of a pending sign-in.
     cookies: String,
     host: String,
     /// The address this request reached the server at (`origin::issuer`).
@@ -1032,13 +1032,13 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         audit: false,
         sso_cookie: header("cookie")
             .split(';')
-            .find_map(|s| s.trim().strip_prefix("tw_sso="))
+            .find_map(|s| s.trim().strip_prefix(sso::COOKIE)?.strip_prefix('='))
             .unwrap_or_default()
             .into(),
         cookies: header("cookie")
             .split(';')
             .map(str::trim)
-            .filter(|s| !s.starts_with("tw_sso="))
+            .filter(|s| s.split('=').next() != Some(sso::COOKIE))
             .collect::<Vec<_>>()
             .join("; "),
         host: header("host").into(),

@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
-import com.tracewayapp.traceway.telemetry.model.SessionRecordingReason;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -125,8 +124,8 @@ public final class SqliteSessionReads implements SessionReads {
     }
 
     @Override
-    public Map<UUID, List<SessionRecordingReason>> reasons(UUID projectId, Collection<UUID> sessionIds) {
-        Map<UUID, List<SessionRecordingReason>> reasons = new HashMap<>();
+    public Map<UUID, List<RecordingReason>> reasons(UUID projectId, Collection<UUID> sessionIds) {
+        Map<UUID, List<RecordingReason>> reasons = new HashMap<>();
         if (sessionIds.isEmpty()) {
             return reasons;
         }
@@ -142,14 +141,14 @@ public final class SqliteSessionReads implements SessionReads {
     }
 
     @Override
-    public List<SessionRecordingReason> reasons(UUID projectId) {
+    public List<RecordingReason> reasons(UUID projectId) {
         return Sql.of("SELECT trigger_id, name, sequence, revision, MAX(fired_at) AS fired FROM session_recording_reasons"
                 + " WHERE project_id = ? GROUP BY trigger_id, name, sequence, revision ORDER BY MAX(fired_at) DESC LIMIT "
                 + KNOWN_REASONS, projectId).list(SqliteSessionReads::reason);
     }
 
-    private static SessionRecordingReason reason(Row row) throws SQLException {
-        return new SessionRecordingReason(row.text("trigger_id"), row.text("name"), row.text("sequence"), row.text("revision"),
+    private static RecordingReason reason(Row row) throws SQLException {
+        return new RecordingReason(row.text("trigger_id"), row.text("name"), row.text("sequence"), row.text("revision"),
                 Instant.ofEpochMilli(row.number("fired")));
     }
 }

@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
-import com.tracewayapp.traceway.telemetry.model.SessionRecordingReason;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -31,8 +30,8 @@ public interface SessionReads {
     List<SessionRecording> recordingOfSession(UUID projectId, UUID sessionId, Instant startedAt);
 
     /** Why each session was recorded, one reason per revision of a trigger. */
-    Map<UUID, List<SessionRecordingReason>> reasons(UUID projectId, Collection<UUID> sessionIds);
+    Map<UUID, List<RecordingReason>> reasons(UUID projectId, Collection<UUID> sessionIds);
 
     /** The reasons any session of the project was recorded for, the latest first. */
-    List<SessionRecordingReason> reasons(UUID projectId);
+    List<RecordingReason> reasons(UUID projectId);
 }

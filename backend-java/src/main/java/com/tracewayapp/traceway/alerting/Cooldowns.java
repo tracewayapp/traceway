@@ -15,9 +15,9 @@ public final class Cooldowns {
     /** The endpoints over a rule's threshold at its last evaluation, by {@code ruleId:projectId}. */
     static final Map<String, Set<String>> IMPACT = new ConcurrentHashMap<>();
 
-    static boolean canFire(int ruleId, int cooldownMinutes) {
+    static boolean canFire(int ruleId, long cooldownMinutes) {
         Instant last = FIRED.get(ruleId);
-        return last == null || Duration.between(last, Instant.now()).compareTo(Duration.ofMinutes(cooldownMinutes)) > 0;
+        return last == null || Duration.between(last, Instant.now()).compareTo(Minutes.of(cooldownMinutes)) > 0;
     }
 
     static void recordFire(int ruleId) {

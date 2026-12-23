@@ -13,7 +13,6 @@ import com.tracewayapp.traceway.alerting.NotificationEmail.EmailException;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailField;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailFlagged;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailTest;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -40,14 +39,14 @@ public final class Messages {
         return u.startsWith("https://") || u.startsWith("http://");
     }
 
-    private static String window(int minutes) {
+    private static String window(long minutes) {
         return windowPhrase(minutes);
     }
 
     /** One threshold alert: the headline is both the body and the email's first line. */
     static NotificationMessage alert(String subject, String headline, String severity, String url, String token,
                                              String project, String scopeLabel, String scope, String observed,
-                                             String threshold, int windowMins) {
+                                             String threshold, long windowMins) {
         return NotificationMessage.of(subject, headline, severity, url, NotificationEmail.of(
                 new EmailAlert(project, headline, scopeLabel, scope, observed, threshold, windowMins))).withDedupToken(token);
     }
@@ -56,13 +55,13 @@ public final class Messages {
      * Opens the endpoints page on the window the rule evaluated, plus a minute for rows still being written. Rules
      * without a window of their own get the last 15 minutes.
      */
-    static String endpointTimeRangeUrl(Instant now, int windowMinutes) {
-        int window = windowMinutes <= 0 ? 15 : windowMinutes;
-        return "/endpoints?from=" + now.minus(Duration.ofMinutes(window)).truncatedTo(ChronoUnit.SECONDS)
+    static String endpointTimeRangeUrl(Instant now, long windowMinutes) {
+        long window = windowMinutes <= 0 ? 15 : windowMinutes;
+        return "/endpoints?from=" + now.minus(Minutes.of(window)).truncatedTo(ChronoUnit.SECONDS)
                 + "&to=" + now.plusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
     }
 
-    static NotificationMessage errorRate(double rate, double threshold, int window, String project) {
+    static NotificationMessage errorRate(double rate, double threshold, long window, String project) {
         return alert("[" + project + "] Error rate " + fixed(rate, 1) + "% exceeds " + fixed(threshold, 1) + "%",
                 "The error rate has reached " + fixed(rate, 1) + "% over the last " + window(window) + " (threshold: "
                         + fixed(threshold, 1) + "%).",
@@ -71,7 +70,7 @@ public final class Messages {
     }
 
     static NotificationMessage endpointLatency(String percentile, double latencyMs, double thresholdMs, String endpoint,
-                                               int window, String project) {
+                                               long window, String project) {
         return alert("[" + project + "] " + percentile + " latency " + fixed(latencyMs, 0) + "ms on " + endpoint,
                 "The " + percentile + " latency for " + endpoint + " has reached " + fixed(latencyMs, 0) + "ms over the last "
                         + window(window) + " (threshold: " + fixed(thresholdMs, 0) + "ms).",
@@ -79,7 +78,7 @@ public final class Messages {
                 percentile + " " + fixed(latencyMs, 0) + "ms", fixed(thresholdMs, 0) + "ms", window);
     }
 
-    static NotificationMessage apdexDrop(double apdex, double threshold, long total, int window, String project) {
+    static NotificationMessage apdexDrop(double apdex, double threshold, long total, long window, String project) {
         return alert("[" + project + "] Apdex dropped to " + fixed(apdex, 2) + " (threshold: " + fixed(threshold, 2) + ")",
                 "The Apdex score has dropped to " + fixed(apdex, 2) + " across " + total + " requests over the last "
                         + window(window) + " (threshold: " + fixed(threshold, 2) + ").",
@@ -88,7 +87,7 @@ public final class Messages {
     }
 
     static NotificationMessage metricThreshold(String series, double value, String operator, double threshold,
-                                               String aggregation, int window, String project) {
+                                               String aggregation, long window, String project) {
         String agg = aggregation.isEmpty() ? "avg" : aggregation;
         return alert("[" + project + "] Metric " + series + " is " + fixed(value, 2) + " (threshold: " + operator + " "
                         + fixed(threshold, 2) + ")",
@@ -99,7 +98,7 @@ public final class Messages {
     }
 
     static NotificationMessage metricThresholdOverflow(String metric, int count, String operator, double threshold,
-                                                       int window, String project) {
+                                                       long window, String project) {
         return alert("[" + project + "] Metric " + metric + ": " + count + " more series breach the threshold (" + operator
                         + " " + fixed(threshold, 2) + ")",
                 count + " more series of the metric " + metric + " violate the threshold " + operator + " "
@@ -111,7 +110,7 @@ public final class Messages {
 
     /** Rewords the series' alert, so the two share their scope and dedup token. */
     static NotificationMessage metricSeriesRecovered(String series, double value, String operator, double threshold,
-                                                     String aggregation, int window, String project) {
+                                                     String aggregation, long window, String project) {
         NotificationMessage m = metricThreshold(series, value, operator, threshold, aggregation, window, project);
         EmailAlert a = m.email().alert();
         String agg = aggregation.isEmpty() ? "avg" : aggregation;
@@ -130,7 +129,7 @@ public final class Messages {
     }
 
     static NotificationMessage metricThresholdOverflowRecovered(String metric, String operator, double threshold,
-                                                                int window, String project) {
+                                                                long window, String project) {
         return alert("[" + project + "] Metric " + metric + " recovered: no series breaches the threshold (" + operator
                         + " " + fixed(threshold, 2) + ")",
                 "No series of the metric " + metric + " violates the threshold " + operator + " " + fixed(threshold, 2)
@@ -139,20 +138,20 @@ public final class Messages {
                 operator + " " + fixed(threshold, 2), window).withRecovered();
     }
 
-    static NotificationMessage noData(String dataType, int silenceMinutes, String project) {
+    static NotificationMessage noData(String dataType, long silenceMinutes, String project) {
         return alert("[" + project + "] No " + dataType + " data for " + silenceMinutes + " minutes",
                 "No " + dataType + " data has been received for the last " + window(silenceMinutes) + ".",
                 CRITICAL, "/", dataType, project, "Signal", dataType, "silent for " + silenceMinutes + " minutes", "", 0);
     }
 
-    static NotificationMessage errorCount(long count, long threshold, int window, String project) {
+    static NotificationMessage errorCount(long count, long threshold, long window, String project) {
         return alert("[" + project + "] " + count + " errors in last " + window(window),
                 "There have been " + count + " errors in the last " + window(window) + " (threshold: " + threshold + ").",
                 count >= threshold * 5 ? CRITICAL : WARNING, "/issues?preset=60m", "", project, "", "", count + " errors",
                 threshold + " errors", window);
     }
 
-    static NotificationMessage taskDuration(String task, double p95Ms, double thresholdMs, int window, String project) {
+    static NotificationMessage taskDuration(String task, double p95Ms, double thresholdMs, long window, String project) {
         return alert("[" + project + "] Task " + task + " P95 " + fixed(p95Ms, 0) + "ms exceeds " + fixed(thresholdMs, 0)
                         + "ms",
                 "The task " + task + " P95 duration is " + fixed(p95Ms, 0) + "ms over the last " + window(window)
@@ -162,7 +161,7 @@ public final class Messages {
     }
 
     static NotificationMessage taskFailureRate(String task, double rate, double threshold, long failed, long total,
-                                               int window, String project) {
+                                               long window, String project) {
         return alert("[" + project + "] Task " + task + " failure rate " + fixed(rate, 1) + "% exceeds "
                         + fixed(threshold, 1) + "%",
                 "The task " + task + " failed " + failed + " of " + total + " executions (" + fixed(rate, 1)
@@ -171,7 +170,7 @@ public final class Messages {
                 failed + " of " + total + " failed (" + fixed(rate, 1) + "%)", fixed(threshold, 1) + "%", window);
     }
 
-    static NotificationMessage throughputDrop(double drop, long current, double expected, int window, String project) {
+    static NotificationMessage throughputDrop(double drop, long current, double expected, long window, String project) {
         return alert("[" + project + "] Throughput dropped " + fixed(drop, 0) + "% vs baseline",
                 "Request throughput has dropped by " + fixed(drop, 0) + "%: " + current + " requests in the last "
                         + window(window) + " vs an expected " + fixed(expected, 0) + " based on the baseline window.",
@@ -331,8 +330,8 @@ public final class Messages {
                 .withRule("test", "Test");
     }
 
-    static NotificationMessage sloBurnRate(SloAlertSource.Slo slo, double longBurn, double shortBurn, int longMinutes,
-                                           int shortMinutes, double threshold, String project) {
+    static NotificationMessage sloBurnRate(SloAlertSource.Slo slo, double longBurn, double shortBurn, long longMinutes,
+                                           long shortMinutes, double threshold, String project) {
         String longWindow = SloRules.windowLabel(longMinutes);
         String shortWindow = SloRules.windowLabel(shortMinutes);
         return alert("[" + project + "] SLO " + quote(slo.name()) + " burn rate " + fixed(longBurn, 1) + "x",

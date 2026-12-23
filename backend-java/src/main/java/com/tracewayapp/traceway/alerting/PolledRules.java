@@ -65,13 +65,13 @@ final class PolledRules {
         }
     }
 
-    private static int or(int value, int fallback) {
+    private static long or(long value, long fallback) {
         return value <= 0 ? fallback : value;
     }
 
-    private static Window last(UUID projectId, int minutes) {
+    private static Window last(UUID projectId, long minutes) {
         Instant now = Instant.now();
-        return new Window(projectId, now.minus(Duration.ofMinutes(minutes)), now);
+        return new Window(projectId, now.minus(Minutes.of(minutes)), now);
     }
 
     /** The configured name, or null when the rule watches all of them. */
@@ -85,9 +85,9 @@ final class PolledRules {
     }
 
     private static EvalResult errorRate(NotificationRule rule, UUID projectId) throws Exception {
-        record Config(double thresholdPercent, int lookbackMinutes, int minRequests) {}
+        record Config(double thresholdPercent, long lookbackMinutes, long minRequests) {}
         Config cfg = config(rule.config(), Config.class, "error_rate_threshold");
-        int minutes = or(cfg.lookbackMinutes, 5);
+        long minutes = or(cfg.lookbackMinutes, 5);
         AlertReads.Requests r = AlertReads.get().requests(last(projectId, minutes), null);
         // Go divides 0 by 0 when neither a minimum nor a request exists, and NaN passes its threshold check.
         double rate = (double) r.errors() / r.total() * 100;
@@ -96,9 +96,9 @@ final class PolledRules {
     }
 
     private static EvalResult endpointLatency(NotificationRule rule, UUID projectId, String label, double quantile) throws Exception {
-        record Config(String endpoint, double thresholdMs, int lookbackMinutes) {}
+        record Config(String endpoint, double thresholdMs, long lookbackMinutes) {}
         Config cfg = config(rule.config(), Config.class, "endpoint_" + label.toLowerCase(Locale.ROOT) + "_threshold");
-        int minutes = or(cfg.lookbackMinutes, 5);
+        long minutes = or(cfg.lookbackMinutes, 5);
         double value;
         try {
             value = AlertReads.get().endpointLatencyMs(last(projectId, minutes), only(cfg.endpoint), quantile);
@@ -111,9 +111,9 @@ final class PolledRules {
     }
 
     private static EvalResult apdexDrop(NotificationRule rule, UUID projectId) throws Exception {
-        record Config(double thresholdApdex, int lookbackMinutes, int minRequests) {}
+        record Config(double thresholdApdex, long lookbackMinutes, long minRequests) {}
         Config cfg = config(rule.config(), Config.class, "apdex_drop");
-        int minutes = or(cfg.lookbackMinutes, 15);
+        long minutes = or(cfg.lookbackMinutes, 15);
         AlertReads.ApdexCounts c = AlertReads.get().apdex(last(projectId, minutes));
         double apdex = (c.satisfied() + c.tolerating() / 2.0) / c.total();
         return c.total() < cfg.minRequests || apdex >= cfg.thresholdApdex ? EvalResult.NOTHING
@@ -126,17 +126,17 @@ final class PolledRules {
         MetricSeries.Scan scan = HistogramSeries.scan(cfg, projectId, now);
         if (scan == null) {
             List<MetricSeries.Series> series = AlertReads.get().metric(
-                    new Window(projectId, now.minus(Duration.ofMinutes(cfg.lookbackMinutes())), now), cfg);
+                    new Window(projectId, now.minus(Minutes.of(cfg.lookbackMinutes())), now), cfg);
             scan = new MetricSeries.Scan(series, series.size() >= MetricSeries.MAX_SCANNED);
         }
         return MetricSeries.evaluate(rule, cfg, scan, projectId);
     }
 
     private static EvalResult noData(NotificationRule rule, UUID projectId) throws Exception {
-        record Config(String dataType, int silenceMinutes) {}
+        record Config(String dataType, long silenceMinutes) {}
         Config cfg = config(rule.config(), Config.class, "no_data");
-        int minutes = or(cfg.silenceMinutes, 10);
-        Instant threshold = Instant.now().minus(Duration.ofMinutes(minutes));
+        long minutes = or(cfg.silenceMinutes, 10);
+        Instant threshold = Instant.now().minus(Minutes.of(minutes));
         String type = cfg.dataType == null ? "" : cfg.dataType;
         List<String> kinds = switch (type) {
             case "any" -> List.of("endpoints", "exceptions", "metrics", "tasks");
@@ -162,18 +162,18 @@ final class PolledRules {
     }
 
     private static EvalResult errorCount(NotificationRule rule, UUID projectId) throws Exception {
-        record Config(long thresholdCount, int lookbackMinutes) {}
+        record Config(long thresholdCount, long lookbackMinutes) {}
         Config cfg = config(rule.config(), Config.class, "error_count_threshold");
-        int minutes = or(cfg.lookbackMinutes, 60);
+        long minutes = or(cfg.lookbackMinutes, 60);
         long count = AlertReads.get().exceptions(last(projectId, minutes));
         return count < cfg.thresholdCount ? EvalResult.NOTHING
                 : EvalResult.fired(Messages.errorCount(count, cfg.thresholdCount, minutes, projectName(projectId)));
     }
 
     private static EvalResult taskDuration(NotificationRule rule, UUID projectId) throws Exception {
-        record Config(String taskName, double thresholdMs, int lookbackMinutes) {}
+        record Config(String taskName, double thresholdMs, long lookbackMinutes) {}
         Config cfg = config(rule.config(), Config.class, "task_duration_threshold");
-        int minutes = or(cfg.lookbackMinutes, 30);
+        long minutes = or(cfg.lookbackMinutes, 30);
         double p95 = AlertReads.get().taskDurationMs(last(projectId, minutes), only(cfg.taskName), 0.95);
         return !latencyBreached(p95, cfg.thresholdMs) ? EvalResult.NOTHING
                 : EvalResult.fired(Messages.taskDuration(only(cfg.taskName) == null ? "all tasks" : cfg.taskName, p95,
@@ -181,9 +181,9 @@ final class PolledRules {
     }
 
     private static EvalResult taskFailureRate(NotificationRule rule, UUID projectId) throws Exception {
-        record Config(String taskName, double thresholdPercent, int lookbackMinutes, int minExecutions) {}
+        record Config(String taskName, double thresholdPercent, long lookbackMinutes, long minExecutions) {}
         Config cfg = config(rule.config(), Config.class, "task_failure_rate");
-        int minutes = or(cfg.lookbackMinutes, 60);
+        long minutes = or(cfg.lookbackMinutes, 60);
         Window w = last(projectId, minutes);
         long total = AlertReads.get().tasks(w, only(cfg.taskName));
         if (total < or(cfg.minExecutions, 5)) {
@@ -197,12 +197,12 @@ final class PolledRules {
     }
 
     private static EvalResult throughputDrop(NotificationRule rule, UUID projectId) throws Exception {
-        record Config(double dropPercent, int lookbackMinutes, int baselineWindowMinutes) {}
+        record Config(double dropPercent, long lookbackMinutes, long baselineWindowMinutes) {}
         Config cfg = config(rule.config(), Config.class, "throughput_drop");
-        int minutes = or(cfg.lookbackMinutes, 15);
-        int baselineMinutes = or(cfg.baselineWindowMinutes, 60);
+        long minutes = or(cfg.lookbackMinutes, 15);
+        long baselineMinutes = or(cfg.baselineWindowMinutes, 60);
         Window recent = last(projectId, minutes);
-        Window before = new Window(projectId, recent.from().minus(Duration.ofMinutes(baselineMinutes)), recent.from());
+        Window before = new Window(projectId, recent.from().minus(Minutes.of(baselineMinutes)), recent.from());
         long current = AlertReads.get().requests(recent, null).total();
         long baseline = AlertReads.get().requests(before, null).total();
         if (baseline == 0) {
@@ -215,7 +215,7 @@ final class PolledRules {
     }
 
     private static EvalResult endpointErrorRate(NotificationRule rule, UUID projectId) throws Exception {
-        record Config(String endpoint, double thresholdPercent, int lookbackMinutes, int minRequests) {}
+        record Config(String endpoint, double thresholdPercent, long lookbackMinutes, long minRequests) {}
         Config cfg = config(rule.config(), Config.class, "endpoint_error_rate");
         String endpoint = cfg.endpoint == null ? "" : cfg.endpoint;
         AlertReads.Requests r = AlertReads.get().requests(last(projectId, or(cfg.lookbackMinutes, 10)), endpoint);
@@ -228,7 +228,7 @@ final class PolledRules {
 
     private static final Map<String, CachedImpact> IMPACT_CACHE = new ConcurrentHashMap<>();
 
-    private static List<Impact.Input> impactEndpoints(UUID projectId, int minRequests) {
+    private static List<Impact.Input> impactEndpoints(UUID projectId, long minRequests) {
         String key = projectId + ":" + minRequests;
         Instant now = Instant.now();
         CachedImpact cached = IMPACT_CACHE.get(key);
@@ -244,7 +244,7 @@ final class PolledRules {
 
     /** Fires for endpoints that crossed the line since the last evaluation; the first one only records them. */
     private static EvalResult impact(NotificationRule rule, UUID projectId, double threshold, String level) throws Exception {
-        record Config(int minRequests) {}
+        record Config(long minRequests) {}
         Config cfg = config(rule.config(), Config.class, "impact_score");
         List<Impact.Input> over = impactEndpoints(projectId, or(cfg.minRequests, 50)).stream()
                 .filter(e -> Impact.score(e) >= threshold).toList();

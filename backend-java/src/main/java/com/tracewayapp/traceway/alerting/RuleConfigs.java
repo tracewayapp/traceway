@@ -27,9 +27,9 @@ final class RuleConfigs {
 
     private record Metric(String aggregation, Map<String, String> tags, List<String> groupBy) {}
 
-    private record BurnRate(int sloId, int longWindowMinutes, int shortWindowMinutes, double burnRateThreshold) {}
+    private record BurnRate(long sloId, long longWindowMinutes, long shortWindowMinutes, double burnRateThreshold) {}
 
-    private record Budget(int sloId, double consumedPercent) {}
+    private record Budget(long sloId, double consumedPercent) {}
 
     /** What is wrong, or null. */
     static String problem(Handle tx, UUID projectId, String type, RawJson config) {
@@ -109,16 +109,16 @@ final class RuleConfigs {
         return b.burnRateThreshold <= 0 ? "Burn rate threshold must be above 0." : slo(tx, projectId, b.sloId);
     }
 
-    private static String slo(Handle tx, UUID projectId, int sloId) {
+    private static String slo(Handle tx, UUID projectId, long sloId) {
         if (sloId < 1) {
             return "Select an SLO.";
         }
-        return SloAlertSource.current().find(tx, sloId, projectId).isPresent() ? null : "SLO not found in this project.";
+        return SloRules.find(tx, sloId, projectId).isPresent() ? null : "SLO not found in this project.";
     }
 
     /** The SLO a rule watches, 0 for a rule of another type. */
-    static int sloTarget(String type, RawJson config) {
-        record Target(int sloId) {}
+    static long sloTarget(String type, RawJson config) {
+        record Target(long sloId) {}
         if (!type.startsWith("slo_")) {
             return 0;
         }

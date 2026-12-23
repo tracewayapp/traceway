@@ -9,6 +9,7 @@ use rusty_s3::{Bucket, S3Action, UrlStyle};
 use std::{
     env, fs,
     io::{ErrorKind, Write},
+    os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
     sync::OnceLock,
     time::Duration,
@@ -40,10 +41,7 @@ pub fn init() -> Result<()> {
     let region = setting("S3_REGION").context("S3_REGION is required when STORAGE_TYPE=s3")?;
     let (url, style) = match setting("S3_ENDPOINT") {
         Some(url) => (url, UrlStyle::Path),
-        None => (
-            format!("https://s3.{region}.amazonaws.com"),
-            UrlStyle::VirtualHost,
-        ),
+        None => aws_address(&name, &region),
     };
     let bucket = Bucket::new(url.parse()?, style, name, region)?;
     let creds = match (setting("S3_ACCESS_KEY"), setting("S3_SECRET_KEY")) {
@@ -56,7 +54,9 @@ pub fn init() -> Result<()> {
     }
     // The AWS SDK follows only the redirects that keep the method: 307 and 308.
     let client = egress::builder()
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(30))
+        // For the whole transfer, which the AWS SDK leaves open: a symbol file may be 250 MB.
+        .timeout(Duration::from_secs(300))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if matches!(attempt.status().as_u16(), 307 | 308) && attempt.previous().len() < 10 {
                 attempt.follow()
@@ -76,6 +76,20 @@ pub fn init() -> Result<()> {
         "already configured S3"
     );
     Ok(())
+}
+
+// The AWS SDK keeps a bucket whose name cannot be one label of the certificate's wildcard in the path.
+fn aws_address(bucket: &str, region: &str) -> (String, UrlStyle) {
+    let label = bucket
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let style = if label {
+        UrlStyle::VirtualHost
+    } else {
+        UrlStyle::Path
+    };
+    let suffix = if region.starts_with("cn-") { ".cn" } else { "" };
+    (format!("https://s3.{region}.amazonaws.com{suffix}"), style)
 }
 
 fn checked(path: &Path) -> Result<&str> {
@@ -110,6 +124,18 @@ pub fn read(key: impl AsRef<Path>) -> Result<Vec<u8>> {
     }
     Ok(fs::read(root().join(key))?)
 }
+fn put(file: &Path, data: &[u8]) -> Result<()> {
+    let dir = file.parent().context("missing object parent")?;
+    fs::create_dir_all(dir)?;
+    // The mode os.WriteFile gives, not a temporary file's 0600: the next server on this
+    // directory may run as another user.
+    let mut tmp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o644))
+        .tempfile_in(dir)?;
+    tmp.write_all(data)?;
+    tmp.persist(file)?;
+    Ok(())
+}
 pub fn write(key: impl AsRef<Path>, data: &[u8]) -> Result<()> {
     let key = checked(key.as_ref())?;
     if let Some(s) = REMOTE.get() {
@@ -125,12 +151,7 @@ pub fn write(key: impl AsRef<Path>, data: &[u8]) -> Result<()> {
             false,
         )?;
     } else {
-        let file = root().join(key);
-        let dir = file.parent().context("missing object parent")?;
-        fs::create_dir_all(dir)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        tmp.write_all(data)?;
-        tmp.persist(file)?;
+        put(&root().join(key), data)?;
     }
     Ok(())
 }
@@ -148,4 +169,46 @@ pub fn delete(key: impl AsRef<Path>) -> Result<()> {
         return Err(e.into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buckets_are_addressed_like_the_aws_sdk() {
+        for (name, region, want) in [
+            (
+                "logs",
+                "us-east-1",
+                "https://logs.s3.us-east-1.amazonaws.com/a",
+            ),
+            (
+                "my.logs",
+                "eu-west-1",
+                "https://s3.eu-west-1.amazonaws.com/my.logs/a",
+            ),
+            (
+                "logs",
+                "cn-north-1",
+                "https://logs.s3.cn-north-1.amazonaws.com.cn/a",
+            ),
+        ] {
+            let (url, style) = aws_address(name, region);
+            let bucket = Bucket::new(url.parse().unwrap(), style, name, region).unwrap();
+            assert_eq!(bucket.object_url("a").as_str(), want);
+        }
+    }
+
+    #[test]
+    fn a_stored_file_is_readable_by_others() {
+        let dir = tempfile::tempdir().unwrap();
+        put(&dir.path().join("stored"), b"{}").unwrap();
+        fs::write(dir.path().join("plain"), b"{}").unwrap();
+        let mode = |name| {
+            let file = fs::metadata(dir.path().join(name)).unwrap();
+            file.permissions().mode() & 0o644
+        };
+        assert_eq!(mode("stored"), mode("plain"));
+    }
 }

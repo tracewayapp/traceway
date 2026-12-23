@@ -22,13 +22,17 @@ impl Histogram {
     fn finish(&mut self, sum: Option<f64>, min: Option<f64>, max: Option<f64>) {
         self.count = self.zero + self.buckets.values().sum::<f64>();
         self.squares = self.count;
+        // A sum or an extreme that is no number would spoil every distribution merged with this one.
+        let sum = sum.filter(|v| v.is_finite());
         self.total = sum.unwrap_or_else(|| {
             self.buckets
                 .iter()
                 .map(|(&i, n)| n * (bound(i) * bound(i + 1)).sqrt())
                 .sum()
         });
-        (self.min, self.max) = min.zip(max).filter(|(l, h)| l <= h).unwrap_or_else(|| {
+        let range = min.zip(max);
+        let range = range.filter(|(l, h)| l <= h && l.is_finite() && h.is_finite());
+        (self.min, self.max) = range.unwrap_or_else(|| {
             (
                 if self.zero > 0. {
                     0.
@@ -67,7 +71,7 @@ impl Histogram {
             } else {
                 bounds[i] / 2.
             };
-            if x < 1e-6 || !x.is_finite() {
+            if x < 1e-6 || x.is_nan() {
                 h.zero += n as f64
             } else {
                 let index = (x.min(1e12).log2() * 8.).ceil() as i32 - 1;
@@ -242,7 +246,7 @@ pub struct Sample<'a> {
 
 impl Batch {
     pub fn add(&mut self, cache: &Cache, s: Sample<'_>, mut h: Histogram) {
-        if h.count <= 0. || ![h.min, h.max, h.total].iter().all(|n| n.is_finite()) {
+        if h.count <= 0. {
             return;
         }
         if s.cumulative {
@@ -678,5 +682,29 @@ mod tests {
         h.min = 3.;
         h.max = 1.;
         assert_eq!(h.percentile(0.25), 1.);
+    }
+
+    #[test]
+    fn what_is_no_number_leaves_a_distribution_readable() {
+        let point = |sum, max, bounds: &[f64]| {
+            Histogram::explicit(&HistogramDataPoint {
+                sum: Some(sum),
+                min: Some(1.),
+                max: Some(max),
+                explicit_bounds: bounds.into(),
+                bucket_counts: vec![1, 2],
+                ..Default::default()
+            })
+        };
+        let usual = point(9., 8., &[4.]);
+        assert_eq!((usual.total, usual.min, usual.max), (9., 1., 8.));
+        for odd in [
+            point(f64::NAN, 8., &[4.]),
+            point(f64::INFINITY, f64::INFINITY, &[4.]),
+        ] {
+            assert_eq!(odd.count, 3.);
+            assert!(odd.total.is_finite() && odd.max.is_finite());
+        }
+        assert_eq!(point(9., 8., &[f64::INFINITY]).zero, 0.);
     }
 }

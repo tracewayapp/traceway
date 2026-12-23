@@ -132,17 +132,28 @@ pub fn validate(kind: &str, cfg: &Value, check_host: bool) -> Result<()> {
     Ok(())
 }
 
+/// Queues a run at the user's request, unless one is already waiting or executing.
 pub fn enqueue(db: &Connection, project: &str, id: i64, kind: &str) -> Result<()> {
+    if db
+        .prepare("SELECT 1 FROM check_runs WHERE check_id=?")?
+        .exists([id])?
+    {
+        return Err(validation("A run for this check is already queued."));
+    }
+    insert_run(db, project, id, kind)
+}
+
+fn insert_run(db: &Connection, project: &str, id: i64, kind: &str) -> Result<()> {
     let at = Utc::now();
     let expiry = if cfg!(feature = "pgch") {
         "?1::timestamptz + least(interval_seconds,300) * interval '1 second'"
     } else {
         "strftime('%Y-%m-%dT%H:%M:%fZ',?1,'+'||min(interval_seconds,300)||' seconds')"
     };
-    if db.execute(&format!("INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
+    db.execute(&format!("INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
         SELECT id,project_id,check_type,?1,{expiry},?1 FROM synthetic_checks
-        WHERE id=?2 AND project_id=?3 AND check_type=?4 AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=?2)"),
-        params![stamp(at),id,project,kind])?==0{return Err(validation("A run for this check is already queued."))}
+        WHERE id=?2 AND project_id=?3 AND check_type=?4"),
+        params![stamp(at),id,project,kind])?;
     Ok(())
 }
 
@@ -166,13 +177,13 @@ fn schedule(app: &App) -> Result<bool> {
             missed.push(item);
         }
     }
-    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp','browser') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) ORDER BY next_run_at LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp','browser') ORDER BY next_run_at LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for check in due {
         let id = number(&check, "id");
         // With browser checks off nothing could claim the run. The check only moves on, so it neither
         // fills the batch nor falls due all at once when they come back.
         if check["checkType"] != "browser" || runner::active() {
-            enqueue(
+            insert_run(
                 &tx,
                 text(&check, "projectId"),
                 id,

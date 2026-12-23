@@ -73,6 +73,16 @@ class Handover(DatabaseCase):
         self.api("PUT", f"synthetics/checks/{check}", body | dict(intervalSeconds=30))
         self.until(lambda: self.hits.count("/ok"), 1)
 
+    def test_a_run_lost_with_its_executor_does_not_stop_the_monitor(self):
+        check, _ = self.check()
+        self.idle(check)
+        now = time.time()
+        self.sql(f"""INSERT INTO check_runs(check_id,project_id,check_type,status,scheduled_for,expires_at,claimed_at,claimed_by,created_at)
+            VALUES({check},'{self.c.project}','http','claimed','{iso(now)}','{iso(now + 30)}','{iso(now)}','backend:gone','{iso(now)}');
+            UPDATE synthetic_checks SET next_run_at='{iso(now)}' WHERE id={check};""")
+        self.api("POST", f"synthetics/checks/{check}/run", {}, 422)
+        self.until(lambda: self.hits.count("/ok"), 1)
+
     def test_an_open_incident_is_not_opened_again(self):
         check, body = self.check()
         self.idle(check)

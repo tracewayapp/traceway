@@ -120,16 +120,23 @@ public final class Connections {
         hc.setConnectionTimeout(TimeUnit.MINUTES.toMillis(10));
         hc.setMaxLifetime(0);
         Log.logf("DuckDB telemetry database opened at %s", telemetry);
-        return new DuckDb(primary, new InstrumentedDataSource(new HikariDataSource(hc), Dialect.DUCKDB, "telemetry"));
+        return new DuckDb(primary, telemetry, new InstrumentedDataSource(new HikariDataSource(hc), Dialect.DUCKDB, "telemetry"));
     }
 
     /** A DuckDB database: {@link #primary()} is the connection Appenders are created from. */
     public static final class DuckDb extends DatabaseHolder {
         private final DuckDBConnection primary;
+        private final String path;
 
-        DuckDb(DuckDBConnection primary, DataSource ds) {
+        DuckDb(DuckDBConnection primary, String path, DataSource ds) {
             super(new Database("telemetry", Dialect.DUCKDB, ds, Database.TimeText.NATIVE));
             this.primary = primary;
+            this.path = path;
+        }
+
+        /** The database file; the write-ahead log is next to it with {@code .wal} appended. */
+        public String path() {
+            return path;
         }
 
         /** A fresh connection to the same database, for an Appender ({@code DuckDBConnector.Connect}). */

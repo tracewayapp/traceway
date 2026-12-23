@@ -60,7 +60,7 @@ public final class MetricExport implements Handler {
     private static void aggregate(Ctx c, Project project, OtlpHttp.Decoded<ExportMetricsServiceRequest> export) {
         Storing timer = new Storing();
         IngestResult result = ClientMetrics.pipeline().ingest(project.id(), export.request(), ClientMetrics.clientOf(c), Instant.now());
-        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.METRICS, timer.lapMillis(), 0, result.accepted(),
+        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.METRICS, "metric_histograms", timer.lapMillis(), 0, result.accepted(),
                 export.bytes()));
     }
 
@@ -86,7 +86,7 @@ public final class MetricExport implements Handler {
         if (!converted.points().isEmpty() || !converted.histograms().isEmpty()) {
             MetricRegistrar.register(project.id(), converted.registrations());
         }
-        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.METRICS, convertMillis, insertMillis,
+        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.METRICS, "metric_points", convertMillis, insertMillis,
                 converted.points().size(), export.bytes()));
         return true;
     }

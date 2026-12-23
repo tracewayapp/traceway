@@ -95,7 +95,7 @@ public final class IngestModule implements Module {
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
         api.options("/report", Cors.CORS_REPORT);
-        api.post("/report", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_REPORT_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMiddleware.USE_GZIP, new ReportHandler());
+        api.post("/report", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_REPORT_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMiddleware.USE_GZIP, IngestMetrics.counted(new ReportHandler()));
         api.options("/recordings", Cors.CORS_REPORT);
         api.post("/recordings", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_REPORT_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMiddleware.USE_GZIP, new RecordingsHandler());
         api.options("/profiles/ingest", Cors.CORS_REPORT);
@@ -104,9 +104,9 @@ public final class IngestModule implements Module {
         api.options("/otel/v1/metrics", Cors.CORS_REPORT);
         api.options("/otel/v1/logs", Cors.CORS_REPORT);
         api.options("/otel/v1development/profiles", Cors.CORS_REPORT);
-        api.post("/otel/v1/traces", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, new TraceExport());
-        api.post("/otel/v1/metrics", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_METRICS_BODY, IngestMiddleware.METRICS_ADMISSION, new MetricExport());
-        api.post("/otel/v1/logs", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, new LogExport());
+        api.post("/otel/v1/traces", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMetrics.counted(new TraceExport()));
+        api.post("/otel/v1/metrics", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_METRICS_BODY, IngestMiddleware.METRICS_ADMISSION, IngestMetrics.counted(new MetricExport()));
+        api.post("/otel/v1/logs", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMetrics.counted(new LogExport()));
         api.post("/otel/v1development/profiles", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, Stub.todo("otelcontrollers.OtelController.ExportProfiles"));
         api.options("/otel/v1/opamp", Cors.OPAMP_CORS);
         api.post("/otel/v1/opamp", Cors.OPAMP_CORS, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.OPAMP_ADMISSION, Stub.todo("opampcontrollers.OpampController.Poll"));

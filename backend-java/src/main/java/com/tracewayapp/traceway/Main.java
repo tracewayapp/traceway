@@ -16,6 +16,7 @@ import com.tracewayapp.traceway.http.ClientIp;
 import com.tracewayapp.traceway.http.HttpServer;
 import com.tracewayapp.traceway.http.IpAddresses;
 import com.tracewayapp.traceway.http.Router;
+import com.tracewayapp.traceway.ingest.IngestDrain;
 import com.tracewayapp.traceway.middleware.ForwardedForWarning;
 import com.tracewayapp.traceway.middleware.SecurityHeaders;
 import com.tracewayapp.traceway.monitoring.Monitoring;
@@ -125,6 +126,7 @@ public final class Main {
         }
         try {
             String token = Monitoring.setup(connectionString).token();
+            IngestDrain.exempt(token);
             Log.logf("Self-monitoring enabled (service name: %s)", Monitoring.serviceName());
             return token;
         } catch (IllegalArgumentException e) {

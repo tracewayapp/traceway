@@ -31,6 +31,7 @@ import java.util.Set;
  */
 public final class ClickHouse {
     /** ClickHouse error codes worth a retry (Go's transientClickHouseCodes); ingest answers them 503. */
+    private static final Duration REQUEST_TIMEOUT = Duration.ofMinutes(5);
     public static final Set<Integer> TRANSIENT_CODES =
             Set.of(159, 160, 164, 202, 203, 209, 210, 236, 241, 242, 243, 252, 319, 394, 425, 999);
 
@@ -104,12 +105,12 @@ public final class ClickHouse {
 
     /** Runs a statement that returns nothing (DDL, INSERT ... VALUES, ALTER). */
     public void exec(String sql) throws IOException {
-        send(sql, Map.of(), null, Map.of());
+        send(sql, Map.of(), null, Map.of(), REQUEST_TIMEOUT);
     }
 
     /** Runs a statement with {@code {name:Type}} parameters. */
     public void exec(String sql, Map<String, Object> params) throws IOException {
-        send(sql, params, null, Map.of());
+        send(sql, params, null, Map.of(), REQUEST_TIMEOUT);
     }
 
     /** INSERT with a JSONEachRow body: {@code INSERT INTO t FORMAT JSONEachRow}. */
@@ -118,12 +119,16 @@ public final class ClickHouse {
         for (Object row : rows) {
             body.append(GoJson.MAPPER_NO_HTML_ESCAPE.writeValueAsString(row)).append('\n');
         }
-        send("INSERT INTO " + table + " FORMAT JSONEachRow", Map.of(), body.toString().getBytes(StandardCharsets.UTF_8), settings);
+        send("INSERT INTO " + table + " FORMAT JSONEachRow", Map.of(), body.toString().getBytes(StandardCharsets.UTF_8), settings, REQUEST_TIMEOUT);
     }
 
     /** A SELECT; each row is a JSON object (JSONEachRow). */
     public List<JsonNode> query(String sql, Map<String, Object> params) throws IOException {
-        String text = new String(send(sql + " FORMAT JSONEachRow", params, null, Map.of()), StandardCharsets.UTF_8);
+        return query(sql, params, REQUEST_TIMEOUT);
+    }
+
+    public List<JsonNode> query(String sql, Map<String, Object> params, Duration timeout) throws IOException {
+        String text = new String(send(sql + " FORMAT JSONEachRow", params, null, Map.of(), timeout), StandardCharsets.UTF_8);
         List<JsonNode> rows = new ArrayList<>();
         for (String line : text.split("\n")) {
             if (!line.isBlank()) {
@@ -137,10 +142,11 @@ public final class ClickHouse {
         return query(sql, Map.of());
     }
 
-    private byte[] send(String sql, Map<String, Object> params, byte[] data, Map<String, String> settings) throws IOException {
+    private byte[] send(String sql, Map<String, Object> params, byte[] data, Map<String, String> settings, Duration timeout)
+            throws IOException {
         StatementSpans.Execution execution = statements.start(sql);
         try {
-            byte[] answer = request(sql, params, data, settings);
+            byte[] answer = request(sql, params, data, settings, timeout);
             execution.executed(null);
             return answer;
         } catch (IOException | RuntimeException e) {
@@ -149,7 +155,8 @@ public final class ClickHouse {
         }
     }
 
-    private byte[] request(String sql, Map<String, Object> params, byte[] data, Map<String, String> settings) throws IOException {
+    private byte[] request(String sql, Map<String, Object> params, byte[] data, Map<String, String> settings, Duration timeout)
+            throws IOException {
         Map<String, String> q = new LinkedHashMap<>();
         q.put("database", database);
         q.put("date_time_input_format", "best_effort");
@@ -175,7 +182,7 @@ public final class ClickHouse {
                     .append(URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8));
         }
         HttpRequest request = HttpRequest.newBuilder(URI.create(target.toString()))
-                .timeout(Duration.ofMinutes(5))
+                .timeout(timeout)
                 .header("Authorization", "Basic " + Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8)))
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                 .build();

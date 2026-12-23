@@ -27,7 +27,7 @@ public final class IngestMetrics {
         IN_FLIGHT.decrementAndGet();
     }
 
-    static long inFlight() {
+    public static long inFlight() {
         return IN_FLIGHT.get();
     }
 
@@ -89,7 +89,7 @@ public final class IngestMetrics {
         Monitoring.metricMax("traceway.ingest.request.duration_ms", elapsedNanos / 1000 / 1000.0, tags);
     }
 
-    static void reportVolume() {
+    public static void reportVolume() {
         LogVolume.Counts v = LOG_VOLUME.lastHalfMinute(second());
         Monitoring.metric("traceway.ingest.logs.received_30s", v.received());
         Monitoring.metric("traceway.ingest.logs.accepted_30s", v.accepted());

@@ -21,25 +21,24 @@ import java.util.UUID;
  * The request, task run or LLM call an exception happened in: the one whose span it was recorded on, or the nearest above.
  * Ingest stores the exception's trace and span and nothing more, so this is worked out when somebody looks.
  */
-record ExceptionOwner(String traceType, UUID id, String name, int statusCode, long duration, Instant recordedAt, String traceId) {
+public record ExceptionOwner(String traceType, UUID id, String name, int statusCode, long duration, Instant recordedAt, String traceId) {
 
     /** Null when the exception stands alone. A convenience on the page, so a failed lookup counts as none. */
     static ExceptionOwner of(ExceptionStackTrace exception) {
         try {
-            return find(exception);
+            return find(exception.projectId(), exception.traceId(), exception.spanId(), exception.recordedAt());
         } catch (TelemetryReadException e) {
             Log.error("failed to find the related entity of exception " + exception.id(), e);
             return null;
         }
     }
 
-    private static ExceptionOwner find(ExceptionStackTrace exception) {
-        String traceId = exception.traceId();
-        if (traceId.isEmpty() || exception.spanId().isEmpty()) {
+    /** The same from where an exception was recorded; a failed lookup throws. */
+    public static ExceptionOwner find(UUID projectId, String traceId, String spanId, Instant at) {
+        if (traceId.isEmpty() || spanId.isEmpty()) {
             return null;
         }
-        List<UUID> project = List.of(exception.projectId());
-        Instant at = exception.recordedAt();
+        List<UUID> project = List.of(projectId);
         // On one span a request goes before a task, and that before an LLM call.
         Map<String, ExceptionOwner> bySpan = new HashMap<>();
         for (AiTrace call : AiReads.get().ofTrace(traceId, project, at)) {
@@ -57,11 +56,11 @@ record ExceptionOwner(String traceType, UUID id, String name, int statusCode, lo
         if (bySpan.isEmpty()) {
             return null;
         }
-        ExceptionOwner own = bySpan.get(exception.spanId());
+        ExceptionOwner own = bySpan.get(spanId);
         if (own != null) {
             return own;
         }
-        SpanParents parents = new SpanParents(SpanGraphs.parents(List.of(SpanLookup.trace(exception.projectId(), traceId, at))));
-        return parents.above(exception.spanId()).filter(bySpan::containsKey).findFirst().map(bySpan::get).orElse(null);
+        SpanParents parents = new SpanParents(SpanGraphs.parents(List.of(SpanLookup.trace(projectId, traceId, at))));
+        return parents.above(spanId).filter(bySpan::containsKey).findFirst().map(bySpan::get).orElse(null);
     }
 }

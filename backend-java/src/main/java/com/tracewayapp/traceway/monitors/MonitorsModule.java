@@ -51,6 +51,8 @@ public final class MonitorsModule implements Module {
         Repositories.register(SyntheticRunnerRepository.class, new SqlSyntheticRunnerRepository());
         if (Db.storage() == Storage.SQLITE) {
             Repositories.register(CheckResultRepository.class, new SqliteCheckResultRepository());
+        } else if (Db.storage() == Storage.PGCH) {
+            Repositories.register(CheckResultRepository.class, new ClickHouseCheckResultRepository());
         }
         synthetics = new Synthetics(SyntheticsSettings.of(app.config()));
         Repositories.register(SyntheticsHealth.class, synthetics);

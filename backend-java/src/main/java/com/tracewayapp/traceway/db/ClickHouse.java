@@ -165,12 +165,17 @@ public final class ClickHouse {
 
     /** Writes rows, all of them or none. {@code values} returns a row's values in column order. */
     public <T> void insert(InsertStatement insert, List<T> rows, Function<T, Object[]> values) throws IOException {
+        insert(insert, rows, values, null);
+    }
+
+    /** @param limit how long it may take, null for as long as any statement */
+    public <T> void insert(InsertStatement insert, List<T> rows, Function<T, Object[]> values, Duration limit) throws IOException {
         if (rows.isEmpty()) {
             return;
         }
         byte[] data = insert.encode(tables.of(insert.table()), rows, values);
         traced(insert.text(), () -> {
-            send(new Statement(insert.text() + " FORMAT RowBinary", data, insertSettings, REQUEST_TIMEOUT)).close();
+            send(new Statement(insert.text() + " FORMAT RowBinary", data, insertSettings, limit)).close();
             return null;
         });
     }

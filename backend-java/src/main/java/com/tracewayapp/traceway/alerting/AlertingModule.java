@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Refusal;
@@ -46,6 +47,10 @@ public final class AlertingModule implements Module {
             Repositories.register(FiredNotificationRepository.class, new SqliteFiredNotificationRepository());
             Repositories.register(AlertReads.class, new SqliteAlertReads());
             Repositories.register(IssueArchive.class, new SqliteIssueArchive());
+        } else if (Db.storage() == Storage.PGCH) {
+            Repositories.register(FiredNotificationRepository.class, new ClickHouseFiredNotificationRepository());
+            Repositories.register(AlertReads.class, new ClickHouseAlertReads());
+            Repositories.register(IssueArchive.class, (projectId, hashes) -> ExceptionReads.get().archive(projectId, hashes));
         }
         ProjectHooks.addBeforeDelete(Outbox::cancelForProject);
         Drain.configure(Dispatch::send, Dispatch::onDelivered);

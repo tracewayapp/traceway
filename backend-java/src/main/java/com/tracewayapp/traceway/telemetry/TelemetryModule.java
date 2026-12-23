@@ -9,6 +9,15 @@ import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Router;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseAiReads;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseEndpointReads;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseExceptionReads;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseLogReads;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseMetricReads;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseProfileReads;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseSessionReads;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseSpanReads;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseTaskReads;
 import com.tracewayapp.traceway.telemetry.read.AiReads;
 import com.tracewayapp.traceway.telemetry.read.EndpointReads;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
@@ -50,6 +59,16 @@ public final class TelemetryModule implements Module {
             Repositories.register(LogReads.class, new SqliteLogReads());
             Repositories.register(MetricReads.class, new SqliteMetricReads());
             Repositories.register(ProfileReads.class, new SqliteProfileReads());
+        } else if (Db.storage() == Storage.PGCH) {
+            Repositories.register(EndpointReads.class, new ClickHouseEndpointReads());
+            Repositories.register(TaskReads.class, new ClickHouseTaskReads());
+            Repositories.register(ExceptionReads.class, new ClickHouseExceptionReads());
+            Repositories.register(AiReads.class, new ClickHouseAiReads());
+            Repositories.register(SessionReads.class, new ClickHouseSessionReads());
+            Repositories.register(SpanReads.class, new ClickHouseSpanReads());
+            Repositories.register(LogReads.class, new ClickHouseLogReads());
+            Repositories.register(MetricReads.class, new ClickHouseMetricReads());
+            Repositories.register(ProfileReads.class, new ClickHouseProfileReads());
         }
     }
 

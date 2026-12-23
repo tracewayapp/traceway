@@ -205,10 +205,12 @@ public final class ClickHouseSpanReads implements SpanReads {
                 .add(") versions) ranked WHERE version = 1 AND span_match) spans");
     }
 
-    /** Good and total spans per slice; {@code good} is a condition on the columns the start and the winner are chosen by. */
+    /** Good and total spans per slice, for the SLOs over spans. */
     static Sql sliCounts(SpanSearch search, Sql good, int bucketMinutes) {
         return Sql.of("SELECT " + ClickHouseConditions.epochBucket("recorded_at", bucketMinutes * 60L)
-                + " AS bucket, count() AS total, countIf(").add(good).add(") AS good FROM ").add(winning(search));
+                + " AS bucket, count() AS total, countIf(").add(good).add(") AS good FROM ")
+                .add(winners("recorded_at, duration, status_code", matching(search)))
+                .add(" GROUP BY bucket ORDER BY bucket ASC" + SEARCH_SETTINGS);
     }
 
     /** The spans of the page are chosen by what their order reads; the rest of their columns is read for those alone. */

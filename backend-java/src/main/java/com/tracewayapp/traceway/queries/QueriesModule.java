@@ -1,5 +1,14 @@
 package com.tracewayapp.traceway.queries;
 
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.db.Repositories;
+import com.tracewayapp.traceway.queries.logquery.ClickHouseLogStore;
+import com.tracewayapp.traceway.queries.logquery.LogStore;
+import com.tracewayapp.traceway.queries.logquery.SqliteLogStore;
+import com.tracewayapp.traceway.queries.promquery.ClickHouseMetricStore;
+import com.tracewayapp.traceway.queries.promquery.MetricStore;
+import com.tracewayapp.traceway.queries.promquery.SqliteMetricStore;
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.app.Stub;
@@ -23,6 +32,17 @@ public final class QueriesModule implements Module {
     @Override
     public String name() {
         return "queries";
+    }
+
+    @Override
+    public void init(App app) {
+        if (Db.storage() == Storage.SQLITE) {
+            Repositories.register(MetricStore.class, new SqliteMetricStore(Db.telemetry()));
+            Repositories.register(LogStore.class, new SqliteLogStore(Db.telemetry()));
+        } else if (Db.storage() == Storage.PGCH) {
+            Repositories.register(MetricStore.class, new ClickHouseMetricStore());
+            Repositories.register(LogStore.class, new ClickHouseLogStore());
+        }
     }
 
     @Override

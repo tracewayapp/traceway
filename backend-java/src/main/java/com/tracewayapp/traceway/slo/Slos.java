@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseSliReads;
 import com.tracewayapp.traceway.telemetry.read.SliReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteSliReads;
 import java.time.Duration;
@@ -24,6 +25,9 @@ public final class Slos {
         if (Db.storage() == Storage.SQLITE) {
             Repositories.register(SloBucketRepository.class, new SqliteSloBucketRepository());
             Repositories.register(SliReads.class, new SqliteSliReads());
+        } else if (Db.storage() == Storage.PGCH) {
+            Repositories.register(SloBucketRepository.class, new ClickHouseSloBucketRepository());
+            Repositories.register(SliReads.class, new ClickHouseSliReads());
         }
         SloAlertSource.register(new AlertSource());
         worker = new SloWorker(config);

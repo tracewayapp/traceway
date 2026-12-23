@@ -38,6 +38,8 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * JSON exactly as Go's encoding/json and gin write and read it.
@@ -213,10 +215,20 @@ public final class GoJson {
         return b.append(s);
     }
 
-    /** Go's {@code time.Time.UnmarshalJSON}: RFC 3339 with an optional fraction. */
+    private static final Pattern RFC3339 =
+            Pattern.compile("(\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d)(?:(\\.\\d{1,9})\\d*)?(Z|[+-]\\d\\d:\\d\\d)");
+
+    /**
+     * Go's {@code time.Time.UnmarshalJSON}: RFC 3339 with an optional fraction. Java's own parser also takes a lowercase
+     * {@code t}, a time without seconds and a short offset, which Go refuses.
+     */
     public static OffsetDateTime parseTime(String s) {
+        Matcher m = RFC3339.matcher(s);
         try {
-            return OffsetDateTime.parse(s);
+            if (!m.matches()) {
+                throw new DateTimeParseException("not RFC 3339", s, 0);
+            }
+            return OffsetDateTime.parse(m.group(1) + (m.group(2) == null ? "" : m.group(2)) + m.group(3));
         } catch (DateTimeParseException e) {
             throw new IllegalArgumentException("parsing time \"" + s + "\" as \"2006-01-02T15:04:05Z07:00\": cannot parse");
         }

@@ -36,6 +36,11 @@ class Overview(unittest.TestCase):
         self.assertEqual(health["droppedRowsTotal"],0)
         self.assertEqual(health["chReachable"],health["telemetryBackend"]=="clickhouse")
         self.assertEqual(health["ingestRejected"],0)
+        if health["chReachable"]:
+            self.assertGreater(health["partsCount"],0)
+            self.assertEqual(health["partsCount"],sum(t["parts"] for t in health["partsByTable"]))
+            self.assertGreater(health["memoryUsageBytes"],0)
+            self.assertGreater(health["memoryTotalBytes"],health["memoryUsageBytes"])
         def check(row, order):
             self.assertEqual(list(row), [k for k in order if k in row])
             self.assertLessEqual(set(row), set(order))

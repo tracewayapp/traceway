@@ -153,7 +153,7 @@ class SloWorkerTest {
     }
 
     private HistogramCell cell(Instant at, double value, int count) {
-        Histogram histogram = Histogram.restore(0, 0, 0, 0, 0, "", 0);
+        Histogram histogram = new Histogram();
         IntStream.range(0, count).forEach(i -> histogram.observe(value, 1));
         return new HistogramCell(project, "browser.web_vital.lcp", at, Map.of("service.version", "4.2"), histogram);
     }

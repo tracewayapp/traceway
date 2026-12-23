@@ -34,6 +34,8 @@ import com.tracewayapp.traceway.telemetry.read.EmbeddedMetricReads;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.SliBucket;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedMetricReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
 import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;

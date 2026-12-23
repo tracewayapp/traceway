@@ -38,6 +38,11 @@ public final class Slos {
         worker.wake();
     }
 
+    /** How many backend instances are alive, at least this one. */
+    public static int instances() {
+        return Math.max(1, worker.instances());
+    }
+
     public static SloHealth health() {
         return worker.health();
     }

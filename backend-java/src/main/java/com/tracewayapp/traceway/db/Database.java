@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.db;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.RawJson;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.HandleCallback;
 import org.jdbi.v3.core.Jdbi;
@@ -113,6 +114,11 @@ public final class Database implements Closeable {
         jdbi.registerColumnMapper(UUID.class, (rs, col, ctx) -> uuid(rs.getObject(col)));
         jdbi.registerColumnMapper(STRING_LIST, (ColumnMapper<List<String>>) (rs, col, ctx) -> stringList(rs.getString(col)));
         jdbi.registerColumnMapper(new GenericType<Map<String, String>>() {}, (rs, col, ctx) -> stringMap(rs.getString(col)));
+        jdbi.registerArgument(new RawJsonArgumentFactory(dialect));
+        jdbi.registerColumnMapper(RawJson.class, (rs, col, ctx) -> {
+            String s = rs.getString(col);
+            return s == null ? null : new RawJson(s);
+        });
         jdbi.registerRowMapper(new RecordMapperFactory());
     }
 
@@ -215,6 +221,24 @@ public final class Database implements Closeable {
                 return (pos, st, ctx) -> st.setObject(pos, value);
             }
             return (pos, st, ctx) -> st.setString(pos, value.toString());
+        }
+    }
+
+    /** Go binds JSON as bytes, which SQLite keeps as a BLOB; its {@code json.RawMessage} columns scan nothing else. */
+    private static final class RawJsonArgumentFactory extends AbstractArgumentFactory<RawJson> {
+        private final Dialect dialect;
+
+        RawJsonArgumentFactory(Dialect dialect) {
+            super(dialect == Dialect.SQLITE ? Types.BLOB : Types.VARCHAR);
+            this.dialect = dialect;
+        }
+
+        @Override
+        protected Argument build(RawJson value, ConfigRegistry config) {
+            if (dialect == Dialect.SQLITE) {
+                return (pos, st, ctx) -> st.setBytes(pos, value.bytes());
+            }
+            return (pos, st, ctx) -> st.setString(pos, value.text());
         }
     }
 

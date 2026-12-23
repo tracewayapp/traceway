@@ -1,50 +1,10 @@
 use std::os::raw::c_char;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::catch_unwind;
 
-use oxc_allocator::Allocator;
-use oxc_ast::ast::{ArrowFunctionExpression, Class, Function};
-use oxc_ast_visit::{walk, Visit};
-use oxc_parser::Parser;
-use oxc_span::SourceType;
-use oxc_syntax::scope::ScopeFlags;
-
-struct ScopeCollector {
-    out: Vec<u32>,
-}
-
-impl<'a> Visit<'a> for ScopeCollector {
-    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        let name = it.id.as_ref().map_or(it.span.start, |id| id.span.start);
-        self.out.extend_from_slice(&[it.span.start, it.span.end, name]);
-        walk::walk_function(self, it, flags);
-    }
-
-    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        self.out
-            .extend_from_slice(&[it.span.start, it.span.end, it.span.start]);
-        walk::walk_arrow_function_expression(self, it);
-    }
-
-    fn visit_class(&mut self, it: &Class<'a>) {
-        let name = it.id.as_ref().map_or(it.span.start, |id| id.span.start);
-        self.out.extend_from_slice(&[it.span.start, it.span.end, name]);
-        walk::walk_class(self, it);
-    }
-}
-
-fn collect_scopes(src: &str) -> Option<Vec<u32>> {
-    for source_type in [SourceType::mjs(), SourceType::cjs()] {
-        let allocator = Allocator::default();
-        let ret = Parser::new(&allocator, src, source_type).parse();
-        if ret.panicked || !ret.errors.is_empty() {
-            continue;
-        }
-        let mut collector = ScopeCollector { out: Vec::new() };
-        collector.visit_program(&ret.program);
-        return Some(collector.out);
-    }
-    None
-}
+// Traceway Cloud's build looks for `oxc_parser` among the symbols of a finished server, to refuse
+// one that lost this library.
+#[path = "scopes.rs"]
+mod oxc_parser;
 
 const OXC_OK: i32 = 0;
 const OXC_ERR_BAD_ARGS: i32 = 1;
@@ -52,8 +12,10 @@ const OXC_ERR_INVALID_UTF8: i32 = 2;
 const OXC_ERR_PARSE: i32 = 3;
 const OXC_ERR_PANIC: i32 = 4;
 
-#[no_mangle]
-pub extern "C" fn oxc_parse_scopes(
+/// # Safety
+/// `src` points to `len` readable bytes; `out` and `out_len` can be written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oxc_parse_scopes(
     src: *const c_char,
     len: usize,
     out: *mut *mut u32,
@@ -63,13 +25,16 @@ pub extern "C" fn oxc_parse_scopes(
         return OXC_ERR_BAD_ARGS;
     }
     let bytes = unsafe { std::slice::from_raw_parts(src as *const u8, len) };
-    let text = match std::str::from_utf8(bytes) {
-        Ok(t) => t,
-        Err(_) => return OXC_ERR_INVALID_UTF8,
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return OXC_ERR_INVALID_UTF8;
     };
-    match catch_unwind(AssertUnwindSafe(|| collect_scopes(text))) {
+    match catch_unwind(|| oxc_parser::scan(text)) {
         Ok(Some(scopes)) => {
-            let mut boxed = scopes.into_boxed_slice();
+            let flat: Vec<u32> = scopes
+                .iter()
+                .flat_map(|s| [s.start, s.end, s.name])
+                .collect();
+            let mut boxed = flat.into_boxed_slice();
             unsafe {
                 *out = boxed.as_mut_ptr();
                 *out_len = boxed.len();
@@ -82,8 +47,10 @@ pub extern "C" fn oxc_parse_scopes(
     }
 }
 
-#[no_mangle]
-pub extern "C" fn oxc_free_scopes(ptr: *mut u32, len: usize) {
+/// # Safety
+/// `ptr` and `len` are what `oxc_parse_scopes` gave, or `ptr` is null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oxc_free_scopes(ptr: *mut u32, len: usize) {
     if ptr.is_null() {
         return;
     }

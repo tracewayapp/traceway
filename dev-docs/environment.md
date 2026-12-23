@@ -102,7 +102,7 @@ SESSION_RECORDING_UPLOAD_WORKERS=32   # 0 to disable uploads entirely
 SESSION_RECORDING_UPLOAD_QUEUE_SIZE=2048
 
 # Source map symbolicator
-SYMBOLICATOR_PARSER=goja              # goja (default) or oxc (requires -tags oxc build, see scripts/build-oxc-shim.sh)
+SYMBOLICATOR_PARSER=scan              # scan (default) or oxc (the same scan in Rust; requires -tags oxc build, see scripts/build-oxc-shim.sh). goja, the parser scan replaced, still works and means scan
 SOURCEMAP_CACHE_TYPE=memory           # memory (default) or disk (mmap-backed .tw cache)
 SOURCEMAP_DISK_CACHE_PATH=./twcache   # only used when SOURCEMAP_CACHE_TYPE=disk
 SOURCEMAP_DISK_CACHE_MAX_MB=2048      # capacity-based LRU eviction of local .tw files

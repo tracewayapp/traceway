@@ -90,9 +90,9 @@ pub fn check_settings() -> anyhow::Result<()> {
         other => anyhow::bail!("unknown SOURCEMAP_CACHE_TYPE: {other}"),
     }
     match env::var("SYMBOLICATOR_PARSER").unwrap_or_default().as_str() {
-        "" | "goja" | "oxc" => Ok(()),
+        "" | "scan" | "goja" | "oxc" => Ok(()),
         other => anyhow::bail!(
-            "symbolicator parser init failed: scopes: unknown bundle parser {other:?} (available: goja, oxc)"
+            "symbolicator parser init failed: scopes: unknown bundle parser {other:?} (available: oxc, scan)"
         ),
     }
 }

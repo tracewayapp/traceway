@@ -138,21 +138,21 @@ Resolved names never affect issue grouping, so name quality can keep improving (
 
 ## Bundle parsers
 
-Scope analysis parses the minified bundle into an AST. Two parsers are available:
+Scope analysis reads the minified bundle once and finds where each function starts, ends, and is named. It keeps its own stack instead of recursing, so a bundle that nests without end cannot crash the server. Two implementations are available:
 
 | Parser | Availability | Implementation |
 |---|---|---|
-| `goja` | always (default) | pure Go, via the [goja](https://github.com/dop251/goja) parser |
-| `oxc` | opt-in build | Rust, via the [oxc](https://oxc.rs) parser behind a small C FFI shim |
+| `scan` | always (default) | pure Go |
+| `oxc` | opt-in build | the same scan in Rust, behind a small C FFI shim |
 
-`goja` ships in every build and needs nothing, which keeps the engine pure Go and runnable in a `scratch` image. `oxc` is substantially faster on large bundles but requires a Rust toolchain at build time:
+`scan` ships in every build and needs nothing, which keeps the engine pure Go and runnable in a `scratch` image. `oxc` uses about a fifth less CPU time on large bundles but requires a Rust toolchain at build time:
 
 ```bash
 ./scripts/build-oxc-shim.sh        # cargo build --release of the FFI shim
 cd backend && go build -tags oxc . # links the static library in
 ```
 
-The parser choice affects build speed only, never output: a parity test asserts oxc against goja across the fixture suite, and `.tw` files are interchangeable between them. Since parsing happens only when a resolver is built, the parser matters most for deployments with heavy map churn or with the disk cache disabled.
+The parser choice affects build speed only, never output: both write the same `.tw` file, byte for byte, and a parity test asserts it across the fixture suite. A bundle that is not JavaScript, or that nests more than 10,000 levels deep, resolves to file, line, and column without function names. `SYMBOLICATOR_PARSER=goja`, the name of the parser that `scan` replaced, still works and selects `scan`; `.tw` files that parser wrote stay valid. Since parsing happens only when a resolver is built, the parser matters most for deployments with heavy map churn or with the disk cache disabled.
 
 ## Limitations today
 
@@ -170,7 +170,7 @@ The resolver is tested for parity against [getsentry/symbolic](https://github.co
 
 All frames match symbolic on **location**. With scope analysis, names now match too for frames inside a function, including the cases the old text-scanning heuristic got wrong (preact's `createElement` and `assign` among them). The remaining name gap is module-level code, where symbolic reports `<global>` and Traceway reports no name (limitation 5 above).
 
-Two more invariants are tested directly: the `.tw` format round-trips (a resolver serialized and reopened answers every lookup identically, including from a memory-mapped file), and the `oxc` parser produces scope output identical to `goja` across the fixture suite, so the parser choice can never change symbolication results.
+Two more invariants are tested directly: the `.tw` format round-trips (a resolver serialized and reopened answers every lookup identically, including from a memory-mapped file), and the `oxc` parser writes the same file as `scan` across the fixture suite, so the parser choice can never change symbolication results.
 
 ## Related pages
 

@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.ingest.report;
 
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
+import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.ingest.recordings.Segment;
 
 import java.time.Instant;
@@ -14,7 +15,12 @@ import java.util.stream.Stream;
  * The body of {@code POST /api/report}, the protocol the Traceway SDKs spoke before OpenTelemetry. Whatever a sender leaves
  * out is empty here, and a missing time is the year 1. Durations are in nanoseconds.
  */
-record ReportRequest(List<Frame> collectionFrames, String appVersion, String serverName, String proguardUuid) {
+@GoType("clientcontrollers.ReportRequest")
+record ReportRequest(
+        @GoType("[]*clientmodels.CollectionFrame") List<Frame> collectionFrames,
+        String appVersion,
+        String serverName,
+        String proguardUuid) {
     static final Instant NO_TIME = Instant.parse("0001-01-01T00:00:00Z");
 
     ReportRequest {
@@ -44,8 +50,13 @@ record ReportRequest(List<Frame> collectionFrames, String appVersion, String ser
         return null;
     }
 
-    record Frame(List<StackTrace> stackTraces, List<Metric> metrics, List<Run> traces, List<Segment> sessionRecordings,
-            List<Session> sessions) {
+    @GoType("clientmodels.CollectionFrame")
+    record Frame(
+            @GoType("[]*clientmodels.ClientExceptionStackTrace") List<StackTrace> stackTraces,
+            @GoType("[]*clientmodels.ClientMetricRecord") List<Metric> metrics,
+            @GoType("[]*clientmodels.ClientTrace") List<Run> traces,
+            @GoType("[]*clientmodels.ClientSessionRecording") List<Segment> sessionRecordings,
+            @GoType("[]*clientmodels.ClientSession") List<Session> sessions) {
         Frame {
             stackTraces = orEmpty(stackTraces);
             metrics = orEmpty(metrics);
@@ -59,6 +70,7 @@ record ReportRequest(List<Frame> collectionFrames, String appVersion, String ser
         }
     }
 
+    @GoType("clientmodels.ClientExceptionStackTrace")
     record StackTrace(
             String traceId,
             boolean isTask,
@@ -79,6 +91,7 @@ record ReportRequest(List<Frame> collectionFrames, String appVersion, String ser
         }
     }
 
+    @GoType("clientmodels.ClientMetricRecord")
     record Metric(String name, double value, Instant recordedAt, @JsonSetter(contentNulls = Nulls.AS_EMPTY) Map<String, String> tags) {
         Metric {
             name = orEmpty(name);
@@ -88,16 +101,17 @@ record ReportRequest(List<Frame> collectionFrames, String appVersion, String ser
     }
 
     /** One endpoint request or task run; the protocol calls it a trace. */
+    @GoType("clientmodels.ClientTrace")
     record Run(
             String id,
             String endpoint,
-            long duration,
+            @GoType("time.Duration") long duration,
             Instant recordedAt,
-            long statusCode,
-            long bodySize,
+            @GoType("int") long statusCode,
+            @GoType("int") long bodySize,
             String clientIP,
             @JsonSetter(contentNulls = Nulls.AS_EMPTY) Map<String, String> attributes,
-            List<Child> spans,
+            @GoType("[]*clientmodels.ClientSpan") List<Child> spans,
             boolean isTask) {
         Run {
             id = orEmpty(id);
@@ -113,8 +127,9 @@ record ReportRequest(List<Frame> collectionFrames, String appVersion, String ser
         }
     }
 
+    @GoType("clientmodels.ClientSpan")
     record Child(String parentSpanId, @JsonSetter(contentNulls = Nulls.AS_EMPTY) Map<String, String> attributes, String id, String name,
-            Instant startTime, long duration) {
+            Instant startTime, @GoType("time.Duration") long duration) {
         Child {
             parentSpanId = orEmpty(parentSpanId);
             attributes = orEmpty(attributes);
@@ -124,6 +139,7 @@ record ReportRequest(List<Frame> collectionFrames, String appVersion, String ser
         }
     }
 
+    @GoType("clientmodels.ClientSession")
     record Session(String id, Instant startedAt, Instant endedAt, String clientIP,
             @JsonSetter(contentNulls = Nulls.AS_EMPTY) Map<String, String> attributes) {
         Session {

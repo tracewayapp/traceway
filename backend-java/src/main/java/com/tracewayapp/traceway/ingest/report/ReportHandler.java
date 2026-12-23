@@ -34,8 +34,6 @@ import java.util.stream.Collectors;
 
 /** {@code POST /api/report}: the deprecated native protocol, which browser and mobile SDKs before 2.0 still speak. */
 public final class ReportHandler implements Handler {
-    private static final ReportRequest EMPTY = new ReportRequest(null, null, null, null);
-
     @Override
     public void handle(Ctx c) throws Exception {
         Project project = AuthContext.project(c);
@@ -55,7 +53,6 @@ public final class ReportHandler implements Handler {
             }
             return;
         }
-        request = request == null ? EMPTY : request;
         String problem = request.problem();
         if (problem != null) {
             c.json(400, GoJson.error(problem));

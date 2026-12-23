@@ -78,13 +78,37 @@ public final class OtlpHttp {
                 throw new UnreadableException("failed to unmarshal protobuf: proto: cannot parse invalid wire-format data", e);
             }
         } else {
-            try {
-                ProtoJson.merge(body, request, hexIds);
-            } catch (IOException e) {
-                throw new UnreadableException((hexIds ? "failed to decode OTLP JSON: " : "failed to unmarshal JSON: ") + e.getMessage(), e);
-            }
+            request = mergeJson(body, request, hexIds);
         }
         return new Decoded<>((T) request.build(), body.length);
+    }
+
+    /**
+     * Go rewrites the hex ids of traces and logs to base64 before it reads the document, and what it accepts and complains
+     * about follows from both steps. They run here only for a document that does not read directly.
+     */
+    private static Message.Builder mergeJson(byte[] body, Message.Builder request, boolean hexIds) throws UnreadableException {
+        try {
+            ProtoJson.merge(body, request, hexIds);
+            return request;
+        } catch (IOException e) {
+            if (!hexIds) {
+                throw new UnreadableException("failed to unmarshal JSON: " + e.getMessage(), e);
+            }
+        }
+        byte[] rewritten;
+        try {
+            rewritten = HexIds.toBase64(body, request.getDescriptorForType());
+        } catch (IOException e) {
+            throw new UnreadableException("failed to decode OTLP JSON: " + e.getMessage(), e);
+        }
+        try {
+            Message.Builder fresh = request.getDefaultInstanceForType().newBuilderForType();
+            ProtoJson.merge(rewritten, fresh, false);
+            return fresh;
+        } catch (IOException e) {
+            throw new UnreadableException("failed to unmarshal JSON: " + e.getMessage(), e);
+        }
     }
 
     public static boolean isProtobuf(Ctx c) {

@@ -1,6 +1,8 @@
 """Drive real page creation through the issue and monitor event paths."""
 import time
 import unittest
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from server import PAGE, fresh, iso
 
 
@@ -78,6 +80,19 @@ class Paging(unittest.TestCase):
                 self.assertIn("Night",self.api(path,method="DELETE",status=422)["error"])
             self.api(policies+"/"+str(index),method="DELETE")
         self.api(path,method="DELETE")
+
+    def test_handoffs_follow_the_host_timezones(self):
+        # Zones whose rules changed in 2026: a table built into the binary goes stale, the host's does not.
+        self.api(self.root+"teams",dict(name="Primary",memberUserIds=[1],projectIds=[]),status=201)
+        for zone in ("America/Vancouver","America/Winnipeg","Africa/Casablanca","Europe/Berlin"):
+            with self.subTest(zone=zone):
+                layer=dict(name="Day",rotationType="daily",rotationStart="2024-01-01",handoffTime="09:00",userIds=[1],
+                           restrictions=[dict(type="daily",startTime="09:00",endTime="17:00")])
+                made=self.api(self.root+"schedules",dict(name=zone,teamId=1,timezone=zone,definition=dict(layers=[layer])),status=201)
+                path=self.root+"schedules/"+str((made.get("schedule") or made)["id"])
+                timeline=self.api(path+"/timeline?from=2026-12-20T00:00:00Z&to=2026-12-23T00:00:00Z")
+                handoff=datetime(2026,12,21,9,tzinfo=ZoneInfo(zone)).astimezone(timezone.utc)
+                self.assertIn(handoff.strftime("%Y-%m-%dT%H:%M:%SZ"),[s["start"] for s in timeline["layers"][0]["shifts"]])
 
     def test_team(self):
         self.assertIsNone(self.api("oncall/current")["team"])

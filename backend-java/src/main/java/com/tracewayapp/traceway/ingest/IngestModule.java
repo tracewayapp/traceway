@@ -40,6 +40,18 @@ import com.tracewayapp.traceway.telemetry.store.SessionReasonRepository;
 import com.tracewayapp.traceway.telemetry.store.SessionRecordingRepository;
 import com.tracewayapp.traceway.telemetry.store.SessionRepository;
 import com.tracewayapp.traceway.telemetry.store.SpanRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseAiTraceRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseEndpointRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseExceptionRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseLogRecordRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseMetricHistogramRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseMetricPointRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseProfileRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseSessionReasonRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseSessionRecordingRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseSessionRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseSpanRepository;
+import com.tracewayapp.traceway.telemetry.store.ClickHouseTaskRepository;
 import com.tracewayapp.traceway.telemetry.store.SqliteAiTraceRepository;
 import com.tracewayapp.traceway.telemetry.store.SqliteEndpointRepository;
 import com.tracewayapp.traceway.telemetry.store.SqliteExceptionRepository;
@@ -72,8 +84,10 @@ public final class IngestModule implements Module {
         Repositories.register(MetricRegistryRepository.class, new SqlMetricRegistryRepository());
         Repositories.register(GuardEntryRepository.class, new SqlGuardEntryRepository());
         Repositories.register(SourceMapRepository.class, new SqlSourceMapRepository());
-        if (Db.storage() == Storage.SQLITE) {
-            registerSqlite();
+        switch (Db.storage()) {
+            case SQLITE -> registerSqlite();
+            case PGCH -> registerClickHouse();
+            case DUCKDB -> { }
         }
         ReportHooks.register(EventAlertsBridge::onReport);
     }
@@ -91,6 +105,21 @@ public final class IngestModule implements Module {
         Repositories.register(SessionRecordingRepository.class, new SqliteSessionRecordingRepository());
         Repositories.register(ProfileRepository.class, new SqliteProfileRepository());
         Repositories.register(SessionReasonRepository.class, new SqliteSessionReasonRepository());
+    }
+
+    private static void registerClickHouse() {
+        Repositories.register(SpanRepository.class, new ClickHouseSpanRepository());
+        Repositories.register(EndpointRepository.class, new ClickHouseEndpointRepository());
+        Repositories.register(TaskRepository.class, new ClickHouseTaskRepository());
+        Repositories.register(AiTraceRepository.class, new ClickHouseAiTraceRepository());
+        Repositories.register(ExceptionRepository.class, new ClickHouseExceptionRepository());
+        Repositories.register(LogRecordRepository.class, new ClickHouseLogRecordRepository());
+        Repositories.register(MetricPointRepository.class, new ClickHouseMetricPointRepository());
+        Repositories.register(MetricHistogramRepository.class, new ClickHouseMetricHistogramRepository());
+        Repositories.register(SessionRepository.class, new ClickHouseSessionRepository());
+        Repositories.register(SessionRecordingRepository.class, new ClickHouseSessionRecordingRepository());
+        Repositories.register(ProfileRepository.class, new ClickHouseProfileRepository());
+        Repositories.register(SessionReasonRepository.class, new ClickHouseSessionReasonRepository());
     }
 
     @Override

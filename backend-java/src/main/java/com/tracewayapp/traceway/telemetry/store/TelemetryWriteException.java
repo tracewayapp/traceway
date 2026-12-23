@@ -1,5 +1,7 @@
 package com.tracewayapp.traceway.telemetry.store;
 
+import com.tracewayapp.traceway.db.ClickHouse;
+
 import java.io.EOFException;
 import java.io.InterruptedIOException;
 import java.net.ConnectException;
@@ -17,6 +19,9 @@ public final class TelemetryWriteException extends RuntimeException {
     /** Whether a failure is worth retrying, so ingest can answer 503 instead of a terminal 500. */
     public static boolean isTransient(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ClickHouse.ClickHouseException refused) {
+                return refused.transient_();
+            }
             if (cause instanceof EOFException || cause instanceof InterruptedIOException || cause instanceof ConnectException
                     || cause instanceof SocketException || cause instanceof TimeoutException
                     || cause instanceof SQLTransientException) {

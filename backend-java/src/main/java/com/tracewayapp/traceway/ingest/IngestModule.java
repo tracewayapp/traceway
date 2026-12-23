@@ -56,7 +56,7 @@ import com.tracewayapp.traceway.telemetry.store.TaskRepository;
 
 /**
  * The ingest domain. Routes are registered exactly as {@code controllers/routes.go} registers them (same paths, same
- * middleware chains); {@code Stub.todo} marks a handler not ported yet.
+ * middleware chains).
  */
 public final class IngestModule implements Module {
     private Thread flattening;

@@ -345,7 +345,7 @@ pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result
     } else {
         ext::ALL
     };
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let result = manage(&tx, c, &p.id, user, allowed)?;
     if write {

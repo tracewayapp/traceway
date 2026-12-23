@@ -67,7 +67,7 @@ pub fn folded(name: &str) -> regex::Regex {
     regex::Regex::new(&pattern).expect("an escaped name")
 }
 pub fn handle(app: &App, c: &Call, p: &account::Project, user: i64) -> Result {
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     if c.method == "GET" {
         let target = get(&c.query, "page");

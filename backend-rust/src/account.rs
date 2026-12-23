@@ -195,7 +195,7 @@ pub fn preferences(app: &App, c: &Call, user: i64) -> Result {
     if user == 0 {
         return Err(err(401, ""));
     }
-    let db = app.db()?;
+    let db = app.serve(c)?;
     if c.method == "GET" {
         let read = |key: &str, default: Value| -> Result {
             let value: Option<String> = db

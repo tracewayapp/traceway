@@ -18,7 +18,7 @@ pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
     }
 }
 pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let parts = c.path.split('/').collect::<Vec<_>>();
     let output = if parts[0] == "post-mortems" {

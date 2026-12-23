@@ -142,7 +142,7 @@ pub fn consent(app: &App, c: &Call, user: i64) -> Result {
             .collect()
     };
     let client = get(&req, "client_id");
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     if c.method == "GET" && client.is_empty() {
         return Err(err(400, "client_id is required"));

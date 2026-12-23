@@ -95,7 +95,7 @@ pub fn handle(
         project.as_ref().map_or(0, |p| p.org)
     };
 
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let data = &Body(
         decode(&c.body)

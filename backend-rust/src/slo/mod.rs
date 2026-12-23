@@ -370,7 +370,7 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
     } else {
         Some(app.slo_publish.guard())
     };
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     if method == "GET" && id == 0 {
         let list = tx

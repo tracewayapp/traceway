@@ -62,7 +62,7 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
         .next()
         .and_then(|s| s.parse::<i64>().ok())
         .ok_or_else(invalid)?;
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let admin = role(&tx, org, user)?.unwrap_or_default();
     if !matches!(admin.as_str(), "admin" | "owner") {

@@ -133,8 +133,14 @@ public final class ResultRows implements AutoCloseable {
         return list(column, ColumnType::text);
     }
 
+    /** An array of Float64. */
     public double[] decimals(String column) {
-        return ((List<?>) value(column)).stream().mapToDouble(item -> ((Number) item).doubleValue()).toArray();
+        return (double[]) value(column);
+    }
+
+    /** An array of Int64. */
+    public long[] numbers(String column) {
+        return (long[]) value(column);
     }
 
     public <T> List<T> list(String column, Function<Object, T> convert) {

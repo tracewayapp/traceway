@@ -19,7 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>In Java a value is a {@code Long} ({@code BigInteger} above {@code Long.MAX_VALUE}), {@code Double}, {@code byte[]} for a
  * string, {@code UUID}, {@code Instant}, {@code List} for an array or a tuple, or a {@code Map} with text keys and values in
- * the order they are stored; null for NULL.
+ * the order they are stored; null for NULL. An array of Int64 or Float64 reads as {@code long[]} or {@code double[]}, since a
+ * read of samples holds millions of them.
  */
 public abstract class ColumnType {
     private static final Map<String, ColumnType> PARSED = new ConcurrentHashMap<>();
@@ -73,7 +74,11 @@ public abstract class ColumnType {
             case "Date32" -> new Day(new Whole(4, true));
             case "DateTime" -> new Time();
             case "DateTime64" -> new FineTime(TICK_NANOS[Integer.parseInt(args.getFirst())]);
-            case "Array" -> new Items(of(args.getFirst()));
+            case "Array" -> switch (args.getFirst()) {
+                case "Int64" -> new Wholes();
+                case "Float64" -> new Decimals();
+                default -> new Items(of(args.getFirst()));
+            };
             case "Tuple" -> new Record(args.stream().map(ColumnType::elementType).map(ColumnType::of).toList());
             case "Map" -> new Entries(of(args.getFirst()), of(args.getLast()));
             default -> throw new IllegalArgumentException("ClickHouse type " + name + " is not supported");
@@ -323,6 +328,46 @@ public abstract class ColumnType {
             List<?> items = (List<?>) value;
             out.length(items.size());
             items.forEach(item -> type.write(out, item));
+        }
+    }
+
+    private static final class Wholes extends ColumnType {
+        @Override
+        Object read(RowBinaryInput in) throws IOException {
+            long[] values = new long[in.length()];
+            for (int i = 0; i < values.length; i++) {
+                values[i] = in.littleEndian(8);
+            }
+            return values;
+        }
+
+        @Override
+        void write(RowBinaryOutput out, Object value) {
+            long[] values = (long[]) value;
+            out.length(values.length);
+            for (long item : values) {
+                out.littleEndian(item, 8);
+            }
+        }
+    }
+
+    private static final class Decimals extends ColumnType {
+        @Override
+        Object read(RowBinaryInput in) throws IOException {
+            double[] values = new double[in.length()];
+            for (int i = 0; i < values.length; i++) {
+                values[i] = Double.longBitsToDouble(in.littleEndian(8));
+            }
+            return values;
+        }
+
+        @Override
+        void write(RowBinaryOutput out, Object value) {
+            double[] values = (double[]) value;
+            out.length(values.length);
+            for (double item : values) {
+                out.littleEndian(Double.doubleToRawLongBits(item), 8);
+            }
         }
     }
 

@@ -273,7 +273,7 @@ public final class RequestBody {
      * After the handler: reads and discards up to {@code max} unread bytes so the connection can be reused, as Go's
      * server does before it writes a response. Returns false when more is left or the body cannot be read.
      */
-    boolean drain(long max) {
+    public boolean drain(long max) {
         if (buffered != null || eof) {
             releasePending();
             return true;

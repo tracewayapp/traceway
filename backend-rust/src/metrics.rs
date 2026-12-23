@@ -253,7 +253,12 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
             "'__all__'".to_string()
         } else {
             args.push(format!("$.{}", json!(item.group_by)));
-            format!("coalesce({},'__all__')", telemetry::json_string("tags"))
+            // ClickHouse reads a missing tag as an empty one, which is named "(empty)" below.
+            if cfg!(feature = "pgch") {
+                telemetry::json_value("tags")
+            } else {
+                format!("coalesce({},'__all__')", telemetry::json_string("tags"))
+            }
         };
         let mut source =
             format!("{table} WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?");

@@ -3,7 +3,7 @@ import time
 import unittest
 from urllib.parse import urlencode
 
-from server import AT, fresh, iso, logs
+from server import AT, CLICKHOUSE, fresh, iso, logs
 
 RESOURCE = logs(1)["resourceLogs"][0]["resource"]
 MINUTE = AT // 60 * 60 - 300
@@ -121,6 +121,17 @@ class Parity(unittest.TestCase):
             with self.subTest(query=query):
                 [row] = self.prom("query", query=query, time=AT)["data"]["result"]
                 self.assertAlmostEqual(float(row["value"][1]), want)
+
+    def test_groups_without_the_tag(self):
+        # The embedded stores tell a missing tag from an empty one, ClickHouse does not.
+        missing = "(empty)" if CLICKHOUSE else "__all__"
+        for tag, want in (("nosuch", {missing}), ("host_name", {missing, "a"})):
+            for aggregation in ("avg", "rate"):
+                with self.subTest(tag=tag, aggregation=aggregation):
+                    body = dict(queries=[dict(name="dup", aggregation=aggregation, groupBy=tag)], intervalMinutes=1,
+                                **{"from": iso(AT - 3600), "to": iso(AT + 60)})
+                    series = self.c.call("POST", "metrics/query", body, scoped=True)["results"][0]["series"]
+                    self.assertEqual(set(series), want)
 
     def test_grafana_label_names(self):
         for name in ("host.name", "host_name", "U__host_2e_name"):

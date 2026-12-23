@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.monitoring.StatementSpans;
 
 import java.io.IOException;
 import java.net.URI;
@@ -38,6 +39,7 @@ public final class ClickHouse {
     private final String user;
     private final String password;
     private final String database;
+    private final StatementSpans.Target statements;
 
     /** A failed statement. {@link #transient_()} marks errors ingest should answer with 503 + Retry-After. */
     public static final class ClickHouseException extends IOException {
@@ -69,6 +71,7 @@ public final class ClickHouse {
         this.user = user;
         this.password = password;
         this.database = database;
+        this.statements = new StatementSpans.Target("clickhouse", database);
     }
 
     public static ClickHouse fromConfig(Config cfg) {
@@ -135,6 +138,18 @@ public final class ClickHouse {
     }
 
     private byte[] send(String sql, Map<String, Object> params, byte[] data, Map<String, String> settings) throws IOException {
+        StatementSpans.Execution execution = statements.start(sql);
+        try {
+            byte[] answer = request(sql, params, data, settings);
+            execution.executed(null);
+            return answer;
+        } catch (IOException | RuntimeException e) {
+            execution.executed(e);
+            throw e;
+        }
+    }
+
+    private byte[] request(String sql, Map<String, Object> params, byte[] data, Map<String, String> settings) throws IOException {
         Map<String, String> q = new LinkedHashMap<>();
         q.put("database", database);
         q.put("date_time_input_format", "best_effort");
@@ -185,7 +200,7 @@ public final class ClickHouse {
             boolean transientError = (code != null && TRANSIENT_CODES.contains(code)
                     && !(code == 252 && raw.contains("partitions for single INSERT block")))
                     || (code == null && Set.of(429, 502, 503, 504).contains(response.statusCode()));
-            throw new ClickHouseException(raw.length() > 400 ? raw.substring(0, 400) : raw, code, transientError);
+            throw new ClickHouseException(DriverErrors.clickHouse(code, raw), code, transientError);
         }
         return response.body();
     }

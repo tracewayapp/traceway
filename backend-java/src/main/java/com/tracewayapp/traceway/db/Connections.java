@@ -35,7 +35,7 @@ public final class Connections {
     /** The main SQLite database: one connection, WAL, foreign keys, 5 s busy timeout. */
     public static Database openSqliteMain(Config cfg) {
         String path = sqlitePath(cfg);
-        HikariDataSource ds = sqlite(path, false, cfg, 1, "main");
+        DataSource ds = sqlite(path, false, cfg, 1, "main");
         Log.logf("SQLite database opened at %s", path);
         return new Database("main", Dialect.SQLITE, ds, Database.TimeText.GO_STRING);
     }
@@ -44,7 +44,7 @@ public final class Connections {
     public static Database openSqliteTelemetry(Config cfg) {
         String path = sqlitePath(cfg);
         String telemetry = path.equals(":memory:") ? ":memory:" : trimDb(path) + "_telemetry.db";
-        HikariDataSource ds = sqlite(telemetry, true, cfg, path.equals(":memory:") ? 1 : TELEMETRY_MAX_OPEN_CONNS, "telemetry");
+        DataSource ds = sqlite(telemetry, true, cfg, path.equals(":memory:") ? 1 : TELEMETRY_MAX_OPEN_CONNS, "telemetry");
         Log.logf("SQLite telemetry database opened at %s (page cache: %d MB per connection, up to %d connections)",
                 telemetry, telemetryCacheMB(cfg), TELEMETRY_MAX_OPEN_CONNS);
         return new Database("telemetry", Dialect.SQLITE, ds, Database.TimeText.FIXED_NANO);
@@ -58,7 +58,7 @@ public final class Connections {
         return Config.sizeMB(cfg.sqliteCacheSizeMB, DEFAULT_TELEMETRY_CACHE_MB) / (1024 * 1024);
     }
 
-    private static HikariDataSource sqlite(String path, boolean telemetry, Config cfg, int max, String name) {
+    private static DataSource sqlite(String path, boolean telemetry, Config cfg, int max, String name) {
         SQLiteConfig sc = new SQLiteConfig();
         sc.setJournalMode(SQLiteConfig.JournalMode.WAL);
         sc.setBusyTimeout(5000);
@@ -81,7 +81,7 @@ public final class Connections {
         hc.setConnectionTimeout(TimeUnit.HOURS.toMillis(1));
         hc.setMaxLifetime(0);
         hc.setIdleTimeout(0);
-        return new HikariDataSource(hc);
+        return new InstrumentedDataSource(new HikariDataSource(hc), Dialect.SQLITE, name);
     }
 
     /** PostgreSQL (POSTGRES_*), 25 connections, like {@code initPostgres}. */
@@ -99,7 +99,8 @@ public final class Connections {
         hc.setPoolName("postgres");
         hc.setMaximumPoolSize(25);
         hc.setConnectionTimeout(TimeUnit.MINUTES.toMillis(10));
-        return new Database("main", Dialect.POSTGRES, new HikariDataSource(hc), Database.TimeText.NATIVE);
+        return new Database("main", Dialect.POSTGRES, new InstrumentedDataSource(new HikariDataSource(hc), Dialect.POSTGRES, "main"),
+                Database.TimeText.NATIVE);
     }
 
     /** {@code traceway_telemetry.duckdb} next to the SQLite main database, a bounded read pool. */
@@ -119,14 +120,14 @@ public final class Connections {
         hc.setConnectionTimeout(TimeUnit.MINUTES.toMillis(10));
         hc.setMaxLifetime(0);
         Log.logf("DuckDB telemetry database opened at %s", telemetry);
-        return new DuckDb(primary, new HikariDataSource(hc));
+        return new DuckDb(primary, new InstrumentedDataSource(new HikariDataSource(hc), Dialect.DUCKDB, "telemetry"));
     }
 
     /** A DuckDB database: {@link #primary()} is the connection Appenders are created from. */
     public static final class DuckDb extends DatabaseHolder {
         private final DuckDBConnection primary;
 
-        DuckDb(DuckDBConnection primary, HikariDataSource ds) {
+        DuckDb(DuckDBConnection primary, DataSource ds) {
             super(new Database("telemetry", Dialect.DUCKDB, ds, Database.TimeText.NATIVE));
             this.primary = primary;
         }
@@ -168,54 +169,6 @@ public final class Connections {
                 }
             }
             return c;
-        }
-    }
-
-    private abstract static class DelegatingDataSource implements DataSource {
-        final DataSource inner;
-
-        DelegatingDataSource(DataSource inner) {
-            this.inner = inner;
-        }
-
-        @Override
-        public Connection getConnection(String u, String p) throws SQLException {
-            return getConnection();
-        }
-
-        @Override
-        public PrintWriter getLogWriter() throws SQLException {
-            return inner.getLogWriter();
-        }
-
-        @Override
-        public void setLogWriter(PrintWriter out) throws SQLException {
-            inner.setLogWriter(out);
-        }
-
-        @Override
-        public void setLoginTimeout(int seconds) throws SQLException {
-            inner.setLoginTimeout(seconds);
-        }
-
-        @Override
-        public int getLoginTimeout() throws SQLException {
-            return inner.getLoginTimeout();
-        }
-
-        @Override
-        public Logger getParentLogger() throws SQLFeatureNotSupportedException {
-            return inner.getParentLogger();
-        }
-
-        @Override
-        public <T> T unwrap(Class<T> iface) throws SQLException {
-            return inner.unwrap(iface);
-        }
-
-        @Override
-        public boolean isWrapperFor(Class<?> iface) throws SQLException {
-            return inner.isWrapperFor(iface);
         }
     }
 

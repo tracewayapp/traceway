@@ -1,13 +1,17 @@
 """Signal handling and multiple listener contracts."""
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import json
 import os
 from pathlib import Path
 import secrets
 import socket
 import sqlite3
+import subprocess
 import tempfile
 import threading
+import time
 import unittest
+import zlib
 
 from server import AT,Client,free_port,iso,serve
 from sessions import session, event
@@ -59,6 +63,43 @@ class Shutdown(unittest.TestCase):
             other=Client(extra)
             self.addCleanup(other.conn.close)
             self.assertEqual(other.call('GET','has-organizations'),c.call('GET','has-organizations'))
+
+    def hold_migrations(self):
+        """Both servers wait for the same lock before they migrate."""
+        db=json.loads(os.getenv('TEST_DATABASES','{}'))
+        if db.get('DB_TYPE')!='postgres':
+            lock=self.enterContext(sqlite3.connect(self.path/'traceway.db',isolation_level=None))
+            lock.execute('BEGIN EXCLUSIVE')
+            return lock.rollback
+        key=zlib.crc32(b'public\0schema_migrations\0'+db['POSTGRES_DATABASE'].encode())*1486364155%2**32
+        psql=['psql','-XqAt','-h',db['POSTGRES_HOST'],'-p',db['POSTGRES_PORT'],'-U',db['POSTGRES_USERNAME'],'-d',db['POSTGRES_DATABASE']]
+        lock=subprocess.Popen(psql,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1,
+                              env=dict(os.environ,PGPASSWORD=db['POSTGRES_PASSWORD']))
+        self.addCleanup(lock.stdout.close)
+        self.addCleanup(lock.communicate)
+        lock.stdin.write(f"SELECT 'held' FROM (SELECT pg_advisory_lock({key})) l;\n")
+        self.assertEqual(lock.stdout.readline(),'held\n')
+        return lambda: lock.stdin.write('\\q\n')
+
+    def test_closed_while_migrating(self):
+        """A client is refused at once and goes to another instance, not left waiting for the migrations."""
+        port,errors=free_port(),[]
+        release=self.hold_migrations()
+        def knock():
+            end=time.monotonic()+3
+            while time.monotonic()<end:
+                try:
+                    socket.create_connection(('127.0.0.1',port),timeout=1).close()
+                    errors.append('connected')
+                except OSError as e:
+                    errors.append(type(e).__name__)
+                time.sleep(.05)
+            release()
+        thread=threading.Thread(target=knock)
+        thread.start()
+        self.addCleanup(thread.join)
+        with serve(os.environ['SERVER'],self.path,self.secret,settings={'PORTS':f'{port},{{port}}'}):
+            self.assertEqual(set(errors),{'ConnectionRefusedError'})
 
     def test_handoff(self):
         target=self.enterContext(ThreadingHTTPServer(('127.0.0.1',0),Target))

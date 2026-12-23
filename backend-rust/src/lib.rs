@@ -1496,51 +1496,77 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
     res
 }
 
-// Like Go's net.Listen(":port"): one dual-stack socket, IPv4-only where IPv6 is unavailable.
-fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
-    use std::os::fd::FromRawFd;
-    let v6 = unsafe {
+// Like Go's net.Listen(":port"): one dual-stack socket, IPv4-only where IPv6 is unavailable. It takes
+// no connection before `open`: while the server migrates, a client is refused and tries another
+// instance or comes back, instead of waiting for an answer.
+fn reserve(port: u16) -> std::io::Result<std::net::TcpListener> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let socket = |family| unsafe {
         libc::socket(
-            libc::AF_INET6,
+            family,
             libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
             0,
         )
     };
-    if v6 < 0 {
-        let listener = std::net::TcpListener::bind(("0.0.0.0", port))?;
-        listener.set_nonblocking(true)?;
-        return tokio::net::TcpListener::from_std(listener);
+    let mut fd = socket(libc::AF_INET6);
+    let v6 = fd >= 0;
+    if !v6 {
+        fd = socket(libc::AF_INET);
     }
-    let socket = unsafe { std::net::TcpListener::from_raw_fd(v6) };
-    let set = |level, name, value: libc::c_int| {
-        let r = unsafe {
-            libc::setsockopt(
-                v6,
-                level,
-                name,
-                (&value as *const libc::c_int).cast(),
-                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-            )
-        };
-        if r < 0 {
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a new descriptor nothing else owns.
+    let socket = unsafe { std::net::TcpListener::from_raw_fd(fd) };
+    let check = |result: libc::c_int| {
+        if result < 0 {
             Err(std::io::Error::last_os_error())
         } else {
             Ok(())
         }
     };
-    set(libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
-    set(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 0)?;
-    let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
-    addr.sin6_family = libc::AF_INET6 as libc::sa_family_t;
-    addr.sin6_port = port.to_be();
-    let bound = unsafe {
-        libc::bind(
-            v6,
-            (&addr as *const libc::sockaddr_in6).cast(),
-            std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
-        )
+    let set = |level, name, value: libc::c_int| {
+        check(unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                level,
+                name,
+                (&value as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        })
     };
-    if bound < 0 || unsafe { libc::listen(v6, 1024) } < 0 {
+    set(libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    if v6 {
+        set(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 0)?;
+        let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+        addr.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+        addr.sin6_port = port.to_be();
+        check(unsafe {
+            libc::bind(
+                socket.as_raw_fd(),
+                (&addr as *const libc::sockaddr_in6).cast(),
+                std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+            )
+        })?;
+    } else {
+        let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        addr.sin_family = libc::AF_INET as libc::sa_family_t;
+        addr.sin_port = port.to_be();
+        check(unsafe {
+            libc::bind(
+                socket.as_raw_fd(),
+                (&addr as *const libc::sockaddr_in).cast(),
+                std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+            )
+        })?;
+    }
+    Ok(socket)
+}
+
+fn open(socket: std::net::TcpListener) -> std::io::Result<tokio::net::TcpListener> {
+    use std::os::fd::AsRawFd;
+    if unsafe { libc::listen(socket.as_raw_fd(), 1024) } < 0 {
         return Err(std::io::Error::last_os_error());
     }
     tokio::net::TcpListener::from_std(socket)
@@ -1629,22 +1655,22 @@ async fn serve(
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or("80,8082".into());
-    let mut listeners = vec![];
+    let mut reserved = vec![];
     for value in ports.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let Ok(port) = value.parse::<u16>() else {
             monitoring::log(&format!("WARNING: not listening on :{value}: invalid port"));
             continue;
         };
-        match listen(port) {
-            Ok(listener) => listeners.push(listener),
+        match reserve(port) {
+            Ok(socket) => reserved.push(socket),
             Err(e) => monitoring::log(&format!("WARNING: not listening on :{port}: {e}")),
         }
     }
     anyhow::ensure!(
-        !listeners.is_empty(),
+        !reserved.is_empty(),
         "could not listen on any port in PORTS"
     );
-    let port = listeners[0].local_addr()?.port();
+    let port = reserved[0].local_addr()?.port();
     let expected = if cfg!(feature = "pgch") {
         "postgres"
     } else {
@@ -1719,6 +1745,21 @@ async fn serve(
     backfill::run(&app)?;
     drop(heartbeat);
     bootstrap::apply(&app)?;
+    let mut listeners = vec![];
+    for socket in reserved {
+        let addr = socket.local_addr()?;
+        match open(socket) {
+            Ok(listener) => listeners.push(listener),
+            Err(e) => monitoring::log(&format!("WARNING: not listening on {addr}: {e}")),
+        }
+    }
+    anyhow::ensure!(
+        !listeners.is_empty(),
+        "could not listen on any port in PORTS"
+    );
+    // Before the workers take leases and claim runs, which only a clean stop hands back.
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     monitor::runner::start(&app)?;
     start_progress(&app);
     monitoring::log(if env::var("SMTP_ENABLED").as_deref() == Ok("true") {
@@ -1764,10 +1805,9 @@ async fn serve(
         servers.spawn(http1::serve(listener, service.clone(), stop.clone()));
     }
     systemd::ready();
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let signal = tokio::select! {
         _=term.recv()=>Some(libc::SIGTERM),
-        _=tokio::signal::ctrl_c()=>Some(libc::SIGINT),
+        _=interrupt.recv()=>Some(libc::SIGINT),
         Some(result)=servers.join_next()=>{result?; None}
     };
     let seconds = env::var("SHUTDOWN_TIMEOUT_SECONDS")

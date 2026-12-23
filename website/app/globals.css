@@ -1,4 +1,7 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source "../app";
+@source "../components";
+@source "../lib";
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
@@ -28,7 +31,7 @@
   --fg-0: #f4f6fb;
   --fg-1: #c9d0dd;
   --fg-2: #8a93a6;
-  --fg-3: #5a6374;
+  --fg-3: #7e889c;
 
   /* Accent: the docs' cobalt. --cobalt fills (bars, underlines, borders);
      --a1 and --a2 are cobalt as text, lighter on dark surfaces because #1f4fe0
@@ -58,11 +61,10 @@
   --blue-bright: #7b98ff;
   --blue-deep: #1f4fe0;
 
-  /* Fonts are self-hosted through @fontsource (imported in layout.tsx): fetching
-     them from Google Fonts at build time made the deploy depend on its response. */
-  --font-display: "JetBrains Mono Variable", "IBM Plex Mono", ui-monospace, monospace;
-  --font-mono: "IBM Plex Mono", "JetBrains Mono Variable", ui-monospace, monospace;
-  --font-body: var(--font-inter), "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  /* Fonts are self-hosted via next/font/local in layout.tsx from @fontsource packages. */
+  --font-display: var(--font-jetbrains-mono), var(--font-ibm-plex-mono), ui-monospace, monospace;
+  --font-mono: var(--font-ibm-plex-mono), var(--font-jetbrains-mono), ui-monospace, monospace;
+  --font-body: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   /* Radius */
   --radius: 6px;
@@ -303,7 +305,7 @@
     --fg-0: #0b0e16;
     --fg-1: #353d4e;
     --fg-2: #5d6678;
-    --fg-3: #8a93a6;
+    --fg-3: #5a6375;
     --a2: #1f4fe0;
     --a1: #1f4fe0;
     --blue: #1f4fe0;
@@ -492,7 +494,7 @@
     --fg-0: #f4f6fb;
     --fg-1: #c9d0dd;
     --fg-2: #8a93a6;
-    --fg-3: #5a6374;
+    --fg-3: #7e889c;
     --a2: #7b98ff;
     --a1: #7b98ff;
     --blue: #7b98ff;
@@ -513,7 +515,7 @@
     --fg-0: #f4f6fb;
     --fg-1: #c9d0dd;
     --fg-2: #8a93a6;
-    --fg-3: #5a6374;
+    --fg-3: #7e889c;
     --a2: #7b98ff;
     --a1: #7b98ff;
     --blue: #7b98ff;
@@ -611,7 +613,7 @@
     --hair-2: rgba(255, 255, 255, 0.12);
     --fg-1: #e3e7ef;
     --fg-2: #aab2c3;
-    --fg-3: #7f8899;
+    --fg-3: #8d96ab;
     --a1: var(--blue-deep);
     --a2: var(--blue-bright);
   }
@@ -967,6 +969,7 @@
   .b-sm {
     grid-column: span 2;
   }
+  .b h3,
   .b h4 {
     font-family: var(--font-display);
     font-weight: 600;
@@ -2343,7 +2346,6 @@
 }
 @keyframes hero-rise {
   from {
-    opacity: 0;
     transform: translateY(var(--hero-rise));
   }
 }

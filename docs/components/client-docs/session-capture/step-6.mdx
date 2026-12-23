@@ -5,8 +5,7 @@ A rule changes what a group of browsers collects while the app runs. It holds th
    <img
      src="/session-capture/data-collection.png"
      alt="The Data Collection page of a project: the rules, each with its targeting and its effect on one line and an enable switch, the Preview and New Rule buttons, and the captures below"
-     style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }}
-   />
+     style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }} width={2720} height={1480} decoding="async" fetchPriority="high" />
 
 2. Click **New Rule**. The rule editor has four steps: **What to record**, **When to upload**, **Who** and **Review**.
 3. On **What to record**, pick **Every session, in full** to record every session of the matching browsers, replay included. The other choices are **Errors with context** (what the SDK does by default), **Errors only**, **Signal by signal** and **No change**. **Signal by signal** sets each signal and **Replay** to **Off**, **Kept** (on the browser until an upload moment), **Sent** (as it happens) or **Unchanged**. **More settings** holds **Replay images** (**Off**, **Wi-Fi only** or **Always**) and **Healthy session sample (%)**.
@@ -14,8 +13,7 @@ A rule changes what a group of browsers collects while the app runs. It holds th
    <img
      src="/remote-config/rule-step-record.png"
      alt="What to record on a new rule: Every session, in full is picked, above Errors with context, Errors only, Signal by signal and No change"
-     style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }}
-   />
+     style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }} width={1200} height={1660} decoding="async" loading="lazy" />
 
 4. On **When to upload**, add the recording triggers of [Step 4](#record-a-journey-with-a-trigger). The built-in error clip is the box **An error happens**. With every signal **Sent**, this step is not needed and **Next** skips it.
 5. On **Who**, keep **Every device**, or pick **Only some devices** and add the conditions a browser must match: a key such as `service.version`, `browser.name`, `user.id` or an attribute you set, an operator (**equals**, **is one of**, **version matches**, ...) and a value. **Only … % of the matching devices** limits the rule to a share of them, and a browser stays in or out as long as the share does not drop.
@@ -23,8 +21,7 @@ A rule changes what a group of browsers collects while the app runs. It holds th
    <img
      src="/session-capture/rule-step-who.png"
      alt="Who: Only some devices, with the condition deployment.environment.name equals production and 50% of the matching devices"
-     style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }}
-   />
+     style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }} width={1200} height={1560} decoding="async" loading="lazy" />
 
 6. On **Review**, check the **Name** and the summary. **Edit as JSON** edits the whole document: fields the steps do not show, such as `replay.sessionSampleRate` and `replay.maskAllInputs`, are set there.
 7. Click **New Rule** to save it.

@@ -26,13 +26,13 @@ Agent writes are refused for the whole organization until an owner or admin allo
 2. Scroll to the **Agent Access** card.
 3. Switch on **Allow agent writes**.
 
-<img src="/agent-write-access/agent-access-off.png" alt="The Settings page scrolled to the Agent Access card. The Allow agent writes switch is off, and the Agent activity table below it lists writes from the Write CLI that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/agent-write-access/agent-access-off.png" alt="The Settings page scrolled to the Agent Access card. The Allow agent writes switch is off, and the Agent activity table below it lists writes from the Write CLI that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2720} height={1720} decoding="async" loading="lazy" />
 
 The change applies at once, and switching it off again stops every agent write immediately. Reading is not affected either way.
 
 The same card is the audit log. Once the switch is on, **Agent activity** lists every write an agent makes in the organization: when, who, which credential (the write CLI, a named token, or a named MCP client), which project, the action, and the result. Writes that were refused because the switch was off are listed too. The log keeps 90 days.
 
-<img src="/agent-write-access/agent-access-on.png" alt="The Agent Access card with Allow agent writes switched on, an 'Agent writes are on' warning, and an Agent activity table whose newest rows are writes by a token named incident-bot (four archive and unarchive calls with status 200 and one rejected request with status 400), above earlier writes that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/agent-write-access/agent-access-on.png" alt="The Agent Access card with Allow agent writes switched on, an 'Agent writes are on' warning, and an Agent activity table whose newest rows are writes by a token named incident-bot (four archive and unarchive calls with status 200 and one rejected request with status 400), above earlier writes that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2124} height={2258} decoding="async" loading="lazy" />
 
 <Callout type="info">
   The switch does not give anyone new permissions. An agent acts as the person who logged it in, with that person's role, so the agent of a `readonly` member cannot archive issues or change alerts either. See [Who can do what](#who-can-do-what).
@@ -83,7 +83,7 @@ A client without OAuth can send a [write token](#write-tokens-for-automation) as
 
 Replace `cloud.tracewayapp.com` with your own host if you self-host. The approval page names the client, the account it will act as, and each of your organizations with what the login may do there. It says **Read and write** only where Step 1 is done and your role allows writes; everywhere else the login stays read only:
 
-<img src="/agent-write-access/mcp-write-consent.png" alt="The Connect an AI agent page: Claude Code (traceway-write) wants read and write access to Traceway on your behalf. Signed in as Alex Morgan, alex@acme.com. Acme (Owner, 3 projects) is marked Read and write, Globex (Member, 2 projects) Read only: writes off. A warning that it can change data where the list says read and write, and Approve and Deny buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/agent-write-access/mcp-write-consent.png" alt="The Connect an AI agent page: Claude Code (traceway-write) wants read and write access to Traceway on your behalf. Signed in as Alex Morgan, alex@acme.com. Acme (Owner, 3 projects) is marked Read and write, Globex (Member, 2 projects) Read only: writes off. A warning that it can change data where the list says read and write, and Approve and Deny buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={856} height={1296} decoding="async" loading="lazy" />
 
 After **Approve**, paste the redirect URL into the client as described in [Connect an AI Agent](/learn/ai-agents#paste-the-redirect-url-into-the-client).
 
@@ -122,7 +122,7 @@ traceway-write login --url https://cloud.tracewayapp.com
 
 Use your own URL for a self-hosted instance. The command prints a link and a short code. Open the link on any device, check the account, the organizations and the code, and approve. The page tells you where this login can change data:
 
-<img src="/agent-write-access/write-login-approval.png" alt="The device login page: Traceway Write CLI is requesting read and write access to your Traceway account. Signed in as Alex Morgan, alex@acme.com. Acme is marked Read and write, Globex Read only: writes off. A 'This login can change data' warning, the code to compare with the terminal, and Approve and Deny buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/agent-write-access/write-login-approval.png" alt="The device login page: Traceway Write CLI is requesting read and write access to your Traceway account. Signed in as Alex Morgan, alex@acme.com. Acme is marked Read and write, Globex Read only: writes off. A 'This login can change data' warning, the code to compare with the terminal, and Approve and Deny buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={856} height={1408} decoding="async" loading="lazy" />
 
 **Pick the project** the agent works in:
 
@@ -437,7 +437,7 @@ A per-project role override counts the same way as in the dashboard: a member wh
 
 A script, a CI job or an agent running without a browser logs in with a token instead. In **Account > Personal Access Tokens**, click **New Token** and set **Access** to **Read and write**:
 
-<img src="/agent-write-access/write-token-dialog.png" alt="The New Token dialog on the Account page with Access set to Read and write, a 'Write tokens change shared data' warning, and Expiration set to 30 days" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/agent-write-access/write-token-dialog.png" alt="The New Token dialog on the Account page with Access set to Read and write, a 'Write tokens change shared data' warning, and Expiration set to 30 days" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2200} height={1600} decoding="async" loading="lazy" />
 
 Write tokens start with `tww_`, so they stand out in logs and secret scanners, and they must expire within 90 days. Read tokens start with `twp_` and are the default. The token is shown once.
 

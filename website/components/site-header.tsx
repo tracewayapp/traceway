@@ -165,6 +165,7 @@ function useHoverMenu() {
 function MenuButton({ open, children }: { open: boolean; children: React.ReactNode }) {
   return (
     <button
+      type="button"
       className={cn(
         "inline-flex items-center gap-1.5 h-9 px-3 rounded-md text-[14px] font-medium transition-colors",
         "text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:var(--ink-2)]",
@@ -172,7 +173,6 @@ function MenuButton({ open, children }: { open: boolean; children: React.ReactNo
       )}
       style={{ fontFamily: "var(--font-display)" }}
       aria-expanded={open}
-      aria-haspopup="menu"
     >
       {children}
       <ChevronDown
@@ -206,7 +206,6 @@ function MenuPanel({
         border: "1px solid var(--hair-2)",
         boxShadow: "0 24px 50px -28px rgba(0,0,0,0.8)",
       }}
-      role="menu"
     >
       {children}
     </div>
@@ -272,24 +271,31 @@ export function SiteHeader() {
                   <Link
                     href="/product/embedded-dashboards"
                     onClick={closeProduct}
-                    role="menuitem"
                     className="group hidden overflow-hidden rounded-xl transition-colors lg:block"
                     style={{
                       background: "var(--ink-1)",
                       border: "1px solid var(--hair)",
                     }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src="/images/dashboards-customer-embed.webp"
-                      alt=""
-                      className="block w-full"
-                      style={{
-                        height: 140,
-                        objectFit: "cover",
-                        objectPosition: "left top",
-                      }}
-                    />
+                    {productOpen ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src="/images/dashboards-customer-embed.webp"
+                        alt=""
+                        width={260}
+                        height={140}
+                        loading="lazy"
+                        decoding="async"
+                        className="block w-full"
+                        style={{
+                          height: 140,
+                          objectFit: "cover",
+                          objectPosition: "left top",
+                        }}
+                      />
+                    ) : (
+                      <div style={{ height: 140 }} aria-hidden="true" />
+                    )}
                     <div className="p-4">
                       <MenuEyebrow>Featured</MenuEyebrow>
                       <div
@@ -383,7 +389,6 @@ export function SiteHeader() {
                       key={item.href}
                       href={item.href}
                       onClick={() => setResourcesOpen(false)}
-                      role="menuitem"
                       className="block rounded-md px-3 py-2.5 transition-colors hover:bg-[color:rgba(255,255,255,0.04)]"
                     >
                       <span>
@@ -498,7 +503,6 @@ function NavColumn({
             key={item.href}
             href={item.href}
             onClick={onNavigate}
-            role="menuitem"
             className="-mx-2 block whitespace-nowrap rounded-md px-2 py-[9px] text-[15px] font-medium transition-colors text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:rgba(255,255,255,0.04)]"
             style={{ fontFamily: "var(--font-body)", letterSpacing: "-0.01em" }}
           >

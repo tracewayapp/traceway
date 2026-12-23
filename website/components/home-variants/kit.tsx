@@ -160,6 +160,7 @@ export function Shot({
         alt={alt}
         width={width}
         height={height}
+        sizes="(min-width: 1280px) 1024px, 100vw"
         className="w-full h-auto block"
       />
     </div>
@@ -188,6 +189,7 @@ export function HeroShot({
       alt={alt}
       width={width}
       height={height}
+      sizes="(min-width: 1024px) 58vw, 100vw"
       priority={priority}
       className={`w-full h-auto rounded-[12px] ${className}`}
       style={{

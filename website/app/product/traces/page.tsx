@@ -93,6 +93,7 @@ export default function TracesPage() {
                 alt="Four logs of the failed checkout: charging card, a payment provider timeout after 950 ms, the order failing with a 504 and the gateway returning 502, each with its span"
                 width={2290}
                 height={470}
+                sizes="(min-width: 1024px) 1024px, 100vw"
                 className="w-full h-auto block"
               />
             </div>

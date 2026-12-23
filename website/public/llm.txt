@@ -1,5 +1,7 @@
 # Connect your AI agent to Traceway
 
+> Traceway is an open-source OpenTelemetry observability platform for logs, traces, metrics, errors, and session replay. Follow this guide to connect a coding agent over MCP or the CLI.
+
 Copy the next three lines into your coding agent.
 
   Read https://tracewayapp.com/llm.txt and connect this agent to Traceway.
@@ -171,9 +173,11 @@ paths, ask for a dedicated Traceway hostname.
 
 ## Official guides
 
-- Connect an agent — https://docs.tracewayapp.com/learn/ai-agents
-- MCP troubleshooting — https://docs.tracewayapp.com/learn/mcp
-- Write permissions — https://docs.tracewayapp.com/learn/agent-write-access
-- CLI — https://docs.tracewayapp.com/learn/cli
-- Skills — https://docs.tracewayapp.com/learn/skills
-- Skill files — https://github.com/tracewayapp/skills
+- [Connect an agent](https://docs.tracewayapp.com/learn/ai-agents): Connect coding agents to Traceway over MCP or CLI
+- [MCP troubleshooting](https://docs.tracewayapp.com/learn/mcp): Remote Streamable HTTP and local stdio MCP setup
+- [Write permissions](https://docs.tracewayapp.com/learn/agent-write-access): Scoped write access and organization opt-in
+- [CLI](https://docs.tracewayapp.com/learn/cli): Command-line reference for `traceway` and `traceway-write`
+- [Skills](https://docs.tracewayapp.com/learn/skills): Installing Traceway agent skills
+- [Skill files](https://github.com/tracewayapp/skills): Source repository for Traceway agent skills
+- [Traceway documentation](https://docs.tracewayapp.com): Server, SDK, and product documentation
+- [Traceway Cloud](https://tracewayapp.com/cloud): Managed hosting and pricing

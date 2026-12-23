@@ -7,13 +7,13 @@ description: "Search logs by message, severity and attributes, follow a record t
 
 Logs are time-stamped records emitted by your application as it runs. Traceway ingests OpenTelemetry logs via OTLP/HTTP, indexes them by body, severity, service, trace, and attributes, and links each log back to the trace and span that produced it.
 
-<img src="/logs/logs-overview.png" alt="The Logs page, with log volume by severity charted above the list" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-overview.png" alt="The Logs page, with log volume by severity charted above the list" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3200} height={1800} decoding="async" fetchPriority="high" />
 
 ## Log Volume
 
 The top of the list shows how many logs matched over the selected time range: one bar per time slice, stacked by severity from Fatal at the bottom through Error, Warn, Info, Debug and Trace, plus No level for records that carry none. The header shows the total and a count for each level.
 
-<img src="/logs/logs-volume-chart.png" alt="The log volume chart, with a tooltip showing error, warning and info counts for one minute" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-volume-chart.png" alt="The log volume chart, with a tooltip showing error, warning and info counts for one minute" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2684} height={454} decoding="async" loading="lazy" />
 
 - Each record counts toward the level its badge shows in the table: the severity text when it names a level (`WARNING` and `CRITICAL` included), otherwise the range of its severity number.
 - Every filter and search applies, so the chart always describes the same logs as the list below it.
@@ -56,7 +56,7 @@ If your SDK sends only a severity number (no text), Traceway assigns the text le
 
 The severity dropdown on the Logs page filters by threshold. Picking `WARN+` keeps records with severity number 13 or higher. A text-only warning therefore appears with a warning badge but falls outside that numeric filter.
 
-<img src="/logs/logs-severity-filter.png" alt="Severity threshold dropdown" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-severity-filter.png" alt="Severity threshold dropdown" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1148} height={748} decoding="async" loading="lazy" />
 
 ## Attributes: Resource, Scope, Log
 
@@ -68,7 +68,7 @@ OTel logs carry three layers of attributes, all of which are indexed and searcha
 
 Click any log row to expand it. The expanded view shows the raw body, the linked trace and span IDs, and every attribute from all three layers. Each attribute has a filter toggle, so you can pivot from a single log line to all logs sharing that value in one click.
 
-<img src="/logs/logs-expanded-row.png" alt="Expanded log row with attributes" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-expanded-row.png" alt="Expanded log row with attributes" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3200} height={1800} decoding="async" loading="lazy" />
 
 See [Attributes](/learn/attributes) for the general model used across traces, spans, and logs.
 
@@ -78,7 +78,7 @@ Many logging libraries send structured message templates instead of pre-rendered
 
 Traceway renders these templates inline. Each placeholder is resolved against the log's attributes and the value is highlighted in the message. Hover a highlighted value to see the parameter name it came from.
 
-<img src="/logs/logs-template-tooltip.png" alt="A templated log message with the parameter name shown in a tooltip" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-template-tooltip.png" alt="A templated log message with the parameter name shown in a tooltip" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2620} height={152} decoding="async" loading="lazy" />
 
 A few details:
 
@@ -105,11 +105,11 @@ Click **Add filter** to open the filter dialog. Enter a key with its layer prefi
 
 **Key exists** and **Key does not exist** match on the key alone and take no value: `log.retries` exists keeps the logs that carry a `retries` attribute, whatever its value, and does not exist keeps the others. Value filters that exclude (not equals, not contains) also keep logs without the key.
 
-<img src="/logs/logs-filter-dialog-negative.png" alt="Attribute filter dialog with the Not equals operator selected" style={{ maxWidth: '520px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-filter-dialog-negative.png" alt="Attribute filter dialog with the Not equals operator selected" style={{ maxWidth: '520px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1024} height={744} decoding="async" loading="lazy" />
 
 Active filters show as pills under the search bar. Exclusion pills render the operator in red. Click a pill's key or value to edit it, its operator to switch to another one in place, or its X to remove it.
 
-<img src="/logs/logs-filter-pills-zoom.png" alt="Filter pills: log.Label not equals Labeler, log.NodeId equals 7, and log.retries? exists" style={{ maxWidth: '700px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-filter-pills-zoom.png" alt="Filter pills: log.Label not equals Labeler, log.NodeId equals 7, and log.retries? exists" style={{ maxWidth: '700px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={992} height={72} decoding="async" loading="lazy" />
 
 ### Filtering from a Log Row
 
@@ -117,7 +117,7 @@ Click a row to expand it. The body, trace ID, span ID, scope and every attribute
 
 The filter icon on an attribute tile opens a menu with the value operators, applied to that tile's value, and the two key operators, applied to its key. Once a filter is active the icon turns blue for an including filter and red for an excluding one, with the operator beside it. Choose the active operator again, or **Clear filter**, to remove it. The body, trace ID, span ID and scope tiles filter on an exact match with a single click.
 
-<img src="/logs/logs-attribute-menu.png" alt="The filter menu of an attribute tile, with the six operators and Chart values" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-attribute-menu.png" alt="The filter menu of an attribute tile, with the six operators and Chart values" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={792} height={734} decoding="async" loading="lazy" />
 
 Resource and scope attributes are shown with a `resource.` or `scope.` prefix and log attributes without one. A log attribute whose own key starts with `resource.` or `scope.` is shown as `log.<key>`, so a filter made from it matches the log attribute, not a resource attribute of a similar name.
 
@@ -127,11 +127,11 @@ When an attribute holds a number, its menu also offers **Chart values**. A chart
 
 **Over time** draws one line per statistic for each time slice: the average, the median (P50), P95 and P99, the minimum, the maximum, the sum and the count of values. Average and maximum are shown by default, and the buttons above the chart switch the others on and off. Hover the chart to read every line for one slice, and drag across it to zoom the page to that stretch of time, as on the [volume chart](#log-volume). A slice without any value leaves a gap.
 
-<img src="/logs/logs-attribute-chart.png" alt="The TimerSend attribute charted over time, with average, P95 and maximum lines and a tooltip" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-attribute-chart.png" alt="The TimerSend attribute charted over time, with average, P95 and maximum lines and a tooltip" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2300} height={548} decoding="async" loading="lazy" />
 
 **Distribution** counts the values in bins with round edges, and marks P50, P95 and P99. An attribute that only ever holds whole numbers, such as a count, gets one bin per number when the range is small enough.
 
-<img src="/logs/logs-attribute-distribution.png" alt="The distribution of TimerSend values, with P50, P95 and P99 marked" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-attribute-distribution.png" alt="The distribution of TimerSend values, with P50, P95 and P99 marked" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2300} height={552} decoding="async" loading="lazy" />
 
 - A value is charted when it is a number written the way JSON writes one: `12`, `-3.5` or `1e3`. Text such as `timeout`, forms such as `007` or ` 12`, and values too large to be a number (an id such as `4e98213` reads as 4 followed by 98,213 zeros) are left out, and a note under the chart says how many values were.
 - The header shows how many values were charted, with their minimum, average and maximum (and P50 and P95 for a distribution).
@@ -142,7 +142,7 @@ When an attribute holds a number, its menu also offers **Chart values**. A chart
 
 **Saved filters**, at the right of the filter pills, keeps the filters you use often. **Save current filters** stores the search, the severity, the service and attribute filters and an open chart under a name. Tick **Include the time range** to store the range too; without it, a saved filter applies to whatever range is selected when you open it.
 
-<img src="/logs/logs-saved-filters.png" alt="The saved filters menu, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-saved-filters.png" alt="The saved filters menu, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={832} height={598} decoding="async" loading="lazy" />
 
 - Saved filters belong to the project and are shared with everyone who can open it. Members with read-only access can apply them but not save, change or delete them.
 - Click a saved filter to apply it. While the page shows exactly what a saved filter selects, the button carries its name.
@@ -154,7 +154,7 @@ When an attribute holds a number, its menu also offers **Chart values**. A chart
 
 The **Live** button next to the time range picker turns the Logs page into a live tail. While it is on, Traceway polls for new records every few seconds and prepends them to the list, so you can watch logs arrive as you exercise your system.
 
-<img src="/logs/logs-live-button-zoom.png" alt="The Live button, active" style={{ maxWidth: '400px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/logs/logs-live-button-zoom.png" alt="The Live button, active" style={{ maxWidth: '400px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={594} height={144} decoding="async" loading="lazy" />
 
 A few details worth knowing:
 

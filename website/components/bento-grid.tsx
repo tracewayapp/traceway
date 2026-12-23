@@ -49,7 +49,7 @@ export function BentoCell({
               <Icon className="h-4 w-4" strokeWidth={2} />
             </div>
           ) : null}
-          {title ? <h4>{title}</h4> : null}
+          {title ? <h3>{title}</h3> : null}
         </div>
       )}
       {description ? <p>{description}</p> : null}

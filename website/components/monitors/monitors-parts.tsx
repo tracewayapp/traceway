@@ -160,7 +160,9 @@ export function Shot({
         alt={alt ?? img.alt}
         width={img.width}
         height={img.height}
+        sizes="(min-width: 1280px) 1024px, 100vw"
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className="block h-auto w-full"
       />
     </div>
@@ -194,6 +196,7 @@ export function Crop({
         width={img.width}
         height={img.height}
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className="absolute block h-auto max-w-none"
         style={{
           width: `${(img.width / rect.w) * 100}%`,
@@ -241,6 +244,7 @@ export function CenteredShot({
         alt={img.alt}
         width={img.width}
         height={img.height}
+        sizes={`(min-width: 768px) ${max}px, 100vw`}
         className="block h-auto w-full rounded-[10px]"
         style={{ maxWidth: max, border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(0, 0, 0, 0.25)" }}
       />

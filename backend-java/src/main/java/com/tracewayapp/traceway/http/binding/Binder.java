@@ -160,6 +160,7 @@ public final class Binder {
         for (RecordComponent rc : value.getClass().getRecordComponents()) {
             Object field;
             try {
+                rc.getAccessor().setAccessible(true);
                 field = rc.getAccessor().invoke(value);
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);

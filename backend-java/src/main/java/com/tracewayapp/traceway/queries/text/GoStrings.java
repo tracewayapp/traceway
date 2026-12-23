@@ -51,6 +51,21 @@ public final class GoStrings {
         return n;
     }
 
+    /** {@code strconv.ParseInt(s, 10, 64)}, null when it returns an error. */
+    public static Long tryParseLong(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if ((c < '0' || c > '9') && (i > 0 || c != '+' && c != '-')) {
+                return null;
+            }
+        }
+        try {
+            return Long.parseLong(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /** {@code strings.ContainsAny}, for characters of the basic plane. */
     public static boolean containsAny(String s, String characters) {
         for (int i = 0; i < characters.length(); i++) {

@@ -2,9 +2,11 @@ package com.tracewayapp.traceway.queries.text;
 
 import com.google.re2j.Pattern;
 import com.google.re2j.PatternSyntaxException;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.IntFunction;
 
 /**
  * A regular expression with the semantics and error texts of Go's {@code regexp} package. RE2/J is a port of that
@@ -91,6 +93,38 @@ public final class GoRegex {
         return pattern.matcher(s).find();
     }
 
+    /**
+     * {@code FindAllStringSubmatchIndex}: up to {@code limit} matches as the start and end of the match and of each group,
+     * -1 for a group without one. Unlike {@link java.util.regex.Matcher}, no empty match follows directly on a match.
+     */
+    public List<int[]> findAll(String s, int limit) {
+        List<int[]> found = new ArrayList<>();
+        com.google.re2j.Matcher matcher = pattern.matcher(s);
+        int position = 0;
+        int previousEnd = -1;
+        while (found.size() < limit && position <= s.length() && matcher.find(position)) {
+            int start = matcher.start();
+            int end = matcher.end();
+            boolean accepted = true;
+            if (end == position) {
+                accepted = start != previousEnd;
+                position = end < s.length() ? end + Character.charCount(s.codePointAt(end)) : end + 1;
+            } else {
+                position = end;
+            }
+            previousEnd = end;
+            if (accepted) {
+                int[] groups = new int[2 * matcher.groupCount() + 2];
+                for (int i = 0; i <= matcher.groupCount(); i++) {
+                    groups[2 * i] = matcher.start(i);
+                    groups[2 * i + 1] = matcher.end(i);
+                }
+                found.add(groups);
+            }
+        }
+        return found;
+    }
+
     /** The RE2/J pattern, for submatches. Only patterns from {@link #compile} always have one. */
     public Pattern pattern() {
         return pattern;
@@ -98,6 +132,15 @@ public final class GoRegex {
 
     /** {@code Regexp.Expand}: the template with {@code $1}, {@code $name} and {@code ${name}} replaced by submatches. */
     public String expand(String template, com.google.re2j.Matcher match) {
+        return expand(template, match.groupCount(), match::group);
+    }
+
+    /** {@link #expand(String, com.google.re2j.Matcher)} for a match of {@link #findAll}. */
+    public String expand(String template, String s, int[] groups) {
+        return expand(template, groups.length / 2 - 1, i -> groups[2 * i] < 0 ? null : s.substring(groups[2 * i], groups[2 * i + 1]));
+    }
+
+    private String expand(String template, int count, IntFunction<String> group) {
         StringBuilder out = new StringBuilder();
         int i = 0;
         while (i < template.length()) {
@@ -125,7 +168,7 @@ public final class GoRegex {
                 i++;
                 continue;
             }
-            appendGroup(out, template.substring(start, end), match);
+            appendGroup(out, template.substring(start, end), count, group);
             i = brace ? end + 1 : end;
         }
         return out.append(template, i, template.length()).toString();
@@ -135,14 +178,14 @@ public final class GoRegex {
         return c == '_' || Character.isLetter(c) || Character.getType(c) == Character.DECIMAL_DIGIT_NUMBER;
     }
 
-    private void appendGroup(StringBuilder out, String name, com.google.re2j.Matcher match) {
+    private void appendGroup(StringBuilder out, String name, int count, IntFunction<String> group) {
         String value = null;
         int number = groupNumber(name);
         if (number >= 0) {
-            value = number <= match.groupCount() ? match.group(number) : null;
+            value = number <= count ? group.apply(number) : null;
         } else {
             Integer index = pattern.namedGroups().get(name);
-            value = index == null ? null : match.group(index);
+            value = index == null ? null : group.apply(index);
         }
         if (value != null) {
             out.append(value);

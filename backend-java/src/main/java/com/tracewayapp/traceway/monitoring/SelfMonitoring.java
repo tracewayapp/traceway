@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.monitoring;
 
-import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.net.HostPort;
@@ -105,8 +104,9 @@ public final class SelfMonitoring implements Handler {
                 Monitoring.record(span, error);
             }
         } catch (Exception | Error e) {
+            // Where a Go handler aborts with an error, a Java one throws it.
+            c.error(e);
             Monitoring.record(span, e);
-            Log.logf("ERROR: panic recovered: %s", StackTraces.format(e));
             if (c.written()) {
                 c.abort();
             } else {

@@ -5,7 +5,6 @@ import com.tracewayapp.traceway.queries.QueryError;
 import com.tracewayapp.traceway.queries.promql.engine.Annotation;
 import com.tracewayapp.traceway.queries.promql.engine.Annotations;
 import com.tracewayapp.traceway.queries.promql.engine.Engine;
-import com.tracewayapp.traceway.queries.promql.engine.EngineOptions;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.promql.engine.QueryException;
 import com.tracewayapp.traceway.queries.promql.engine.SelectorTimes;
@@ -14,8 +13,6 @@ import com.tracewayapp.traceway.queries.promql.labels.Label;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.promql.parser.Expr;
-import com.tracewayapp.traceway.queries.promql.parser.ParseException;
-import com.tracewayapp.traceway.queries.promql.parser.PromqlParser;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import com.tracewayapp.traceway.queries.sql.StoreException;
 import java.time.Duration;
@@ -30,8 +27,6 @@ import java.util.TreeSet;
 final class MetricEngine {
     static final long DEFAULT_LOOKBACK = Duration.ofMinutes(5).toMillis();
 
-    private static final int MAX_SAMPLES_HELD = 10_000_000;
-    private static final Engine ENGINE = new Engine(new EngineOptions(MAX_SAMPLES_HELD, range -> ReadPlan.SUBQUERY_STEP));
 
     private final MetricStore store;
     private final ReadLimits limits;
@@ -70,7 +65,14 @@ final class MetricEngine {
         SeriesSource source = new MetricSource(store, limits, new MetricSource.Scope(request.projectId(), plan.resolution(),
             span.start(), span.end(), request.counters() == null ? Set.of() : request.counters(),
             request.requireDistinctCounters(), MetricNames.of(expr)), interruption);
-        Engine.Result result = execute(expr, start, end, step, plan.lookback(), source, interruption);
+        Engine.Result result;
+        try {
+            result = PromqlRun.execute(expr, start, end, step, plan.lookback(), source, interruption);
+        } catch (QueryError e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw classify(e, interruption);
+        }
         Annotations.Messages messages = result.annotations().messages(request.query(), 10, 10);
         List<String> warnings = new ArrayList<>(plan.notes());
         warnings.addAll(messages.warnings());
@@ -79,28 +81,6 @@ final class MetricEngine {
 
     private static Interruption bounded(Interruption outer) {
         return outer == null ? Interruption.after(PromQuery.TIMEOUT) : outer.within(PromQuery.TIMEOUT);
-    }
-
-    /** Evaluates an expression over any source of series; a step of 0 is an instant query at {@code end}. */
-    static Engine.Result execute(
-        Expr expr, long start, long end, long step, long lookback, SeriesSource source, Interruption interruption
-    ) {
-        Expr query;
-        try {
-            // Parsed again so that positions are those of the query with the filters added, as Prometheus reports them.
-            query = PromqlParser.parse(expr.toString());
-            if (step != 0) {
-                Engine.requireRangeable(query);
-            }
-        } catch (ParseException | QueryException e) {
-            throw QueryError.badData(e.getMessage());
-        }
-        try {
-            return step == 0 ? ENGINE.instant(query, end, lookback, source, interruption)
-                : ENGINE.range(query, start, end, step, lookback, source, interruption);
-        } catch (RuntimeException e) {
-            throw classify(e, interruption);
-        }
     }
 
     private static QueryError classify(RuntimeException e, Interruption interruption) {

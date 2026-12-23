@@ -196,7 +196,7 @@ it is a no-op until `MONITORING_TRACEWAY_URL` is set, so call it unconditionally
 | `traceway.RunTask(ctx, "outbox.drain", fn)` | `Monitoring.runTask("outbox.drain", () -> drain())` (rethrows what it throws, already reported) |
 | `traceway.SkipTask(ctx)` | `Monitoring.skipTask()` |
 | `traceway.CaptureException(fmt.Errorf("x: %w", err))` | `Log.error("x", e)` (stdout and an issue) or `Monitoring.captureException("x", e)` (issue only) |
-| `traceway.CaptureExceptionContext(ctx, err)` | `Monitoring.captureOnSpan("x", e)`: marks the current task or request failed |
+| `traceway.CaptureExceptionContext(ctx, err)` | `Log.errorOnSpan("x", e)` or `Monitoring.captureOnSpan("x", e)`: marks the current task or request failed |
 | `traceway.CaptureMessage(text)` | `Monitoring.captureMessage(text)` |
 | `ctx, span := traceway.StartSpan(ctx, "loading x"); defer span.End()` | `try (var _ = Monitoring.startSpan("loading x")) { ... }` |
 | `traceway.SetAttribute(ctx, k, v)` | `Monitoring.setAttribute(k, v)` (or `.set(k, v)` on a started span) |

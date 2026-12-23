@@ -53,20 +53,36 @@ public final class Log {
     }
 
     /**
-     * A failure the server carries on from ({@code traceway.CaptureException}): the stack on stdout and an issue in
-     * self-monitoring. Without a throwable it is an error line.
+     * A failure the server carries on from ({@code traceway.CaptureException}): on stdout, and in self-monitoring as an
+     * issue of its own.
+     *
+     * @param t null when there is no exception behind the failure
      */
     public static void error(String message, Throwable t) {
-        if (t == null) {
-            exported("ERROR: " + message, Map.of());
-            return;
-        }
         localError(message, t);
-        Monitoring.captureException(message, t);
+        if (t == null) {
+            Monitoring.captureException(new IllegalStateException(message));
+        } else {
+            Monitoring.captureException(message, t);
+        }
+    }
+
+    /** As {@link #error}, but on the current task or request, marking it failed ({@code CaptureExceptionContext}). */
+    public static void errorOnSpan(String message, Throwable t) {
+        localError(message, t);
+        if (t == null) {
+            Monitoring.captureOnSpan(new IllegalStateException(message));
+        } else {
+            Monitoring.captureOnSpan(message, t);
+        }
     }
 
     /** A failure on stdout only, for one that self-monitoring already records on its request. */
     public static void localError(String message, Throwable t) {
+        if (t == null) {
+            line("ERROR: " + message);
+            return;
+        }
         StringWriter sw = new StringWriter();
         t.printStackTrace(new PrintWriter(sw));
         line("ERROR: " + message + ": " + t + "\n" + sw);

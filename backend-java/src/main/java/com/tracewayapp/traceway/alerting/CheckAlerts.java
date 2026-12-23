@@ -14,7 +14,11 @@ public final class CheckAlerts {
      * @param errorMsg the probe error of a check that went down
      */
     public record Transition(int checkId, UUID projectId, String checkName, int consecutiveFailures, String to,
-                             String errorMsg) {}
+                             String errorMsg) {
+        boolean recovered() {
+            return to.equals("up");
+        }
+    }
 
     /**
      * Schedules every {@code check_down} rule of the project inside the transaction that records the transition: an

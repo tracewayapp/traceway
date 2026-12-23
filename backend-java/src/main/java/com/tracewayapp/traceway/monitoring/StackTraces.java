@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 final class StackTraces {
     private static final String CTX_NEXT = "com.tracewayapp.traceway.http.Ctx.next";
     private static final List<String> HIDDEN_CLASSES = List.of(
-            "com.tracewayapp.traceway.monitoring.", "jdk.proxy", "jdk.internal.reflect.", "java.lang.reflect.",
+            "com.tracewayapp.traceway.monitoring.", "com.tracewayapp.traceway.config.Log", "jdk.proxy", "jdk.internal.reflect.", "java.lang.reflect.",
             "io.opentelemetry.");
     private static final Pattern LAMBDA_NUMBER = Pattern.compile("^(lambda\\$.*)\\$\\d+$");
 

@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.io.Content;
+import org.eclipse.jetty.io.SocketChannelEndPoint;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 
@@ -12,6 +13,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -493,6 +495,26 @@ public final class Ctx {
         public void write(byte[] b, int off, int len) throws IOException {
             out.write(b, off, len);
             count += len;
+        }
+    }
+
+    /**
+     * Whether the client closed the connection, for a handler that waits before it does something for the client. Asks
+     * the socket, since Jetty only notices while it reads. Call it after the body was read. A byte that arrives now is a
+     * pipelined request; it is lost, so the connection closes after this answer and the client sends it again.
+     */
+    public boolean clientGone() {
+        if (!(request.getConnectionMetaData().getConnection().getEndPoint() instanceof SocketChannelEndPoint endPoint)) {
+            return false;
+        }
+        try {
+            int read = endPoint.getChannel().read(ByteBuffer.allocate(1));
+            if (read > 0) {
+                closeConnection();
+            }
+            return read < 0;
+        } catch (IOException e) {
+            return true;
         }
     }
 

@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.alerting;
 
+import com.tracewayapp.traceway.ingest.ReportEvent;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,15 @@ public final class EventAlerts {
     /** {@code hooks.AiTraceInfo}. */
     public record ReportedAiTrace(String traceName, double totalCost, String conversationId, String userId,
                                   boolean flagged, List<String> flaggedTerms) {}
+
+    /** Subscribed to {@code ReportHooks}: the alert's view of a stored upload. */
+    static void onStored(ReportEvent event) {
+        onReport(new Report(event.projectId(), event.exceptionHashes(), event.exceptions().stream()
+                .map(e -> new ReportedException(e.id(), e.projectId(), e.traceId(), e.spanId(), e.exceptionHash(), e.stackTrace(),
+                        e.recordedAt(), e.attributes(), e.appVersion(), e.serverName())).toList(),
+                event.aiTraces().stream().map(t -> new ReportedAiTrace(t.traceName(), t.totalCost(), t.conversationId(), t.userId(),
+                        t.flagged(), t.flaggedTerms())).toList()));
+    }
 
     /** Evaluates the project's event rules in the background; a batch without errors or AI calls is ignored. */
     public static void onReport(Report event) {

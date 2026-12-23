@@ -105,8 +105,8 @@ class InstrumentedDataSourceTest {
 
         var reads = recorder.spans().stream().filter(s -> s.getName().equals("SELECT items")).toList();
         assertEquals(2, reads.size(), "the open read, and the nested ones folded together");
-        assertEquals(2, TestSpans.number(reads.getFirst(), "db.operation.batch.size"));
-        assertNull(TestSpans.number(reads.getLast(), "db.operation.batch.size"));
+        assertEquals(2, TestSpans.number(reads.getLast(), "db.operation.batch.size"));
+        assertNull(TestSpans.number(reads.getFirst(), "db.operation.batch.size"));
     }
 
     @Test

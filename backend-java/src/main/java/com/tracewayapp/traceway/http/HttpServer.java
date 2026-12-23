@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.http;
 
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import org.eclipse.jetty.http.HttpCompliance;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
@@ -86,6 +87,7 @@ public final class HttpServer {
                 connector.open();
             } catch (Exception e) {
                 Log.logf("WARNING: not listening on :%s: %s", port, e.getMessage() == null ? e.toString() : e.getMessage());
+                Monitoring.captureException(new IOException("could not listen on :" + port, e));
                 continue;
             }
             server.addConnector(connector);

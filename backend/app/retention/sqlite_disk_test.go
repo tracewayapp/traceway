@@ -105,9 +105,11 @@ func TestRunSQLiteRetention_FileWithoutAutoVacuumStillPrunes(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	old.Close()
-	openTelemetryLikeTheServer(t, dir)
+	path := openTelemetryLikeTheServer(t, dir)
 	insertLogs(t, vacuumPagesPerWrite+500, time.Now().AddDate(0, 0, -45))
 	insertLogs(t, 10, time.Now())
+	checkpoint(t)
+	before := fileSize(t, path)
 
 	runSQLiteRetention(context.Background(), 30)
 
@@ -115,6 +117,27 @@ func TestRunSQLiteRetention_FileWithoutAutoVacuumStillPrunes(t *testing.T) {
 	if n := freePages(t); n < vacuumPagesPerWrite {
 		t.Errorf("%d free pages: the file was expected to have auto-vacuum off", n)
 	}
+	if after := fileSize(t, path); after < before {
+		t.Errorf("file size shrank from %d to %d bytes without auto-vacuum", before, after)
+	}
+
+	if _, err := db.TelemetryDB.Exec("PRAGMA auto_vacuum = 2; VACUUM; PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatalf("convert: %v", err)
+	}
+	var autoVacuum int
+	if err := db.TelemetryDB.QueryRow("PRAGMA auto_vacuum").Scan(&autoVacuum); err != nil {
+		t.Fatalf("auto_vacuum: %v", err)
+	}
+	if autoVacuum != 2 {
+		t.Errorf("auto_vacuum = %d after conversion, want 2", autoVacuum)
+	}
+	if n := freePages(t); n != 0 {
+		t.Errorf("%d free pages left after conversion, want 0", n)
+	}
+	if after := fileSize(t, path); after > before/4 {
+		t.Errorf("file size went from %d to %d bytes after conversion, want it to shrink", before, after)
+	}
+	assertCount(t, db.TelemetryDB, "log_records", 10)
 }
 
 func TestFreeTelemetryPages_StopsWhenCancelled(t *testing.T) {

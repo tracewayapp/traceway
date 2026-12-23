@@ -1,10 +1,12 @@
 //! What a user of the remote databases holds: a read-only PostgreSQL session of its own, or a
 //! ClickHouse client. A write that ends up on the first is an error.
 use super::*;
+use postgres::Role;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // With the writer, the 25 connections Go's pool opens.
-pub const READERS: usize = 24;
+pub const READERS: usize = 18;
+pub const LOOKUPS: usize = 6;
 
 impl crate::pool::Session for Connection {
     fn usable(&self) -> bool {
@@ -17,8 +19,15 @@ impl crate::pool::Session for Connection {
 }
 pub fn readers() -> crate::pool::Pool<Connection> {
     crate::pool::Pool::new(READERS, || {
-        Ok(Connection::Pg(postgres::Store::connect(true)?))
+        Ok(Connection::Pg(postgres::Store::connect(Role::Reader)?))
     })
+}
+/// Of their own, so that uploads do not wait behind pages.
+pub fn lookups() -> crate::pool::Pool<Connection> {
+    crate::pool::Pool::new(LOOKUPS, || {
+        Ok(Connection::Pg(postgres::Store::connect(Role::Lookup)?))
+    })
+    .patience(std::time::Duration::from_secs(2))
 }
 
 static LEASED: AtomicU64 = AtomicU64::new(0);

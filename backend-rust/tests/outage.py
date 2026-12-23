@@ -107,6 +107,49 @@ class Outage(unittest.TestCase):
         for i in range(8):
             self.assertIn(f"slow.{i}", found)
 
+    def psql(self, sql):
+        """A session of its own that runs `sql` and stays in its transaction until closed."""
+        s = json.loads(os.environ["TEST_DATABASES"])
+        env = dict(PATH=os.environ["PATH"], PGPASSWORD=s["POSTGRES_PASSWORD"], PGHOST=s["POSTGRES_HOST"],
+                   PGPORT=str(s["POSTGRES_PORT"]), PGUSER=s["POSTGRES_USERNAME"], PGDATABASE=s["POSTGRES_DATABASE"])
+        p = subprocess.Popen(["psql", "-qAtX"], env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        p.stdin.write(sql + "\n\\echo ready\n")
+        p.stdin.flush()
+        self.assertEqual(p.stdout.readline().strip(), "ready")
+        self.addCleanup(p.kill)
+        return p
+
+    def uploads(self):
+        """What 40 senders of a known project get while the main database is stuck, and the longest wait."""
+        def send(o):
+            o.conn.timeout = 60
+            started = time.monotonic()
+            f = frame()
+            f["collectionFrames"][0]["metrics"][0]["name"] = f"stuck.{secrets.token_hex(3)}"
+            f["collectionFrames"][0]["stackTraces"][0]["stackTrace"] = f"E{secrets.token_hex(4)}Error: boom"
+            o.call("POST", "otel/v1/logs", logs(1), token=o.ingest)
+            o.call("POST", "report", f, token=o.ingest)
+            return time.monotonic() - started
+        with ThreadPoolExecutor(40) as pool:
+            return max(pool.map(send, [self.other() for _ in range(40)]))
+
+    def test_uploads_outlive_a_stuck_database(self):
+        """A database that does not answer is not one that refuses: nothing fails until somebody gives up."""
+        c = self.c
+        c.call("POST", "otel/v1/logs", logs(1), token=c.ingest)
+        c.call("POST", "report", frame(), token=c.ingest)
+        lock = self.psql("BEGIN; LOCK TABLE projects IN ACCESS EXCLUSIVE MODE;")
+        self.assertLess(self.uploads(), 10)
+        lock.communicate("ROLLBACK;\n", timeout=20)
+        c.call("GET", "projects")
+
+        self.pg.hold.clear()
+        try:
+            waited = self.uploads()
+        finally:
+            self.pg.hold.set()
+        self.assertLess(waited, 15)
+
     def test_pages_answer_while_clickhouse_does_not(self):
         c = self.c
         self.http.hold.clear()

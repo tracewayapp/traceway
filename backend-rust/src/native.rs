@@ -727,7 +727,7 @@ pub fn ingest(
         .filter_map(|e| e.trace_id.as_deref().and_then(id))
         .collect();
     let (drop_probes, custom, framework) = app.known.native.or_last(project, || {
-        Ok(app.read()?.query_row(
+        Ok(app.lookup()?.query_row(
             "SELECT drop_healthy_healthchecks,healthcheck_paths,framework FROM projects WHERE id=?",
             [project],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),

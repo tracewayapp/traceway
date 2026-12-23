@@ -148,7 +148,7 @@ fn healthchecks(
     suppress: bool,
 ) -> Result<HashSet<Key>> {
     let (enabled, custom) = app.known.probes.or_last(id, || {
-        Ok(app.read()?.query_row(
+        Ok(app.lookup()?.query_row(
             "SELECT drop_healthy_healthchecks,healthcheck_paths FROM projects WHERE id=?",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),

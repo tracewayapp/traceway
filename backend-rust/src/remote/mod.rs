@@ -4,8 +4,8 @@ mod pool;
 mod postgres;
 pub mod repair;
 pub use clickhouse::TRANSIENT;
-pub use pool::{Lease, READERS, readers};
-pub use postgres::UNAVAILABLE;
+pub use pool::{LOOKUPS, Lease, READERS, lookups, readers};
+pub use postgres::{UNAVAILABLE, gave_up_since};
 use rusqlite::{
     Error, Result, ToSql,
     types::{FromSql, ToSqlOutput, Value, ValueRef},
@@ -18,7 +18,7 @@ fn failure(e: impl std::fmt::Display) -> Error {
 
 pub fn open() -> anyhow::Result<(Connection, Connection)> {
     let ch = clickhouse::Store::connect()?;
-    let pg = postgres::Store::connect(false)?;
+    let pg = postgres::Store::connect(postgres::Role::Writer)?;
     pg.migrate(&ch)?;
     Ok((Connection::Pg(pg), Connection::Ch(ch)))
 }
@@ -32,7 +32,7 @@ pub fn preflight_connections() -> anyhow::Result<(Connection, Connection)> {
         ch.preflight(false)? > 0,
         "missing ClickHouse migration history"
     );
-    let pg = postgres::Store::connect(true)?;
+    let pg = postgres::Store::connect(postgres::Role::Reader)?;
     Ok((Connection::Pg(pg), Connection::Ch(ch)))
 }
 
@@ -230,9 +230,17 @@ impl Connection {
             && !pg.alive()
         {
             crate::monitoring::log("PostgreSQL closed the connection, opening a new one");
-            *pg = postgres::Store::connect(false)?;
+            *pg = postgres::Store::connect(postgres::Role::Writer)?;
+            self.share()?;
         }
         Ok(())
+    }
+    /// Everyone's writes wait for the one writer, so it does not wait long for a lock of another session.
+    pub fn share(&self) -> Result<()> {
+        match self {
+            Self::Pg(pg) => pg.command("SET lock_timeout = '10s'"),
+            Self::Ch(_) => Ok(()),
+        }
     }
     pub fn try_clone(&self) -> Result<Self> {
         match self {

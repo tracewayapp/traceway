@@ -13,8 +13,30 @@ fn migrate_lock(schema: &str, database: &str) -> u32 {
     crc.sum().wrapping_mul(1_486_364_155)
 }
 
+// How long the server may take over a statement of a lookup, and how long a lookup waits for the server.
+const LOOKUP: Duration = Duration::from_secs(1);
+const LOOKUP_ANSWER: Duration = Duration::from_secs(2);
+
+static GAVE_UP: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// Whether a lookup has found the server stuck since `then`.
+pub fn gave_up_since(then: Instant) -> bool {
+    crate::unwind::Lock::guard(&GAVE_UP).is_some_and(|at| at > then)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Role {
+    Writer,
+    Reader,
+    /// Reads what an upload cannot go on without, and gives up on a server that is stuck.
+    Lookup,
+}
+
 pub struct Store {
     conn: libpq::Connection,
+    role: Role,
+    /// A statement was given up on, so its answer may still come.
+    stuck: Cell<bool>,
     pub last: Cell<i64>,
 }
 impl Store {
@@ -22,7 +44,7 @@ impl Store {
     ///
     /// While the server is unreachable one caller a second tries it and the others fail at once, so
     /// requests are refused quickly instead of each waiting out the connect timeout.
-    pub fn connect(read_only: bool) -> Result<Self> {
+    pub fn connect(role: Role) -> Result<Self> {
         static DOWN: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
         {
             let mut down = crate::unwind::Lock::guard(&DOWN);
@@ -35,11 +57,12 @@ impl Store {
                 *since = Instant::now();
             }
         }
-        let result = Self::dial(read_only);
+        let result = Self::dial(role);
         *crate::unwind::Lock::guard(&DOWN) = result.is_err().then(Instant::now);
         result
     }
-    fn dial(read_only: bool) -> Result<Self> {
+    fn dial(role: Role) -> Result<Self> {
+        let patience = if role == Role::Lookup { "2" } else { "10" };
         let opts = [
             ("host", setting("POSTGRES_HOST", "localhost")),
             ("port", setting("POSTGRES_PORT", "5432")),
@@ -50,7 +73,7 @@ impl Store {
             ("application_name", "traceway".into()),
             // A server that vanished without closing the connection must not hold a session for the
             // kernel's quarter of an hour.
-            ("connect_timeout", "10".into()),
+            ("connect_timeout", patience.into()),
             ("keepalives_idle", "30".into()),
             ("keepalives_interval", "10".into()),
             ("keepalives_count", "3".into()),
@@ -63,17 +86,23 @@ impl Store {
         .map_err(|e| failure(format!("{UNAVAILABLE}: {e}")))?;
         let db = Self {
             conn,
+            role,
+            stuck: Cell::new(false),
             last: Cell::new(0),
         };
         db.command("SET TIME ZONE 'UTC'")?;
-        if read_only {
+        if role != Role::Writer {
             db.command("SET default_transaction_read_only = on")?;
+        }
+        if role == Role::Lookup {
+            db.command(&format!("SET statement_timeout = {}", LOOKUP.as_millis()))?;
         }
         Ok(db)
     }
     /// False once the server has closed the session, which reading its goodbye finds out.
     pub fn alive(&self) -> bool {
-        (0..2).all(|_| self.conn.consume_input().is_ok())
+        !self.stuck.get()
+            && (0..2).all(|_| self.conn.consume_input().is_ok())
             && self.conn.status() == libpq::connection::Status::Ok
     }
     /// Runs the migrations of both stores under the lock golang-migrate takes, so a Go server that
@@ -158,7 +187,12 @@ impl Store {
     }
     /// The error of a statement, marked as worth a retry when it is the connection that failed.
     fn lost(&self, e: Error) -> Error {
-        if self.conn.status() == libpq::connection::Status::Ok {
+        let given_up = self.stuck.get()
+            || self.role == Role::Lookup && e.to_string().contains("statement timeout");
+        if given_up {
+            *crate::unwind::Lock::guard(&GAVE_UP) = Some(Instant::now());
+        }
+        if self.conn.status() == libpq::connection::Status::Ok && !given_up {
             e
         } else {
             failure(format!("{UNAVAILABLE}: {e}"))
@@ -184,7 +218,7 @@ impl Store {
         }
     }
     pub fn rollback(&self) {
-        if self.conn.transaction_status() != libpq::transaction::Status::Idle {
+        if !self.stuck.get() && self.conn.transaction_status() != libpq::transaction::Status::Idle {
             let _ = self.command("ROLLBACK");
         }
     }
@@ -223,12 +257,46 @@ impl Store {
             .map(|v| v.as_ref().map(|s| s.as_bytes_with_nul()))
             .collect();
         crate::monitoring::sql::traced("postgresql", "main", &statement, 0, || {
-            Self::check(
-                self.conn
-                    .exec_params(&statement, &[], &values, &[], Format::Text),
-            )
-            .map_err(|e| self.lost(e))
+            let result = if self.role == Role::Lookup {
+                self.answer(&statement, &values)
+            } else {
+                Self::check(
+                    self.conn
+                        .exec_params(&statement, &[], &values, &[], Format::Text),
+                )
+            };
+            result.map_err(|e| self.lost(e))
         })
+    }
+    /// What exec_params does, for a caller that cannot wait for a server that does not answer.
+    fn answer(&self, statement: &str, values: &[Option<&[u8]>]) -> Result<libpq::PQResult> {
+        let until = Instant::now() + LOOKUP_ANSWER;
+        self.conn
+            .send_query_params(statement, &[], values, &[], Format::Text)
+            .map_err(failure)?;
+        loop {
+            self.conn.consume_input().map_err(failure)?;
+            if !self.conn.is_busy() {
+                break;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.stuck.set(true);
+                return Err(failure("the server did not answer"));
+            }
+            let mut socket = libc::pollfd {
+                fd: self.conn.socket().map_err(failure)?,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid descriptor, borrowed for the call.
+            unsafe { libc::poll(&mut socket, 1, left.as_millis().max(1) as i32) };
+        }
+        let mut result = None;
+        while let Some(part) = self.conn.result() {
+            result = Some(part);
+        }
+        Self::check(result.ok_or_else(|| failure("no answer"))?)
     }
     pub fn execute(&self, sql: &str, args: Vec<Value>) -> Result<usize> {
         let generated = sql

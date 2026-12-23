@@ -28,10 +28,71 @@ impl<'a> Events<'a> {
             return;
         }
         // The export has already committed. A failed alert must not cause the SDK to replay it.
-        if let Err(e) = evaluate(app, project, counts) {
-            monitoring::capture_error("failed to load event notification rules", &e.1)
+        if app.late_events.waiting.guard().behind {
+            return app.late_events.add(project, counts);
         }
+        let rules = app.lookup().and_then(|db| rules(&db, project));
+        if matches!(&rules, Err(e) if e.2.is_some()) {
+            return app.late_events.add(project, counts);
+        }
+        report(rules.and_then(|rules| evaluate(app, project, rules, counts)));
     }
+}
+
+static LATE: Signal = Signal(std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+fn report(result: Result<()>) {
+    if let Err(e) = result {
+        monitoring::capture_error("failed to load event notification rules", &e.1)
+    }
+}
+
+/// Exceptions by project and hash whose rules could not be read at once. An upload does not hold its
+/// ingest slot for a main database that is stuck: a thread waits instead, as Go's goroutines do. While it
+/// is behind, later uploads leave theirs to it without asking.
+#[derive(Default)]
+pub struct Late {
+    waiting: Mutex<Waiting>,
+}
+#[derive(Default)]
+struct Waiting {
+    counts: BTreeMap<String, BTreeMap<String, i64>>,
+    behind: bool,
+}
+impl Late {
+    fn add(&self, project: &str, counts: BTreeMap<String, i64>) {
+        let mut waiting = self.waiting.guard();
+        waiting.behind = true;
+        let known = waiting.counts.entry(project.to_owned()).or_default();
+        for (hash, count) in counts {
+            *known.entry(hash).or_default() += count;
+        }
+        drop(waiting);
+        LATE.notify();
+    }
+}
+pub fn start(app: &Arc<App>) {
+    let app = Arc::downgrade(app);
+    std::thread::spawn(move || {
+        while let Some(state) = app.upgrade() {
+            let batch = {
+                let mut waiting = state.late_events.waiting.guard();
+                waiting.behind = !waiting.counts.is_empty();
+                std::mem::take(&mut waiting.counts)
+            };
+            let idle = batch.is_empty();
+            for (project, counts) in batch {
+                crate::unwind::tick(|| {
+                    let rules = state.read().and_then(|db| rules(&db, &project));
+                    report(rules.and_then(|rules| evaluate(&state, &project, rules, counts)));
+                });
+            }
+            drop(state);
+            if idle {
+                LATE.wait(Duration::from_secs(60));
+            }
+        }
+    });
 }
 
 struct Rule {
@@ -46,13 +107,20 @@ struct Rule {
     adapter_type: String,
     project_name: String,
 }
-fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<()> {
-    let rules=app.read()?.prepare("SELECT r.id,r.name,r.rule_type,r.severity,r.cooldown_minutes,r.config,c.name,CAST(c.config AS TEXT),p.name,c.channel_type
+fn rules(db: &Connection, project: &str) -> Result<Vec<Rule>> {
+    Ok(db.prepare("SELECT r.id,r.name,r.rule_type,r.severity,r.cooldown_minutes,r.config,c.name,CAST(c.config AS TEXT),p.name,c.channel_type
         FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
         JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type IN ('new_error','error_regression')
         AND r.enabled=true AND c.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover','escalation') AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?
         .query_map(params![project,now()],|r|Ok(Rule{id:r.get(0)?,name:r.get(1)?,kind:r.get(2)?,severity:r.get(3)?,cooldown:r.get(4)?,config:r.get(5)?,channel:r.get(6)?,adapter:r.get(7)?,project_name:r.get(8)?,adapter_type:r.get(9)?}))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+fn evaluate(
+    app: &App,
+    project: &str,
+    rules: Vec<Rule>,
+    counts: BTreeMap<String, i64>,
+) -> Result<()> {
     if rules.is_empty() {
         return Ok(());
     }

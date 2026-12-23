@@ -290,7 +290,7 @@ pub fn authorize(app: &App, token: &str) -> Result<Project> {
         return Err(err(401, ""));
     }
     let project = app.known.tokens.or_last(&auth::hash(token), || {
-        app.read()?
+        app.lookup()?
             .query_row(
                 "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android'),organization_id FROM projects WHERE token=?",
                 [token],
@@ -1055,41 +1055,104 @@ impl Names {
         }
     }
     /// After the points are stored, and never a reason to refuse them: the sender would send them again.
+    /// A worker writes them, as a goroutine does in Go, so an upload does not hold its ingest slot for a
+    /// main database that is stuck. What fails is tried again by the next upload.
     pub fn register(self, app: &App, project: &str) {
-        const REMEMBERED: usize = 200_000;
         let missing: Vec<_> = {
-            let known = app.registered.guard();
+            let known = app.registered.names.guard();
             self.0
                 .into_iter()
-                .filter(|(name, _)| !known.contains(&(project.to_owned(), name.clone())))
+                .map(|(name, entry)| ((project.to_owned(), name), entry))
+                .filter(|(key, _)| !known.contains(key))
                 .collect()
         };
         if missing.is_empty() {
             return;
         }
-        let write = || -> Result<()> {
-            let mut db = app.db()?;
-            let tx = db.transaction()?;
-            for (name, (kind, unit)) in &missing {
-                tx.execute(
-                    "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
-                    params![project, name, kind, unit, now()],
-                )?;
-            }
-            Ok(tx.commit()?)
-        };
-        if let Err(e) = write() {
-            monitoring::capture_error("failed to auto-register OTLP metrics", &e.1);
+        let registry = &app.registered;
+        let mut queue = registry.queue.guard();
+        if queue.names.len() < REMEMBERED {
+            queue.names.extend(missing);
+        }
+        queue.asked += 1;
+        let ticket = queue.asked;
+        registry.changed.notify_all();
+        if queue.behind {
             return;
         }
-        let mut known = app.registered.guard();
-        if known.len() + missing.len() > REMEMBERED {
+        let (mut queue, waited) = registry
+            .changed
+            .wait_timeout_while(queue, Duration::from_secs(1), |q| q.done < ticket)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        queue.behind |= waited.timed_out();
+    }
+}
+
+const REMEMBERED: usize = 200_000;
+/// Project and name, type and unit.
+type Entry = ((String, String), (&'static str, String));
+
+/// The metric names known to be in metric_registry, by project, and those a worker is about to add.
+#[derive(Default)]
+pub struct Registry {
+    pub names: Mutex<std::collections::HashSet<(String, String)>>,
+    queue: Mutex<Unregistered>,
+    changed: std::sync::Condvar,
+}
+#[derive(Default)]
+struct Unregistered {
+    names: BTreeMap<(String, String), (&'static str, String)>,
+    asked: u64,
+    done: u64,
+    /// An upload gave up waiting for the worker, so the next ones do not start to.
+    behind: bool,
+}
+impl Registry {
+    pub fn start(app: &Arc<App>) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let registry = &app.registered;
+            loop {
+                let (names, asked) = {
+                    let queue = registry.queue.guard();
+                    let mut queue = registry
+                        .changed
+                        .wait_while(queue, |q| q.done == q.asked)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    (std::mem::take(&mut queue.names), queue.asked)
+                };
+                let names: Vec<_> = names.into_iter().collect();
+                // A project deleted meanwhile fails its own names only.
+                for names in names.chunk_by(|a, b| a.0.0 == b.0.0) {
+                    let written = crate::unwind::tick(|| registry.write(&app, names));
+                    if let Some(Err(e)) = written {
+                        monitoring::capture_error("failed to auto-register OTLP metrics", &e.1);
+                    }
+                }
+                let mut queue = registry.queue.guard();
+                queue.done = asked;
+                queue.behind = false;
+                drop(queue);
+                registry.changed.notify_all();
+            }
+        });
+    }
+    fn write(&self, app: &App, names: &[Entry]) -> Result<()> {
+        let mut db = app.db()?;
+        let tx = db.transaction()?;
+        for ((project, name), (kind, unit)) in names {
+            tx.execute(
+                "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+                params![project, name, kind, unit, now()],
+            )?;
+        }
+        tx.commit()?;
+        drop(db);
+        let mut known = self.names.guard();
+        if known.len() + names.len() > REMEMBERED {
             known.clear();
         }
-        known.extend(
-            missing
-                .into_iter()
-                .map(|(name, _)| (project.to_owned(), name)),
-        );
+        known.extend(names.iter().map(|(key, _)| key.clone()));
+        Ok(())
     }
 }

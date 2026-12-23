@@ -374,6 +374,8 @@ struct App {
     main: Mutex<Connection>,
     #[cfg(feature = "pgch")]
     readers: pool::Pool<Connection>,
+    #[cfg(feature = "pgch")]
+    lookups: pool::Pool<Connection>,
     #[cfg(not(feature = "pgch"))]
     views: views::Views,
     telemetry: Mutex<telemetry::Connection>,
@@ -384,10 +386,11 @@ struct App {
     limiter: Mutex<HashMap<String, (Instant, u32)>>,
     /// Never held while the main database is waited for: editing a rule clears its cooldowns.
     issue_cooldowns: Mutex<HashMap<(i64, String), Instant>>,
+    late_events: monitor::events::Late,
     histograms: Mutex<metrics::histogram::Cache>,
     rotations: Mutex<HashMap<String, (Instant, Value)>>,
     /// Metric names known to be in the registry, by project.
-    registered: Mutex<std::collections::HashSet<(String, String)>>,
+    registered: ingest::Registry,
     known: Known,
 }
 /// The project settings ingest reads (`memory`).
@@ -416,6 +419,23 @@ impl App {
     }
     #[cfg(not(feature = "pgch"))]
     fn read(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.db()
+    }
+    /// The main database for what an upload needs to know about its project (`memory::Memory`). On
+    /// PostgreSQL it fails within seconds when the server is stuck, and with the lookup it queued behind.
+    #[cfg(feature = "pgch")]
+    fn lookup(&self) -> Result<pool::Leased<'_, Connection>> {
+        let asked = Instant::now();
+        let db = self.lookups.get()?;
+        if remote::gave_up_since(asked) {
+            let mut e = internal("the main database does not answer");
+            e.2 = Some(2);
+            return Err(e);
+        }
+        Ok(db)
+    }
+    #[cfg(not(feature = "pgch"))]
+    fn lookup(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.db()
     }
     #[cfg(feature = "pgch")]
@@ -1549,6 +1569,10 @@ fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
 // parentheses) never overflows it. Every thread here gets room for the same.
 const STACK: usize = 256 << 20;
 
+// A request holds a thread while it waits for a database, so there are more of them than ClickHouse
+// connections and the statements waiting for one: pages that need no ClickHouse keep answering.
+const BLOCKING: usize = 4096;
+
 // glibc keeps what the threads of finished requests freed, under load more than the server uses.
 #[cfg(target_env = "gnu")]
 fn return_freed_memory() -> std::io::Result<()> {
@@ -1578,12 +1602,9 @@ pub fn run(extensions: Extensions) -> anyhow::Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(STACK)
+        .max_blocking_threads(BLOCKING)
         .build()?
         .block_on(run_async(startup))
-// A request holds a thread while it waits for a database, so there are more of them than ClickHouse
-// connections and the statements waiting for one: pages that need no ClickHouse keep answering.
-const BLOCKING: usize = 4096;
-
 }
 async fn run_async(startup: Vec<ext::PostStartupHook>) -> anyhow::Result<()> {
     let reporter = monitoring::Reporter::start();
@@ -1613,7 +1634,6 @@ async fn serve(
                     | "e7e45a50bcc0f78bf9cf470d4600937c1eeb0bda41d7eba67e3951a536f39221"
             ),
         "JWT_SECRET must be unique and at least 32 bytes"
-        .max_blocking_threads(BLOCKING)
     );
     #[cfg(not(feature = "pgch"))]
     let path = env::var("SQLITE_PATH").unwrap_or("traceway.db".into());
@@ -1692,6 +1712,8 @@ async fn serve(
         main: Mutex::new(main_db),
         #[cfg(feature = "pgch")]
         readers: remote::readers(),
+        #[cfg(feature = "pgch")]
+        lookups: remote::lookups(),
         #[cfg(not(feature = "pgch"))]
         views: views::open(&telemetry_db, &path)?,
         #[cfg(feature = "duckdb")]
@@ -1701,9 +1723,10 @@ async fn serve(
         url: origin::configured(),
         limiter: Mutex::default(),
         issue_cooldowns: Mutex::default(),
+        late_events: Default::default(),
         histograms: Mutex::default(),
         rotations: Mutex::default(),
-        registered: Mutex::default(),
+        registered: Default::default(),
         known: Known::default(),
     };
     let app = Arc::new(app);
@@ -1711,6 +1734,10 @@ async fn serve(
     backfill::run(&app)?;
     drop(heartbeat);
     bootstrap::apply(&app)?;
+    #[cfg(feature = "pgch")]
+    app.db()
+        .and_then(|db| Ok(db.share()?))
+        .map_err(|e| anyhow::anyhow!(e.1))?;
     monitor::runner::start(&app)?;
     start_progress(&app);
     monitoring::log(if env::var("SMTP_ENABLED").as_deref() == Ok("true") {
@@ -1719,6 +1746,7 @@ async fn serve(
         "Email service initialized in log-only mode (SMTP disabled)"
     });
     monitor::start(&app);
+    ingest::Registry::start(&app);
     slo::start(&app, wakeups);
     retention::start(&app);
     #[cfg(target_env = "gnu")]

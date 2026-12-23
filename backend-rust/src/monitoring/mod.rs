@@ -811,13 +811,18 @@ fn report(app: &App, b: &mut Baselines, tick: u64) {
     };
     #[cfg(feature = "pgch")]
     let pools = {
-        let (open, in_use, waited, wait_ns) = app.readers.stats();
+        let (open, in_use, waited, wait_ns) = [&app.readers, &app.lookups]
+            .map(|pool| pool.stats())
+            .into_iter()
+            .fold((0, 0, 0, 0), |a, b| {
+                (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3 + b.3)
+            });
         let leased = crate::remote::Lease::in_use();
         metric("traceway.ch.pool.in_use", leased as f64);
         [(
             "main",
             MAIN,
-            1 + crate::remote::READERS as u64,
+            1 + (crate::remote::READERS + crate::remote::LOOKUPS) as u64,
             1 + open,
             busy + in_use,
             waits + waited,

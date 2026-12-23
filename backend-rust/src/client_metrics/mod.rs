@@ -650,7 +650,7 @@ fn store(app: &App, cells: HashMap<Key, Cell>, examples: Vec<Example>) -> Result
 fn register(app: &App, names: BTreeMap<(String, String), (&str, &str)>) -> Result<()> {
     let known = |project: &str, name: &str, kind: &str| (project.into(), format!("{name}\0{kind}"));
     let missing: Vec<_> = {
-        let registered = app.registered.guard();
+        let registered = app.registered.names.guard();
         names
             .into_iter()
             .filter(|((project, name), (kind, _))| {
@@ -668,7 +668,7 @@ fn register(app: &App, names: BTreeMap<(String, String), (&str, &str)>) -> Resul
     }
     tx.commit()?;
     drop(db);
-    app.registered.guard().extend(
+    app.registered.names.guard().extend(
         missing
             .iter()
             .map(|((project, name), (kind, _))| known(project, name, kind)),

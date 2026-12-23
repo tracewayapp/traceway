@@ -189,7 +189,7 @@ public final class HttpServer {
 
     /** gin.Recovery: a panic becomes a 500 with no body unless a response was already written. */
     private void recover(Ctx c, Throwable t) {
-        Log.error("[Recovery] panic recovered: " + c.method() + " " + c.path(), t);
+        Log.localError("[Recovery] panic recovered: " + c.method() + " " + c.path(), t);
         if (!c.written()) {
             c.abortWithStatus(500);
         }
@@ -222,7 +222,7 @@ public final class HttpServer {
     }
 
     void logError(Ctx c, Throwable err) {
-        Log.error("Error on " + c.method() + " " + c.path(), err);
+        Log.localError("Error on " + c.method() + " " + c.path(), err);
     }
 
     // ---- writing ----------------------------------------------------------------------------------------------
@@ -343,6 +343,10 @@ public final class HttpServer {
             return IpAddresses.format(isa.getAddress());
         }
         return "";
+    }
+
+    static int remotePort(Request request) {
+        return request.getConnectionMetaData().getRemoteSocketAddress() instanceof InetSocketAddress isa ? isa.getPort() : -1;
     }
 
     String clientIp(Ctx c) {

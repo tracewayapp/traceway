@@ -4,8 +4,44 @@ import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.app.Stub;
 import com.tracewayapp.traceway.auth.ServiceAuth;
+import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.db.Repositories;
+import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.http.Router;
+import com.tracewayapp.traceway.ingest.client.ClientMetrics;
+import com.tracewayapp.traceway.ingest.client.GuardEntryRepository;
+import com.tracewayapp.traceway.ingest.client.SqlGuardEntryRepository;
+import com.tracewayapp.traceway.ingest.otlp.LogExport;
+import com.tracewayapp.traceway.ingest.otlp.MetricExport;
+import com.tracewayapp.traceway.ingest.otlp.TraceExport;
+import com.tracewayapp.traceway.ingest.recordings.RecordingUploader;
+import com.tracewayapp.traceway.ingest.recordings.RecordingsHandler;
+import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
+import com.tracewayapp.traceway.ingest.registry.SqlMetricRegistryRepository;
+import com.tracewayapp.traceway.ingest.report.ReportHandler;
 import com.tracewayapp.traceway.middleware.Cors;
+import com.tracewayapp.traceway.telemetry.store.AiTraceRepository;
+import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
+import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
+import com.tracewayapp.traceway.telemetry.store.LogRecordRepository;
+import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
+import com.tracewayapp.traceway.telemetry.store.MetricPointRepository;
+import com.tracewayapp.traceway.telemetry.store.SessionReasonRepository;
+import com.tracewayapp.traceway.telemetry.store.SessionRecordingRepository;
+import com.tracewayapp.traceway.telemetry.store.SessionRepository;
+import com.tracewayapp.traceway.telemetry.store.SpanRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteAiTraceRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteEndpointRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteExceptionRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteLogRecordRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteMetricHistogramRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteMetricPointRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteSessionReasonRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteSessionRecordingRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteSessionRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteSpanRepository;
+import com.tracewayapp.traceway.telemetry.store.SqliteTaskRepository;
+import com.tracewayapp.traceway.telemetry.store.TaskRepository;
 
 /**
  * The ingest domain. Routes are registered exactly as {@code controllers/routes.go} registers them (same paths, same
@@ -18,20 +54,59 @@ public final class IngestModule implements Module {
     }
 
     @Override
+    public void init(App app) {
+        IngestMiddleware.configure(app.config());
+        Repositories.register(MetricRegistryRepository.class, new SqlMetricRegistryRepository());
+        Repositories.register(GuardEntryRepository.class, new SqlGuardEntryRepository());
+        if (Db.storage() == Storage.SQLITE) {
+            registerSqlite();
+        }
+        ReportHooks.register(EventAlertsBridge::onReport);
+    }
+
+    private static void registerSqlite() {
+        Repositories.register(SpanRepository.class, new SqliteSpanRepository());
+        Repositories.register(EndpointRepository.class, new SqliteEndpointRepository());
+        Repositories.register(TaskRepository.class, new SqliteTaskRepository());
+        Repositories.register(AiTraceRepository.class, new SqliteAiTraceRepository());
+        Repositories.register(ExceptionRepository.class, new SqliteExceptionRepository());
+        Repositories.register(LogRecordRepository.class, new SqliteLogRecordRepository());
+        Repositories.register(MetricPointRepository.class, new SqliteMetricPointRepository());
+        Repositories.register(MetricHistogramRepository.class, new SqliteMetricHistogramRepository());
+        Repositories.register(SessionRepository.class, new SqliteSessionRepository());
+        Repositories.register(SessionRecordingRepository.class, new SqliteSessionRecordingRepository());
+        Repositories.register(SessionReasonRepository.class, new SqliteSessionReasonRepository());
+    }
+
+    @Override
+    public void start(App app) {
+        RecordingUploader.start(app.config());
+        ClientMetrics.pipeline().start();
+    }
+
+    /** New uploads are refused first, so nothing arrives behind the buffers that are emptied after. */
+    @Override
+    public void stop(App app) {
+        IngestDrain.stop();
+        RecordingUploader.drain();
+        ClientMetrics.pipeline().stop();
+    }
+
+    @Override
     public void routes(App app, Router.Group api, Router.Group root) {
         api.options("/report", Cors.CORS_REPORT);
-        api.post("/report", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_REPORT_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMiddleware.USE_GZIP, Stub.todo("clientcontrollers.ClientController.Report"));
+        api.post("/report", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_REPORT_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMiddleware.USE_GZIP, IngestMetrics.counted(new ReportHandler()));
         api.options("/recordings", Cors.CORS_REPORT);
-        api.post("/recordings", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_REPORT_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMiddleware.USE_GZIP, Stub.todo("clientcontrollers.RecordingsController.Ingest"));
+        api.post("/recordings", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_REPORT_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMiddleware.USE_GZIP, new RecordingsHandler());
         api.options("/profiles/ingest", Cors.CORS_REPORT);
         api.post("/profiles/ingest", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_REPORT_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMiddleware.USE_GZIP, Stub.todo("clientcontrollers.ProfileIngestController.Ingest"));
         api.options("/otel/v1/traces", Cors.CORS_REPORT);
         api.options("/otel/v1/metrics", Cors.CORS_REPORT);
         api.options("/otel/v1/logs", Cors.CORS_REPORT);
         api.options("/otel/v1development/profiles", Cors.CORS_REPORT);
-        api.post("/otel/v1/traces", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, Stub.todo("otelcontrollers.OtelController.ExportTraces"));
-        api.post("/otel/v1/metrics", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_METRICS_BODY, IngestMiddleware.METRICS_ADMISSION, Stub.todo("otelcontrollers.OtelController.ExportMetrics"));
-        api.post("/otel/v1/logs", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, Stub.todo("otelcontrollers.OtelController.ExportLogs"));
+        api.post("/otel/v1/traces", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMetrics.counted(new TraceExport()));
+        api.post("/otel/v1/metrics", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_METRICS_BODY, IngestMiddleware.METRICS_ADMISSION, IngestMetrics.counted(new MetricExport()));
+        api.post("/otel/v1/logs", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, IngestMetrics.counted(new LogExport()));
         api.post("/otel/v1development/profiles", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, Stub.todo("otelcontrollers.OtelController.ExportProfiles"));
         api.options("/otel/v1/opamp", Cors.OPAMP_CORS);
         api.post("/otel/v1/opamp", Cors.OPAMP_CORS, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.OPAMP_ADMISSION, Stub.todo("opampcontrollers.OpampController.Poll"));

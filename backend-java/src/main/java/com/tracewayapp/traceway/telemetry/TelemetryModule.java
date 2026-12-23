@@ -5,7 +5,6 @@ import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.app.Stub;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
-import com.tracewayapp.traceway.auth.ServiceAuth;
 import com.tracewayapp.traceway.http.Router;
 
 /**
@@ -20,7 +19,6 @@ public final class TelemetryModule implements Module {
 
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
-        api.get("/health/deep", ServiceAuth.useHealthDeepToken(app.config()), Stub.todo("HealthDeepController.Get"));
         api.post("/stats", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricRecordController.FindHomepageStats"));
         api.get("/dashboard", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("DashboardController.GetDashboard"));
         api.get("/dashboard/overview", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("DashboardController.GetDashboardOverview"));

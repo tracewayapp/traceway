@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.queries.logquery;
 import com.tracewayapp.traceway.queries.DeepStack;
 import com.tracewayapp.traceway.queries.QueryError;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
+import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.promquery.DashboardVariables;
 import com.tracewayapp.traceway.queries.promquery.PromResult;
 import com.tracewayapp.traceway.queries.text.GoStrings;
@@ -39,6 +40,21 @@ public final class LogQuery {
             throw QueryError.badData("the query is " + length + " bytes long; a query may be at most " + MAX_QUERY_LENGTH);
         }
         return parse(query, false);
+    }
+
+    /** Parses a stream selector alone. An empty text selects every stream. Throws {@link QueryError} of type bad_data. */
+    public static List<Matcher> parseSelector(String selector) {
+        if (com.tracewayapp.traceway.util.GoStrings.trimSpace(selector).isEmpty()) {
+            return List.of();
+        }
+        LogExpr expr = switch (parse(selector)) {
+            case LoggedLines(var lines) -> lines;
+            case MetricQuery _ -> throw QueryError.badData("expected a stream selector without a pipeline");
+        };
+        if (!expr.stages().isEmpty()) {
+            throw QueryError.badData("expected a stream selector without a pipeline");
+        }
+        return expr.matchers();
     }
 
     private static LogqlQuery parse(String query, boolean dashboard) {

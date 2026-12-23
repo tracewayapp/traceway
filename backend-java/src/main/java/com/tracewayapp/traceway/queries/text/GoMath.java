@@ -18,7 +18,8 @@ public final class GoMath {
         return Math.scalb(x, -exponent(x));
     }
 
-    private static int exponent(double x) {
+    /** The power of two of {@code frexp}: the smallest above the absolute value, or the value itself doubled when it is one. */
+    public static int exponent(double x) {
         if (x == 0) {
             return 0;
         }

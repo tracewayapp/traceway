@@ -1,0 +1,42 @@
+package com.tracewayapp.traceway.util;
+
+import java.math.BigDecimal;
+
+/** Go's {@code strconv.FormatFloat}. */
+public final class GoFloat {
+    private GoFloat() {}
+
+    /** {@code FormatFloat(f, 'g', -1, 64)}: the shortest text that reads back, with an exponent below 1e-4 or from 1e6. */
+    public static String formatG(double f) {
+        if (Double.isNaN(f)) {
+            return "NaN";
+        }
+        if (Double.isInfinite(f)) {
+            return f > 0 ? "+Inf" : "-Inf";
+        }
+        if (f == 0) {
+            return 1 / f < 0 ? "-0" : "0";
+        }
+        BigDecimal shortest = new BigDecimal(Double.toString(f)).stripTrailingZeros();
+        int exponent = shortest.precision() - shortest.scale() - 1;
+        if (exponent >= -4 && exponent < 6) {
+            return shortest.toPlainString();
+        }
+        String digits = shortest.unscaledValue().abs().toString();
+        StringBuilder out = new StringBuilder(f < 0 ? "-" : "").append(digits.charAt(0));
+        if (digits.length() > 1) {
+            out.append('.').append(digits, 1, digits.length());
+        }
+        out.append('e').append(exponent < 0 ? '-' : '+');
+        int magnitude = Math.abs(exponent);
+        return (magnitude < 10 ? out.append('0') : out).append(magnitude).toString();
+    }
+
+    /** {@code FormatFloat(f, 'f', -1, 64)}: the shortest text that reads back, never with an exponent. */
+    public static String formatF(double f) {
+        if (Double.isNaN(f) || Double.isInfinite(f) || f == 0) {
+            return formatG(f);
+        }
+        return new BigDecimal(Double.toString(f)).stripTrailingZeros().toPlainString();
+    }
+}

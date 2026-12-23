@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.queries.promql.engine;
 import com.tracewayapp.traceway.queries.promql.histogram.FloatHistogram;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.text.GoFloat;
+import java.util.List;
 
 /** One series of a result: its labels and its samples over the evaluated range. */
 public final class Series {
@@ -67,6 +68,20 @@ public final class Series {
             }
             histograms.add(time, histogram);
         }
+    }
+
+    /** Whether the last sample is at this time. */
+    boolean endsAt(long time) {
+        return !floats().isEmpty() && floats.time(floats.size() - 1) == time
+            || !histograms().isEmpty() && histograms.time(histograms.size() - 1) == time;
+    }
+
+    static long sampleCost(List<Series> matrix) {
+        long cost = 0;
+        for (Series series : matrix) {
+            cost += series.sampleCost();
+        }
+        return cost;
     }
 
     int sampleCost() {

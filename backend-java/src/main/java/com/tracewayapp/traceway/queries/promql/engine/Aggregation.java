@@ -6,13 +6,18 @@ import com.tracewayapp.traceway.queries.promql.histogram.Kahan;
 import com.tracewayapp.traceway.queries.promql.histogram.ResetHint;
 import com.tracewayapp.traceway.queries.promql.parser.PositionRange;
 import com.tracewayapp.traceway.queries.promql.parser.TokenType;
+import java.util.Arrays;
 
 /** What an aggregation operator makes of the samples of one group at one time. */
 abstract class Aggregation {
-    /** A sample outside this aggregation's group has no result. */
     double value;
     FloatHistogram histogram;
+    /** Whether the metric name of any sample goes away. */
     boolean dropName;
+
+    final void see(Sample sample) {
+        dropName |= sample.dropName();
+    }
 
     abstract void add(Sample sample);
 
@@ -35,6 +40,7 @@ abstract class Aggregation {
     private static final class Count extends Aggregation {
         @Override
         void add(Sample sample) {
+            see(sample);
             value++;
         }
 
@@ -47,6 +53,7 @@ abstract class Aggregation {
     private static final class Group extends Aggregation {
         @Override
         void add(Sample sample) {
+            see(sample);
             value = 1;
         }
 
@@ -73,8 +80,10 @@ abstract class Aggregation {
         final void add(Sample sample) {
             if (sample.histogram() != null) {
                 annotations.add(Annotation.histogramIgnoredInAggregation(op.toString(), position));
+                dropName |= count > 0 && sample.dropName();
                 return;
             }
+            see(sample);
             count++;
             add(sample.value());
         }
@@ -146,7 +155,7 @@ abstract class Aggregation {
         @Override
         void add(double v) {
             if (count > values.length) {
-                values = java.util.Arrays.copyOf(values, values.length * 2);
+                values = Arrays.copyOf(values, values.length * 2);
             }
             values[count - 1] = v;
         }
@@ -181,6 +190,7 @@ abstract class Aggregation {
             if (incompatible) {
                 return;
             }
+            see(sample);
             count++;
             FloatHistogram h = sample.histogram();
             if (h == null) {

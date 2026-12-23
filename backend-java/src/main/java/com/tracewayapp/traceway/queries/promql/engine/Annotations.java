@@ -18,6 +18,10 @@ public final class Annotations {
         entries.merge(annotation.key(), annotation, (earlier, added) -> added.merge(earlier));
     }
 
+    void clear() {
+        entries.clear();
+    }
+
     void addAll(Annotations others) {
         others.entries.values().forEach(this::add);
     }

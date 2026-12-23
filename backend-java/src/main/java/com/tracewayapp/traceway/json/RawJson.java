@@ -86,7 +86,7 @@ public record RawJson(String text) {
     static final class Serializer extends JsonSerializer<RawJson> {
         @Override
         public void serialize(RawJson v, JsonGenerator gen, SerializerProvider p) throws IOException {
-            gen.writeRawValue(v.text.isEmpty() ? "null" : compact(v.text));
+            gen.writeRawValue(v.text.isEmpty() ? "{}" : compact(v.text));
         }
     }
 

@@ -48,12 +48,8 @@ public record NotificationMessage(
         return new NotificationMessage(subject, body, "", severity, "", "", url, "", email, false, "");
     }
 
-    public NotificationMessage withRuleType(String v) {
-        return new NotificationMessage(subject, body, htmlBody, severity, v, ruleName, url, endpoint, email, recovered, dedupToken);
-    }
-
-    public NotificationMessage withRuleName(String v) {
-        return new NotificationMessage(subject, body, htmlBody, severity, ruleType, v, url, endpoint, email, recovered, dedupToken);
+    public NotificationMessage withRule(String type, String name) {
+        return new NotificationMessage(subject, body, htmlBody, severity, type, name, url, endpoint, email, recovered, dedupToken);
     }
 
     public NotificationMessage withSeverity(String v) {
@@ -78,5 +74,10 @@ public record NotificationMessage(
 
     public NotificationMessage withDedupToken(String v) {
         return new NotificationMessage(subject, body, htmlBody, severity, ruleType, ruleName, url, endpoint, email, recovered, v);
+    }
+
+    /** The exception hash of an error alert, or {@code ""}. */
+    public String issueHash() {
+        return email == null || email.exception() == null ? "" : email.exception().hash();
     }
 }

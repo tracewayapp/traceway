@@ -386,7 +386,11 @@ pub fn login(app: &App, c: &Call) -> Result {
         }
         (id, String::new())
     };
-    let mut db = app.db()?;
+    let mut db: Box<dyn std::ops::DerefMut<Target = Connection>> = if register {
+        app.signup()?
+    } else {
+        Box::new(app.db()?)
+    };
     let tx = db.transaction()?;
     let mut scope = "";
     let id = if register {

@@ -811,7 +811,7 @@ fn report(app: &App, b: &mut Baselines, tick: u64) {
     };
     #[cfg(feature = "pgch")]
     let pools = {
-        let (open, in_use, waited, wait_ns) = [&app.readers, &app.lookups]
+        let (open, in_use, waited, wait_ns) = [&app.readers, &app.lookups, &app.signups]
             .map(|pool| pool.stats())
             .into_iter()
             .fold((0, 0, 0, 0), |a, b| {
@@ -822,7 +822,7 @@ fn report(app: &App, b: &mut Baselines, tick: u64) {
         [(
             "main",
             MAIN,
-            1 + (crate::remote::READERS + crate::remote::LOOKUPS) as u64,
+            1 + (crate::remote::READERS + crate::remote::LOOKUPS + crate::remote::SIGNUPS) as u64,
             1 + open,
             busy + in_use,
             waits + waited,

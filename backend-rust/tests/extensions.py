@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 import secrets
 import tempfile
+import threading
 import time
 import unittest
 
-from server import AT, Client, iso, logs, metrics, serve
+from server import AT, CLICKHOUSE, Client, iso, logs, metrics, serve
 
 SECOND = dict(email="second@example.com", organizationName="Second")
 
@@ -64,6 +65,21 @@ def span(name, kind, key):
 
 class Extensions(unittest.TestCase):
     maxDiff = None
+
+    @unittest.skipUnless(CLICKHOUSE, "SQLite has one connection, in Go too")
+    def test_a_slow_registration_hook_holds_up_no_other_write(self):
+        with application() as c:
+            c.register()
+            other = Client(c.conn.port)
+            slow = threading.Thread(target=other.register, kwargs=dict(email="slow@example.com", organizationName="Slow provider"))
+            slow.start()
+            time.sleep(1)
+            started = time.monotonic()
+            c.call("POST", "saved-filters", dict(page="logs", name="meanwhile", query="search=a"), scoped=True, status=201)
+            self.assertLess(time.monotonic() - started, 1)
+            self.assertTrue(slow.is_alive())
+            slow.join(20)
+            self.assertEqual(len(state(c)["created"]), 2)
 
     def test_requests(self):
         with application() as c:

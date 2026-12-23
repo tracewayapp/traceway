@@ -46,7 +46,8 @@ final class BrowserEvents {
             Map<String, String> dimensions = new HashMap<>();
             measure.dimensions().forEach((tag, attribute) -> putUnlessEmpty(dimensions, tag, attributes.get(attribute)));
             putUnlessEmpty(dimensions, "url.path", path(attributes.getOrDefault("url.full", "")));
-            observations.add(new Observation(measure.metric(), value, record.timestamp(), record.resourceAttributes(), dimensions));
+            Map<String, String> resource = record.resourceAttributes() == null ? Map.of() : record.resourceAttributes();
+            observations.add(new Observation(measure.metric(), value, record.timestamp(), resource, dimensions));
         }
         return observations;
     }

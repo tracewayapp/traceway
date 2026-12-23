@@ -56,7 +56,8 @@ final class SqliteInserts {
                 case String text -> statement.setString(column, text);
                 case Integer number -> statement.setInt(column, number);
                 case Long number -> statement.setLong(column, number);
-                case Double number -> statement.setDouble(column, number);
+                // The SQLite that Go links stores a negative zero as zero.
+                case Double number -> statement.setDouble(column, number + 0.0);
                 case Boolean flag -> statement.setInt(column, flag ? 1 : 0);
                 case Instant time -> statement.setString(column, SqlTimes.fixedNano(time));
                 case byte[] bytes -> statement.setBytes(column, bytes);

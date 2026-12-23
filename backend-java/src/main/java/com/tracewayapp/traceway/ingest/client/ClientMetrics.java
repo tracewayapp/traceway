@@ -69,8 +69,8 @@ public final class ClientMetrics {
     }
 
     private static void register(UUID projectId, List<SeenMetric> metrics) {
-        MetricRegistrar.register(projectId, metrics.stream().map(metric -> new MetricRegistration(metric.name(), metric.unit(),
-                metric.histogram() ? MetricRegistration.HISTOGRAM : MetricRegistration.COUNTER)).toList());
+        MetricRegistrar.registerNow(projectId, metrics.stream().map(metric -> new MetricRegistration(metric.name(),
+                metric.unit(), metric.histogram() ? MetricRegistration.HISTOGRAM : MetricRegistration.COUNTER)).toList());
     }
 
     private static final class Tables implements MetricSink {

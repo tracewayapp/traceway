@@ -117,5 +117,15 @@ class Handover(DatabaseCase):
         self.until(lambda: self.sql("SELECT count(*) FROM check_runs"), ["0"], 3)
         self.assertEqual(self.sql(f"SELECT current_status FROM synthetic_checks WHERE id={check}"), ["up"])
 
+    def test_pages_pass_slow_receivers(self):
+        pager, now = self.pager(), iso(time.time() - 60)
+        config, message = json.dumps(dict(url=self.url + "/slow")), json.dumps(dict(Subject="s", Body="b"))
+        for _ in range(4):
+            self.sql(f"""INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,created_at)
+                VALUES('rule','webhook','{config}','{message}','{now}','{now}');""")
+        self.api("POST", f"notification-channels/{pager}/test", {})
+        self.until(lambda: self.hits.count("/page"), 1, 3)
+        self.until(lambda: self.hits.count("/slow"), 4, 3)
+
 if __name__ == "__main__":
     unittest.main()

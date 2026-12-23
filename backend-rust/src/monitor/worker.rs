@@ -700,6 +700,9 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     Ok(true)
 }
 
+/// How many deliveries one process sends at a time, as in Go.
+const SENDERS: usize = 8;
+
 pub fn start(app: &Arc<App>) {
     rules::start(app);
     let period = env::var("SYNTHETICS_POLL_SECONDS")
@@ -757,23 +760,25 @@ pub fn start(app: &Arc<App>) {
             ESCALATOR.wait(Duration::from_secs(escalation));
         }
     });
-    let sender = weak.clone();
     let drain = rules::poll_seconds("OUTBOX_POLL_SECONDS", 15);
-    std::thread::spawn(move || {
-        while let Some(state) = sender.upgrade() {
-            let pass = || {
-                monitoring::task("outbox.drain", |t| {
-                    let result = delivery::drain(&state);
-                    t.outcome(&result);
-                    result
-                })
-                .unwrap_or(false)
-            };
-            while crate::unwind::tick(pass).unwrap_or(false) {}
-            drop(state);
-            OUTBOX.wait(Duration::from_secs(drain));
-        }
-    });
+    for _ in 0..SENDERS {
+        let sender = weak.clone();
+        std::thread::spawn(move || {
+            while let Some(state) = sender.upgrade() {
+                let pass = || {
+                    monitoring::task("outbox.drain", |t| {
+                        let result = delivery::drain(&state);
+                        t.outcome(&result);
+                        result
+                    })
+                    .unwrap_or(false)
+                };
+                while crate::unwind::tick(pass).unwrap_or(false) {}
+                drop(state);
+                OUTBOX.wait(Duration::from_secs(drain));
+            }
+        });
+    }
     std::thread::spawn(move || {
         while let Some(state) = weak.upgrade() {
             drop(state);

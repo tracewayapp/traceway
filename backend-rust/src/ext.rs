@@ -289,7 +289,6 @@ pub(crate) fn limit_organization(tx: &Connection, user_id: i64) -> Result<()> {
     )
 }
 
-#[cfg(feature = "pgch")]
 pub(crate) fn follows_registrations() -> bool {
     get().is_some_and(|e| !e.post_registration.is_empty())
 }

@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -72,9 +73,10 @@ public final class HttpServer {
         config.setHeaderCacheCaseSensitive(true);
         config.setSendServerVersion(false);
         config.setSendXPoweredBy(false);
-        config.setSendDateHeader(true);
+        // Written after the handlers' headers, and left out of the answers to unreadable requests.
+        config.setSendDateHeader(false);
         config.setUriCompliance(UriCompliance.UNSAFE);
-        config.setHttpCompliance(HttpCompliance.RFC9110);
+        config.setHttpCompliance(HttpCompliance.RFC9110.with("GO", HttpCompliance.Violation.MULTILINE_FIELD_VALUE));
         config.setRelativeRedirectAllowed(true);
         config.setIdleTimeout(Duration.ofMinutes(2).toMillis());
         List<String> bound = new ArrayList<>();
@@ -290,11 +292,11 @@ public final class HttpServer {
     }
 
     /**
-     * Go writes header values byte for byte, turning only line breaks into spaces; Jetty would replace every control
+     * Go sorts the headers, adds the date, and writes values byte for byte, turning only line breaks into spaces; Jetty would replace every control
      * character, so a value that holds one is encoded beforehand.
      */
-    private static void copyHeaders(Headers from, HttpFields.Mutable to) {
-        for (var e : from.asMap().entrySet()) {
+    private void copyHeaders(Headers from, HttpFields.Mutable to) {
+        for (var e : new TreeMap<>(from.asMap()).entrySet()) {
             for (String v : e.getValue()) {
                 String value = v.replace('\r', ' ').replace('\n', ' ');
                 if (value.chars().anyMatch(ch -> ch < ' ' || ch == 0x7f)) {
@@ -304,6 +306,9 @@ public final class HttpServer {
                 }
             }
         }
+        if (!from.has("Date")) {
+            to.add(server.getDateField());
+        }
     }
 
     private static void plainError(Response response, Callback callback, int code) {
@@ -311,7 +316,9 @@ public final class HttpServer {
         response.setStatus(code);
         response.getHeaders().put(HttpHeader.CONTENT_TYPE, "text/plain; charset=utf-8");
         response.getHeaders().put(HttpHeader.CONNECTION, "close");
-        response.write(true, ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)), callback);
+        // In two writes, since Jetty adds a Content-Length to an answer written at once and Go has none here.
+        response.write(false, ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)),
+                Callback.from(() -> response.write(true, null, callback), callback::failed));
     }
 
     /** Jetty's answer to a request it could not parse, worded like Go's ({@code 431 Request Header Fields Too Large}). */
@@ -325,6 +332,11 @@ public final class HttpServer {
             }
             if (code == 414) {
                 code = 431;
+            }
+            if (code == 426) {
+                code = 505;
+            } else if (code == 505) {
+                code = 400;
             }
             if (code < 400) {
                 code = 400;

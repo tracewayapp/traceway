@@ -202,10 +202,12 @@ public final class HttpServer {
 
     /** gin.Recovery: a panic becomes a 500 with no body unless a response was already written. */
     private void recover(Ctx c, Throwable t) {
-        Log.localError("[Recovery] panic recovered: " + routeOf(c), t);
-        if (!c.written()) {
-            c.abortWithStatus(500);
+        if (c.written()) {
+            Log.localError(routeOf(c) + " failed after it had answered " + c.responseStatus(), t);
+            return;
         }
+        c.abortWithStatus(500);
+        logError(c, t);
     }
 
     private void redirectTrailingSlash(Ctx c) {

@@ -659,25 +659,53 @@ pub fn stored_attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
         if kv.key == "exception.stacktrace" {
             continue;
         }
-        let value = match kv.value.as_ref().and_then(|v| v.value.as_ref()) {
-            Some(v @ (Field::ArrayValue(_) | Field::KvlistValue(_))) => text(&AnyValue {
-                value: Some(v.clone()),
-            }),
-            Some(Field::BytesValue(b)) => {
-                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)
-            }
-            Some(Field::DoubleValue(x)) if x.is_nan() => "NaN".into(),
-            Some(Field::DoubleValue(x)) if x.is_infinite() => {
-                if *x > 0.0 { "+Inf" } else { "-Inf" }.into()
-            }
-            _ => match attrs(std::slice::from_ref(kv)).pop_first() {
-                Some((_, v)) => v,
-                None => continue,
-            },
+        let value = match typed_attrs(std::slice::from_ref(kv)).get_mut(&kv.key) {
+            None | Some(Value::Null) => continue,
+            Some(Value::String(s)) => std::mem::take(s),
+            Some(v) => crate::go_json::encode(v)
+                .ok()
+                .and_then(|v| String::from_utf8(v).ok())
+                .unwrap_or_default(),
         };
         out.insert(kv.key.clone(), value);
     }
-    out.remove("traceway.debug_ids");
+    out
+}
+/// The attributes in a span's JSON columns keep their types; bytes are base64, and a number JSON does
+/// not know is its text.
+pub fn typed_attrs(kvs: &[KeyValue]) -> Value {
+    fn value(v: Option<&AnyValue>) -> Value {
+        match v.and_then(|v| v.value.as_ref()) {
+            Some(Field::StringValue(s)) => json!(s),
+            Some(Field::IntValue(x)) => json!(x),
+            Some(Field::DoubleValue(x)) if x.is_finite() => json!(x),
+            Some(Field::DoubleValue(x)) => json!(go_float(*x)),
+            Some(Field::BoolValue(x)) => json!(x),
+            Some(Field::BytesValue(b)) => json!(base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                b
+            )),
+            Some(Field::ArrayValue(a)) => a.values.iter().map(|v| value(Some(v))).collect(),
+            Some(Field::KvlistValue(a)) => object(&a.values),
+            _ => Value::Null,
+        }
+    }
+    fn object(kvs: &[KeyValue]) -> Value {
+        let fields: BTreeMap<_, _> = kvs
+            .iter()
+            .map(|kv| (kv.key.clone(), value(kv.value.as_ref())))
+            .collect();
+        fields.into_iter().collect()
+    }
+    let mut out = object(kvs);
+    if let Some(fields) = out.as_object_mut() {
+        fields.shift_remove("traceway.debug_ids");
+        if let Some(Value::String(s)) = fields.get_mut("session.id")
+            && let Ok(id) = Uuid::parse_str(s)
+        {
+            *s = id.to_string()
+        }
+    }
     out
 }
 pub fn string_attr<'a>(kvs: &'a [KeyValue], key: &str) -> &'a str {

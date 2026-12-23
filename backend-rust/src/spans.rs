@@ -8,7 +8,10 @@ use opentelemetry_proto::tonic::{
     collector::trace::v1::{
         ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse,
     },
-    trace::v1::{ResourceSpans, ScopeSpans, Span},
+    trace::v1::{
+        ResourceSpans, ScopeSpans, Span,
+        span::{Event, Link},
+    },
 };
 use prost::Message;
 use std::collections::HashSet;
@@ -264,6 +267,32 @@ fn inserts(batch: &ExportTraceServiceRequest) -> HashMap<u64, usize> {
         .collect()
 }
 
+// The JSON columns of a span are written as the Go server writes them: whoever queries the table
+// finds one shape, whichever server stored the span.
+fn column<T: serde::Serialize>(value: &T) -> Result<String> {
+    String::from_utf8(crate::go_json::encode(value).map_err(internal)?).map_err(internal)
+}
+fn metadata(attributes: &[KeyValue], dropped: u32) -> Value {
+    let mut out = json!({"attributes":ingest::typed_attrs(attributes)});
+    if dropped > 0 {
+        out["droppedAttributesCount"] = json!(dropped);
+    }
+    out
+}
+fn events_json(events: &[Event]) -> Result<String> {
+    let rows = events.iter().map(|e| {
+        json!({"time_unix_nano":e.time_unix_nano,"name":e.name,
+            "attributes":ingest::typed_attrs(&e.attributes),"dropped_attributes_count":e.dropped_attributes_count})
+    });
+    column(&rows.collect::<Vec<_>>())
+}
+fn links_json(links: &[Link]) -> Result<String> {
+    let rows = links.iter().map(|l| {
+        json!({"trace_id":hex::encode(&l.trace_id),"span_id":hex::encode(&l.span_id),"trace_state":l.trace_state,
+            "flags":l.flags,"attributes":ingest::typed_attrs(&l.attributes),"dropped_attributes_count":l.dropped_attributes_count})
+    });
+    column(&rows.collect::<Vec<_>>())
+}
 pub fn export(
     app: &App,
     id: &str,
@@ -322,8 +351,16 @@ pub fn export(
                 .filter(|s| valid_ids(s))
                 .map(|s| ((s.trace_id.as_slice(), s.span_id.as_slice()), s))
                 .collect();
+            let resource_json = column(&metadata(&res.attributes, res.dropped_attributes_count))?;
             for group in &resource.scope_spans {
                 let scope = group.scope.clone().unwrap_or_default();
+                let mut about = metadata(&scope.attributes, scope.dropped_attributes_count);
+                for (key, text) in [("name", &scope.name), ("version", &scope.version)] {
+                    if !text.is_empty() {
+                        about[key] = json!(text);
+                    }
+                }
+                let scope_json = column(&about)?;
                 for s in &group.spans {
                     if !valid_ids(s) {
                         rejected += i64::from(insert == 0);
@@ -370,10 +407,8 @@ pub fn export(
                             }],
                         }
                         .encode_to_vec();
-                        let events:Vec<_>=s.events.iter().map(|e|json!({"name":e.name,"timeUnixNano":e.time_unix_nano.to_string(),"attributes":attrs(&e.attributes),"droppedAttributesCount":e.dropped_attributes_count})).collect();
-                        let links:Vec<_>=s.links.iter().map(|l|json!({"traceId":hex::encode(&l.trace_id),"spanId":hex::encode(&l.span_id),"attributes":attrs(&l.attributes),"traceState":l.trace_state,"flags":l.flags})).collect();
                         rows.span(id,&trace,"span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp",telemetry::params![span,parent,s.name,s.kind,status.code,status.message,service,scope.name,scope.version,start.to_string(),end.to_string(),duration,at,s.trace_state,s.flags,s.dropped_attributes_count,s.dropped_events_count,s.dropped_links_count,resource.schema_url,group.schema_url,json!(ingest::stored_attrs(&s.attributes)),
-                    json!({"attributes":data}),json!({"attributes":attrs(&scope.attributes),"name":scope.name,"version":scope.version}),json!(events),json!(links),payload])?;
+                    resource_json,scope_json,events_json(&s.events)?,links_json(&s.links)?,payload])?;
                     }
                     let class = if client
                         || frontend
@@ -1017,4 +1052,78 @@ pub fn raw(app: &App, c: &Call, project: &str) -> Result<Response> {
         response.encode_to_vec(),
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentelemetry_proto::tonic::common::v1::{AnyValue, ArrayValue};
+
+    fn kv(key: &str, value: Field) -> KeyValue {
+        KeyValue {
+            key: key.into(),
+            value: Some(AnyValue { value: Some(value) }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn json_columns_hold_what_the_go_server_writes() {
+        let list =
+            [Field::IntValue(1), Field::DoubleValue(f64::NAN)].map(|v| AnyValue { value: Some(v) });
+        let attributes = vec![
+            kv("big", Field::DoubleValue(1e6)),
+            kv("small", Field::DoubleValue(1e-7)),
+            kv("inf", Field::DoubleValue(f64::INFINITY)),
+            kv("html", Field::StringValue("<a>".into())),
+            kv(
+                "list",
+                Field::ArrayValue(ArrayValue {
+                    values: list.into(),
+                }),
+            ),
+            kv("traceway.debug_ids", Field::StringValue("{}".into())),
+        ];
+        let text =
+            r#"{"big":1000000,"html":"\u003ca\u003e","inf":"+Inf","list":[1,"NaN"],"small":1e-7}"#;
+        assert_eq!(column(&ingest::typed_attrs(&attributes)).unwrap(), text);
+        let stored = ingest::stored_attrs(&attributes);
+        let stored: Vec<_> = stored
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let want = [
+            ("big", "1000000"),
+            ("html", "<a>"),
+            ("inf", "+Inf"),
+            ("list", r#"[1,"NaN"]"#),
+            ("small", "1e-7"),
+        ];
+        assert_eq!(stored, want);
+        let event = Event {
+            time_unix_nano: 5,
+            name: "e".into(),
+            attributes: attributes.clone(),
+            dropped_attributes_count: 2,
+        };
+        assert_eq!(
+            events_json(&[event]).unwrap(),
+            format!(
+                r#"[{{"time_unix_nano":5,"name":"e","attributes":{text},"dropped_attributes_count":2}}]"#
+            )
+        );
+        let link = Link {
+            trace_id: vec![1],
+            span_id: vec![2],
+            ..Default::default()
+        };
+        assert_eq!(
+            links_json(&[link]).unwrap(),
+            r#"[{"trace_id":"01","span_id":"02","trace_state":"","flags":0,"attributes":{},"dropped_attributes_count":0}]"#
+        );
+        assert_eq!(
+            column(&metadata(&[], 3)).unwrap(),
+            r#"{"attributes":{},"droppedAttributesCount":3}"#
+        );
+    }
 }

@@ -23,6 +23,7 @@ mod dashboards;
 mod details;
 mod device;
 mod documents;
+mod dotenv;
 pub mod ext;
 mod filters;
 mod fingerprint;
@@ -1565,7 +1566,8 @@ fn return_freed_memory() -> std::io::Result<()> {
 }
 
 pub fn run(extensions: Extensions) -> anyhow::Result<()> {
-    let _ = dotenvy::from_path(".env");
+    // SAFETY: no other thread exists yet.
+    unsafe { dotenv::load() };
     if env::var("RUST_MIN_STACK")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())

@@ -14,6 +14,9 @@ case_test service_auth.Credentials.test_disabled
 case_test rate_limits.Limits.test_windows
 case_test rate_limits.Limits.test_shared_oauth
 case_test shards.Leases
+for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/settings.py); do
+    case_test "settings.Settings.$test"
+done
 case_test replicas.Replicas
 case_test crash.Crash
 case_test parity_ops_moveover

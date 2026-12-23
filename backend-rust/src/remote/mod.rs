@@ -25,8 +25,10 @@ pub fn open() -> anyhow::Result<(Connection, Connection)> {
 
 /// Open the same stores as the server without starting workers or applying
 /// migrations. A release check must run while the old process is still up.
+/// Reads `.env`, so call it before starting a thread.
 pub fn preflight_connections() -> anyhow::Result<(Connection, Connection)> {
-    let _ = dotenvy::from_path(".env");
+    // SAFETY: see above.
+    unsafe { crate::dotenv::load() };
     let ch = clickhouse::Store::connect()?;
     anyhow::ensure!(
         ch.preflight(false)? > 0,

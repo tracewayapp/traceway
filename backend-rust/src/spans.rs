@@ -449,8 +449,6 @@ pub fn export(
                         client,
                         events: &issue_events,
                         scope: &scope.name,
-                        debug_ids: symbols::ids(&s.attributes)
-                            .or_else(|| symbols::ids(&res.attributes)),
                         project: id,
                         trace: &trace,
                         span: &span,

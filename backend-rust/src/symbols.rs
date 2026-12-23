@@ -1,25 +1,29 @@
 use super::*;
+mod cache;
+mod debug;
 pub mod dwarf;
 mod dwarf_check;
 mod elf;
+mod flat;
 mod form;
 mod jsstack;
 mod macho;
+mod mapfile;
+mod r8;
+mod scopes;
 mod spool;
+pub use cache::stats;
+use cache::{Artifact, Fail};
 pub use jsstack::canonicalize;
 use opentelemetry_proto::tonic::common::v1::KeyValue;
 use regex::Regex;
 use spool::Spool;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
     sync::LazyLock,
 };
 
 type Ids = BTreeMap<String, String>;
-fn directory(project: &str) -> PathBuf {
-    PathBuf::new().join("sourcemaps").join(project)
-}
 fn normalize(s: &str) -> Option<String> {
     let s = s.trim();
     let id = Uuid::parse_str(s).ok()?.to_string();
@@ -27,140 +31,53 @@ fn normalize(s: &str) -> Option<String> {
 }
 fn debug_id(file: &str, bytes: &[u8]) -> Option<String> {
     if file.ends_with(".map") {
-        let doc: Value = crate::go_json::from_slice(bytes).ok()?;
-        return ["debugId", "debug_id"]
+        #[derive(Deserialize)]
+        struct Ids {
+            #[serde(default, rename = "debugId")]
+            id: Option<String>,
+            #[serde(default)]
+            debug_id: Option<String>,
+        }
+        let ids: Ids = crate::go_json::from_slice(bytes).ok()?;
+        return [ids.id, ids.debug_id]
             .into_iter()
-            .find_map(|k| normalize(doc[k].as_str()?));
+            .flatten()
+            .find_map(|id| normalize(&id));
     }
     static MARKER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"//[#@] debugId=([0-9a-fA-F-]{36})").unwrap());
     let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
-    normalize(&MARKER.captures(&tail)?[1])
+    // A bundle can carry the comments of the bundles it was built from; its own comes last.
+    normalize(&MARKER.captures_iter(&tail).last()?[1])
 }
-fn write(file: &Path, bytes: &[u8]) -> Result<()> {
+fn write(file: &str, bytes: &[u8]) -> Result<()> {
     storage::write(file, bytes).map_err(internal)?;
-    invalidate(file);
-    drop_index(&index(file));
+    replaced(&index(file));
     Ok(())
 }
-/// Where the Go server keeps the index it compiles from an uploaded file.
-fn index(file: &Path) -> PathBuf {
-    let name = file.to_string_lossy();
+/// Where either server keeps the index it compiles from an uploaded file.
+fn index(file: &str) -> String {
     let base = [".map", ".txt", ".symbols", ".dsym"]
         .iter()
-        .find_map(|kind| name.strip_suffix(kind))
-        .unwrap_or(&name);
-    format!("{base}.tw").into()
+        .find_map(|kind| file.strip_suffix(kind))
+        .unwrap_or(file);
+    format!("{base}.tw")
 }
-/// Go reads its index before the uploaded file, so an old one would hide this upload from it.
-fn drop_index(index: &Path) {
+/// The file of this index was uploaded again. An index is read before the file, so the old one
+/// has to go from everywhere it is kept, and from memory last: a build could still pick it up.
+fn replaced(index: &str) {
     if let Err(e) = storage::delete(index) {
-        monitoring::capture_error(
-            &format!("deleting the stale index {}", index.display()),
-            &e.to_string(),
-        )
+        monitoring::capture_error(&format!("deleting the stale index {index}"), &e.to_string())
     }
+    cache::drop_from_disk(index);
+    cache::invalidate(index)
+}
+pub fn invalidate(file: &str) {
+    cache::invalidate(&index(file))
 }
 
-// Decoded source maps shared across requests, bounded like Go's
-// SOURCEMAP_CACHE_MAX_ENTRIES / SOURCEMAP_CACHE_MAX_BYTES_MB (sized by file length).
-struct MapCache {
-    entries: HashMap<PathBuf, (Arc<sourcemap::DecodedMap>, usize, u64)>,
-    bytes: usize,
-    // hits, misses, evictions, load failures, not found; the last parse in ms.
-    counts: [u64; 5],
-    parse_ms: f64,
-    tick: u64,
-    max_entries: usize,
-    max_bytes: usize,
-}
-static MAPS: LazyLock<Mutex<MapCache>> = LazyLock::new(|| {
-    let positive = |key: &str, default: usize| {
-        env::var(key)
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .filter(|n| *n > 0)
-            .unwrap_or(default)
-    };
-    Mutex::new(MapCache {
-        entries: HashMap::new(),
-        bytes: 0,
-        counts: [0; 5],
-        parse_ms: 0.,
-        tick: 0,
-        max_entries: positive("SOURCEMAP_CACHE_MAX_ENTRIES", 200),
-        max_bytes: positive("SOURCEMAP_CACHE_MAX_BYTES_MB", 500).saturating_mul(1 << 20),
-    })
-});
-impl MapCache {
-    fn get(&mut self, path: &Path) -> Option<Arc<sourcemap::DecodedMap>> {
-        self.tick += 1;
-        let Some(entry) = self.entries.get_mut(path) else {
-            self.counts[1] += 1;
-            return None;
-        };
-        self.counts[0] += 1;
-        entry.2 = self.tick;
-        Some(entry.0.clone())
-    }
-    fn insert(&mut self, path: PathBuf, map: Arc<sourcemap::DecodedMap>, size: usize) {
-        if size > self.max_bytes {
-            return;
-        }
-        self.remove(&path);
-        self.tick += 1;
-        self.bytes += size;
-        self.entries.insert(path, (map, size, self.tick));
-        while self.entries.len() > self.max_entries || self.bytes > self.max_bytes {
-            let Some(oldest) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, e)| e.2)
-                .map(|(k, _)| k.clone())
-            else {
-                break;
-            };
-            self.remove(&oldest);
-            self.counts[2] += 1;
-        }
-    }
-    fn remove(&mut self, path: &Path) {
-        if let Some((_, size, _)) = self.entries.remove(path) {
-            self.bytes -= size;
-        }
-    }
-}
-pub fn invalidate(file: &Path) {
-    MAPS.guard().remove(file)
-}
-fn load_map(file: PathBuf) -> Option<Arc<sourcemap::DecodedMap>> {
-    if let Some(map) = MAPS.guard().get(&file) {
-        return Some(map);
-    }
-    let Ok(bytes) = storage::read(&file) else {
-        MAPS.guard().counts[4] += 1;
-        return None;
-    };
-    let started = std::time::Instant::now();
-    let Ok(map) = sourcemap::decode_slice(&bytes) else {
-        MAPS.guard().counts[3] += 1;
-        return None;
-    };
-    let map = Arc::new(map);
-    let mut cache = MAPS.guard();
-    cache.parse_ms = started.elapsed().as_secs_f64() * 1000.;
-    cache.insert(file, map.clone(), bytes.len());
-    Some(map)
-}
-/// Entries, bytes, the last parse in ms, then hits, misses, evictions, load failures and
-/// not-found totals, for Go's traceway.sourcemap.* metrics.
-pub fn cache_stats() -> Option<(usize, usize, f64, [u64; 5])> {
-    let c = MAPS.guard();
-    Some((c.entries.len(), c.bytes, c.parse_ms, c.counts))
-}
-
-// SOURCEMAP_CACHE_TYPE=disk (Go's mmap-backed .tw cache) and SYMBOLICATOR_PARSER
-// select Go implementations; only their memory/goja defaults exist here.
+// SOURCEMAP_CACHE_TYPE=disk (Go's mmap-backed .tw cache) and SYMBOLICATOR_PARSER select Go
+// implementations. This build has the memory cache, and one parser that names what both of Go's do.
 pub fn check_settings() -> anyhow::Result<()> {
     match env::var("SOURCEMAP_CACHE_TYPE")
         .unwrap_or_default()
@@ -173,9 +90,9 @@ pub fn check_settings() -> anyhow::Result<()> {
         other => anyhow::bail!("unknown SOURCEMAP_CACHE_TYPE: {other}"),
     }
     match env::var("SYMBOLICATOR_PARSER").unwrap_or_default().as_str() {
-        "" | "goja" => Ok(()),
+        "" | "goja" | "oxc" => Ok(()),
         other => anyhow::bail!(
-            "symbolicator parser init failed: scopes: unknown bundle parser {other:?} (available: goja)"
+            "symbolicator parser init failed: scopes: unknown bundle parser {other:?} (available: goja, oxc)"
         ),
     }
 }
@@ -301,7 +218,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         debug_id: form.value("debug_id"),
         build: form.value("proguard_uuid"),
     };
-    let base = directory(&project);
+    let base = format!("sourcemaps/{project}");
     let files: Vec<(String, form::Data)> = form
         .files
         .into_iter()
@@ -339,7 +256,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
             span
         });
         let mut stale = BTreeSet::new();
-        let mut store = |name: &str, path: &Path, bytes: &[u8]| -> Result<()> {
+        let mut store = |name: &str, path: &str, bytes: &[u8]| -> Result<()> {
             monitoring::spanned(name, &[("upload.bytes", &bytes.len().to_string())], || {
                 storage::write(path, bytes).map_err(internal)
             })?;
@@ -361,7 +278,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
                     &[("upload.bytes", &bytes.len().to_string())],
                     || (),
                 );
-                store("sourcemap.write_file", &base.join(file), bytes)?;
+                store("sourcemap.write_file", &format!("{base}/{file}"), bytes)?;
                 if let Some(id) =
                     monitoring::spanned("sourcemap.extract_debug_id", &[], || debug_id(file, bytes))
                 {
@@ -372,7 +289,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
                     };
                     store(
                         "sourcemap.write_debug_id_alias",
-                        &base.join("by-debug-id").join(format!("{id}.{suffix}")),
+                        &format!("{base}/by-debug-id/{id}.{suffix}"),
                         bytes,
                     )?;
                 }
@@ -380,16 +297,10 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
             Ok(uploaded)
         };
         let uploaded = stored();
-        stale.iter().for_each(|index| drop_index(index));
+        stale.iter().for_each(|index| replaced(index));
         Ok(Json(json!({"uploaded":uploaded?})).into_response())
     })
     .await?
-}
-/// The lines of a file that may be large and binary, read without a copy of the whole.
-fn lines(bytes: &[u8]) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
-    bytes
-        .split(|b| *b == b'\n')
-        .map(|line| String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line)))
 }
 impl dwarf::Upload {
     /// Stores one native symbol file; false for a file of no kind this server reads.
@@ -401,10 +312,7 @@ impl dwarf::Upload {
             dwarf::ios(project, file, bytes)?;
             return Ok(true);
         }
-        let mapping_file = lines(&bytes[..bytes.len().min(65536)])
-            .take(401)
-            .any(|l| l.starts_with("# compiler: R8") || class_line(&l));
-        if !mapping_file {
+        if !r8::looks_like(bytes) {
             if file.ends_with(".symbols") {
                 self.dart(project, file, bytes)?;
                 return Ok(true);
@@ -422,7 +330,7 @@ impl dwarf::Upload {
         }
         let path = mapping(project, build)
             .ok_or_else(|| validation(&format!("invalid proguard_uuid {build:?} for {file}")))?;
-        if !lines(bytes).any(|l| class_line(&l)) {
+        if r8::Mapping::parse(bytes.to_vec()).is_empty() {
             return Err(validation(&format!(
                 "{file} is not a valid R8/ProGuard mapping"
             )));
@@ -432,13 +340,16 @@ impl dwarf::Upload {
     }
 }
 
-pub fn ids(kvs: &[KeyValue]) -> Option<Ids> {
-    let data = kvs
+/// The debug ids of a stack's bundles, from the first of these to carry any.
+pub fn ids(sets: &[&[KeyValue]]) -> Option<Ids> {
+    let raw = sets
         .iter()
-        .find(|kv| kv.key == "traceway.debug_ids")?
-        .value
-        .as_ref()?;
-    crate::go_json::from_str(&ingest::text(data)).ok()
+        .map(|kvs| ingest::string_attr(kvs, "traceway.debug_ids"))
+        .find(|s| !s.is_empty())
+        .filter(|s| s.len() <= 64 << 10)?;
+    crate::go_json::from_str(raw)
+        .ok()
+        .filter(|ids: &Ids| ids.len() <= 500)
 }
 
 pub fn js(language: &str, scope: &str) -> bool {
@@ -449,193 +360,144 @@ pub fn js(language: &str, scope: &str) -> bool {
         || scope.starts_with('@') && scope.contains('/')
 }
 
-pub fn resolve(project: &str, stack: &str, ids: Option<&Ids>, otel: bool) -> String {
-    resolve_stack(project, stack, ids, otel, false)
+fn map_index(map: &str, bundle: &str) -> Option<Arc<Artifact>> {
+    cache::index(&index(map), mapfile::valid, || {
+        let map = cache::read(map)?;
+        let bundle = match cache::read(bundle) {
+            Err(Fail::Missing) => vec![],
+            other => other?,
+        };
+        mapfile::build(&map, &bundle).map_err(Fail::Broken)
+    })
 }
-pub fn recording(project: &str, stack: &str, ids: Option<&Ids>) -> String {
-    resolve_stack(project, stack, ids, true, true)
-}
-fn resolve_stack(
-    project: &str,
-    stack: &str,
-    ids: Option<&Ids>,
-    otel: bool,
-    preserve_unmapped: bool,
-) -> String {
+/// A canonical JavaScript stack with the location, and the function before it, of each frame a
+/// map of the project covers.
+pub fn resolve(project: &str, stack: &str, ids: Option<&Ids>) -> String {
     static FRAME: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(\s{4})(.+):(\d+):(\d+)$").unwrap());
-    static V8: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*at (?:(.+?) \()?(.+:\d+:\d+)\)?$").unwrap());
-    let base = directory(project);
-    let mut maps = HashMap::new();
+        LazyLock::new(|| Regex::new(r"^([\t\n\f\r ]{4})(.+):([0-9]+):([0-9]+)$").unwrap());
+    let directory = format!("sourcemaps/{project}");
+    let mut maps: HashMap<String, Option<Arc<Artifact>>> = HashMap::new();
     let mut output: Vec<String> = vec![];
     let mut resolved = 0;
     for line in stack.split('\n') {
-        let mut line = line.to_string();
-        if otel && let Some(c) = V8.captures(&line) {
-            output.push(format!(
-                "{}()",
-                c.get(1).map_or("anonymous", |m| m.as_str())
-            ));
-            line = format!("    {}", &c[2]);
-        }
-        if resolved < 50
-            && let Some(frame) = FRAME.captures(&line)
+        let place = FRAME
+            .captures(line)
+            .filter(|_| resolved < 50)
+            .and_then(|c| {
+                let path = c.get(2)?.as_str();
+                let name = dwarf::base(path.split(['?', '#']).next()?);
+                let id = ids.and_then(|ids| {
+                    let id = |key| normalize(ids.get(key)?);
+                    id(path).or_else(|| id(name))
+                });
+                let mut find = |bundle: String| {
+                    maps.entry(bundle)
+                        .or_insert_with_key(|bundle| map_index(&format!("{bundle}.map"), bundle))
+                        .clone()
+                };
+                let map = id
+                    .and_then(|id| find(format!("{directory}/by-debug-id/{id}.js")))
+                    .or_else(|| find(format!("{directory}/{name}")))?;
+                let position = |i: usize| {
+                    let n = c[i].parse::<i64>().unwrap_or(i64::MAX);
+                    n.wrapping_sub(1) as u32
+                };
+                let place = mapfile::lookup(map.index(), position(3), position(4))?;
+                Some((c.get(1)?.as_str(), place))
+            });
+        let Some((indent, place)) = place else {
+            output.push(line.to_owned());
+            continue;
+        };
+        resolved += 1;
+        if !place.function.is_empty()
+            && let Some(caller) = output.last_mut()
+            && caller.trim().ends_with("()")
         {
-            let path = &frame[2];
-            let name = path
-                .split(['?', '#'])
-                .next()
-                .unwrap_or("")
-                .rsplit('/')
-                .next()
-                .unwrap_or("");
-            let id = ids
-                .and_then(|m| m.get(path).or_else(|| m.get(name)))
-                .and_then(|s| normalize(s));
-            let alias = id.map(|id| format!("by-debug-id/{id}.js.map"));
-            for candidate in alias.into_iter().chain([format!("{name}.map")]) {
-                let map = maps
-                    .entry(candidate.clone())
-                    .or_insert_with(|| load_map(base.join(candidate)));
-                let Some(map) = map else { continue };
-                let index = |i: usize| frame[i].parse::<u32>().ok()?.checked_sub(1);
-                if let (Some(row), Some(col)) = (index(3), index(4))
-                    && let Some(token) = map.lookup_token(row, col)
-                    && token.has_source()
-                    && token.get_dst_line() == row
-                {
-                    let location = format!(
-                        "{}{}:{}:{}",
-                        &frame[1],
-                        token.get_source().unwrap_or("<unknown>"),
-                        token.get_src_line().saturating_add(1),
-                        token.get_src_col().saturating_add(1)
-                    );
-                    if let Some(function) = token.get_name().filter(|s| !s.is_empty())
-                        && let Some(prev) = output.last_mut()
-                        && prev.trim().ends_with("()")
-                    {
-                        *prev = format!(
-                            "{}{function}()",
-                            &prev[..prev.len() - prev.trim_start().len()]
-                        );
-                    }
-                    line = location;
-                    resolved += 1;
-                }
-                break;
-            }
+            let indent = caller.len() - caller.trim().len();
+            *caller = format!(
+                "{}{}()",
+                caller.get(..indent).unwrap_or_default(),
+                place.function
+            )
         }
-        output.push(line);
-    }
-    if preserve_unmapped && resolved == 0 {
-        return stack.to_owned();
+        let file = Some(place.file).filter(|f| !f.is_empty());
+        output.push(format!(
+            "{indent}{}:{}:{}",
+            file.as_deref().unwrap_or("<unknown>"),
+            place.line,
+            place.col
+        ))
     }
     output.join("\n")
 }
-
-fn class_line(line: &str) -> bool {
-    line.strip_suffix(':')
-        .and_then(|l| l.split_once(" -> "))
-        .is_some_and(|(a, b)| {
-            [a, b]
-                .iter()
-                .all(|s| !s.is_empty() && !s.contains(char::is_whitespace))
-        })
+/// The stack inside a replay's error log line, or the line as it is when no frame of it resolves.
+pub fn recording(project: &str, text: &str, ids: Option<&Ids>) -> String {
+    let canonical = canonicalize(text);
+    let resolved = resolve(project, &canonical, ids);
+    if canonical == text || resolved == canonical {
+        return text.to_owned();
+    }
+    resolved
 }
-fn mapping(project: &str, build: &str) -> Option<PathBuf> {
+
+fn mapping(project: &str, build: &str) -> Option<String> {
     let id: String = build
         .chars()
         .filter(|c| c.is_ascii_hexdigit() || *c == '-')
         .collect();
-    if id.is_empty() {
-        return None;
-    }
-    Some(
-        PathBuf::new()
-            .join("androidmappings")
-            .join(project)
-            .join(format!("{id}.txt")),
-    )
+    (!id.is_empty()).then(|| format!("androidmappings/{project}/{id}.txt"))
 }
 pub fn android(project: &str, build: &str, stack: &str) -> String {
-    if build.is_empty() || !stack.lines().any(|l| l.trim_start().starts_with("at ")) {
+    if !r8::is_trace(stack) {
         return stack.into();
     }
-    let Some(data) =
-        mapping(project, build).and_then(|p| String::from_utf8(storage::read(p).ok()?).ok())
-    else {
+    let found = mapping(project, build).and_then(|file| {
+        cache::get(&index(&file), |_| {
+            Ok(Artifact::Mapping(r8::Mapping::parse(cache::read(&file)?)))
+        })
+    });
+    let Some(Artifact::Mapping(mapping)) = found.as_deref() else {
         return stack.into();
     };
-    let mapper = proguard::ProguardMapper::from(data.as_str());
-    static CLASS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[a-zA-Z_$][a-zA-Z0-9_$]*(?:\.[a-zA-Z_$][a-zA-Z0-9_$]*)*").unwrap()
-    });
-    let mut output = Vec::new();
-    let mut emitted = 0;
-    for line in stack.trim_end_matches('\n').split('\n') {
-        if emitted < 50
-            && let Some(frame) = proguard::StackFrame::try_parse(line.as_bytes())
-        {
-            let indent = &line[..line.len() - line.trim_start().len()];
-            let before = emitted;
-            for original in mapper.remap_frame(&frame) {
-                output.push(format!("{indent}{original}"));
-                emitted += 1;
-            }
-            if emitted != before {
-                continue;
-            }
-        }
-        output.push(
-            CLASS
-                .replace_all(line, |c: &regex::Captures| {
-                    mapper.remap_class(&c[0]).unwrap_or(&c[0]).to_owned()
-                })
-                .into_owned(),
-        )
+    let result = mapping.retrace(stack);
+    let result = result.trim_end_matches('\n');
+    if result.is_empty() || result == stack.trim_end_matches('\n') {
+        return stack.into();
     }
-    let result = output.join("\n");
-    if result == stack.trim_end_matches('\n') {
-        stack.into()
-    } else {
-        result
-    }
+    result.into()
 }
 
 #[cfg(test)]
-mod cache_tests {
+mod index_tests {
     use super::*;
+    use sha2::{Digest, Sha256};
 
+    /// The Go server checks the same list (backend/app/symbolicator/index_contract_test.go):
+    /// the servers share one bucket, so either has to write the index the other would have.
     #[test]
-    fn map_cache_evicts_least_recently_used_within_limits() {
-        let map = Arc::new(
-            sourcemap::decode_slice(br#"{"version":3,"sources":[],"names":[],"mappings":""}"#)
-                .unwrap(),
-        );
-        let mut cache = MapCache {
-            entries: HashMap::new(),
-            bytes: 0,
-            counts: [0; 5],
-            parse_ms: 0.,
-            tick: 0,
-            max_entries: 2,
-            max_bytes: 100,
-        };
-        cache.insert("a".into(), map.clone(), 10);
-        cache.insert("b".into(), map.clone(), 10);
-        assert!(cache.get(Path::new("a")).is_some());
-        cache.insert("c".into(), map.clone(), 10);
-        assert!(cache.get(Path::new("b")).is_none());
-        assert!(cache.get(Path::new("a")).is_some());
-        cache.insert("d".into(), map.clone(), 85);
-        assert!(cache.get(Path::new("c")).is_none());
-        assert_eq!(cache.bytes, 95);
-        cache.insert("huge".into(), map.clone(), 101);
-        assert!(cache.get(Path::new("huge")).is_none());
-        cache.remove(Path::new("d"));
-        cache.remove(Path::new("a"));
-        assert_eq!((cache.entries.len(), cache.bytes), (0, 0));
+    fn indexes_match_the_contract() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../backend/app/symbolicator/");
+        let list = std::fs::read_to_string(format!("{root}testdata/indexes.sha256")).unwrap();
+        assert!(list.lines().count() > 10);
+        for line in list.lines() {
+            let (want, path) = line.split_once("  ").unwrap();
+            let data = std::fs::read(format!("{root}{path}")).unwrap();
+            let index = if let Some(bundle) = path.strip_suffix(".map") {
+                let bundle = std::fs::read(format!("{root}{bundle}")).unwrap_or_default();
+                mapfile::build(&data, &bundle)
+            } else if path.ends_with(".dsym") {
+                let build = if path.ends_with("shop.dsym") {
+                    "4c4c448055553144a101f12b7a1daa02"
+                } else {
+                    "2dd71042118432be8f92dd4e3d3fe24a"
+                };
+                dwarf::ios_index(&data, build)
+            } else {
+                dwarf::dart_index(&data)
+            };
+            let got = index.map(|index| hex::encode(Sha256::digest(index)));
+            assert_eq!(got.as_deref(), Ok(want), "{path}");
+        }
     }
 }

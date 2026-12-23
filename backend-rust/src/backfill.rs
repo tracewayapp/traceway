@@ -695,12 +695,6 @@ fn web_performance(db: &mut Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn not_found(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<std::io::Error>()
-        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        || e.to_string().contains("404")
-}
-
 fn source_maps(app: &App) -> anyhow::Result<()> {
     let projects = app
         .db()
@@ -753,16 +747,16 @@ fn flatten_project(app: &App, project: &str) -> anyhow::Result<()> {
         }
         match storage::read(&flat) {
             Ok(_) => continue,
-            Err(e) if !not_found(&e) => return Err(e),
+            Err(e) if !storage::not_found(&e) => return Err(e),
             Err(_) => {}
         }
         let data = match storage::read(&old) {
             Ok(data) => data,
-            Err(e) if not_found(&e) => continue,
+            Err(e) if storage::not_found(&e) => continue,
             Err(e) => return Err(e),
         };
         storage::write(&flat, &data)?;
-        symbols::invalidate(std::path::Path::new(&flat));
+        symbols::invalidate(&flat);
     }
     app.db().map_err(|e| anyhow::anyhow!("{e:?}"))?.execute(
         "INSERT INTO source_map_flatten_migrations(project_id, migrated_at) VALUES(?,?)",

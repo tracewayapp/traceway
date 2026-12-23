@@ -167,7 +167,7 @@ Remaining differences are as follows.
 - A DuckDB statement span runs from preparation until the statement is dropped. A SQLite statement that fails to prepare is reported on the database the thread locked last. The SQLite telemetry log line reports one connection.
 - Some Go metrics have no Rust counterpart:
   - `traceway.cache.projects.entries` and `traceway.cache.metric_registry.entries`: Rust keeps no in-memory project cache or set of registered metric names, and reads both from the database.
-  - The source map `negative_*`, `warmup_*`, `store_hits`, `builds` and `disk.*` metrics: Rust caches no missing maps, prebuilds no artifacts and has no disk cache.
+  - The source map `warmup_*` and `disk.*` metrics: Rust builds an index at the first lookup instead of after the upload, and keeps indexes in memory whatever `SOURCEMAP_CACHE_TYPE` says.
   - `traceway.ch.pool.*`: ClickHouse is reached over HTTP through a client whose pool does not report its connections.
   - `traceway.ingest.rate_limited`: it is emitted only when an embedding application registers an ingest permission hook, which the standalone Go server never does either.
 

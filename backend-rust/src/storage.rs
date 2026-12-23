@@ -21,6 +21,7 @@ struct S3 {
 }
 static REMOTE: OnceLock<S3> = OnceLock::new();
 const VALIDITY: Duration = Duration::from_secs(60);
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 fn setting(name: &str) -> Option<String> {
     env::var(name).ok().filter(|s| !s.is_empty())
@@ -56,7 +57,7 @@ pub fn init() -> Result<()> {
     }
     // The AWS SDK follows only the redirects that keep the method: 307 and 308.
     let client = egress::builder()
-        .timeout(Duration::from_secs(30))
+        .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if matches!(attempt.status().as_u16(), 307 | 308) && attempt.previous().len() < 10 {
                 attempt.follow()
@@ -96,14 +97,23 @@ fn send(req: RequestBuilder, deleting: bool) -> Result<Response> {
     Ok(res)
 }
 
+/// Whether a read failed because there is no such object.
+pub fn not_found(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == ErrorKind::NotFound)
+        || e.to_string().contains("404")
+}
 pub fn read(key: impl AsRef<Path>) -> Result<Vec<u8>> {
+    read_within(key, TIMEOUT)
+}
+pub fn read_within(key: impl AsRef<Path>, timeout: Duration) -> Result<Vec<u8>> {
     let key = checked(key.as_ref())?;
     if let Some(s) = REMOTE.get() {
         let url = s
             .bucket
             .get_object(Some(&s.creds.get()?), key)
             .sign(VALIDITY);
-        return Ok(send(s.client.get(url), false)?
+        return Ok(send(s.client.get(url).timeout(timeout), false)?
             .bytes()
             .map_err(reqwest::Error::without_url)?
             .to_vec());

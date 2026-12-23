@@ -399,8 +399,7 @@ impl Batch<'_, '_> {
         } else if let Some(build) = self.android_build {
             e.stack_trace = symbols::android(self.project, build, &e.stack_trace);
         } else if self.js {
-            e.stack_trace =
-                symbols::resolve(self.project, &e.stack_trace, e.debug_ids.as_ref(), false);
+            e.stack_trace = symbols::resolve(self.project, &e.stack_trace, e.debug_ids.as_ref());
         }
         let hash = fingerprint::hash(&e.stack_trace, e.is_message);
         let key = Uuid::new_v4();

@@ -182,7 +182,6 @@ pub struct Source<'a> {
     pub client: bool,
     pub project: &'a str,
     pub scope: &'a str,
-    pub debug_ids: Option<Fields>,
     pub trace: &'a str,
     pub span: &'a str,
     pub resource: &'a Fields,
@@ -199,12 +198,7 @@ impl Source<'_> {
         }
         let canonical = symbols::canonicalize(&stack);
         if self.symbols_enabled {
-            symbols::resolve(
-                self.project,
-                &canonical,
-                ids.or(self.debug_ids.as_ref()),
-                false,
-            )
+            symbols::resolve(self.project, &canonical, ids)
         } else {
             canonical
         }
@@ -386,7 +380,8 @@ impl Source<'_> {
                 }
                 format_stack(ty, message, &stack)
             });
-            let stack = self.native(self.android(self.js(stack, symbols::ids(raw).as_ref())));
+            let ids = symbols::ids(&[raw, &span.attributes, self.resource_raw]);
+            let stack = self.native(self.android(self.js(stack, ids.as_ref())));
             let message = raw
                 .iter()
                 .find_map(|kv| match kv.value.as_ref()?.value.as_ref()? {

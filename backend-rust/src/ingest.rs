@@ -809,7 +809,6 @@ fn logs(
                     client,
                     events: &events,
                     scope: &scope.name,
-                    debug_ids: None,
                     project: id,
                     trace: &trace,
                     span: &span,
@@ -817,7 +816,7 @@ fn logs(
                     resource_raw: &resource_fields,
                     version: &version,
                 };
-                let ids = symbols::ids(&log.attributes).or_else(|| symbols::ids(&resource_fields));
+                let ids = symbols::ids(&[&log.attributes, &resource_fields]);
                 source.symbolicate_record(&mut fields, ids.as_ref());
                 if kept && client && event.starts_with("browser.") {
                     found.extend(client_metrics::vitals(&event, ts, &res, &fields));

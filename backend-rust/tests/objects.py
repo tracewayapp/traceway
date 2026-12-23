@@ -25,11 +25,9 @@ class Objects(BaseHTTPRequestHandler):
 
     def do_GET(self):
         key=self.request_key()
-        if key not in self.server.objects:
-            self.send_error(404)
-            return
-        data=self.server.objects[key]
-        self.send_response(200)
+        found=key in self.server.objects
+        data=self.server.objects[key] if found else b'<Error><Code>NoSuchKey</Code></Error>'
+        self.send_response(200 if found else 404)
         self.send_header('Content-Length',str(len(data)))
         self.end_headers()
         self.wfile.write(data)

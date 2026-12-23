@@ -12,7 +12,8 @@ use std::{
     io::{ErrorKind, Write},
     path::{Component, Path, PathBuf},
     sync::OnceLock,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 struct S3 {
@@ -88,14 +89,32 @@ fn checked(path: &Path) -> Result<&str> {
     path.to_str().context("invalid UTF-8 object key")
 }
 
-fn send(req: RequestBuilder, deleting: bool) -> Result<Response> {
-    let res = req.send().map_err(reqwest::Error::without_url)?;
-    let status = res.status();
-    ensure!(
-        status.is_success() || (deleting && status == StatusCode::NOT_FOUND),
-        "object storage returned {status}"
-    );
-    Ok(res)
+/// S3 answers 500 or 503 now and then in normal service. The AWS SDK makes three attempts.
+fn send(req: RequestBuilder, deleting: bool, timeout: Duration) -> Result<Response> {
+    let deadline = Instant::now() + timeout;
+    let mut pause = Duration::from_millis(200);
+    for last in [false, false, true] {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let attempt = req.try_clone().context("request cannot be repeated")?;
+        let result = attempt.timeout(left).send();
+        let again = match &result {
+            Ok(res) => res.status().is_server_error() || res.status().as_u16() == 429,
+            Err(_) => true,
+        };
+        if again && !last && Instant::now() + pause < deadline {
+            thread::sleep(pause);
+            pause *= 4;
+            continue;
+        }
+        let res = result.map_err(reqwest::Error::without_url)?;
+        let status = res.status();
+        ensure!(
+            status.is_success() || (deleting && status == StatusCode::NOT_FOUND),
+            "object storage returned {status}"
+        );
+        return Ok(res);
+    }
+    unreachable!()
 }
 
 /// Whether a read failed because there is no such object.
@@ -114,7 +133,7 @@ pub fn read_within(key: impl AsRef<Path>, timeout: Duration) -> Result<Vec<u8>> 
             .bucket
             .get_object(Some(&s.creds.get()?), key)
             .sign(VALIDITY);
-        return Ok(send(s.client.get(url).timeout(timeout), false)?
+        return Ok(send(s.client.get(url), false, timeout)?
             .bytes()
             .map_err(reqwest::Error::without_url)?
             .to_vec());
@@ -134,6 +153,7 @@ pub fn write(key: impl AsRef<Path>, data: &[u8]) -> Result<()> {
                 .header("Content-Type", "application/json")
                 .body(data.to_vec()),
             false,
+            TIMEOUT,
         )?;
     } else {
         let file = root().join(key);
@@ -154,7 +174,7 @@ pub fn delete(key: impl AsRef<Path>) -> Result<()> {
             .bucket
             .delete_object(Some(&s.creds.get()?), key)
             .sign(VALIDITY);
-        send(s.client.delete(url), true)?;
+        send(s.client.delete(url), true, TIMEOUT)?;
     } else if let Err(e) = fs::remove_file(root().join(key))
         && e.kind() != ErrorKind::NotFound
     {

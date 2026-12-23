@@ -25,6 +25,8 @@ import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.TimePoint;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.util.GoQuote;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -91,7 +93,15 @@ public final class MetricQueries {
         clientProject = ClientSide.is(ProjectCache.getById(projectId));
         List<Result> results = new ArrayList<>();
         for (Item q : request.queries()) {
-            results.add(WidgetQueries.isQuerySource(q.type()) ? evaluate(q) : read(q));
+            boolean query = WidgetQueries.isQuerySource(q.type());
+            try {
+                results.add(query ? evaluate(q) : read(q));
+            } catch (Refusal | DeadlineExceededException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                throw Failed.at(query ? "failed to evaluate " + LANGUAGES.get(q.type()) + " " + GoQuote.quote(q.query())
+                        : "failed to query metric " + q.name(), e);
+            }
         }
         return new Response(results, request.intervalMinutes());
     }

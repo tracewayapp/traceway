@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.dashboards.backfill;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tracewayapp.traceway.alerting.TestServer;
@@ -90,6 +91,7 @@ class DashboardBackfillsTest {
         Dashboard converted = dashboards(server.project).get(1);
         assertEquals(server.organization, converted.organizationId());
         assertEquals("", converted.description());
+        assertNull(converted.templateKey(), "a migrated group was not installed from a template");
         List<Widget> widgets = Definitions.parse(converted.definition()).widgets();
         assertEquals(List.of("A", "B"), widgets.stream().map(Widget::title).toList());
         assertEquals(new RawJson(SOURCES), widgets.get(0).config());

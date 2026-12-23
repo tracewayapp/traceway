@@ -36,7 +36,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,11 +55,6 @@ class EscalatorTest {
     void start(@TempDir Path dir) throws Exception {
         directory = dir;
         server = new TestServer(dir, Map.of());
-    }
-
-    @AfterEach
-    void stop() throws Exception {
-        TestServer.close();
     }
 
     private void withTwilio() throws Exception {

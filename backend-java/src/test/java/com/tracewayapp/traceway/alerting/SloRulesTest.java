@@ -56,9 +56,8 @@ class SloRulesTest {
     }
 
     @AfterEach
-    void restore() throws Exception {
+    void restore() {
         SloAlertSource.register(previous);
-        TestServer.close();
     }
 
     /** Good events of a hundred, over the long and the short window. */

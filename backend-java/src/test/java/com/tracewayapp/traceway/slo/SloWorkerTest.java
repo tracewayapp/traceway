@@ -52,7 +52,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -80,11 +79,6 @@ class SloWorkerTest {
         Repositories.register(MetricStore.class, new SqliteMetricStore(Db.telemetry()));
         Repositories.register(LogStore.class, new SqliteLogStore(Db.telemetry()));
         worker = new SloWorker(config);
-    }
-
-    @AfterEach
-    void stop() throws Exception {
-        TestServer.close();
     }
 
     private Slo create(String kind, String config, double target, int sliceMinutes) {

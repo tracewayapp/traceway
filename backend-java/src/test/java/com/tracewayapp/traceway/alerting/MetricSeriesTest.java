@@ -18,7 +18,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,11 +38,6 @@ class MetricSeriesTest {
         server = new TestServer(dir, Map.of());
         channel = server.channel("slack", "{\"webhookUrl\":\"https://hooks.example.com/x\"}");
         rule = rule("last", "[\"site\"]");
-    }
-
-    @AfterEach
-    void stop() throws Exception {
-        TestServer.close();
     }
 
     private NotificationRule rule(String aggregation, String groupBy) {

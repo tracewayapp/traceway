@@ -18,7 +18,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,11 +39,6 @@ class DrainTest {
                 throw failure;
             }
         }, (row, status, error) -> finished.add(status + " " + error));
-    }
-
-    @AfterEach
-    void stop() throws Exception {
-        TestServer.close();
     }
 
     private static int enqueue(String kind, Instant notBefore, String cancelKey) {

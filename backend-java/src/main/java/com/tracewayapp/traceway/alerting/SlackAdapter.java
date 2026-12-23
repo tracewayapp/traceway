@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.net.NetException;
 import com.tracewayapp.traceway.outbox.PermanentException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -48,7 +49,9 @@ record SlackAdapter(String webhookUrl, String channel, String username) implemen
         Outbound.Response r;
         try {
             r = Outbound.post(webhookUrl, Map.of("Content-Type", "application/json"), GoJson.encode(payload(msg)));
-        } catch (Outbound.RequestException e) {
+        } catch (NetException e) {
+            throw new Exception("failed to create Slack request: " + e.getMessage());
+        } catch (Outbound.FailedException e) {
             // The webhook URL is the credential, so the error may not repeat it.
             throw new Exception("Slack request failed: " + e.getMessage());
         }

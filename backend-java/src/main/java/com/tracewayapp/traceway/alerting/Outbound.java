@@ -1,32 +1,61 @@
 package com.tracewayapp.traceway.alerting;
 
+import com.tracewayapp.traceway.net.CallContext;
+import com.tracewayapp.traceway.net.HttpClient;
+import com.tracewayapp.traceway.net.NetException;
+import com.tracewayapp.traceway.net.Url;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.time.Duration;
 import java.util.Map;
 
-/** The HTTP client of the channel adapters: Go's default client with its proxy, TLS roots and error texts. */
+/** The requests of the channel adapters: Go's default client with its proxy, TLS roots and error texts. */
 final class Outbound {
     private Outbound() {}
 
-    record Response(int status, String location, byte[] body) {}
+    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+    private static final int MAX_BODY = 64 << 10;
 
-    /** A transport failure; {@code getMessage()} is the cause, {@link #full} names the method and URL as *url.Error does. */
-    static final class RequestException extends Exception {
+    static final HttpClient DEFAULT = new HttpClient(HttpClient.Options.DEFAULT);
+    static final HttpClient WITHOUT_REDIRECTS = new HttpClient(HttpClient.Options.DEFAULT.withRedirects(false));
+
+    /** {@code body} holds the first 64 KiB. */
+    record Response(int status, Url url, String location, byte[] body) {}
+
+    /** The request could not be made; {@code full} repeats the URL, which may be a credential. */
+    static final class FailedException extends Exception {
         final String full;
 
-        RequestException(String cause, String full) {
-            super(cause);
-            this.full = full;
+        FailedException(HttpClient.RequestException e, String suffix) {
+            super(e.reason() + suffix, e);
+            this.full = e.getMessage() + suffix;
         }
     }
 
-    interface Client {
-        Response send(String method, String url, Map<String, String> headers, byte[] body, Duration timeout,
-                      boolean followRedirects) throws RequestException;
+    /** @throws NetException when the URL or the method cannot make a request */
+    static Response post(String url, Map<String, String> headers, byte[] body) throws FailedException, NetException {
+        try (CallContext ctx = CallContext.withTimeout(TIMEOUT)) {
+            return send(DEFAULT, ctx, "POST", url, headers, body);
+        } catch (HttpClient.RequestException e) {
+            boolean timedOut = CallContext.DEADLINE_EXCEEDED.equals(e.reason());
+            throw new FailedException(e, timedOut ? " (Client.Timeout exceeded while awaiting headers)" : "");
+        }
     }
 
-    static volatile Client client = new JdkClient();
-
-    static Response post(String url, Map<String, String> headers, byte[] body) throws RequestException {
-        return client.send("POST", url, headers, body, Duration.ofSeconds(10), true);
+    static Response send(HttpClient client, CallContext ctx, String method, String url, Map<String, String> headers,
+                         byte[] body) throws HttpClient.RequestException, NetException {
+        HttpClient.Request request = HttpClient.Request.of(method, url, body);
+        headers.forEach(request.headers()::set);
+        try (HttpClient.Response r = client.send(ctx, request)) {
+            byte[] start = new byte[0];
+            try (InputStream in = r.body()) {
+                start = in.readNBytes(MAX_BODY);
+                in.transferTo(OutputStream.nullOutputStream());
+            } catch (IOException e) {
+                // The status decides; a body cut short only shortens the reason shown.
+            }
+            return new Response(r.status(), r.url(), r.headers().get("Location"), start);
+        }
     }
 }

@@ -6,6 +6,7 @@ import static com.tracewayapp.traceway.util.GoFormat.truncateRunes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.net.NetException;
 import com.tracewayapp.traceway.outbox.PermanentException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -48,7 +49,9 @@ record TelegramAdapter(String botToken, String chatId) implements Adapter {
             r = Outbound.post("https://api.telegram.org/bot" + pathEscape(botToken.strip()) + "/sendMessage",
                     Map.of("Content-Type", "application/x-www-form-urlencoded"),
                     GoUrl.encodeQuery(form).getBytes(StandardCharsets.UTF_8));
-        } catch (Outbound.RequestException e) {
+        } catch (NetException e) {
+            throw new Exception("failed to create Telegram request: " + e.getMessage());
+        } catch (Outbound.FailedException e) {
             // The bot token is in the path, so the error may not repeat the URL.
             throw new Exception("Telegram request failed: " + e.getMessage());
         }

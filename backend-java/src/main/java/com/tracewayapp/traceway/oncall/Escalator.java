@@ -25,6 +25,7 @@ import com.tracewayapp.traceway.outbox.Drain;
 import com.tracewayapp.traceway.outbox.Outbox;
 import com.tracewayapp.traceway.outbox.OutboxDelivery;
 import com.tracewayapp.traceway.util.GoFormat;
+import com.tracewayapp.traceway.util.GoQuote;
 import com.tracewayapp.traceway.util.Worker;
 import java.io.IOException;
 import java.time.Duration;
@@ -141,7 +142,7 @@ public final class Escalator {
                 }
                 case "channel" -> enqueued += notifyChannel(tx, page, level, target.id(), now);
                 default -> Log.error("page " + page.id() + " step " + level + " has unknown target type "
-                        + GoFormat.quote(target.type()), null);
+                        + GoQuote.quote(target.type()), null);
             }
         }
         Instant next = now.plus(Duration.ofMinutes(step.delayMinutes()));
@@ -248,7 +249,7 @@ public final class Escalator {
             case "slack", "pushover", "telegram" -> new Destination(method.methodType(), method.config(),
                     user.name() + " (" + method.methodType() + ")");
             default -> {
-                Log.error("user " + user.id() + " has a contact method of unsupported type " + GoFormat.quote(method.methodType()), null);
+                Log.error("user " + user.id() + " has a contact method of unsupported type " + GoQuote.quote(method.methodType()), null);
                 yield null;
             }
         };

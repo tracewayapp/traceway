@@ -4,6 +4,7 @@ import static com.tracewayapp.traceway.util.GoFormat.truncateRunes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.net.NetException;
 import com.tracewayapp.traceway.outbox.PermanentException;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -58,7 +59,9 @@ record GitHubAdapter(String token, String owner, String repo, List<String> label
             r = Outbound.post("https://api.github.com/repos/" + owner + "/" + repo + "/issues",
                     Map.of("Content-Type", "application/json", "Authorization", "Bearer " + token,
                             "Accept", "application/vnd.github+json"), GoJson.encode(payload(msg)));
-        } catch (Outbound.RequestException e) {
+        } catch (NetException e) {
+            throw new Exception("failed to create GitHub request: " + e.getMessage());
+        } catch (Outbound.FailedException e) {
             throw new Exception("GitHub request failed: " + e.full);
         }
         if (r.status() == 201) {

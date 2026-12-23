@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.email.EmailService;
 import com.tracewayapp.traceway.email.MailAddress;
-import com.tracewayapp.traceway.util.GoFormat;
+import com.tracewayapp.traceway.util.GoQuote;
 import java.util.List;
 
 record EmailAdapter(List<String> recipients) implements Adapter {
@@ -56,7 +56,7 @@ record EmailAdapter(List<String> recipients) implements Adapter {
         String subject = badge.isEmpty() ? msg.subject() : "[" + badge + "] " + msg.subject();
         String url = msg.url().startsWith("/") ? EmailService.baseUrl() + msg.url() : msg.url();
         String footer = msg.ruleType().equals("test") || msg.ruleName().isEmpty() ? ""
-                : "You are receiving this because the notification rule " + GoFormat.quote(msg.ruleName()) + " fired.";
+                : "You are receiving this because the notification rule " + GoQuote.quote(msg.ruleName()) + " fired.";
         return new EmailService.Email(recipients, subject, plaintext(msg.body(), url, footer), payload.template(), payload,
                 "", msg.subject(), badge, color, url, footer, "");
     }

@@ -20,49 +20,6 @@ public final class GoFormat {
         return Double.doubleToRawLongBits(v) < 0 ? "-" + s : s;
     }
 
-    /** {@code %q} of a string ({@code strconv.Quote}). */
-    public static String quote(String s) {
-        StringBuilder b = new StringBuilder(s.length() + 2).append('"');
-        s.codePoints().forEach(c -> {
-            switch (c) {
-                case '"' -> b.append("\\\"");
-                case '\\' -> b.append("\\\\");
-                case 7 -> b.append("\\a");
-                case '\b' -> b.append("\\b");
-                case '\f' -> b.append("\\f");
-                case '\n' -> b.append("\\n");
-                case '\r' -> b.append("\\r");
-                case '\t' -> b.append("\\t");
-                case 11 -> b.append("\\v");
-                default -> {
-                    if (printable(c)) {
-                        b.appendCodePoint(c);
-                    } else if (c < ' ' || c == 0x7f) {
-                        b.append(String.format("\\x%02x", c));
-                    } else if (c >= 0xd800 && c < 0xe000) {
-                        b.append("\\ufffd");
-                    } else if (c < 0x10000) {
-                        b.append(String.format("\\u%04x", c));
-                    } else {
-                        b.append(String.format("\\U%08x", c));
-                    }
-                }
-            }
-        });
-        return b.append('"').toString();
-    }
-
-    private static boolean printable(int c) {
-        if (c == ' ') {
-            return true;
-        }
-        return switch (Character.getType(c)) {
-            case Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED,
-                    Character.SPACE_SEPARATOR, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> false;
-            default -> true;
-        };
-    }
-
     /** {@code len(s)}: the length in UTF-8 bytes. */
     public static int byteLength(String s) {
         return s.getBytes(StandardCharsets.UTF_8).length;

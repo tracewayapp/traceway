@@ -1,7 +1,11 @@
 package com.tracewayapp.traceway.alerting;
 
+import com.tracewayapp.traceway.http.Headers;
 import com.tracewayapp.traceway.json.GoJson;
-import java.net.URI;
+import com.tracewayapp.traceway.net.CallContext;
+import com.tracewayapp.traceway.net.HttpClient;
+import com.tracewayapp.traceway.net.NetException;
+import com.tracewayapp.traceway.net.Url;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -37,82 +41,80 @@ record WebhookAdapter(String url, String method, Map<String, String> headers, St
                 "severity", msg.severity(), "ruleType", msg.ruleType(), "ruleName", msg.ruleName(), "url", msg.url(),
                 "timestamp", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()));
         byte[] body = GoJson.encode(payload);
-        Instant deadline = Instant.now().plus(TIMEOUT);
-        String target = url;
-        for (int redirects = 0; ; redirects++) {
-            Outbound.Response r = deliver(target, body, Duration.between(Instant.now(), deadline));
-            if (r.status() >= 400) {
-                throw new Exception("webhook returned status " + r.status());
+        try (CallContext ctx = CallContext.withTimeout(TIMEOUT)) {
+            String target = url;
+            for (int redirects = 0; ; redirects++) {
+                Outbound.Response r = deliver(ctx, target, body);
+                if (r.status() >= 400) {
+                    throw new Exception("webhook returned status " + r.status());
+                }
+                String next = resendTarget(r.status(), r.url(), r.location());
+                if (next == null) {
+                    return;
+                }
+                if (redirects == MAX_REDIRECTS) {
+                    throw new Exception("webhook redirected more than " + MAX_REDIRECTS + " times");
+                }
+                target = next;
             }
-            String next = resendTarget(target, r);
-            if (next == null) {
-                return;
-            }
-            if (redirects == MAX_REDIRECTS) {
-                throw new Exception("webhook redirected more than " + MAX_REDIRECTS + " times");
-            }
-            target = next;
         }
     }
 
-    private Outbound.Response deliver(String target, byte[] body, Duration left) throws Exception {
-        Map<String, String> out = new LinkedHashMap<>();
-        out.put("Content-Type", "application/json");
-        if (sameSite(host(target), host(url))) {
-            headers.forEach((k, v) -> {
-                out.keySet().removeIf(k::equalsIgnoreCase);
-                out.put(k, v);
-            });
+    private Outbound.Response deliver(CallContext ctx, String target, byte[] body) throws Exception {
+        Headers out = new Headers();
+        out.set("Content-Type", "application/json");
+        String destination = hostname(target);
+        if (destination != null && hostname(url) != null && sameSite(destination, hostname(url))) {
+            headers.forEach(out::set);
             if (!secret.isEmpty()) {
                 Mac mac = Mac.getInstance("HmacSHA256");
                 mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-                out.keySet().removeIf("X-Traceway-Signature"::equalsIgnoreCase);
-                out.put("X-Traceway-Signature", "sha256=" + HexFormat.of().formatHex(mac.doFinal(body)));
+                out.set("X-Traceway-Signature", "sha256=" + HexFormat.of().formatHex(mac.doFinal(body)));
             }
         }
+        Map<String, String> flat = new LinkedHashMap<>();
+        out.asMap().forEach((name, values) -> flat.put(name, values.getFirst()));
         try {
-            return Outbound.client.send(method.isEmpty() ? "POST" : method, target, out, body,
-                    left.isPositive() ? left : Duration.ofMillis(1), false);
-        } catch (Outbound.RequestException e) {
+            return Outbound.send(Outbound.WITHOUT_REDIRECTS, ctx, method.isEmpty() ? "POST" : method, target, flat, body);
+        } catch (HttpClient.RequestException e) {
             // Webhook URLs often carry a token, so the error may not repeat the URL.
-            throw new Exception("webhook request failed: " + e.getMessage());
+            throw new Exception("webhook request failed: " + e.reason());
+        } catch (NetException e) {
+            throw new Exception("failed to create webhook request: " + e.getMessage());
         }
     }
 
     /** Where the payload must be sent again, or null when it arrived. */
-    static String resendTarget(String from, Outbound.Response r) {
-        if (r.location() == null || r.location().isEmpty()) {
+    static String resendTarget(int status, Url from, String location) {
+        if (location.isEmpty()) {
             return null;
         }
-        URI next;
-        URI origin;
+        Url next;
         try {
-            origin = URI.create(from);
-            next = origin.resolve(r.location());
-        } catch (IllegalArgumentException e) {
+            next = from.resolve(location);
+        } catch (Url.ParseException e) {
             return null;
         }
-        return switch (r.status()) {
+        return switch (status) {
             case 301, 307, 308 -> next.toString();
             // Anything but an https upgrade is the receiver pointing at its response (Apps Script): the payload arrived.
-            case 302, 303 -> "http".equalsIgnoreCase(origin.getScheme()) && "https".equalsIgnoreCase(next.getScheme())
-                    && sameSite(next.getHost(), origin.getHost()) ? next.toString() : null;
+            case 302, 303 -> from.scheme().equals("http") && next.scheme().equals("https")
+                    && sameSite(next.hostname(), from.hostname()) ? next.toString() : null;
             default -> null;
         };
     }
 
-    private static String host(String url) {
+    private static String hostname(String url) {
         try {
-            String host = URI.create(url).getHost();
-            return host == null ? "" : host;
-        } catch (IllegalArgumentException e) {
-            return "";
+            return Url.parse(url).hostname();
+        } catch (Url.ParseException e) {
+            return null;
         }
     }
 
     static boolean sameSite(String host, String origin) {
-        host = host == null ? "" : host.toLowerCase(Locale.ROOT);
-        origin = origin == null ? "" : origin.toLowerCase(Locale.ROOT);
+        host = host.toLowerCase(Locale.ROOT);
+        origin = origin.toLowerCase(Locale.ROOT);
         return host.equals(origin) || host.endsWith("." + origin);
     }
 }

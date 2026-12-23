@@ -12,7 +12,7 @@ import com.tracewayapp.traceway.oncall.OncallModels.EscalationPolicy;
 import com.tracewayapp.traceway.oncall.OncallModels.Page;
 import com.tracewayapp.traceway.outbox.Outbox;
 import com.tracewayapp.traceway.projects.ProjectRepository;
-import com.tracewayapp.traceway.util.GoFormat;
+import com.tracewayapp.traceway.util.GoQuote;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Objects;
@@ -61,7 +61,7 @@ public final class Pager {
     /** Opens a real page for the channel test button; false when the previous test page is still unresolved. */
     public static boolean openTestPage(int policyId, UUID projectId, int channelId, String channelName) throws Exception {
         return open(new Opening("", policyId, projectId, null, "Channel test", "test",
-                "Test page from channel " + GoFormat.quote(channelName),
+                "Test page from channel " + GoQuote.quote(channelName),
                 "This is a test page sent from the escalation channel test button. Acknowledge or resolve it from the On-Call page.",
                 "", NotificationMessage.INFO, "test|channel:" + channelId));
     }

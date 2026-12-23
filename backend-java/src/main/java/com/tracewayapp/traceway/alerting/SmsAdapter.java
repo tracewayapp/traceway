@@ -53,7 +53,7 @@ public record SmsAdapter(String phoneNumber) implements Adapter {
                             + "/Messages.json",
                     Map.of("Authorization", "Basic " + basic, "Content-Type", "application/x-www-form-urlencoded"),
                     GoUrl.encodeQuery(form).getBytes(StandardCharsets.UTF_8));
-        } catch (Outbound.RequestException e) {
+        } catch (Outbound.FailedException e) {
             throw new Exception("twilio request failed: " + e.full);
         }
         if (r.status() == 200 || r.status() == 201) {

@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.oncall;
 
-import static com.tracewayapp.traceway.util.GoFormat.quote;
+import static com.tracewayapp.traceway.util.GoQuote.quote;
 
 import com.tracewayapp.traceway.accounts.AuthTokens;
 import com.tracewayapp.traceway.accounts.OrganizationRepository;

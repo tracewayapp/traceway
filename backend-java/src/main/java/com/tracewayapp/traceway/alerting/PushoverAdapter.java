@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.GoStruct;
+import com.tracewayapp.traceway.net.NetException;
 import com.tracewayapp.traceway.outbox.PermanentException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -101,7 +102,9 @@ record PushoverAdapter(String userKey, String appToken, String device, int prior
             r = Outbound.post("https://api.pushover.net/1/messages.json",
                     Map.of("Content-Type", "application/x-www-form-urlencoded", "User-Agent", "Traceway/1.0"),
                     GoUrl.encodeQuery(form(msg)).getBytes(StandardCharsets.UTF_8));
-        } catch (Outbound.RequestException e) {
+        } catch (NetException e) {
+            throw new Exception("failed to create Pushover request: " + e.getMessage());
+        } catch (Outbound.FailedException e) {
             throw new Exception("Pushover request failed: " + e.full);
         }
         JsonNode body = null;

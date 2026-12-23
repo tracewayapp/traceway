@@ -5,7 +5,7 @@ import static com.tracewayapp.traceway.alerting.NotificationMessage.CRITICAL;
 import static com.tracewayapp.traceway.alerting.NotificationMessage.INFO;
 import static com.tracewayapp.traceway.alerting.NotificationMessage.WARNING;
 import static com.tracewayapp.traceway.util.GoFormat.fixed;
-import static com.tracewayapp.traceway.util.GoFormat.quote;
+import static com.tracewayapp.traceway.util.GoQuote.quote;
 
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailAlert;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailCheck;

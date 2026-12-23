@@ -180,6 +180,7 @@ public final class GoTemplate {
             for (RecordComponent rc : v.getClass().getRecordComponents()) {
                 if (rc.getName().equalsIgnoreCase(goName)) {
                     try {
+                        rc.getAccessor().setAccessible(true);
                         return rc.getAccessor().invoke(v);
                     } catch (ReflectiveOperationException e) {
                         throw new IllegalStateException(e);

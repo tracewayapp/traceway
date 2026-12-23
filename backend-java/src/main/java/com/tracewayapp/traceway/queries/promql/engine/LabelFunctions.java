@@ -24,7 +24,7 @@ final class LabelFunctions {
         } catch (GoRegex.SyntaxException e) {
             throw QueryException.execution("invalid regular expression in label_replace(): " + pattern);
         }
-        if (target.isEmpty()) {
+        if (!Labels.isValidName(target)) {
             throw QueryException.execution("invalid destination label name in label_replace(): " + target);
         }
         return write(evaluator, call, target, metric -> {
@@ -39,12 +39,12 @@ final class LabelFunctions {
         List<String> sources = new ArrayList<>();
         for (int i = 3; i < call.args.size(); i++) {
             String source = string(call, i);
-            if (source.isEmpty()) {
+            if (!Labels.isValidName(source)) {
                 throw QueryException.execution("invalid source label name in label_join(): " + source);
             }
             sources.add(source);
         }
-        if (target.isEmpty()) {
+        if (!Labels.isValidName(target)) {
             throw QueryException.execution("invalid destination label name in label_join(): " + target);
         }
         return write(evaluator, call, target, metric -> String.join(separator, sources.stream().map(metric::get).toList()));

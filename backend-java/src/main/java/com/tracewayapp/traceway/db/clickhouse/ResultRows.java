@@ -106,13 +106,20 @@ public final class ResultRows implements AutoCloseable {
         return value(column) instanceof UUID id ? id : null;
     }
 
-    /** A Map column, or a text column holding a JSON object. A map without entries is null, as the Go server reads it. */
+    /**
+     * A Map column, or a text column holding a JSON object. A map without entries is null, as the Go server reads it, and so
+     * is a text that cannot be read.
+     */
     @SuppressWarnings("unchecked")
     public Map<String, String> map(String column) {
         Object value = value(column);
-        Map<String, String> map = value instanceof Map<?, ?> entries ? (Map<String, String>) entries
-                : Database.stringMap(text(column));
-        return map == null || map.isEmpty() ? null : map;
+        try {
+            Map<String, String> map = value instanceof Map<?, ?> entries ? (Map<String, String>) entries
+                    : Database.stringMap(text(column));
+            return map == null || map.isEmpty() ? null : map;
+        } catch (IllegalStateException e) {
+            return null;
+        }
     }
 
     /** A comma-separated list without its empty entries; null when nothing is left. */

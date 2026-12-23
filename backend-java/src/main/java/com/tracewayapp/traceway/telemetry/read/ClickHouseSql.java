@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.ClickHouse;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 
 import java.io.IOException;
@@ -9,6 +10,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /** Runs a statement put together with {@link Sql} on ClickHouse, under the current {@link ReadDeadline}. */
 public final class ClickHouseSql {
@@ -56,6 +58,15 @@ public final class ClickHouseSql {
             return Db.clickhouse().read(sql.text(), sql.args(), limit, reader);
         } catch (IOException e) {
             throw ReadDeadline.passed() ? new DeadlineExceededException(e) : new TelemetryReadException(e);
+        }
+    }
+
+    /** For rows the server itself makes up; what clients send goes through the stores. */
+    public static <T> void insert(InsertStatement insert, List<T> rows, Function<T, Object[]> values) {
+        try {
+            Db.clickhouse().insert(insert, rows, values);
+        } catch (IOException e) {
+            throw new TelemetryReadException(e);
         }
     }
 

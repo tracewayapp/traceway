@@ -90,7 +90,8 @@ public final class ProfileIngestController {
             c.abortWithError(500, new IllegalStateException("error inserting profiles: " + e.getMessage(), e));
             return false;
         }
-        IngestMetrics.get().stored(new IngestMetrics.Batch(signal, millis(converted - started),
+        IngestMetrics.get().stored(new IngestMetrics.Batch(signal,
+                signal == Signal.NATIVE ? "profiles" : "profiling_samples", millis(converted - started),
                 millis(System.nanoTime() - converted), rows.samples().size(), bytes));
         return true;
     }

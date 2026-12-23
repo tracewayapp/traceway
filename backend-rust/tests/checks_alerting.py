@@ -72,6 +72,14 @@ class Rules(Alerting):
         changed = put(self.rule, self.body(name=" Renamed ", severity="critical"), 200)
         self.assertEqual((changed["name"], changed["severity"]), ("Renamed", "critical"))
 
+    def test_null_config(self):
+        body = self.body(config=None)
+        body["config"] = None
+        for method, path, status in (("POST", "notification-rules", 201), ("PUT", f"notification-rules/{self.rule}", 200)):
+            self.assertIsNone(self.ask(method, path, body, status=status, scoped=True)["config"])
+        rules = self.c.call("GET", "notification-rules", scoped=True)["rules"]
+        self.assertEqual([rule["config"] for rule in rules], [None, None])
+
     def test_delete_toggle_snooze(self):
         rules = "notification-rules"
         foreign = self.elsewhere(rules, self.body(channelId=self.elsewhere("notification-channels", WEBHOOK)))

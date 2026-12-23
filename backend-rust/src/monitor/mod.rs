@@ -411,9 +411,10 @@ fn save_check(
 fn notification_config(cfg: &Value) -> Vec<u8> {
     cfg.to_string().into_bytes()
 }
+// As text, because a bound JSON null would be an SQL one, which the column refuses.
 #[cfg(feature = "pgch")]
-fn notification_config(cfg: &Value) -> &Value {
-    cfg
+fn notification_config(cfg: &Value) -> String {
+    cfg.to_string()
 }
 
 fn resolve_rule(db: &Connection, old: &Value) -> Result<()> {

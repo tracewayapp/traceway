@@ -122,6 +122,14 @@ class Parity(unittest.TestCase):
                 [row] = self.prom("query", query=query, time=AT)["data"]["result"]
                 self.assertAlmostEqual(float(row["value"][1]), want)
 
+    def test_widgets_name_the_language(self):
+        for query, want in [(" ", "a PromQL source needs a query"), ("sum(", "PromQL: 1:5: parse error: unclosed left parenthesis"),
+                            ("up{job=\"$job\"}", "PromQL: $job is not a variable a dashboard has; use $__interval, $__rate_interval or $__range")]:
+            with self.subTest(query=query):
+                body = dict(name="Bad", definition=dict(widgets=[dict(
+                    title="t", widgetType="line_chart", config=dict(sources=[dict(type="promql", query=query)]))]))
+                self.assertEqual(self.c.call("POST", "dashboards", body, scoped=True, status=422)["error"], want)
+
     def test_widgets_need_numbers(self):
         for query, problem in [("(temp[5m])", "a range vector"), ("((temp[5m:1m]))", "a range vector"), ('("x")', "a string")]:
             with self.subTest(query=query):

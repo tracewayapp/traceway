@@ -585,14 +585,12 @@ fn convert_panel(
         }
         let log = ds == "loki";
         let problem = |q: &str| -> Result<()> {
-            if log {
-                query::validate_logql_widget(q).map_err(|e| {
-                    let message = e.1.strip_prefix("LogQL: ").unwrap_or(&e.1).to_string();
-                    err(e.0, &message)
-                })
+            let (checked, prefix) = if log {
+                (query::validate_logql_widget(q), "LogQL: ")
             } else {
-                query::validate_widget(q)
-            }
+                (query::validate_widget(q), "PromQL: ")
+            };
+            checked.map_err(|e| err(e.0, e.1.strip_prefix(prefix).unwrap_or(&e.1)))
         };
         let mut result = problem(&expr);
         if result.as_ref().is_err_and(|e| e.0 < 500) && expr.len() <= MAX_QUERY {

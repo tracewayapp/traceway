@@ -885,7 +885,11 @@ fn parse_dashboard(query: &str, step: i64, range: i64) -> Result<Expr> {
 }
 
 pub fn validate_widget(query: &str) -> Result<()> {
-    let expr = parse_dashboard(query, 60000, 3600000)?;
+    if query.trim().is_empty() {
+        return Err(validation("a PromQL source needs a query"));
+    }
+    let expr = parse_dashboard(query, 60000, 3600000)
+        .map_err(|e| validation(&format!("PromQL: {}", e.1)))?;
     charted(&expr)
 }
 fn charted(expr: &Expr) -> Result<()> {

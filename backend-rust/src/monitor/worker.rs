@@ -502,7 +502,7 @@ fn tcp(
     let host = (text(cfg, "host"), number(cfg, "port") as u16);
     let addresses = host
         .to_socket_addrs()
-        .map_err(|e| e.to_string())?
+        .map_err(|_| format!("dial tcp: lookup {}: no such host", host.0))?
         .collect::<Vec<_>>();
     if network::restricted() && addresses.iter().any(|addr| network::private(addr.ip())) {
         return Err(format!(
@@ -510,12 +510,18 @@ fn tcp(
             host.0
         ));
     }
+    let mut failure = None;
     let sock = addresses
         .into_iter()
         .find_map(|addr| {
-            TcpStream::connect_timeout(&addr, timeout.saturating_sub(start.elapsed())).ok()
+            let left = timeout.saturating_sub(start.elapsed());
+            TcpStream::connect_timeout(&addr, left)
+                .map_err(|e| {
+                    failure.get_or_insert_with(|| super::failure::dial(&addr, &e));
+                })
+                .ok()
         })
-        .ok_or("connection failed")?;
+        .ok_or_else(|| failure.unwrap_or_else(|| "connection failed".into()))?;
     let deadline = start + timeout;
     let sock = Timed(sock, deadline);
     if cfg["useTls"] == true {

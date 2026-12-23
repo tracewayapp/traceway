@@ -177,8 +177,8 @@ class Egress(unittest.TestCase):
         id = self.channel(kind, config)
         return self.c.call("POST", f"notification-channels/{id}/test", {}, scoped=True, status=status)
 
-    def probe(self, config, timeout=5):
-        body = dict(name="Egress", checkType="http", intervalSeconds=3600, timeoutSeconds=timeout,
+    def probe(self, config, timeout=5, kind="http"):
+        body = dict(name="Egress", checkType=kind, intervalSeconds=3600, timeoutSeconds=timeout,
                     failureThreshold=1, config=config)
         path = f"synthetics/checks/{self.c.call('POST', 'synthetics/checks', body, scoped=True, status=201)['id']}"
         self.c.call("POST", path+"/run", {}, scoped=True)
@@ -364,6 +364,14 @@ class Egress(unittest.TestCase):
                 self.assertEqual(without_resolver(result["errorMessage"]), f'Get "{url}": {cause}')
         result = self.probe(dict(url=f"http://127.0.0.1:{listen(short)}/x"), timeout=2)
         self.assertEqual(result["errorMessage"], "failed to read response body: unexpected EOF")
+
+    def test_tcp_failures(self):
+        self.start()
+        for host, cause in [("127.0.0.1", "dial tcp 127.0.0.1:1: connect: connection refused"),
+                            ("nothing.invalid", "dial tcp: lookup nothing.invalid: no such host")]:
+            with self.subTest(host=host):
+                result = self.probe(dict(host=host, port=1), kind="tcp")
+                self.assertEqual(without_resolver(result["errorMessage"]), cause)
 
     def test_headers(self):
         site = self.target()

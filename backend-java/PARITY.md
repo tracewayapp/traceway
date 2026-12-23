@@ -16,7 +16,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `clientcontrollers/app_issue_fingerprint.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `clientcontrollers/client.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `clientcontrollers/log_throttle.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `clientcontrollers/profile_ingest.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `clientcontrollers/profile_ingest.controller.go` | profiling | done | ProfileIngestController; pprof decoding in profiling.pprof, OTLP profiles in OtlpProfileDecoder |
 | `clientcontrollers/recordings.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `contact_method.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
 | `dashboard.controller.go` | telemetry | done | HomeController, HomeMetrics, SetupGuide |
@@ -48,14 +48,14 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `metric_record.controller.go` | telemetry | done | HomeController.stats |
 | `metric_traceql.go` | queries | todo | routes registered, handler is Stub.todo |
 | `metrics.controller.go` | queries | todo | routes registered, handler is Stub.todo |
-| `multipart_upload.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `multipart_upload.go` | symbolication.upload | done | UploadForm on http.multipart; a boundary in RFC 2231 continuations is not read |
 | `notification_channel.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
 | `notification_history.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
 | `notification_rule.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
 | `oauth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `oauth_authorize.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `oncall.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
-| `opampcontrollers/opamp.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
+| `opampcontrollers/opamp.controller.go` | sdkconfig.opamp | done | OpampController, with the capture progress stages in CaptureProgressRecorder |
 | `organization.controller.go` | accounts | done | OrganizationController |
 | `organization_overview.controller.go` | monitors | done | telemetry.overview: OrganizationOverviewController, Servers, Issues |
 | `otel_span.controller.go` | telemetry | done | SpanController.otlp |
@@ -75,23 +75,23 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `password_reset.controller.go` | accounts | done | PasswordResetController |
 | `pat.controller.go` | accounts | done | PatController |
 | `post_mortem.controller.go` | monitors | done | monitors.api.PostMortemController |
-| `profile.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `profile.controller.go` | telemetry | done | telemetry.ProfileController; reads in ProfileReads (SQLite), charts in profiling |
 | `project.controller.go` | projects | done | ProjectController; outbox cancellation on delete is a ProjectHooks.BeforeDelete hook for alerting |
 | `project_batch.go` | projects | done | ProjectController.batchCreateProjects |
 | `prometheus_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
 | `routes.go` | core | done | every route registered in the *Module classes with its Go middleware chain |
 | `saved_filter.controller.go` | queries | todo | routes registered, handler is Stub.todo |
-| `sdk_config.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
+| `sdk_config.controller.go` | sdkconfig | done | SdkConfigController; the document, hash and targeting are in sdkconfig.document |
 | `session.controller.go` | telemetry | done | SessionController; read.SessionReads, SessionEnd |
 | `session_detail.controller.go` | telemetry | done | SessionController.detail and recording, Recordings |
 | `session_timeline.controller.go` | telemetry | done | SessionTimelineController, SessionTimeline; read.Breadcrumbs |
 | `setup.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `setup_token.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `slo.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
-| `sourcemap.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `sourcemap.controller.go` | symbolication.upload | done | SourceMapController, SourceMapUpload |
 | `span_explorer.controller.go` | telemetry | done | SpanController; read.SpanReads, SpanSearch, SpanGraphs |
 | `status_page.controller.go` | monitors | done | monitors.api.StatusPageController, PublicStatusPages (custom domains through app.StatusDomains) |
-| `symbols.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `symbols.controller.go` | symbolication.upload | done | SymbolsController |
 | `synthetic_check.controller.go` | monitors | done | monitors.api.SyntheticCheckController; check_results on SQLite only, DuckDB and ClickHouse missing |
 | `synthetic_runner.controller.go` | monitors | done | monitors.api.SyntheticRunnerController |
 | `task.controller.go` | telemetry | done | TaskController; read.TaskReads |
@@ -136,7 +136,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |
 | cmd/seed.go: embedded Run(opts...) | core | n/a | the Java server has no embedding API |
 | cache.ProjectCache (+ Postgres LISTEN project_cache_changed) | projects | done | projects.ProjectCache; PgNotify sends the NOTIFY in the write transaction, db.PgListener reloads the announced project and refreshes everything after a reconnect |
-| cache.SdkConfigCache (+ LISTEN sdk_config_changed) | sdkconfig | todo |  |
+| cache.SdkConfigCache (+ LISTEN sdk_config_changed) | sdkconfig | done | SdkConfigCache |
 | services.InitSourceMapCache, EnableSymbolicatorDiskCache, scopes.SetParser | ingest | todo | SOURCEMAP_* in Config |
 | middleware.InitIngestDrain and the ingest admission gates | ingest | todo | ingest.IngestMiddleware pass-through placeholders |
 | services.InitEmail, SendEmail, RenderEmail | core | done | email.EmailService, email.GoTemplate (the html/template subset the templates use), SMTP with STARTTLS/AUTH PLAIN |
@@ -151,7 +151,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles | telemetry | todo | the auth-token prune repository methods exist (PersonalAccessTokenRepository.pruneExpired, AgentWriteEventRepository.pruneOlderThan) |
 | recordings.Start (session recording uploader) | ingest | todo |  |
 | services.StartClientMetrics, metric histogram compaction | ingest | todo | startup.py test_compaction |
-| sourcemapbackfill.Start | ingest | todo |  |
+| sourcemapbackfill.Start | symbolication.upload | done | SourceMapFlattening; no time limit per object |
 | GuardBodyReads, ReadHeaderTimeout, MaxBytesReader, head limits (431) | core | done | http.RequestBody, http.HttpServer |
 | configureClientIP, warnOnUntrustedForwardedFor, SecurityHeaders | core | done | http.ClientIp, middleware.ForwardedForWarning, middleware.SecurityHeaders |
 | compressResponses (gzhttp) | core | partial | gzip, Vary and the uncompressed prefixes done; gzhttp prefers zstd when a client offers it, the Java server answers gzip |

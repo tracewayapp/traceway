@@ -439,17 +439,29 @@ impl App {
     /// PostgreSQL it fails within seconds when the server is stuck, and with the lookup it queued behind.
     #[cfg(feature = "pgch")]
     fn lookup(&self) -> Result<pool::Leased<'_, Connection>> {
-        let asked = Instant::now();
+        self.lookup_asked(Instant::now())
+    }
+    #[cfg(feature = "pgch")]
+    fn lookup_asked(&self, asked: Instant) -> Result<pool::Leased<'_, Connection>> {
+        let answers = || {
+            if remote::gave_up_since(asked) {
+                let mut e = internal("the main database does not answer");
+                e.2 = Some(2);
+                return Err(e);
+            }
+            Ok(())
+        };
+        answers()?;
         let db = self.lookups.get()?;
-        if remote::gave_up_since(asked) {
-            let mut e = internal("the main database does not answer");
-            e.2 = Some(2);
-            return Err(e);
-        }
+        answers()?;
         Ok(db)
     }
     #[cfg(not(feature = "pgch"))]
     fn lookup(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.db()
+    }
+    #[cfg(not(feature = "pgch"))]
+    fn lookup_asked(&self, _: Instant) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.db()
     }
     #[cfg(feature = "pgch")]
@@ -1031,7 +1043,17 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let ingest_project = if ingest || poll {
         let app = app.clone();
         let credential = token.clone();
-        match crate::blocking(move || ingest::authorize(&app, &credential)).await? {
+        // A request that waits for the main database holds a thread, and there are few sessions to wait
+        // for, so a flood of uploads queues here, where it costs none.
+        static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(12);
+        let asked = Instant::now();
+        let turn = TURNS.acquire().await.map_err(internal)?;
+        match crate::blocking(move || {
+            let _turn = turn;
+            ingest::authorize(&app, &credential, asked)
+        })
+        .await?
+        {
             Ok(project) => Some(project),
             Err(error) => return Err(error),
         }

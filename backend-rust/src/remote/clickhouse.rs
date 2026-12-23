@@ -122,7 +122,9 @@ fn send(request: RequestBuilder, insert: bool) -> reqwest::Result<Response> {
             break;
         };
         match attempt.send() {
-            Err(e) if e.is_connect() => std::thread::sleep(Duration::from_millis(pause)),
+            Err(e) if e.is_connect() && !e.is_timeout() => {
+                std::thread::sleep(Duration::from_millis(pause))
+            }
             answer => return answer,
         }
     }

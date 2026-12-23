@@ -44,12 +44,13 @@ pub struct Project {
     pub client: bool,
     pub org: Option<i64>,
 }
-pub fn authorize(app: &App, token: &str) -> Result<Project> {
+/// `asked` is when the upload began to wait for its turn here.
+pub fn authorize(app: &App, token: &str, asked: Instant) -> Result<Project> {
     if token.is_empty() {
         return Err(err(401, ""));
     }
     let project = app.known.tokens.or_last(&auth::hash(token), || {
-        app.lookup()?
+        app.lookup_asked(asked)?
             .query_row(
                 "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android'),organization_id FROM projects WHERE token=?",
                 [token],

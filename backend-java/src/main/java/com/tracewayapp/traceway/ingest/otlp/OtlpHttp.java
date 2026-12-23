@@ -27,7 +27,7 @@ public final class OtlpHttp {
         }
     }
 
-    record Decoded<T>(T request, int bytes) {}
+    public record Decoded<T>(T request, int bytes) {}
 
     private OtlpHttp() {}
 
@@ -53,8 +53,14 @@ public final class OtlpHttp {
     }
 
     /** @param hexIds OTLP/JSON writes the trace and span ids of this signal as hex */
-    @SuppressWarnings("unchecked")
     static <T extends Message> Decoded<T> decode(Ctx c, long maxBytes, T prototype, boolean hexIds) throws IOException {
+        return decode(c, maxBytes, prototype, hexIds, "failed to unmarshal protobuf: ");
+    }
+
+    /** @param complaint how the answer to a protobuf body that cannot be read begins */
+    @SuppressWarnings("unchecked")
+    public static <T extends Message> Decoded<T> decode(Ctx c, long maxBytes, T prototype, boolean hexIds, String complaint)
+            throws IOException {
         byte[] body = readBody(c, maxBytes);
         Message.Builder request = prototype.newBuilderForType();
         if (isProtobuf(c)) {
@@ -64,12 +70,19 @@ public final class OtlpHttp {
                 request.mergeFrom(input);
                 input.checkLastTagWas(0);
             } catch (InvalidProtocolBufferException e) {
-                throw new UnreadableException("failed to unmarshal protobuf: proto: cannot parse invalid wire-format data", e);
+                throw new UnreadableException(complaint + wireError(e), e);
             }
         } else {
             request = mergeJson(body, request, hexIds);
         }
         return new Decoded<>((T) request.build(), body.length);
+    }
+
+    /** protobuf-go's words; the Java library has no type for a text that is not UTF-8. */
+    private static String wireError(InvalidProtocolBufferException e) {
+        return String.valueOf(e.getMessage()).contains("invalid UTF-8")
+                ? "string field contains invalid UTF-8"
+                : "proto: cannot parse invalid wire-format data";
     }
 
     /**

@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.db.SqlTimes;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.telemetry.Impact;
+import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -236,6 +237,46 @@ final class SqliteAlertReads implements AlertReads {
     private static long countHash(String sql, UUID projectId, String hash) {
         return Db.telemetry().withHandle(h -> h.createQuery(sql).bind("project_id", projectId.toString()).bind("hash", hash)
                 .mapTo(Long.class).one());
+    }
+
+    @Override
+    public HistogramSeries.Read histograms(Window w, String metric, int intervalMinutes, Map<String, String> tags,
+                                           List<String> groupBy) {
+        // Rows older than the weight column have no weights, so they are read as sampled at the largest weight.
+        StringBuilder sql = new StringBuilder("SELECT recorded_at, dims, cnt, total, min_val, max_val, zero_cnt, buckets,"
+                + " CASE WHEN weight_squares > 0 THEN weight_squares ELSE cnt * 1000 END FROM metric_histograms"
+                + " WHERE project_id = :project_id AND name = :name AND recorded_at >= :from AND recorded_at <= :to");
+        List<String> keys = new ArrayList<>(new TreeMap<>(tags).keySet());
+        for (int i = 0; i < keys.size(); i++) {
+            sql.append(" AND COALESCE(json_extract(dims, '$.\"' || :tag").append(i).append(" || '\"'), '') = :value").append(i);
+        }
+        HistogramSeries.Collector series = new HistogramSeries.Collector(intervalMinutes, groupBy);
+        Db.telemetry().useHandle(h -> {
+            Query q = h.createQuery(sql.toString()).bind("project_id", w.projectId().toString()).bind("name", metric)
+                    .bind("from", SqlTimes.fixedNano(w.from())).bind("to", SqlTimes.fixedNano(w.to()));
+            for (int i = 0; i < keys.size(); i++) {
+                q.bind("tag" + i, keys.get(i)).bind("value" + i, tags.get(keys.get(i)));
+            }
+            q.map((rs, ctx) -> {
+                try {
+                    series.add(SqlTimes.parse(rs.getString(1)), dims(rs.getString(2)), Histogram.restore(rs.getDouble(3),
+                            rs.getDouble(4), rs.getDouble(5), rs.getDouble(6), rs.getDouble(7), rs.getString(8), rs.getDouble(9)));
+                } catch (IOException e) {
+                    throw new IllegalStateException("metric_histograms buckets: " + e.getMessage(), e);
+                }
+                return "";
+            }).forEach(row -> { });
+        });
+        return series.result();
+    }
+
+    private static Map<String, String> dims(String json) {
+        try {
+            Map<String, String> dims = GoJson.decode(json.getBytes(StandardCharsets.UTF_8), new TypeReference<Map<String, String>>() {});
+            return dims == null ? Map.of() : dims;
+        } catch (IOException e) {
+            return Map.of();
+        }
     }
 
     @Override

@@ -92,6 +92,7 @@ public final class Main {
         }
 
         HttpServer server = new HttpServer(router, new ClientIp(trusted, cfg.trustedProxyHeader));
+        app.servedBy(server);
         String ports = cfg.ports.isEmpty() ? "80,8082" : cfg.ports;
         List<String> list = new ArrayList<>();
         for (String p : ports.split(",")) {

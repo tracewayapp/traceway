@@ -9,11 +9,13 @@ import org.eclipse.jetty.http.UriCompliance;
 import org.eclipse.jetty.server.ConnectionMetaData;
 import org.eclipse.jetty.server.HttpConfiguration;
 import org.eclipse.jetty.server.HttpConnectionFactory;
+import org.eclipse.jetty.server.LocalConnector;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.ErrorHandler;
+import org.eclipse.jetty.util.BufferUtil;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The embedded Jetty server, configured to behave like the Go binary's {@code http.Server} wrapped in gzhttp:
@@ -46,6 +49,7 @@ public final class HttpServer {
     private final Router router;
     private final ClientIp clientIp;
     private final Server server;
+    private final LocalConnector local;
     private final ExecutorService requests = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("http-", 0).factory());
     private final List<ServerConnector> connectors = new ArrayList<>();
 
@@ -58,13 +62,11 @@ public final class HttpServer {
         server.setErrorHandler(new GoErrorHandler());
         server.setHandler(new Dispatcher());
         server.setStopTimeout(10_000);
+        this.local = new LocalConnector(server, null, null, null, 1, new HttpConnectionFactory(configuration()));
+        server.addConnector(local);
     }
 
-    /**
-     * Binds every port in order. A port that cannot be bound is logged and skipped; it is an error only when none
-     * could be bound (Go's run.go).
-     */
-    public List<String> bind(List<String> ports) throws Exception {
+    private static HttpConfiguration configuration() {
         HttpConfiguration config = new HttpConfiguration();
         config.setRequestHeaderSize(MAX_HEADER_BYTES);
         config.setSendServerVersion(false);
@@ -74,6 +76,31 @@ public final class HttpServer {
         config.setHttpCompliance(HttpCompliance.RFC9110);
         config.setRelativeRedirectAllowed(true);
         config.setIdleTimeout(Duration.ofMinutes(2).toMillis());
+        return config;
+    }
+
+    /**
+     * Answers a request of this process, head and body as on the wire, without a socket.
+     *
+     * @return the whole answer, or null when it takes longer than the timeout
+     */
+    public byte[] exchange(byte[] request, Duration timeout) throws IOException {
+        try {
+            ByteBuffer answer = local.getResponse(ByteBuffer.wrap(request), false, timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return answer == null ? null : BufferUtil.toArray(answer);
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException(e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Binds every port in order. A port that cannot be bound is logged and skipped; it is an error only when none
+     * could be bound (Go's run.go).
+     */
+    public List<String> bind(List<String> ports) throws Exception {
+        HttpConfiguration config = configuration();
         List<String> bound = new ArrayList<>();
         for (String port : ports) {
             ServerConnector connector = new ServerConnector(server, 1, 1, new HttpConnectionFactory(config));

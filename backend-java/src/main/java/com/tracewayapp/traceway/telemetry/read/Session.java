@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.tracewayapp.traceway.json.OmitEmpty;
-import com.tracewayapp.traceway.telemetry.model.SessionRecordingReason;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +13,7 @@ import java.util.UUID;
  * @param cutoffAt the last moment that belongs to the session; what an id reused later uploaded is left out
  */
 public record Session(
-        @OmitEmpty List<SessionRecordingReason> recordingReasons,
+        @OmitEmpty List<RecordingReason> recordingReasons,
         UUID id,
         UUID projectId,
         Instant startedAt,
@@ -33,7 +32,7 @@ public record Session(
                 traceId, recorded, cutoff);
     }
 
-    public Session withReasons(List<SessionRecordingReason> reasons) {
+    public Session withReasons(List<RecordingReason> reasons) {
         return new Session(reasons, id, projectId, startedAt, endedAt, duration, clientIP, attributes, appVersion, serverName,
                 traceId, hasRecording, cutoffAt);
     }

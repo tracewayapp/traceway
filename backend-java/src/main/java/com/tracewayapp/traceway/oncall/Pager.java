@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
@@ -143,5 +144,13 @@ public final class Pager {
         }
         Outbox.cancelByKey(tx, Outbox.pageCancelKey(pageId));
         return true;
+    }
+
+    /** Resolves, as the user, every unresolved page the issues opened; returns how many. */
+    public static int resolveIssuePages(Handle tx, UUID projectId, List<String> issueHashes, Integer userId) {
+        Instant now = Instant.now();
+        return (int) issueHashes.stream()
+                .flatMap(hash -> PageRepository.get().findUnresolvedByIssueHash(tx, projectId, hash).stream())
+                .filter(page -> resolve(tx, page.id(), userId, now)).count();
     }
 }

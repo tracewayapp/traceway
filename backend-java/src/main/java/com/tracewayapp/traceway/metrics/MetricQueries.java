@@ -121,11 +121,11 @@ public final class MetricQueries {
         }
         MetricReads.Query query = new MetricReads.Query(window, q.name(), request.intervalMinutes(), aggregation, q.filters(),
                 q.groups(), MAX_GROUPS);
-        MetricReads.Series read = MetricReads.get().query(query);
-        Map<String, List<TimePoint>> series = read.groups();
+        MetricReads.Groups read = MetricReads.get().query(query);
+        Map<String, List<TimePoint>> series = read.byKey();
         if (request.wholeRange()) {
             Map<String, List<TimePoint>> counts = aggregation.equals("avg")
-                    ? MetricReads.get().query(query.withAggregation("count")).groups() : Map.of();
+                    ? MetricReads.get().query(query.withAggregation("count")).byKey() : Map.of();
             series = WholeRange.merge(series, counts, aggregation, request.from(), request.to(), request.intervalMinutes());
         }
         return new Result(q.name(), pointUnit(aggregation, unit), series, read.truncated());

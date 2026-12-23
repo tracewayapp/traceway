@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.SqlTimes;
+import com.tracewayapp.traceway.queries.text.GoSort;
 import com.tracewayapp.traceway.telemetry.Impact;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import java.sql.SQLException;
@@ -137,17 +138,19 @@ public final class SqliteEndpointReads implements EndpointReads {
             case "last_seen" -> Comparator.comparing(Stats::lastSeen);
             default -> Comparator.comparingDouble(Stats::impact);
         };
-        stats.sort(order.ascending() ? comparator : comparator.reversed());
+        Comparator<Stats> sorted = order.ascending() ? comparator : comparator.reversed();
+        GoSort.sort(stats, (a, b) -> sorted.compare(a, b) < 0);
         return new Page<>(Page.cut(stats, page), total);
     }
 
     @Override
     public List<Stats> worst(Window window, int limit) {
-        List<Stats> stats = stats(window, Sql.of(" AND e.is_stream = 0"), NameFilter.NONE).stream()
+        List<Stats> stats = stats(window, Sql.of(" AND e.is_stream = 0"), NameFilter.NONE);
+        GoSort.sort(stats, (a, b) -> a.impact() > b.impact());
+        // The dashboard's list does not say which spans are roots.
+        return stats.isEmpty() ? null : stats.stream().limit(limit)
                 .map(s -> new Stats(s.endpoint(), s.count(), s.p50Duration(), s.p95Duration(), s.p99Duration(), s.avgDuration(),
-                        s.lastSeen(), s.impact(), s.impactReason(), false, false, false))
-                .sorted(Comparator.comparingDouble(Stats::impact).reversed()).limit(limit).toList();
-        return stats.isEmpty() ? null : stats;
+                        s.lastSeen(), s.impact(), s.impactReason(), false, false, false)).toList();
     }
 
     @Override

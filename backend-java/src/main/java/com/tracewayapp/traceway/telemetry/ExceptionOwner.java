@@ -1,0 +1,67 @@
+package com.tracewayapp.traceway.telemetry;
+
+import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.telemetry.model.AiTrace;
+import com.tracewayapp.traceway.telemetry.model.Endpoint;
+import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
+import com.tracewayapp.traceway.telemetry.model.Task;
+import com.tracewayapp.traceway.telemetry.read.AiReads;
+import com.tracewayapp.traceway.telemetry.read.EndpointReads;
+import com.tracewayapp.traceway.telemetry.read.SpanGraphs;
+import com.tracewayapp.traceway.telemetry.read.SpanLookup;
+import com.tracewayapp.traceway.telemetry.read.TaskReads;
+import com.tracewayapp.traceway.telemetry.read.TelemetryReadException;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * The request, task run or LLM call an exception happened in: the one whose span it was recorded on, or the nearest above.
+ * Ingest stores the exception's trace and span and nothing more, so this is worked out when somebody looks.
+ */
+record ExceptionOwner(String traceType, UUID id, String name, int statusCode, long duration, Instant recordedAt, String traceId) {
+
+    /** Null when the exception stands alone. A convenience on the page, so a failed lookup counts as none. */
+    static ExceptionOwner of(ExceptionStackTrace exception) {
+        try {
+            return find(exception);
+        } catch (TelemetryReadException e) {
+            Log.error("failed to find the related entity of exception " + exception.id(), e);
+            return null;
+        }
+    }
+
+    private static ExceptionOwner find(ExceptionStackTrace exception) {
+        String traceId = exception.traceId();
+        if (traceId.isEmpty() || exception.spanId().isEmpty()) {
+            return null;
+        }
+        List<UUID> project = List.of(exception.projectId());
+        Instant at = exception.recordedAt();
+        // On one span a request goes before a task, and that before an LLM call.
+        Map<String, ExceptionOwner> bySpan = new HashMap<>();
+        for (AiTrace call : AiReads.get().ofTrace(traceId, project, at)) {
+            bySpan.put(call.spanId(), new ExceptionOwner("ai_trace", call.id(), call.traceName(), 0, call.duration(),
+                    call.recordedAt(), traceId));
+        }
+        for (Task task : TaskReads.get().ofTrace(traceId, project, at)) {
+            bySpan.put(task.spanId(), new ExceptionOwner("task", task.id(), task.taskName(), 0, task.duration(), task.recordedAt(),
+                    traceId));
+        }
+        for (Endpoint endpoint : EndpointReads.get().ofTrace(traceId, project, at)) {
+            bySpan.put(endpoint.spanId(), new ExceptionOwner("endpoint", endpoint.id(), endpoint.endpoint(), endpoint.statusCode(),
+                    endpoint.duration(), endpoint.recordedAt(), traceId));
+        }
+        if (bySpan.isEmpty()) {
+            return null;
+        }
+        ExceptionOwner own = bySpan.get(exception.spanId());
+        if (own != null) {
+            return own;
+        }
+        SpanParents parents = new SpanParents(SpanGraphs.parents(List.of(SpanLookup.trace(exception.projectId(), traceId, at))));
+        return parents.above(exception.spanId()).filter(bySpan::containsKey).findFirst().map(bySpan::get).orElse(null);
+    }
+}

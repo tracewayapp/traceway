@@ -135,7 +135,7 @@ final class AggregateEvaluation {
 
     private List<Series> countValues() {
         String label = ((Expr.StringLiteral) expr.param).value;
-        if (label.isEmpty()) {
+        if (!Labels.isValidName(label)) {
             throw QueryException.execution("invalid label name " + expr.param);
         }
         if (!expr.without) {

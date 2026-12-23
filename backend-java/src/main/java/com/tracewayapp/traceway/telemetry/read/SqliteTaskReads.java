@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.telemetry.read;
 
+import com.tracewayapp.traceway.queries.text.GoSort;
 import com.tracewayapp.traceway.telemetry.model.Task;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -81,7 +82,8 @@ public final class SqliteTaskReads implements TaskReads {
             case "p95_duration" -> Comparator.comparingLong(Stats::p95Duration);
             default -> Comparator.comparingDouble(s -> (double) s.count() * (double) (s.p95Duration() - s.p50Duration()));
         };
-        stats.sort(order.ascending() ? comparator : comparator.reversed());
+        Comparator<Stats> sorted = order.ascending() ? comparator : comparator.reversed();
+        GoSort.sort(stats, (a, b) -> sorted.compare(a, b) < 0);
         return new Page<>(Ordering.page(stats, page), total);
     }
 

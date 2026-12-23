@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.telemetry.read;
 
+import com.tracewayapp.traceway.queries.text.GoSort;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -60,8 +61,9 @@ public final class SqliteAiReads implements AiReads {
             case "last_seen" -> Comparator.comparing(Stats::lastSeen);
             default -> Comparator.comparingDouble(Stats::totalCost);
         };
-        return new Page<>(stats.isEmpty() ? null
-                : Ordering.page(Ordering.largestFirst(stats, comparator, order.ascending()), page), total);
+        // Ascending is "not larger" on the Go server, which also decides how ties are ordered.
+        GoSort.sort(stats, (a, b) -> order.ascending() ? comparator.compare(a, b) <= 0 : comparator.compare(a, b) > 0);
+        return new Page<>(stats.isEmpty() ? null : Ordering.page(stats, page), total);
     }
 
     @Override

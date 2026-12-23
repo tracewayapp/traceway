@@ -2,9 +2,9 @@ package com.tracewayapp.traceway.oncall;
 
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.oncall.OncallModels.Page;
+import com.tracewayapp.traceway.db.Like;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
@@ -86,7 +86,7 @@ final class SqlPageRepository implements PageRepository {
                                   Instant from, Instant to) {
         String where = "WHERE organization_id = :organization_id AND (" + condition(status) + ")"
                 + (from == null ? "" : " AND created_at >= :from") + (to == null ? "" : " AND created_at <= :to")
-                + (search.isEmpty() ? "" : " AND (LOWER(subject) LIKE :search ESCAPE '\\' OR LOWER(rule_name) LIKE :search ESCAPE '\\')");
+                + (search.isEmpty() ? "" : " AND (LOWER(subject) LIKE :search" + Like.ESCAPE + " OR LOWER(rule_name) LIKE :search" + Like.ESCAPE + ")");
         Query q = tx.createQuery(select + where + tail).bind("organization_id", organizationId);
         if (from != null) {
             q.bind("from", from);
@@ -95,7 +95,7 @@ final class SqlPageRepository implements PageRepository {
             q.bind("to", to);
         }
         if (!search.isEmpty()) {
-            q.bind("search", "%" + search.toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
+            q.bind("search", Like.contains(search));
         }
         return q;
     }

@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.Repositories;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -12,10 +13,44 @@ public interface MetricReads {
         return Repositories.get(MetricReads.class);
     }
 
+    String CPU_USAGE = "cpu.used_pcnt";
+    String MEMORY_USAGE = "mem.used";
+    String MEMORY_TOTAL = "mem.total";
+
+    /** What a server last reported of a metric, with the tags of that sample. */
+    record ServerSample(String serverName, double value, Instant reportedAt, Map<String, String> tags) {}
+
+    enum Aggregation { AVERAGE, LARGEST, LAST }
+
+    /**
+     * One metric per bucket.
+     *
+     * @param tags    what the samples must carry
+     * @param groupBy the tags whose values make a series
+     */
+    record Series(Window window, String metric, int intervalMinutes, Aggregation aggregation, Map<String, String> tags,
+                  List<String> groupBy) {}
+
+    /** 0 without samples. */
+    double average(Window window, String metric);
+
+    List<String> servers(Window window);
+
+    /** Every server that reported the metric since a time, by name. */
+    List<ServerSample> latestPerServer(UUID projectId, String metric, Instant since);
+
+    /** The average per bucket and server; every server when none is named. */
+    Map<String, List<TimePoint>> averagePerServer(Window window, String metric, int intervalMinutes, Collection<String> servers);
+
+    /** The points by the values of the grouping tags; a sample without one of them is left out. */
+    Map<List<String>, List<TimePoint>> series(Series series);
+
     /** How many buckets a series may have. */
     int MAX_BUCKETS = 2000;
 
     /**
+     * What a chart asks for.
+     *
      * @param aggregation avg (also for anything unknown), min, max, sum, count, last, or rate: the per-second increase of
      *     every series, added up
      * @param maxGroups 0 for no limit
@@ -27,26 +62,16 @@ public interface MetricReads {
         }
     }
 
-    /** @param truncated whether there were more groups than asked for */
-    record Series(Map<String, List<TimePoint>> groups, boolean truncated) {}
+    /**
+     * @param byKey     the points by group; see {@link MetricGroups} for the keys
+     * @param truncated whether there were more groups than asked for
+     */
+    record Groups(Map<String, List<TimePoint>> byKey, boolean truncated) {}
 
-    record LatestPoint(String serverName, double value, Instant lastReportedAt, Map<String, String> tags) {}
-
-    Series query(Query query);
+    Groups query(Query query);
 
     /** By name; without the type and unit, which the registry holds. */
     List<DiscoveredMetric> discover(Window window);
 
-    List<String> tagValues(Window window, String metricName, String tagKey);
-
-    /** The distinct {@code server_name} values. */
-    List<String> servers(Window window);
-
-    /** 0 without points. */
-    double average(Window window, String metricName);
-
-    /** One series per server; an empty list of servers stands for all of them. */
-    Map<String, List<TimePoint>> averagePerServer(Window window, String metricName, int intervalMinutes, List<String> servers);
-
-    List<LatestPoint> latestPerServer(UUID projectId, String metricName, Instant since);
+    List<String> tagValues(Window window, String metric, String tagKey);
 }

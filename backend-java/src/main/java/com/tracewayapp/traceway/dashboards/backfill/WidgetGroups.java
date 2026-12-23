@@ -80,7 +80,7 @@ final class WidgetGroups {
         }
         DashboardRepository dashboards = DashboardRepository.get();
         int dashboardId = dashboards.create(tx, new Dashboard(0, group.organizationId, name, group.description,
-                Definitions.write(widgets), "", group.createdBy, group.createdAt, group.updatedAt));
+                Definitions.write(widgets), null, group.createdBy, group.createdAt, group.updatedAt));
         dashboards.assign(tx, group.projectId, dashboardId, position, group.createdAt);
         List<Star> stars = tx.createQuery("""
                         SELECT sw.widget_id, sw.position, sw.col_span, sw.size, sw.created_at

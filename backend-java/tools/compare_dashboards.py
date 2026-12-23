@@ -3,6 +3,7 @@
 
 Like compare_reads.py, but the requests also write: both servers start from the same database files and go through the same
 steps. Ids and times a server makes up are replaced by their order of appearance before the answers are compared.
+WITHOUT_QUERIES=1 leaves out the widgets, imports and SLOs that hold a PromQL, LogQL or TraceQL query.
 
     REFERENCE=/path/to/traceway-go SERVER=backend-java/bin/traceway-java python3 backend-java/tools/compare_dashboards.py
 """
@@ -262,6 +263,7 @@ def objectives(ask):
         ask("POST", "slos/preview", dict(sliKind=kind, sliConfig=config, **extra))
         made = ask("POST", "slos", dict(base, sliKind=kind, sliConfig=config, **extra))
         if isinstance(made, dict) and "id" in made:
+            time.sleep(.3)  # The worker scores a new objective at once; the answer to the update shows whether it has.
             ask("PUT", f"slos/{made['id']}", dict(base, name="Changed", sliKind=kind, sliConfig=config, targetPercent=95.5, **extra))
     good = dict(base, sliKind="endpoint", sliConfig=dict(endpoint="", good="availability"))
     for change in [dict(name=""), dict(name="n" * 300), dict(targetPercent=100), dict(targetPercent=0), dict(windowDays=8), dict(enabled=False),
@@ -345,7 +347,8 @@ def main():
                 saved_filters(run.ask)
                 one = dashboards(run.ask, project, other["id"], org)
                 grafana(run.ask)
-                query_sources(run.ask, one)
+                if not os.getenv("WITHOUT_QUERIES"):
+                    query_sources(run.ask, one)
                 embeds(run.ask, one, project)
                 objectives(run.ask)
                 run.ask("DELETE", one)

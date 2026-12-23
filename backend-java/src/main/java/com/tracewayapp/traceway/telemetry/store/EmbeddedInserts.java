@@ -1,26 +1,32 @@
 package com.tracewayapp.traceway.telemetry.store;
 
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.db.SqlTimes;
-import com.tracewayapp.traceway.json.GoJson;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Function;
 
-/** Bulk writes to the SQLite telemetry database: one prepared statement, all rows in one transaction. */
-final class SqliteInserts {
+/**
+ * Writes with SQL to an embedded telemetry database: one prepared statement, all rows in one transaction. SQLite takes its
+ * rows this way; DuckDB only what replaces a row, the rest goes through {@link DuckDbAppender}.
+ */
+public final class EmbeddedInserts {
     private static final int BATCH_ROWS = 500;
 
-    private SqliteInserts() {}
+    private EmbeddedInserts() {}
 
-    /** Inserts every row or none. {@code values} returns a row's values in column order. */
-    static <T> void insert(String table, String columns, List<T> rows, Function<T, Object[]> values) {
-        int width = columns.split(",").length;
-        run("INSERT INTO " + table + " (" + columns + ") VALUES (" + "?,".repeat(width - 1) + "?)", rows, values);
+    /** Inserts every row or none, as a {@link RowWriter}. */
+    public static <T> List<T> insert(TableRows<T> table, List<T> rows) {
+        int width = table.columnNames().size();
+        run("INSERT INTO " + table.table() + " (" + table.columns() + ") VALUES (" + "?,".repeat(width - 1) + "?)", rows,
+                table.values());
+        return List.of();
     }
 
     static <T> void run(String sql, List<T> rows, Function<T, Object[]> values) {
@@ -49,6 +55,7 @@ final class SqliteInserts {
     }
 
     static void bind(PreparedStatement statement, Object[] values) throws SQLException {
+        boolean sqlite = Db.telemetry().dialect() == Dialect.SQLITE;
         for (int i = 0; i < values.length; i++) {
             int column = i + 1;
             switch (values[i]) {
@@ -57,22 +64,13 @@ final class SqliteInserts {
                 case Integer number -> statement.setInt(column, number);
                 case Long number -> statement.setLong(column, number);
                 // The SQLite that Go links stores a negative zero as zero.
-                case Double number -> statement.setDouble(column, number + 0.0);
+                case Double number -> statement.setDouble(column, sqlite ? number + 0.0 : number);
                 case Boolean flag -> statement.setInt(column, flag ? 1 : 0);
-                case Instant time -> statement.setString(column, SqlTimes.fixedNano(time));
+                case Instant time when sqlite -> statement.setString(column, SqlTimes.fixedNano(time));
+                case Instant time -> statement.setObject(column, LocalDateTime.ofInstant(time, ZoneOffset.UTC));
                 case byte[] bytes -> statement.setBytes(column, bytes);
                 default -> statement.setString(column, values[i].toString());
             }
         }
-    }
-
-    /** An attribute map column: sorted JSON, {@code {}} for none. */
-    static String json(Map<String, String> attributes) {
-        return attributes == null || attributes.isEmpty() ? "{}" : GoJson.encodeString(attributes);
-    }
-
-    /** A list column of the AI trace table. */
-    static String csv(List<String> values) {
-        return values == null ? "" : String.join(",", values);
     }
 }

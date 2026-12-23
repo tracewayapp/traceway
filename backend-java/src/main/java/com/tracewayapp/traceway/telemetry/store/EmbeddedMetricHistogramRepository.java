@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.telemetry.store;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.SqlTimes;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.model.HistogramCell;
@@ -29,7 +28,7 @@ import java.util.UUID;
  * One append-only row per cell per flush, with the dimensions and the buckets as JSON. The build is single-instance, so
  * the in-process aggregator already wrote one row per cell per flush and readers merge the few that are left.
  */
-public final class SqliteMetricHistogramRepository implements MetricHistogramRepository {
+final class EmbeddedMetricHistogramRepository implements MetricHistogramRepository {
     private static final int MINUTE = 60;
     private static final int HOUR = 3600;
     private static final int MAX_HOT_METRICS = 200;
@@ -38,6 +37,7 @@ public final class SqliteMetricHistogramRepository implements MetricHistogramRep
 
     private static final String COLUMNS = "project_id, name, recorded_at, grain_seconds, dims, cnt, total, min_val, max_val, "
             + "zero_cnt, buckets, weight_squares";
+    private static final TableRows<HistogramCell> CELLS = new TableRows<>("metric_histograms", COLUMNS, cell -> row(cell, MINUTE));
     private static final String INSERT =
             "INSERT INTO metric_histograms (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     /** Rows older than the weight column have no weights, so they are read as sampled at the largest weight. */
@@ -47,22 +47,26 @@ public final class SqliteMetricHistogramRepository implements MetricHistogramRep
 
     private record Unit(String projectId, String name) {}
 
+    private final RowWriter writer;
+
+    EmbeddedMetricHistogramRepository(RowWriter writer) {
+        this.writer = writer;
+    }
+
     @Override
     public void insertCells(List<HistogramCell> cells) {
-        SqliteInserts.run(INSERT, cells, cell -> row(cell, MINUTE));
+        writer.write(CELLS, cells);
     }
 
     private static Object[] row(HistogramCell cell, int grainSeconds) {
         Histogram h = cell.histogram();
-        return new Object[] {cell.projectId(), cell.name(), cell.recordedAt(), grainSeconds, SqliteInserts.json(cell.dims()),
+        return new Object[] {cell.projectId(), cell.name(), cell.recordedAt(), grainSeconds, EmbeddedTables.json(cell.dims()),
             h.count(), h.sum(), h.min(), h.max(), h.zero(), h.encodeBuckets(), h.weightSquareSum()};
     }
 
     @Override
     public void insertExemplars(List<MetricExemplar> exemplars) {
-        SqliteInserts.insert("metric_exemplars", "project_id, name, recorded_at, dims, value, session_id, target", exemplars,
-                e -> new Object[] {e.projectId(), e.name(), e.recordedAt(), SqliteInserts.json(e.dims()), e.value(),
-                    e.sessionId(), e.target()});
+        writer.write(EmbeddedTables.METRIC_EXEMPLARS, exemplars);
     }
 
     @Override
@@ -73,7 +77,7 @@ public final class SqliteMetricHistogramRepository implements MetricHistogramRep
                             SELECT project_id, name FROM metric_histograms
                             WHERE grain_seconds IN (:minute, :hour) AND recorded_at >= :from
                             GROUP BY project_id, name HAVING COUNT(DISTINCT dims) >= :min LIMIT :limit""")
-                    .bind("minute", MINUTE).bind("hour", HOUR).bind("from", SqlTimes.fixedNano(from))
+                    .bind("minute", MINUTE).bind("hour", HOUR).bind("from", from)
                     .bind("min", minSeries).bind("limit", MAX_HOT_METRICS)
                     .map((row, context) -> new Unit(row.getString(1), row.getString(2))).list();
             List<MetricSeriesSet> sets = new ArrayList<>();
@@ -86,7 +90,7 @@ public final class SqliteMetricHistogramRepository implements MetricHistogramRep
                                 SELECT DISTINCT dims FROM metric_histograms
                                 WHERE project_id = :project AND name = :name AND recorded_at >= :from LIMIT :limit""")
                         .bind("project", unit.projectId()).bind("name", unit.name())
-                        .bind("from", SqlTimes.fixedNano(from)).bind("limit", limit)
+                        .bind("from", from).bind("limit", limit)
                         .map((row, context) -> decodeDims(row.getString(1))).list()));
             }
             return sets;
@@ -119,8 +123,8 @@ public final class SqliteMetricHistogramRepository implements MetricHistogramRep
     private static int compactOldestHour(Instant cutoff) {
         Instant oldest = Db.telemetry().withHandle(handle -> handle
                 .createQuery("SELECT MIN(recorded_at) FROM metric_histograms WHERE grain_seconds = :grain AND recorded_at < :cutoff")
-                .bind("grain", MINUTE).bind("cutoff", SqlTimes.fixedNano(cutoff))
-                .map((row, context) -> SqlTimes.parse(row.getString(1))).findFirst().orElse(null));
+                .bind("grain", MINUTE).bind("cutoff", cutoff)
+                .mapTo(Instant.class).findFirst().orElse(null));
         if (oldest == null) {
             return 0;
         }
@@ -128,8 +132,8 @@ public final class SqliteMetricHistogramRepository implements MetricHistogramRep
         List<Unit> units = Db.telemetry().withHandle(handle -> handle.createQuery("""
                         SELECT DISTINCT project_id, name FROM metric_histograms
                         WHERE grain_seconds = :grain AND recorded_at >= :from AND recorded_at < :to""")
-                .bind("grain", MINUTE).bind("from", SqlTimes.fixedNano(from))
-                .bind("to", SqlTimes.fixedNano(from.plus(Duration.ofHours(1))))
+                .bind("grain", MINUTE).bind("from", from)
+                .bind("to", from.plus(Duration.ofHours(1)))
                 .map((row, context) -> new Unit(row.getString(1), row.getString(2))).list());
         int replaced = 0;
         for (Unit unit : units) {
@@ -156,7 +160,7 @@ public final class SqliteMetricHistogramRepository implements MetricHistogramRep
             }
             try (PreparedStatement insert = handle.getConnection().prepareStatement(INSERT)) {
                 for (Map.Entry<String, Histogram> cell : merged.entrySet()) {
-                    SqliteInserts.bind(insert, row(new HistogramCell(projectId, unit.name(), from, decodeDims(cell.getKey()),
+                    EmbeddedInserts.bind(insert, row(new HistogramCell(projectId, unit.name(), from, decodeDims(cell.getKey()),
                             cell.getValue()), HOUR));
                     insert.addBatch();
                 }
@@ -171,7 +175,7 @@ public final class SqliteMetricHistogramRepository implements MetricHistogramRep
     private static int takeSlice(Handle handle, Unit unit, Instant start, Map<String, Histogram> merged) {
         int count = 0;
         try (PreparedStatement delete = handle.getConnection().prepareStatement(DELETE_SLICE)) {
-            SqliteInserts.bind(delete, new Object[] {unit.projectId(), unit.name(), MINUTE, start, start.plus(COMPACT_SLICE)});
+            EmbeddedInserts.bind(delete, new Object[] {unit.projectId(), unit.name(), MINUTE, start, start.plus(COMPACT_SLICE)});
             try (ResultSet rows = delete.executeQuery()) {
                 while (rows.next()) {
                     merged.computeIfAbsent(rows.getString(1), dims -> new Histogram())

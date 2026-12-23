@@ -1,11 +1,10 @@
 package com.tracewayapp.traceway.ops.retention;
 
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.store.EmbeddedRepositories;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.db.SqlTimes;
 import com.tracewayapp.traceway.monitors.MonitorDatabase;
-import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteMetricHistogramRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,7 +25,7 @@ class TelemetryRetentionTest {
     @BeforeEach
     void open() {
         database = new MonitorDatabase(directory);
-        Repositories.register(MetricHistogramRepository.class, new SqliteMetricHistogramRepository());
+        EmbeddedRepositories.register(Storage.SQLITE);
     }
 
     @AfterEach

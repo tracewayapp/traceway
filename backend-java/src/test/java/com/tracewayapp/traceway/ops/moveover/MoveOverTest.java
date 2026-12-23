@@ -1,21 +1,12 @@
 package com.tracewayapp.traceway.ops.moveover;
 
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.store.EmbeddedRepositories;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.db.SqlTimes;
 import com.tracewayapp.traceway.monitors.MonitorDatabase;
 import com.tracewayapp.traceway.ops.moveover.MoveOverProgress.Day;
 import com.tracewayapp.traceway.ops.moveover.MoveOverProgress.State;
-import com.tracewayapp.traceway.telemetry.store.AiTraceRepository;
-import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
-import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
-import com.tracewayapp.traceway.telemetry.store.SpanRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteAiTraceRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteEndpointRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteExceptionRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteSpanRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteTaskRepository;
-import com.tracewayapp.traceway.telemetry.store.TaskRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,11 +40,7 @@ class MoveOverTest {
     @BeforeEach
     void open() {
         database = new MonitorDatabase(directory);
-        Repositories.register(SpanRepository.class, new SqliteSpanRepository());
-        Repositories.register(EndpointRepository.class, new SqliteEndpointRepository());
-        Repositories.register(TaskRepository.class, new SqliteTaskRepository());
-        Repositories.register(AiTraceRepository.class, new SqliteAiTraceRepository());
-        Repositories.register(ExceptionRepository.class, new SqliteExceptionRepository());
+        EmbeddedRepositories.register(Storage.SQLITE);
     }
 
     @AfterEach

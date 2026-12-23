@@ -4,11 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRule;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.model.HistogramCell;
-import com.tracewayapp.traceway.telemetry.store.SqliteMetricHistogramRepository;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -36,7 +36,7 @@ class HistogramRulesTest {
         for (int i = 0; i < n; i++) {
             h.observe(value, 1);
         }
-        new SqliteMetricHistogramRepository().insertCells(
+        MetricHistogramRepository.get().insertCells(
                 List.of(new HistogramCell(server.project, metric, at.truncatedTo(ChronoUnit.MINUTES), dims, h)));
     }
 

@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-IMPL="${1:?usage: run-hetzner.sh <impl> (honeycomb, traceway-oxc-mem/-disk, traceway-goja-mem/-disk, traceway-dart-mem/-disk, traceway-ios-mem/-disk, honeycomb-ios, traceway-android-mem/-disk, honeycomb-android)}"
+IMPL="${1:?usage: run-hetzner.sh <impl> (honeycomb, traceway-oxc-mem/-disk, traceway-scan-mem/-disk, traceway-dart-mem/-disk, traceway-ios-mem/-disk, honeycomb-ios, traceway-android-mem/-disk, honeycomb-android)}"
 SCENARIOS="${SCENARIOS:-hot churn oom}"
 CHURN_ENTRIES="${CHURN_ENTRIES:-512}"
 PAD_KB="${PAD_KB:-256}"
@@ -28,19 +28,19 @@ command -v hcloud >/dev/null || { echo "hcloud CLI required" >&2; exit 1; }
 
 SIGNAL=traces
 case "$IMPL" in
-  honeycomb)          COL_BIN=otelcol-bench-honeycomb; COL_CFG=config-honeycomb.yaml; PARSER=goja; DISK=; LANG=js ;;
+  honeycomb)          COL_BIN=otelcol-bench-honeycomb; COL_CFG=config-honeycomb.yaml; PARSER=scan; DISK=; LANG=js ;;
   traceway-oxc-mem)   COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=oxc; DISK=; LANG=js ;;
   traceway-oxc-disk)  COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=oxc; DISK=1; LANG=js ;;
-  traceway-goja-mem)  COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=goja; DISK=; LANG=js ;;
-  traceway-goja-disk) COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=goja; DISK=1; LANG=js ;;
-  traceway-dart-mem)  COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=goja; DISK=; LANG=dart ;;
-  traceway-dart-disk) COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=goja; DISK=1; LANG=dart ;;
-  traceway-ios-mem)   COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=goja; DISK=; LANG=ios ;;
-  traceway-ios-disk)  COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=goja; DISK=1; LANG=ios ;;
-  honeycomb-ios)      COL_BIN=otelcol-bench-honeycomb; COL_CFG=config-honeycomb-ios.yaml; PARSER=goja; DISK=; LANG=honeycomb-ios; SIGNAL=logs ;;
-  traceway-android-mem)  COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=goja; DISK=; LANG=android; SIGNAL=logs ;;
-  traceway-android-disk) COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=goja; DISK=1; LANG=android; SIGNAL=logs ;;
-  honeycomb-android)     COL_BIN=otelcol-bench-honeycomb; COL_CFG=config-honeycomb-android.yaml; PARSER=goja; DISK=; LANG=android; SIGNAL=logs ;;
+  traceway-scan-mem)  COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=scan; DISK=; LANG=js ;;
+  traceway-scan-disk) COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=scan; DISK=1; LANG=js ;;
+  traceway-dart-mem)  COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=scan; DISK=; LANG=dart ;;
+  traceway-dart-disk) COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=scan; DISK=1; LANG=dart ;;
+  traceway-ios-mem)   COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=scan; DISK=; LANG=ios ;;
+  traceway-ios-disk)  COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=scan; DISK=1; LANG=ios ;;
+  honeycomb-ios)      COL_BIN=otelcol-bench-honeycomb; COL_CFG=config-honeycomb-ios.yaml; PARSER=scan; DISK=; LANG=honeycomb-ios; SIGNAL=logs ;;
+  traceway-android-mem)  COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=scan; DISK=; LANG=android; SIGNAL=logs ;;
+  traceway-android-disk) COL_BIN=otelcol-bench-traceway; COL_CFG=config-traceway.yaml; PARSER=scan; DISK=1; LANG=android; SIGNAL=logs ;;
+  honeycomb-android)     COL_BIN=otelcol-bench-honeycomb; COL_CFG=config-honeycomb-android.yaml; PARSER=scan; DISK=; LANG=android; SIGNAL=logs ;;
   *) echo "unknown impl $IMPL" >&2; exit 1 ;;
 esac
 

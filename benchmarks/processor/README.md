@@ -33,8 +33,8 @@ stacktraces/sec; the drain's symbolicated percentage is the correctness check.
 | `honeycomb` | otelcol-bench-honeycomb | symbolic (cgo) | RAM LRU, entry-count bound |
 | `traceway-oxc-mem` | otelcol-bench-traceway | oxc | in-memory resolvers only |
 | `traceway-oxc-disk` | otelcol-bench-traceway | oxc | mmap'd `.tw` disk tier |
-| `traceway-goja-mem` | otelcol-bench-traceway | goja | in-memory resolvers only |
-| `traceway-goja-disk` | otelcol-bench-traceway | goja | mmap'd `.tw` disk tier |
+| `traceway-scan-mem` | otelcol-bench-traceway | scan | in-memory resolvers only |
+| `traceway-scan-disk` | otelcol-bench-traceway | scan | mmap'd `.tw` disk tier |
 | `traceway-dart-mem` | otelcol-bench-traceway | DWARF flatten | in-memory `.tw` only |
 | `traceway-dart-disk` | otelcol-bench-traceway | DWARF flatten | mmap'd `.tw` disk tier |
 | `traceway-ios-mem` | otelcol-bench-traceway | DWARF flatten | in-memory `.tw` only |
@@ -98,7 +98,7 @@ auto-routes the R8 trace via `telemetry.sdk.language=android`. Drain markers:
 - `hot`: one bundle, always cache-warm. Pure resolve throughput ramp.
 - `churn`: 512 bundles (default) against a 128-entry resolver cache.
   Honeycomb re-parses through Sentry symbolic on every eviction; Traceway disk
-  variants re-open compiled `.tw` files. The goja-vs-oxc choice matters here,
+  variants re-open compiled `.tw` files. The scan-vs-oxc choice matters here,
   since the parser only runs on cache misses.
 - `oom`: 4096 bundles (default) with 1MB bundle padding, 1MB of
   sourcesContent padding, AND 1MB of synthetic VLQ mappings per map (so
@@ -139,7 +139,7 @@ timeline, not a single number.
 
 ```
 ./run-local.sh
-IMPLS="traceway-oxc-mem traceway-goja-mem honeycomb" SCENARIOS=churn CONNECTIONS=4,16,64 ./run-local.sh
+IMPLS="traceway-oxc-mem traceway-scan-mem honeycomb" SCENARIOS=churn CONNECTIONS=4,16,64 ./run-local.sh
 IMPLS="traceway-dart-mem traceway-dart-disk" SCENARIOS="hot churn" ./run-local.sh   # Dart
 IMPLS="honeycomb-ios traceway-ios-mem traceway-ios-disk" SCENARIOS="hot churn" ./run-local.sh   # iOS head-to-head
 IMPLS="honeycomb-android traceway-android-mem traceway-android-disk" SCENARIOS="hot churn" ./run-local.sh   # Android R8 head-to-head
@@ -190,7 +190,7 @@ type so it stays off the dedicated-vCPU quota.
 
 | Env | Default | Meaning |
 |-----|---------|---------|
-| `IMPLS` | `traceway-oxc honeycomb` | run-local.sh only; `traceway-goja` selects the goja parser in the same oxc-built binary |
+| `IMPLS` | `traceway-oxc honeycomb` | run-local.sh only; `traceway-scan` selects the scan parser in the same oxc-built binary |
 | `SCENARIOS` | `hot churn` | |
 | `CHURN_ENTRIES` | `512` | corpus size for churn |
 | `OOM_CACHE` | corpus size (js/dart), `128` (ios/android) | resolver cache size for oom; iOS and Android use a bounded cache so oom is an eviction soak rather than a resident-corpus test |

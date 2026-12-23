@@ -395,7 +395,7 @@ questions and run on different infrastructure:
 
 | Workflow | What it measures | Where it runs | Cost |
 |---|---|---|---|
-| `benchmark-symbolicator` | Bundle parser throughput: goja vs oxc (`go test -bench`) | GitHub runner | free, ~10 min |
+| `benchmark-symbolicator` | Bundle parser throughput: scan vs oxc (`go test -bench`) | GitHub runner | free, ~10 min |
 | `benchmark-symbolicator-cache` | Resolver cache architecture: in-memory LRU vs mmap disk cache | One Hetzner box | under 1 EUR, ~2 h |
 
 Both are `workflow_dispatch` only. The workflow file must exist on `main` to be
@@ -408,8 +408,8 @@ branch's scripts and code.
 builds the oxc Rust shim, runs the symbolicator test suite as a gate, then runs
 `BenchmarkBundleParsers` over the bundler fixtures (simple, inlining, webpack,
 metro, preact) plus 1MB/5MB synthetic bundles, with both parsers. Results land
-in the job step summary. Expected shape: oxc 2-4.5x faster than goja with
-roughly 99% fewer allocations; `BenchmarkOpenTW` in the hundreds of
+in the job step summary. Expected shape: oxc about 1.2x faster than scan with
+roughly 90% fewer allocations; `BenchmarkOpenTW` in the hundreds of
 nanoseconds.
 
 ### Cache benchmark (cachebench)

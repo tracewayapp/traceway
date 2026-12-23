@@ -1,14 +1,12 @@
 package com.tracewayapp.traceway.http.binding;
 
-import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.core.io.JsonEOFException;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectReader;
-import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.JsonSyntax;
 
 import java.io.IOException;
 import java.lang.annotation.Annotation;
@@ -17,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -56,81 +55,27 @@ public final class Binder {
         if (i == body.length) {
             throw new BindException("EOF", null);
         }
-        try {
-            return BASE.forType(type).readValue(body);
-        } catch (JsonEOFException e) {
-            throw new BindException("unexpected EOF", e);
-        } catch (JsonParseException e) {
-            throw new BindException(syntaxMessage(e), e);
-        } catch (MismatchedInputException e) {
-            throw new BindException(typeMessage(e, type), e);
-        } catch (IOException e) {
-            String msg = e.getMessage() == null ? "" : e.getMessage();
-            if (msg.contains("end-of-input")) {
-                throw new BindException("unexpected EOF", e);
-            }
-            throw new BindException(msg, e);
-        }
-    }
-
-    private static String syntaxMessage(JsonParseException e) {
-        String msg = e.getOriginalMessage();
-        if (msg != null && msg.contains("end-of-input")) {
-            return "unexpected EOF";
-        }
-        int idx = msg == null ? -1 : msg.indexOf("character ('");
-        if (idx >= 0) {
-            int end = msg.indexOf("'", idx + 12);
-            if (end > idx) {
-                return "invalid character '" + msg.substring(idx + 12, end) + "' looking for beginning of value";
-            }
-        }
-        return "invalid character looking for beginning of value";
-    }
-
-    private static String typeMessage(MismatchedInputException e, JavaType root) {
-        StringBuilder path = new StringBuilder();
-        for (var ref : e.getPath()) {
-            if (ref.getFieldName() != null) {
-                if (!path.isEmpty()) {
-                    path.append('.');
+        ObjectReader reader = BASE.forType(type);
+        try (JsonParser parser = reader.createParser(body)) {
+            T value;
+            try {
+                value = reader.readValue(parser);
+            } catch (JsonProcessingException e) {
+                Optional<String> syntaxError = JsonSyntax.streamError(body);
+                if (syntaxError.isPresent()) {
+                    throw new BindException(syntaxError.get(), e);
                 }
-                path.append(ref.getFieldName());
+                byte[] readable = JsonSyntax.replaceUnreadable(body);
+                if (readable != body) {
+                    return decode(readable, type);
+                }
+                throw new BindException(TypeErrors.describe(e, parser, body, type), e);
             }
+            // Go leaves the zero struct when the body is null.
+            return value != null || !type.isRecordType() ? value : reader.readValue("{}");
+        } catch (IOException e) {
+            throw new BindException(e.getMessage(), e);
         }
-        String jsonType = "value";
-        JsonParser p = e.getProcessor() instanceof JsonParser jp ? jp : null;
-        if (p != null) {
-            JsonToken t = p.currentToken();
-            if (t != null) {
-                jsonType = switch (t) {
-                    case VALUE_STRING -> "string";
-                    case VALUE_NUMBER_INT -> "number";
-                    case VALUE_NUMBER_FLOAT -> "number";
-                    case VALUE_TRUE, VALUE_FALSE -> "bool";
-                    case START_ARRAY -> "array";
-                    case START_OBJECT -> "object";
-                    default -> "value";
-                };
-            }
-        }
-        String target = e.getTargetType() == null ? "value" : goTypeName(e.getTargetType());
-        if (path.isEmpty()) {
-            return "json: cannot unmarshal " + jsonType + " into Go value of type " + target;
-        }
-        return "json: cannot unmarshal " + jsonType + " into Go struct field " + root.getRawClass().getSimpleName()
-                + "." + path + " of type " + target;
-    }
-
-    private static String goTypeName(Class<?> c) {
-        if (c == String.class) return "string";
-        if (c == int.class || c == Integer.class) return "int";
-        if (c == long.class || c == Long.class) return "int64";
-        if (c == double.class || c == Double.class) return "float64";
-        if (c == boolean.class || c == Boolean.class) return "bool";
-        if (Collection.class.isAssignableFrom(c)) return "[]string";
-        if (Map.class.isAssignableFrom(c)) return "map[string]interface {}";
-        return c.getSimpleName();
     }
 
     // ---- validation ----------------------------------------------------------------------------------------
@@ -158,6 +103,7 @@ public final class Binder {
         for (RecordComponent rc : value.getClass().getRecordComponents()) {
             Object field;
             try {
+                rc.getAccessor().setAccessible(true);
                 field = rc.getAccessor().invoke(value);
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);

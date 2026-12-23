@@ -845,13 +845,25 @@ pub fn start_span(name: &str) -> Option<Ctx> {
     current().map(|parent| Ctx::new(parent.0.trace, Some(&parent), None, name, INTERNAL, now()))
 }
 
-/// A leaf client call under an extension's current request. It can cross
-/// awaits without installing a thread-local guard on the executor.
+/// A leaf client call under an extension's current request, or the root of its own trace in
+/// background work. It can cross awaits without installing a thread-local guard on the executor.
 pub struct ClientSpan(Ctx);
 
 impl ClientSpan {
     pub fn start(name: &str) -> Option<Self> {
-        current().map(|p| Self(Ctx::new(p.0.trace, Some(&p), None, name, CLIENT, now())))
+        if !enabled() {
+            return None;
+        }
+        let parent = current();
+        let trace = parent.as_ref().map_or_else(random::<16>, |p| p.0.trace);
+        Some(Self(Ctx::new(
+            trace,
+            parent.as_ref(),
+            None,
+            name,
+            CLIENT,
+            now(),
+        )))
     }
 
     pub fn text(&self, key: &str, value: impl Into<String>) {

@@ -228,10 +228,12 @@ fn parse_host(scheme: &[u8], host: &[u8]) -> Result<Vec<u8>, ()> {
     unescape(host, HOST).ok_or(())
 }
 
+#[allow(clippy::result_unit_err)]
 pub fn parse_request_uri(raw: &[u8]) -> Result<Url, ()> {
     parse(raw, true)
 }
 /// url.Parse without its fragment, or url.ParseRequestURI for a `request`.
+#[allow(clippy::result_unit_err)]
 pub fn parse(raw: &[u8], request: bool) -> Result<Url, ()> {
     if raw.iter().any(|&b| b < b' ' || b == 0x7f) || request && raw.is_empty() {
         return Err(());

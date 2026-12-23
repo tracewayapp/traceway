@@ -196,6 +196,49 @@ class Extensions(unittest.TestCase):
                 self.assertIn("OrderError", alert["Subject"] + alert["Body"])
             self.assertNotEqual(by_rule[rules["email"]]["DeliveryID"], by_rule[rules["email2"]]["DeliveryID"])
 
+    def test_a_failing_alert_hook_keeps_the_alert(self):
+        with application() as c:
+            c.register()
+            channel = c.call("POST", "notification-channels", dict(name="mail", channelType="email",
+                             config=dict(recipients=["sink@example.com"])), scoped=True, status=201)
+            c.call("POST", "notification-rules", dict(name="new", ruleType="new_error", config={}, channelId=channel["id"]),
+                   scoped=True, status=201)
+            notes = state(c)["notes"]
+            history = lambda: [f["subject"] for f in c.call("POST", "notification-history", dict(pagination=dict(page=1, pageSize=20)), scoped=True)["data"]]
+            for i, name in enumerate(("HookPanic", "HookFailure", "OrderError")):
+                row = dict(stackTrace=f"{name}: broken\n    main.go:{12 + i}", recordedAt=iso(AT), attributes={}, isMessage=False)
+                c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[row])]), token=c.ingest)
+                self.assertTrue(until(lambda: any(name in s for s in history()), 30), (name, history()))
+            self.assertEqual(state(c)["notes"], notes, "a failed hook leaves nothing behind")
+            self.assertEqual(len(state(c)["alerts"]), 1)
+
+    def test_agents(self):
+        with application() as c:
+            org = c.register()["organizations"][0]["id"]
+            read = c.call("POST", "personal-access-tokens", dict(name="read"), status=201)["token"]
+            write = c.call("POST", "personal-access-tokens", dict(name="write", scope="write", expiresInDays=1), status=201)["token"]
+            dashboard = dict(error="This endpoint is not available to personal access tokens, the CLI, or MCP clients. Use the Traceway dashboard.")
+            for token in (read, write):
+                self.assertEqual(c.call("GET", "example/me", token=token, status=403), dashboard)
+                c.call("GET", f"organizations/{org}/sre/status", token=token)
+            switch = f"organizations/{org}/sre/switch?projectId="
+            other = f"organizations/{org + 1}/sre/switch?projectId={c.project}"
+            self.assertIn("read-only", c.call("POST", switch + c.project, token=read, status=403)["error"])
+            self.assertEqual(c.last_headers["WWW-Authenticate"], 'Bearer error="insufficient_scope", scope="traceway:write"')
+            for project in ("", "zz", "00000000-0000-0000-0000-000000000000"):
+                self.assertEqual(c.call("POST", switch + project, token=write, status=400), dict(error="projectId is required"))
+            unknown = "11111111-1111-1111-1111-111111111111"
+            self.assertEqual(c.call("POST", switch + unknown, token=write, status=403), dict(error="You do not have access to this project"))
+            activity = lambda: c.call("GET", f"organizations/{org}/agent-activity")["data"]
+            self.assertFalse(activity())
+            c.call("POST", other, token=write, status=403)
+            self.assertIn("turned off", c.call("POST", switch + c.project, token=write, status=403)["error"])
+            c.call("PUT", f"organizations/{org}/agent-access", dict(agentWriteEnabled=True))
+            c.call("POST", switch + c.project, token=write, status=409)
+            c.call("POST", switch + c.project, status=409)
+            route = "/api/organizations/:organizationId/sre/switch"
+            self.assertEqual([(a["route"], a["statusCode"]) for a in activity()], [(route, 409), (route, 403), (route, 403)])
+
     def test_usage_and_permissions(self):
         with application() as c:
             c.register()

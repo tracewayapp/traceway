@@ -105,7 +105,15 @@ fn main() -> anyhow::Result<()> {
         }));
 
     let s = state.clone();
-    ext.alert.push(Arc::new(move |_tx, alert: Alert| {
+    ext.alert.push(Arc::new(move |tx, alert: Alert| {
+        if alert.subject.contains("HookPanic") || alert.body.contains("HookPanic") {
+            tx.execute("INSERT INTO example_ext_notes(note) VALUES ('panic')", [])?;
+            panic!("the alert hook panicked");
+        }
+        if alert.subject.contains("HookFailure") || alert.body.contains("HookFailure") {
+            tx.execute("INSERT INTO example_ext_notes(note) VALUES ('failure')", [])?;
+            tx.execute("INSERT INTO no_such_table VALUES (1)", [])?;
+        }
         let mut st = s.lock().unwrap();
         st.alerts.push(json!({
             "ProjectID": alert.project_id,
@@ -231,7 +239,7 @@ async fn handle(
         && let Some(org_id) = rest.strip_suffix("/sre/status")
         && method == "GET"
     {
-        let _ = ctx.authenticate(req.headers())?;
+        let _ = ctx.authenticate_read(req.headers())?;
         return Ok(axum::Json(json!({
             "organizationId": 1,
             "on": true,
@@ -242,6 +250,27 @@ async fn handle(
             "pageUrl": "https://cloud.tracewayapp.com/sre",
         }))
         .into_response());
+    }
+
+    if let Some(rest) = decoded_path.strip_prefix("/api/organizations/")
+        && let Some(org_id) = rest.strip_suffix("/sre/switch")
+        && method == "POST"
+    {
+        let headers = req.headers().clone();
+        let project = raw_query.strip_prefix("projectId=").unwrap_or_default();
+        return ctx
+            .agent_write(
+                &headers,
+                ext::AgentWrite {
+                    method: &method,
+                    route: "/api/organizations/:organizationId/sre/switch",
+                    path: &decoded_path,
+                    project,
+                    organization: org_id.parse().unwrap_or_default(),
+                },
+                |_| async { Err(Context::err(409, "Resume AI SRE first")) },
+            )
+            .await;
     }
 
     if decoded_path.starts_with("/api/example/echo/") {

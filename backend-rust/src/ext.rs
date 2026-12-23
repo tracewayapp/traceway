@@ -4,6 +4,8 @@
 //! hooks, post-registration hooks, ingest permission & usage report hooks, alert hooks, startup and
 //! shutdown hooks, and custom `/api/*` routes — all compiled into one single Rust binary.
 use super::*;
+/// Go's `url.Parse`, for a decision that must not depend on how another parser normalizes a URL.
+pub use crate::http1::url as go_url;
 use axum::http::HeaderMap;
 use std::cell::RefCell;
 use std::future::Future;
@@ -97,6 +99,29 @@ impl AuthIdentity {
     pub fn is_agent(&self) -> bool {
         self.kind != "session"
     }
+}
+
+impl From<auth::Identity> for AuthIdentity {
+    fn from(id: auth::Identity) -> Self {
+        Self {
+            id: id.id,
+            email: id.email,
+            kind: id.kind,
+            reference: id.reference,
+            scope: id.scope,
+        }
+    }
+}
+
+/// The request `Context::agent_write` decides on.
+pub struct AgentWrite<'a> {
+    pub method: &'a str,
+    /// Go's route template, such as `/api/organizations/:organizationId/sre/switch`.
+    pub route: &'a str,
+    pub path: &'a str,
+    /// The `projectId` query parameter.
+    pub project: &'a str,
+    pub organization: i64,
 }
 
 /// Project membership info returned by `Context::check_project_access`.
@@ -317,10 +342,37 @@ pub(crate) fn alert_fired(
         body: plan::field(msg, "Body").into(),
     };
     for hook in &ext.alert {
-        if let Err(e) = hook(tx, alert.clone()) {
-            monitoring::capture_error("alert hook failed", &e.1);
-        }
+        run_alert_hook(tx, hook, &alert)?;
     }
+    Ok(())
+}
+
+/// A failing hook undoes its own work and never the customer's alert: Postgres aborts the whole
+/// transaction on a failed statement until it is rolled back to a savepoint. The number keeps a
+/// hook that opens a savepoint of the same name from taking the rollback of its own failure.
+fn run_alert_hook(tx: &Connection, hook: &AlertHook, alert: &Alert) -> Result<()> {
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let savepoint = format!("alert_hook_{call}");
+    let run = |sql: &str| tx.execute(&format!("{sql} {savepoint}"), []).map(|_| ());
+    run("SAVEPOINT")?;
+    let failure = match unwind::tick(|| hook(tx, alert.clone())) {
+        Some(Ok(())) => match run("RELEASE SAVEPOINT") {
+            Ok(()) => return Ok(()),
+            Err(e) => e.to_string(),
+        },
+        Some(Err(e)) => e.1.to_string(),
+        None => "alert hook panicked".into(),
+    };
+    monitoring::capture_error(
+        &format!(
+            "alert hook failed (delivery={}, rule={})",
+            alert.delivery_id, alert.rule_id
+        ),
+        &failure,
+    );
+    run("ROLLBACK TO SAVEPOINT")?;
+    run("RELEASE SAVEPOINT")?;
     Ok(())
 }
 
@@ -474,21 +526,101 @@ impl Context {
         &self.0.secret
     }
 
-    /// Authenticates a Bearer JWT, PAT (`twp_`/`tww_`), or OAuth token using core's `UseAppAuth`.
+    /// Authenticates a dashboard session and refuses every agent credential (personal access
+    /// tokens, the CLI, MCP clients), which is what Go's `UseAppAuth` does for a route outside
+    /// `agentRoutes`. A route agents may call uses `authenticate_read` or `agent_write`.
     pub fn authenticate(&self, headers: &HeaderMap) -> Result<AuthIdentity> {
+        let user = self.authenticate_read(headers)?;
+        if user.is_agent() {
+            return Err(err(403, auth::AGENT_FORBIDDEN));
+        }
+        Ok(user)
+    }
+
+    /// Authenticates any credential, for a read route agents may call.
+    pub fn authenticate_read(&self, headers: &HeaderMap) -> Result<AuthIdentity> {
+        Ok(self.identity(headers)?.into())
+    }
+
+    fn identity(&self, headers: &HeaderMap) -> Result<auth::Identity> {
         let token = headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .unwrap_or_default();
-        let id = auth::identity(&self.0, token)?;
-        Ok(AuthIdentity {
-            id: id.id,
-            email: id.email,
-            kind: id.kind,
-            reference: id.reference,
-            scope: id.scope,
-        })
+        auth::identity(&self.0, token)
+    }
+
+    /// Reads the first JSON value the way Go's `json.Decoder` and gin's binder read it into a
+    /// struct: null leaves a field at its zero, keys match ignoring case, unpaired surrogates and
+    /// invalid UTF-8 become U+FFFD.
+    pub fn decode_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
+        decode(data)
+    }
+
+    /// `decode_json` that refuses anything after the value, like `json.Unmarshal`.
+    pub fn unmarshal_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
+        let readable = gobind::readable(data);
+        serde_json::from_slice::<serde::de::IgnoredAny>(readable.as_deref().unwrap_or(data))?;
+        decode(data)
+    }
+
+    /// Runs a write route agents may call: Go's agent gate in front of `handler`, and a row in
+    /// `agent_write_events` with the status it answered. Dashboard sessions skip both.
+    pub async fn agent_write<F>(
+        &self,
+        headers: &HeaderMap,
+        write: AgentWrite<'_>,
+        handler: impl FnOnce(AuthIdentity) -> F,
+    ) -> Result<Response>
+    where
+        F: Future<Output = Result<Response>>,
+    {
+        let user = self.identity(headers)?;
+        if user.kind == "session" {
+            return handler(user.into()).await;
+        }
+        if user.scope != "traceway:write" {
+            return Err(err(403, auth::SCOPE_REQUIRED));
+        }
+        let project = Uuid::parse_str(write.project)
+            .ok()
+            .filter(|v| !v.is_nil())
+            .ok_or_else(|| err(400, "projectId is required"))?
+            .to_string();
+        let (org, enabled) = {
+            let db = self.read()?;
+            let access = self
+                .check_project_access(&db, &project, user.id)?
+                .ok_or_else(|| err(403, "You do not have access to this project"))?;
+            let enabled: bool = db.query_row(
+                "SELECT agent_write_enabled FROM organizations WHERE id=?",
+                [access.organization_id],
+                |r| r.get(0),
+            )?;
+            (access.organization_id, enabled)
+        };
+        let answer = if write.organization != org {
+            Err(err(403, auth::OTHER_ORGANIZATION))
+        } else if !enabled {
+            Err(err(403, auth::AGENT_WRITES_OFF))
+        } else {
+            handler(user.clone().into()).await
+        };
+        let status = match &answer {
+            Ok(r) => r.status().as_u16(),
+            Err(e) => e.0,
+        };
+        if let Err(e) = auth::record_agent_write(
+            &self.0,
+            &user,
+            (org, &project),
+            (write.method, write.route, write.path),
+            status,
+        ) {
+            monitoring::capture_error("failed to record agent write", &e.1);
+        }
+        answer
     }
 
     /// Signs a 7-day dashboard session JWT for `user_id` and `email`.

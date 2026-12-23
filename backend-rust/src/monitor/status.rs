@@ -218,13 +218,8 @@ fn image(bytes: &[u8]) -> Result<&'static str> {
 fn path(key: i64) -> String {
     format!("statuspages/{key}/logo")
 }
-fn logo(db: &Connection, org: i64, previous: &Value, data: &[u8]) -> Result {
+fn logo(db: &Connection, org: i64, previous: &Value) -> Result {
     let key = previous["id"].as_i64().unwrap_or_default();
-    if data.len() > 1 << 20 {
-        return Err(validation("The logo must be 1MB or smaller."));
-    }
-    image(data)?;
-    storage::write(path(key), data).map_err(internal)?;
     db.execute(
         "UPDATE status_pages SET logo_key=?,updated_at=? WHERE organization_id=? AND id=?",
         params![path(key), revision(previous)?, org, key],
@@ -481,7 +476,7 @@ fn manage(
                     )?;
                     Ok(json!({"deleted":true}))
                 }
-                ("POST", ["logo"]) => logo(db, org, &pg, &c.body),
+                ("POST", ["logo"]) => logo(db, org, &pg),
                 ("GET", ["incidents"]) => listing(db, org, c, Some(&pg)),
                 ("POST", ["incidents"]) => edit(db, org, user, &opened, &Value::Null, key),
                 _ => Err(err(404, "Not found")),
@@ -559,7 +554,7 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
     let org = id(path[1])?;
     let parts = &path[2..];
     let mut db = app.db()?;
-    let tx = db.transaction()?;
+    let mut tx = db.transaction()?;
     let role = members::role(&tx, org, user.id)?.ok_or(err(403, "Access denied"))?;
     if !read(c) && !matches!(role.as_str(), "admin" | "owner") {
         return Err(err(403, "Access denied"));
@@ -607,6 +602,20 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
         }
         return Ok(Json(json!({"checks":checks,"partial":partial})).into_response());
     }
+    if let ("POST", ["status-pages", key, "logo"]) = (c.method.as_str(), parts) {
+        let key = id(key).map_err(|_| err(400, "Invalid status page id"))?;
+        lookup(&tx, org, key)?;
+        // Object storage takes its time, and everybody's writes wait for this session.
+        drop(tx);
+        drop(db);
+        if c.body.len() > 1 << 20 {
+            return Err(validation("The logo must be 1MB or smaller."));
+        }
+        image(&c.body)?;
+        storage::write(self::path(key), &c.body).map_err(internal)?;
+        db = app.db()?;
+        tx = db.transaction()?;
+    }
     let response = manage(&tx, org, user, c, &app.url, parts)?;
     tx.commit()?;
     let created = c.method == "POST"
@@ -650,6 +659,7 @@ pub fn public(app: &App, c: &Call) -> Result<Response> {
         if !has_logo {
             return Err(err(404, missing));
         }
+        drop(db);
         let data = storage::read(path(number(&page, "id"))).map_err(|_| err(404, missing))?;
         return Ok((
             [

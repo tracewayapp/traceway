@@ -18,7 +18,7 @@ case_test replicas.Replicas
 case_test crash.Crash
 case_test parity_ops_moveover
 case_test parity_follow.ParityFollow.test_clickhouse_outage_answers_503
-for test in outage.Outage.test_{a_slow_insert_holds_up_nobody,sessions_come_back,a_deleted_rule_and_a_new_error,a_session_that_dies_under_a_statement,a_refused_connection_does_not_keep_others_out,uploads_outlive_a_stuck_database,pages_answer_while_clickhouse_does_not,an_exception_after_the_status_is_no_success}; do
+for test in outage.Outage.test_{a_slow_insert_holds_up_nobody,sessions_come_back,a_deleted_rule_and_a_new_error,a_session_that_dies_under_a_statement,a_refused_connection_does_not_keep_others_out,a_slow_service_holds_up_no_write,uploads_outlive_a_stuck_database,pages_answer_while_clickhouse_does_not,an_exception_after_the_status_is_no_success}; do
     case_test "$test"
 done
 if [[ -n ${PEER:-} ]]; then

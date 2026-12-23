@@ -677,7 +677,7 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
     let at = row_id(base, n)?;
     let id = at.unwrap_or(0);
     if write {
-        return edit(app, c, p, user, (base, at, action));
+        return network::looked_up(|| edit(app, c, p, user, (base, at, action)));
     }
     if base == "synthetics/overview" || action == "series" {
         return aggregates(app, c, &p.id, id);

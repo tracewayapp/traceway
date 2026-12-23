@@ -16,6 +16,26 @@ from parity_follow import Proxy
 from server import Client, logs, serve
 
 
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(64)
+# A name server that takes its time for *.slow.test.
+NAMES = """
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <netdb.h>
+#include <string.h>
+#include <unistd.h>
+int getaddrinfo(const char *name, const char *service, const struct addrinfo *hints, struct addrinfo **out) {
+    int (*real)(const char *, const char *, const struct addrinfo *, struct addrinfo **) = dlsym(RTLD_NEXT, "getaddrinfo");
+    size_t n = name ? strlen(name) : 0;
+    if (n > 10 && !strcmp(name + n - 10, ".slow.test")) {
+        sleep(2);
+        name = "203.0.113.7";
+    }
+    return real(name, service, hints, out);
+}
+"""
+
+
 def gauge(name):
     return dict(resourceMetrics=[dict(scopeMetrics=[dict(metrics=[dict(name=name, unit="1", gauge=dict(
         dataPoints=[dict(timeUnixNano=str(time.time_ns()), asDouble=1.5)]))])])])
@@ -29,8 +49,9 @@ class Outage(unittest.TestCase):
         self.pg = Proxy(settings["POSTGRES_PORT"])
         self.http = Proxy(settings["CLICKHOUSE_HTTP_URL"].rsplit(":", 1)[1])
         overrides = dict(POSTGRES_PORT=str(self.pg.port), CLICKHOUSE_HTTP_URL=f"http://127.0.0.1:{self.http.port}")
+        self.secret = secrets.token_hex(32)
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.c = self.enterContext(serve(os.environ["SERVER"], Path(directory), secrets.token_hex(32), settings=overrides))
+        self.c = self.enterContext(serve(os.environ["SERVER"], Path(directory), self.secret, settings=overrides))
         self.c.register()
 
     def tearDown(self):
@@ -133,6 +154,68 @@ class Outage(unittest.TestCase):
             c.call("GET", "projects", status=500)
             self.pg.open()
             c.call("GET", "projects")
+
+    def test_a_slow_service_holds_up_no_write(self):
+        class Bucket(BaseHTTPRequestHandler):
+            def do_PUT(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                time.sleep(2)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_GET(self):
+                time.sleep(2)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(PNG)))
+                self.end_headers()
+                self.wfile.write(PNG)
+
+            def log_message(self, *_):
+                pass
+        bucket = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Bucket))
+        threading.Thread(target=bucket.serve_forever, daemon=True).start()
+        self.addCleanup(bucket.shutdown)
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (directory / "names.c").write_text(NAMES)
+        subprocess.run(["cc", "-shared", "-fPIC", "-o", "names.so", "names.c"], cwd=directory, check=True)
+        c = self.enterContext(serve(os.environ["SERVER"], directory, self.secret, settings=dict(
+            LD_PRELOAD=str(directory / "names.so"), SYNTHETICS_ALLOW_PRIVATE_TARGETS="false", STORAGE_TYPE="s3",
+            S3_BUCKET="artifacts", S3_REGION="us-east-1", S3_ACCESS_KEY="local-fixture", S3_SECRET_KEY="synthetic-secret",
+            S3_ENDPOINT=f"http://127.0.0.1:{bucket.server_port}")))
+        c.token, c.project = self.c.token, self.c.project
+        org = c.call("GET", "projects")[0]["organizationId"]
+        pages = f"organizations/{org}/status-pages"
+        check = dict(name="Shop", checkType="tcp", enabled=False, intervalSeconds=60, timeoutSeconds=5, failureThreshold=1,
+                     config=dict(host="shop.slow.test", port=443))
+        shown = c.call("POST", "synthetics/checks", check, scoped=True, status=201)["id"]
+        page = c.call("POST", pages, dict(name="Shop", slug="shop", isPublic=True, checkIds=[shown]), status=201)["id"]
+        slow = [("POST", f"{pages}/{page}/logo", PNG, 200),
+                ("POST", "contact-methods", dict(methodType="slack", config=dict(webhookUrl="https://hooks.slow.test/x")), 201),
+                ("POST", "synthetics/checks", dict(check, checkType="http", config=dict(url="https://shop.slow.test/")), 201)]
+
+        def client():
+            other = Client(c.conn.port)
+            other.token, other.project = c.token, c.project
+            self.addCleanup(other.conn.close)
+            return other
+        with ThreadPoolExecutor(40) as pool:
+            for i, (method, path, body, status) in enumerate(slow):
+                started = time.monotonic()
+                answer = pool.submit(client().call, method, path, body, status=status, scoped=True)
+                time.sleep(.5)
+                asked = time.monotonic()
+                c.call("POST", "saved-filters", dict(page="logs", name=f"during {i}", query="search=b"), scoped=True, status=201)
+                self.assertLess(time.monotonic() - asked, 1, path)
+                answer.result()
+                self.assertGreater(time.monotonic() - started, 1.9, path)
+            logos = [pool.submit(client().call, "GET", "status/shop/logo") for _ in range(30)]
+            time.sleep(.5)
+            asked = time.monotonic()
+            c.call("GET", "projects")
+            self.assertLess(time.monotonic() - asked, 1)
+            for logo in logos:
+                logo.result()
 
     def psql(self, sql):
         """A session of its own that runs `sql` and stays in its transaction until closed."""

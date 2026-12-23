@@ -117,6 +117,22 @@ class Handover(DatabaseCase):
         self.until(lambda: self.sql("SELECT count(*) FROM check_runs"), ["0"], 3)
         self.assertEqual(self.sql(f"SELECT current_status FROM synthetic_checks WHERE id={check}"), ["up"])
 
+    @unittest.skipUnless(POSTGRES, "PostgreSQL only")
+    def test_a_frozen_peer_does_not_stop_the_dashboard(self):
+        frozen = threading.Thread(target=lambda: self.sql(
+            "BEGIN; SELECT pg_advisory_xact_lock(824737004); SELECT pg_sleep(20); COMMIT;"), daemon=True)
+        frozen.start()
+        self.until(lambda: self.sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event='PgSleep'"), ["1"])
+        slowest = 0
+        for _ in range(12):
+            start = time.monotonic()
+            self.api("GET", "slos")
+            slowest = max(slowest, time.monotonic() - start)
+            time.sleep(1)
+        self.assertLess(slowest, 5)
+        self.assertTrue(frozen.is_alive())
+        frozen.join()
+
     def test_pages_pass_slow_receivers(self):
         pager, now = self.pager(), iso(time.time() - 60)
         config, message = json.dumps(dict(url=self.url + "/slow")), json.dumps(dict(Subject="s", Body="b"))

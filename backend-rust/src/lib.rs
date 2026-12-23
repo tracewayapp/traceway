@@ -172,6 +172,8 @@ impl From<rusqlite::Error> for Error {
                 remote::TRANSIENT,
                 #[cfg(feature = "pgch")]
                 remote::UNAVAILABLE,
+                #[cfg(feature = "pgch")]
+                "lock timeout",
             ],
         )
     }
@@ -1706,6 +1708,8 @@ async fn serve(
     backfill::run(&app)?;
     drop(heartbeat);
     bootstrap::apply(&app)?;
+    #[cfg(feature = "pgch")]
+    unwind::connection(&app.main).bound_waits()?;
     monitor::runner::start(&app)?;
     start_progress(&app);
     monitoring::log(if env::var("SMTP_ENABLED").as_deref() == Ok("true") {

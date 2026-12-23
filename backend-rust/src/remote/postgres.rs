@@ -71,6 +71,12 @@ impl Store {
         }
         Ok(db)
     }
+    /// Stops waiting for another session's lock after three seconds. Every write of this process goes
+    /// through one session, so a peer that froze in a transaction would hold all of them up, where in
+    /// Go it holds up the requests that need its rows.
+    pub fn bound_waits(&self) -> Result<()> {
+        self.command("SET lock_timeout = '3s'")
+    }
     /// False once the server has closed the session, which reading its goodbye finds out.
     pub fn alive(&self) -> bool {
         (0..2).all(|_| self.conn.consume_input().is_ok())

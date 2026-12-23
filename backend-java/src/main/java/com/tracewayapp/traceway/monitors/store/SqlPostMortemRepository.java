@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.monitors.store;
 
 import com.tracewayapp.traceway.db.Database;
+import com.tracewayapp.traceway.db.Like;
 import com.tracewayapp.traceway.monitors.model.PostMortem;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.SqlStatement;
@@ -87,11 +88,11 @@ public final class SqlPostMortemRepository implements PostMortemRepository {
     private static String matching(Filter filter) {
         StringBuilder where = new StringBuilder("pm.project_id = :project_id");
         if (!filter.search().isEmpty()) {
-            where.append(" AND (LOWER(pm.title) LIKE :search ESCAPE '\\' OR LOWER(pm.content_md) LIKE :search ESCAPE '\\' "
-                    + "OR LOWER(pm.tags) LIKE :search ESCAPE '\\')");
+            where.append(" AND (LOWER(pm.title) LIKE :search ESCAPE '!' OR LOWER(pm.content_md) LIKE :search ESCAPE '!' "
+                    + "OR LOWER(pm.tags) LIKE :search ESCAPE '!')");
         }
         for (int i = 0; i < filter.tags().size(); i++) {
-            where.append(" AND pm.tags LIKE :tag_").append(i).append(" ESCAPE '\\'");
+            where.append(" AND pm.tags LIKE :tag_").append(i).append(Like.ESCAPE);
         }
         return where.toString();
     }

@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.ingest;
 
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
-import com.tracewayapp.traceway.app.Stub;
 import com.tracewayapp.traceway.auth.ServiceAuth;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
@@ -25,6 +24,11 @@ import com.tracewayapp.traceway.profiling.ProfileIngestController;
 import com.tracewayapp.traceway.sdkconfig.CaptureProgressRecorder;
 import com.tracewayapp.traceway.sdkconfig.SdkConfigCache;
 import com.tracewayapp.traceway.sdkconfig.opamp.OpampController;
+import com.tracewayapp.traceway.symbolication.upload.SourceMapController;
+import com.tracewayapp.traceway.symbolication.upload.SourceMapFlattening;
+import com.tracewayapp.traceway.symbolication.upload.SourceMapRepository;
+import com.tracewayapp.traceway.symbolication.upload.SqlSourceMapRepository;
+import com.tracewayapp.traceway.symbolication.upload.SymbolsController;
 import com.tracewayapp.traceway.telemetry.store.AiTraceRepository;
 import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
 import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
@@ -55,6 +59,8 @@ import com.tracewayapp.traceway.telemetry.store.TaskRepository;
  * middleware chains); {@code Stub.todo} marks a handler not ported yet.
  */
 public final class IngestModule implements Module {
+    private Thread flattening;
+
     @Override
     public String name() {
         return "ingest";
@@ -65,6 +71,7 @@ public final class IngestModule implements Module {
         IngestMiddleware.configure(app.config());
         Repositories.register(MetricRegistryRepository.class, new SqlMetricRegistryRepository());
         Repositories.register(GuardEntryRepository.class, new SqlGuardEntryRepository());
+        Repositories.register(SourceMapRepository.class, new SqlSourceMapRepository());
         if (Db.storage() == Storage.SQLITE) {
             registerSqlite();
         }
@@ -90,11 +97,15 @@ public final class IngestModule implements Module {
     public void start(App app) {
         RecordingUploader.start(app.config());
         ClientMetrics.pipeline().start();
+        flattening = SourceMapFlattening.start();
     }
 
     /** New uploads are refused first, so nothing arrives behind the buffers that are emptied after. */
     @Override
     public void stop(App app) {
+        if (flattening != null) {
+            flattening.interrupt();
+        }
         IngestDrain.stop();
         RecordingUploader.drain();
         ClientMetrics.pipeline().stop();
@@ -121,7 +132,7 @@ public final class IngestModule implements Module {
         api.post("/otel/v1development/profiles", Cors.CORS_REPORT, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.PREFETCH_BODY, IngestMiddleware.INGEST_ADMISSION, profiles::otlp);
         api.options("/otel/v1/opamp", Cors.OPAMP_CORS);
         api.post("/otel/v1/opamp", Cors.OPAMP_CORS, ServiceAuth.USE_CLIENT_AUTH, IngestMiddleware.OPAMP_ADMISSION, opamp::poll);
-        api.post("/sourcemaps/upload", ServiceAuth.USE_SOURCE_MAP_AUTH, IngestMiddleware.UPLOAD_ADMISSION, Stub.todo("SourceMapController.Upload"));
-        api.post("/symbols/upload", ServiceAuth.USE_SOURCE_MAP_AUTH, IngestMiddleware.UPLOAD_ADMISSION, Stub.todo("SymbolsController.Upload"));
+        api.post("/sourcemaps/upload", ServiceAuth.USE_SOURCE_MAP_AUTH, IngestMiddleware.UPLOAD_ADMISSION, SourceMapController::upload);
+        api.post("/symbols/upload", ServiceAuth.USE_SOURCE_MAP_AUTH, IngestMiddleware.UPLOAD_ADMISSION, SymbolsController::upload);
     }
 }

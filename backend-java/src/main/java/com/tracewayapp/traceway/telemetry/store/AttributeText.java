@@ -71,7 +71,8 @@ public final class AttributeText {
         return result;
     }
 
-    private static Object value(AnyValue value) {
+    /** What {@code encoding/json} would write for the value: arrays as lists, key/value lists as sorted maps; null without one. */
+    public static Object value(AnyValue value) {
         return switch (value.getValueCase()) {
             case STRING_VALUE -> value.getStringValue();
             case INT_VALUE -> value.getIntValue();

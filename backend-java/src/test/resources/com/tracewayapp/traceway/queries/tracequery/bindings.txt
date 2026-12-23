@@ -1,0 +1,8 @@
+# Filters on events and links, and the stages that read what they matched.
+{event:name="a"} &> {event:name="b"} | by(event:name) => root | child
+{link.id="x"} &> {link.id="y"} | by(link.id) => root | child
+({event:name="b"} | count() > 2) || {name="root"} | by(event:name) => root
+{event:name=~".*"} | by(event:name) => root | child
+{event:name="a"} || {event:name="b"} => root,child
+{event:name="a"} && {link.id="x"} | by(event:name) | by(link.id) => root
+{event:name="a"} | {link.id="y"} | by(event:name) => root

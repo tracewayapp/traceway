@@ -1,0 +1,162 @@
+# Parity with the Go backend
+
+One row per Go controller file (`backend/app/controllers/**`), per middleware file and per subsystem or worker that `backend/cmd/run.go` starts. Status: **done**, **partial**, **todo**. Domain is the Java package and `*Module` that owns it (CONVENTIONS.md). Update the row in the same commit as the port.
+
+Every route of `routes.go` is registered with its exact middleware chain, so authentication and access checks already behave (`middleware.py` passes). A `todo` handler answers 501 `{"error":"not implemented in the Java server yet: <Go handler>"}`.
+
+## Controllers
+
+| Go file | Domain | Status | Notes |
+|---|---|---|---|
+| `ack.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `agent_connection.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `ai_trace.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `auth.controller.go` | accounts | done | AuthController (login, scoped login, register, login bundle, has-organizations) |
+| `chart.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `clientcontrollers/app_issue_fingerprint.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `clientcontrollers/client.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `clientcontrollers/log_throttle.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `clientcontrollers/profile_ingest.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `clientcontrollers/recordings.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `contact_method.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `dashboard.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `dashboard_embed.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
+| `dashboard_io.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
+| `dashboard_template.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
+| `dashboard_widgets.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
+| `dashboards.controller.go` | dashboards | todo | routes registered, handler is Stub.todo |
+| `device_auth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `distributed_trace.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `email_preview.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
+| `endpoint.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `endpoint_detail.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `escalation_policy.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `exception_stack_trace.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `health_deep.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `health_deep_ch.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `health_deep_stub.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `incident.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `instance_url.go` | projects | done | InstanceUrl |
+| `invitation.controller.go` | accounts | done | InvitationController |
+| `limits.go` | projects | done | ProjectHooks.Limit, AccountHooks.memberLimit / organizationLimit (cloud only; none registered) |
+| `log.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `loki_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `member.controller.go` | accounts | done | OrganizationController (members); schedule cleanup on removal is an AccountHooks.MEMBER_REMOVED hook the oncall domain registers |
+| `metric_logql.go` | queries | todo | routes registered, handler is Stub.todo |
+| `metric_promql.go` | queries | todo | routes registered, handler is Stub.todo |
+| `metric_query.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `metric_record.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `metric_traceql.go` | queries | todo | routes registered, handler is Stub.todo |
+| `metrics.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `multipart_upload.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `notification_channel.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
+| `notification_history.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
+| `notification_rule.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
+| `oauth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `oauth_authorize.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `oncall.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `opampcontrollers/opamp.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
+| `organization.controller.go` | accounts | done | OrganizationController |
+| `organization_overview.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `otel_span.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/ai_attributes.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/browser_metrics.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/canonical_spans.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/codec.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/exception_builder.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/helpers.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/log_throttle.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/logs_converter.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/metric_converter.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/otel.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/otlp_json.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/trace_converter.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `page.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `password_reset.controller.go` | accounts | done | PasswordResetController |
+| `pat.controller.go` | accounts | done | PatController |
+| `post_mortem.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `profile.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `project.controller.go` | projects | done | ProjectController; outbox cancellation on delete is a ProjectHooks.BeforeDelete hook for alerting |
+| `project_batch.go` | projects | done | ProjectController.batchCreateProjects |
+| `prometheus_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `routes.go` | core | done | every route registered in the *Module classes with its Go middleware chain |
+| `saved_filter.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `sdk_config.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
+| `session.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `session_detail.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `session_timeline.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `setup.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `setup_token.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `slo.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
+| `sourcemap.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `span_explorer.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `status_page.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `symbols.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `synthetic_check.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `synthetic_runner.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
+| `task.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `task_detail.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `team.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `trace_exceptions.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `user_notification_rule.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `user_preference.controller.go` | accounts | done | PreferencesController |
+| `visitor_paths.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `wellknown.controller.go` | agentauth | done | agentauth.WellKnown, agentauth.Issuer |
+
+## Middleware (`backend/app/middleware`)
+
+| Go | Status | Java |
+|---|---|---|
+| use_app_auth (AuthenticateBearer, PAT last_used_at throttle) | done | auth.AppAuth |
+| agent_gate.go, agent_routes.go | done | auth.AgentGate, auth.AgentRoutes (generated from the Go map) |
+| require_project/write/admin/organization_access | done | auth.Access |
+| use_client_auth, use_source_map_auth, use_health_token | done | auth.ServiceAuth |
+| transactional, buffer_response, OnCommit | done | middleware.Transactional, db.Db.onCommit |
+| buffer_body, body_error (RejectBindError, RejectIngestBindError) | done | middleware.Bodies |
+| read_deadline (GuardBodyRead) | done | http.RequestBody; Ctx.guardBody re-arms a route budget |
+| rate_limit | done | middleware.RateLimit |
+| cors | done | middleware.Cors |
+| security_headers | done | middleware.SecurityHeaders |
+| api_errors, basic_auth_token | done | middleware.ApiErrors |
+| DiscardOversizedReport | todo | ingest |
+| ingest_prefetch, ingest_admission, use_gzip_decompress | todo | ingest.IngestMiddleware |
+| use_runner_auth | todo | monitors.RunnerAuth (denies everything) |
+| use_setup_auth | todo | agentauth.SetupAuth (denies everything) |
+| self_monitoring | todo |  |
+
+## Subsystems and workers
+
+| Go | Domain | Status | Notes |
+|---|---|---|---|
+| cmd/run.go: services.InitJWT, TRUSTED_PROXIES check, exitOnMisconfiguration | core | done | Main, auth.Jwt, http.IpAddresses |
+| cmd/run.go: db.Init, chdb.Init, migrations.Run | core | done | db.Db, db.Connections, db.Migrations (sqlite, sqlite_telemetry, duckdb_telemetry; golang-migrate ledgers for pg and ch); ClickHouse over HTTP (db.ClickHouse) |
+| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | selfmonitoring | todo | MONITORING_TRACEWAY_URL is read into Config and ignored |
+| cmd/run.go: storage.Init (local disk / S3) | ingest | todo | STORAGE_* read into Config only |
+| backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | todo | put them in DashboardsModule.migrated |
+| cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |
+| cmd/seed.go: embedded Run(opts...) | core | n/a | the Java server has no embedding API |
+| cache.ProjectCache (+ Postgres LISTEN project_cache_changed) | projects | partial | cache done and kept up to date by the project endpoints; PgNotify sends the NOTIFY, but no listener reloads other replicas yet (ProjectCache.reload is ready for it) |
+| cache.SdkConfigCache (+ LISTEN sdk_config_changed) | sdkconfig | todo |  |
+| services.InitSourceMapCache, EnableSymbolicatorDiskCache, scopes.SetParser | ingest | todo | SOURCEMAP_* in Config |
+| middleware.InitIngestDrain and the ingest admission gates | ingest | todo | ingest.IngestMiddleware pass-through placeholders |
+| services.InitEmail, SendEmail, RenderEmail | core | done | email.EmailService, email.GoTemplate (the html/template subset the templates use), SMTP with STARTTLS/AUTH PLAIN |
+| services.InitTurnstile | accounts | done | accounts.Turnstile |
+| services.InitOAuth (SSO providers) | agentauth | todo |  |
+| PostStartupHooks | core | n/a | Module.start |
+| outbox.StartDrain (+ RegisterSender, RegisterTerminalHook) | alerting | todo |  |
+| oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | todo |  |
+| notifications.StartEvaluator | alerting | todo |  |
+| synthetics.Start (+ RegisterTransitionWriter) | monitors | todo |  |
+| slo.Start | alerting | todo |  |
+| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles | telemetry | todo | the auth-token prune repository methods exist (PersonalAccessTokenRepository.pruneExpired, AgentWriteEventRepository.pruneOlderThan) |
+| recordings.Start (session recording uploader) | ingest | todo |  |
+| services.StartClientMetrics, metric histogram compaction | ingest | todo | startup.py test_compaction |
+| sourcemapbackfill.Start | ingest | todo |  |
+| GuardBodyReads, ReadHeaderTimeout, MaxBytesReader, head limits (431) | core | done | http.RequestBody, http.HttpServer |
+| configureClientIP, warnOnUntrustedForwardedFor, SecurityHeaders | core | done | http.ClientIp, middleware.ForwardedForWarning, middleware.SecurityHeaders |
+| compressResponses (gzhttp) | core | partial | gzip, Vary and the uncompressed prefixes done; gzhttp prefers zstd when a client offers it, the Java server answers gzip |
+| static assets: createSPAHandler, /assets, /_app, favicon, robots, /embed/dashboard, status custom domains | core | done | app.CoreModule; the custom-domain lookup is app.StatusDomains, which monitors installs |
+| /health, /version, /.well-known/* | core | done |  |
+| /mcp, /mcp/write (services/mcpmount) | mcp | partial | bearer check with the resource_metadata challenge done (mcp.McpAuth); the MCP server itself is Stub.todo |
+| notifySystemd, startMigrationHeartbeat | core | todo | no sd_notify |
+| ShutdownOnSignal / Shutdown | core | partial | SIGTERM stops Jetty, then Module.stop in reverse order; worker handoff belongs to each worker |

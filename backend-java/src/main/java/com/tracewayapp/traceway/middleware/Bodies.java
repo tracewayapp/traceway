@@ -3,8 +3,8 @@ package com.tracewayapp.traceway.middleware;
 import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
+import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
-
 import java.io.IOException;
 
 /**
@@ -62,6 +62,16 @@ public final class Bodies {
             return;
         }
         c.json(r.status(), GoJson.error(r.message()));
+    }
+
+    /** Binds the JSON body, or answers with {@link #rejectBindError} and returns null. */
+    public static <T> T bind(Ctx c, Class<T> type, String fallback) {
+        try {
+            return c.bindJson(type);
+        } catch (Binder.BindException e) {
+            rejectBindError(c, e, fallback);
+            return null;
+        }
     }
 
     /**

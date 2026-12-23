@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.queries.tracequery;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.sql.ClickHouseRead;
 import com.tracewayapp.traceway.queries.sql.SqlRead;
-import com.tracewayapp.traceway.telemetry.read.SpanContext;
+import com.tracewayapp.traceway.telemetry.store.SpanContext;
 
 import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;

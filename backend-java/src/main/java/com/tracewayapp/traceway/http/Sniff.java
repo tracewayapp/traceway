@@ -3,10 +3,12 @@ package com.tracewayapp.traceway.http;
 import java.nio.charset.StandardCharsets;
 
 /** A reduced {@code http.DetectContentType} for responses a handler wrote without a Content-Type. */
-final class Sniff {
+public final class Sniff {
+    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+
     private Sniff() {}
 
-    static String contentType(byte[] data) {
+    public static String contentType(byte[] data) {
         int n = Math.min(data.length, 512);
         int i = 0;
         while (i < n && (data[i] == '\t' || data[i] == '\n' || data[i] == '\f' || data[i] == '\r' || data[i] == ' ')) {
@@ -26,7 +28,7 @@ final class Sniff {
         if (head.startsWith("%pdf-")) {
             return "application/pdf";
         }
-        if (data.length >= 8 && (data[0] & 0xff) == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G') {
+        if (data.length >= 8 && java.util.Arrays.equals(data, 0, 8, PNG, 0, 8)) {
             return "image/png";
         }
         if (data.length >= 3 && (data[0] & 0xff) == 0xff && (data[1] & 0xff) == 0xd8 && (data[2] & 0xff) == 0xff) {

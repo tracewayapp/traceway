@@ -210,7 +210,7 @@ fn schedule(app: &App) -> Result<bool> {
         .fetch_add(missed.len() as u64, std::sync::atomic::Ordering::Relaxed);
     let busy = enqueued > 0 || !missed.is_empty();
     for (run, id, project, kind, scheduled) in missed {
-        let stored = app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed"]);
+        let stored = app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status,executed_by,tls_days_remaining) VALUES(?,?,?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed","scheduler",-1]);
         if let Err(e) = stored {
             monitoring::capture_error(
                 &format!("failed to record a missed synthetic run (check={id})"),

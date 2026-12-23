@@ -93,6 +93,17 @@ class Handover(DatabaseCase):
         self.until(lambda: self.sql(f"SELECT current_status FROM synthetic_checks WHERE id={check}"), ["down"])
         self.assertEqual(self.sql("SELECT error_message FROM check_incidents WHERE resolved_at IS NULL"), ["earlier"])
 
+    def test_a_missed_run_names_the_scheduler(self):
+        check, _ = self.check()
+        self.idle(check)
+        old = iso(time.time() - 60)
+        self.sql(f"""INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
+            VALUES({check},'{self.c.project}','http','{old}','{old}','{old}');""")
+        body = dict(status="missed", fromDate=iso(time.time() - 3600), toDate=iso(time.time() + 3600), **PAGE)
+        read = lambda: [(r["executedBy"], r["tlsDaysRemaining"]) for r in
+                        self.api("POST", f"synthetics/checks/{check}/results", body)["data"]]
+        self.until(read, [("scheduler", -1)])
+
     @unittest.skipUnless(POSTGRES, "row locks")
     def test_pausing_while_a_run_finishes(self):
         self.sql("""CREATE FUNCTION linger() RETURNS TRIGGER LANGUAGE plpgsql AS $$

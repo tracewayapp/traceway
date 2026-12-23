@@ -9,6 +9,7 @@ import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.StreamReadFeature;
@@ -69,6 +70,9 @@ public final class GoJson {
                 .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(10000)
                         .maxStringLength(Integer.MAX_VALUE).maxNumberLength(Integer.MAX_VALUE).build())
                 .enable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
+                // encoding/json nests 10000 deep and has no limit on a string or a number.
+                .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(10000)
+                        .maxStringLength(Integer.MAX_VALUE).maxNumberLength(Integer.MAX_VALUE).build())
                 .disable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
                 .build();
         factory.setCharacterEscapes(new GoCharacterEscapes(escapeHtml));
@@ -110,6 +114,7 @@ public final class GoJson {
         module.addDeserializer(double.class, new FiniteDoubleDeserializer(double.class, 0d));
         module.addDeserializer(Double.class, new FiniteDoubleDeserializer(Double.class, null));
         module.addDeserializer(OffsetDateTime.class, new OffsetDateTimeDeserializer());
+        module.addDeserializer(java.util.UUID.class, new UuidDeserializer());
         mapper.registerModule(module);
         return mapper;
     }
@@ -363,6 +368,21 @@ public final class GoJson {
             } catch (IllegalArgumentException e) {
                 throw ctxt.weirdStringException(p.getText(), OffsetDateTime.class, e.getMessage());
             }
+        }
+    }
+
+    /** google/uuid's text forms: with or without dashes, in braces, as a urn. */
+    static final class UuidDeserializer extends JsonDeserializer<java.util.UUID> {
+        @Override
+        public java.util.UUID deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            if (p.currentToken() != JsonToken.VALUE_STRING) {
+                return (java.util.UUID) ctxt.handleUnexpectedToken(java.util.UUID.class, p);
+            }
+            java.util.UUID id = com.tracewayapp.traceway.util.Uuids.parse(p.getText());
+            if (id == null) {
+                throw ctxt.weirdStringException(p.getText(), java.util.UUID.class, "invalid UUID");
+            }
+            return id;
         }
     }
 

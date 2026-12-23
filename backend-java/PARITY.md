@@ -9,7 +9,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | Go file | Domain | Status | Notes |
 |---|---|---|---|
 | `ack.controller.go` | oncall | done | oncall.AckController |
-| `agent_connection.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `agent_connection.controller.go` | agentauth | done | agentauth.AgentConnectionController |
 | `ai_trace.controller.go` | telemetry | done | AiTraceController; reads in read.AiReads, AiConversations; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `auth.controller.go` | accounts | done | AuthController (login, scoped login, register, login bundle, has-organizations) |
 | `chart.go` | telemetry | done | read.Charts, ChartBinning, SqliteCharts; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
@@ -25,13 +25,13 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `dashboard_template.controller.go` | dashboards | done | TemplateController, TemplateInstaller |
 | `dashboard_widgets.controller.go` | dashboards | partial | WidgetController, StarController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
 | `dashboards.controller.go` | dashboards | partial | DashboardController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
-| `device_auth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `device_auth.controller.go` | agentauth | done | agentauth.DeviceAuthController; services/authserver is DeviceFlow, RefreshFlow and AuthorizationFlow |
 | `distributed_trace.controller.go` | telemetry | done | DistributedTraceController, DistributedTrace, SpanParents |
 | `email_preview.controller.go` | alerting | done | alerting.EmailPreviewController |
 | `endpoint.controller.go` | telemetry | done | EndpointController; read.EndpointReads |
 | `endpoint_detail.controller.go` | telemetry | done | EndpointController.detail, OccurrenceErrors |
 | `escalation_policy.controller.go` | oncall | done | oncall.EscalationPolicyController |
-| `exception_stack_trace.controller.go` | telemetry | done | IssueController, Recordings; read.ExceptionReads, ExceptionRecording |
+| `exception_stack_trace.controller.go` | telemetry | done | IssueController, Recordings; read.ExceptionReads, ExceptionRecording; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `health_deep.go` | ops | done | ops.health.HealthDeepController |
 | `health_deep_ch.go` | ops | done | ops.health.ClickHouseHealth (over HTTP) |
 | `health_deep_stub.go` | ops | done | the same controller: chReachable is false without ClickHouse |
@@ -52,8 +52,8 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `notification_channel.controller.go` | alerting | done | alerting.NotificationChannelController, one *Adapter per channel type |
 | `notification_history.controller.go` | alerting | partial | alerting.NotificationHistoryController; FiredNotificationRepository has only its SQLite version, DuckDB and ClickHouse are missing |
 | `notification_rule.controller.go` | alerting | done | alerting.NotificationRuleController |
-| `oauth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `oauth_authorize.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `oauth.controller.go` | agentauth | done | agentauth.sso.SsoController; the login session is sealed with AES-GCM instead of gorilla/securecookie, so a login under way does not survive a switch between the servers |
+| `oauth_authorize.controller.go` | agentauth | done | agentauth.OauthAuthorizeController |
 | `oncall.controller.go` | oncall | done | oncall.OncallController, ScheduleResolver |
 | `opampcontrollers/opamp.controller.go` | sdkconfig.opamp | done | OpampController, with the capture progress stages in CaptureProgressRecorder |
 | `organization.controller.go` | accounts | done | OrganizationController |
@@ -85,8 +85,8 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `session.controller.go` | telemetry | done | SessionController; read.SessionReads, SessionEnd; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `session_detail.controller.go` | telemetry | done | SessionController.detail and recording, Recordings |
 | `session_timeline.controller.go` | telemetry | done | SessionTimelineController, SessionTimeline; read.Breadcrumbs; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
-| `setup.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `setup_token.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
+| `setup.controller.go` | agentauth | done | agentauth.SetupController, agentauth.SetupPlan |
+| `setup_token.controller.go` | agentauth | done | agentauth.SetupTokenController |
 | `slo.controller.go` | alerting | partial | slo/SloController; LogQL definitions need LogQuery, PromQL ones a registered MetricStore (java/engines) |
 | `sourcemap.controller.go` | symbolication.upload | done | SourceMapController, SourceMapUpload |
 | `span_explorer.controller.go` | telemetry | done | SpanController; read.SpanReads, SpanSearch, SpanGraphs; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
@@ -130,7 +130,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 |---|---|---|---|
 | cmd/run.go: services.InitJWT, TRUSTED_PROXIES check, exitOnMisconfiguration | core | done | Main, auth.Jwt, http.IpAddresses |
 | cmd/run.go: db.Init, chdb.Init, migrations.Run | core | done | db.Db, db.Connections, db.Migrations (sqlite, sqlite_telemetry, duckdb_telemetry; golang-migrate ledgers for pg and ch); ClickHouse over HTTP (db.ClickHouse) |
-| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. Go's ClickHouse native pool gauges have no counterpart over HTTP; the source map cache needs to register an ops.health.SymbolCacheStats.Source to be reported |
+| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. Go's ClickHouse native pool gauges have no counterpart over HTTP |
 | cmd/run.go: storage.Init (local disk / S3) | ingest | done | storage.LocalStore, storage.S3Store |
 | backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | done | dashboards/backfill, from DashboardsModule.migrated |
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |
@@ -141,7 +141,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | middleware.InitIngestDrain and the ingest admission gates | ingest | done | ingest.IngestDrain, ingest.AdmissionGate |
 | services.InitEmail, SendEmail, RenderEmail | core | done | email.EmailService, email.GoTemplate (the html/template subset the templates use), SMTP with STARTTLS/AUTH PLAIN |
 | services.InitTurnstile | accounts | done | accounts.Turnstile |
-| services.InitOAuth (SSO providers) | agentauth | todo |  |
+| services.InitOAuth (SSO providers) | agentauth | done | agentauth.sso.SsoService |
 | PostStartupHooks | core | n/a | Module.start |
 | outbox.StartDrain (+ RegisterSender, RegisterTerminalHook) | alerting | done | outbox.Drain, sending through alerting.Dispatch |
 | oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | done | oncall.Escalator, oncall.Pager |
@@ -154,9 +154,9 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | sourcemapbackfill.Start | symbolication.upload | done | SourceMapFlattening; no time limit per object |
 | GuardBodyReads, ReadHeaderTimeout, MaxBytesReader, head limits (431) | core | done | http.RequestBody, http.HttpServer |
 | configureClientIP, warnOnUntrustedForwardedFor, SecurityHeaders | core | done | http.ClientIp, middleware.ForwardedForWarning, middleware.SecurityHeaders |
-| compressResponses (gzhttp) | core | partial | gzip, Vary and the uncompressed prefixes done; gzhttp prefers zstd when a client offers it, the Java server answers gzip |
+| compressResponses (gzhttp) | core | done | http.Compression: gzip and zstd as gzhttp chooses them, Vary, the uncompressed prefixes |
 | static assets: createSPAHandler, /assets, /_app, favicon, robots, /embed/dashboard, status custom domains | core | done | app.CoreModule; the custom-domain lookup is app.StatusDomains, which monitors installs |
 | /health, /version, /.well-known/* | core | done |  |
-| /mcp, /mcp/write (services/mcpmount) | mcp | partial | bearer check with the resource_metadata challenge done (mcp.McpAuth); the MCP server itself is Stub.todo |
+| /mcp, /mcp/write (services/mcpmount) | mcp | done | mcp.protocol (Streamable HTTP with sessions), mcp.catalog, mcp.tools (cli/pkg/mcpserver and cli/pkg/client); knowledge and skills are packaged from `cli/`; tools call the API through mcp.api.InProcessTransport |
 | notifySystemd, startMigrationHeartbeat | ops | done | ops.systemd.Systemd |
 | ShutdownOnSignal / Shutdown | ops | done | ops.lifecycle.Termination: every Module.stop at the same time within SHUTDOWN_TIMEOUT_SECONDS, then the signal ends the process |

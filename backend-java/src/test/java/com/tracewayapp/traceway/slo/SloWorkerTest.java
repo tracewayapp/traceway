@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.alerting.ClosesDatabases;
 import com.tracewayapp.traceway.alerting.TestServer;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
@@ -55,9 +56,11 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 @OnEmbeddedStores
+@ExtendWith(ClosesDatabases.class)
 class SloWorkerTest {
     private static final Duration WEEK = Duration.ofDays(7);
     private static final String AVAILABILITY = "{\"endpoint\":\"\",\"good\":\"availability\"}";

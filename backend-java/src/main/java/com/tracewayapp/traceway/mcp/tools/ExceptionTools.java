@@ -185,7 +185,8 @@ final class ExceptionTools {
             String status,
             List<String> hashes) {}
 
-    private static ArchiveResult setArchived(ToolCall call, Archive in, String action, String done) throws ToolException, ApiException {
+    private static ArchiveResult setArchived(ToolCall call, Archive in, String action, String done)
+            throws ToolException, ApiException {
         String path = in.project.path(PATH + "/" + action);
         if (in.hashes == null || in.hashes.isEmpty()) {
             throw ToolException.usage("hashes must contain at least one exception hash");

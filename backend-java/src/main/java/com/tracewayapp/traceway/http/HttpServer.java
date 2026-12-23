@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.http;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import org.eclipse.jetty.http.HttpCompliance;
+import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.PreEncodedHttpField;
@@ -229,10 +230,12 @@ public final class HttpServer {
 
     /** gin.Recovery: a panic becomes a 500 with no body unless a response was already written. */
     private void recover(Ctx c, Throwable t) {
-        Log.localError("[Recovery] panic recovered: " + c.method() + " " + c.path(), t);
-        if (!c.written()) {
-            c.abortWithStatus(500);
+        if (c.written()) {
+            Log.localError(routeOf(c) + " failed after it had answered " + c.responseStatus(), t);
+            return;
         }
+        c.abortWithStatus(500);
+        logError(c, t);
     }
 
     private void redirectTrailingSlash(Ctx c) {
@@ -262,7 +265,15 @@ public final class HttpServer {
     }
 
     void logError(Ctx c, Throwable err) {
-        Log.localError("Error on " + c.method() + " " + c.path(), err);
+        int status = c.responseStatus();
+        Log.localError(status >= 500
+                ? routeOf(c) + " answered " + status + " after " + c.elapsed().toMillis() + " ms"
+                : "Error on " + routeOf(c), err);
+    }
+
+    /** The route's pattern: a path can hold a secret, such as an invitation or a password reset token. */
+    private static String routeOf(Ctx c) {
+        return c.method() + " " + (c.fullPath().isEmpty() ? "(no route)" : c.fullPath());
     }
 
     // ---- writing ----------------------------------------------------------------------------------------------
@@ -335,6 +346,9 @@ public final class HttpServer {
                 String value = v.replace('\r', ' ').replace('\n', ' ');
                 if (value.chars().anyMatch(ch -> ch < ' ' || ch == 0x7f)) {
                     to.add(new PreEncodedHttpField(e.getKey(), value));
+                } else if (value.equals("keep-alive")) {
+                    // Jetty leaves out a known header that says nothing new, so it must not recognize this one.
+                    to.add(new HttpField(null, e.getKey(), value));
                 } else {
                     to.add(e.getKey(), value);
                 }

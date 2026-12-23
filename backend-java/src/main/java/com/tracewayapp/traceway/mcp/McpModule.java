@@ -30,7 +30,8 @@ public final class McpModule implements Module {
     private static void mount(App app, Router.Group root, String path, boolean write, ApiTransport transport) {
         StreamableHttp handler = new StreamableHttp(StreamableHttp.Options.of(write, transport, app::shuttingDown));
         for (String alias : List.of(path, path + "/")) {
-            root.match(List.of("GET", "POST", "DELETE", "OPTIONS"), alias, Cors.MCP_CORS, McpAuth.requireBearer(path, write), handler);
+            root.match(List.of("GET", "POST", "DELETE", "OPTIONS"), alias,
+                    Cors.MCP_CORS, McpAuth.requireBearer(path, write), handler);
         }
     }
 }

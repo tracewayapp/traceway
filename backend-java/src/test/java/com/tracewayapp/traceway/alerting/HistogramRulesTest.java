@@ -19,10 +19,12 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code metric_histogram_sqlite_test.go}. */
 @OnEmbeddedStores
+@ExtendWith(ClosesDatabases.class)
 class HistogramRulesTest {
     private static final String LCP = "browser.web_vital.lcp";
     private TestServer server;

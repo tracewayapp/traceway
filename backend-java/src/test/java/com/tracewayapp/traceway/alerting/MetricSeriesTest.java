@@ -20,9 +20,11 @@ import java.util.Map;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code metric_series_sqlite_test.go}. */
+@ExtendWith(ClosesDatabases.class)
 class MetricSeriesTest {
     private static final String RUINS = "radius.freshness{site=RUINS}";
     private static final Duration SILENT = Duration.ofMinutes(61);

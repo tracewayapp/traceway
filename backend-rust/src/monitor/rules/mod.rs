@@ -145,7 +145,7 @@ fn seed(app: &App) -> Result<()> {
     }
     let db = app.read()?;
     let mut stmt =
-        db.prepare("SELECT rule_id,created_at FROM notification_outbox WHERE rule_id IS NOT NULL")?;
+        db.prepare("SELECT rule_id,created_at FROM notification_outbox WHERE rule_id IS NOT NULL AND kind='rule'")?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         note(r.get(0)?, r.get(1)?);

@@ -261,6 +261,7 @@ impl Dispatch<'_> {
         let due = stamp(self.time + chrono::Duration::minutes(delay.clamp(0, 120)));
         let p = self.p;
         let key = number(p, "id");
+        let target = &target[..target.floor_char_boundary(300)];
         // People get their own acknowledge link; a shared channel gets the dashboard, so an ack is attributed.
         let (url, hash) = if user.is_some() {
             let mut bytes = [0u8; 32];
@@ -280,8 +281,8 @@ impl Dispatch<'_> {
         let notification:i64=self.db.query_row("INSERT INTO page_notifications(page_id,level,iteration,user_id,target_desc,method_type,scheduled_for,created_at,ack_token_hash) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
             params![key,self.level,self.iteration,user,target,method,due,at,hash],|r|r.get(0))?;
         let msg = page_message(p, self.level, &url);
-        self.db.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at,cancel_key,page_notification_id) VALUES('page',?,?,?,?,?,?,?,?,?,?)",
-            params![kind,cfg,msg,due,number(p,"ruleId"),text(p,"projectId"),target,at,format!("page:{key}"),notification])?;
+        self.db.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,created_at,cancel_key,page_notification_id) VALUES('page',?,?,?,?,?,?,?)",
+            params![kind,cfg,msg,due,at,format!("page:{key}"),notification])?;
         Ok(())
     }
 }

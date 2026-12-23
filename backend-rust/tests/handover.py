@@ -127,5 +127,11 @@ class Handover(DatabaseCase):
         self.until(lambda: self.hits.count("/page"), 1, 3)
         self.until(lambda: self.hits.count("/slow"), 4, 3)
 
+    def test_a_page_reaches_a_channel_with_a_long_name(self):
+        self.api("POST", f"notification-channels/{self.pager('N' * 196)}/test", {})
+        self.until(lambda: self.hits.count("/page"), 1)
+        # Not a fire of the rule: a restarted instance would count it into the rule's cooldown.
+        self.assertEqual(self.sql("SELECT count(*) FROM notification_outbox WHERE rule_id IS NULL AND kind='page'"), ["1"])
+
 if __name__ == "__main__":
     unittest.main()

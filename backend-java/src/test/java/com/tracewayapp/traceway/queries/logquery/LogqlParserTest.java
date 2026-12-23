@@ -157,7 +157,7 @@ class LogqlParserTest {
     void namesTheUnknownDashboardVariable() {
         QueryError e = assertThrows(QueryError.class,
             () -> LogQuery.parseDashboard("count_over_time({service_name=\"${service}\"}[$__auto])", MINUTE, HOUR));
-        assertEquals("parse error at position 30: unknown dashboard variable $service", e.getMessage());
+        assertEquals("parse error at position 31: unknown dashboard variable $service", e.getMessage());
     }
 
     @Test

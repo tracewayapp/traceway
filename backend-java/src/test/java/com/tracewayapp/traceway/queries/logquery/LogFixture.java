@@ -36,7 +36,7 @@ final class LogFixture {
     }
 
     void insert(UUID projectId, List<LogLine> lines) {
-        database.useTransaction(handle -> {
+        database.inTransaction(handle -> {
             var batch = handle.prepareBatch("INSERT INTO log_records (id, project_id, timestamp, trace_id, span_id, severity_text,"
                 + " severity_number, service_name, body, resource_attributes, scope_name, scope_attributes, log_attributes)"
                 + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -50,7 +50,7 @@ final class LogFixture {
                 }
                 batch.add();
             }
-            batch.execute();
+            return batch.execute();
         });
     }
 

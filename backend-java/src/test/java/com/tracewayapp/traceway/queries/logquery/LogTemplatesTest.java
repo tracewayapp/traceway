@@ -28,7 +28,7 @@ class LogTemplatesTest {
         "{{substr 1 5 .v}} => éllñ", "{{substr 4 -1 .v}} => ño", "{{substr -1 2 .v}} => hé", "{{substr -1 -1 .v}} => EMPTY",
         "{{substr 4 99 .v}} => ño", "{{substr 2 2 .v}} => EMPTY", "{{substr 6 9 .v}} => EMPTY", "{{substr 7 -1 .v}} => EMPTY",
         "{{substr 3 2 .v}} => EMPTY",
-        "{{alignLeft 3 \"語\"}}| => 語  |", "{{alignRight 3 \"語\"}} =>   語", "{{alignLeft 1 .msg}} => a", "{{alignRight 2 .msg}} => 界🚀",
+        "{{alignLeft 3 \"語\"}}| => 語  |", "|{{alignRight 3 \"語\"}} => |  語", "{{alignLeft 1 .msg}} => a", "{{alignRight 2 .msg}} => 界🚀",
         "{{regexReplaceAll \"(?P<key>x)\" \"a x b\" \"$$${key}-$0\"}} => a $x-x b",
         "{{regexReplaceAllLiteral \"x\" \"a x b\" \"$0\"}} => a $0 b"
     })

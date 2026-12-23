@@ -61,7 +61,7 @@ public final class Histogram {
     }
 
     /** Restores a stored row whose buckets are two arrays, as ClickHouse keeps them. */
-    public static Histogram restore(double count, double sum, double min, double max, double zero, double[] indexes,
+    public static Histogram restore(double count, double sum, double min, double max, double zero, List<Integer> indexes,
                                     double[] counts, double weightSquares) {
         Histogram h = new Histogram();
         h.count = count;
@@ -70,8 +70,8 @@ public final class Histogram {
         h.max = max;
         h.zero = zero;
         h.weightSquares = weightSquares;
-        for (int i = 0; i < Math.min(indexes.length, counts.length); i++) {
-            h.buckets.put((int) indexes[i], counts[i]);
+        for (int i = 0; i < Math.min(indexes.size(), counts.length); i++) {
+            h.buckets.put(indexes.get(i), counts[i]);
         }
         return h;
     }

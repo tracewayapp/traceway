@@ -7,19 +7,18 @@ import com.tracewayapp.traceway.telemetry.store.HistogramDimensions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /** Merges the rows of metric_histograms, or of its rollups per hour and day, in ClickHouse. */
 public final class ClickHouseHistograms {
     /** How long the tables keep their rows, less a margin for parts the TTL has yet to drop. */
     private static final Duration MINUTE_TTL = Duration.ofDays(7);
     private static final Duration HOUR_TTL = Duration.ofDays(90);
-    private static final String KEYS = "g";
-    private static final String TOP_KEYS = "k";
 
     private ClickHouseHistograms() {}
 
@@ -71,76 +70,54 @@ public final class ClickHouseHistograms {
     }
 
     private static int read(Query query, boolean busiest, Collector collector) {
-        int keys = query.groupBy().size();
+        List<Sql> dimensions = query.groupBy().stream().map(ClickHouseHistograms::dimension).toList();
+        int keys = dimensions.size();
         Table table = table(query.window().from(), query.window().to());
         Sql where = Sql.of(table.name() + " WHERE ").add(named(query.window(), query.name())).add(query.matching());
-        Sql sql = Sql.of("SELECT " + ClickHouseConditions.epochBucket("recorded_at", query.intervalMinutes() * 60L) + " AS bucket");
-        query.groupBy().forEach(new Aliased(sql, KEYS, ", ")::add);
-        sql.add(", sum(cnt) AS observed, sum(total) AS summed, min(min_val) AS smallest, max(max_val) AS largest, sum(zero_cnt) AS zeros,"
-                + " (sumMap(buckets.1, buckets.2) AS merged).1 AS indexes, merged.2 AS counts,"
-                + " sum(if(weight_squares > 0, weight_squares, cnt * 1000)) AS weights FROM ").add(where);
+        Sql sql = Sql.of("SELECT " + ClickHouseConditions.epochBucket("recorded_at", query.intervalMinutes() * 60L) + " AS bucket, ")
+                .add(joined(dimensions, " AS g")).add(keys == 0 ? "" : ", ").add("""
+                        sum(cnt) AS observed, sum(total) AS summed, min(min_val) AS smallest, max(max_val) AS largest,
+                        sum(zero_cnt) AS zeros, (sumMap(buckets.1, buckets.2) AS merged).1 AS indexes, merged.2 AS counts,
+                        sum(if(weight_squares > 0, weight_squares, cnt * 1000)) AS weights FROM\s""").add(where);
         if (busiest) {
-            sql.add(" AND (");
-            query.groupBy().forEach(key -> sql.add(key.equals(query.groupBy().getFirst()) ? "" : ", ").add(dimension(key)));
-            sql.add(") IN (SELECT ");
-            query.groupBy().forEach(new Aliased(sql, TOP_KEYS, "")::add);
-            String aliases = names(TOP_KEYS, keys);
             // One more than asked for, so that a cut is noticed.
-            sql.add(" FROM ").add(where).add(" GROUP BY " + aliases + " ORDER BY sum(cnt) DESC, " + aliases + " LIMIT ?)",
-                    query.maxGroups() + 1);
+            sql.add(" AND (").add(joined(dimensions, null)).add(") IN (SELECT ").add(joined(dimensions, " AS k")).add(" FROM ")
+                    .add(where).add(" GROUP BY " + aliases("k", keys) + " ORDER BY sum(cnt) DESC, " + aliases("k", keys)
+                            + " LIMIT ?)", query.maxGroups() + 1);
         }
-        String aliases = keys == 0 ? "" : names(KEYS, keys) + ", ";
-        sql.add(" GROUP BY " + aliases + "bucket ORDER BY " + aliases + "bucket")
+        String groups = keys == 0 ? "bucket" : aliases("g", keys) + ", bucket";
+        sql.add(" GROUP BY " + groups + " ORDER BY " + groups)
                 .addIf(keys > 0 && query.maxGroups() > 0, " LIMIT ?", (query.maxGroups() + 1) * MetricReads.MAX_BUCKETS);
         return ClickHouseSql.read(sql, rows -> {
-            Set<List<String>> groups = new HashSet<>();
+            Set<List<String>> seen = new HashSet<>();
             while (rows.next()) {
                 List<String> values = new ArrayList<>(keys);
                 for (int i = 0; i < keys; i++) {
-                    values.add(rows.text(KEYS + i));
+                    values.add(rows.text("g" + i));
                 }
-                groups.add(values);
+                seen.add(values);
                 collector.add(rows.number("bucket"), values, histogram(rows), table.grainSeconds());
             }
-            return groups.size();
+            return seen.size();
         });
     }
 
-    /** Adds {@code expression AS alias0}, {@code expression AS alias1} and so on. */
-    private static final class Aliased {
-        private final Sql sql;
-        private final String alias;
-        private final String first;
-        private int count;
-
-        Aliased(Sql sql, String alias, String first) {
-            this.sql = sql;
-            this.alias = alias;
-            this.first = first;
+    /** The expressions with commas between them, each followed by {@code alias} and its position unless that is null. */
+    private static Sql joined(List<Sql> expressions, String alias) {
+        Sql sql = Sql.of("");
+        for (int i = 0; i < expressions.size(); i++) {
+            sql.add(i == 0 ? "" : ", ").add(expressions.get(i)).add(alias == null ? "" : alias + i);
         }
-
-        void add(String key) {
-            sql.add(count == 0 ? first : ", ").add(dimension(key)).add(" AS " + alias + count++);
-        }
+        return sql;
     }
 
-    private static String names(String alias, int count) {
-        List<String> names = new ArrayList<>(Collections.nCopies(count, alias));
-        names.replaceAll(new java.util.function.UnaryOperator<>() {
-            private int next;
-
-            @Override
-            public String apply(String name) {
-                return name + next++;
-            }
-        });
-        return String.join(", ", names);
+    private static String aliases(String alias, int count) {
+        return IntStream.range(0, count).mapToObj(i -> alias + i).collect(Collectors.joining(", "));
     }
 
     private static Histogram histogram(ResultRows row) {
         return Histogram.restore(row.decimal("observed"), row.decimal("summed"), row.decimal("smallest"), row.decimal("largest"),
-                row.decimal("zeros"), row.list("indexes", index -> ((Number) index).doubleValue()).stream()
-                        .mapToDouble(Double::doubleValue).toArray(), row.decimals("counts"), row.decimal("weights"));
+                row.decimal("zeros"), row.list("indexes", index -> ((Number) index).intValue()), row.decimals("counts"), row.decimal("weights"));
     }
 
     static Sql named(Window window, String name) {

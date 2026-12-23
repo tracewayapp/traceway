@@ -3,9 +3,8 @@ package com.tracewayapp.traceway.telemetry.read;
 import com.tracewayapp.traceway.db.ClickHouse;
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
-import com.tracewayapp.traceway.telemetry.model.Span;
 import com.tracewayapp.traceway.telemetry.store.SpanContext;
-import com.tracewayapp.traceway.util.SpanTimes;
+import com.tracewayapp.traceway.telemetry.store.SpanTimes;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -204,6 +203,12 @@ public final class ClickHouseSpanReads implements SpanReads {
                 .add(matching).add(") AS span_match FROM spans_v2 PREWHERE ").add(scope)
                 .add(" WHERE cityHash64(trace_id, span_id) IN ").add(repeated)
                 .add(") versions) ranked WHERE version = 1 AND span_match) spans");
+    }
+
+    /** Good and total spans per slice; {@code good} is a condition on the columns the start and the winner are chosen by. */
+    static Sql sliCounts(SpanSearch search, Sql good, int bucketMinutes) {
+        return Sql.of("SELECT " + ClickHouseConditions.epochBucket("recorded_at", bucketMinutes * 60L)
+                + " AS bucket, count() AS total, countIf(").add(good).add(") AS good FROM ").add(winning(search));
     }
 
     /** The spans of the page are chosen by what their order reads; the rest of their columns is read for those alone. */

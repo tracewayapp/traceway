@@ -41,7 +41,7 @@ public final class ClickHouseMetricHistogramRepository implements MetricHistogra
         List<Object> values = new ArrayList<>(List.of(cell.projectId(), cell.name(), cell.recordedAt()));
         HistogramDimensions.COLUMNS.forEach(column -> values.add(dims.getOrDefault(HistogramDimensions.key(column), "")));
         values.addAll(List.of(HistogramDimensions.tags(dims), h.count(), h.sum(), h.min(), h.max(), h.zero(),
-                List.of(List.copyOf(h.buckets().keySet()), List.copyOf(h.buckets().values())), h.weightSquareSum()));
+                List.of(List.copyOf(h.buckets().keySet()), h.buckets().values().stream().mapToDouble(Double::doubleValue).toArray()), h.weightSquareSum()));
         return values.toArray();
     }
 

@@ -123,7 +123,7 @@ final class SqliteAlertReads implements AlertReads {
     }
 
     @Override
-    public List<Impact.Input> impact(UUID projectId, int minRequests, Instant now) {
+    public List<Impact.Input> impact(UUID projectId, long minRequests, Instant now) {
         record Counts(String endpoint, long total, long offsetMs, long satisfied, long tolerating, long bad, long clientErrors) {}
         record P99(String endpoint, long duration) {}
         Window w = new Window(projectId, now.minus(Duration.ofHours(24)), now);
@@ -240,7 +240,7 @@ final class SqliteAlertReads implements AlertReads {
     }
 
     @Override
-    public HistogramSeries.Read histograms(Window w, String metric, int intervalMinutes, Map<String, String> tags,
+    public HistogramSeries.Read histograms(Window w, String metric, long intervalMinutes, Map<String, String> tags,
                                            List<String> groupBy) {
         // Rows older than the weight column have no weights, so they are read as sampled at the largest weight.
         StringBuilder sql = new StringBuilder("SELECT recorded_at, dims, cnt, total, min_val, max_val, zero_cnt, buckets,"

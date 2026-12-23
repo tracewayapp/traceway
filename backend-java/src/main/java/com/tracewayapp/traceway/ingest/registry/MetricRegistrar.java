@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Registers the metrics uploads carry, off the request. Names this process has seen before cost no query. */
+/** Registers the metrics uploads carry. Names this process has seen before cost no query. */
 public final class MetricRegistrar {
     private record Key(UUID projectId, String name) {}
 
@@ -19,28 +19,40 @@ public final class MetricRegistrar {
 
     private MetricRegistrar() {}
 
-    /** Registers names whose type and unit the sender did not say. */
+    /** Registers in the background names whose type and unit the sender did not say. */
     public static void registerNames(UUID projectId, Collection<String> names) {
         register(projectId, names.stream().map(name -> new MetricRegistration(name, "", "")).toList());
     }
 
     public static void register(UUID projectId, List<MetricRegistration> metrics) {
-        List<MetricRegistration> unseen = metrics.stream()
-                .filter(metric -> !KNOWN.contains(new Key(projectId, metric.name()))).toList();
-        if (unseen.isEmpty()) {
-            return;
+        List<MetricRegistration> unseen = unseen(projectId, metrics);
+        if (!unseen.isEmpty()) {
+            Thread.ofVirtual().name("metric-registration").start(() -> store(projectId, unseen));
         }
-        Thread.ofVirtual().name("metric-registration").start(() -> {
-            try {
-                Db.transaction(tx -> {
-                    unseen.forEach(metric -> register(tx, projectId, metric));
-                    return null;
-                });
-                unseen.forEach(metric -> KNOWN.add(new Key(projectId, metric.name())));
-            } catch (RuntimeException e) {
-                Log.error("failed to auto-register metrics", e);
-            }
-        });
+    }
+
+    /** For a caller that is off the request already, such as the last flush before the process ends. */
+    public static void registerNow(UUID projectId, List<MetricRegistration> metrics) {
+        List<MetricRegistration> unseen = unseen(projectId, metrics);
+        if (!unseen.isEmpty()) {
+            store(projectId, unseen);
+        }
+    }
+
+    private static List<MetricRegistration> unseen(UUID projectId, List<MetricRegistration> metrics) {
+        return metrics.stream().filter(metric -> !KNOWN.contains(new Key(projectId, metric.name()))).toList();
+    }
+
+    private static void store(UUID projectId, List<MetricRegistration> metrics) {
+        try {
+            Db.transaction(tx -> {
+                metrics.forEach(metric -> register(tx, projectId, metric));
+                return null;
+            });
+            metrics.forEach(metric -> KNOWN.add(new Key(projectId, metric.name())));
+        } catch (RuntimeException e) {
+            Log.error("failed to auto-register metrics", e);
+        }
     }
 
     public static int knownCount() {

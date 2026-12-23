@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.util;
 
+import java.nio.ByteBuffer;
 import java.util.UUID;
 
 /** github.com/google/uuid: {@code Parse} and {@code String}. */
@@ -54,6 +55,24 @@ public final class Uuids {
     /** A random (version 4) UUID, as uuid.New(). */
     public static UUID random() {
         return UUID.randomUUID();
+    }
+
+    /** {@code uuid.NewV7()}: sorts by the time it was made, in milliseconds. */
+    public static UUID timeOrdered() {
+        UUID random = UUID.randomUUID();
+        long high = System.currentTimeMillis() << 16 | 0x7000 | random.getMostSignificantBits() & 0x0fff;
+        return new UUID(high, random.getLeastSignificantBits());
+    }
+
+    /** The 16 bytes of the id, as Go's {@code uuid.UUID} holds them. */
+    public static byte[] bytes(UUID id) {
+        return ByteBuffer.allocate(16).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array();
+    }
+
+    /** The id of 16 bytes. */
+    public static UUID of(byte[] bytes) {
+        ByteBuffer id = ByteBuffer.wrap(bytes);
+        return new UUID(id.getLong(), id.getLong());
     }
 
     /** {@code strings.ReplaceAll(uuid.New().String(), "-", "")}: the Go server's project and upload tokens. */

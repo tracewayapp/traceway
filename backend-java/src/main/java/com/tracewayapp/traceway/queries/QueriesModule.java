@@ -5,7 +5,12 @@ import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.app.Stub;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
+import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.http.Router;
+import com.tracewayapp.traceway.metrics.MetricDiscoveryController;
+import com.tracewayapp.traceway.metrics.MetricQueryController;
+import com.tracewayapp.traceway.metrics.MetricsController;
+import com.tracewayapp.traceway.metrics.SavedFilterController;
 import com.tracewayapp.traceway.middleware.ApiErrors;
 import com.tracewayapp.traceway.middleware.Transactional;
 import java.util.List;
@@ -22,16 +27,16 @@ public final class QueriesModule implements Module {
 
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
-        api.get("/metrics/application", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricsController.GetApplicationMetrics"));
-        api.get("/metrics/stats", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricsController.GetStatsMetrics"));
-        api.get("/metrics/server", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricsController.GetServerMetrics"));
-        api.post("/metrics/query", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.Query"));
-        api.post("/metrics/exemplars", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.Exemplars"));
-        api.get("/metrics/discover", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.Discover"));
-        api.get("/metrics/discover/instances", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.DiscoverInstances"));
-        api.get("/metrics/discover/tags", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.DiscoverTags"));
-        api.get("/metrics/discover/org", AppAuth.USE_APP_AUTH, Stub.todo("MetricQueryController.DiscoverOrg"));
-        api.put("/metrics/registry", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Stub.todo("MetricQueryController.UpdateRegistry"));
+        api.get("/metrics/application", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Refusal.answering(MetricsController::application));
+        api.get("/metrics/stats", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Refusal.answering(MetricsController::stats));
+        api.get("/metrics/server", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Refusal.answering(MetricsController::server));
+        api.post("/metrics/query", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Refusal.answering(MetricQueryController::query));
+        api.post("/metrics/exemplars", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Refusal.answering(MetricQueryController::exemplars));
+        api.get("/metrics/discover", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Refusal.answering(MetricDiscoveryController::metrics));
+        api.get("/metrics/discover/instances", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Refusal.answering(MetricDiscoveryController::instances));
+        api.get("/metrics/discover/tags", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Refusal.answering(MetricDiscoveryController::tagValues));
+        api.get("/metrics/discover/org", AppAuth.USE_APP_AUTH, Refusal.answering(MetricDiscoveryController::organization));
+        api.put("/metrics/registry", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Refusal.answering(MetricQueryController::updateRegistry));
         api.match(List.of("GET", "POST"), "/prometheus/:projectId/api/v1/query", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.Query"));
         api.match(List.of("GET", "POST"), "/prometheus/:projectId/api/v1/query_range", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.QueryRange"));
         api.match(List.of("GET", "POST"), "/prometheus/:projectId/api/v1/series", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.Series"));
@@ -54,9 +59,9 @@ public final class QueriesModule implements Module {
         api.get("/loki/:projectId/loki/api/v1/index/volume", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.Volume"));
         api.get("/loki/:projectId/loki/api/v1/index/volume_range", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.VolumeRange"));
         api.get("/loki/:projectId/loki/api/v1/status/buildinfo", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.BuildInfo"));
-        api.get("/saved-filters", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("SavedFilterController.List"));
-        api.post("/saved-filters", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("SavedFilterController.Create"));
-        api.put("/saved-filters/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("SavedFilterController.Update"));
-        api.delete("/saved-filters/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("SavedFilterController.Delete"));
+        api.get("/saved-filters", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(SavedFilterController::list));
+        api.post("/saved-filters", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(SavedFilterController::create));
+        api.put("/saved-filters/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(SavedFilterController::update));
+        api.delete("/saved-filters/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(SavedFilterController::delete));
     }
 }

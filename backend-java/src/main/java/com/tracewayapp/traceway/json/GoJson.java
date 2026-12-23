@@ -9,10 +9,11 @@ import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.core.json.JsonReadFeature;
+import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonDeserializer;
@@ -24,10 +25,13 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
+import com.fasterxml.jackson.databind.deser.std.NumberDeserializers;
+import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.type.LogicalType;
+import com.tracewayapp.traceway.util.GoFloat;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -63,11 +67,12 @@ public final class GoJson {
 
     private static ObjectMapper build(boolean escapeHtml) {
         JsonFactory factory = JsonFactory.builder()
-                .enable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
                 // encoding/json nests 10000 deep and has no limit on a string or a number.
                 .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(10000)
                         .maxStringLength(Integer.MAX_VALUE).maxNumberLength(Integer.MAX_VALUE).build())
+                .enable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
                 .disable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
+                .enable(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)
                 .build();
         factory.setCharacterEscapes(new GoCharacterEscapes(escapeHtml));
         JsonMapper mapper = JsonMapper.builder(factory)
@@ -104,7 +109,11 @@ public final class GoJson {
         module.addSerializer(Float.class, new FloatSerializer());
         module.addSerializer(float.class, new FloatSerializer());
         module.addDeserializer(Instant.class, new InstantDeserializer());
+        module.addDeserializer(String.class, new UnicodeStringDeserializer());
+        module.addDeserializer(double.class, new FiniteDoubleDeserializer(double.class, 0d));
+        module.addDeserializer(Double.class, new FiniteDoubleDeserializer(Double.class, null));
         module.addDeserializer(OffsetDateTime.class, new OffsetDateTimeDeserializer());
+        module.addDeserializer(java.util.UUID.class, new UuidDeserializer());
         mapper.registerModule(module);
         return mapper;
     }
@@ -237,8 +246,7 @@ public final class GoJson {
         if (abs == 0) {
             return negative ? "-0" : "0";
         }
-        String shortest = float32 ? Float.toString((float) abs) : Double.toString(abs);
-        BigDecimal dec = new BigDecimal(shortest).stripTrailingZeros();
+        BigDecimal dec = float32 ? GoFloat.shortest((float) abs) : GoFloat.shortest(abs);
         StringBuilder out = new StringBuilder();
         if (negative) {
             out.append('-');
@@ -297,6 +305,42 @@ public final class GoJson {
         }
     }
 
+    /** Go reads an escaped half of a surrogate pair as U+FFFD. */
+    static final class UnicodeStringDeserializer extends StringDeserializer {
+        @Override
+        public String deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            String text = super.deserialize(p, ctxt);
+            for (int i = 0; text != null && i < text.length(); i++) {
+                if (Character.isSurrogate(text.charAt(i))) {
+                    return whole(text);
+                }
+            }
+            return text;
+        }
+
+        private static String whole(String text) {
+            StringBuilder out = new StringBuilder(text.length());
+            text.codePoints().forEach(c -> out.appendCodePoint(c >= 0xD800 && c <= 0xDFFF ? 0xFFFD : c));
+            return out.toString();
+        }
+    }
+
+    /** A number past the range of a double does not fit one, rather than being infinite. */
+    static final class FiniteDoubleDeserializer extends NumberDeserializers.DoubleDeserializer {
+        FiniteDoubleDeserializer(Class<Double> type, Double missing) {
+            super(type, missing);
+        }
+
+        @Override
+        public Double deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            Double value = super.deserialize(p, ctxt);
+            if (value != null && value.isInfinite()) {
+                throw ctxt.weirdNumberException(value, Double.class, "out of range");
+            }
+            return value;
+        }
+    }
+
     static final class InstantDeserializer extends JsonDeserializer<Instant> {
         @Override
         public Instant deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
@@ -322,6 +366,21 @@ public final class GoJson {
             } catch (IllegalArgumentException e) {
                 throw ctxt.weirdStringException(p.getText(), OffsetDateTime.class, e.getMessage());
             }
+        }
+    }
+
+    /** google/uuid's text forms: with or without dashes, in braces, as a urn. */
+    static final class UuidDeserializer extends JsonDeserializer<java.util.UUID> {
+        @Override
+        public java.util.UUID deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            if (p.currentToken() != JsonToken.VALUE_STRING) {
+                return (java.util.UUID) ctxt.handleUnexpectedToken(java.util.UUID.class, p);
+            }
+            java.util.UUID id = com.tracewayapp.traceway.util.Uuids.parse(p.getText());
+            if (id == null) {
+                throw ctxt.weirdStringException(p.getText(), java.util.UUID.class, "invalid UUID");
+            }
+            return id;
         }
     }
 

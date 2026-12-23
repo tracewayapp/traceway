@@ -1,0 +1,70 @@
+package com.tracewayapp.traceway.dashboards.backfill;
+
+import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.dashboards.TemplateInstaller;
+import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.projects.ProjectRepository;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.jdbi.v3.core.Handle;
+
+/**
+ * The data migrations of dashboards. Each runs once per database, in one transaction with the marker that says so, and one
+ * instance at a time.
+ */
+public final class DashboardBackfills {
+    private DashboardBackfills() {}
+
+    @FunctionalInterface
+    private interface Work {
+        int run(Handle tx) throws Exception;
+    }
+
+    public static void run() throws Exception {
+        int converted = once("dashboards", 824737001, WidgetGroups::convert);
+        if (converted > 0) {
+            Log.logf("dashboards backfill: converted %d widget group(s) into dashboards", converted);
+        }
+        logSources(once("otel-agent-dashboard-sources-v2", 824737006, OtelAgentDashboards::upgradeSources));
+        logSources(once("otel-agent-filesystem-utilization-v1", 824737006, OtelAgentDashboards::fixFilesystemSource));
+        once("browser-project-default-dashboards-v2.1", 824737008, DashboardBackfills::installBrowserDefaults);
+        int moved = once("browser-performance-dashboard-percentiles", 824737007, WebPerformanceDashboards::moveToPercentiles);
+        if (moved > 0) {
+            Log.logf("Backfill: moved %d Web Performance dashboard(s) to percentiles", moved);
+        }
+    }
+
+    private static void logSources(int updated) {
+        if (updated > 0) {
+            Log.logf("Backfill: updated the widget sources of %d OTel agent dashboard(s)", updated);
+        }
+    }
+
+    private static int once(String name, int lock, Work work) throws Exception {
+        return Db.transaction(tx -> {
+            if (!Db.isSqlite()) {
+                tx.execute("SELECT pg_advisory_xact_lock(" + lock + ")");
+            }
+            int runs = tx.createQuery("SELECT COUNT(*) FROM backfill_runs WHERE name = :name").bind("name", name)
+                    .mapTo(Integer.class).one();
+            if (runs > 0) {
+                return 0;
+            }
+            int changed = work.run(tx);
+            tx.createUpdate("INSERT INTO backfill_runs (name, ran_at) VALUES (:name, :ran_at)").bind("name", name)
+                    .bind("ran_at", Instant.now()).execute();
+            return changed;
+        });
+    }
+
+    /** Once applied, deleting a default dashboard stays the user's choice across restarts. */
+    private static int installBrowserDefaults(Handle tx) throws Exception {
+        List<UUID> projects = tx.createQuery("SELECT id FROM projects WHERE organization_id IS NOT NULL ORDER BY organization_id, id")
+                .mapTo(UUID.class).list();
+        for (UUID id : projects) {
+            TemplateInstaller.ensureBrowserDefault(tx, ProjectRepository.get().findById(tx, id).orElseThrow());
+        }
+        return projects.size();
+    }
+}

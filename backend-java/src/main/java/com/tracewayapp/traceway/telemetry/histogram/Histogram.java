@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.telemetry.histogram;
 
+import com.tracewayapp.traceway.util.GoMath;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.json.GoJson;
 
@@ -24,7 +25,7 @@ public final class Histogram {
 
     private static final int BUCKETS_PER_DOUBLING = 1 << SCALE;
     private static final double MAX_VALUE = 1e12;
-    private static final double INVERSE_LN2 = 1 / Math.log(2);
+    private static final double INVERSE_LN2 = 1 / 0.693147180559945309417232121458176568;
 
     private double count;
     private double weightSquares;
@@ -166,13 +167,13 @@ public final class Histogram {
     public static int bucketIndex(double value) {
         int exponent = Math.getExponent(value) + 1;
         double fraction = Math.scalb(value, -exponent);
-        double log2 = fraction == 0.5 ? exponent - 1 : Math.log(fraction) * INVERSE_LN2 + exponent;
+        double log2 = fraction == 0.5 ? exponent - 1 : GoMath.log(fraction) * INVERSE_LN2 + exponent;
         return (int) Math.ceil(log2 * BUCKETS_PER_DOUBLING) - 1;
     }
 
     /** The lower bound of a bucket, which is the upper bound of the one before it. */
     public static double lowerBound(int index) {
-        return Math.pow(2, (double) index / BUCKETS_PER_DOUBLING);
+        return GoMath.pow(2, (double) index / BUCKETS_PER_DOUBLING);
     }
 
     private void addToBucket(int index, double n) {
@@ -292,7 +293,7 @@ public final class Histogram {
             double n = bucket.getValue();
             if (seen + n >= rank) {
                 double low = lowerBound(bucket.getKey());
-                value = low * Math.pow(lowerBound(bucket.getKey() + 1) / low, (rank - seen) / n);
+                value = low * GoMath.pow(lowerBound(bucket.getKey() + 1) / low, (rank - seen) / n);
                 break;
             }
             seen += n;
@@ -315,7 +316,7 @@ public final class Histogram {
             if (threshold >= high) {
                 good += bucket.getValue();
             } else if (threshold > low) {
-                good += bucket.getValue() * Math.log(threshold / low) / Math.log(high / low);
+                good += bucket.getValue() * GoMath.log(threshold / low) / GoMath.log(high / low);
             }
         }
         return Math.min(good, count);

@@ -28,7 +28,7 @@ final class NotificationRuleController {
     private static final Set<String> SEVERITIES = Set.of("", "critical", "warning", "info");
     private static final int DEFAULT_COOLDOWN_MINUTES = 15;
 
-    record Request(int channelId, String name, String ruleType, RawJson config, int cooldownMinutes, String severity) {}
+    record Request(int channelId, String name, String ruleType, RawJson config, long cooldownMinutes, String severity) {}
 
     record ToggleRequest(Boolean enabled) {}
 
@@ -190,7 +190,7 @@ final class NotificationRuleController {
 
     /** Resolves the pages a rule's open alerts hold, and forgets the alerts: the rule is edited, disabled or deleted. */
     private static void resolvePages(Handle tx, NotificationRule rule) {
-        int sloId = RuleConfigs.sloTarget(rule.ruleType(), rule.config());
+        long sloId = RuleConfigs.sloTarget(rule.ruleType(), rule.config());
         if (sloId != 0) {
             Pager.resolveRulePage(tx, rule.id(), SloAlertSource.dedupToken(sloId));
             NotificationRuleStateRepository.get().delete(tx, rule.id());

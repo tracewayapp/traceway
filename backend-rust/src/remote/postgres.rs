@@ -37,29 +37,38 @@ pub struct Store {
     role: Role,
     /// A statement was given up on, so its answer may still come.
     stuck: Cell<bool>,
+    /// Inside a transaction, which a new session knows nothing of.
+    begun: Cell<bool>,
+    shared: Cell<bool>,
     pub last: Cell<i64>,
+}
+/// Runs `dial` unless the server was unreachable a moment ago: one caller a second then tries it and the
+/// others fail at once, instead of each waiting out the connect timeout. A server that refuses costs
+/// nobody any time, and is asked by everyone, so the first request after a restart finds it back.
+fn reach<T>(dial: impl FnOnce() -> Result<T>) -> Result<T> {
+    const REFUSED: Duration = Duration::from_millis(500);
+    static DOWN: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    {
+        let mut down = crate::unwind::Lock::guard(&DOWN);
+        if let Some(since) = down.as_mut() {
+            if since.elapsed() < Duration::from_secs(1) {
+                return Err(failure(format!(
+                    "{UNAVAILABLE}: the last attempt to connect failed"
+                )));
+            }
+            *since = Instant::now();
+        }
+    }
+    let started = Instant::now();
+    let result = dial();
+    *crate::unwind::Lock::guard(&DOWN) =
+        (result.is_err() && started.elapsed() > REFUSED).then(Instant::now);
+    result
 }
 impl Store {
     /// A session as it is, with no migrations: the writer after its connection was lost, or a reader.
-    ///
-    /// While the server is unreachable one caller a second tries it and the others fail at once, so
-    /// requests are refused quickly instead of each waiting out the connect timeout.
     pub fn connect(role: Role) -> Result<Self> {
-        static DOWN: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
-        {
-            let mut down = crate::unwind::Lock::guard(&DOWN);
-            if let Some(since) = down.as_mut() {
-                if since.elapsed() < Duration::from_secs(1) {
-                    return Err(failure(format!(
-                        "{UNAVAILABLE}: the last attempt to connect failed"
-                    )));
-                }
-                *since = Instant::now();
-            }
-        }
-        let result = Self::dial(role);
-        *crate::unwind::Lock::guard(&DOWN) = result.is_err().then(Instant::now);
-        result
+        reach(|| Self::dial(role))
     }
     fn dial(role: Role) -> Result<Self> {
         let patience = if role == Role::Lookup { "2" } else { "10" };
@@ -88,16 +97,47 @@ impl Store {
             conn,
             role,
             stuck: Cell::new(false),
+            begun: Cell::new(false),
+            shared: Cell::new(false),
             last: Cell::new(0),
         };
-        db.command("SET TIME ZONE 'UTC'")?;
-        if role != Role::Writer {
-            db.command("SET default_transaction_read_only = on")?;
-        }
-        if role == Role::Lookup {
-            db.command(&format!("SET statement_timeout = {}", LOOKUP.as_millis()))?;
-        }
+        db.settle()?;
         Ok(db)
+    }
+    fn settle(&self) -> Result<()> {
+        let set = |sql: &str| Self::check(self.conn.exec(sql)).map_err(|e| self.lost(e));
+        set("SET TIME ZONE 'UTC'")?;
+        if self.role != Role::Writer {
+            set("SET default_transaction_read_only = on")?;
+        }
+        if self.role == Role::Lookup {
+            set(&format!("SET statement_timeout = {}", LOOKUP.as_millis()))?;
+        }
+        if self.shared.get() {
+            set("SET lock_timeout = '10s'")?;
+        }
+        Ok(())
+    }
+    /// Everyone's writes wait for the one writer, so it does not wait long for a lock of another session.
+    pub fn share(&self) -> Result<()> {
+        self.shared.set(true);
+        self.settle()
+    }
+    /// Opens the session again if a statement has just found it closed, as database/sql does: a session
+    /// can die between the check when it was taken and its first statement. Only for a statement that
+    /// may run twice, since the server may have run it before the connection was lost.
+    fn renewed(&self) -> bool {
+        if self.stuck.get()
+            || self.begun.get()
+            || self.conn.status() == libpq::connection::Status::Ok
+        {
+            return false;
+        }
+        reach(|| {
+            self.conn.reset();
+            self.settle()
+        })
+        .is_ok()
     }
     /// False once the server has closed the session, which reading its goodbye finds out.
     pub fn alive(&self) -> bool {
@@ -218,6 +258,7 @@ impl Store {
         }
     }
     pub fn rollback(&self) {
+        self.begun.set(false);
         if !self.stuck.get() && self.conn.transaction_status() != libpq::transaction::Status::Idle {
             let _ = self.command("ROLLBACK");
         }
@@ -225,8 +266,19 @@ impl Store {
     pub fn command(&self, sql: &str) -> Result<()> {
         use crate::monitoring::sql;
         match sql {
-            "BEGIN" => sql::begin("postgresql", "main"),
-            "COMMIT" | "ROLLBACK" => sql::end_tx("postgresql", "main"),
+            "BEGIN" => {
+                sql::begin("postgresql", "main");
+                let mut result = Self::check(self.conn.exec(sql));
+                if result.is_err() && self.renewed() {
+                    result = Self::check(self.conn.exec(sql));
+                }
+                self.begun.set(result.is_ok());
+                return result.map(|_| ()).map_err(|e| self.lost(e));
+            }
+            "COMMIT" | "ROLLBACK" => {
+                sql::end_tx("postgresql", "main");
+                self.begun.set(false);
+            }
             _ => {
                 return sql::traced("postgresql", "main", sql, 0, || {
                     Self::check(self.conn.exec(sql))
@@ -257,14 +309,20 @@ impl Store {
             .map(|v| v.as_ref().map(|s| s.as_bytes_with_nul()))
             .collect();
         crate::monitoring::sql::traced("postgresql", "main", &statement, 0, || {
-            let result = if self.role == Role::Lookup {
-                self.answer(&statement, &values)
-            } else {
-                Self::check(
-                    self.conn
-                        .exec_params(&statement, &[], &values, &[], Format::Text),
-                )
+            let send = || {
+                if self.role == Role::Lookup {
+                    self.answer(&statement, &values)
+                } else {
+                    Self::check(
+                        self.conn
+                            .exec_params(&statement, &[], &values, &[], Format::Text),
+                    )
+                }
             };
+            let mut result = send();
+            if result.is_err() && self.role != Role::Writer && self.renewed() {
+                result = send();
+            }
             result.map_err(|e| self.lost(e))
         })
     }

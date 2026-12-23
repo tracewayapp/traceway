@@ -107,6 +107,33 @@ class Outage(unittest.TestCase):
         for i in range(8):
             self.assertIn(f"slow.{i}", found)
 
+    def test_a_session_that_dies_under_a_statement(self):
+        c = self.c
+        everyone = [self.other() for _ in range(16)]
+
+        def warm():
+            with ThreadPoolExecutor(16) as pool:
+                list(pool.map(lambda o: o.call("GET", "projects"), everyone))
+        saved = dict(page="logs", name="once", query="search=a")
+        warm()
+        self.pg.doom()
+        c.call("GET", "projects")
+        self.pg.doom()
+        c.call("POST", "saved-filters", saved, scoped=True, status=201)
+        # The server may have run a write whose session is lost, so nobody sends that one again.
+        self.pg.doom(b"INSERT INTO saved_filters")
+        c.call("POST", "saved-filters", dict(saved, name="lost"), scoped=True, status=500)
+        self.pg.doomed = {}
+        self.assertEqual([f["name"] for f in c.call("GET", "saved-filters?page=logs", scoped=True)["data"]], ["once"])
+
+    def test_a_refused_connection_does_not_keep_others_out(self):
+        c = self.c
+        for _ in range(3):
+            self.pg.close()
+            c.call("GET", "projects", status=500)
+            self.pg.open()
+            c.call("GET", "projects")
+
     def psql(self, sql):
         """A session of its own that runs `sql` and stays in its transaction until closed."""
         s = json.loads(os.environ["TEST_DATABASES"])

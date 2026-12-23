@@ -235,10 +235,9 @@ impl Connection {
         }
         Ok(())
     }
-    /// Everyone's writes wait for the one writer, so it does not wait long for a lock of another session.
     pub fn share(&self) -> Result<()> {
         match self {
-            Self::Pg(pg) => pg.command("SET lock_timeout = '10s'"),
+            Self::Pg(pg) => pg.share(),
             Self::Ch(_) => Ok(()),
         }
     }

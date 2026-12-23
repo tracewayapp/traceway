@@ -22,6 +22,7 @@ import com.tracewayapp.traceway.monitors.engine.Synthetics;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsHealth;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings;
 import com.tracewayapp.traceway.monitors.store.*;
+import com.tracewayapp.traceway.telemetry.overview.OrganizationOverviewController;
 
 import java.time.Duration;
 
@@ -95,12 +96,12 @@ public final class MonitorsModule implements Module {
         api.put("/organizations/:organizationId/status-pages/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, answered(statusPages::update));
         api.delete("/organizations/:organizationId/status-pages/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, answered(statusPages::delete));
         api.post("/organizations/:organizationId/status-pages/:id/logo", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, answered(statusPages::uploadLogo));
-        api.get("/organizations/:organizationId/overview/servers", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Stub.todo("OrganizationOverviewController.Servers"));
-        api.post("/organizations/:organizationId/overview/issues", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Stub.todo("OrganizationOverviewController.Issues"));
-        api.post("/organizations/:organizationId/overview/pages", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("OrganizationOverviewController.Pages"));
-        api.get("/organizations/:organizationId/overview/counts", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("OrganizationOverviewController.Counts"));
-        api.post("/organizations/:organizationId/overview/incidents", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("OrganizationOverviewController.Incidents"));
-        api.get("/organizations/:organizationId/overview/monitors", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Stub.todo("OrganizationOverviewController.Monitors"));
+        api.get("/organizations/:organizationId/overview/servers", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, OrganizationOverviewController::servers);
+        api.post("/organizations/:organizationId/overview/issues", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, OrganizationOverviewController::issues);
+        api.post("/organizations/:organizationId/overview/pages", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Transactional.TRANSACTIONAL, OrganizationOverviewController::pages);
+        api.get("/organizations/:organizationId/overview/counts", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Transactional.TRANSACTIONAL, OrganizationOverviewController::counts);
+        api.post("/organizations/:organizationId/overview/incidents", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Transactional.TRANSACTIONAL, OrganizationOverviewController::incidents);
+        api.get("/organizations/:organizationId/overview/monitors", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, OrganizationOverviewController::monitors);
         api.get("/organizations/:organizationId/incidents", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Transactional.TRANSACTIONAL, answered(incidents::list));
         api.get("/organizations/:organizationId/incidents/:incidentId/updates", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Transactional.TRANSACTIONAL, answered(incidents::listUpdates));
         api.get("/organizations/:organizationId/status-pages/:id/incidents", AppAuth.USE_APP_AUTH, Access.REQUIRE_ORGANIZATION_ACCESS, Transactional.TRANSACTIONAL, answered(incidents::listForStatusPage));

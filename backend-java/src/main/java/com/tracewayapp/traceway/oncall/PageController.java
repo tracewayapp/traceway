@@ -25,7 +25,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** {@code page.controller.go}. Acknowledging and resolving need no write role: a paged responder must never be blocked. */
-final class PageController {
+public final class PageController {
     private PageController() {}
 
     private static final int MAX_BULK = 100;
@@ -41,10 +41,17 @@ final class PageController {
     record IssuesRequest(@Required List<String> hashes) {}
 
     /** A page with the exception it was opened for ({@code ""} for none) and the names of who handled it. */
-    record PageResponse(@JsonUnwrapped Page page, String issueHash, @OmitEmpty String acknowledgedByName,
+    public record PageResponse(@JsonUnwrapped Page page, String issueHash, @OmitEmpty String acknowledgedByName,
                         @OmitEmpty String resolvedByName) {
         static PageResponse of(Page page, Map<Integer, OrganizationMember> members) {
             return new PageResponse(page, page.issueHash(), name(members, page.acknowledgedBy()), name(members, page.resolvedBy()));
+        }
+
+        /** Reads the names only when somebody handled one of the pages. */
+        public static List<PageResponse> of(Handle tx, int organizationId, List<Page> pages) {
+            boolean handled = pages.stream().anyMatch(page -> page.acknowledgedBy() != null || page.resolvedBy() != null);
+            Map<Integer, OrganizationMember> members = handled ? OncallService.members(tx, organizationId) : Map.of();
+            return pages.stream().map(page -> of(page, members)).toList();
         }
 
         private static String name(Map<Integer, OrganizationMember> members, Integer id) {

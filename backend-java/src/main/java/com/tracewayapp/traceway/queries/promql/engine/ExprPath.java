@@ -6,10 +6,10 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 /** Visits a query with the ancestors of each node, outermost first. */
-final class ExprPath {
+public final class ExprPath {
     private ExprPath() {}
 
-    static void walk(Expr expr, BiConsumer<Expr, List<Expr>> visitor) {
+    public static void walk(Expr expr, BiConsumer<Expr, List<Expr>> visitor) {
         walk(expr, new ArrayList<>(), visitor);
     }
 

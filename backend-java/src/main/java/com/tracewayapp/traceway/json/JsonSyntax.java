@@ -1,8 +1,11 @@
 package com.tracewayapp.traceway.json;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -68,15 +71,53 @@ public final class JsonSyntax {
         }
     }
 
-    public static boolean isUtf8(byte[] text) {
-        for (int i = 0; i < text.length; ) {
-            int length = utf8Length(text, i);
-            if (length == 0) {
-                return false;
+    /** One member of an object, its value as written. */
+    public record Member(String name, byte[] value) {}
+
+    /** The members of an object in order. The text must be one that {@link #documentError} accepts. */
+    public static List<Member> members(byte[] object) {
+        List<Member> members = new ArrayList<>();
+        JsonSyntax scan = new JsonSyntax(object);
+        scan.split('}', () -> {
+            byte[] name = scan.cut();
+            scan.token();
+            members.add(new Member(GoJson.decode(replaceUnreadable(name), String.class), scan.cut()));
+        });
+        return members;
+    }
+
+    /** The elements of an array, as {@link #members} reads those of an object. */
+    public static List<byte[]> elements(byte[] array) {
+        List<byte[]> elements = new ArrayList<>();
+        JsonSyntax scan = new JsonSyntax(array);
+        scan.split(']', () -> elements.add(scan.cut()));
+        return elements;
+    }
+
+    private interface Step {
+        void run() throws SyntaxException, EndException, IOException;
+    }
+
+    private void split(char close, Step item) {
+        try {
+            token();
+            if (token() == close) {
+                return;
             }
-            i += length;
+            next--;
+            do {
+                item.run();
+            } while (token() == ',');
+        } catch (SyntaxException | EndException | IOException e) {
+            throw new IllegalArgumentException("not a valid document", e);
         }
-        return true;
+    }
+
+    private byte[] cut() throws SyntaxException, EndException {
+        skipSpace();
+        int start = next;
+        value();
+        return Arrays.copyOfRange(text, start, next);
     }
 
     /**

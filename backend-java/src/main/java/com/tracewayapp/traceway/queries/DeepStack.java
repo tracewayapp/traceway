@@ -1,0 +1,65 @@
+package com.tracewayapp.traceway.queries;
+
+import java.util.function.Supplier;
+
+/**
+ * Runs work that recurses into a query. A query within its length limit can nest thousands of levels deep, more than the
+ * stack of a request thread holds, so a long one gets a thread of its own with a large stack.
+ */
+public final class DeepStack {
+    private static final int SHORT_QUERY = 1000;
+    private static final long STACK_BYTES = 256L << 20;
+
+    private DeepStack() {}
+
+    /** @param length of the query; what it throws is thrown to the caller */
+    public static <T> T call(int length, Supplier<T> work) {
+        if (length <= SHORT_QUERY || Thread.currentThread() instanceof DeepThread) {
+            return work.get();
+        }
+        DeepThread thread = new DeepThread(work);
+        thread.start();
+        boolean interrupted = false;
+        while (true) {
+            try {
+                thread.join();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (thread.failure instanceof RuntimeException e) {
+            throw e;
+        }
+        if (thread.failure instanceof Error e) {
+            throw e;
+        }
+        @SuppressWarnings("unchecked")
+        T result = (T) thread.result;
+        return result;
+    }
+
+    private static final class DeepThread extends Thread {
+        private final Supplier<?> work;
+        private Object result;
+        private Throwable failure;
+
+        DeepThread(Supplier<?> work) {
+            super(null, null, "deep-query", STACK_BYTES);
+            this.work = work;
+            setDaemon(true);
+        }
+
+        @Override
+        public void run() {
+            try {
+                result = work.get();
+            } catch (RuntimeException | Error e) {
+                failure = e;
+            }
+        }
+    }
+}

@@ -176,6 +176,11 @@ public final class Labels implements Iterable<Label>, Comparable<Labels> {
         out.writeBytes(bytes);
     }
 
+    /** Any text but the empty one names a label, unless it is not UTF-8. */
+    public static boolean isValidName(String name) {
+        return !name.isEmpty() && GoStrings.isValidUtf8(name);
+    }
+
     /** {@code [a-zA-Z_][a-zA-Z0-9_]*}: a label name PromQL can write without quotes. */
     public static boolean isLegacyName(String name) {
         if (name.isEmpty()) {

@@ -4,11 +4,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
-public final class SqliteSliReads implements SliReads {
-    /** The start of the slice a time column falls in, in Unix seconds. */
-    public static String slice(String column, int bucketMinutes) {
-        int seconds = bucketMinutes * 60;
-        return "(CAST(strftime('%s', " + column + ") AS INTEGER) / " + seconds + ") * " + seconds;
+public final class EmbeddedSliReads implements SliReads {
+    private final EmbeddedDialect dialect;
+    private final EmbeddedSpanReads spans;
+
+    public EmbeddedSliReads(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+        this.spans = new EmbeddedSpanReads(dialect);
     }
 
     /** The rows of a query with the columns {@code bucket}, {@code total} and {@code good}. */
@@ -21,8 +23,8 @@ public final class SqliteSliReads implements SliReads {
     }
 
     /** A retried export stores a row again under the same id, so ids are counted. */
-    private static Sql countIds(String timeColumn, int bucketMinutes, Sql good) {
-        return Sql.of("SELECT " + slice(timeColumn, bucketMinutes) + " AS bucket, COUNT(DISTINCT id) AS total,"
+    private Sql countIds(String timeColumn, int bucketMinutes, Sql good) {
+        return Sql.of("SELECT " + dialect.bucket(timeColumn, bucketMinutes * 60L) + " AS bucket, COUNT(DISTINCT id) AS total,"
                 + " COUNT(DISTINCT CASE WHEN ").add(good).add(" THEN id END) AS good FROM ");
     }
 
@@ -44,8 +46,8 @@ public final class SqliteSliReads implements SliReads {
     @Override
     public List<SliBucket> spans(SpanSearch search, Long maxDuration, int bucketMinutes) {
         Sql good = maxDuration == null ? Sql.of("status_code != 2") : fastEnough(maxDuration);
-        return read(Sql.of("SELECT " + slice("recorded_at", bucketMinutes) + " AS bucket, COUNT(*) AS total, SUM(CASE WHEN ")
-                .add(good).add(" THEN 1 ELSE 0 END) AS good FROM ").add(SqliteSpanReads.matching(search)),
+        return read(Sql.of("SELECT " + dialect.bucket("recorded_at", bucketMinutes * 60L) + " AS bucket, COUNT(*) AS total, SUM(CASE WHEN ")
+                .add(good).add(" THEN 1 ELSE 0 END) AS good FROM ").add(spans.matching(search)),
                 new Window(search.projectId(), search.from(), search.to()));
     }
 

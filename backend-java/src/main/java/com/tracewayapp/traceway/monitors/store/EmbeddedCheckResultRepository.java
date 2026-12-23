@@ -1,22 +1,43 @@
 package com.tracewayapp.traceway.monitors.store;
 
+import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
-import org.jdbi.v3.core.statement.SqlStatement;
-
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import com.tracewayapp.traceway.telemetry.store.RowWriter;
+import com.tracewayapp.traceway.telemetry.store.TableRows;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.jdbi.v3.core.statement.SqlStatement;
 
-/** The run history in the SQLite telemetry database. */
-public final class SqliteCheckResultRepository implements CheckResultRepository {
+/** The run history in an embedded telemetry database. */
+public final class EmbeddedCheckResultRepository implements CheckResultRepository {
     private static final String IN_RANGE = " FROM check_results WHERE project_id = :project_id AND recorded_at >= :from AND recorded_at <= :to";
 
+    private static final TableRows<CheckResult> ROWS = new TableRows<>("check_results", """
+            project_id, check_id, run_id, check_type, recorded_at, executed_at, status, latency_ms, status_code, \
+            error_message, executed_by, screenshot_key, output_key, tls_days_remaining""", r -> new Object[] {
+                r.projectId(), r.checkId(), r.runId(), r.checkType(), r.recordedAt(), r.executedAt(), r.status(), r.latencyMs(),
+                r.statusCode(), r.errorMessage(), r.executedBy(), r.screenshotKey(), r.outputKey(), r.tlsDaysRemaining()});
+
+    private final EmbeddedDialect dialect;
+
+    public EmbeddedCheckResultRepository(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+    }
+
+    /** Only SQLite makes a writer wait for another one, and only its statements take a limit. */
     @Override
     public void insert(CheckResult r, Duration limit) {
+        if (Db.telemetry().dialect() == Dialect.DUCKDB) {
+            RowWriter.of(Storage.DUCKDB).writeAll(ROWS, List.of(r));
+            return;
+        }
         Db.telemetry().withHandle(h -> h.createUpdate("""
                         INSERT INTO check_results (project_id, check_id, run_id, check_type, recorded_at, executed_at, status, latency_ms,
                             status_code, error_message, executed_by, screenshot_key, output_key, tls_days_remaining)
@@ -71,14 +92,15 @@ public final class SqliteCheckResultRepository implements CheckResultRepository 
 
     @Override
     public List<CheckResult.SeriesPoint> seriesByCheck(UUID projectId, int checkId, Instant from, Instant to, int intervalMinutes) {
-        return Db.telemetry().withHandle(h -> inRange(h.createQuery("""
-                SELECT (CAST(strftime('%s', recorded_at) AS INTEGER) / :seconds) * :seconds AS bucket, COUNT(*) AS total,
+        return Db.telemetry().withHandle(h -> inRange(h.createQuery("SELECT "
+                + dialect.bucket("recorded_at", intervalMinutes * 60L) + """
+                \sAS bucket, COUNT(*) AS total,
                     SUM(CASE WHEN status = 'up' THEN 1 ELSE 0 END) AS up,
                     SUM(CASE WHEN status = 'missed' THEN 1 ELSE 0 END) AS missed,
                     COALESCE(AVG(CASE WHEN status <> 'missed' THEN latency_ms END), 0) AS avg_latency_ms,
                     COALESCE(MAX(CASE WHEN status <> 'missed' THEN latency_ms END), 0) AS max_latency_ms""" + IN_RANGE
                 + " AND check_id = :check_id GROUP BY bucket ORDER BY bucket ASC"), projectId, from, to)
-                .bind("check_id", checkId).bind("seconds", intervalMinutes * 60L)
+                .bind("check_id", checkId)
                 .map((rs, ctx) -> new CheckResult.SeriesPoint(Instant.ofEpochSecond(rs.getLong("bucket")), rs.getLong("total"),
                         rs.getLong("up"), rs.getLong("missed"), rs.getDouble("avg_latency_ms"), rs.getDouble("max_latency_ms")))
                 .list());

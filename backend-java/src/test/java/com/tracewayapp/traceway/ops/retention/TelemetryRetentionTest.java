@@ -1,10 +1,9 @@
 package com.tracewayapp.traceway.ops.retention;
 
+import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.config.Storage;
-import com.tracewayapp.traceway.telemetry.store.EmbeddedRepositories;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.SqlTimes;
-import com.tracewayapp.traceway.monitors.MonitorDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,15 +16,20 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+@OnEmbeddedStores
 class TelemetryRetentionTest {
     @TempDir
     Path directory;
-    private MonitorDatabase database;
+    private final Storage storage;
+    private TelemetryDatabase database;
+
+    TelemetryRetentionTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void open() {
-        database = new MonitorDatabase(directory);
-        EmbeddedRepositories.register(Storage.SQLITE);
+        database = new TelemetryDatabase(directory, storage);
     }
 
     @AfterEach
@@ -35,7 +39,7 @@ class TelemetryRetentionTest {
 
     private static void log(Instant time) {
         Db.telemetry().useHandle(handle -> handle.createUpdate("INSERT INTO log_records (id, project_id, timestamp) VALUES (:id, :id, :time)")
-                .bind("id", UUID.randomUUID().toString()).bind("time", SqlTimes.fixedNano(time)).execute());
+                .bind("id", UUID.randomUUID().toString()).bind("time", time).execute());
     }
 
     private static int logs() {

@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.telemetry.read;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
 import com.tracewayapp.traceway.telemetry.model.SessionUpsert;
@@ -22,16 +24,22 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code session_repository_test.go}. */
+@OnEmbeddedStores
 class SessionReadsTest {
     private static final UUID PROJECT = UUID.randomUUID();
     private static final Page.Request FIRST = new Page.Request(1, 20);
 
     private final Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    private final Storage storage;
     private TelemetryDatabase database;
+
+    SessionReadsTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void open(@TempDir Path dir) {
-        database = new TelemetryDatabase(dir);
+        database = new TelemetryDatabase(dir, storage);
     }
 
     @AfterEach

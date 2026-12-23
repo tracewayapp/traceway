@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.store.LogRecordRepository;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code visitor_paths_test.go}. */
+@OnEmbeddedStores
 class VisitorPathsTest {
     private static final int DEFAULT_STEPS = 5;
     private static final String EVENT = VisitorPaths.EVENT_NAME;
@@ -29,11 +32,16 @@ class VisitorPathsTest {
     private final Instant from = Instant.now().truncatedTo(ChronoUnit.SECONDS).minusSeconds(3600);
     private final Instant to = from.plusSeconds(1800);
     private final List<LogRecord> logs = new ArrayList<>();
+    private final Storage storage;
     private TelemetryDatabase database;
+
+    VisitorPathsTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void open(@TempDir Path dir) {
-        database = new TelemetryDatabase(dir);
+        database = new TelemetryDatabase(dir, storage);
     }
 
     @AfterEach

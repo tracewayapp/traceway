@@ -20,6 +20,7 @@ import javax.sql.DataSource;
 import java.io.Closeable;
 import java.io.IOException;
 import java.lang.reflect.Type;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
@@ -117,7 +118,8 @@ public final class Database implements Closeable {
     private static void configure(Jdbi jdbi, Dialect dialect, TimeText timeText) {
         jdbi.registerArgument(new InstantArgumentFactory(dialect, timeText));
         jdbi.registerArgument(new UuidArgumentFactory(dialect));
-        jdbi.registerColumnMapper(Instant.class, (rs, col, ctx) -> instant(rs.getObject(col)));
+        jdbi.registerColumnMapper(Instant.class, (rs, col, ctx) ->
+                instant(dialect == Dialect.DUCKDB ? rs.getObject(col, LocalDateTime.class) : rs.getObject(col)));
         jdbi.registerColumnMapper(UUID.class, (rs, col, ctx) -> uuid(rs.getObject(col)));
         jdbi.registerColumnMapper(STRING_LIST, (ColumnMapper<List<String>>) (rs, col, ctx) -> stringList(rs.getString(col)));
         jdbi.registerColumnMapper(new GenericType<Map<String, String>>() {}, (rs, col, ctx) -> stringMap(rs.getString(col)));
@@ -141,6 +143,15 @@ public final class Database implements Closeable {
             case byte[] b -> SqlTimes.parse(new String(b, java.nio.charset.StandardCharsets.UTF_8));
             default -> SqlTimes.parse(v.toString());
         };
+    }
+
+    /**
+     * A time column of an embedded telemetry store. DuckDB's {@link Timestamp} passes through the time zone of the JVM and
+     * loses the hour a clock change skips, so its times are read without one.
+     */
+    public static Instant storedInstant(ResultSet row, String column) throws SQLException {
+        Object value = row.getObject(column);
+        return instant(value instanceof Timestamp ? row.getObject(column, LocalDateTime.class) : value);
     }
 
     public static UUID uuid(Object v) {

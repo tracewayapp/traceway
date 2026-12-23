@@ -9,8 +9,6 @@ import java.util.Map;
 public final class Percentiles {
     private Percentiles() {}
 
-    static final double[] NONE = {};
-
     /** 0 without values. */
     public static double of(double[] sorted, double quantile) {
         if (sorted.length == 0) {
@@ -53,27 +51,5 @@ public final class Percentiles {
             values.forEach((key, items) -> result.put(key, items.sorted()));
             return result;
         }
-    }
-
-    /** The {@code duration} of every row, per value of its {@code name} column. */
-    static Map<String, double[]> durationsByName(Sql query) {
-        return query.read(rows -> {
-            Row row = new Row(rows);
-            Grouped<String> grouped = new Grouped<>();
-            while (rows.next()) {
-                grouped.add(row.text("name"), row.decimal("duration"));
-            }
-            return grouped.sorted();
-        });
-    }
-
-    static double[] durations(Sql query) {
-        return query.read(rows -> {
-            Grouped<String> grouped = new Grouped<>();
-            while (rows.next()) {
-                grouped.add("", rows.getDouble(1));
-            }
-            return grouped.sorted().getOrDefault("", NONE);
-        });
     }
 }

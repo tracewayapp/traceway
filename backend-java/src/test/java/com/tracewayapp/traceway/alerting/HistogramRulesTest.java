@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRule;
 import com.tracewayapp.traceway.json.RawJson;
@@ -20,14 +22,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code metric_histogram_sqlite_test.go}. */
+@OnEmbeddedStores
 class HistogramRulesTest {
     private static final String LCP = "browser.web_vital.lcp";
     private TestServer server;
+    private final Storage storage;
     private int channel;
+
+    HistogramRulesTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void start(@TempDir Path dir) throws Exception {
-        server = new TestServer(dir, Map.of());
+        server = new TestServer(storage, dir, Map.of());
         channel = server.channel("slack", "{\"webhookUrl\":\"https://hooks.example.com/x\"}");
     }
 

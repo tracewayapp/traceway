@@ -17,12 +17,18 @@ import java.util.TreeSet;
 import java.util.function.Function;
 
 /** The embedded stores keep dimensions and buckets as JSON, so rows are merged here and not in SQL. */
-public final class SqliteHistogramReads implements HistogramReads {
+public final class EmbeddedHistogramReads implements HistogramReads {
     private static final int MAX_EXEMPLARS = 50;
-    private static final String DIM = "json_extract(dims, '$.\"' || ? || '\"')";
     /** Rows older than the weight column have no weights, so they are read as sampled at the largest weight. */
     private static final String SELECT = "SELECT grain_seconds, recorded_at, dims, cnt, total, min_val, max_val, zero_cnt, buckets, "
             + "CASE WHEN weight_squares > 0 THEN weight_squares ELSE cnt * 1000 END AS weight_squares FROM metric_histograms WHERE ";
+
+    /** The value of a dimension; the key is a parameter. */
+    private final String dim;
+
+    public EmbeddedHistogramReads(EmbeddedDialect dialect) {
+        dim = dialect.entry("dims");
+    }
 
     @Override
     public HistogramSeries.Result query(Window window, String name, int intervalMinutes, Map<String, String> tagFilters,
@@ -57,13 +63,13 @@ public final class SqliteHistogramReads implements HistogramReads {
         return window.where().add(" AND name = ?", name);
     }
 
-    private static Sql matching(Map<String, String> tagFilters) {
+    private Sql matching(Map<String, String> tagFilters) {
         Sql sql = Sql.of("");
         new TreeMap<>(tagFilters).forEach((key, value) -> {
             if (value.isEmpty()) {
-                sql.add(" AND COALESCE(" + DIM + ", '') = ''", key);
+                sql.add(" AND COALESCE(" + dim + ", '') = ''", key);
             } else {
-                sql.add(" AND " + DIM + " = ?", key, value);
+                sql.add(" AND " + dim + " = ?", key, value);
             }
         });
         return sql;
@@ -80,7 +86,7 @@ public final class SqliteHistogramReads implements HistogramReads {
 
     @Override
     public List<String> tagValues(Window window, String metricName, String tagKey) {
-        return Sql.of("SELECT DISTINCT " + DIM + " AS v FROM metric_histograms WHERE ", tagKey).add(named(window, metricName))
+        return Sql.of("SELECT DISTINCT " + dim + " AS v FROM metric_histograms WHERE ", tagKey).add(named(window, metricName))
                 .add(" ORDER BY v ASC").list(row -> row.text("v").isEmpty() ? null : row.text("v"));
     }
 

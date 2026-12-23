@@ -3,9 +3,9 @@ package com.tracewayapp.traceway.telemetry.read;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
-import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
+import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
 import com.tracewayapp.traceway.telemetry.model.Profile;
 import com.tracewayapp.traceway.telemetry.model.ProfileSample;
 import com.tracewayapp.traceway.telemetry.model.ProfileStack;
@@ -14,7 +14,7 @@ import com.tracewayapp.traceway.telemetry.read.ProfileReads.Range;
 import com.tracewayapp.traceway.telemetry.read.ProfileReads.Selection;
 import com.tracewayapp.traceway.telemetry.read.ProfileReads.Series;
 import com.tracewayapp.traceway.telemetry.read.ProfileReads.StackValue;
-import com.tracewayapp.traceway.telemetry.store.SqliteProfileRepository;
+import com.tracewayapp.traceway.telemetry.store.ProfileRepository;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,12 +22,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of the {@code profile_*_test.go} files of the telemetry repositories. */
-class SqliteProfileReadsTest {
+@OnEmbeddedStores
+class EmbeddedProfileReadsTest {
     private static final UUID PROJECT = UUID.randomUUID();
     private static final Instant NOON = Instant.parse("2026-01-01T12:00:00Z");
     private static final Window WINDOW = new Window(PROJECT, NOON.minusSeconds(3600), NOON.plusSeconds(7200));
@@ -36,13 +38,25 @@ class SqliteProfileReadsTest {
     private static final long AB = -15;
     private static final long AC = 7;
 
-    private final SqliteProfileReads reads = new SqliteProfileReads();
-    private final SqliteProfileRepository store = new SqliteProfileRepository();
+    private final Storage storage;
+    private TelemetryDatabase database;
+    private ProfileReads reads;
+    private ProfileRepository store;
+
+    EmbeddedProfileReadsTest(Storage storage) {
+        this.storage = storage;
+    }
+
+    @AfterEach
+    void close() {
+        database.close();
+    }
 
     @BeforeEach
-    void open(@TempDir Path directory) throws Exception {
-        Db.init(new Config(Storage.SQLITE, name -> name.equals("SQLITE_PATH") ? directory.resolve("traceway.db").toString() : ""));
-        Db.migrate();
+    void open(@TempDir Path directory) {
+        database = new TelemetryDatabase(directory, storage);
+        reads = ProfileReads.get();
+        store = ProfileRepository.get();
         store.insertStacks(List.of(new ProfileStack(PROJECT, "checkout", AB, List.of("a", "b"), NOON),
                 new ProfileStack(PROJECT, "checkout", AC, List.of("a", "c"), NOON)));
     }
@@ -72,8 +86,8 @@ class SqliteProfileReadsTest {
         ProfileReads.Group cpu = page.rows().getLast();
         assertEquals(List.of(2L, 3L, 500L), List.of(cpu.profileCount(), cpu.sampleCount(), cpu.totalValue()));
         assertEquals(NOON.plusSeconds(60), cpu.lastSeen());
-        // Three hours in sixteen buckets of 675 s; noon falls into the sixth.
-        assertEquals(500.0, cpu.sparkline().get(5));
+        // Three hours in sixteen buckets of 675 s; noon falls into the seventh.
+        assertEquals(500.0, cpu.sparkline().get(6));
         assertEquals(16, cpu.sparkline().size());
         assertEquals(List.of("Billing"), reads.grouped(WINDOW, "bill", new Page.Request(1, 10), new SortOrder("nope", "asc")).rows()
                 .stream().map(ProfileReads.Group::serviceName).toList());

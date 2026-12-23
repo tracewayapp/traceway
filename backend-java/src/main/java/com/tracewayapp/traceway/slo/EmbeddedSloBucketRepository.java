@@ -1,37 +1,34 @@
 package com.tracewayapp.traceway.slo;
 
-import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedSliReads;
 import com.tracewayapp.traceway.telemetry.read.Row;
 import com.tracewayapp.traceway.telemetry.read.SliBucket;
 import com.tracewayapp.traceway.telemetry.read.Sql;
-import com.tracewayapp.traceway.telemetry.read.SqliteSliReads;
+import com.tracewayapp.traceway.telemetry.store.EmbeddedInserts;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import org.jdbi.v3.core.statement.PreparedBatch;
 
-final class SqliteSloBucketRepository implements SloBucketRepository {
+final class EmbeddedSloBucketRepository implements SloBucketRepository {
     private static final String IN_RANGE = " FROM slo_buckets WHERE project_id = ? AND slo_id = ? AND bucket_start >= ?"
             + " AND bucket_start < ?";
 
+    private final EmbeddedDialect dialect;
+
+    EmbeddedSloBucketRepository(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+    }
+
     @Override
     public void upsert(List<Slice> slices, Instant computedAt) {
-        if (slices.isEmpty()) {
-            return;
-        }
-        Db.telemetry().inTransaction(tx -> {
-            PreparedBatch batch = tx.prepareBatch("""
-                    INSERT INTO slo_buckets (project_id, slo_id, bucket_start, good, total, computed_at)
-                    VALUES (:project, :slo, :start, :good, :total, :computed_at)
-                    ON CONFLICT(project_id, slo_id, bucket_start) DO UPDATE SET
-                        good = excluded.good, total = excluded.total, computed_at = excluded.computed_at""");
-            for (Slice slice : slices) {
-                batch.bind("project", slice.projectId()).bind("slo", slice.sloId()).bind("start", slice.events().bucket())
-                        .bind("good", slice.events().good()).bind("total", slice.events().total()).bind("computed_at", computedAt).add();
-            }
-            return batch.execute().length;
-        });
+        EmbeddedInserts.run("""
+                INSERT INTO slo_buckets (project_id, slo_id, bucket_start, good, total, computed_at) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(project_id, slo_id, bucket_start) DO UPDATE SET
+                    good = excluded.good, total = excluded.total, computed_at = excluded.computed_at""", slices,
+                slice -> new Object[] {slice.projectId(), slice.sloId(), slice.events().bucket(), slice.events().good(),
+                    slice.events().total(), computedAt});
     }
 
     @Override
@@ -56,7 +53,7 @@ final class SqliteSloBucketRepository implements SloBucketRepository {
 
     @Override
     public List<SliBucket> series(UUID projectId, int sloId, Instant from, Instant to, int intervalMinutes) {
-        return SqliteSliReads.read(Sql.of("SELECT " + SqliteSliReads.slice("bucket_start", intervalMinutes) + " AS bucket,"
+        return EmbeddedSliReads.read(Sql.of("SELECT " + dialect.bucket("bucket_start", intervalMinutes * 60L) + " AS bucket,"
                 + " SUM(good) AS good, SUM(total) AS total" + IN_RANGE + " GROUP BY bucket ORDER BY bucket ASC", projectId, sloId,
                 from, to), from, to);
     }

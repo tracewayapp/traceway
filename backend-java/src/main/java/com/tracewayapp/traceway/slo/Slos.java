@@ -2,9 +2,12 @@ package com.tracewayapp.traceway.slo;
 
 import com.tracewayapp.traceway.alerting.SloAlertSource;
 import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedSliReads;
 import com.tracewayapp.traceway.telemetry.read.SliReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteSliReads;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -19,8 +22,11 @@ public final class Slos {
 
     public static void init(Config config) {
         Repositories.register(SloRepository.class, new SqlSloRepository());
-        Repositories.register(SloBucketRepository.class, new SqliteSloBucketRepository());
-        Repositories.register(SliReads.class, new SqliteSliReads());
+        if (Db.storage() != Storage.PGCH) {
+            EmbeddedDialect dialect = EmbeddedDialect.of(Db.storage());
+            Repositories.register(SloBucketRepository.class, new EmbeddedSloBucketRepository(dialect));
+            Repositories.register(SliReads.class, new EmbeddedSliReads(dialect));
+        }
         SloAlertSource.register(new AlertSource());
         worker = new SloWorker(config);
     }

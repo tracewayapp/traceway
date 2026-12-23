@@ -2,12 +2,14 @@ package com.tracewayapp.traceway.alerting;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.alerting.EventAlerts.ReportedException;
+import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.SqlTimes;
+import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.telemetry.Impact;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -26,16 +28,25 @@ import org.jdbi.v3.core.result.ResultIterator;
 import org.jdbi.v3.core.statement.Query;
 import org.jdbi.v3.core.statement.SqlStatement;
 
-final class SqliteAlertReads implements AlertReads {
+final class EmbeddedAlertReads implements AlertReads {
     private static final Map<String, Double> QUANTILES = Map.of("p50", 0.5, "p75", 0.75, "p90", 0.9, "p95", 0.95, "p99", 0.99);
     private static final String IN_WINDOW = " WHERE project_id = :project_id AND recorded_at >= :from AND recorded_at <= :to";
     private static final Duration TRACE_WINDOW = Duration.ofHours(24);
     private static final int MAX_OWNER_DEPTH = 10000;
 
-    /** Window bounds are the trimmed RFC 3339 text the Go server compares with. */
+    private final EmbeddedDialect dialect;
+
+    EmbeddedAlertReads(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+    }
+
     private static Query in(Query q, Window w) {
-        return q.bind("project_id", w.projectId().toString()).bind("from", GoJson.formatTime(w.from()))
-                .bind("to", GoJson.formatTime(w.to()));
+        return q.bind("project_id", w.projectId().toString()).bind("from", bound(w.from())).bind("to", bound(w.to()));
+    }
+
+    /** On SQLite the trimmed RFC 3339 text the Go server compares with, on DuckDB the time itself. */
+    static Object bound(Instant time) {
+        return Db.telemetry().dialect() == Dialect.SQLITE ? GoJson.formatTime(time) : time;
     }
 
     private static String named(String column, String value) {
@@ -119,8 +130,15 @@ final class SqliteAlertReads implements AlertReads {
         };
         return Db.telemetry().withHandle(h -> h.createQuery("SELECT MAX(recorded_at) FROM " + table
                 + " WHERE project_id = :project_id").bind("project_id", projectId.toString())
-                .map((rs, ctx) -> Optional.ofNullable(SqlTimes.parse(rs.getString(1)))).one()).orElse(null);
+                .mapTo(Instant.class).findOne()).orElse(null);
     }
+
+    private static final String NEAREST_P99 = "SELECT endpoint, duration FROM (SELECT endpoint, duration,"
+            + " ROW_NUMBER() OVER (PARTITION BY endpoint ORDER BY duration) AS rn,"
+            + " COUNT(*) OVER (PARTITION BY endpoint) AS cnt FROM endpoints_v2" + IN_WINDOW + " AND is_stream = 0)"
+            + " WHERE rn = CAST(0.99 * (cnt - 1) AS INTEGER) + 1";
+    private static final String INTERPOLATED_P99 = "SELECT endpoint, CAST(quantile_cont(duration, 0.99) AS BIGINT) AS duration"
+            + " FROM endpoints_v2" + IN_WINDOW + " AND is_stream = 0 GROUP BY endpoint";
 
     @Override
     public List<Impact.Input> impact(UUID projectId, long minRequests, Instant now) {
@@ -145,14 +163,20 @@ final class SqliteAlertReads implements AlertReads {
                 return List.of();
             }
             Map<String, Long> p99 = new HashMap<>();
-            in(h.createQuery("SELECT endpoint, duration FROM (SELECT endpoint, duration,"
-                    + " ROW_NUMBER() OVER (PARTITION BY endpoint ORDER BY duration) AS rn,"
-                    + " COUNT(*) OVER (PARTITION BY endpoint) AS cnt FROM endpoints_v2" + IN_WINDOW + " AND is_stream = 0)"
-                    + " WHERE rn = CAST(0.99 * (cnt - 1) AS INTEGER) + 1"), w).mapTo(P99.class)
+            in(h.createQuery(Db.telemetry().dialect() == Dialect.DUCKDB ? INTERPOLATED_P99 : NEAREST_P99), w).mapTo(P99.class)
                     .forEach(p -> p99.put(p.endpoint, p.duration));
             return counts.stream().map(c -> new Impact.Input(c.endpoint, c.total, c.satisfied, c.tolerating, c.bad,
                     c.clientErrors, p99.getOrDefault(c.endpoint, 0L), c.offsetMs)).toList();
         });
+    }
+
+    /** The value of an entry of a JSON column, whose key is the named parameter. */
+    private String entry(String column, String parameter) {
+        return dialect.entry(column).replace("?", ":" + parameter);
+    }
+
+    private String tag(String parameter) {
+        return entry("tags", parameter);
     }
 
     @Override
@@ -160,7 +184,7 @@ final class SqliteAlertReads implements AlertReads {
         Map<String, String> args = new HashMap<>();
         List<String> parts = new ArrayList<>();
         for (int i = 0; i < cfg.groupBy().size(); i++) {
-            parts.add("COALESCE(json_extract(tags, '$.\"' || :group" + i + " || '\"'), '')");
+            parts.add("COALESCE(" + tag("group" + i) + ", '')");
             args.put("group" + i, cfg.groupBy().get(i));
         }
         String key = parts.isEmpty() ? "''" : String.join(" || :separator || ", parts);
@@ -170,7 +194,7 @@ final class SqliteAlertReads implements AlertReads {
         StringBuilder where = new StringBuilder(IN_WINDOW).append(" AND name = :name");
         int n = 0;
         for (Map.Entry<String, String> tag : new TreeMap<>(cfg.tags()).entrySet()) {
-            where.append(" AND json_extract(tags, '$.\"' || :tag").append(n).append(" || '\"') = :value").append(n);
+            where.append(" AND ").append(tag("tag" + n)).append(" = :value").append(n);
             args.put("tag" + n, tag.getKey());
             args.put("value" + n++, tag.getValue());
         }
@@ -244,22 +268,22 @@ final class SqliteAlertReads implements AlertReads {
                                            List<String> groupBy) {
         // Rows older than the weight column have no weights, so they are read as sampled at the largest weight.
         StringBuilder sql = new StringBuilder("SELECT recorded_at, dims, cnt, total, min_val, max_val, zero_cnt, buckets,"
-                + " CASE WHEN weight_squares > 0 THEN weight_squares ELSE cnt * 1000 END FROM metric_histograms"
+                + " CASE WHEN weight_squares > 0 THEN weight_squares ELSE cnt * 1000 END AS weight_squares FROM metric_histograms"
                 + " WHERE project_id = :project_id AND name = :name AND recorded_at >= :from AND recorded_at <= :to");
         List<String> keys = new ArrayList<>(new TreeMap<>(tags).keySet());
         for (int i = 0; i < keys.size(); i++) {
-            sql.append(" AND COALESCE(json_extract(dims, '$.\"' || :tag").append(i).append(" || '\"'), '') = :value").append(i);
+            sql.append(" AND COALESCE(").append(entry("dims", "tag" + i)).append(", '') = :value").append(i);
         }
         HistogramSeries.Collector series = new HistogramSeries.Collector(intervalMinutes, groupBy);
         Db.telemetry().useHandle(h -> {
             Query q = h.createQuery(sql.toString()).bind("project_id", w.projectId().toString()).bind("name", metric)
-                    .bind("from", SqlTimes.fixedNano(w.from())).bind("to", SqlTimes.fixedNano(w.to()));
+                    .bind("from", w.from()).bind("to", w.to());
             for (int i = 0; i < keys.size(); i++) {
                 q.bind("tag" + i, keys.get(i)).bind("value" + i, tags.get(keys.get(i)));
             }
             q.map((rs, ctx) -> {
                 try {
-                    series.add(SqlTimes.parse(rs.getString(1)), dims(rs.getString(2)), Histogram.restore(rs.getDouble(3),
+                    series.add(Database.storedInstant(rs, "recorded_at"), dims(rs.getString(2)), Histogram.restore(rs.getDouble(3),
                             rs.getDouble(4), rs.getDouble(5), rs.getDouble(6), rs.getDouble(7), rs.getString(8), rs.getDouble(9)));
                 } catch (IOException e) {
                     throw new IllegalStateException("metric_histograms buckets: " + e.getMessage(), e);
@@ -301,7 +325,7 @@ final class SqliteAlertReads implements AlertReads {
                         + " server_name, recorded_at FROM exceptions_v2" + OF_HASH + " ORDER BY recorded_at DESC LIMIT 1")
                 .bind("project_id", projectId.toString()).bind("hash", hash)
                 .map((rs, ctx) -> new ReportedException(UUID.fromString(rs.getString("id")), projectId, rs.getString("trace_id"),
-                        rs.getString("span_id"), hash, rs.getString("stack_trace"), SqlTimes.parse(rs.getString("recorded_at")),
+                        rs.getString("span_id"), hash, rs.getString("stack_trace"), Database.storedInstant(rs, "recorded_at"),
                         attributes(rs.getString("attributes")), rs.getString("app_version"), rs.getString("server_name")))
                 .findFirst());
     }
@@ -344,7 +368,9 @@ final class SqliteAlertReads implements AlertReads {
                 return own == null ? Owner.NONE : own;
             }
             Map<String, String> parents = new HashMap<>();
-            near(h.createQuery("SELECT span_id, parent_span_id FROM spans_v2" + TRACE + " AND parent_span_id <> ''"), e)
+            // The one index DuckDB has on spans.
+            String traceKey = Db.telemetry().dialect() == Dialect.DUCKDB ? " AND trace_key = :project_id || ':' || :trace_id" : "";
+            near(h.createQuery("SELECT span_id, parent_span_id FROM spans_v2" + TRACE + traceKey + " AND parent_span_id <> ''"), e)
                     .mapTo(Parent.class).forEach(p -> parents.put(p.spanId, p.parentSpanId));
             Set<String> visited = new HashSet<>(Set.of(e.spanId()));
             String current = parents.get(e.spanId());
@@ -364,8 +390,8 @@ final class SqliteAlertReads implements AlertReads {
 
     private static Query near(Query q, ReportedException e) {
         return q.bind("project_id", e.projectId().toString()).bind("trace_id", e.traceId())
-                .bind("from", SqlTimes.fixedNano(e.recordedAt().minus(TRACE_WINDOW)))
-                .bind("to", SqlTimes.fixedNano(e.recordedAt().plus(TRACE_WINDOW)));
+                .bind("from", e.recordedAt().minus(TRACE_WINDOW))
+                .bind("to", e.recordedAt().plus(TRACE_WINDOW));
     }
 
     @Override
@@ -376,7 +402,7 @@ final class SqliteAlertReads implements AlertReads {
             Db.telemetry().useHandle(h -> h.createQuery("SELECT conversation_id, SUM(total_cost) AS total_cost FROM ai_traces_v2"
                             + " WHERE project_id = :project_id AND recorded_at >= :since AND conversation_id IN (<ids>)"
                             + " GROUP BY conversation_id").bind("project_id", projectId.toString())
-                    .bind("since", SqlTimes.fixedNano(since)).bindList("ids", conversationIds).mapTo(Cost.class)
+                    .bind("since", since).bindList("ids", conversationIds).mapTo(Cost.class)
                     .forEach(c -> out.put(c.conversationId, c.totalCost)));
         }
         return out;

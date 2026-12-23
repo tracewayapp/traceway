@@ -12,12 +12,18 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-public final class SqliteTaskReads implements TaskReads {
+public final class EmbeddedTaskReads implements TaskReads {
     private static final String COLUMNS = "id, project_id, task_name, duration, recorded_at, client_ip, attributes, app_version,"
             + " server_name, trace_id, span_id, parent_span_id";
     private static final Set<String> SORTABLE = Set.of("recorded_at", "duration");
     /** The orders that need every group's percentiles before a page can be cut. */
     private static final Set<String> SORTED_BY_PERCENTILE = Set.of("p50_duration", "p95_duration", "impact");
+
+    private final EmbeddedDialect dialect;
+
+    public EmbeddedTaskReads(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+    }
 
     private static Task task(Row row, boolean isRoot) throws SQLException {
         return new Task(row.uuid("id"), row.uuid("project_id"), row.text("task_name"), row.number("duration"),
@@ -68,10 +74,10 @@ public final class SqliteTaskReads implements TaskReads {
         if (!sortHere) {
             ofGroups.add(" AND task_name IN ").addIn(groups.stream().map(Group::name).toList());
         }
-        Map<String, double[]> durations = Percentiles.durationsByName(ofGroups);
+        Map<String, double[]> percentiles = dialect.percentilesByName(ofGroups, 0.5, 0.95);
         List<Stats> stats = groups.stream().map(group -> {
-            double[] sorted = durations.getOrDefault(group.name, Percentiles.NONE);
-            return new Stats(group.name, group.count, (long) Percentiles.of(sorted, 0.5), (long) Percentiles.of(sorted, 0.95),
+            double[] own = percentiles.getOrDefault(group.name, new double[2]);
+            return new Stats(group.name, group.count, (long) own[0], (long) own[1],
                     (long) group.avgDuration, group.lastSeen, group.hasRoot, group.hasNonRoot);
         }).collect(Collectors.toList());
         if (!sortHere) {
@@ -90,10 +96,10 @@ public final class SqliteTaskReads implements TaskReads {
     @Override
     public DetailStats stats(Window window, String task) {
         Sql where = window.where().add(" AND task_name = ?", task);
-        double[] durations = Percentiles.durations(select("duration", where));
+        double[] percentiles = dialect.percentiles(select("duration", where), 0.5, 0.95, 0.99);
         return select("COUNT(*) AS count, COALESCE(AVG(duration) / 1000000.0, 0) AS avg_ms", where)
-                .first(row -> new DetailStats(row.number("count"), row.decimal("avg_ms"), Percentiles.of(durations, 0.5) / 1e6,
-                        Percentiles.of(durations, 0.95) / 1e6, Percentiles.of(durations, 0.99) / 1e6,
+                .first(row -> new DetailStats(row.number("count"), row.decimal("avg_ms"), percentiles[0] / 1e6,
+                        percentiles[1] / 1e6, percentiles[2] / 1e6,
                         row.number("count") / window.minutes()));
     }
 

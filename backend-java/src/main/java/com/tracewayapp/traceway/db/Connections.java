@@ -9,6 +9,8 @@ import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
 
 import javax.sql.DataSource;
+import java.io.Closeable;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -126,7 +128,7 @@ public final class Connections {
     }
 
     /** A DuckDB database: {@link #primary()} is the connection Appenders are created from. */
-    public static final class DuckDb extends DatabaseHolder {
+    public static final class DuckDb extends DatabaseHolder implements Closeable {
         /** @param type as DuckDB names it, such as VARCHAR; @param required whether it refuses NULL */
         public record Column(String name, String type, boolean required) {}
 
@@ -143,6 +145,17 @@ public final class Connections {
         /** The database file; the write-ahead log is next to it with {@code .wal} appended. */
         public String path() {
             return path;
+        }
+
+        /** The database file is released once every connection from {@link #connect} is closed too. */
+        @Override
+        public void close() throws IOException {
+            try {
+                database().close();
+                primary.close();
+            } catch (SQLException e) {
+                throw new IOException(e);
+            }
         }
 
         /** A fresh connection to the same database, for an Appender ({@code DuckDBConnector.Connect}). */

@@ -10,13 +10,26 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 
-public final class SqliteMetricReads implements MetricReads {
+public final class EmbeddedMetricReads implements MetricReads {
     /** How far before the range a rate looks for the sample its first increase is counted from. */
     private static final Duration RATE_LOOKBACK = Duration.ofMinutes(10);
-    private static final String SERVER = "json_extract(tags, '$.server_name')";
-    private static final String HAS_SERVER = " AND " + SERVER + " IS NOT NULL AND " + SERVER + " != ''";
+
+    private final EmbeddedDialect dialect;
+    private final String server;
+    private final String hasServer;
     /** A tag's value; the key is a parameter. */
-    static final String TAG = "json_extract(tags, '$.\"' || ? || '\"')";
+    private final String tag;
+
+    public EmbeddedMetricReads(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+        server = dialect.serverName();
+        hasServer = " AND " + server + " IS NOT NULL AND " + server + " != ''";
+        tag = dialect.entry("tags");
+    }
+
+    private String bucket(int intervalMinutes) {
+        return dialect.bucket("recorded_at", intervalMinutes * 60L) + " AS bucket";
+    }
 
     @Override
     public double average(Window window, String metric) {
@@ -26,15 +39,15 @@ public final class SqliteMetricReads implements MetricReads {
 
     @Override
     public List<String> servers(Window window) {
-        return Sql.of("SELECT DISTINCT " + SERVER + " AS server FROM metric_points WHERE ").add(window.where())
-                .add(HAS_SERVER + " ORDER BY server ASC").list(row -> row.text("server"));
+        return Sql.of("SELECT DISTINCT " + server + " AS server FROM metric_points WHERE ").add(window.where())
+                .add(hasServer + " ORDER BY server ASC").list(row -> row.text("server"));
     }
 
     @Override
     public List<ServerSample> latestPerServer(UUID projectId, String metric, Instant since) {
-        return Sql.of("SELECT server, value, recorded_at, tags FROM (SELECT " + SERVER + " AS server, value, recorded_at, tags,"
-                + " ROW_NUMBER() OVER (PARTITION BY " + SERVER + " ORDER BY recorded_at DESC) AS position FROM metric_points"
-                + " WHERE project_id = ? AND name = ? AND recorded_at >= ?" + HAS_SERVER + ") WHERE position = 1 ORDER BY server ASC",
+        return Sql.of("SELECT server, value, recorded_at, tags FROM (SELECT " + server + " AS server, value, recorded_at, tags,"
+                + " ROW_NUMBER() OVER (PARTITION BY " + server + " ORDER BY recorded_at DESC) AS position FROM metric_points"
+                + " WHERE project_id = ? AND name = ? AND recorded_at >= ?" + hasServer + ") AS samples WHERE position = 1 ORDER BY server ASC",
                 projectId, metric, since)
                 .list(row -> new ServerSample(row.text("server"), row.decimal("value"), row.time("recorded_at"), row.map("tags")));
     }
@@ -42,19 +55,19 @@ public final class SqliteMetricReads implements MetricReads {
     @Override
     public Map<String, List<TimePoint>> averagePerServer(Window window, String metric, int intervalMinutes,
                                                          Collection<String> servers) {
-        Sql query = Sql.of("SELECT " + TimePoint.bucket(intervalMinutes) + " AS bucket, " + SERVER + " AS server, avg(value) AS value"
+        Sql query = Sql.of("SELECT " + bucket(intervalMinutes) + ", " + server + " AS server, avg(value) AS value"
                 + " FROM metric_points WHERE ").add(window.where()).add(" AND name = ?", metric);
         if (servers.isEmpty()) {
-            query.add(HAS_SERVER);
+            query.add(hasServer);
         } else {
-            query.add(" AND " + SERVER + " IN ").addIn(servers);
+            query.add(" AND " + server + " IN ").addIn(servers);
         }
         return query.add(" GROUP BY bucket, server ORDER BY bucket ASC, server ASC").read(rows -> {
             Row row = new Row(rows);
             Map<String, List<TimePoint>> points = new LinkedHashMap<>();
             while (rows.next()) {
                 points.computeIfAbsent(row.text("server"), server -> new ArrayList<>())
-                        .add(new TimePoint(TimePoint.bucketTime(row), row.decimal("value")));
+                        .add(new TimePoint(EmbeddedDialect.bucketTime(row), row.decimal("value")));
             }
             return points;
         });
@@ -63,19 +76,18 @@ public final class SqliteMetricReads implements MetricReads {
     @Override
     public Map<List<String>, List<TimePoint>> series(Series series) {
         int groups = series.groupBy().size();
-        Sql query = Sql.of("SELECT " + TimePoint.bucket(series.intervalMinutes()) + " AS bucket, " + switch (series.aggregation()) {
+        Sql query = Sql.of("SELECT " + bucket(series.intervalMinutes()) + ", " + switch (series.aggregation()) {
             case AVERAGE -> "avg(value) AS value";
             case LARGEST -> "max(value) AS value";
-            // SQLite takes a bare column from the row that holds the maximum.
-            case LAST -> "value, max(recorded_at)";
+            case LAST -> dialect.latest("value", "recorded_at", "value");
         });
         StringBuilder columns = new StringBuilder();
         for (int i = 0; i < groups; i++) {
-            query.add(", " + TAG + " AS group_" + i, series.groupBy().get(i));
+            query.add(", " + tag + " AS group_" + i, series.groupBy().get(i));
             columns.append(", group_").append(i);
         }
         query.add(" FROM metric_points WHERE ").add(series.window().where()).add(" AND name = ?", series.metric());
-        series.tags().forEach((key, value) -> query.add(" AND " + TAG + " = ?", key, value));
+        series.tags().forEach((key, value) -> query.add(" AND " + tag + " = ?", key, value));
         return query.add(" GROUP BY bucket" + columns + " ORDER BY bucket ASC").read(rows -> {
             Row row = new Row(rows);
             Map<List<String>, List<TimePoint>> points = new LinkedHashMap<>();
@@ -86,7 +98,7 @@ public final class SqliteMetricReads implements MetricReads {
                 }
                 if (key.size() == groups) {
                     points.computeIfAbsent(key, group -> new ArrayList<>())
-                            .add(new TimePoint(TimePoint.bucketTime(row), row.decimal("value")));
+                            .add(new TimePoint(EmbeddedDialect.bucketTime(row), row.decimal("value")));
                 }
             }
             return points;
@@ -96,13 +108,13 @@ public final class SqliteMetricReads implements MetricReads {
     @Override
     public Groups query(Query q) {
         boolean grouped = !q.groupBy().isEmpty();
-        Sql sql = Sql.of("SELECT " + TimePoint.bucket(q.intervalMinutes()) + " AS bucket, ");
+        Sql sql = Sql.of("SELECT " + bucket(q.intervalMinutes()) + ", ");
         for (int i = 0; i < q.groupBy().size(); i++) {
-            sql.addIf(i > 0, " || ? || ", MetricGroups.SEPARATOR).add(TAG, q.groupBy().get(i));
+            sql.addIf(i > 0, " || ? || ", MetricGroups.SEPARATOR).add(tag, q.groupBy().get(i));
         }
         sql.addIf(grouped, " AS group_key, ").add(aggregate(q)).add(" FROM ").add(rows(q));
         for (Map.Entry<String, String> filter : new TreeMap<>(q.tagFilters()).entrySet()) {
-            sql.add(" AND " + TAG + " = ?", filter.getKey(), filter.getValue());
+            sql.add(" AND " + tag + " = ?", filter.getKey(), filter.getValue());
         }
         sql.add(" GROUP BY bucket").add(grouped ? ", group_key ORDER BY group_key ASC, bucket ASC" : " ORDER BY bucket ASC");
         // One group more than asked for, so that a cut is noticed.
@@ -119,7 +131,7 @@ public final class SqliteMetricReads implements MetricReads {
                     }
                     groups.put(key, points = new ArrayList<>());
                 }
-                points.add(new TimePoint(TimePoint.bucketTime(row), row.decimal("agg_value")));
+                points.add(new TimePoint(EmbeddedDialect.bucketTime(row), row.decimal("agg_value")));
             }
             return new Groups(groups, false);
         });
@@ -130,15 +142,14 @@ public final class SqliteMetricReads implements MetricReads {
         return stored == null ? MetricGroups.ALL : stored.isEmpty() ? MetricGroups.EMPTY : stored;
     }
 
-    private static Sql aggregate(Query q) {
+    private Sql aggregate(Query q) {
         return switch (q.aggregation()) {
             case "rate" -> Sql.of("sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) / ? AS agg_value", q.intervalMinutes() * 60.0);
             case "min" -> Sql.of("min(value) AS agg_value");
             case "max" -> Sql.of("max(value) AS agg_value");
             case "sum" -> Sql.of("sum(value) AS agg_value");
-            case "count" -> Sql.of("CAST(COUNT(*) AS REAL) AS agg_value");
-            // SQLite takes a bare column from the row that holds the group's max().
-            case "last" -> Sql.of("value AS agg_value, max(recorded_at) AS last_ts");
+            case "count" -> Sql.of("CAST(COUNT(*) AS DOUBLE) AS agg_value");
+            case "last" -> Sql.of(dialect.latest("value", "recorded_at", "agg_value"));
             default -> Sql.of("avg(value) AS agg_value");
         };
     }
@@ -150,7 +161,7 @@ public final class SqliteMetricReads implements MetricReads {
         }
         Window lookback = new Window(w.projectId(), w.from().minus(RATE_LOOKBACK), w.to());
         return Sql.of("(SELECT recorded_at, tags, value - lag(value) OVER (PARTITION BY tags ORDER BY recorded_at) AS delta FROM ")
-                .add(named(lookback, q.name())).add(") WHERE recorded_at >= ? AND delta IS NOT NULL", w.from());
+                .add(named(lookback, q.name())).add(") AS deltas WHERE recorded_at >= ? AND delta IS NOT NULL", w.from());
     }
 
     private static Sql named(Window window, String metricName) {
@@ -160,7 +171,7 @@ public final class SqliteMetricReads implements MetricReads {
     @Override
     public List<DiscoveredMetric> discover(Window window) {
         Map<String, List<String>> tagKeys = new LinkedHashMap<>();
-        Sql.of("SELECT name, j.key AS tag_key FROM metric_points LEFT JOIN json_each(tags) j WHERE ").add(window.where())
+        Sql.of("SELECT name, j.key AS tag_key FROM metric_points" + dialect.joinKeys("tags", "j") + " WHERE ").add(window.where())
                 .add(" GROUP BY name, j.key ORDER BY name ASC, j.key ASC")
                 .list(row -> {
                     List<String> keys = tagKeys.computeIfAbsent(row.text("name"), n -> new ArrayList<>());
@@ -172,8 +183,8 @@ public final class SqliteMetricReads implements MetricReads {
 
     @Override
     public List<String> tagValues(Window window, String metricName, String tagKey) {
-        return Sql.of("SELECT DISTINCT " + TAG + " AS tag_value FROM ", tagKey).add(named(window, metricName))
-                .add(" AND " + TAG + " IS NOT NULL AND " + TAG + " != '' ORDER BY tag_value ASC", tagKey, tagKey)
+        return Sql.of("SELECT DISTINCT " + tag + " AS tag_value FROM ", tagKey).add(named(window, metricName))
+                .add(" AND " + tag + " IS NOT NULL AND " + tag + " != '' ORDER BY tag_value ASC", tagKey, tagKey)
                 .list(row -> row.text("tag_value"));
     }
 }

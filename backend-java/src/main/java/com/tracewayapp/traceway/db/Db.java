@@ -29,6 +29,7 @@ public final class Db {
     /** {@code db.Init}: opens the main database, then the telemetry store of the storage combination. */
     public static void init(Config cfg) throws Exception {
         storage = cfg.storage;
+        duckDb = null;
         switch (cfg.storage) {
             case SQLITE -> {
                 main = cfg.dbType.equals("sqlite") ? Connections.openSqliteMain(cfg) : Connections.openPostgres(cfg);
@@ -54,6 +55,7 @@ public final class Db {
     public static void install(Database mainDb, Database telemetryDb, ClickHouse ch, Storage s) {
         main = mainDb;
         telemetry = telemetryDb;
+        duckDb = null;
         clickhouse = ch;
         storage = s;
     }

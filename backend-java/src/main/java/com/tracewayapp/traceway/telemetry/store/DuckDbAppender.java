@@ -101,12 +101,13 @@ public final class DuckDbAppender {
                 appender.appendDefault();
                 continue;
             }
+            boolean time = columns.get(i).type().equals("TIMESTAMP");
             switch (cells[i]) {
                 case null -> appender.appendNull();
                 case String text -> appender.append(text);
                 case Double number -> appender.append(number.doubleValue());
                 case byte[] bytes -> appender.append(bytes);
-                case Long number when columns.get(i).type().equals("TIMESTAMP") -> appender.appendEpochMicros(number);
+                case Long number when time -> appender.appendEpochMicros(number);
                 case Long number -> appender.append(number.longValue());
                 default -> throw new IllegalStateException("cannot append a " + cells[i].getClass());
             }

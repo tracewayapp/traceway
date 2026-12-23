@@ -12,13 +12,19 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
-public final class SqliteAiReads implements AiReads {
+public final class EmbeddedAiReads implements AiReads {
     private static final String COLUMNS = "id, project_id, recorded_at, duration, status_code, model, response_model, provider,"
             + " operation, input_tokens, output_tokens, total_tokens, cached_tokens, reasoning_tokens, input_cost, output_cost,"
             + " total_cost, trace_name, user_id, finish_reason, server_name, app_version, storage_key, attributes, trace_id,"
             + " span_id, parent_span_id, is_root, conversation_id, tool_call_count, tool_names, flagged, flagged_terms";
     private static final Set<String> SORTABLE = Set.of("recorded_at", "duration", "total_tokens", "total_cost", "input_tokens",
             "output_tokens");
+
+    private final EmbeddedDialect dialect;
+
+    public EmbeddedAiReads(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+    }
 
     private static AiTrace trace(Row row) throws SQLException {
         return new AiTrace(row.uuid("id"), row.uuid("project_id"), row.time("recorded_at"), row.number("duration"),
@@ -39,15 +45,15 @@ public final class SqliteAiReads implements AiReads {
     @Override
     public Page<Stats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
         Sql where = window.where().add(filter.and("", "trace_name"));
-        Map<String, double[]> durations = Percentiles.durationsByName(select("trace_name AS name, duration", where));
+        Map<String, double[]> percentiles = dialect.percentilesByName(select("trace_name AS name, duration", where), 0.5, 0.95);
         List<Stats> stats = select("""
                 trace_name, COUNT(*) AS count, AVG(duration) AS avg_duration, SUM(total_tokens) AS total_tokens,
                 SUM(total_cost) AS total_cost, AVG(input_tokens) AS avg_input_tokens, AVG(output_tokens) AS avg_output_tokens,
                 MAX(recorded_at) AS last_seen, MAX(is_root) AS has_root,
                 MAX(CASE WHEN is_root = 0 THEN 1 ELSE 0 END) AS has_non_root""", where).add(" GROUP BY trace_name").list(row -> {
-                    double[] sorted = durations.getOrDefault(row.text("trace_name"), Percentiles.NONE);
-                    return new Stats(row.text("trace_name"), row.number("count"), (long) Percentiles.of(sorted, 0.5),
-                            (long) Percentiles.of(sorted, 0.95), (long) row.decimal("avg_duration"), row.number("total_tokens"),
+                    double[] own = percentiles.getOrDefault(row.text("trace_name"), new double[2]);
+                    return new Stats(row.text("trace_name"), row.number("count"), (long) own[0],
+                            (long) own[1], (long) row.decimal("avg_duration"), row.number("total_tokens"),
                             row.decimal("total_cost"), row.decimal("avg_input_tokens"), row.decimal("avg_output_tokens"),
                             row.time("last_seen"), row.flag("has_root"), row.flag("has_non_root"));
                 });
@@ -72,19 +78,19 @@ public final class SqliteAiReads implements AiReads {
         long total = select("COUNT(*)", where).number();
         return new Page<>(select(COLUMNS, where)
                 .add(" ORDER BY " + order.column(SORTABLE, "recorded_at") + " " + order.keyword() + " LIMIT ? OFFSET ?",
-                        page.size(), page.offset()).list(SqliteAiReads::trace), total);
+                        page.size(), page.offset()).list(EmbeddedAiReads::trace), total);
     }
 
     @Override
     public DetailStats stats(Window window, String traceName) {
         Sql where = window.where().add(" AND trace_name = ?", traceName);
-        double[] durations = Percentiles.durations(select("CAST(duration AS REAL) / 1000000.0", where));
+        double[] percentiles = dialect.percentiles(select("CAST(duration AS DOUBLE) / 1000000.0 AS duration", where), 0.5, 0.95);
         return select("""
                 COUNT(*) AS count, COALESCE(AVG(duration) / 1000000.0, 0) AS avg_ms, COALESCE(SUM(total_tokens), 0) AS total_tokens,
                 COALESCE(SUM(total_cost), 0) AS total_cost, COALESCE(AVG(input_tokens), 0) AS avg_input_tokens,
                 COALESCE(AVG(output_tokens), 0) AS avg_output_tokens""", where)
-                .first(row -> new DetailStats(row.number("count"), row.decimal("avg_ms"), Percentiles.of(durations, 0.5),
-                        Percentiles.of(durations, 0.95), row.number("total_tokens"), row.decimal("total_cost"),
+                .first(row -> new DetailStats(row.number("count"), row.decimal("avg_ms"), percentiles[0],
+                        percentiles[1], row.number("total_tokens"), row.decimal("total_cost"),
                         row.decimal("avg_input_tokens"), row.decimal("avg_output_tokens"), row.number("count") / window.minutes()));
     }
 
@@ -94,14 +100,14 @@ public final class SqliteAiReads implements AiReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return Optional.ofNullable(select(COLUMNS, where).add(" LIMIT 1").first(SqliteAiReads::trace));
+        return Optional.ofNullable(select(COLUMNS, where).add(" LIMIT 1").first(EmbeddedAiReads::trace));
     }
 
     @Override
     public List<AiTrace> ofTrace(String traceId, List<UUID> projectIds, Instant recordedAt) {
         return select(COLUMNS, Sql.of("trace_id = ? AND project_id IN ", traceId).addIn(projectIds)
                 .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC")
-                .list(SqliteAiReads::trace);
+                .list(EmbeddedAiReads::trace);
     }
 
     private static Sql matchingCall(ConversationFilter filter) {
@@ -148,7 +154,7 @@ public final class SqliteAiReads implements AiReads {
     public List<AiTrace> ofConversation(UUID projectId, String conversationId, Instant from, Instant to) {
         return select(COLUMNS, Sql.of("project_id = ? AND conversation_id = ?", projectId, conversationId)
                 .addIf(from != null, " AND recorded_at >= ?", from).addIf(to != null, " AND recorded_at <= ?", to))
-                .add(" ORDER BY recorded_at ASC LIMIT 1000").list(SqliteAiReads::trace);
+                .add(" ORDER BY recorded_at ASC LIMIT 1000").list(EmbeddedAiReads::trace);
     }
 
     @Override

@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.SqlTimes;
 import com.tracewayapp.traceway.queries.text.GoSort;
 import com.tracewayapp.traceway.telemetry.Impact;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
@@ -8,14 +7,13 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-public final class SqliteEndpointReads implements EndpointReads {
+public final class EmbeddedEndpointReads implements EndpointReads {
     private static final String COLUMNS = "id, project_id, endpoint, duration, recorded_at, status_code, body_size, client_ip,"
             + " attributes, app_version, server_name, trace_id, span_id, parent_span_id";
     private static final Set<String> SORTABLE = Set.of("recorded_at", "duration", "status_code", "body_size");
@@ -41,6 +39,12 @@ public final class SqliteEndpointReads implements EndpointReads {
             LEFT JOIN slow_endpoints s ON e.endpoint = s.endpoint AND e.project_id = s.project_id
             WHERE e.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?""";
 
+    private final EmbeddedDialect dialect;
+
+    public EmbeddedEndpointReads(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+    }
+
     private record Group(String endpoint, long total, double avgDuration, Instant lastSeen, long offsetMs, long serverErrors,
                          long clientErrors, long satisfied, long tolerating, long bad, boolean isStream, boolean hasRoot,
                          boolean hasNonRoot) {
@@ -51,15 +55,15 @@ public final class SqliteEndpointReads implements EndpointReads {
                     row.flag("has_non_root"));
         }
 
-        Stats stats(double[] durations) {
+        Stats stats(double[] percentiles) {
             if (isStream) {
                 return new Stats(endpoint, total, 0, 0, 0, 0, lastSeen,
                         Impact.streamScore(endpoint, total, serverErrors, clientErrors),
                         Impact.streamReason(endpoint, total, serverErrors, clientErrors), true, hasRoot, hasNonRoot);
             }
-            double p99 = Percentiles.of(durations, 0.99);
+            double p99 = percentiles[2];
             Impact.Input input = new Impact.Input(endpoint, total, satisfied, tolerating, bad, clientErrors, p99, offsetMs);
-            return new Stats(endpoint, total, (long) Percentiles.of(durations, 0.5), (long) Percentiles.of(durations, 0.95),
+            return new Stats(endpoint, total, (long) percentiles[0], (long) percentiles[1],
                     (long) p99, (long) avgDuration, lastSeen, Impact.score(input), Impact.reason(input), false, hasRoot, hasNonRoot);
         }
     }
@@ -103,24 +107,24 @@ public final class SqliteEndpointReads implements EndpointReads {
         Sql where = window.where().add(" AND endpoint = ?", endpoint);
         String text = search.strip();
         where.addIf(!text.isEmpty(), " AND EXISTS (SELECT 1 FROM json_each(endpoints_v2.attributes) AS attr"
-                + " WHERE instr(lower(attr.value), lower(?)) > 0)", text);
+                + " WHERE instr(lower(" + dialect.eachText("attr") + "), lower(?)) > 0)", text);
         for (AttributeFilter filter : filters) {
-            where.add(" AND ").add(filter.condition("endpoints_v2"));
+            where.add(" AND ").add(filter.condition("endpoints_v2", dialect));
         }
         return page(where, page, order.column(SORTABLE, "recorded_at") + " " + order.keyword());
     }
 
-    private static List<Stats> stats(Window window, Sql grouped, NameFilter filter) {
+    private List<Stats> stats(Window window, Sql grouped, NameFilter filter) {
         List<Group> groups = Sql.of(GROUPS, window.projectId(), window.from(), window.to()).add(grouped)
-                .add(" GROUP BY e.endpoint").list(Group::of);
+                .add(" GROUP BY e.endpoint, s.offset_ms").list(Group::of);
         if (groups.isEmpty()) {
             return new ArrayList<>();
         }
-        Map<String, double[]> durations = Percentiles.durationsByName(select("endpoint AS name, duration", window.where())
-                .add(" AND is_stream = 0").add(filter.and("", "endpoint")));
+        Map<String, double[]> percentiles = dialect.percentilesByName(select("endpoint AS name, duration", window.where())
+                .add(" AND is_stream = 0").add(filter.and("", "endpoint")), 0.5, 0.95, 0.99);
         List<Stats> stats = new ArrayList<>(groups.size());
         for (Group group : groups) {
-            stats.add(group.stats(durations.getOrDefault(group.endpoint(), Percentiles.NONE)));
+            stats.add(group.stats(percentiles.getOrDefault(group.endpoint(), new double[3])));
         }
         return stats;
     }
@@ -172,16 +176,16 @@ public final class SqliteEndpointReads implements EndpointReads {
         if (counts.isStream) {
             return new DetailStats(counts.count, 0, 0, 0, 0, 0, counts.errorRate, throughput, true);
         }
-        double[] durations = Percentiles.durations(select("duration", where).add(" AND is_stream = 0"));
-        return new DetailStats(counts.count, counts.avgMs, Percentiles.of(durations, 0.5) / 1e6,
-                Percentiles.of(durations, 0.95) / 1e6, Percentiles.of(durations, 0.99) / 1e6,
+        double[] percentiles = dialect.percentiles(select("duration", where).add(" AND is_stream = 0"), 0.5, 0.95, 0.99);
+        return new DetailStats(counts.count, counts.avgMs, percentiles[0] / 1e6,
+                percentiles[1] / 1e6, percentiles[2] / 1e6,
                 counts.count > 0 ? counts.satisfiedTolerating / counts.count : 0, counts.errorRate, throughput, false);
     }
 
     @Override
     public StackedChart stackedChart(Window window, int intervalMinutes, String metric, NameFilter filter) {
         Sql where = window.where().add(" AND is_stream = 0").add(filter.and("", "endpoint"));
-        String bucket = TimePoint.bucket(intervalMinutes) + " AS bucket";
+        String bucket = dialect.bucket("recorded_at", intervalMinutes * 60L) + " AS bucket";
         List<String> top;
         List<ChartPoint> series;
         if (metric.equals("total_time")) {
@@ -205,40 +209,36 @@ public final class SqliteEndpointReads implements EndpointReads {
     }
 
     private static List<ChartPoint> totalTimeSeries(String bucket, List<String> top, Sql where) {
+        return Sql.of("SELECT " + bucket + ", ").add(category(top)).add(" AS category,"
+                + " COUNT(*) * AVG(duration) / 1000000.0 AS value FROM endpoints_v2 WHERE ").add(where)
+                .add(" GROUP BY bucket, category ORDER BY bucket ASC, category ASC")
+                .list(row -> new ChartPoint(EmbeddedDialect.bucketTime(row), row.text("category"), row.decimal("value")));
+    }
+
+    private static Sql category(List<String> top) {
         Sql category = Sql.of("CASE ");
         for (String endpoint : top) {
             category.add("WHEN endpoint = ? THEN ? ", endpoint, endpoint);
         }
-        return Sql.of("SELECT " + bucket + ", ").add(category).add("ELSE 'Other' END AS category,"
-                + " COUNT(*) * AVG(duration) / 1000000.0 AS value FROM endpoints_v2 WHERE ").add(where)
-                .add(" GROUP BY bucket, category ORDER BY bucket ASC, category ASC")
-                .list(row -> new ChartPoint(TimePoint.bucketTime(row), row.text("category"), row.decimal("value")));
+        return category.add("ELSE '" + OTHER + "' END");
     }
 
-    private static List<String> topByPercentile(Sql where, double quantile) {
-        Map<String, double[]> durations = Percentiles.durationsByName(select("endpoint AS name, duration", where));
-        return durations.entrySet().stream()
-                .sorted(Comparator.comparingDouble((Map.Entry<String, double[]> e) -> Percentiles.of(e.getValue(), quantile))
+    private List<String> topByPercentile(Sql where, double quantile) {
+        Map<String, double[]> percentiles = dialect.percentilesByName(select("endpoint AS name, duration", where), quantile);
+        return percentiles.entrySet().stream()
+                .sorted(Comparator.comparingDouble((Map.Entry<String, double[]> e) -> e.getValue()[0])
                         .reversed().thenComparing(Map.Entry::getKey))
                 .limit(CHARTED_ENDPOINTS).map(Map.Entry::getKey).toList();
     }
 
-    private static List<ChartPoint> percentileSeries(String bucket, List<String> top, Sql where, double quantile) {
-        record Cell(String bucket, String category) {}
-        Set<String> charted = new HashSet<>(top);
-        Map<Cell, double[]> cells = select(bucket + ", endpoint, duration", where).read(rows -> {
-            Row row = new Row(rows);
-            Percentiles.Grouped<Cell> grouped = new Percentiles.Grouped<>();
-            while (rows.next()) {
-                String endpoint = row.text("endpoint");
-                grouped.add(new Cell(row.text("bucket"), charted.contains(endpoint) ? endpoint : OTHER),
-                        row.decimal("duration"));
-            }
-            return grouped.sorted();
-        });
+    private List<ChartPoint> percentileSeries(String bucket, List<String> top, Sql where, double quantile) {
+        record Cell(Instant start, String category) {}
+        Sql durations = Sql.of("SELECT " + bucket + ", ").add(category(top)).add(" AS category, duration FROM endpoints_v2 WHERE ")
+                .add(where);
+        Map<Cell, double[]> cells = dialect.percentiles(durations, "bucket, category",
+                row -> new Cell(EmbeddedDialect.bucketTime(row), row.text("category")), quantile);
         return cells.entrySet().stream()
-                .map(e -> new ChartPoint(SqlTimes.parse(e.getKey().bucket()), e.getKey().category(),
-                         Percentiles.of(e.getValue(), quantile) / 1e6))
+                .map(e -> new ChartPoint(e.getKey().start(), e.getKey().category(), e.getValue()[0] / 1e6))
                 .sorted(Comparator.comparing(ChartPoint::timestamp).thenComparing(ChartPoint::endpoint)).toList();
     }
 
@@ -259,8 +259,8 @@ public final class SqliteEndpointReads implements EndpointReads {
                 .list(row -> endpoint(row, false, row.flag("is_root")));
     }
 
-    private static List<TimePoint> overTime(int intervalMinutes, String value, Sql where) {
-        return TimePoint.read(select(TimePoint.bucket(intervalMinutes) + " AS bucket, " + value + " AS value", where)
+    private List<TimePoint> overTime(int intervalMinutes, String value, Sql where) {
+        return TimePoint.read(select(dialect.bucket("recorded_at", intervalMinutes * 60L) + " AS bucket, " + value + " AS value", where)
                 .add(" GROUP BY bucket ORDER BY bucket ASC"));
     }
 

@@ -12,17 +12,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-public final class SqliteSpanReads implements SpanReads {
+public final class EmbeddedSpanReads implements SpanReads {
     private static final String TOPOLOGY = "project_id, trace_id, span_id, parent_span_id, name, duration, span_kind, status_code,"
             + " service_name, scope_name, start_time_unix_nano, recorded_at";
-    private static final String START = "CAST(start_time_unix_nano AS INTEGER)";
     private static final String WINNER = "duration DESC, otlp DESC";
 
-    private static final String STATEMENT = "substr(coalesce(json_extract(span_attributes, '$.\"db.query.text\"'),"
-            + " json_extract(span_attributes, '$.\"db.statement\"'), ''), 1, 240) AS db_statement";
-    private static final String HTTP_STATUS = "substr(coalesce(nullif(json_extract(span_attributes,"
-            + " '$.\"http.response.status_code\"'), ''), json_extract(span_attributes, '$.\"http.status_code\"'), ''), 1, 8)"
-            + " AS http_status";
     /**
      * Which spans survive the row cap on a whole trace: errors, then entry points, then the slowest. A parent usually
      * outlasts its children, so the duration also tends to keep the path above a span.
@@ -30,14 +24,27 @@ public final class SqliteSpanReads implements SpanReads {
     private static final String IMPORTANCE = " ORDER BY (status_code = 2) DESC, (parent_span_id = '' OR span_kind IN (2, 5)) DESC,"
             + " duration DESC, span_id";
 
-    /** The value of an attribute, with the key as its placeholder; NULL when the span lacks it. */
-    private static final String ATTRIBUTE = "json_extract(span_attributes, '$.\"' || ? || '\"')";
 
-    private static final Map<String, String> ORDERS = Map.of(
-            "start_time desc", START + " DESC, span_id DESC",
-            "start_time asc", START + " ASC, span_id ASC",
-            "duration desc", "duration DESC, " + START + " DESC",
-            "duration asc", "duration ASC, " + START + " DESC");
+    private final EmbeddedDialect dialect;
+    private final String start;
+    /** The value of an attribute, with the key as its placeholder; NULL when the span lacks it. */
+    private final String attribute;
+    private final Map<String, String> orders;
+
+    public EmbeddedSpanReads(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+        start = dialect.spanStart();
+        attribute = dialect.entry("span_attributes");
+        orders = Map.of(
+                "start_time desc", start + " DESC, span_id DESC",
+                "start_time asc", start + " ASC, span_id ASC",
+                "duration desc", "duration DESC, " + start + " DESC",
+                "duration asc", "duration ASC, " + start + " DESC");
+    }
+
+    private String attribute(String key) {
+        return dialect.entry("span_attributes", key);
+    }
 
     /**
      * One version of every span the condition selects. It must be chosen before anything is filtered or limited, or the
@@ -48,13 +55,8 @@ public final class SqliteSpanReads implements SpanReads {
                 + " span_id ORDER BY " + WINNER + ") AS version FROM spans_v2 WHERE ").add(where).add(") ranked WHERE version = 1) winners");
     }
 
-    private static Sql traces(List<SpanLookup> lookups) {
-        Sql where = Sql.of("(");
-        for (int i = 0; i < lookups.size(); i++) {
-            where.add((i == 0 ? "" : " OR ") + "(project_id = ? AND trace_id = ?)", lookups.get(i).projectId(),
-                    lookups.get(i).traceId());
-        }
-        return where.add(")").add(SpanLookup.window(lookups));
+    private Sql traces(List<SpanLookup> lookups) {
+        return dialect.inTraces(lookups).add(SpanLookup.window(lookups));
     }
 
     private static Span span(Row row, String statement, String httpStatus) throws SQLException {
@@ -70,13 +72,16 @@ public final class SqliteSpanReads implements SpanReads {
     @Override
     public List<Span> topology(List<SpanLookup> lookups, long fromNanos) {
         return Sql.of("SELECT " + TOPOLOGY + " FROM ").add(winners(TOPOLOGY, traces(lookups)))
-                .addIf(fromNanos > 0, " WHERE " + START + " >= ?", fromNanos)
-                .add(" ORDER BY " + START + ", span_id LIMIT ?", SpanGraphs.MAX_ROWS + 1).list(row -> span(row, "", ""));
+                .addIf(fromNanos > 0, " WHERE " + start + " >= ?", fromNanos)
+                .add(" ORDER BY " + start + ", span_id LIMIT ?", SpanGraphs.MAX_ROWS + 1).list(row -> span(row, "", ""));
     }
 
     @Override
     public List<Span> outline(List<SpanLookup> lookups) {
-        return Sql.of("SELECT " + TOPOLOGY + ", " + STATEMENT + ", " + HTTP_STATUS + " FROM ")
+        String statement = "substr(coalesce(" + attribute("db.query.text") + ", " + attribute("db.statement") + ", ''), 1, 240)";
+        String httpStatus = "substr(coalesce(nullif(" + attribute("http.response.status_code") + ", ''), "
+                + attribute("http.status_code") + ", ''), 1, 8)";
+        return Sql.of("SELECT " + TOPOLOGY + ", " + statement + " AS db_statement, " + httpStatus + " AS http_status FROM ")
                 .add(winners(TOPOLOGY + ", span_attributes", traces(lookups))).add(IMPORTANCE + " LIMIT ?", SpanGraphs.MAX_ROWS + 1)
                 .list(row -> span(row, row.text("db_statement"), row.text("http_status")));
     }
@@ -84,7 +89,7 @@ public final class SqliteSpanReads implements SpanReads {
     @Override
     public Map<String, SpanAttributes> attributes(SpanLookup lookup, Collection<String> spanIds, long budget) {
         int perSpan = SpanGraphs.MAX_SPAN_BYTES;
-        Sql where = Sql.of("project_id = ? AND trace_id = ? AND span_id IN ", lookup.projectId(), lookup.traceId()).addIn(spanIds)
+        Sql where = dialect.inTrace(lookup.projectId(), lookup.traceId()).add(" AND span_id IN ").addIn(spanIds)
                 .add(SpanLookup.window(List.of(lookup)));
         return Sql.of("""
                 SELECT span_id, CASE WHEN size > ? OR running > ? THEN '' ELSE attributes END AS attributes,
@@ -92,9 +97,9 @@ public final class SqliteSpanReads implements SpanReads {
                 FROM (SELECT span_id, attributes, size, start_order,
                     SUM(CASE WHEN size > ? THEN 0 ELSE size END) OVER (ORDER BY start_order, span_id
                         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running
-                    FROM (SELECT span_id, span_attributes AS attributes, length(CAST(span_attributes AS BLOB)) AS size,\s""",
+                    FROM (SELECT span_id, span_attributes AS attributes,\s""",
                 perSpan, budget, perSpan, GraphStatus.ATTRIBUTE_SIZE, budget, GraphStatus.ATTRIBUTE_BUDGET, perSpan)
-                .add(START + " AS start_order FROM ")
+                .add(dialect.byteLength("span_attributes") + " AS size, " + start + " AS start_order FROM ")
                 .add(winners("project_id, trace_id, span_id, span_attributes, start_time_unix_nano", where))
                 .add(") sized) budgeted").read(rows -> {
                     Row row = new Row(rows);
@@ -110,14 +115,17 @@ public final class SqliteSpanReads implements SpanReads {
 
     @Override
     public Optional<byte[]> otlp(UUID projectId, String traceId, String spanId, Instant at) {
-        return Optional.ofNullable(Sql.of("SELECT otlp FROM spans_v2 WHERE project_id = ? AND trace_id = ? AND span_id = ?",
-                projectId, traceId, spanId).add(Window.around(at, Window.TRACE)).add(" ORDER BY " + WINNER + " LIMIT 1")
+        return Optional.ofNullable(Sql.of("SELECT otlp FROM spans_v2 WHERE ").add(dialect.inTrace(projectId, traceId))
+                .add(" AND span_id = ?", spanId).add(Window.around(at, Window.TRACE)).add(" ORDER BY " + WINNER + " LIMIT 1")
                 .first(row -> row.bytes("otlp")));
     }
 
-    static Sql matching(SpanSearch search) {
-        Sql scope = new Window(search.projectId(), search.from(), search.to()).where()
-                .addIf(!search.traceId().isEmpty(), " AND trace_id = ?", search.traceId());
+    /** The spans a search finds, as a table with their columns. */
+    Sql matching(SpanSearch search) {
+        Sql scope = new Window(search.projectId(), search.from(), search.to()).where();
+        if (!search.traceId().isEmpty()) {
+            scope.add(" AND ").add(dialect.inTrace(search.projectId(), search.traceId()));
+        }
         Sql matching = winners("*", scope).add(" WHERE 1 = 1")
                 .addIf(!search.service().isEmpty(), " AND service_name = ?", search.service())
                 .addIf(!search.name().isEmpty(), " AND INSTR(LOWER(name), LOWER(?)) > 0", search.name())
@@ -130,16 +138,16 @@ public final class SqliteSpanReads implements SpanReads {
     }
 
     /** COALESCE keeps the negated conditions true for a span without the attribute, where the value is NULL. */
-    private static Sql condition(SpanSearch.Attribute attribute) {
-        if (attribute.exists()) {
-            return Sql.of(ATTRIBUTE + (attribute.exclude() ? " IS NULL" : " IS NOT NULL"), attribute.key());
+    private Sql condition(SpanSearch.Attribute filter) {
+        if (filter.exists()) {
+            return Sql.of(attribute + (filter.exclude() ? " IS NULL" : " IS NOT NULL"), filter.key());
         }
-        if (attribute.contains()) {
-            return Sql.of("INSTR(LOWER(COALESCE(" + ATTRIBUTE + ", '')), LOWER(?))" + (attribute.exclude() ? " = 0" : " > 0"),
-                    attribute.key(), attribute.value());
+        if (filter.contains()) {
+            return Sql.of("INSTR(LOWER(COALESCE(" + attribute + ", '')), LOWER(?))" + (filter.exclude() ? " = 0" : " > 0"),
+                    filter.key(), filter.value());
         }
-        return attribute.exclude() ? Sql.of("COALESCE(" + ATTRIBUTE + ", '') != ?", attribute.key(), attribute.value())
-                : Sql.of(ATTRIBUTE + " = ?", attribute.key(), attribute.value());
+        return filter.exclude() ? Sql.of("COALESCE(" + attribute + ", '') != ?", filter.key(), filter.value())
+                : Sql.of(attribute + " = ?", filter.key(), filter.value());
     }
 
     @Override
@@ -147,7 +155,7 @@ public final class SqliteSpanReads implements SpanReads {
         Sql matching = matching(search);
         long total = Sql.of("SELECT COUNT(*) FROM ").add(matching).number();
         return new Page<>(Sql.of("SELECT " + TOPOLOGY + " FROM ").add(matching)
-                .add(" ORDER BY " + ORDERS.getOrDefault(orderBy, ORDERS.get("start_time desc")) + ", trace_id, span_id LIMIT ? OFFSET ?",
+                .add(" ORDER BY " + orders.getOrDefault(orderBy, orders.get("start_time desc")) + ", trace_id, span_id LIMIT ? OFFSET ?",
                         page.size(), page.offset()).list(row -> span(row, "", "")), total);
     }
 
@@ -158,37 +166,33 @@ public final class SqliteSpanReads implements SpanReads {
                 .list(row -> row.text("service_name"));
     }
 
-    private static Sql values(Charted charted, long stepSeconds) {
-        String bucket = SqliteCharts.bucket("recorded_at", stepSeconds) + " AS bucket";
+    private Sql values(Charted charted, long stepSeconds) {
+        String bucket = dialect.bucket("recorded_at", stepSeconds) + " AS bucket";
         if (charted.attribute().isEmpty()) {
             return Sql.of("SELECT " + bucket + ", duration / 1e6 AS v FROM ").add(matching(charted.search()));
         }
-        return Sql.of("SELECT bucket, " + SqliteCharts.NUMBER + " AS v FROM (SELECT " + bucket + ", " + ATTRIBUTE + " AS raw FROM ",
-                charted.attribute()).add(matching(charted.search())).add(") WHERE raw IS NOT NULL");
+        return Sql.of("SELECT bucket, " + dialect.chartNumber() + " AS v FROM (SELECT " + bucket + ", " + attribute + " AS raw FROM ",
+                charted.attribute()).add(matching(charted.search())).add(") AS attr WHERE raw IS NOT NULL");
     }
 
     @Override
     public List<ChartStats> chartStats(Charted charted, long stepSeconds) {
-        return SqliteCharts.stats(values(charted, stepSeconds));
+        return dialect.chartStats(values(charted, stepSeconds));
     }
 
     @Override
     public List<ChartBinning.Counted> chartBins(Charted charted, ChartBinning binning) {
-        return SqliteCharts.bins(values(charted, 0), binning);
+        return dialect.chartBins(values(charted, 0), binning);
     }
 
     @Override
     public List<SessionRequest> sessionRequests(Breadcrumbs query) {
-        return query.chronological(Sql.of("""
-                SELECT trace_id, span_id, name, start_time_unix_nano, duration, status_code,
-                    COALESCE(json_extract(span_attributes, '$."http.request.method"'), '') AS method,
-                    COALESCE(json_extract(span_attributes, '$."url.full"'), '') AS url,
-                    COALESCE(json_extract(span_attributes, '$."http.response.status_code"'), '') AS http_status,
-                    COALESCE(json_extract(span_attributes, '$."error.type"'), '') AS error_type
-                FROM spans_v2
-                WHERE project_id = ? AND json_extract(span_attributes, '$."session.id"') = ?
-                    AND recorded_at >= ? AND recorded_at <= ? AND span_kind = 3
-                ORDER BY CAST(start_time_unix_nano AS INTEGER)\s""" + query.direction() + " LIMIT ?",
+        return query.chronological(Sql.of("SELECT trace_id, span_id, name, start_time_unix_nano, duration, status_code, COALESCE("
+                + attribute("http.request.method") + ", '') AS method, COALESCE(" + attribute("url.full") + ", '') AS url, COALESCE("
+                + attribute("http.response.status_code") + ", '') AS http_status, COALESCE(" + attribute("error.type")
+                + ", '') AS error_type FROM spans_v2 WHERE project_id = ? AND " + attribute("session.id") + " = ?"
+                + " AND recorded_at >= ? AND recorded_at <= ? AND span_kind = 3 ORDER BY " + start + " " + query.direction()
+                + " LIMIT ?",
                 query.projectId(), query.sessionId(), query.from(), query.to(), query.limit())
                 .list(row -> new SessionRequest(row.text("trace_id"), row.text("span_id"), row.text("name"), start(row),
                         row.number("duration"), row.integer("status_code"), row.text("method"), row.text("url"),

@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.SqlTimes;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
+import com.tracewayapp.traceway.telemetry.store.EmbeddedInserts;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -13,11 +13,17 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-public final class SqliteExceptionReads implements ExceptionReads {
+public final class EmbeddedExceptionReads implements ExceptionReads {
     private static final String COLUMNS = "id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace,"
             + " recorded_at, attributes, app_version, server_name, is_message, session_id";
     private static final Set<String> SORTABLE = Set.of("last_seen", "first_seen", "count");
     private static final String ASCENDING = "_asc";
+
+    private final EmbeddedDialect dialect;
+
+    public EmbeddedExceptionReads(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+    }
 
     private static ExceptionStackTrace exception(Row row) throws SQLException {
         return new ExceptionStackTrace(row.uuid("id"), row.uuid("project_id"), row.text("trace_id"), row.text("span_id"),
@@ -65,29 +71,29 @@ public final class SqliteExceptionReads implements ExceptionReads {
                 .addIf(!search.includeArchived(), " HAVING max_archived_at IS NULL OR MAX(e.recorded_at) > max_archived_at");
         long total = Sql.of("SELECT COUNT(*) FROM (SELECT e.exception_hash, MAX(a.archived_at) AS max_archived_at").add(groups)
                 .add(")").number();
-        return new Page<>(Sql.of("SELECT e.exception_hash, e.stack_trace, MAX(e.recorded_at) AS last_seen,"
+        return new Page<>(Sql.of("SELECT e.exception_hash, " + dialect.any("e.stack_trace") + " AS stack_trace, MAX(e.recorded_at) AS last_seen,"
                 + " MIN(e.recorded_at) AS first_seen, COUNT(*) AS count, MAX(a.archived_at) AS max_archived_at").add(groups)
                 .add(" ORDER BY " + (SORTABLE.contains(by) ? by : "count") + (ascending ? " ASC" : " DESC")
                         + ", e.exception_hash LIMIT ? OFFSET ?", page.size(), page.offset())
-                .list(SqliteExceptionReads::group), total);
+                .list(EmbeddedExceptionReads::group), total);
     }
 
     @Override
     public Optional<Occurrences> ofHash(UUID projectId, String hash, Page.Request page) {
         Sql where = Sql.of("project_id = ? AND exception_hash = ?", projectId, hash);
-        Group group = select("exception_hash, stack_trace, MAX(recorded_at) AS last_seen, MIN(recorded_at) AS first_seen,"
-                + " COUNT(*) AS count", where).add(" GROUP BY exception_hash").first(SqliteExceptionReads::group);
+        Group group = select("exception_hash, " + dialect.any("stack_trace") + " AS stack_trace, MAX(recorded_at) AS last_seen, MIN(recorded_at) AS first_seen,"
+                + " COUNT(*) AS count", where).add(" GROUP BY exception_hash").first(EmbeddedExceptionReads::group);
         if (group == null) {
             return Optional.empty();
         }
         return Optional.of(new Occurrences(group, select(COLUMNS, where)
                 .add(" ORDER BY recorded_at DESC LIMIT ? OFFSET ?", page.size(), page.offset())
-                .list(SqliteExceptionReads::exception)));
+                .list(EmbeddedExceptionReads::exception)));
     }
 
     @Override
     public List<TimePoint> countOverTime(Window window, int intervalMinutes) {
-        return TimePoint.read(select(TimePoint.bucket(intervalMinutes) + " AS bucket, COUNT(*) AS value", window.where())
+        return TimePoint.read(select(dialect.bucket("recorded_at", intervalMinutes * 60L) + " AS bucket, COUNT(*) AS value", window.where())
                 .add(" GROUP BY bucket ORDER BY bucket ASC"));
     }
 
@@ -97,13 +103,13 @@ public final class SqliteExceptionReads implements ExceptionReads {
         if (hashes.isEmpty()) {
             return trends;
         }
-        return select("exception_hash, strftime('%Y-%m-%d %H:00:00', recorded_at) AS hour, COUNT(*) AS count",
+        return select("exception_hash, " + dialect.bucket("recorded_at", 3600) + " AS bucket, COUNT(*) AS count",
                 window.where().add(" AND exception_hash IN ").addIn(hashes))
-                .add(" GROUP BY exception_hash, hour ORDER BY exception_hash, hour ASC").read(rows -> {
+                .add(" GROUP BY exception_hash, bucket ORDER BY exception_hash, bucket ASC").read(rows -> {
                     Row row = new Row(rows);
                     while (rows.next()) {
                         trends.computeIfAbsent(row.text("exception_hash"), hash -> new ArrayList<>())
-                                .add(new TrendPoint(SqlTimes.parse(row.text("hour")), row.number("count")));
+                                .add(new TrendPoint(EmbeddedDialect.bucketTime(row), row.number("count")));
                     }
                     return trends;
                 });
@@ -112,10 +118,8 @@ public final class SqliteExceptionReads implements ExceptionReads {
     @Override
     public void archive(UUID projectId, Collection<String> hashes) {
         Instant now = Instant.now();
-        for (String hash : hashes) {
-            Sql.of("INSERT OR REPLACE INTO archived_exceptions (project_id, exception_hash, archived_at) VALUES (?, ?, ?)",
-                    projectId, hash, now).execute();
-        }
+        EmbeddedInserts.run("INSERT OR REPLACE INTO archived_exceptions (project_id, exception_hash, archived_at) VALUES (?, ?, ?)",
+                hashes, hash -> new Object[] {projectId, hash, now});
     }
 
     @Override
@@ -131,14 +135,14 @@ public final class SqliteExceptionReads implements ExceptionReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return select(COLUMNS, where).add(" ORDER BY recorded_at ASC").list(SqliteExceptionReads::exception);
+        return select(COLUMNS, where).add(" ORDER BY recorded_at ASC").list(EmbeddedExceptionReads::exception);
     }
 
     @Override
     public List<ExceptionStackTrace> errorsOfTrace(String traceId, List<UUID> projectIds, Instant recordedAt) {
         return select(COLUMNS, Sql.of("trace_id = ? AND project_id IN ", traceId).addIn(projectIds).add(" AND is_message = 0")
                 .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC")
-                .list(SqliteExceptionReads::exception);
+                .list(EmbeddedExceptionReads::exception);
     }
 
     @Override
@@ -147,7 +151,7 @@ public final class SqliteExceptionReads implements ExceptionReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return Optional.ofNullable(select(COLUMNS, where).add(" LIMIT 1").first(SqliteExceptionReads::exception));
+        return Optional.ofNullable(select(COLUMNS, where).add(" LIMIT 1").first(EmbeddedExceptionReads::exception));
     }
 
     /**
@@ -158,6 +162,6 @@ public final class SqliteExceptionReads implements ExceptionReads {
     public List<ExceptionStackTrace> ofSession(UUID projectId, UUID sessionId, Instant startedAt) {
         return select(COLUMNS, Sql.of("project_id = ? AND session_id = ?", projectId, sessionId)
                 .add(Window.around(startedAt, Window.TRACE))).add(" ORDER BY recorded_at ASC")
-                .list(SqliteExceptionReads::exception);
+                .list(EmbeddedExceptionReads::exception);
     }
 }

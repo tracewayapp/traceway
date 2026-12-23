@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-public final class SqliteProfileReads implements ProfileReads {
+public final class EmbeddedProfileReads implements ProfileReads {
     private static final Set<String> SORTABLE = Set.of("total_value", "sample_count", "profile_count", "last_seen");
     private static final int SPARKLINE_BUCKETS = 16;
     private static final Duration LONGEST = Duration.ofNanos(Long.MAX_VALUE);
@@ -22,11 +22,17 @@ public final class SqliteProfileReads implements ProfileReads {
     private static final int MAX_SERIES = 20;
     private static final String LABEL_DIMENSION = "label:";
 
+    private final EmbeddedDialect dialect;
+
+    public EmbeddedProfileReads(EmbeddedDialect dialect) {
+        this.dialect = dialect;
+    }
+
     @Override
     public Page<Group> grouped(Window window, String search, Page.Request page, SortOrder order) {
         Sql where = window.where().addIf(!search.isEmpty(), " AND instr(lower(service_name), lower(?)) > 0", search);
         long total = Sql.of("SELECT COUNT(*) FROM (SELECT 1 FROM profiles WHERE ").add(where)
-                .add(" GROUP BY service_name, profile_type)").number();
+                .add(" GROUP BY service_name, profile_type) AS profile_groups").number();
         Map<List<String>, List<Double>> sparklines = new HashMap<>();
         List<Group> groups = Sql.of("SELECT service_name, profile_type, MAX(unit) AS unit, MAX(is_gauge) AS is_gauge,"
                         + " COUNT(*) AS profile_count, SUM(sample_count) AS sample_count, SUM(total_value) AS total_value,"
@@ -44,12 +50,12 @@ public final class SqliteProfileReads implements ProfileReads {
     }
 
     /** Fills the lists of the listed groups; the ones no row falls into stay empty. */
-    private static void fillSparklines(Window window, Map<List<String>, List<Double>> sparklines) {
+    private void fillSparklines(Window window, Map<List<String>, List<Double>> sparklines) {
         Duration range = Duration.between(window.from(), window.to());
         long seconds = Math.max(1, (range.compareTo(LONGEST) > 0 ? LONGEST : range).toSeconds() / SPARKLINE_BUCKETS);
         long first = window.from().getEpochSecond() / seconds * seconds;
-        Sql.of("SELECT service_name, profile_type, CAST((strftime('%s', recorded_at) / " + seconds + ") * " + seconds
-                + " AS INTEGER) AS bucket, CAST(SUM(total_value) AS REAL) AS value FROM profiles WHERE ").add(window.where())
+        Sql.of("SELECT service_name, profile_type, " + dialect.bucket("recorded_at", seconds)
+                + " AS bucket, CAST(SUM(total_value) AS DOUBLE) AS value FROM profiles WHERE ").add(window.where())
                 .add(" GROUP BY service_name, profile_type, bucket")
                 .list(row -> {
                     List<Double> sparkline = sparklines.get(List.of(row.text("service_name"), row.text("profile_type")));
@@ -77,10 +83,9 @@ public final class SqliteProfileReads implements ProfileReads {
         return series(selection, buckets, Sql.of(""));
     }
 
-    private static List<TimePoint> series(Selection selection, Buckets buckets, Sql condition) {
+    private List<TimePoint> series(Selection selection, Buckets buckets, Sql condition) {
         long seconds = buckets.seconds();
-        List<TimePoint> points = TimePoint.read(Sql.of("SELECT datetime((strftime('%s', start_time) / " + seconds + ") * " + seconds
-                        + ", 'unixepoch') AS bucket, " + value(selection) + " AS value FROM profiling_samples WHERE ")
+        List<TimePoint> points = TimePoint.read(Sql.of("SELECT " + dialect.bucket("start_time", seconds) + " AS bucket, " + value(selection) + " AS value FROM profiling_samples WHERE ")
                 .add(where(selection, "")).add(condition).add(" GROUP BY bucket ORDER BY bucket ASC"));
         if (!buckets.perSecond() || selection.gauge()) {
             return points;
@@ -89,7 +94,7 @@ public final class SqliteProfileReads implements ProfileReads {
     }
 
     private static String value(Selection selection) {
-        return "CAST(" + (selection.gauge() ? "AVG" : "SUM") + "(value) AS REAL)";
+        return "CAST(" + (selection.gauge() ? "AVG" : "SUM") + "(value) AS DOUBLE)";
     }
 
     private static Sql where(Range range, String alias) {
@@ -98,10 +103,10 @@ public final class SqliteProfileReads implements ProfileReads {
                 range.window().projectId(), range.type(), range.service(), range.window().from(), range.window().to());
     }
 
-    private static Sql where(Selection selection, String alias) {
+    private Sql where(Selection selection, String alias) {
         Sql where = where(selection.range(), alias);
         new TreeMap<>(selection.labels()).forEach((key, value) ->
-                where.add(" AND json_extract(" + alias + "labels, ?) = ?", labelPath(key), value == null ? "" : value));
+                where.add(" AND " + dialect.jsonText() + "(" + alias + "labels, ?) = ?", labelPath(key), value == null ? "" : value));
         return where.addIf(!selection.appVersion().isEmpty(), " AND " + alias + "app_version = ?", selection.appVersion())
                 .addIf(!selection.serverName().isEmpty(), " AND " + alias + "server_name = ?", selection.serverName());
     }
@@ -120,12 +125,12 @@ public final class SqliteProfileReads implements ProfileReads {
                 series(selection, buckets, Sql.of(" AND ").add(dimension(dimension)).add(" = ?", key)))).toList();
     }
 
-    private static Sql dimension(String name) {
+    private Sql dimension(String name) {
         if (name.equals("app_version") || name.equals("server_name")) {
             return Sql.of(name);
         }
         if (name.startsWith(LABEL_DIMENSION) && name.length() > LABEL_DIMENSION.length()) {
-            return Sql.of("json_extract(labels, ?)", labelPath(name.substring(LABEL_DIMENSION.length())));
+            return Sql.of(dialect.jsonText() + "(labels, ?)", labelPath(name.substring(LABEL_DIMENSION.length())));
         }
         throw new IllegalArgumentException("unsupported breakdown dimension: " + name);
     }
@@ -144,10 +149,11 @@ public final class SqliteProfileReads implements ProfileReads {
     public Map<String, List<String>> labels(Range range, List<String> keys) {
         return ReadDeadline.within(LABEL_DEADLINE, () -> {
             Map<String, List<String>> labels = new TreeMap<>();
+            String label = dialect.jsonText() + "(labels, ?)";
             for (String key : keys) {
                 // NULL != '' is not true either, so a sample without the label drops out.
-                List<String> values = Sql.of("SELECT DISTINCT json_extract(labels, ?) AS v FROM profiling_samples WHERE ", labelPath(key))
-                        .add(where(range, "")).add(" AND json_extract(labels, ?) != '' ORDER BY v ASC LIMIT ?", labelPath(key),
+                List<String> values = Sql.of("SELECT DISTINCT " + label + " AS v FROM profiling_samples WHERE ", labelPath(key))
+                        .add(where(range, "")).add(" AND " + label + " != '' ORDER BY v ASC LIMIT ?", labelPath(key),
                                 MAX_LABEL_VALUES).list(row -> row.text("v"));
                 if (!values.isEmpty()) {
                     labels.put(key, values);
@@ -161,11 +167,10 @@ public final class SqliteProfileReads implements ProfileReads {
     public List<StackValue> stacks(Selection selection) {
         Sql query = new Sql();
         if (selection.gauge()) {
-            // SQLite takes the bare profile_id from the row the maximum is on.
-            query.add("WITH latest AS (SELECT profile_id AS pid, MAX(start_time) AS mx FROM profiling_samples WHERE ")
+            query.add("WITH latest AS (SELECT " + dialect.latest("profile_id", "start_time", "pid") + " FROM profiling_samples WHERE ")
                     .add(where(selection, "")).add(" GROUP BY server_name) ");
         }
-        return query.add("SELECT st.stack AS stack, CAST(SUM(s.value) AS INTEGER) AS v FROM profiling_samples s ")
+        return query.add("SELECT st.stack AS stack, CAST(SUM(s.value) AS BIGINT) AS v FROM profiling_samples s ")
                 .addIf(selection.gauge(), "JOIN latest l ON l.pid = s.profile_id ")
                 .add("JOIN profiling_stacks st ON st.project_id = s.project_id AND st.service_name = s.service_name"
                         + " AND st.stack_hash = s.stack_hash WHERE ").add(where(selection, "s."))

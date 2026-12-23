@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
 import java.util.function.Function;
 
@@ -29,7 +30,8 @@ public final class EmbeddedInserts {
         return List.of();
     }
 
-    static <T> void run(String sql, List<T> rows, Function<T, Object[]> values) {
+    /** Runs a statement for every row, all of them in one transaction. */
+    public static <T> void run(String sql, Collection<T> rows, Function<T, Object[]> values) {
         if (rows.isEmpty()) {
             return;
         }

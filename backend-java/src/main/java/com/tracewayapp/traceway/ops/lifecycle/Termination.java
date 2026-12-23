@@ -2,11 +2,16 @@ package com.tracewayapp.traceway.ops.lifecycle;
 
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
+import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.ingest.client.ClientMetrics;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import sun.misc.Signal;
 import sun.misc.SignalHandler;
 
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -22,8 +27,11 @@ public final class Termination {
         SignalHandler handler = signal -> {
             // Another signal does not cut the shutdown short; it has its own time limit.
             if (begun.compareAndSet(false, true)) {
-                shutdown(app, modules);
-                end(signal);
+                try {
+                    shutdown(app, modules);
+                } finally {
+                    end(signal);
+                }
             }
         };
         Signal.handle(new Signal("TERM"), handler);
@@ -40,13 +48,22 @@ public final class Termination {
     private static void end(Signal signal) {
         // The signal skips the JVM's own clean up.
         ExtractedLibraries.delete();
-        Signal.handle(signal, SignalHandler.SIG_DFL);
-        Signal.raise(signal);
         try {
+            Signal.handle(signal, SignalHandler.SIG_DFL);
+            raise(signal.getNumber());
             Thread.sleep(1000);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        } catch (Throwable e) {
+            Log.localError("could not end with " + signal, e);
+        } finally {
+            Runtime.getRuntime().halt(128 + signal.getNumber());
         }
-        Runtime.getRuntime().halt(1);
+    }
+
+    /** {@link Signal#raise} refuses a signal that has its default handler back. */
+    private static void raise(int signal) throws Throwable {
+        Linker linker = Linker.nativeLinker();
+        MethodHandle raise = linker.downcallHandle(linker.defaultLookup().findOrThrow("raise"),
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        int _ = (int) raise.invokeExact(signal);
     }
 }

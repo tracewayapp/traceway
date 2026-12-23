@@ -427,6 +427,12 @@ func (ctrl *syntheticCheckController) Delete(ctx *gin.Context) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "Check not found"})
 		return
 	}
+	// A finishing probe locks the check and then its pages: the other order
+	// deadlocks with it.
+	if _, err := transactional.SyntheticCheckRepository.FindByIdForUpdate(tx, checkId); err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to lock synthetic check: %w", err))
+		return
+	}
 	// Queued runs and incidents cascade with the check, but a page opened by a
 	// check_down rule would survive with nothing left to ever resolve it.
 	rules, err := transactional.NotificationRuleRepository.FindByProjectWithChannel(tx, projectId)

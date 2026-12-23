@@ -1,4 +1,5 @@
 """Work another instance began or left behind: runs, incidents, pages and deliveries that Go and Rust share."""
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -116,6 +117,22 @@ class Handover(DatabaseCase):
             UPDATE check_runs SET expires_at=created_at WHERE check_id={check}; COMMIT;""")
         self.until(lambda: self.sql("SELECT count(*) FROM check_runs"), ["0"], 3)
         self.assertEqual(self.sql(f"SELECT current_status FROM synthetic_checks WHERE id={check}"), ["up"])
+
+    @unittest.skipUnless(POSTGRES, "row locks")
+    def test_deleting_a_monitor_locks_it_before_its_pages(self):
+        check, _ = self.check(config=dict(url="http://127.0.0.1:1/"))
+        self.api("POST", "notification-rules", dict(name="Down", channelId=self.pager(), ruleType="check_down", config={}), 201)
+        self.until(lambda: self.sql("SELECT status FROM pages"), ["open"])
+        self.sql(f"""UPDATE synthetic_checks SET enabled=false;
+            CREATE FUNCTION linger() RETURNS TRIGGER LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(2); RETURN NULL; END $$;
+            CREATE TRIGGER linger AFTER UPDATE ON pages FOR EACH ROW WHEN (NEW.status='resolved') EXECUTE FUNCTION linger();""")
+        # What a probe finishing on another instance does: the monitor first, then its page.
+        with ThreadPoolExecutor(1) as other:
+            probe = other.submit(self.sql, f"""SELECT pg_sleep(1); BEGIN;
+                SELECT id FROM synthetic_checks WHERE id={check} FOR NO KEY UPDATE; UPDATE pages SET updated_at=updated_at; COMMIT;""")
+            self.api("DELETE", f"synthetics/checks/{check}")
+            probe.result()
+        self.assertEqual(self.sql("SELECT status FROM pages"), ["resolved"])
 
     @unittest.skipUnless(POSTGRES, "PostgreSQL only")
     def test_a_frozen_peer_does_not_stop_the_dashboard(self):

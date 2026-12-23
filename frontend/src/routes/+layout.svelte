@@ -6,7 +6,7 @@
 	import './layout.css';
 	import { goto, afterNavigate } from '$app/navigation';
 	import { authState } from '$lib/state/auth.svelte';
-	import { projectsState, isProjectViewAvailable } from '$lib/state/projects.svelte';
+	import { projectsState, isProjectViewAvailable, type Project } from '$lib/state/projects.svelte';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
 	import { themeState, initTheme, toggleTheme } from '$lib/state/theme.svelte';
 	import { initLocale } from '$lib/state/locale.svelte';
@@ -16,16 +16,15 @@
 	import { DateTime } from 'luxon';
 	import { incrementNavDepth, decrementNavDepth, clearNavDepth } from '$lib/utils/back-navigation';
 	import AppSidebar from '$lib/components/app-sidebar.svelte';
+	import MobileNav from '$lib/components/mobile-nav.svelte';
 	import AddProjectModal from '$lib/components/add-project-modal.svelte';
 	import EditProjectModal from '$lib/components/edit-project-modal.svelte';
 	import DashboardCommand from '$lib/components/dashboard/dashboard-command.svelte';
-	import OrganizationProjectSwitcher from '$lib/components/organization-project-switcher.svelte';
 	import { isOrganizationPath, organizationContext } from '$lib/state/organization-context.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { Button } from '$lib/components/ui/button';
 	import { Sun, Moon, LogOut, X } from '@lucide/svelte';
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
-	import TimezoneChip from '$lib/components/traceway/timezone-chip.svelte';
 	import { slide } from 'svelte/transition';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { onMount } from 'svelte';
@@ -90,6 +89,7 @@
 	let { children } = $props();
 	let showAddProjectModal = $state(false);
 	let showEditProjectModal = $state(false);
+	let editingProject = $state<Project | null>(null);
 	let showCommandPalette = $state(false);
 
 	const isMacPlatform =
@@ -109,7 +109,7 @@
 	const SIDEBAR_OPEN_KEY = 'traceway_sidebar_open';
 	let sidebarOpen = $state(dashboardStorage()?.getItem(SIDEBAR_OPEN_KEY) !== 'false');
 	let CrossSiteNotificationBanner = $state<Component<{ organizationId: number }> | null>(null);
-	let HeaderSlot = $state<Component | null>(null);
+	let HeaderSlot = $state<typeof import('$billing/header-slot.svelte').default | null>(null);
 	let GlobalSlot = $state<Component | null>(null);
 
 	const contextOrganizationId = $derived(
@@ -118,6 +118,8 @@
 			: (projectsState.currentProject?.organizationId ?? null)
 	);
 	const bannerOrganizationId = $derived(contextOrganizationId);
+	// The banner decides itself whether it shows anything, so its gap waits for a height.
+	let bannerHeight = $state(0);
 
 	// Warn when the browser's timezone renders times differently from the
 	// organization's timezone (all timestamps are shown in the org timezone).
@@ -147,7 +149,7 @@
 		return now.offset === 0 ? 'UTC' : `UTC${now.toFormat('Z')}`;
 	}
 
-	// Closing the notice turns it into the header chip for this pair of zones, so another
+	// Closing the notice turns it into the sidebar's timezone line for this pair of zones, so another
 	// organization timezone or a browser in another zone shows it again. Zone names rather than
 	// offsets, so a daylight saving change does not.
 	const timezoneNoticeKey = $derived(`traceway_timezone_notice_closed:${orgZone}|${browserZone}`);
@@ -172,6 +174,18 @@
 			? `/settings?projectId=${projectId}`
 			: null;
 	});
+
+	const sidebarTimezone = $derived(
+		timezoneMismatch && timezoneNoticeClosed
+			? {
+					label: zoneOffsetLabel(orgZone),
+					organizationZone: zoneLabel(orgZone),
+					browserZone: zoneLabel(browserZone),
+					settingsHref: timezoneSettingsHref,
+					announce: closedTimezoneNotices.has(timezoneNoticeKey)
+				}
+			: null
+	);
 
 	const PUBLIC_PATHS = new Set([
 		embedPage,
@@ -388,15 +402,6 @@
 
 {#snippet accountActions()}
 	<div class="ml-auto flex items-center gap-2">
-		{#if timezoneMismatch && timezoneNoticeClosed && !inSetupFlow}
-			<TimezoneChip
-				label={zoneOffsetLabel(orgZone)}
-				organizationZone={zoneLabel(orgZone)}
-				browserZone={zoneLabel(browserZone)}
-				settingsHref={timezoneSettingsHref}
-				announce={closedTimezoneNotices.has(timezoneNoticeKey)}
-			/>
-		{/if}
 		{#if HeaderSlot}
 			<HeaderSlot />
 		{/if}
@@ -441,7 +446,7 @@
 		</div>
 	{/if}
 	{#if CrossSiteNotificationBanner && bannerOrganizationId !== null}
-		<div class="mb-4">
+		<div class={bannerHeight > 0 ? 'mb-4' : ''} bind:clientHeight={bannerHeight}>
 			<CrossSiteNotificationBanner organizationId={bannerOrganizationId} />
 		</div>
 	{/if}
@@ -458,7 +463,7 @@
 	<EditProjectModal
 		open={showEditProjectModal}
 		onOpenChange={(open) => (showEditProjectModal = open)}
-		project={projectsState.currentProject}
+		project={editingProject ?? projectsState.currentProject}
 	/>
 
 	{#if dashboardsAvailable}
@@ -498,20 +503,18 @@
 			bind:open={sidebarOpen}
 			onOpenChange={(open) => dashboardStorage()?.setItem(SIDEBAR_OPEN_KEY, String(open))}
 		>
-			<AppSidebar />
+			<AppSidebar
+				onAddProject={handleAddProjectClick}
+				onEditProject={(project) => {
+					editingProject = project;
+					showEditProjectModal = true;
+				}}
+				onLogout={handleLogout}
+				HelpSlot={HeaderSlot}
+				timezone={sidebarTimezone}
+			/>
 			<Sidebar.SidebarInset class="md:h-[calc(100svh-1rem)] md:overflow-hidden">
-				<header
-					data-app-header
-					class="flex h-12 shrink-0 items-center gap-2 border-b bg-white px-2 dark:bg-transparent"
-				>
-					<Sidebar.SidebarTrigger />
-					<div class="h-4 w-px bg-border"></div>
-					<OrganizationProjectSwitcher
-						onAddProject={handleAddProjectClick}
-						onEditProject={() => (showEditProjectModal = true)}
-					/>
-					{@render accountActions()}
-				</header>
+				<MobileNav />
 				<main
 					bind:this={panelScrollEl}
 					data-app-scroll

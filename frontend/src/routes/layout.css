@@ -182,22 +182,14 @@
 }
 
 /* The visible height of the app's scrolling area: the window below md, the
-   page panel under its header from md up (16px of frame, 2px of border and
-   the 48px header). Sticky panels size themselves with it. */
+   page panel from md up (16px of frame and 2px of border). Sticky panels size themselves with it. */
 :root {
 	--app-scroll-height: 100vh;
 }
 @media (min-width: 48rem) {
 	:root {
-		--app-scroll-height: calc(100svh - 4rem - 2px);
+		--app-scroll-height: calc(100svh - 1rem - 2px);
 	}
-}
-
-/* The app header paints its own background, so inside the inset layout it
-   takes the panel's rounded top corners instead of squaring them off. */
-[data-slot='sidebar-inset'] > [data-app-header] {
-	border-top-left-radius: inherit;
-	border-top-right-radius: inherit;
 }
 
 /* Unlayered on purpose, so these sit above Tailwind's utilities. */
@@ -211,9 +203,6 @@
 		box-shadow:
 			0 1px 0 rgb(255 255 255 / 3%) inset,
 			0 12px 40px -16px rgb(0 0 0 / 70%);
-	}
-	& [data-app-header] {
-		border-bottom-color: rgb(255 255 255 / 5%);
 	}
 	& [data-slot='card'],
 	& [data-slot='table-frame'] {

@@ -4,11 +4,10 @@ declare module '$billing/cross-site-notification-baner.svelte' {
 	export default component;
 }
 
-// Mounted at the start of the account actions in the signed-in header (the app shell's and the
-// setup flow's), for an extension's own header buttons.
+// An extension's help button: 'sidebar' is in the app's sidebar, 'header' in the setup flow's header.
 declare module '$billing/header-slot.svelte' {
 	import type { Component } from 'svelte';
-	const component: Component;
+	const component: Component<{ placement?: 'header' | 'sidebar' }>;
 	export default component;
 }
 
@@ -45,7 +44,14 @@ declare module '$billing/ai-sre-page.svelte' {
 	export const available: (() => Promise<boolean>) | undefined;
 	// Its sidebar item. The sidebar calls visible() reactively: it says who sees the item.
 	export const nav:
-		| { title: string; icon: Component; isNew?: boolean; visible?: () => boolean }
+		| {
+				title: string;
+				icon: Component;
+				isNew?: boolean;
+				visible?: () => boolean;
+				// Its sub-pages, by the section names of PAGE_SECTIONS['/ai-sre'].
+				sections?: { id: string; title: string }[];
+		  }
 		| undefined;
 }
 declare module '$billing/issue-actions-slot.svelte' {

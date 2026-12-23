@@ -257,7 +257,7 @@
 		}
 	}
 
-	const backHandler = createSmartBackHandler({ fallbackPath: '/monitors?tab=status-pages' });
+	const backHandler = createSmartBackHandler({ fallbackPath: '/monitors/status-pages' });
 </script>
 
 {#if notFound}

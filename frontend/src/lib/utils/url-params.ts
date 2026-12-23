@@ -113,13 +113,11 @@ export function updateUrl(
 	});
 }
 
-export function setTabParam(tab: string, options: { param?: string; clear?: string[] } = {}): void {
+export function clearUrlParams(...keys: string[]): void {
 	if (!browser) return;
 
-	const { param = 'tab', clear = [] } = options;
 	const url = new URL(window.location.href);
-	url.searchParams.set(param, tab);
-	for (const key of clear) {
+	for (const key of keys) {
 		url.searchParams.delete(key);
 	}
 

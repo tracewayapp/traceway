@@ -19,6 +19,8 @@
 		Star,
 		Unplug
 	} from '@lucide/svelte';
+	import ClientSummary from '$lib/components/dashboard/client-summary.svelte';
+	import ClientLatestSessions from '$lib/components/dashboard/client-latest-sessions.svelte';
 	import WidgetGrid from '$lib/components/dashboard/widget-grid.svelte';
 	import { TracewayTableHeader } from '$lib/components/ui/traceway-table-header';
 	import { ImpactBadge } from '$lib/components/ui/impact-badge';
@@ -76,13 +78,6 @@
 
 	const pageProjectId = projectsState.currentProjectId;
 	const projectWithToken = $derived(projectsState.findProject(pageProjectId));
-
-	$effect(() => {
-		if (projectWithToken && isFrontendFramework(projectWithToken.framework)) {
-			// index redirects to issues on a frontend project
-			goto(resolve('/issues'));
-		}
-	});
 
 	type ExceptionGroup = {
 		exceptionHash: string;
@@ -693,6 +688,9 @@ service:
 		</div>
 	{:else if !error}
 		<div class="space-y-6">
+			{#if isFrontend && projectWithToken}
+				<ClientSummary project={projectWithToken} />
+			{/if}
 			{#if starredWidgets.length > 0}
 				<div>
 					<div class="mb-4 flex items-center gap-1">
@@ -933,6 +931,9 @@ service:
 					</div>
 				{/if}
 			</div>
+			{#if isFrontend && projectWithToken}
+				<ClientLatestSessions project={projectWithToken} />
+			{/if}
 		</div>
 	{/if}
 </div>

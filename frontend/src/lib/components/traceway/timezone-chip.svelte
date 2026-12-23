@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as Popover from '$lib/components/ui/popover';
+	import { IsMobile } from '$lib/hooks/is-mobile.svelte.js';
 	import { Clock } from '@lucide/svelte';
 	import { resolveHref } from '$lib/utils/links';
 	import { cn } from '$lib/utils.js';
@@ -10,7 +11,8 @@
 		organizationZone,
 		browserZone,
 		settingsHref = null,
-		announce = false
+		announce = false,
+		class: className
 	}: {
 		label: string;
 		organizationZone: string;
@@ -18,24 +20,26 @@
 		settingsHref?: string | null;
 		// Pulses when the chip appears because the notice was just closed, so the eye follows it here.
 		announce?: boolean;
+		class?: string;
 	} = $props();
 
 	let open = $state(false);
+	const phone = new IsMobile();
 </script>
 
 <Popover.Root bind:open>
 	<Popover.Trigger
 		class={cn(
-			'inline-flex h-7 items-center gap-1.5 rounded-full border-[1.5px] border-[#f59e0b] bg-[#f59e0b] pr-[9.5px] pl-2.5 text-xs leading-none font-semibold tracking-[0.03em] text-white transition-colors hover:border-[#e08e00] hover:bg-[#e08e00] dark:border-[#ffab01] dark:bg-transparent dark:text-foreground dark:hover:border-[#ffab01] dark:hover:bg-white/6',
+			'flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground transition-colors outline-none group-data-[collapsible=icon]:size-9 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-sidebar-ring data-[state=open]:bg-foreground/5 dark:hover:bg-white/8',
+			className,
 			announce && 'motion-safe:animate-[timezone-chip-pulse_1.1s_ease-out_2]'
 		)}
 		title={m.shell_timezone_chip_title({ organizationZone })}
 	>
-		<Clock class="size-[13px] text-white dark:text-[#ffab01]" strokeWidth={2.25} />
-		<!-- 1px below the geometric middle by design. -->
-		<span class="translate-y-px">{label}</span>
+		<Clock class="size-4 shrink-0 text-amber-600 dark:text-[#ffab01]" />
+		<span class="truncate group-data-[collapsible=icon]:hidden">{label}</span>
 	</Popover.Trigger>
-	<Popover.Content align="end" class="text-sm">
+	<Popover.Content side={phone.current ? 'top' : 'right'} align="end" class="text-sm">
 		<div class="font-semibold">{m.shell_timezone_chip_title({ organizationZone })}</div>
 		<p class="mt-1 text-muted-foreground">
 			{m.shell_timezone_chip_body({ browserZone })}

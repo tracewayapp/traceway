@@ -592,7 +592,7 @@
 						<p class="text-sm text-muted-foreground">
 							{m.notif_channel_escalation_empty_prefix()}
 							<a
-								{...{ href: resolveHref('/on-call?tab=policies') }}
+								{...{ href: resolveHref('/on-call/policies') }}
 								class="text-blue-600 hover:underline dark:text-blue-400"
 								>{m.notif_channel_escalation_on_call_link()}</a
 							>{m.notif_channel_escalation_empty_suffix()}

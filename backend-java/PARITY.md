@@ -13,11 +13,11 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `ai_trace.controller.go` | telemetry | done | AiTraceController; reads in read.AiReads, AiConversations; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `auth.controller.go` | accounts | done | AuthController (login, scoped login, register, login bundle, has-organizations) |
 | `chart.go` | telemetry | done | read.Charts, ChartBinning, SqliteCharts; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
-| `clientcontrollers/app_issue_fingerprint.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `clientcontrollers/client.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `clientcontrollers/log_throttle.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `clientcontrollers/app_issue_fingerprint.go` | ingest | done | ingest.hash.ExceptionHash |
+| `clientcontrollers/client.controller.go` | ingest | done | ingest.report (ReportHandler, ReportConverter) |
+| `clientcontrollers/log_throttle.go` | ingest | done | ingest.report.MessageThrottle, ingest.ClientLogLimiter |
 | `clientcontrollers/profile_ingest.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `clientcontrollers/recordings.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `clientcontrollers/recordings.controller.go` | ingest | done | ingest.recordings.RecordingsHandler |
 | `contact_method.controller.go` | oncall | done | oncall.ContactMethodController |
 | `dashboard.controller.go` | telemetry | done | HomeController, HomeMetrics, SetupGuide |
 | `dashboard_embed.controller.go` | dashboards | done | EmbedController, EmbedLink (tokens in Go's format), EmbedWidgets |
@@ -59,18 +59,18 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `organization.controller.go` | accounts | done | OrganizationController |
 | `organization_overview.controller.go` | monitors | done | telemetry.overview: OrganizationOverviewController, Servers, Issues; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `otel_span.controller.go` | telemetry | done | SpanController.otlp |
-| `otelcontrollers/ai_attributes.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/browser_metrics.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/canonical_spans.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/codec.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/exception_builder.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/helpers.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/log_throttle.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/logs_converter.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/metric_converter.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/otel.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/otlp_json.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `otelcontrollers/trace_converter.go` | ingest | todo | routes registered, handler is Stub.todo |
+| `otelcontrollers/ai_attributes.go` | ingest | done | ingest.otlp.AiSpan, AiMessages, ToolCalls; contentflag.FlagMatcher |
+| `otelcontrollers/browser_metrics.go` | ingest | done | ingest.otlp.BrowserEvents |
+| `otelcontrollers/canonical_spans.go` | ingest | done | ingest.otlp.TraceConverter, telemetry.store |
+| `otelcontrollers/codec.go` | ingest | done | ingest.otlp.OtlpHttp |
+| `otelcontrollers/exception_builder.go` | ingest | done | ingest.otlp.StackTraces, ExceptionAttributes, LogIssue |
+| `otelcontrollers/helpers.go` | ingest | done | ingest.otlp.Attributes, SpanFacts |
+| `otelcontrollers/log_throttle.go` | ingest | done | ingest.otlp.LogThrottle |
+| `otelcontrollers/logs_converter.go` | ingest | done | ingest.otlp.LogConverter, Events, SessionEvent |
+| `otelcontrollers/metric_converter.go` | ingest | done | ingest.otlp.MetricConverter |
+| `otelcontrollers/otel.controller.go` | ingest | done | ingest.otlp.TraceExport, LogExport, MetricExport; the profile handler belongs to sdkconfig |
+| `otelcontrollers/otlp_json.go` | ingest | done | util.ProtoJson, util.ProtoJsonReader, ingest.otlp.HexIds |
+| `otelcontrollers/trace_converter.go` | ingest | done | ingest.otlp.TraceConverter, SpanClassifier, HttpSpan |
 | `page.controller.go` | oncall | done | oncall.PageController; archiving issues with a page needs alerting.IssueArchive, SQLite only so far |
 | `password_reset.controller.go` | accounts | done | PasswordResetController |
 | `pat.controller.go` | accounts | done | PatController |
@@ -118,8 +118,8 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | cors | done | middleware.Cors |
 | security_headers | done | middleware.SecurityHeaders |
 | api_errors, basic_auth_token | done | middleware.ApiErrors |
-| DiscardOversizedReport | todo | ingest |
-| ingest_prefetch, ingest_admission, use_gzip_decompress | todo | ingest.IngestMiddleware |
+| DiscardOversizedReport | done | ingest.IngestMiddleware |
+| ingest_prefetch, ingest_admission, use_gzip_decompress | done | ingest.BodyPrefetch, AdmissionGate, IngestBody. A request waiting for a slot does not notice its client leaving |
 | use_runner_auth | done | monitors.RunnerAuth |
 | use_setup_auth | todo | agentauth.SetupAuth (denies everything) |
 | self_monitoring | todo |  |
@@ -131,14 +131,14 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | cmd/run.go: services.InitJWT, TRUSTED_PROXIES check, exitOnMisconfiguration | core | done | Main, auth.Jwt, http.IpAddresses |
 | cmd/run.go: db.Init, chdb.Init, migrations.Run | core | done | db.Db, db.Connections, db.Migrations (sqlite, sqlite_telemetry, duckdb_telemetry; golang-migrate ledgers for pg and ch); ClickHouse over HTTP (db.ClickHouse) |
 | cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | selfmonitoring | todo | MONITORING_TRACEWAY_URL is read into Config and ignored |
-| cmd/run.go: storage.Init (local disk / S3) | ingest | todo | STORAGE_* read into Config only |
+| cmd/run.go: storage.Init (local disk / S3) | ingest | done | storage.LocalStore, storage.S3Store |
 | backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | done | dashboards/backfill, from DashboardsModule.migrated |
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |
 | cmd/seed.go: embedded Run(opts...) | core | n/a | the Java server has no embedding API |
 | cache.ProjectCache (+ Postgres LISTEN project_cache_changed) | projects | done | projects.ProjectCache; PgNotify sends the NOTIFY in the write transaction, db.PgListener reloads the announced project and refreshes everything after a reconnect |
 | cache.SdkConfigCache (+ LISTEN sdk_config_changed) | sdkconfig | todo |  |
 | services.InitSourceMapCache, EnableSymbolicatorDiskCache, scopes.SetParser | ingest | todo | SOURCEMAP_* in Config |
-| middleware.InitIngestDrain and the ingest admission gates | ingest | todo | ingest.IngestMiddleware pass-through placeholders |
+| middleware.InitIngestDrain and the ingest admission gates | ingest | done | ingest.IngestDrain, ingest.AdmissionGate |
 | services.InitEmail, SendEmail, RenderEmail | core | done | email.EmailService, email.GoTemplate (the html/template subset the templates use), SMTP with STARTTLS/AUTH PLAIN |
 | services.InitTurnstile | accounts | done | accounts.Turnstile |
 | services.InitOAuth (SSO providers) | agentauth | todo |  |
@@ -149,8 +149,8 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | synthetics.Start (+ RegisterTransitionWriter) | monitors | done | monitors.engine.Synthetics; the remote runner is monitors.runner.Runner (bin/traceway-java-runner) |
 | slo.Start | alerting | done | slo/SloWorker, started by DashboardsModule; its PostgreSQL shard leases have not run against PostgreSQL |
 | retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles | telemetry | todo | the auth-token prune repository methods exist (PersonalAccessTokenRepository.pruneExpired, AgentWriteEventRepository.pruneOlderThan) |
-| recordings.Start (session recording uploader) | ingest | todo |  |
-| services.StartClientMetrics, metric histogram compaction | ingest | todo | startup.py test_compaction |
+| recordings.Start (session recording uploader) | ingest | done | ingest.recordings.RecordingUploader |
+| services.StartClientMetrics, metric histogram compaction | ingest | done | ingest.client.ClientMetrics, clientmetrics; MetricHistogramRepository.compact is run by ops.retention |
 | sourcemapbackfill.Start | ingest | todo |  |
 | GuardBodyReads, ReadHeaderTimeout, MaxBytesReader, head limits (431) | core | done | http.RequestBody, http.HttpServer |
 | configureClientIP, warnOnUntrustedForwardedFor, SecurityHeaders | core | done | http.ClientIp, middleware.ForwardedForWarning, middleware.SecurityHeaders |

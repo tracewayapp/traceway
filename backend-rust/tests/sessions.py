@@ -82,6 +82,25 @@ class Sessions(unittest.TestCase):
         self.assertEqual(durations(pagination=dict(page=2, pageSize=4)), want[4:])
         self.assertEqual(self.list(orderBy="duration", search="nobody")["data"], EMPTY)
 
+    def test_reads_stay_within_a_day(self):
+        """What arrived more than a day from the session's start belongs to no read of it, whatever the page asks for."""
+        old, near = session(1), session(2)
+        self.send(event("session.start", old, AT - 3 * 86400), event("session.start", near, AT))
+        self.c.call("POST", "recordings", dict(segments=[dict(sessionId=sid, segmentIndex=0, endedAt=iso(AT + 5),
+            events=[dict(type=3, timestamp=AT * 1000)]) for sid in (old, near)]), token=self.c.ingest)
+        def detail(sid, body):
+            return self.c.call("POST", "sessions/" + sid, body, scoped=True)["session"]
+        for _ in range(80):
+            if detail(near, {})["hasRecording"]:
+                break
+            time.sleep(.1)
+        for start, sid, shown in [(AT - 3 * 86400, old, False), (AT, near, True)]:
+            for body in ({}, dict(startedAt=iso(start)), dict(startedAt=iso(start - 40 * 86400)), dict(startedAt="soon")):
+                self.assertEqual(detail(sid, body)["hasRecording"], shown, (sid, body))
+            for query in ("", "?startedAt=" + iso(start), "?startedAt=" + iso(start + 40 * 86400), "?startedAt=soon"):
+                events = self.c.call("GET", f"sessions/{sid}/recording{query}", scoped=True)["events"]
+                self.assertEqual(len(events), int(shown), (sid, query))
+
     @unittest.skipUnless(CLICKHOUSE, "writes each table on its own")
     def test_refused_report(self):
         """When the spans cannot be written nothing else is, so the SDK's retry stores every row once."""

@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.queries.promql.parser.Expr.NumberLiteral;
 import com.tracewayapp.traceway.queries.promql.parser.Expr.Subquery;
 import com.tracewayapp.traceway.queries.promql.parser.Expr.VectorSelector;
 import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.queries.text.GoMath;
 
 /** Applies {@code offset}, {@code @}, {@code anchored} and {@code smoothed} to the selector or subquery before them. */
 final class Modifiers {
@@ -86,15 +87,11 @@ final class Modifiers {
         if (Double.isNaN(seconds) || seconds >= 0x1p63 || seconds <= -0x1p63) {
             parser.error(target.range(), "timestamp out of bounds for @ modifier: " + GoFloat.f(seconds, 6));
         }
-        at(parser, target, roundHalfAway(seconds * 1000), null);
+        at(parser, target, GoMath.toLong(GoMath.round(seconds * 1000)), null);
     }
 
     static void startOrEnd(PromqlParser parser, Expr target, TokenType which) {
         at(parser, target, null, which);
-    }
-
-    private static Long roundHalfAway(double value) {
-        return (long) Math.copySign(Math.floor(Math.abs(value) + 0.5), value);
     }
 
     private static void at(PromqlParser parser, Expr target, Long timestamp, TokenType which) {

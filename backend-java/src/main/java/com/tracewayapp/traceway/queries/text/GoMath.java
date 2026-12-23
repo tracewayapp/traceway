@@ -201,6 +201,21 @@ public final class GoMath {
         return ldexp(result, (int) Math.clamp(exp, -5000, 5000));
     }
 
+    /** Like {@link Math#max(double, double)}, except that infinity wins over NaN. */
+    public static double max(double x, double y) {
+        return x == Double.POSITIVE_INFINITY || y == Double.POSITIVE_INFINITY ? Double.POSITIVE_INFINITY : Math.max(x, y);
+    }
+
+    /** Like {@link Math#min(double, double)}, except that negative infinity wins over NaN. */
+    public static double min(double x, double y) {
+        return x == Double.NEGATIVE_INFINITY || y == Double.NEGATIVE_INFINITY ? Double.NEGATIVE_INFINITY : Math.min(x, y);
+    }
+
+    /** A conversion to int64 as amd64 does it: what does not fit becomes the smallest value. */
+    public static long toLong(double x) {
+        return x >= -0x1p63 && x < 0x1p63 ? (long) x : Long.MIN_VALUE;
+    }
+
     public static double mod(double x, double y) {
         return x % y;
     }

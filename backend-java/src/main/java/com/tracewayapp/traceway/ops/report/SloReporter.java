@@ -1,22 +1,20 @@
 package com.tracewayapp.traceway.ops.report;
 
 import com.tracewayapp.traceway.monitoring.Monitoring;
-import com.tracewayapp.traceway.ops.health.SloHealth;
+import com.tracewayapp.traceway.slo.SloHealth;
+import com.tracewayapp.traceway.slo.Slos;
 
 import java.time.Instant;
 import java.util.Map;
 
-/** {@code traceway.slo.*}; silent while no SLO worker is registered. */
+/** {@code traceway.slo.*}. */
 final class SloReporter implements Runnable {
     private final Totals totals = new Totals();
     private Instant reportedTick;
 
     @Override
     public void run() {
-        SloHealth stats = SloHealth.read();
-        if (stats == null) {
-            return;
-        }
+        SloHealth stats = Slos.health();
         if (stats.freshness() != null) {
             Monitoring.metric("traceway.slo.enabled", stats.freshness().enabled());
             Monitoring.metric("traceway.slo.stale", stats.freshness().stale());

@@ -30,7 +30,9 @@ import time
 
 from otlp import REQUESTS, encode
 
-FRAMEWORKS = ["opentelemetry", "react", "flutter", "android", "ios", "react-native", "gin", "jsfrontend"]
+FRAMEWORKS = ["opentelemetry", "react", "flutter", "android", "ios", "react-native", "gin", "opentelemetry"]
+SETTINGS = dict(name="Tuned", framework="opentelemetry", dropHealthyHealthchecks=True, healthcheckPaths=["/orders/17", "/api/*"],
+                aiFlaggedTerms=["hello", "What the"], aiFlaggedLanguages=[])
 SECRET = "compare-ingest-secret-of-32-characters-or-more"
 UUID = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?([0-9a-f])[0-9a-f]{3}-?[0-9a-f]{4}-?[0-9a-f]{12}")
 TIME = re.compile(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?(?: UTC)?")
@@ -446,10 +448,10 @@ def register(connection):
     projects = [bundle["project"]]
     for framework in FRAMEWORKS[1:]:
         status, body = call(connection, "POST", "projects?projectId=" + projects[0]["id"], dict(name=framework, framework=framework), bundle["token"])
-        if status != 201:
-            print("skipping", framework, status, body[:200])
-            continue
+        assert status == 201, body
         projects.append(json.loads(body))
+    status, body = call(connection, "PUT", "projects?projectId=" + projects[-1]["id"], SETTINGS, bundle["token"])
+    assert status == 200, body
     return [project["token"] for project in projects]
 
 

@@ -18,9 +18,11 @@ import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code slo_rules_sqlite_test.go} over a stand-in for the SLO tables. */
+@ExtendWith(ClosesDatabases.class)
 class SloRulesTest {
     private static final String BURN = "{\"sloId\":1,\"longWindowMinutes\":60,\"shortWindowMinutes\":5,\"burnRateThreshold\":6}";
 

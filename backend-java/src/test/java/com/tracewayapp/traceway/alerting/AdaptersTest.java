@@ -18,9 +18,11 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The tables of the {@code adapter_*_test.go} files and {@code links_test.go}; requests go to a server in this process. */
+@ExtendWith(ClosesDatabases.class)
 class AdaptersTest {
     private static final String LINK = "https://traceway.example.com/monitors/1";
     private static final CheckAlerts.Transition DOWN =

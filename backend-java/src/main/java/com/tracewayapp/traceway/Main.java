@@ -22,6 +22,8 @@ import com.tracewayapp.traceway.middleware.SecurityHeaders;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.SelfMonitoring;
 import com.tracewayapp.traceway.net.Dns;
+import com.tracewayapp.traceway.ops.lifecycle.Termination;
+import com.tracewayapp.traceway.ops.systemd.Systemd;
 import com.tracewayapp.traceway.projects.ProjectCache;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import io.opentelemetry.api.logs.Severity;
@@ -38,7 +40,17 @@ import java.util.Map;
 public final class Main {
     private Main() {}
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
+        try {
+            start();
+        } catch (Exception | Error e) {
+            // Threads that are already running would keep a server alive that never opened its port.
+            Log.localError("FATAL: the server could not start", e);
+            System.exit(2);
+        }
+    }
+
+    private static void start() throws Exception {
         Dns.configure();
         Env.loadDotEnv();
         Config cfg = Config.fromEnv(Storage.fromSystem());
@@ -67,9 +79,11 @@ public final class Main {
         for (Module m : modules) {
             m.init(app);
         }
-        Db.migrate();
-        for (Module m : modules) {
-            m.migrated(app);
+        try (AutoCloseable _ = Systemd.extendStartup()) {
+            Db.migrate();
+            for (Module m : modules) {
+                m.migrated(app);
+            }
         }
         Bootstrap.run(cfg.bootstrapFile);
         ProjectCache.refresh();
@@ -100,24 +114,10 @@ public final class Main {
                 list.add(p.trim());
             }
         }
-        try {
-            server.bind(list);
-        } catch (IllegalStateException e) {
-            Log.logf("%s", e.getMessage());
-            System.exit(2);
-        }
-        Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("shutdown").unstarted(() -> {
-            app.markShuttingDown();
-            server.stop();
-            for (Module m : modules.reversed()) {
-                try {
-                    m.stop(app);
-                } catch (RuntimeException e) {
-                    Log.error("stopping " + m.name(), e);
-                }
-            }
-        }));
+        server.bind(list);
+        Termination.install(app, modules);
         server.start();
+        Systemd.ready();
     }
 
     /** The monitoring project's token, or "" when self-monitoring is off. A bad URL must not take the server down. */

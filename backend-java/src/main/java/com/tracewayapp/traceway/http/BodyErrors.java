@@ -27,7 +27,7 @@ public final class BodyErrors {
         }
     }
 
-    /** The connection failed before the body was complete (the client hung up mid-upload). */
+    /** The body broke off: the client hung up, or sent a chunk that cannot be read, which Jetty does not tell apart. */
     public static final class BodyCutOffException extends IOException {
         public BodyCutOffException(Throwable cause) {
             super("unexpected EOF", cause);

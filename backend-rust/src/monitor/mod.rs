@@ -647,7 +647,10 @@ fn edit(
         if at.is_none() {
             tx.execute("INSERT INTO notification_rules(project_id,name,channel_id,rule_type,config,severity,cooldown_minutes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?9,?9)",params![project,name,channel,kind,notification_config(cfg),severity,cooldown,uid,now()])?;
         } else {
-            if old["ruleType"] != kind || old["channelId"] != channel || old["config"] != *cfg {
+            if old["ruleType"] != kind
+                || old["channelId"] != channel
+                || !crate::go_json::same(&old["config"], cfg)
+            {
                 resolve_rule(&tx, &old)?;
                 reset = true;
             }

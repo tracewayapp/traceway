@@ -147,6 +147,18 @@ class Handover(DatabaseCase):
         self.assertEqual(self.api("PUT", "user-notification-rules", dict(high=[], low=steps), 422)["error"],
                          "A step references a disabled contact method. Enable it first.")
 
+    def test_renaming_a_rule_keeps_its_page(self):
+        channel = self.api("POST", "notification-channels", dict(name="Hook", channelType="webhook", config=dict(url=self.url)), 201)["id"]
+        body = dict(name="Depth", channelId=channel, ruleType="metric_threshold", cooldownMinutes=5, enabled=False,
+                    config=dict(metricName="q", aggregation="avg", operator="gt", threshold=1, lookbackMinutes=5))
+        rule = self.api("POST", "notification-rules", body, 201)["id"]
+        self.sql(f"""UPDATE notification_rules SET config='{json.dumps(dict(body["config"], threshold=1.0))}' WHERE id={rule};
+            INSERT INTO notification_rule_states(rule_id,firing,detail) VALUES({rule},true,'');""")
+        self.api("PUT", f"notification-rules/{rule}", dict(body, name="Renamed"))
+        self.assertEqual(self.sql("SELECT count(*) FROM notification_rule_states"), ["1"])
+        self.api("PUT", f"notification-rules/{rule}", dict(body, config=dict(body["config"], threshold=2)))
+        self.assertEqual(self.sql("SELECT count(*) FROM notification_rule_states"), ["0"])
+
     def test_renaming_an_slo_keeps_its_history(self):
         for stored in ("250", "250.0"):
             body = dict(name="Fast " + stored, sliKind="endpoint", sliConfig=dict(good="latency", latencyThresholdMs=250),

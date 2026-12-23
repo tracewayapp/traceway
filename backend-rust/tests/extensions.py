@@ -165,6 +165,21 @@ class Extensions(unittest.TestCase):
             second.register(email="fail@example.com", organizationName="FailOrg")
             self.assertEqual(state(c)["notes"], 2)
 
+    def test_bootstrap(self):
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "bootstrap.yaml"
+            config.write_text("""organization: {name: Store}
+users:
+  - {email: dev@example.com, role: user, password: test-5678}
+  - {email: owner@example.com, role: owner, password: testing-123}
+projects: [{name: Orders}]
+""")
+            with application(BOOTSTRAP_FILE=str(config)) as c:
+                st = state(c)
+                self.assertEqual((st["created"], st["cookies"]), (["Store by owner@example.com"], [""]))
+                self.assertEqual(st["notes"], 1)
+                c.call("POST", "login", dict(email="owner@example.com", password="testing-123"), token="")
+
     def test_alerts(self):
         with application() as c:
             bundle = c.register()

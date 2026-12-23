@@ -172,9 +172,14 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
         ));
         return Ok(());
     }
+    let created_at = Utc::now();
     tx.execute(
         "INSERT INTO organizations(name,timezone,created_at) VALUES(?,?,?)",
-        params![file.organization.name, file.organization.timezone, now()],
+        params![
+            file.organization.name,
+            file.organization.timezone,
+            stamp(created_at)
+        ],
     )?;
     let org = tx.last_insert_rowid();
     let mut owner = None;
@@ -184,22 +189,33 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
             params![u.email, u.name, u.password_hash, now()],
         )?;
         let id = tx.last_insert_rowid();
-        if u.role == "owner" {
-            owner.get_or_insert(id);
-        }
         tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES(?,?,?,?)",params![id,org,u.role,now()])?;
+        if u.role == "owner" {
+            owner.get_or_insert(ext::CreatedUser {
+                id,
+                email: u.email,
+                name: u.name,
+            });
+        }
     }
+    let owner = owner.context("missing owner")?;
+    let owner_id = owner.id;
+    ext::organization_created(
+        &tx,
+        ext::CreatedOrg {
+            id: org,
+            name: file.organization.name.clone(),
+            timezone: file.organization.timezone.clone(),
+            created_at,
+        },
+        owner,
+        "",
+    )
+    .map_err(|e| anyhow::anyhow!("registering the bootstrap organization failed: {}", e.1))?;
     let mut generated = vec![];
     for p in file.projects {
-        let id = account::insert_project(
-            &tx,
-            org,
-            &p.name,
-            &p.framework,
-            owner.context("missing owner")?,
-            422,
-        )
-        .map_err(|_| anyhow::anyhow!("creating bootstrap project failed"))?;
+        let id = account::insert_project(&tx, org, &p.name, &p.framework, owner_id, 422)
+            .map_err(|_| anyhow::anyhow!("creating bootstrap project failed"))?;
         if p.token.is_empty() {
             let token: String =
                 tx.query_row("SELECT token FROM projects WHERE id=?", [&id], |r| r.get(0))?;

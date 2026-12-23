@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.http.binding.Binder;
+import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.ingest.IngestBody;
 import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.IngestPermission;
@@ -26,7 +27,9 @@ import java.util.Map;
 public final class RecordingsHandler implements Handler {
     private static final int MAX_SEGMENTS = 100;
 
-    private record RecordingsRequest(Map<String, String> debugIds, List<Segment> segments) {}
+    @GoType("clientcontrollers.RecordingsRequest")
+    private record RecordingsRequest(
+            Map<String, String> debugIds, @GoType("[]*clientmodels.ClientSessionRecording") List<Segment> segments) {}
 
     @Override
     public void handle(Ctx c) throws Exception {
@@ -38,7 +41,7 @@ public final class RecordingsHandler implements Handler {
             Bodies.rejectIngestBindError(c, e, e.getMessage());
             return;
         }
-        int count = request == null || request.segments() == null ? 0 : request.segments().size();
+        int count = request.segments() == null ? 0 : request.segments().size();
         if (count == 0 || count > MAX_SEGMENTS) {
             c.json(400, GoJson.error("segments must hold between 1 and 100 recording segments"));
             return;

@@ -15,6 +15,8 @@ import com.tracewayapp.traceway.ingest.recordings.RecordingUploader;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistrar;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.telemetry.model.MetricPoint;
 import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
@@ -32,23 +34,25 @@ import java.util.stream.Collectors;
 
 /** {@code POST /api/report}: the deprecated native protocol, which browser and mobile SDKs before 2.0 still speak. */
 public final class ReportHandler implements Handler {
-    private static final ReportRequest EMPTY = new ReportRequest(null, null, null, null);
-
     @Override
     public void handle(Ctx c) throws Exception {
         Project project = AuthContext.project(c);
         byte[] body;
         ReportRequest request;
-        try {
-            body = IngestBody.of(c).readAll();
-            request = Binder.decode(body, ReportRequest.class);
+        try (TracedSpan _ = Monitoring.startSpan("report.parse_body")) {
+            try (TracedSpan _ = Monitoring.startSpan("report.read_body")) {
+                body = IngestBody.of(c).readAll();
+            }
+            try (TracedSpan span = Monitoring.startSpan("report.decode_json")) {
+                span.set("report.body_bytes", body.length);
+                request = Binder.decode(body, ReportRequest.class);
+            }
         } catch (IOException | Binder.BindException e) {
             if (!IngestBody.discardOversized(c, e)) {
                 Bodies.rejectIngestBindError(c, e, e.getMessage());
             }
             return;
         }
-        request = request == null ? EMPTY : request;
         String problem = request.problem();
         if (problem != null) {
             c.json(400, GoJson.error(problem));
@@ -61,7 +65,10 @@ public final class ReportHandler implements Handler {
         }
 
         long started = System.nanoTime();
-        ConvertedReport converted = ReportConverter.convert(project, c.clientIP(), admitted.request());
+        ConvertedReport converted;
+        try (TracedSpan _ = Monitoring.startSpan("report.convert_frames")) {
+            converted = ReportConverter.convert(project, c.clientIP(), admitted.request());
+        }
         if (admitted.review() != null) {
             converted.exceptions().add(admitted.review());
         }
@@ -75,7 +82,7 @@ public final class ReportHandler implements Handler {
         store(project, rows);
         int messages = (int) rows.exceptions().stream().filter(row -> row.isMessage() && row != admitted.review()).count();
         IngestMetrics.get().logsAccepted(messages);
-        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.NATIVE, (convertedAt - started) / 1e6,
+        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.NATIVE, "report", (convertedAt - started) / 1e6,
                 (System.nanoTime() - convertedAt) / 1e6, rows.telemetryRows(), body.length));
         if (project.organizationId() != null) {
             broadcast(project, permission, rows, Math.max(0, body.length - recordingBytes), recordingBytes);
@@ -95,14 +102,26 @@ public final class ReportHandler implements Handler {
 
     /** A failure answers 500, on which the SDKs send the batch again. */
     private static void store(Project project, ConvertedReport rows) {
-        SpanRepository.get().insertNative(rows.spans());
-        EndpointRepository.get().insert(rows.endpoints());
-        TaskRepository.get().insert(rows.tasks());
-        SessionRepository.get().upsert(rows.sessions());
-        ExceptionRepository.get().insert(rows.exceptions());
+        traced("report.insert.spans", () -> SpanRepository.get().insertNative(rows.spans()));
+        if (!rows.endpoints().isEmpty()) {
+            traced("report.insert.endpoints", () -> EndpointRepository.get().insert(rows.endpoints()));
+        }
+        if (!rows.tasks().isEmpty()) {
+            traced("report.insert.tasks", () -> TaskRepository.get().insert(rows.tasks()));
+        }
+        if (!rows.sessions().isEmpty()) {
+            traced("report.upsert.sessions", () -> SessionRepository.get().upsert(rows.sessions()));
+        }
+        traced("report.insert.exceptions", () -> ExceptionRepository.get().insert(rows.exceptions()));
         if (!rows.points().isEmpty()) {
-            MetricPointRepository.get().insert(rows.points());
+            traced("report.insert.metric_points", () -> MetricPointRepository.get().insert(rows.points()));
             MetricRegistrar.registerNames(project.id(), rows.points().stream().map(MetricPoint::name).collect(Collectors.toSet()));
+        }
+    }
+
+    private static void traced(String span, Runnable insert) {
+        try (TracedSpan _ = Monitoring.startSpan(span)) {
+            insert.run();
         }
     }
 

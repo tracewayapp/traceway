@@ -50,7 +50,9 @@ final class TraceConverter {
     private TraceConverter(Project project) {
         this.project = project;
         this.clientSide = ClientSide.is(project);
-        this.flagMatcher = FlagMatcher.of(project.aiFlaggedLanguages(), project.aiFlaggedTerms());
+        // Go's project cache hands out an empty list as nil, so a project that switched every pack off is scanned with the default.
+        List<String> packs = project.aiFlaggedLanguages();
+        this.flagMatcher = FlagMatcher.of(packs == null || packs.isEmpty() ? null : packs, project.aiFlaggedTerms());
     }
 
     static ConvertedTraces convert(Project project, ExportTraceServiceRequest request) {

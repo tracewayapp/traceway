@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.ingest.otlp;
 
 import com.tracewayapp.traceway.ingest.ClientLogLimiter;
 import com.tracewayapp.traceway.ingest.ClientSide;
+import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import io.opentelemetry.proto.collector.logs.v1.ExportLogsServiceRequest;
@@ -47,6 +48,8 @@ final class LogThrottle {
     }
 
     static Result apply(ClientLogLimiter limiter, Project project, String clientIp, ExportLogsServiceRequest request, Instant now) {
+        IngestMetrics.get().logsReceived(request.getResourceLogsList().stream()
+                .flatMap(resource -> resource.getScopeLogsList().stream()).mapToInt(ScopeLogs::getLogRecordsCount).sum());
         if (!ClientSide.is(project)) {
             return new Result(request, 0, null);
         }
@@ -59,6 +62,7 @@ final class LogThrottle {
         ClientLogLimiter.Admission admission =
                 limiter.admit(project.id(), clientIp, counts[ORDINARY], counts[LIFECYCLE] + counts[EXCEPTION], now);
         int dropped = counts[LIFECYCLE] + counts[EXCEPTION] + counts[ORDINARY] - admission.ordinary() - admission.priority();
+        IngestMetrics.get().logsDropped(dropped, admission.saturated());
         if (dropped == 0) {
             return new Result(request, 0, null);
         }

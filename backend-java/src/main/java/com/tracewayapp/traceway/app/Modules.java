@@ -13,6 +13,7 @@ public final class Modules {
             new com.tracewayapp.traceway.accounts.AccountsModule(),
             new com.tracewayapp.traceway.projects.ProjectsModule(),
             new com.tracewayapp.traceway.agentauth.AgentAuthModule(),
+            new com.tracewayapp.traceway.symbolication.SymbolicationModule(),
             new com.tracewayapp.traceway.ingest.IngestModule(),
             new com.tracewayapp.traceway.telemetry.TelemetryModule(),
             new com.tracewayapp.traceway.queries.QueriesModule(),
@@ -21,5 +22,6 @@ public final class Modules {
             new com.tracewayapp.traceway.oncall.OncallModule(),
             new com.tracewayapp.traceway.monitors.MonitorsModule(),
             new com.tracewayapp.traceway.sdkconfig.SdkConfigModule(),
-            new com.tracewayapp.traceway.mcp.McpModule());
+            new com.tracewayapp.traceway.mcp.McpModule(),
+            new com.tracewayapp.traceway.ops.OpsModule());
 }

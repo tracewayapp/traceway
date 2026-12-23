@@ -12,6 +12,7 @@ import com.tracewayapp.traceway.ingest.IngestMiddleware;
 import com.tracewayapp.traceway.ingest.IngestPermission;
 import com.tracewayapp.traceway.ingest.ReportEvent;
 import com.tracewayapp.traceway.ingest.ReportHooks;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
@@ -34,6 +35,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -67,6 +69,15 @@ public final class TraceExport implements Handler {
     }
 
     private record Write(String stage, Future<?> result) {
+        /** Runs {@code insert} on its own thread and notes on the request span when it was done. */
+        static Write start(ExecutorService tables, long begun, String stage, Runnable insert) {
+            return new Write(stage, tables.submit(Monitoring.inherit(() -> {
+                insert.run();
+                Monitoring.setAttribute("ingest.traces." + stage.replace(' ', '_') + ".store_ms",
+                        String.format(Locale.ROOT, "%.1f", (System.nanoTime() - begun) / 1e6));
+            })));
+        }
+
         /** Null when it went through. */
         Throwable failure() throws InterruptedException {
             try {
@@ -106,7 +117,7 @@ public final class TraceExport implements Handler {
             Storing.abort(c, failed.stage(), failed.failure());
             return;
         }
-        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.TRACES, convertMillis, timer.lapMillis(),
+        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.TRACES, "traces", convertMillis, timer.lapMillis(),
                 rows.count(), export.bytes()));
         broadcast(project, permission, rows, export.bytes());
         OtlpHttp.respond(c, response(converted.invalidSpans(), notStored.size()));
@@ -146,18 +157,21 @@ public final class TraceExport implements Handler {
      */
     private static Write store(Project project, Rows rows, SpanInsert insert, List<SpanOwner> notStored) throws InterruptedException {
         List<Write> writes = new ArrayList<>();
+        long begun = System.nanoTime();
         try (ExecutorService tables = Executors.newVirtualThreadPerTaskExecutor()) {
-            writes.add(new Write("spans", tables.submit(() -> notStored.addAll(insert.write().run()))));
-            writes.add(new Write("endpoints", tables.submit(() -> EndpointRepository.get().insert(rows.endpoints()))));
-            writes.add(new Write("tasks", tables.submit(() -> TaskRepository.get().insert(rows.tasks()))));
-            writes.add(new Write("exceptions", tables.submit(() -> ExceptionRepository.get().insert(rows.exceptions()))));
-            writes.add(new Write("ai traces", tables.submit(() -> AiTraceRepository.get().insert(rows.aiTraces()))));
+            writes.add(Write.start(tables, begun, "spans", () -> notStored.addAll(insert.write().run())));
+            writes.add(Write.start(tables, begun, "endpoints", () -> EndpointRepository.get().insert(rows.endpoints())));
+            writes.add(Write.start(tables, begun, "tasks", () -> TaskRepository.get().insert(rows.tasks())));
+            writes.add(Write.start(tables, begun, "exceptions", () -> ExceptionRepository.get().insert(rows.exceptions())));
+            if (!rows.aiTraces().isEmpty()) {
+                writes.add(Write.start(tables, begun, "ai traces", () -> AiTraceRepository.get().insert(rows.aiTraces())));
+            }
         }
         if (writes.getFirst().failure() == null) {
             noteCaptures(project, rows.spans(), keys(notStored));
         }
         // The payloads are read through the AI trace rows, so they are written whenever those rows were.
-        if (writes.getLast().failure() == null && !rows.conversations().isEmpty()) {
+        if (!rows.aiTraces().isEmpty() && writes.getLast().failure() == null && !rows.conversations().isEmpty()) {
             Thread.ofVirtual().name("ai-conversations").start(() -> rows.conversations().forEach(TraceExport::store));
         }
         for (Write write : writes) {

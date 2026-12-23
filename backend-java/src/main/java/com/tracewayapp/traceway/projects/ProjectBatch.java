@@ -1,0 +1,114 @@
+package com.tracewayapp.traceway.projects;
+
+import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.projects.ProjectController.BatchProjectInput;
+import com.tracewayapp.traceway.projects.ProjectController.BatchProjectResponseItem;
+import org.jdbi.v3.core.Handle;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * {@code project_batch.go}: creates several projects of an organization in one transaction, reusing those that exist
+ * under the same name and framework. Behind both the batch endpoint and an approved setup plan.
+ */
+public final class ProjectBatch {
+    private ProjectBatch() {}
+
+    public static final int MAX_PROJECTS = 20;
+
+    /** @param status {@code created} or {@code existing} */
+    public record Result(Project project, String status, boolean uploadTokenAdded) {}
+
+    /** The batch breaks a rule or a plan limit; the message is the 422 answer. */
+    public static final class RejectedException extends Exception {
+        RejectedException(String message) {
+            super(message);
+        }
+    }
+
+    public static List<Result> create(Handle tx, int organizationId, int userId, List<BatchProjectInput> inputs) throws Exception {
+        List<BatchProjectInput> requested = validate(inputs);
+        Map<String, Project> byName = new HashMap<>();
+        for (Project p : ProjectRepository.get().findByOrganizationId(tx, organizationId)) {
+            byName.put(p.name(), p);
+        }
+        List<Result> results = new ArrayList<>(requested.size());
+        for (BatchProjectInput in : requested) {
+            Project existing = byName.get(in.name());
+            if (existing != null) {
+                results.add(reuse(tx, existing, in));
+                continue;
+            }
+            try {
+                ProjectHooks.checkLimit(tx, organizationId);
+            } catch (ProjectHooks.LimitExceededException e) {
+                throw new RejectedException(e.getMessage());
+            }
+            Project created = ProjectRepository.get().createWithOrganization(tx, in.name(), in.framework(), organizationId);
+            ProjectHooks.populateDashboards(tx, created, userId);
+            byName.put(created.name(), created);
+            results.add(new Result(created, "created", false));
+        }
+        return results;
+    }
+
+    private static List<BatchProjectInput> validate(List<BatchProjectInput> inputs) throws RejectedException {
+        if (inputs.isEmpty()) {
+            throw new RejectedException("At least one project is required");
+        }
+        if (inputs.size() > MAX_PROJECTS) {
+            throw new RejectedException("At most 20 projects per request");
+        }
+        List<BatchProjectInput> cleaned = new ArrayList<>(inputs.size());
+        for (BatchProjectInput in : inputs) {
+            String name = in == null ? "" : in.name().strip();
+            String problem = ProjectValidation.validateName(name);
+            if (problem.isEmpty() && !ProjectValidation.VALID_FRAMEWORKS.contains(in.framework())) {
+                problem = ProjectValidation.INVALID_FRAMEWORK;
+            }
+            if (!problem.isEmpty()) {
+                throw new RejectedException(problem);
+            }
+            cleaned.add(new BatchProjectInput(name, in.framework()));
+        }
+        return cleaned;
+    }
+
+    private static Result reuse(Handle tx, Project existing, BatchProjectInput in) throws RejectedException {
+        if (!existing.framework().equals(in.framework())) {
+            throw new RejectedException("Project " + in.name() + " already exists with framework " + existing.framework()
+                    + "; requested " + in.framework());
+        }
+        if (existing.sourceMapToken() != null || !Project.uploadsBuildArtifacts(existing.framework())) {
+            return new Result(existing, "existing", false);
+        }
+        var ensured = ProjectRepository.get().ensureSourceMapToken(tx, existing.id());
+        return new Result(existing.withSourceMapToken(ensured.token()), "existing", ensured.added());
+    }
+
+    /** {@code cacheCreatedProjectsOnCommit}. */
+    public static void cacheOnCommit(Ctx c, List<Result> results) {
+        Db.onCommit(c, () -> {
+            for (Result r : results) {
+                if (r.status().equals("created")) {
+                    ProjectCache.addProject(r.project());
+                } else if (r.uploadTokenAdded()) {
+                    ProjectCache.updateSourceMapToken(r.project().id(), r.project().sourceMapToken());
+                }
+            }
+        });
+    }
+
+    public static List<BatchProjectResponseItem> response(Ctx c, List<Result> results) {
+        String url = InstanceUrl.of(c);
+        return results.stream().map(r -> item(r.project(), r.status(), url)).toList();
+    }
+
+    public static BatchProjectResponseItem item(Project p, String status, String backendUrl) {
+        return new BatchProjectResponseItem(p.id(), p.name(), p.framework(), p.token(), p.sourceMapToken(), backendUrl, status);
+    }
+}

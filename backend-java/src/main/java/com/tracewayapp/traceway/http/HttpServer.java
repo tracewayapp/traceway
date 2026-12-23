@@ -1,9 +1,11 @@
 package com.tracewayapp.traceway.http;
 
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import org.eclipse.jetty.http.HttpCompliance;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
+import org.eclipse.jetty.http.PreEncodedHttpField;
 import org.eclipse.jetty.http.UriCompliance;
 import org.eclipse.jetty.server.ConnectionMetaData;
 import org.eclipse.jetty.server.HttpConfiguration;
@@ -16,7 +18,6 @@ import org.eclipse.jetty.server.handler.ErrorHandler;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -27,13 +28,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.zip.GZIPOutputStream;
 
 /**
  * The embedded Jetty server, configured to behave like the Go binary's {@code http.Server} wrapped in gzhttp:
- * 1 MB + 4 KB request heads (431 above, or past 500 header fields), {@code Vary: Accept-Encoding} and gzip on
+ * 1 MB + 4 KB request heads (431 above, or past 500 header fields), {@code Vary: Accept-Encoding} and zstd or gzip on
  * dashboard responses of 1 KB or more, Date header, no Server header, lenient URIs, a 2-minute keep-alive idle
  * timeout, and unread bodies of up to 256 KB drained so the connection is reused.
  */
@@ -68,11 +69,14 @@ public final class HttpServer {
     public List<String> bind(List<String> ports) throws Exception {
         HttpConfiguration config = new HttpConfiguration();
         config.setRequestHeaderSize(MAX_HEADER_BYTES);
+        // A header value reaches handlers as it was sent: "Content-Encoding: GZip" is not "gzip" to every Go handler.
+        config.setHeaderCacheCaseSensitive(true);
         config.setSendServerVersion(false);
         config.setSendXPoweredBy(false);
-        config.setSendDateHeader(true);
+        // Written after the handlers' headers, and left out of the answers to unreadable requests.
+        config.setSendDateHeader(false);
         config.setUriCompliance(UriCompliance.UNSAFE);
-        config.setHttpCompliance(HttpCompliance.RFC9110);
+        config.setHttpCompliance(HttpCompliance.RFC9110.with("GO", HttpCompliance.Violation.MULTILINE_FIELD_VALUE));
         config.setRelativeRedirectAllowed(true);
         config.setIdleTimeout(Duration.ofMinutes(2).toMillis());
         List<String> bound = new ArrayList<>();
@@ -86,6 +90,7 @@ public final class HttpServer {
                 connector.open();
             } catch (Exception e) {
                 Log.logf("WARNING: not listening on :%s: %s", port, e.getMessage() == null ? e.toString() : e.getMessage());
+                Monitoring.captureException(new IOException("could not listen on :" + port, e));
                 continue;
             }
             server.addConnector(connector);
@@ -190,7 +195,7 @@ public final class HttpServer {
 
     /** gin.Recovery: a panic becomes a 500 with no body unless a response was already written. */
     private void recover(Ctx c, Throwable t) {
-        Log.error("[Recovery] panic recovered: " + c.method() + " " + c.path(), t);
+        Log.localError("[Recovery] panic recovered: " + c.method() + " " + c.path(), t);
         if (!c.written()) {
             c.abortWithStatus(500);
         }
@@ -223,7 +228,7 @@ public final class HttpServer {
     }
 
     void logError(Ctx c, Throwable err) {
-        Log.error("Error on " + c.method() + " " + c.path(), err);
+        Log.localError("Error on " + c.method() + " " + c.path(), err);
     }
 
     // ---- writing ----------------------------------------------------------------------------------------------
@@ -241,11 +246,7 @@ public final class HttpServer {
         Response response = c.jettyResponse();
         response.setStatus(c.responseStatus());
         HttpFields.Mutable headers = response.getHeaders();
-        for (var e : c.responseHeaders().asMap().entrySet()) {
-            for (String v : e.getValue()) {
-                headers.add(e.getKey(), v);
-            }
-        }
+        copyHeaders(c.responseHeaders(), headers);
     }
 
     private void finish(Ctx c, Callback callback) throws IOException {
@@ -269,10 +270,11 @@ public final class HttpServer {
         }
         if (compressible(c.path())) {
             h.add("Vary", "Accept-Encoding");
-            if (!head && body.length >= 1024 && !h.has("Content-Encoding") && acceptsGzip(c.header("Accept-Encoding"))
-                    && compressibleType(h.get("Content-Type"))) {
-                body = gzip(body);
-                h.set("Content-Encoding", "gzip");
+            Compression compression = Compression.choose(c.header("Accept-Encoding"));
+            if (!head && body.length >= Compression.MIN_SIZE && compression != Compression.NONE && !h.has("Content-Encoding")
+                    && !h.has("Content-Range") && Compression.worthwhile(h.get("Content-Type"))) {
+                body = compression.encode(body);
+                h.set("Content-Encoding", compression.token);
                 h.del("Content-Length");
                 h.del("Accept-Ranges");
             }
@@ -282,67 +284,31 @@ public final class HttpServer {
         }
         response.setStatus(status);
         HttpFields.Mutable headers = response.getHeaders();
-        for (var e : h.asMap().entrySet()) {
-            for (String v : e.getValue()) {
-                headers.add(e.getKey(), v);
-            }
-        }
+        copyHeaders(h, headers);
         if (Ctx.bodyAllowed(status) && !h.has("Content-Length") && !h.has("Transfer-Encoding")) {
             headers.put(HttpHeader.CONTENT_LENGTH, body.length);
         }
         response.write(true, head ? ByteBuffer.allocate(0) : ByteBuffer.wrap(body), callback);
     }
 
-    private static boolean compressibleType(String contentType) {
-        String ct = contentType.trim().toLowerCase();
-        if (ct.startsWith("text/event-stream")) {
-            return false;
-        }
-        if (ct.isEmpty()) {
-            return true;
-        }
-        for (String s : List.of("compress", "zip", "snappy", "lzma", "xz", "zstd", "brotli", "stuffit")) {
-            if (ct.contains(s)) {
-                return false;
-            }
-        }
-        for (String s : List.of("video/", "audio/", "image/jp")) {
-            if (ct.startsWith(s)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /** gzhttp's parseEncodingGzip: the q-value of gzip in Accept-Encoding is above zero. */
-    static boolean acceptsGzip(String header) {
-        for (String part : header.split(",")) {
-            String[] pieces = part.split(";");
-            if (!pieces[0].trim().equalsIgnoreCase("gzip")) {
-                continue;
-            }
-            double q = 1;
-            for (int i = 1; i < pieces.length; i++) {
-                String p = pieces[i].trim();
-                if (p.startsWith("q=")) {
-                    try {
-                        q = Double.parseDouble(p.substring(2));
-                    } catch (NumberFormatException e) {
-                        q = 0;
-                    }
+    /**
+     * Go sorts the headers, adds the date, and writes values byte for byte, turning only line breaks into spaces; Jetty would replace every control
+     * character, so a value that holds one is encoded beforehand.
+     */
+    private void copyHeaders(Headers from, HttpFields.Mutable to) {
+        for (var e : new TreeMap<>(from.asMap()).entrySet()) {
+            for (String v : e.getValue()) {
+                String value = v.replace('\r', ' ').replace('\n', ' ');
+                if (value.chars().anyMatch(ch -> ch < ' ' || ch == 0x7f)) {
+                    to.add(new PreEncodedHttpField(e.getKey(), value));
+                } else {
+                    to.add(e.getKey(), value);
                 }
             }
-            return q > 0;
         }
-        return false;
-    }
-
-    private static byte[] gzip(byte[] body) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(body.length / 3 + 64);
-        try (GZIPOutputStream gz = new GZIPOutputStream(out)) {
-            gz.write(body);
+        if (!from.has("Date")) {
+            to.add(server.getDateField());
         }
-        return out.toByteArray();
     }
 
     private static void plainError(Response response, Callback callback, int code) {
@@ -350,7 +316,9 @@ public final class HttpServer {
         response.setStatus(code);
         response.getHeaders().put(HttpHeader.CONTENT_TYPE, "text/plain; charset=utf-8");
         response.getHeaders().put(HttpHeader.CONNECTION, "close");
-        response.write(true, ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)), callback);
+        // In two writes, since Jetty adds a Content-Length to an answer written at once and Go has none here.
+        response.write(false, ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)),
+                Callback.from(() -> response.write(true, null, callback), callback::failed));
     }
 
     /** Jetty's answer to a request it could not parse, worded like Go's ({@code 431 Request Header Fields Too Large}). */
@@ -364,6 +332,11 @@ public final class HttpServer {
             }
             if (code == 414) {
                 code = 431;
+            }
+            if (code == 426) {
+                code = 505;
+            } else if (code == 505) {
+                code = 400;
             }
             if (code < 400) {
                 code = 400;
@@ -386,6 +359,10 @@ public final class HttpServer {
             return IpAddresses.format(isa.getAddress());
         }
         return "";
+    }
+
+    static int remotePort(Request request) {
+        return request.getConnectionMetaData().getRemoteSocketAddress() instanceof InetSocketAddress isa ? isa.getPort() : -1;
     }
 
     String clientIp(Ctx c) {

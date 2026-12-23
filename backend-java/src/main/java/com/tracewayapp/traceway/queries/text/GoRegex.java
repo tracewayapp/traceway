@@ -72,7 +72,8 @@ public final class GoRegex {
         try {
             return Pattern.compile(source, flags);
         } catch (PatternSyntaxException e) {
-            throw new SyntaxException(e.getMessage());
+            // RE2/J applies the flags as a prefix and quotes it in the message.
+            throw new SyntaxException(e.getMessage().replace("`(?s)", "`"));
         }
     }
 

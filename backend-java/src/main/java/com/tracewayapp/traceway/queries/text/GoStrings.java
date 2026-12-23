@@ -3,7 +3,11 @@ package com.tracewayapp.traceway.queries.text;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 
-/** Go's string rules: byte order, {@code strconv.Quote} and {@code strconv.Unquote}. */
+/**
+ * Go's string rules: byte order, {@code strconv.Quote} and {@code strconv.Unquote}. A Go string may hold bytes that are
+ * not UTF-8; here such a byte is an unpaired low surrogate, U+DC00 plus the byte, so that names can still be refused
+ * and literals printed as they were written.
+ */
 public final class GoStrings {
     private GoStrings() {}
 
@@ -37,11 +41,22 @@ public final class GoStrings {
             } else if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
                 n += 4;
                 i++;
+            } else if (isRawByte(c)) {
+                n++;
             } else {
                 n += 3;
             }
         }
         return n;
+    }
+
+    /** {@code utf8.ValidString}. */
+    public static boolean isValidUtf8(String s) {
+        return s.codePoints().noneMatch(GoStrings::isRawByte);
+    }
+
+    private static boolean isRawByte(int c) {
+        return c >= 0xdc80 && c <= 0xdcff;
     }
 
     /** {@code strconv.Quote}, fmt's {@code %q}. */
@@ -76,7 +91,9 @@ public final class GoStrings {
             case '\t' -> out.append("\\t");
             case 0x0b -> out.append("\\v");
             default -> {
-                if (c < ' ' || c == 0x7f) {
+                if (isRawByte(c)) {
+                    out.append(String.format("\\x%02x", c - 0xdc00));
+                } else if (c < ' ' || c == 0x7f) {
                     out.append(String.format("\\x%02x", c));
                 } else if (Character.isBmpCodePoint(c)) {
                     out.append(String.format("\\u%04x", Character.isSurrogate((char) c) ? 0xfffd : c));
@@ -179,7 +196,26 @@ public final class GoStrings {
                 }
             }
         }
-        return out.toString(StandardCharsets.UTF_8);
+        return decode(out.toByteArray());
+    }
+
+    private static String decode(byte[] bytes) {
+        StringBuilder out = new StringBuilder(bytes.length);
+        int i = 0;
+        while (i < bytes.length) {
+            int b = bytes[i] & 0xff;
+            int length = b < 0x80 ? 1 : b < 0xe0 ? 2 : b < 0xf0 ? 3 : 4;
+            String rune = i + length > bytes.length ? "\ufffd" : new String(bytes, i, length, StandardCharsets.UTF_8);
+            if (rune.codePointCount(0, rune.length()) == 1 && utf8Length(rune) == length
+                && (rune.charAt(0) != 0xfffd || b == 0xef)) {
+                out.append(rune);
+                i += length;
+            } else {
+                out.append((char) (0xdc00 + b));
+                i++;
+            }
+        }
+        return out.toString();
     }
 
     private static long digits(String s, int start, int width, int radix) {
@@ -199,6 +235,10 @@ public final class GoStrings {
     }
 
     private static void writeRune(ByteArrayOutputStream out, int c) {
+        if (isRawByte(c)) {
+            out.write(c - 0xdc00);
+            return;
+        }
         out.writeBytes(Character.toString(c).getBytes(StandardCharsets.UTF_8));
     }
 }

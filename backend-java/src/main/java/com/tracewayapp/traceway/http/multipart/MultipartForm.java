@@ -84,7 +84,7 @@ public final class MultipartForm implements AutoCloseable {
     /** @param maxMemory how many bytes of files may stay in memory */
     public static MultipartForm parse(String contentType, InputStream body, int maxMemory) throws IOException {
         MediaType type = MediaType.parse(contentType);
-        String boundary = type.parameter("boundary", true);
+        String boundary = type.parameter("boundary", false);
         if (!type.type().equals("multipart/form-data") || boundary.isEmpty()) {
             throw new MultipartException("request Content-Type isn't multipart/form-data");
         }

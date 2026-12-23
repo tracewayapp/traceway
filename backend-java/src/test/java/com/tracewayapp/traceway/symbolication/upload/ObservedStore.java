@@ -6,6 +6,9 @@ import com.tracewayapp.traceway.storage.ObjectStore;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** A store in a directory that counts its writes and can be slow or fail. */
@@ -14,6 +17,7 @@ final class ObservedStore implements ObjectStore {
     final AtomicInteger peak = new AtomicInteger();
     /** Writes of keys that end like this fail; null for none. */
     volatile String failing;
+    final List<Duration> limits = new CopyOnWriteArrayList<>();
     private final AtomicInteger running = new AtomicInteger();
     private final LocalStore files;
     private final int delayMillis;
@@ -49,6 +53,12 @@ final class ObservedStore implements ObjectStore {
     @Override
     public void delete(String key) throws IOException {
         files.delete(key);
+    }
+
+    @Override
+    public ObjectStore within(Duration limit) {
+        limits.add(limit);
+        return this;
     }
 
     String text(String key) throws IOException {

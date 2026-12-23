@@ -18,7 +18,9 @@ import com.tracewayapp.traceway.http.IpAddresses;
 import com.tracewayapp.traceway.http.Router;
 import com.tracewayapp.traceway.middleware.ForwardedForWarning;
 import com.tracewayapp.traceway.middleware.SecurityHeaders;
+import com.tracewayapp.traceway.net.Dns;
 import com.tracewayapp.traceway.projects.ProjectCache;
+import com.tracewayapp.traceway.storage.ObjectStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,6 +33,7 @@ public final class Main {
     private Main() {}
 
     public static void main(String[] args) throws Exception {
+        Dns.configure();
         Env.loadDotEnv();
         Config cfg = Config.fromEnv(Storage.fromSystem());
         try {
@@ -53,6 +56,7 @@ public final class Main {
         modules.addAll(Modules.ALL);
 
         Db.init(cfg);
+        ObjectStore.init(cfg);
         for (Module m : modules) {
             m.init(app);
         }

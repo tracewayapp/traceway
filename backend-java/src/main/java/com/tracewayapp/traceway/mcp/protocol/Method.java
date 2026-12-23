@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.mcp.protocol;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.RawJson;
+import com.tracewayapp.traceway.util.GoText;
 
 import java.util.Arrays;
 import java.util.List;
@@ -78,13 +79,29 @@ enum Method {
     record Roots(boolean listChanged) {}
 
     @GoStruct("mcp.SamplingCapabilities")
-    record Sampling() {}
+    record Sampling(@Nullable SamplingContext context, @Nullable SamplingTools tools) {}
+
+    @GoStruct("mcp.SamplingContextCapabilities")
+    record SamplingContext() {}
+
+    @GoStruct("mcp.SamplingToolsCapabilities")
+    record SamplingTools() {}
 
     @GoStruct("mcp.ElicitationCapabilities")
-    record Elicitation() {}
+    record Elicitation(@Nullable FormElicitation form, @Nullable UrlElicitation url) {}
+
+    @GoStruct("mcp.FormElicitationCapabilities")
+    record FormElicitation() {}
+
+    @GoStruct("mcp.URLElicitationCapabilities")
+    record UrlElicitation() {}
 
     @GoStruct("mcp.Implementation")
-    record Implementation(String name, String title, String description, String version, String websiteUrl) {}
+    record Implementation(String name, String title, String description, String version, String websiteUrl,
+            @Nullable List<Icon> icons) {}
+
+    @GoStruct("mcp.Icon")
+    record Icon(String src, String mimeType, @Nullable List<String> sizes, String theme) {}
 
     @GoStruct("mcp.PingParams")
     record Ping(@Nullable Map<String, Object> _meta) {}
@@ -93,7 +110,8 @@ enum Method {
     record ListTools(@Nullable Map<String, Object> _meta, String cursor) {}
 
     @GoStruct("mcp.CallToolParamsRaw")
-    record CallTool(@Nullable Map<String, Object> _meta, String name, @Nullable RawJson arguments, @Nullable RawJson inputResponses) {}
+    record CallTool(@Nullable Map<String, Object> _meta, String name, @Nullable RawJson arguments,
+            @Nullable RawJson inputResponses) {}
 
     @GoStruct("mcp.ListPromptsParams")
     record ListPrompts(@Nullable Map<String, Object> _meta, String cursor) {}
@@ -125,7 +143,19 @@ enum Method {
 
     @GoStruct("mcp.CompleteParams")
     record Complete(@Nullable Map<String, Object> _meta, CompleteArgument argument, @Nullable CompleteContext context,
-            @Nullable RawJson ref) {}
+            @Nullable CompleteReference ref) {}
+
+    @GoStruct("mcp.wireCompleteReference")
+    record CompleteReference(String type, String name, String uri) {
+        /** Null when it refers to a prompt or a resource, as it says. */
+        String problem() {
+            return switch (type) {
+                case "ref/prompt" -> uri.isEmpty() ? null : "reference of type \"ref/prompt\" must not have a URI set";
+                case "ref/resource" -> name.isEmpty() ? null : "reference of type \"ref/resource\" must not have a Name set";
+                default -> "unrecognized content type " + GoText.quote(type);
+            };
+        }
+    }
 
     @GoStruct("mcp.CompleteParamsArgument")
     record CompleteArgument(String name, String value) {}

@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.queries.logquery;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -11,22 +13,34 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The cases of Go's log_logql_test.go. */
-class SqliteLogStoreTest {
+@OnEmbeddedStores
+class EmbeddedLogStoreTest {
     private static final Instant BASE = LogFixture.T0;
     private static final LogField REGION = LogField.of("region");
 
     @TempDir
     Path directory;
+    private final Storage storage;
     private LogFixture logs;
+
+    EmbeddedLogStoreTest(Storage storage) {
+        this.storage = storage;
+    }
+
+    @AfterEach
+    void close() {
+        logs.close();
+    }
 
     @BeforeEach
     void insert() {
-        logs = new LogFixture(directory);
+        logs = new LogFixture(directory, storage);
         logs.insert(logs.project, List.of(
             LogFixture.line(BASE, "api", "INFO", "GET /a ok", Map.of("region", "eu"), Map.of()),
             LogFixture.line(BASE.plusMillis(1500), "api", "ERROR", "GET /b failed", Map.of("region", "eu"), Map.of("region", "ignored")),

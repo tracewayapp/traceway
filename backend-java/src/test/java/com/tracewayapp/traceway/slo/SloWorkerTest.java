@@ -18,9 +18,8 @@ import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
 import com.tracewayapp.traceway.monitors.store.CheckResultRepository;
 import com.tracewayapp.traceway.monitors.store.EmbeddedCheckResultRepository;
-import com.tracewayapp.traceway.monitors.store.SqliteCheckResultRepository;
 import com.tracewayapp.traceway.queries.logquery.LogStore;
-import com.tracewayapp.traceway.queries.logquery.SqliteLogStore;
+import com.tracewayapp.traceway.queries.logquery.EmbeddedLogStore;
 import com.tracewayapp.traceway.queries.promquery.EmbeddedMetricStore;
 import com.tracewayapp.traceway.queries.promquery.MetricStore;
 import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
@@ -38,8 +37,6 @@ import com.tracewayapp.traceway.telemetry.read.EmbeddedMetricReads;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.SliBucket;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedMetricReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
 import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
@@ -86,7 +83,7 @@ class SloWorkerTest {
         Repositories.register(CheckResultRepository.class, new EmbeddedCheckResultRepository(dialect));
         Repositories.register(MetricRegistryRepository.class, new SqlMetricRegistryRepository());
         Repositories.register(MetricStore.class, EmbeddedMetricStore.of(Db.telemetry()));
-        Repositories.register(LogStore.class, new SqliteLogStore(Db.telemetry()));
+        Repositories.register(LogStore.class, EmbeddedLogStore.of(Db.telemetry()));
         worker = new SloWorker(config);
     }
 
@@ -198,7 +195,7 @@ class SloWorkerTest {
         repository.insertCells(List.of(cell(hour.plusSeconds(600), 8, 60)));
         assertEquals(1, repository.compact(now.minus(Duration.ofHours(24))));
         Instant end = hour.plusSeconds(3599);
-        List<HistogramPoint> points = new EmbeddedHistogramReads(EmbeddedDialect.of(Storage.SQLITE)).query(new Window(project, hour, end), "browser.web_vital.lcp", 30,
+        List<HistogramPoint> points = new EmbeddedHistogramReads(EmbeddedDialect.of(storage)).query(new Window(project, hour, end), "browser.web_vital.lcp", 30,
                 Map.of(), List.of(), 1).groups().values().iterator().next();
         assertEquals(List.of(60.0), points.stream().map(p -> p.histogram().count()).toList());
         assertEquals(List.of(30.0, 30.0), HistogramPoint.spread(points, 30, hour, end).stream()
@@ -447,7 +444,7 @@ class SloWorkerTest {
     }
 
     private static void log(UUID project, Instant at) {
-        new SqliteLogRecordRepository().insert(List.of(new LogRecord(UUID.randomUUID(), project, at, "", "", 0, "", 0, "api", "failed",
+        LogRecordRepository.get().insert(List.of(new LogRecord(UUID.randomUUID(), project, at, "", "", 0, "", 0, "api", "failed",
                 "", Map.of(), "", "", "", Map.of(), Map.of())));
     }
 

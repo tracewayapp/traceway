@@ -2,8 +2,9 @@ package com.tracewayapp.traceway.queries.logquery;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tracewayapp.traceway.db.Database;
-import com.tracewayapp.traceway.db.SqlTimes;
-import com.tracewayapp.traceway.db.TelemetryFixture;
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -12,19 +13,26 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** The logs of Go's engine_sqlite_test.go in a SQLite database. */
-final class LogFixture {
+/** The logs of Go's engine_sqlite_test.go in an embedded store. */
+final class LogFixture implements AutoCloseable {
     static final Instant T0 = Instant.parse("2026-01-01T12:00:00Z");
     static final int LINES = 180;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     final UUID project = UUID.randomUUID();
     final LogStore store;
+    private final TelemetryDatabase databases;
     private final Database database;
 
-    LogFixture(Path directory) {
-        database = TelemetryFixture.create(directory);
-        store = new SqliteLogStore(database);
+    LogFixture(Path directory, Storage storage) {
+        databases = new TelemetryDatabase(directory, storage);
+        database = Db.telemetry();
+        store = EmbeddedLogStore.of(database);
+    }
+
+    @Override
+    public void close() {
+        databases.close();
     }
 
     static long nanos(Instant time) {
@@ -42,7 +50,7 @@ final class LogFixture {
                 + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             for (LogLine line : lines) {
                 Instant at = Instant.ofEpochSecond(Math.floorDiv(line.nanos(), 1_000_000_000L), Math.floorMod(line.nanos(), 1_000_000_000L));
-                Object[] values = {UUID.randomUUID().toString(), projectId.toString(), SqlTimes.fixedNano(at), line.traceId(), line.spanId(),
+                Object[] values = {UUID.randomUUID().toString(), projectId.toString(), at, line.traceId(), line.spanId(),
                     line.severityText(), line.severityNumber(), line.serviceName(), line.body(), json(line.resourceAttributes()),
                     line.scopeName(), json(line.scopeAttributes()), json(line.logAttributes())};
                 for (int i = 0; i < values.length; i++) {

@@ -5,6 +5,9 @@ import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.app.Stub;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.http.Router;
 import com.tracewayapp.traceway.metrics.MetricDiscoveryController;
@@ -13,6 +16,10 @@ import com.tracewayapp.traceway.metrics.MetricsController;
 import com.tracewayapp.traceway.metrics.SavedFilterController;
 import com.tracewayapp.traceway.middleware.ApiErrors;
 import com.tracewayapp.traceway.middleware.Transactional;
+import com.tracewayapp.traceway.queries.logquery.EmbeddedLogStore;
+import com.tracewayapp.traceway.queries.logquery.LogStore;
+import com.tracewayapp.traceway.queries.promquery.EmbeddedMetricStore;
+import com.tracewayapp.traceway.queries.promquery.MetricStore;
 import java.util.List;
 
 /**
@@ -23,6 +30,14 @@ public final class QueriesModule implements Module {
     @Override
     public String name() {
         return "queries";
+    }
+
+    @Override
+    public void init(App app) {
+        if (Db.storage() != Storage.PGCH) {
+            Repositories.register(MetricStore.class, EmbeddedMetricStore.of(Db.telemetry()));
+            Repositories.register(LogStore.class, EmbeddedLogStore.of(Db.telemetry()));
+        }
     }
 
     @Override

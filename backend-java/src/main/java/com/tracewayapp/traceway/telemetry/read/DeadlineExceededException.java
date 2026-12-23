@@ -4,7 +4,7 @@ package com.tracewayapp.traceway.telemetry.read;
 public final class DeadlineExceededException extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
-    DeadlineExceededException(Throwable cause) {
+    public DeadlineExceededException(Throwable cause) {
         super("context deadline exceeded", cause);
     }
 }

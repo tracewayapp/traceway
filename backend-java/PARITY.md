@@ -151,7 +151,6 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover (SQLite; DuckDB and ClickHouse need their own LegacyRepository). METRIC_ROLLUP_REPAIR, a ClickHouse worker, is not ported |
 | recordings.Start (session recording uploader) | ingest | done | ingest.recordings.RecordingUploader |
 | services.StartClientMetrics, metric histogram compaction | ingest | done | ingest.client.ClientMetrics, clientmetrics; MetricHistogramRepository.compact is run by ops.retention |
-| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles | telemetry | todo | the auth-token prune repository methods exist (PersonalAccessTokenRepository.pruneExpired, AgentWriteEventRepository.pruneOlderThan) |
 | sourcemapbackfill.Start | ingest | todo |  |
 | GuardBodyReads, ReadHeaderTimeout, MaxBytesReader, head limits (431) | core | done | http.RequestBody, http.HttpServer |
 | configureClientIP, warnOnUntrustedForwardedFor, SecurityHeaders | core | done | http.ClientIp, middleware.ForwardedForWarning, middleware.SecurityHeaders |

@@ -179,8 +179,9 @@ pub type RouteHandler = Arc<
 /// Extension points wired into `traceway_rust::run`.
 #[derive(Default)]
 pub struct Extensions {
-    /// Exact method and path pairs whose requests can be traced as written.
-    /// Never register a URL carrying a token or a user-supplied path segment.
+    /// Method and route pairs whose requests self-monitoring traces, as gin writes them: a
+    /// `:name` segment stands for any one segment. Name a secret segment `:token` and the
+    /// trace carries the route instead of the path.
     pub monitored_routes: &'static [(&'static str, &'static str)],
     pub ingest_slots_per_cpu: Option<usize>,
     pub async_insert_default: Option<bool>,
@@ -248,8 +249,21 @@ pub(crate) fn ingest_slots_per_cpu() -> Option<usize> {
     get().and_then(|e| e.ingest_slots_per_cpu)
 }
 
-pub(crate) fn monitored(method: &str, path: &str) -> bool {
-    get().is_some_and(|ext| ext.monitored_routes.contains(&(method, path)))
+pub(crate) fn monitored_route(method: &str, path: &str) -> Option<&'static str> {
+    get()?
+        .monitored_routes
+        .iter()
+        .find(|(m, route)| *m == method && matches_route(route, path))
+        .map(|(_, route)| *route)
+}
+
+fn matches_route(route: &str, path: &str) -> bool {
+    let mut segments = path.split('/');
+    route.split('/').all(|part| {
+        segments
+            .next()
+            .is_some_and(|s| part == s || (part.starts_with(':') && !s.is_empty()))
+    }) && segments.next().is_none()
 }
 
 #[cfg(feature = "pgch")]
@@ -835,3 +849,26 @@ pub use crate::monitoring::otel::ClientSpan;
 pub use crate::remote::preflight_connections;
 pub use crate::{Connection, Error, Result};
 pub use rusqlite::{OptionalExtension, params, params_from_iter};
+
+#[cfg(test)]
+mod tests {
+    use super::matches_route;
+
+    #[test]
+    fn a_route_matches_whole_segments() {
+        let billing = "/api/organizations/:organizationId/billing";
+        assert!(matches_route(billing, "/api/organizations/7/billing"));
+        assert!(matches_route(
+            "/api/webhooks/stripe",
+            "/api/webhooks/stripe"
+        ));
+        for path in [
+            "/api/organizations//billing",
+            "/api/organizations/7/billing/portal",
+            "/api/organizations/7",
+            "/api/organizations/7/x/billing",
+        ] {
+            assert!(!matches_route(billing, path), "{path}");
+        }
+    }
+}

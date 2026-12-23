@@ -4,8 +4,8 @@ import java.nio.charset.StandardCharsets;
 
 /** Where something stands in a query, in bytes of its UTF-8 form. */
 public record PositionRange(int start, int end) {
-    static final PositionRange NONE = new PositionRange(-1, -1);
-    static final PositionRange ZERO = new PositionRange(0, 0);
+    public static final PositionRange NONE = new PositionRange(-1, -1);
+    public static final PositionRange ZERO = new PositionRange(0, 0);
 
     static PositionRange of(PositionRange first, PositionRange last) {
         return new PositionRange(first.start, last.end);

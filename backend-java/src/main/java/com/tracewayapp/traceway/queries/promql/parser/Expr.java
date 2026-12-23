@@ -231,6 +231,10 @@ public abstract sealed class Expr {
             this.range = range;
         }
 
+        public NumberLiteral(double value, PositionRange range) {
+            this(value, false, range);
+        }
+
         public NumberLiteral(double value) {
             this(value, false, PositionRange.ZERO);
         }

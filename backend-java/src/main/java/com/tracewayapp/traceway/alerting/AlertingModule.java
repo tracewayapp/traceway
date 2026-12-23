@@ -11,7 +11,6 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Router;
 import com.tracewayapp.traceway.middleware.Transactional;
-import com.tracewayapp.traceway.ingest.ReportHooks;
 import com.tracewayapp.traceway.outbox.Drain;
 import com.tracewayapp.traceway.outbox.Outbox;
 import com.tracewayapp.traceway.outbox.OutboxRepository;
@@ -48,7 +47,6 @@ public final class AlertingModule implements Module {
             Repositories.register(IssueArchive.class, new SqliteIssueArchive());
         }
         ProjectHooks.addBeforeDelete(Outbox::cancelForProject);
-        ReportHooks.register(EventAlerts::onStored);
         Drain.configure(Dispatch::send, Dispatch::onDelivered);
     }
 

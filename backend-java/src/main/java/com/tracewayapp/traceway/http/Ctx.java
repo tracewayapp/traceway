@@ -189,8 +189,24 @@ public final class Ctx {
         return v == null ? List.of() : v;
     }
 
+    private Map<String, String> headerOverrides;
+
+    /** {@code c.Request.Header.Set}: replaces a request header for the handlers after this one. */
+    public void setRequestHeader(String name, String value) {
+        if (headerOverrides == null) {
+            headerOverrides = new HashMap<>();
+        }
+        headerOverrides.put(Headers.canonical(name), value);
+    }
+
     /** {@code c.GetHeader}: the first value, {@code ""} when absent. */
     public String header(String name) {
+        if (headerOverrides != null) {
+            String o = headerOverrides.get(Headers.canonical(name));
+            if (o != null) {
+                return o;
+            }
+        }
         String v = request.getHeaders().get(name);
         return v == null ? "" : v;
     }
@@ -448,12 +464,25 @@ public final class Ctx {
         return stream != null;
     }
 
+    /** True once {@link #stream()} committed the response. */
+    public boolean streamingStarted() {
+        return stream != null;
+    }
+
     OutputStream streamOrNull() {
         return stream;
     }
 
-    byte[] bufferedBody() {
+    /** The response body written so far (not for streamed responses). */
+    public byte[] bufferedBody() {
         return out.toByteArray();
+    }
+
+    /** Replaces the buffered response body (for middleware that rewrites error answers). */
+    public void replaceResponseBody(byte[] data) {
+        out = new ByteArrayOutputStream();
+        out.writeBytes(data);
+        written = true;
     }
 
     /** Close the connection after this response (Go does after a body read failure). */

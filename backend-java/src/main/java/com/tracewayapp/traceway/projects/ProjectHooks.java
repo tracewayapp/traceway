@@ -27,6 +27,23 @@ public final class ProjectHooks {
         void check(Handle tx, int organizationId) throws Exception;
     }
 
+    /** Runs inside the delete transaction before the rows go ({@code outbox.CancelForProject}). */
+    public interface BeforeDelete {
+        void run(Handle tx, java.util.UUID projectId) throws Exception;
+    }
+
+    private static final List<BeforeDelete> BEFORE_DELETE = new CopyOnWriteArrayList<>();
+
+    public static void addBeforeDelete(BeforeDelete hook) {
+        BEFORE_DELETE.add(hook);
+    }
+
+    public static void runBeforeDelete(Handle tx, java.util.UUID projectId) throws Exception {
+        for (BeforeDelete h : BEFORE_DELETE) {
+            h.run(tx, projectId);
+        }
+    }
+
     private static final List<AfterInsert> AFTER_INSERT = new CopyOnWriteArrayList<>();
     private static final List<PopulateDashboards> POPULATE = new CopyOnWriteArrayList<>();
     private static volatile Limit limit;

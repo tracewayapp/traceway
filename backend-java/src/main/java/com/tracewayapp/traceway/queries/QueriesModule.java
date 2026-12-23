@@ -1,0 +1,62 @@
+package com.tracewayapp.traceway.queries;
+
+import com.tracewayapp.traceway.app.App;
+import com.tracewayapp.traceway.app.Module;
+import com.tracewayapp.traceway.app.Stub;
+import com.tracewayapp.traceway.auth.Access;
+import com.tracewayapp.traceway.auth.AppAuth;
+import com.tracewayapp.traceway.http.Router;
+import com.tracewayapp.traceway.middleware.ApiErrors;
+import com.tracewayapp.traceway.middleware.Transactional;
+import java.util.List;
+
+/**
+ * The queries domain. Routes are registered exactly as {@code controllers/routes.go} registers them (same paths, same
+ * middleware chains); {@code Stub.todo} marks a handler not ported yet.
+ */
+public final class QueriesModule implements Module {
+    @Override
+    public String name() {
+        return "queries";
+    }
+
+    @Override
+    public void routes(App app, Router.Group api, Router.Group root) {
+        api.get("/metrics/application", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricsController.GetApplicationMetrics"));
+        api.get("/metrics/stats", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricsController.GetStatsMetrics"));
+        api.get("/metrics/server", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricsController.GetServerMetrics"));
+        api.post("/metrics/query", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.Query"));
+        api.post("/metrics/exemplars", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.Exemplars"));
+        api.get("/metrics/discover", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.Discover"));
+        api.get("/metrics/discover/instances", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.DiscoverInstances"));
+        api.get("/metrics/discover/tags", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("MetricQueryController.DiscoverTags"));
+        api.get("/metrics/discover/org", AppAuth.USE_APP_AUTH, Stub.todo("MetricQueryController.DiscoverOrg"));
+        api.put("/metrics/registry", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Stub.todo("MetricQueryController.UpdateRegistry"));
+        api.match(List.of("GET", "POST"), "/prometheus/:projectId/api/v1/query", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.Query"));
+        api.match(List.of("GET", "POST"), "/prometheus/:projectId/api/v1/query_range", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.QueryRange"));
+        api.match(List.of("GET", "POST"), "/prometheus/:projectId/api/v1/series", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.Series"));
+        api.match(List.of("GET", "POST"), "/prometheus/:projectId/api/v1/labels", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.Labels"));
+        api.match(List.of("GET", "POST"), "/prometheus/:projectId/api/v1/query_exemplars", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.QueryExemplars"));
+        api.match(List.of("GET", "POST"), "/prometheus/:projectId/api/v1/format_query", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.FormatQuery"));
+        api.get("/prometheus/:projectId/api/v1/label/:name/values", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.LabelValues"));
+        api.get("/prometheus/:projectId/api/v1/metadata", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.Metadata"));
+        api.get("/prometheus/:projectId/api/v1/status/buildinfo", ApiErrors.PROMETHEUS_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("PrometheusAPIController.BuildInfo"));
+        api.match(List.of("GET", "POST"), "/loki/:projectId/loki/api/v1/query", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.Query"));
+        api.match(List.of("GET", "POST"), "/loki/:projectId/loki/api/v1/query_range", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.QueryRange"));
+        api.match(List.of("GET", "POST"), "/loki/:projectId/loki/api/v1/series", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.Series"));
+        api.match(List.of("GET", "POST"), "/loki/:projectId/loki/api/v1/labels", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.Labels"));
+        api.match(List.of("GET", "POST"), "/loki/:projectId/loki/api/v1/index/stats", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.IndexStats"));
+        api.get("/loki/:projectId/loki/api/v1/label", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.Labels"));
+        api.get("/loki/:projectId/loki/api/v1/label/:name/values", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.LabelValues"));
+        api.get("/loki/:projectId/loki/api/v1/detected_fields", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.DetectedFields"));
+        api.get("/loki/:projectId/loki/api/v1/detected_labels", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.DetectedLabels"));
+        api.get("/loki/:projectId/loki/api/v1/patterns", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.Patterns"));
+        api.get("/loki/:projectId/loki/api/v1/index/volume", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.Volume"));
+        api.get("/loki/:projectId/loki/api/v1/index/volume_range", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.VolumeRange"));
+        api.get("/loki/:projectId/loki/api/v1/status/buildinfo", ApiErrors.LOKI_ERRORS, ApiErrors.BASIC_AUTH_TOKEN, AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("LokiAPIController.BuildInfo"));
+        api.get("/saved-filters", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("SavedFilterController.List"));
+        api.post("/saved-filters", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("SavedFilterController.Create"));
+        api.put("/saved-filters/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("SavedFilterController.Update"));
+        api.delete("/saved-filters/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("SavedFilterController.Delete"));
+    }
+}

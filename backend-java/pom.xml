@@ -102,6 +102,11 @@
         <directory>../backend/static/frontend</directory>
         <targetPath>frontend</targetPath>
       </resource>
+      <!-- The flagged-term language packs (services/contentflag/terms). -->
+      <resource>
+        <directory>../backend/app/services/contentflag/terms</directory>
+        <targetPath>contentflag/terms</targetPath>
+      </resource>
       <!-- Email templates, shared with the Go server. -->
       <resource>
         <directory>../backend/app/services/emailtemplates</directory>

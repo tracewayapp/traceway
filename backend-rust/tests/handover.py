@@ -133,5 +133,19 @@ class Handover(DatabaseCase):
         # Not a fire of the rule: a restarted instance would count it into the rule's cooldown.
         self.assertEqual(self.sql("SELECT count(*) FROM notification_outbox WHERE rule_id IS NULL AND kind='page'"), ["1"])
 
+    def test_chain(self):
+        def method(kind, **config):
+            return self.api("POST", "contact-methods", dict(methodType=kind, config=config), 201)["id"]
+        slack, mail = method("slack", webhookUrl="https://hooks.slack.com/services/a/b/c"), method("email", email="duty@example.com")
+        steps = [dict(contactMethodId=slack, delayMinutes=1), dict(contactMethodId=mail, delayMinutes=10)]
+        self.api("PUT", "user-notification-rules", dict(high=[], low=steps))
+        self.sql("UPDATE notification_outbox SET status='cancelled';")
+        self.api("POST", f"notification-channels/{self.escalation(dict(type='user', id=1))}/test", {})
+        log = lambda: self.sql("SELECT target_desc FROM page_notifications ORDER BY id")
+        self.until(log, ["Owner (slack), +1m", "d***@example.com (email), +10m"])
+        self.api("PUT", f"contact-methods/{mail}", dict(enabled=False))
+        self.assertEqual(self.api("PUT", "user-notification-rules", dict(high=[], low=steps), 422)["error"],
+                         "A step references a disabled contact method. Enable it first.")
+
 if __name__ == "__main__":
     unittest.main()

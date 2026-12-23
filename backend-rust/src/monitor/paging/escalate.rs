@@ -206,23 +206,25 @@ fn claim(app: &App, id: i64) -> Result<bool> {
         }
     }
     for user in recipients {
-        if let Some(email)=tx.query_row("SELECT email FROM users u JOIN organization_users m ON m.user_id=u.id WHERE m.organization_id=? AND u.id=?",[org,user],|r|r.get::<_,String>(0)).optional()?{
-            let methods=contacts::methods(&tx,user)?.into_iter().map(|mut m|{contacts::prepare(&mut m,&email);m}).filter(|m|m["verified"]==true&&m["enabled"]==true&&(m["methodType"]!="sms"||sms::enabled())).collect::<Vec<_>>();
+        if let Some((email,name))=tx.query_row("SELECT u.email,u.name FROM users u JOIN organization_users m ON m.user_id=u.id WHERE m.organization_id=? AND u.id=?",[org,user],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?{
+            let methods=contacts::methods(&tx,user)?.into_iter().map(|mut m|{let to=contacts::target(&m,&email,&name);contacts::prepare(&mut m,&email);m["target"]=json!(to);m}).filter(|m|m["verified"]==true&&m["enabled"]==true&&(m["methodType"]!="sms"||sms::enabled())).collect::<Vec<_>>();
             let chain=contacts::chain(&tx,user,text(&p,"urgency"))?;
             let mut scheduled=false;
             let mut offset=0;
-            let target=|kind:&str|format!("{email} ({kind})");
             for (index,step) in chain.iter().enumerate(){
                 if let Some(m)=methods.iter().find(|m|m["id"]==step["contactMethodId"]){
                     if index>0 && !scheduled{offset=number(step,"delayMinutes")}
                     let kind=text(m,"methodType");
-                    dispatch.queue(Some(user),&target(kind),kind,kind,&m["config"],number(step,"delayMinutes")-offset)?;
+                    let delay=number(step,"delayMinutes")-offset;
+                    let mut target=text(m,"target").to_owned();
+                    if delay>0{target.push_str(&format!(", +{delay}m"))}
+                    dispatch.queue(Some(user),&target,kind,kind,&m["config"],delay)?;
                     scheduled=true;
                 }
             }
             if !scheduled{
-                if methods.is_empty(){dispatch.queue(Some(user),&target("email"),"email","email",&json!({"recipients":[email]}),0)?}
-                for m in methods{let kind=text(&m,"methodType");dispatch.queue(Some(user),&target(kind),kind,kind,&m["config"],0)?}
+                if methods.is_empty(){dispatch.queue(Some(user),&format!("{email} (email)"),"email","email",&json!({"recipients":[email]}),0)?}
+                for m in methods{let kind=text(&m,"methodType");dispatch.queue(Some(user),text(&m,"target"),kind,kind,&m["config"],0)?}
             }
         }
     }

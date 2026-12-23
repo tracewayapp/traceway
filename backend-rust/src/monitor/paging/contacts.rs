@@ -41,10 +41,26 @@ pub fn handle(
                 if !(0..=120).contains(delay) {
                     return Err(validation("Step delays must be between 0 and 120 minutes."));
                 }
-                if !existing.iter().any(|m| m["id"] == *method) {
+                let Some(m) = existing.iter().find(|m| m["id"] == *method) else {
                     return Err(validation(
                         "Every step must reference one of your own contact methods.",
                     ));
+                };
+                if m["enabled"] != true {
+                    return Err(validation(
+                        "A step references a disabled contact method. Enable it first.",
+                    ));
+                }
+                if m["verified"] != true {
+                    let number = phone(&m["config"].to_string());
+                    let label = match (text(m, "methodType"), number.as_str()) {
+                        ("sms", "") => "this phone number",
+                        ("sms", number) => number,
+                        _ => "this contact method",
+                    };
+                    return Err(validation(&format!(
+                        "Verify {label} before using it in a rule."
+                    )));
                 }
             }
             db.execute(
@@ -171,6 +187,32 @@ pub fn handle(
         method["config"] = given.unwrap_or_default();
     }
     Ok(method)
+}
+
+/// How the delivery log names a contact method: its owner's address, never one they typed in.
+pub fn target(method: &Value, account: &str, name: &str) -> String {
+    let raw = method["config"].to_string();
+    match text(method, "methodType") {
+        "email" => match field(&raw, "email") {
+            own if own.is_empty() => format!("{account} (email)"),
+            own => format!("{} (email)", masked(&own)),
+        },
+        "sms" => match phone(&raw) {
+            n if n.is_empty() => "sms".into(),
+            n if n.len() <= 4 => "*** (sms)".into(),
+            n => format!("***{} (sms)", &n[n.ceil_char_boundary(n.len() - 4)..]),
+        },
+        kind => format!("{name} ({kind})"),
+    }
+}
+fn masked(email: &str) -> String {
+    match email.rfind('@').filter(|at| *at > 0) {
+        Some(at) => {
+            let first = email.chars().next().map(String::from).unwrap_or_default();
+            format!("{first}***{}", &email[at..])
+        }
+        None => email.into(),
+    }
 }
 
 fn field(raw: &str, key: &'static str) -> String {

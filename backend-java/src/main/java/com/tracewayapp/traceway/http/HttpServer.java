@@ -69,6 +69,8 @@ public final class HttpServer {
     public List<String> bind(List<String> ports) throws Exception {
         HttpConfiguration config = new HttpConfiguration();
         config.setRequestHeaderSize(MAX_HEADER_BYTES);
+        // A header value reaches handlers as it was sent: "Content-Encoding: GZip" is not "gzip" to every Go handler.
+        config.setHeaderCacheCaseSensitive(true);
         config.setSendServerVersion(false);
         config.setSendXPoweredBy(false);
         config.setSendDateHeader(true);

@@ -20,6 +20,13 @@ public final class GoStrings {
         return s.substring(start, end);
     }
 
+    /** {@code strings.ToLower}: one character at a time, without Java's special cases for a final sigma or a dotted I. */
+    public static String toLower(String s) {
+        StringBuilder out = new StringBuilder(s.length());
+        s.codePoints().map(Character::toLowerCase).forEach(out::appendCodePoint);
+        return out.toString();
+    }
+
     /** {@code unicode.IsSpace}. */
     public static boolean isSpace(char c) {
         return switch (c) {

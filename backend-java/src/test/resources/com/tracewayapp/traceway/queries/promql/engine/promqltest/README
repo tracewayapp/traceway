@@ -1,0 +1,3 @@
+The *.test scripts in this directory are unmodified copies of promql/promqltest/testdata from Prometheus v3.16.0
+(github.com/prometheus/prometheus v0.316.0), Copyright The Prometheus Authors, under the Apache License 2.0.
+See LICENSE and NOTICE.

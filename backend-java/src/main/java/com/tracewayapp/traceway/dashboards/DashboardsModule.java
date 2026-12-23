@@ -2,18 +2,24 @@ package com.tracewayapp.traceway.dashboards;
 
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
-import com.tracewayapp.traceway.app.Stub;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
+import com.tracewayapp.traceway.dashboards.backfill.DashboardBackfills;
+import com.tracewayapp.traceway.db.Repositories;
+import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.http.Router;
+import com.tracewayapp.traceway.metrics.SavedFilterRepository;
+import com.tracewayapp.traceway.metrics.SqlSavedFilterRepository;
 import com.tracewayapp.traceway.middleware.RateLimit;
 import com.tracewayapp.traceway.middleware.Transactional;
+import com.tracewayapp.traceway.projects.ProjectHooks;
+import com.tracewayapp.traceway.telemetry.read.HistogramReads;
+import com.tracewayapp.traceway.telemetry.read.MetricReads;
+import com.tracewayapp.traceway.telemetry.read.SqliteHistogramReads;
+import com.tracewayapp.traceway.telemetry.read.SqliteMetricReads;
 import java.time.Duration;
 
-/**
- * The dashboards domain. Routes are registered exactly as {@code controllers/routes.go} registers them (same paths, same
- * middleware chains); {@code Stub.todo} marks a handler not ported yet.
- */
+/** Dashboards, their templates and share links, saved filters and the metric reads that fill widgets. */
 public final class DashboardsModule implements Module {
     @Override
     public String name() {
@@ -21,34 +27,50 @@ public final class DashboardsModule implements Module {
     }
 
     @Override
+    public void init(App app) {
+        Repositories.register(DashboardRepository.class, new SqlDashboardRepository());
+        Repositories.register(DashboardTemplateRepository.class, new SqlDashboardTemplateRepository());
+        Repositories.register(SavedFilterRepository.class, new SqlSavedFilterRepository());
+        Repositories.register(MetricReads.class, new SqliteMetricReads());
+        Repositories.register(HistogramReads.class, new SqliteHistogramReads());
+        ProjectHooks.addAfterInsert(TemplateInstaller::ensureBrowserDefault);
+        ProjectHooks.addPopulateDashboards(TemplateInstaller::populateDefaults);
+    }
+
+    @Override
+    public void migrated(App app) throws Exception {
+        DashboardBackfills.run();
+    }
+
+    @Override
     public void routes(App app, Router.Group api, Router.Group root) {
-        api.get("/dashboards", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.List"));
-        api.post("/dashboards", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Create"));
-        api.get("/dashboards/library", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Library"));
-        api.post("/dashboards/populate-defaults", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.PopulateDefaults"));
-        api.get("/dashboards/starred", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.ListStarred"));
-        api.put("/dashboards/reorder", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Reorder"));
-        api.post("/dashboards/:id/embed-token", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.CreateEmbedToken"));
-        api.get("/embedded-dashboards/:uuid", RateLimit.perIp(60, Duration.ofMinutes(1)), Stub.todo("DashboardsController.GetEmbed"));
-        api.get("/embedded-dashboards/:uuid/widgets/:wid", RateLimit.perIp(600, Duration.ofMinutes(1)), Stub.todo("DashboardsController.GetEmbedWidget"));
-        api.get("/dashboards/:id", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Get"));
-        api.put("/dashboards/:id", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Update"));
-        api.delete("/dashboards/:id", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Delete"));
-        api.get("/dashboards/export", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.ExportOrganization"));
-        api.post("/dashboards/import", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Import"));
-        api.post("/dashboards/import/grafana", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.ImportGrafana"));
-        api.get("/dashboards/:id/export", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Export"));
-        api.put("/dashboards/:id/apply", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Apply"));
-        api.delete("/dashboards/:id/apply/:projectId", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Unapply"));
-        api.post("/dashboards/:id/copy", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.Copy"));
-        api.post("/dashboards/:id/widgets", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.AddWidget"));
-        api.put("/dashboards/:id/widgets/reorder", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.ReorderWidgets"));
-        api.put("/dashboards/:id/widgets/:wid", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.UpdateWidget"));
-        api.delete("/dashboards/:id/widgets/:wid", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.DeleteWidget"));
-        api.put("/dashboards/:id/widgets/:wid/star", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.ToggleStar"));
-        api.put("/starred-widgets/reorder", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.ReorderStarred"));
-        api.put("/starred-widgets/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Stub.todo("DashboardsController.UpdateStarredLayout"));
-        api.get("/dashboard-templates", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardTemplateController.List"));
-        api.post("/dashboard-templates/:key/install", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Stub.todo("DashboardTemplateController.Install"));
+        api.get("/dashboards", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::list));
+        api.post("/dashboards", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::create));
+        api.get("/dashboards/library", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::library));
+        api.post("/dashboards/populate-defaults", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(TemplateController::populateDefaults));
+        api.get("/dashboards/starred", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(StarController::list));
+        api.put("/dashboards/reorder", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::reorder));
+        api.post("/dashboards/:id/embed-token", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(EmbedController::createToken));
+        api.get("/embedded-dashboards/:uuid", RateLimit.perIp(60, Duration.ofMinutes(1)), Refusal.answering(EmbedController::dashboard));
+        api.get("/embedded-dashboards/:uuid/widgets/:wid", RateLimit.perIp(600, Duration.ofMinutes(1)), Refusal.answering(EmbedController::widget));
+        api.get("/dashboards/:id", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::get));
+        api.put("/dashboards/:id", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::update));
+        api.delete("/dashboards/:id", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::delete));
+        api.get("/dashboards/export", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(TransferController::exportOrganization));
+        api.post("/dashboards/import", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(TransferController::importDashboards));
+        api.post("/dashboards/import/grafana", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(TransferController::importGrafana));
+        api.get("/dashboards/:id/export", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(TransferController::export));
+        api.put("/dashboards/:id/apply", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::apply));
+        api.delete("/dashboards/:id/apply/:projectId", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::unapply));
+        api.post("/dashboards/:id/copy", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(DashboardController::copy));
+        api.post("/dashboards/:id/widgets", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(WidgetController::add));
+        api.put("/dashboards/:id/widgets/reorder", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(WidgetController::reorder));
+        api.put("/dashboards/:id/widgets/:wid", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(WidgetController::update));
+        api.delete("/dashboards/:id/widgets/:wid", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(WidgetController::delete));
+        api.put("/dashboards/:id/widgets/:wid/star", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(StarController::toggle));
+        api.put("/starred-widgets/reorder", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(StarController::reorder));
+        api.put("/starred-widgets/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, Refusal.answering(StarController::updateLayout));
+        api.get("/dashboard-templates", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(TemplateController::list));
+        api.post("/dashboard-templates/:key/install", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, Refusal.answering(TemplateController::install));
     }
 }

@@ -7,11 +7,11 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.oncall.Pager;
 import com.tracewayapp.traceway.util.GoFormat;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.jdbi.v3.core.Handle;
 
 /** {@code slo_rules.go}: burn rate and budget rules, whose firing state lives in {@code notification_rule_states}. */
 final class SloRules {
@@ -19,9 +19,9 @@ final class SloRules {
 
     static final Set<String> TYPES = Set.of("slo_burn_rate", "slo_budget_consumed");
 
-    private record BurnConfig(int sloId, int longWindowMinutes, int shortWindowMinutes, double burnRateThreshold) {}
+    private record BurnConfig(long sloId, long longWindowMinutes, long shortWindowMinutes, double burnRateThreshold) {}
 
-    private record BudgetConfig(int sloId, double consumedPercent) {}
+    private record BudgetConfig(long sloId, double consumedPercent) {}
 
     private enum Change { NONE, FIRE, RECOVER }
 
@@ -36,10 +36,10 @@ final class SloRules {
         if (slo.lastBucketAt() == null) {
             return EvalResult.NOTHING;
         }
-        int longMinutes = aligned(cfg.longWindowMinutes <= 0 ? 60 : cfg.longWindowMinutes, slo.bucketMinutes());
-        int shortMinutes = aligned(cfg.shortWindowMinutes <= 0 ? 5 : cfg.shortWindowMinutes, slo.bucketMinutes());
-        SloAlertSource.Sums longSums = SloAlertSource.current().windowSums(slo, Duration.ofMinutes(longMinutes), now);
-        SloAlertSource.Sums shortSums = SloAlertSource.current().windowSums(slo, Duration.ofMinutes(shortMinutes), now);
+        long longMinutes = aligned(cfg.longWindowMinutes <= 0 ? 60 : cfg.longWindowMinutes, slo.bucketMinutes());
+        long shortMinutes = aligned(cfg.shortWindowMinutes <= 0 ? 5 : cfg.shortWindowMinutes, slo.bucketMinutes());
+        SloAlertSource.Sums longSums = SloAlertSource.current().windowSums(slo, Minutes.of(longMinutes), now);
+        SloAlertSource.Sums shortSums = SloAlertSource.current().windowSums(slo, Minutes.of(shortMinutes), now);
         double longBurn = burn(longSums, slo);
         double shortBurn = burn(shortSums, slo);
         boolean met = longSums.total() > 0 && longBurn >= threshold && shortBurn >= threshold;
@@ -77,8 +77,13 @@ final class SloRules {
         };
     }
 
-    private static SloAlertSource.Slo load(int sloId, UUID projectId) throws Exception {
-        Optional<SloAlertSource.Slo> slo = Db.transaction(tx -> SloAlertSource.current().find(tx, sloId, projectId));
+    /** An id past the column's range names no SLO. */
+    static Optional<SloAlertSource.Slo> find(Handle tx, long sloId, UUID projectId) {
+        return sloId != (int) sloId ? Optional.empty() : SloAlertSource.current().find(tx, (int) sloId, projectId);
+    }
+
+    private static SloAlertSource.Slo load(long sloId, UUID projectId) throws Exception {
+        Optional<SloAlertSource.Slo> slo = Db.transaction(tx -> find(tx, sloId, projectId));
         return slo.orElseThrow(() -> new Exception("SLO " + sloId + " not found in project"));
     }
 
@@ -93,7 +98,7 @@ final class SloRules {
     }
 
     /** Rounds a window up to whole slices of the SLO. */
-    static int aligned(int minutes, int bucketMinutes) {
+    static long aligned(long minutes, int bucketMinutes) {
         return bucketMinutes <= 1 ? minutes : (minutes + bucketMinutes - 1) / bucketMinutes * bucketMinutes;
     }
 
@@ -138,7 +143,7 @@ final class SloRules {
         }
     }
 
-    static String windowLabel(int minutes) {
+    static String windowLabel(long minutes) {
         if (minutes % 1440 == 0) {
             return minutes / 1440 + "d";
         }

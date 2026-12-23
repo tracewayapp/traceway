@@ -27,7 +27,7 @@ public final class OtlpHttp {
         }
     }
 
-    record Decoded<T>(T request, int bytes) {}
+    public record Decoded<T>(T request, int bytes) {}
 
     private OtlpHttp() {}
 
@@ -64,8 +64,14 @@ public final class OtlpHttp {
     }
 
     /** @param hexIds OTLP/JSON writes the trace and span ids of this signal as hex */
-    @SuppressWarnings("unchecked")
     static <T extends Message> Decoded<T> decode(Ctx c, long maxBytes, T prototype, boolean hexIds) throws IOException {
+        return decode(c, maxBytes, prototype, hexIds, "failed to unmarshal protobuf: ");
+    }
+
+    /** @param complaint how the answer to a protobuf body that cannot be read begins */
+    @SuppressWarnings("unchecked")
+    public static <T extends Message> Decoded<T> decode(Ctx c, long maxBytes, T prototype, boolean hexIds, String complaint)
+            throws IOException {
         byte[] body = readBody(c, maxBytes);
         Message.Builder request = prototype.newBuilderForType();
         if (isProtobuf(c)) {
@@ -75,16 +81,47 @@ public final class OtlpHttp {
                 request.mergeFrom(input);
                 input.checkLastTagWas(0);
             } catch (InvalidProtocolBufferException e) {
-                throw new UnreadableException("failed to unmarshal protobuf: proto: cannot parse invalid wire-format data", e);
+                throw new UnreadableException(complaint + wireError(e), e);
             }
         } else {
-            try {
-                ProtoJson.merge(body, request, hexIds);
-            } catch (IOException e) {
-                throw new UnreadableException((hexIds ? "failed to decode OTLP JSON: " : "failed to unmarshal JSON: ") + e.getMessage(), e);
-            }
+            request = mergeJson(body, request, hexIds);
         }
         return new Decoded<>((T) request.build(), body.length);
+    }
+
+    /** protobuf-go's words; the Java library has no type for a text that is not UTF-8. */
+    private static String wireError(InvalidProtocolBufferException e) {
+        return String.valueOf(e.getMessage()).contains("invalid UTF-8")
+                ? "string field contains invalid UTF-8"
+                : "proto: cannot parse invalid wire-format data";
+    }
+
+    /**
+     * Go rewrites the hex ids of traces and logs to base64 before it reads the document, and what it accepts and complains
+     * about follows from both steps. They run here only for a document that does not read directly.
+     */
+    private static Message.Builder mergeJson(byte[] body, Message.Builder request, boolean hexIds) throws UnreadableException {
+        try {
+            ProtoJson.merge(body, request, hexIds);
+            return request;
+        } catch (IOException e) {
+            if (!hexIds) {
+                throw new UnreadableException("failed to unmarshal JSON: " + e.getMessage(), e);
+            }
+        }
+        byte[] rewritten;
+        try {
+            rewritten = HexIds.toBase64(body, request.getDescriptorForType());
+        } catch (IOException e) {
+            throw new UnreadableException("failed to decode OTLP JSON: " + e.getMessage(), e);
+        }
+        try {
+            Message.Builder fresh = request.getDefaultInstanceForType().newBuilderForType();
+            ProtoJson.merge(rewritten, fresh, false);
+            return fresh;
+        } catch (IOException e) {
+            throw new UnreadableException("failed to unmarshal JSON: " + e.getMessage(), e);
+        }
     }
 
     public static boolean isProtobuf(Ctx c) {

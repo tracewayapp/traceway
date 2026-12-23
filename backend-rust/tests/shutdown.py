@@ -68,9 +68,7 @@ class Shutdown(unittest.TestCase):
         """Both servers wait for the same lock before they migrate."""
         db=json.loads(os.getenv('TEST_DATABASES','{}'))
         if db.get('DB_TYPE')!='postgres':
-            lock=self.enterContext(sqlite3.connect(self.path/'traceway.db',isolation_level=None))
-            lock.execute('BEGIN EXCLUSIVE')
-            return lock.rollback
+            self.skipTest('needs PostgreSQL (tests/storage.py case)')
         key=zlib.crc32(b'public\0schema_migrations\0'+db['POSTGRES_DATABASE'].encode())*1486364155%2**32
         psql=['psql','-XqAt','-h',db['POSTGRES_HOST'],'-p',db['POSTGRES_PORT'],'-U',db['POSTGRES_USERNAME'],'-d',db['POSTGRES_DATABASE']]
         lock=subprocess.Popen(psql,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1,

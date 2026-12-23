@@ -404,9 +404,7 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
                 .query_map(params![p, rid], |r| r.get::<_, i64>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
             {
-                let t = now();
-                tx.execute("UPDATE pages SET status='resolved',resolved_at=?,updated_at=?,next_escalation_at=NULL WHERE id=?",params![t,t,page])?;
-                tx.execute("UPDATE notification_outbox SET status='cancelled' WHERE cancel_key=? AND status='pending'",[format!("page:{page}")])?;
+                monitor::paging::resolve(&tx, page)?;
             }
             tx.execute(
                 "DELETE FROM notification_rules WHERE id=? AND project_id=?",

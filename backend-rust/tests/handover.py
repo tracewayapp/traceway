@@ -147,5 +147,22 @@ class Handover(DatabaseCase):
         self.assertEqual(self.api("PUT", "user-notification-rules", dict(high=[], low=steps), 422)["error"],
                          "A step references a disabled contact method. Enable it first.")
 
+    def test_a_deleted_slo_takes_its_deliveries_along(self):
+        slo = self.api("POST", "slos", dict(name="API", windowDays=7, sliKind="endpoint", targetPercent=95,
+                       sliConfig=dict(good="availability")), 201)["id"]
+        channel = self.pager()
+        rule = self.api("POST", "notification-rules", dict(name="Burn", channelId=channel, ruleType="slo_budget_consumed",
+                        config=dict(sloId=slo, consumedPercent=50)), 201)["id"]
+        far, now = "2099-01-01", iso(time.time())
+        self.sql(f"""INSERT INTO pages(id,organization_id,project_id,rule_id,rule_type,dedup_key,last_event_at,created_at,updated_at)
+                SELECT 42,organization_id,id,{rule},'slo_budget_consumed','{rule}|slo:{slo}','{now}','{now}','{now}' FROM projects;
+            INSERT INTO page_notifications(id,page_id,created_at) VALUES(7,42,'{now}');
+            INSERT INTO notification_outbox(kind,status,adapter_type,cancel_key,page_notification_id,next_attempt_at,created_at,claimed_at)
+                VALUES('page','sending','email','page:42',7,'{far}','{now}','{now}');""")
+        self.api("DELETE", f"slos/{slo}")
+        self.assertEqual(self.sql("SELECT status FROM pages"), ["resolved"])
+        self.assertEqual(self.sql("SELECT status FROM notification_outbox"), ["cancelled"])
+        self.assertEqual(self.sql("SELECT status FROM page_notifications"), ["cancelled"])
+
 if __name__ == "__main__":
     unittest.main()

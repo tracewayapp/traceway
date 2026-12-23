@@ -7,6 +7,10 @@ mod schedules;
 pub(super) mod sms;
 pub use escalate::{PageOutcome, page_key, test_page, tick, trigger};
 pub use pages::ack_link;
+/// Resolves a page whose subject is gone, with what is still queued for it.
+pub fn resolve(db: &Connection, page: i64) -> Result<bool> {
+    pages::change(db, page, None, "", true)
+}
 const ORG: &str = "organizations/:organizationId/";
 pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
     let parts = c.path.split('/').collect::<Vec<_>>();

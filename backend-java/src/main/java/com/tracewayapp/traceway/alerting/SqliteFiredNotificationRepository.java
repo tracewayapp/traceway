@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.alerting;
 import com.tracewayapp.traceway.alerting.AlertModels.FiredNotification;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationHistoryEntry;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.db.Like;
 import com.tracewayapp.traceway.json.GoJson;
 import java.time.Instant;
 import java.util.HashMap;
@@ -12,8 +13,8 @@ import java.util.UUID;
 import org.jdbi.v3.core.statement.Query;
 
 final class SqliteFiredNotificationRepository implements FiredNotificationRepository {
-    private static final String MATCHES = "LOWER(rule_name) LIKE :%1$s ESCAPE '\\' OR LOWER(channel_name) LIKE :%1$s ESCAPE '\\'"
-            + " OR LOWER(subject) LIKE :%1$s ESCAPE '\\'";
+    private static final String MATCHES = "LOWER(rule_name) LIKE :%1$s" + Like.ESCAPE + " OR LOWER(channel_name) LIKE :%1$s"
+            + Like.ESCAPE + " OR LOWER(subject) LIKE :%1$s" + Like.ESCAPE;
 
     @Override
     public void insert(FiredNotification n) {
@@ -72,7 +73,7 @@ final class SqliteFiredNotificationRepository implements FiredNotificationReposi
     }
 
     private static String like(String s) {
-        return "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        return "%" + Like.escape(s) + "%";
     }
 
     @Override

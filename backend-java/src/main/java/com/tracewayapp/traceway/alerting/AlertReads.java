@@ -48,13 +48,13 @@ interface AlertReads {
     Instant lastSeen(UUID projectId, String dataType);
 
     /** The last 24 hours of every endpoint with at least {@code minRequests} requests. */
-    List<Impact.Input> impact(UUID projectId, int minRequests, Instant now);
+    List<Impact.Input> impact(UUID projectId, long minRequests, Instant now);
 
     /** One value per series, in group key order, at most {@link MetricSeries#MAX_SCANNED}. */
     List<MetricSeries.Series> metric(Window w, MetricSeries.Config cfg);
 
     /** A distribution metric merged per group and time bucket. A tag filter on "" matches rows without the tag. */
-    HistogramSeries.Read histograms(Window w, String metric, int intervalMinutes, Map<String, String> tags, List<String> groupBy);
+    HistogramSeries.Read histograms(Window w, String metric, long intervalMinutes, Map<String, String> tags, List<String> groupBy);
 
     long occurrences(UUID projectId, String hash);
 

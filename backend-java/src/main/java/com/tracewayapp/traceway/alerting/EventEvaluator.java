@@ -49,7 +49,7 @@ final class EventEvaluator {
     }
 
     private static Duration cooldown(NotificationRuleWithChannel rule) {
-        return Duration.ofMinutes(rule.cooldownMinutes());
+        return Minutes.of(rule.cooldownMinutes());
     }
 
     private static Map<String, Integer> occurrences(List<String> hashes) {

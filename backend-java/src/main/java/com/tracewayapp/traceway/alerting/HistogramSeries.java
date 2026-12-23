@@ -39,7 +39,7 @@ final class HistogramSeries {
         private Map<String, Group> groups = new HashMap<>();
         private boolean truncated;
 
-        Collector(int intervalMinutes, List<String> groupBy) {
+        Collector(long intervalMinutes, List<String> groupBy) {
             this.bucketSeconds = 60L * Math.max(1, intervalMinutes);
             this.groupBy = groupBy;
         }
@@ -89,7 +89,7 @@ final class HistogramSeries {
             return null;
         }
         Instant to = now.minus(LAG);
-        Instant from = to.minus(Duration.ofMinutes(cfg.lookbackMinutes()));
+        Instant from = to.minus(Minutes.of(cfg.lookbackMinutes()));
         Read read = AlertReads.get().histograms(new AlertReads.Window(projectId, from, to), cfg.metricName(),
                 cfg.lookbackMinutes() + 1, cfg.tags(), cfg.groupBy());
         Map<String, Histogram> merged = new TreeMap<>();

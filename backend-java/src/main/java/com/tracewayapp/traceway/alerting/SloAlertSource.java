@@ -33,7 +33,7 @@ public interface SloAlertSource {
     }
 
     /** {@code notifications.SLODedupToken}: the token of the page an SLO rule opens. */
-    static String dedupToken(int sloId) {
+    static String dedupToken(long sloId) {
         return "slo:" + sloId;
     }
 

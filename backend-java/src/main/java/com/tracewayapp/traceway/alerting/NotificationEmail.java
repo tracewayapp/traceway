@@ -66,7 +66,7 @@ public record NotificationEmail(
             @JsonProperty("Scope") String scope,
             @JsonProperty("Observed") String observed,
             @JsonProperty("Threshold") String threshold,
-            @JsonProperty("WindowMins") int windowMins) {
+            @JsonProperty("WindowMins") long windowMins) {
         /** {@code WindowMins} as the alert email shows it; the template calls it as {@code .Window}. */
         public String window() {
             return windowPhrase(windowMins);
@@ -88,9 +88,9 @@ public record NotificationEmail(
     public record EmailTest(@JsonProperty("Target") String target) {}
 
     /** {@code models.WindowPhrase}: a rule's window in a sentence: "5 minutes", "24 hours", "30 days". */
-    public static String windowPhrase(int minutes) {
+    public static String windowPhrase(long minutes) {
         String unit = "minute";
-        int n = minutes;
+        long n = minutes;
         if (minutes >= 2880 && minutes % 1440 == 0) {
             unit = "day";
             n = minutes / 1440;

@@ -36,7 +36,9 @@ final class PageController {
 
     record ResolveRequest(boolean archiveIssue) {}
 
-    record BulkRequest(List<Integer> ids, boolean archiveIssues) {}
+    record AcknowledgeRequest(List<Long> ids) {}
+
+    record BulkResolveRequest(List<Long> ids, boolean archiveIssues) {}
 
     record IssuesRequest(@Required List<String> hashes) {}
 
@@ -146,7 +148,8 @@ final class PageController {
 
     /** Pages of another project or in another state are skipped: a bulk action races the escalator and other responders. */
     static void bulkAcknowledge(Ctx c) {
-        List<Integer> ids = bulkIds(c, bulk(c), "acknowledged");
+        AcknowledgeRequest request = bulk(c, AcknowledgeRequest.class);
+        List<Long> ids = bulkIds(c, request == null ? null : request.ids, "acknowledged");
         if (ids == null) {
             return;
         }
@@ -163,8 +166,8 @@ final class PageController {
 
     /** Archives the issues of the whole selection: a page someone else resolved a moment ago was still meant. */
     static void bulkResolve(Ctx c) {
-        BulkRequest request = bulk(c);
-        List<Integer> ids = bulkIds(c, request, "resolved");
+        BulkResolveRequest request = bulk(c, BulkResolveRequest.class);
+        List<Long> ids = bulkIds(c, request == null ? null : request.ids, "resolved");
         if (ids == null) {
             return;
         }
@@ -186,30 +189,30 @@ final class PageController {
         c.json(200, GoJson.h("resolved", resolved, "archivedIssues", hashes.size()));
     }
 
-    private static BulkRequest bulk(Ctx c) {
+    private static <T> T bulk(Ctx c, Class<T> type) {
         try {
-            return c.bindJson(BulkRequest.class);
+            return c.bindJson(type);
         } catch (Binder.BindException e) {
             return null;
         }
     }
 
-    private static List<Integer> bulkIds(Ctx c, BulkRequest request, String done) {
-        if (request == null || request.ids == null || request.ids.isEmpty()) {
+    private static List<Long> bulkIds(Ctx c, List<Long> ids, String done) {
+        if (ids == null || ids.isEmpty()) {
             c.json(400, GoJson.error("ids array is required"));
             return null;
         }
-        if (request.ids.size() > MAX_BULK) {
+        if (ids.size() > MAX_BULK) {
             c.json(422, GoJson.error("a maximum of " + MAX_BULK + " pages can be " + done + " at once"));
             return null;
         }
-        return request.ids;
+        return ids;
     }
 
-    private static List<Page> ofProject(Ctx c, List<Integer> ids) {
+    private static List<Page> ofProject(Ctx c, List<Long> ids) {
         UUID projectId = AuthContext.projectId(c);
-        return ids.stream().filter(id -> id != null).distinct()
-                .flatMap(id -> PageRepository.get().findById(Db.tx(c), id).stream())
+        return ids.stream().filter(id -> id != null && id == id.intValue()).distinct()
+                .flatMap(id -> PageRepository.get().findById(Db.tx(c), id.intValue()).stream())
                 .filter(p -> p.projectId().equals(projectId)).toList();
     }
 

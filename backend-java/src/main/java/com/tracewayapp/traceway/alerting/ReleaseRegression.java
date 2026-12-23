@@ -40,7 +40,7 @@ final class ReleaseRegression {
      * @param groupBy          compares and fires per segment; without it the releases are compared as a whole, after the old
      *                         one got the device mix of the new one
      */
-    record Config(String metricName, String aggregation, double thresholdPercent, int minCount, int lookbackMinutes,
+    record Config(String metricName, String aggregation, double thresholdPercent, long minCount, long lookbackMinutes,
                   Map<String, String> tags, List<String> groupBy) {
         Config {
             metricName = metricName == null ? "" : metricName;
@@ -122,7 +122,7 @@ final class ReleaseRegression {
      */
     static Comparison compare(Config cfg, UUID projectId, Instant now) {
         Instant to = now.minus(HistogramSeries.LAG);
-        Instant recentFrom = to.minus(Duration.ofMinutes(cfg.lookbackMinutes)).truncatedTo(ChronoUnit.HOURS);
+        Instant recentFrom = to.minus(Minutes.of(cfg.lookbackMinutes)).truncatedTo(ChronoUnit.HOURS);
         List<String> groupBy = Stream.concat(Stream.of("service.version"),
                 (cfg.groupBy.isEmpty() ? MIX_STRATA : cfg.groupBy).stream()).toList();
         Map<String, Release> releases = new HashMap<>();

@@ -2,7 +2,10 @@ package com.tracewayapp.traceway.slo;
 
 import com.tracewayapp.traceway.alerting.SloAlertSource;
 import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
+import com.tracewayapp.traceway.ops.health.SloHealth;
 import com.tracewayapp.traceway.telemetry.read.SliReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteSliReads;
 import java.time.Duration;
@@ -19,10 +22,14 @@ public final class Slos {
 
     public static void init(Config config) {
         Repositories.register(SloRepository.class, new SqlSloRepository());
-        Repositories.register(SloBucketRepository.class, new SqliteSloBucketRepository());
-        Repositories.register(SliReads.class, new SqliteSliReads());
+        if (Db.storage() == Storage.SQLITE) {
+            Repositories.register(SloBucketRepository.class, new SqliteSloBucketRepository());
+            Repositories.register(SliReads.class, new SqliteSliReads());
+        }
         SloAlertSource.register(new AlertSource());
-        worker = new SloWorker(config);
+        SloWorker created = new SloWorker(config);
+        worker = created;
+        Repositories.register(SloHealth.Source.class, created::health);
     }
 
     public static void start() {
@@ -36,10 +43,6 @@ public final class Slos {
     /** Computes now instead of at the next poll. */
     static void wake() {
         worker.wake();
-    }
-
-    public static SloHealth health() {
-        return worker.health();
     }
 
     private static final class AlertSource implements SloAlertSource {

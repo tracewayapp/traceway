@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.ops.health.SloHealth;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.SliBucket;
@@ -310,7 +311,7 @@ final class SloWorker {
     SloHealth health() {
         SloHealth.Freshness freshness = null;
         try {
-            freshness = SloHealth.Freshness.read(Instant.now());
+            freshness = SloFreshness.read(Instant.now());
         } catch (RuntimeException e) {
             Log.error("failed to load slo health", e);
         }

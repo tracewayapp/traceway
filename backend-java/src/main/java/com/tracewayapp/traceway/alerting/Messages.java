@@ -45,7 +45,7 @@ public final class Messages {
     }
 
     /** One threshold alert: the headline is both the body and the email's first line. */
-    private static NotificationMessage alert(String subject, String headline, String severity, String url, String token,
+    static NotificationMessage alert(String subject, String headline, String severity, String url, String token,
                                              String project, String scopeLabel, String scope, String observed,
                                              String threshold, int windowMins) {
         return NotificationMessage.of(subject, headline, severity, url, NotificationEmail.of(

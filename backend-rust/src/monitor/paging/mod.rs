@@ -84,6 +84,9 @@ pub fn handle(
     c: &Call,
     user: &auth::Identity,
 ) -> Result<std::result::Result<Value, Value>> {
+    network::looked_up(|| serve(app, c, user))
+}
+fn serve(app: &App, c: &Call, user: &auth::Identity) -> Result<std::result::Result<Value, Value>> {
     let parts = c.path.split('/').collect::<Vec<_>>();
     let (route, write) = agent(c).unwrap_or(("", true));
     let org_route = route.starts_with(ORG);

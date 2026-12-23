@@ -40,7 +40,12 @@ class Proxy:
         self.port = 0
         self.hold = threading.Event()
         self.hold.set()
+        self.doomed = {}
         self.open()
+
+    def doom(self, marker=b""):
+        """Every session there is now drops at the next message with `marker`, which its server never sees."""
+        self.doomed = dict.fromkeys(self.sockets[::2], marker)
 
     def open(self):
         self.listener = socket.create_server(("127.0.0.1", self.port))
@@ -65,6 +70,8 @@ class Proxy:
         try:
             while data := a.recv(65536):
                 self.hold.wait()
+                if a in self.doomed and self.doomed[a] in data:
+                    break
                 b.sendall(data)
         except OSError:
             pass

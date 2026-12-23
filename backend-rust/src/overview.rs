@@ -53,9 +53,54 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
             Ok(n) => {
                 data["chReachable"] = json!(true);
                 data["chUptimeSec"] = json!(n);
-                if let Ok((count,merges,elapsed))=db.query_row("SELECT (SELECT count() FROM system.parts WHERE active AND database=currentDatabase()),count(),max(elapsed) FROM system.merges WHERE database=currentDatabase()",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,f64>(2)?))){
- data["partsCount"]=json!(count);data["activeMerges"]=json!(merges);data["longestMergeSec"]=json!(elapsed)
- }
+                // Each part is best effort, as in Go.
+                let parts = || -> rusqlite::Result<Vec<Value>> {
+                    db.prepare("SELECT table, toInt64(sum(rows > 0)) AS parts FROM system.parts WHERE active GROUP BY table ORDER BY parts DESC")?
+                        .query_map([], |r| Ok(json!({"table":r.get::<_, String>(0)?,"parts":r.get::<_, i64>(1)?})))?
+                        .collect()
+                };
+                if let Ok(parts) = parts() {
+                    data["partsCount"] = json!(
+                        parts
+                            .iter()
+                            .filter_map(|p| p["parts"].as_i64())
+                            .sum::<i64>()
+                    );
+                    if !parts.is_empty() {
+                        data["partsByTable"] = json!(parts);
+                    }
+                }
+                if let Ok((merges, longest)) = db.query_row(
+                    "SELECT count(), coalesce(max(elapsed), 0) FROM system.merges",
+                    [],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
+                ) {
+                    data["activeMerges"] = json!(merges);
+                    data["longestMergeSec"] = slo::compute::whole(longest);
+                }
+                let errors = || -> rusqlite::Result<Vec<Value>> {
+                    db.prepare("SELECT name, value, toString(last_error_time) FROM system.errors WHERE value > 0 ORDER BY last_error_time DESC LIMIT 20")?
+                        .query_map([], |r| Ok(json!({"name":r.get::<_, String>(0)?,"value":r.get::<_, i64>(1)?,"lastErrorTime":r.get::<_, String>(2)?})))?
+                        .collect()
+                };
+                if let Ok(errors) = errors()
+                    && !errors.is_empty()
+                {
+                    data["errorsRecent"] = json!(errors);
+                }
+                for (name, metric) in [
+                    ("memoryUsageBytes", "MemoryResident"),
+                    ("memoryTotalBytes", "OSMemoryTotal"),
+                ] {
+                    if let Ok(bytes) = db.query_row(
+                        "SELECT toInt64(value) FROM system.asynchronous_metrics WHERE metric = ?",
+                        [metric],
+                        |r| r.get::<_, i64>(0),
+                    ) && bytes != 0
+                    {
+                        data[name] = json!(bytes);
+                    }
+                }
             }
             Err(_) => status = StatusCode::SERVICE_UNAVAILABLE,
         }

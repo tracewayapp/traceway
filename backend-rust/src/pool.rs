@@ -23,6 +23,7 @@ struct State<T> {
 }
 pub struct Pool<T> {
     size: usize,
+    patience: Duration,
     connect: Box<dyn Fn() -> Result<T> + Send + Sync>,
     state: Mutex<State<T>>,
     freed: Condvar,
@@ -57,6 +58,7 @@ impl<T: Session> Pool<T> {
     pub fn new(size: usize, connect: impl Fn() -> Result<T> + Send + Sync + 'static) -> Self {
         Self {
             size,
+            patience: PATIENCE,
             connect: Box::new(connect),
             state: Mutex::new(State {
                 idle: vec![],
@@ -67,11 +69,19 @@ impl<T: Session> Pool<T> {
             wait_ns: AtomicU64::new(0),
         }
     }
+    #[cfg(feature = "pgch")]
+    pub fn patience(self, patience: Duration) -> Self {
+        Self { patience, ..self }
+    }
     fn put(&self, session: Option<T>) {
         let mut state = self.state.guard();
         match session {
             Some(session) => state.idle.push(session),
-            None => state.open -= 1,
+            // One dead session usually means a restarted or stuck server, so its neighbours are dead too.
+            None => {
+                state.open -= 1 + state.idle.len();
+                state.idle.clear();
+            }
         }
         drop(state);
         self.freed.notify_one();
@@ -88,7 +98,6 @@ impl<T: Session> Pool<T> {
                 if waited {
                     self.waited(started);
                 }
-                // One dead session usually means a restarted server, so its neighbours are dead too.
                 return match idle.filter(Session::usable) {
                     Some(session) => Ok(self.lease(session)),
                     None => (self.connect)()
@@ -96,10 +105,13 @@ impl<T: Session> Pool<T> {
                         .inspect_err(|_| self.put(None)),
                 };
             }
-            let left = PATIENCE.saturating_sub(started.elapsed());
+            let left = self.patience.saturating_sub(started.elapsed());
             if left.is_zero() {
                 self.waited(started);
-                let mut e = internal(format!("no database session was free for {PATIENCE:?}"));
+                let mut e = internal(format!(
+                    "no database session was free for {:?}",
+                    self.patience
+                ));
                 e.2 = Some(2);
                 return Err(e);
             }

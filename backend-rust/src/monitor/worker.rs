@@ -711,6 +711,7 @@ const SENDERS: usize = 8;
 
 pub fn start(app: &Arc<App>) {
     rules::start(app);
+    events::start(app);
     let period = env::var("SYNTHETICS_POLL_SECONDS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())

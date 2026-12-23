@@ -108,7 +108,7 @@ pub fn archives() -> bool {
 }
 fn project(app: &App, p: &str) -> Result<(String, BTreeSet<String>)> {
     let (name, extra) = app.known.profiles.or_last(p, || {
-        Ok(app.read()?.query_row(
+        Ok(app.lookup()?.query_row(
             "SELECT name,profile_label_allowlist FROM projects WHERE id=?",
             [p],
             |r| Ok((r.get(0)?, r.get(1)?)),

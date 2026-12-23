@@ -30,7 +30,7 @@ pub struct Matcher(BTreeMap<String, Vec<String>>);
 impl Matcher {
     pub fn load(app: &App, p: &str) -> Result<Self> {
         let (mut languages, terms) = app.known.languages.or_last(p, || {
-            Ok(app.read()?.query_row(
+            Ok(app.lookup()?.query_row(
                 "SELECT ai_flagged_languages,ai_flagged_terms FROM projects WHERE id=?",
                 [p],
                 |r| {

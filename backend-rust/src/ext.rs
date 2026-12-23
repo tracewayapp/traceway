@@ -185,6 +185,8 @@ pub struct Extensions {
     pub monitored_routes: &'static [(&'static str, &'static str)],
     pub ingest_slots_per_cpu: Option<usize>,
     pub async_insert_default: Option<bool>,
+    /// ClickHouse connections while async inserts are on, whose inserts each wait for a flush.
+    pub async_insert_connections: Option<usize>,
     pub pg_migrations: Vec<MigrationSet>,
     pub project_limit: Option<LimitHook>,
     pub member_limit: Option<LimitHook>,
@@ -204,6 +206,8 @@ struct Registered {
     ingest_slots_per_cpu: Option<usize>,
     #[cfg_attr(not(feature = "pgch"), allow(dead_code))]
     async_insert_default: Option<bool>,
+    #[cfg_attr(not(feature = "pgch"), allow(dead_code))]
+    async_insert_connections: Option<usize>,
     #[cfg_attr(not(feature = "pgch"), allow(dead_code))]
     pg_migrations: Vec<MigrationSet>,
     project_limit: Option<LimitHook>,
@@ -226,6 +230,7 @@ pub(crate) fn install(ext: Extensions) -> Vec<PostStartupHook> {
         monitored_routes: ext.monitored_routes,
         ingest_slots_per_cpu: ext.ingest_slots_per_cpu,
         async_insert_default: ext.async_insert_default,
+        async_insert_connections: ext.async_insert_connections,
         pg_migrations: ext.pg_migrations,
         project_limit: ext.project_limit,
         member_limit: ext.member_limit,
@@ -269,6 +274,11 @@ fn matches_route(route: &str, path: &str) -> bool {
 #[cfg(feature = "pgch")]
 pub(crate) fn async_insert_default() -> Option<bool> {
     get().and_then(|e| e.async_insert_default)
+}
+
+#[cfg(feature = "pgch")]
+pub(crate) fn async_insert_connections() -> Option<usize> {
+    get().and_then(|e| e.async_insert_connections)
 }
 
 #[cfg(feature = "pgch")]

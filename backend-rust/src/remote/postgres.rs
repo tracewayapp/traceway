@@ -15,33 +15,65 @@ fn migrate_lock(schema: &str, table: &str, database: &str) -> u32 {
     crc.sum().wrapping_mul(1_486_364_155)
 }
 
+// How long the server may take over a statement of a lookup, and how long a lookup waits for the server.
+const LOOKUP: Duration = Duration::from_secs(1);
+const LOOKUP_ANSWER: Duration = Duration::from_secs(2);
+
+static GAVE_UP: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// Whether a lookup has found the server stuck since `then`.
+pub fn gave_up_since(then: Instant) -> bool {
+    crate::unwind::Lock::guard(&GAVE_UP).is_some_and(|at| at > then)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Role {
+    Writer,
+    Reader,
+    /// Reads what an upload cannot go on without, and gives up on a server that is stuck.
+    Lookup,
+}
+
 pub struct Store {
     conn: libpq::Connection,
+    role: Role,
+    /// A statement was given up on, so its answer may still come.
+    stuck: Cell<bool>,
+    /// Inside a transaction, which a new session knows nothing of.
+    begun: Cell<bool>,
+    shared: Cell<bool>,
     pub last: Cell<i64>,
+}
+/// Runs `dial` unless the server was unreachable a moment ago: one caller a second then tries it and the
+/// others fail at once, instead of each waiting out the connect timeout. A server that refuses costs
+/// nobody any time, and is asked by everyone, so the first request after a restart finds it back.
+fn reach<T>(dial: impl FnOnce() -> Result<T>) -> Result<T> {
+    const REFUSED: Duration = Duration::from_millis(500);
+    static DOWN: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    {
+        let mut down = crate::unwind::Lock::guard(&DOWN);
+        if let Some(since) = down.as_mut() {
+            if since.elapsed() < Duration::from_secs(1) {
+                return Err(failure(format!(
+                    "{UNAVAILABLE}: the last attempt to connect failed"
+                )));
+            }
+            *since = Instant::now();
+        }
+    }
+    let started = Instant::now();
+    let result = dial();
+    *crate::unwind::Lock::guard(&DOWN) =
+        (result.is_err() && started.elapsed() > REFUSED).then(Instant::now);
+    result
 }
 impl Store {
     /// A session as it is, with no migrations: the writer after its connection was lost, or a reader.
-    ///
-    /// While the server is unreachable one caller a second tries it and the others fail at once, so
-    /// requests are refused quickly instead of each waiting out the connect timeout.
-    pub fn connect(read_only: bool) -> Result<Self> {
-        static DOWN: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
-        {
-            let mut down = crate::unwind::Lock::guard(&DOWN);
-            if let Some(since) = down.as_mut() {
-                if since.elapsed() < Duration::from_secs(1) {
-                    return Err(failure(format!(
-                        "{UNAVAILABLE}: the last attempt to connect failed"
-                    )));
-                }
-                *since = Instant::now();
-            }
-        }
-        let result = Self::dial(read_only);
-        *crate::unwind::Lock::guard(&DOWN) = result.is_err().then(Instant::now);
-        result
+    pub fn connect(role: Role) -> Result<Self> {
+        reach(|| Self::dial(role))
     }
-    fn dial(read_only: bool) -> Result<Self> {
+    fn dial(role: Role) -> Result<Self> {
+        let patience = if role == Role::Lookup { "2" } else { "10" };
         let mut opts = vec![
             ("host", setting("POSTGRES_HOST", "localhost")),
             ("port", setting("POSTGRES_PORT", "5432")),
@@ -52,7 +84,7 @@ impl Store {
             ("application_name", "traceway".into()),
             // A server that vanished without closing the connection must not hold a session for the
             // kernel's quarter of an hour.
-            ("connect_timeout", "10".into()),
+            ("connect_timeout", patience.into()),
             ("keepalives_idle", "30".into()),
             ("keepalives_interval", "10".into()),
             ("keepalives_count", "3".into()),
@@ -73,23 +105,57 @@ impl Store {
         .map_err(|e| failure(format!("{UNAVAILABLE}: {e}")))?;
         let db = Self {
             conn,
+            role,
+            stuck: Cell::new(false),
+            begun: Cell::new(false),
+            shared: Cell::new(false),
             last: Cell::new(0),
         };
-        db.command("SET TIME ZONE 'UTC'")?;
-        if read_only {
-            db.command("SET default_transaction_read_only = on")?;
-        }
+        db.settle()?;
         Ok(db)
     }
-    /// Stops waiting for another session's lock after three seconds. Every write of this process goes
-    /// through one session, so a peer that froze in a transaction would hold all of them up, where in
-    /// Go it holds up the requests that need its rows.
-    pub fn bound_waits(&self) -> Result<()> {
-        self.command("SET lock_timeout = '3s'")
+    fn settle(&self) -> Result<()> {
+        let set = |sql: &str| Self::check(self.conn.exec(sql)).map_err(|e| self.lost(e));
+        set("SET TIME ZONE 'UTC'")?;
+        if self.role != Role::Writer {
+            set("SET default_transaction_read_only = on")?;
+        }
+        if self.role == Role::Lookup {
+            set(&format!("SET statement_timeout = {}", LOOKUP.as_millis()))?;
+        }
+        if self.shared.get() {
+            set("SET lock_timeout = '3s'")?;
+        }
+        Ok(())
+    }
+    /// For a server that is about to answer requests: stops waiting for another session's lock after three
+    /// seconds. Every write goes through this one session, so a peer that froze in a transaction would hold
+    /// all of them up, where in Go it holds up the requests that need its rows. Migrations and backfills
+    /// run before and wait for a peer's.
+    pub fn share(&self) -> Result<()> {
+        self.shared.set(true);
+        self.settle()
+    }
+    /// Opens the session again if a statement has just found it closed, as database/sql does: a session
+    /// can die between the check when it was taken and its first statement. Only for a statement that
+    /// may run twice, since the server may have run it before the connection was lost.
+    fn renewed(&self) -> bool {
+        if self.stuck.get()
+            || self.begun.get()
+            || self.conn.status() == libpq::connection::Status::Ok
+        {
+            return false;
+        }
+        reach(|| {
+            self.conn.reset();
+            self.settle()
+        })
+        .is_ok()
     }
     /// False once the server has closed the session, which reading its goodbye finds out.
     pub fn alive(&self) -> bool {
-        (0..2).all(|_| self.conn.consume_input().is_ok())
+        !self.stuck.get()
+            && (0..2).all(|_| self.conn.consume_input().is_ok())
             && self.conn.status() == libpq::connection::Status::Ok
     }
     /// Runs the migrations of both stores under the lock golang-migrate takes, so a Go server that
@@ -198,7 +264,12 @@ impl Store {
     }
     /// The error of a statement, marked as worth a retry when it is the connection that failed.
     fn lost(&self, e: Error) -> Error {
-        if self.conn.status() == libpq::connection::Status::Ok {
+        let given_up = self.stuck.get()
+            || self.role == Role::Lookup && e.to_string().contains("statement timeout");
+        if given_up {
+            *crate::unwind::Lock::guard(&GAVE_UP) = Some(Instant::now());
+        }
+        if self.conn.status() == libpq::connection::Status::Ok && !given_up {
             e
         } else {
             failure(format!("{UNAVAILABLE}: {e}"))
@@ -224,15 +295,27 @@ impl Store {
         }
     }
     pub fn rollback(&self) {
-        if self.conn.transaction_status() != libpq::transaction::Status::Idle {
+        self.begun.set(false);
+        if !self.stuck.get() && self.conn.transaction_status() != libpq::transaction::Status::Idle {
             let _ = self.command("ROLLBACK");
         }
     }
     pub fn command(&self, sql: &str) -> Result<()> {
         use crate::monitoring::sql;
         match sql {
-            "BEGIN" => sql::begin("postgresql", "main"),
-            "COMMIT" | "ROLLBACK" => sql::end_tx("postgresql", "main"),
+            "BEGIN" => {
+                sql::begin("postgresql", "main");
+                let mut result = Self::check(self.conn.exec(sql));
+                if result.is_err() && self.renewed() {
+                    result = Self::check(self.conn.exec(sql));
+                }
+                self.begun.set(result.is_ok());
+                return result.map(|_| ()).map_err(|e| self.lost(e));
+            }
+            "COMMIT" | "ROLLBACK" => {
+                sql::end_tx("postgresql", "main");
+                self.begun.set(false);
+            }
             _ => {
                 return sql::traced("postgresql", "main", sql, 0, || {
                     Self::check(self.conn.exec(sql))
@@ -263,12 +346,52 @@ impl Store {
             .map(|v| v.as_ref().map(|s| s.as_bytes_with_nul()))
             .collect();
         crate::monitoring::sql::traced("postgresql", "main", &statement, 0, || {
-            Self::check(
-                self.conn
-                    .exec_params(&statement, &[], &values, &[], Format::Text),
-            )
-            .map_err(|e| self.lost(e))
+            let send = || {
+                if self.role == Role::Lookup {
+                    self.answer(&statement, &values)
+                } else {
+                    Self::check(
+                        self.conn
+                            .exec_params(&statement, &[], &values, &[], Format::Text),
+                    )
+                }
+            };
+            let mut result = send();
+            if result.is_err() && self.role != Role::Writer && self.renewed() {
+                result = send();
+            }
+            result.map_err(|e| self.lost(e))
         })
+    }
+    /// What exec_params does, for a caller that cannot wait for a server that does not answer.
+    fn answer(&self, statement: &str, values: &[Option<&[u8]>]) -> Result<libpq::PQResult> {
+        let until = Instant::now() + LOOKUP_ANSWER;
+        self.conn
+            .send_query_params(statement, &[], values, &[], Format::Text)
+            .map_err(failure)?;
+        loop {
+            self.conn.consume_input().map_err(failure)?;
+            if !self.conn.is_busy() {
+                break;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.stuck.set(true);
+                return Err(failure("the server did not answer"));
+            }
+            let mut socket = libc::pollfd {
+                fd: self.conn.socket().map_err(failure)?,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid descriptor, borrowed for the call.
+            unsafe { libc::poll(&mut socket, 1, left.as_millis().max(1) as i32) };
+        }
+        let mut result = None;
+        while let Some(part) = self.conn.result() {
+            result = Some(part);
+        }
+        Self::check(result.ok_or_else(|| failure("no answer"))?)
     }
     pub fn execute(&self, sql: &str, args: Vec<Value>) -> Result<usize> {
         let generated = sql

@@ -17,7 +17,9 @@ case_test shards.Leases
 for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/settings.py); do
     case_test "settings.Settings.$test"
 done
-case_test replicas.Replicas
+for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/replicas.py); do
+    case_test "replicas.Replicas.$test"
+done
 case_test crash.Crash
 for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/handover.py); do
     case_test "handover.Handover.$test"

@@ -73,10 +73,10 @@ public final class PageController {
         }
         Handle tx = Db.tx(c);
         UUID projectId = AuthContext.projectId(c);
-        int page = request.pagination.page();
+        long page = request.pagination.page();
         int size = request.pagination.pageSize();
         int total = PageRepository.get().countByProject(tx, projectId, request.status);
-        List<Page> pages = PageRepository.get().findByProject(tx, projectId, request.status, size, (page - 1L) * size);
+        List<Page> pages = PageRepository.get().findByProject(tx, projectId, request.status, size, request.pagination.offset());
         Map<Integer, OrganizationMember> members = pages.stream()
                 .filter(p -> p.acknowledgedBy() != null || p.resolvedBy() != null).findFirst()
                 .map(p -> OncallService.members(tx, p.organizationId())).orElse(Map.of());

@@ -75,7 +75,7 @@ public final class IncidentController {
         StatusPage page = findPage(tx, pageId, organizationId);
         List<Integer> checkIds = PublicStatusPages.checkIds(page);
         var incidents = CheckIncidentRepository.get()
-                .findByStatusPage(tx, pageId, checkIds, params.pageSize(), (params.page() - 1) * params.pageSize());
+                .findByStatusPage(tx, pageId, checkIds, params.pageSize(), params.offset());
         int total = CheckIncidentRepository.get().countByStatusPage(tx, pageId, checkIds);
         c.json(200, Map.of("statusPage", new PageName(page.id(), page.name()),
                 "data", IncidentViews.ofOrganization(tx, incidents),

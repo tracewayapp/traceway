@@ -5,6 +5,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.telemetry.read.Charts;
 import com.tracewayapp.traceway.telemetry.read.ChartBinning;
@@ -71,8 +72,9 @@ final class SpanController {
         List<SpanSearch.Attribute> attributeFilters();
     }
 
-    record SpanSearchRequest(Instant fromDate, Instant toDate, String serviceName, String name, String traceId, Integer kind,
-                             Integer status, double minDurationMs, double maxDurationMs,
+    record SpanSearchRequest(Instant fromDate, Instant toDate, String serviceName, String name, String traceId,
+                             @IntSize(IntSize.Type.INT32) Integer kind, @IntSize(IntSize.Type.INT32) Integer status,
+                             double minDurationMs, double maxDurationMs,
                              List<SpanSearch.Attribute> attributeFilters, String orderBy, Pagination.Body pagination)
             implements Filter {
         SpanSearchRequest {
@@ -83,8 +85,9 @@ final class SpanController {
     }
 
     /** Charts the duration in milliseconds, or the numbers of an attribute. */
-    record SpanChartRequest(Instant fromDate, Instant toDate, String serviceName, String name, String traceId, Integer kind,
-                            Integer status, double minDurationMs, double maxDurationMs,
+    record SpanChartRequest(Instant fromDate, Instant toDate, String serviceName, String name, String traceId,
+                            @IntSize(IntSize.Type.INT32) Integer kind, @IntSize(IntSize.Type.INT32) Integer status,
+                            double minDurationMs, double maxDurationMs,
                             List<SpanSearch.Attribute> attributeFilters, String attribute, int maxBuckets, int bins)
             implements Filter {
         SpanChartRequest {

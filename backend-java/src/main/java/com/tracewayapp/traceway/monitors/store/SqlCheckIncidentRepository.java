@@ -81,7 +81,7 @@ public final class SqlCheckIncidentRepository implements CheckIncidentRepository
     }
 
     @Override
-    public List<OrgIncident> findByStatusPage(Handle tx, int statusPageId, List<Integer> checkIds, int limit, int offset) {
+    public List<OrgIncident> findByStatusPage(Handle tx, int statusPageId, List<Integer> checkIds, int limit, long offset) {
         return bindStatusPage(tx.createQuery(SELECT_NAMED + onStatusPage(checkIds) + NEWEST_FIRST + " LIMIT :limit OFFSET :offset"),
                 statusPageId, checkIds).bind("limit", limit).bind("offset", offset).mapTo(OrgIncident.class).list();
     }
@@ -123,7 +123,7 @@ public final class SqlCheckIncidentRepository implements CheckIncidentRepository
     }
 
     @Override
-    public List<OrgIncident> findByOrganization(Handle tx, Filter filter, int limit, int offset) {
+    public List<OrgIncident> findByOrganization(Handle tx, Filter filter, int limit, long offset) {
         return bindFilter(tx.createQuery(SELECT_NAMED + matching(filter) + NEWEST_FIRST + " LIMIT :limit OFFSET :offset"), filter)
                 .bind("limit", limit).bind("offset", offset).mapTo(OrgIncident.class).list();
     }

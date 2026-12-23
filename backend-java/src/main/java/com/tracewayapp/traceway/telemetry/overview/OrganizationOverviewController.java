@@ -129,13 +129,13 @@ public final class OrganizationOverviewController {
         }
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
-        int page = request.pagination.page();
+        long page = request.pagination.page();
         int size = request.pagination.pageSize();
         PageRepository pages = PageRepository.get();
         int total = pages.countByOrganization(tx, organizationId, status, request.search, request.fromDate, request.toDate);
         Map<UUID, String> projects = projectNames(OverviewProject.of(tx, organizationId));
         List<PageRow> rows = PageResponse.of(tx, organizationId, pages.findByOrganization(tx, organizationId, status,
-                        request.search, request.fromDate, request.toDate, size, (page - 1L) * size)).stream()
+                        request.search, request.fromDate, request.toDate, size, request.pagination.offset())).stream()
                 .map(view -> new PageRow(view, projects.getOrDefault(view.page().projectId(), ""))).toList();
         c.json(200, GoJson.h("data", rows, "pagination", Pagination.of(page, size, total), "openPagesCount",
                 openPages(tx, organizationId)));
@@ -162,13 +162,13 @@ public final class OrganizationOverviewController {
             return;
         }
         Handle tx = Db.tx(c);
-        int page = request.pagination.page();
+        long page = request.pagination.page();
         int size = request.pagination.pageSize();
         CheckIncidentRepository incidents = CheckIncidentRepository.get();
         CheckIncidentRepository.Filter filter = new CheckIncidentRepository.Filter(AuthContext.organizationId(c), request.search,
                 request.fromDate, request.toDate);
         c.json(200, GoJson.h("data", IncidentViews.ofOrganization(tx, incidents.findByOrganization(tx, filter, size,
-                (page - 1) * size)), "pagination", Pagination.of(page, size, incidents.countByOrganization(tx, filter))));
+                request.pagination.offset())), "pagination", Pagination.of(page, size, incidents.countByOrganization(tx, filter))));
     }
 
     public static void monitors(Ctx c) {

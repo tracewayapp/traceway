@@ -55,7 +55,8 @@ import java.util.TreeMap;
  *   <li>A {@code null} {@link java.util.List} is Go's nil slice ({@code null}); an empty one is {@code []}.</li>
  *   <li>Decoding: unknown fields are ignored, names match case-insensitively, a string is never coerced into a
  *       number or boolean, and an absent or null {@code String} decodes to {@code ""} (Go's zero value). Mark a
- *       Go {@code *string} with {@link Nullable} to keep {@code null}.</li>
+ *       Go {@code *string} with {@link Nullable} to keep {@code null}. An {@code int} takes any 64-bit number
+ *       ({@link IntegerDeserializer}).</li>
  * </ul>
  */
 public final class GoJson {
@@ -110,6 +111,10 @@ public final class GoJson {
         module.addSerializer(float.class, new FloatSerializer());
         module.addDeserializer(Instant.class, new InstantDeserializer());
         module.addDeserializer(String.class, new UnicodeStringDeserializer());
+        module.addDeserializer(int.class, new IntegerDeserializer<>(int.class));
+        module.addDeserializer(Integer.class, new IntegerDeserializer<>(Integer.class));
+        module.addDeserializer(long.class, new IntegerDeserializer<>(long.class));
+        module.addDeserializer(Long.class, new IntegerDeserializer<>(Long.class));
         module.addDeserializer(double.class, new FiniteDoubleDeserializer(double.class, 0d));
         module.addDeserializer(Double.class, new FiniteDoubleDeserializer(Double.class, null));
         module.addDeserializer(OffsetDateTime.class, new OffsetDateTimeDeserializer());

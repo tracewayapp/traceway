@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,6 +41,11 @@ class DashboardBackfillsTest {
     void start(@TempDir Path directory) throws Exception {
         server = new TestServer(directory, Map.of());
         new DashboardsModule().init(new App(new Config(Storage.SQLITE, name -> ""), new Router()));
+    }
+
+    @AfterEach
+    void stop() throws Exception {
+        TestServer.close();
     }
 
     private UUID project(String name, String framework) {

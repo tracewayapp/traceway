@@ -14,6 +14,7 @@ import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.projects.ProjectRepository;
+import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoTime;
 import com.tracewayapp.traceway.util.Pagination;
 import org.jdbi.v3.core.Handle;
@@ -168,7 +169,7 @@ public final class OrganizationController {
         int organizationId = AuthContext.organizationId(c);
         int currentUserId = AuthContext.userId(c);
         String currentRole = AuthContext.userOrgRole(c);
-        Integer target = parseInt(c.param("userId"));
+        Integer target = GoFormat.atoi(c.param("userId"));
         if (target == null) {
             c.json(400, GoJson.error("Invalid user ID"));
             return;
@@ -209,7 +210,7 @@ public final class OrganizationController {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         int currentUserId = AuthContext.userId(c);
-        Integer target = parseInt(c.param("userId"));
+        Integer target = GoFormat.atoi(c.param("userId"));
         if (target == null) {
             c.json(400, GoJson.error("Invalid user ID"));
             return;
@@ -245,7 +246,7 @@ public final class OrganizationController {
     public static void getProjectRoles(Ctx c) {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
-        Integer target = parseInt(c.param("userId"));
+        Integer target = GoFormat.atoi(c.param("userId"));
         if (target == null) {
             c.json(400, GoJson.error("Invalid user ID"));
             return;
@@ -262,7 +263,7 @@ public final class OrganizationController {
     public static void updateProjectRole(Ctx c) {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
-        Integer target = parseInt(c.param("userId"));
+        Integer target = GoFormat.atoi(c.param("userId"));
         if (target == null) {
             c.json(400, GoJson.error("Invalid user ID"));
             return;
@@ -299,14 +300,5 @@ public final class OrganizationController {
             ProjectUserRoleRepository.get().upsert(tx, projectId, target, request.role());
         }
         c.json(200, GoJson.h("message", "Project role updated"));
-    }
-
-    /** strconv.Atoi. */
-    static Integer parseInt(String s) {
-        try {
-            return Integer.parseInt(s);
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 }

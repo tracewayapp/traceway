@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,6 +26,11 @@ class CheckAlertsTest {
     @BeforeEach
     void start(@TempDir Path dir) throws Exception {
         server = new TestServer(dir, Map.of());
+    }
+
+    @AfterEach
+    void stop() throws Exception {
+        TestServer.close();
     }
 
     private int slackRule() {

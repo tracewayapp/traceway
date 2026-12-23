@@ -32,9 +32,9 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `endpoint_detail.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `escalation_policy.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
 | `exception_stack_trace.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `health_deep.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `health_deep_ch.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `health_deep_stub.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `health_deep.go` | ops | done | ops.health.HealthDeepController |
+| `health_deep_ch.go` | ops | done | ops.health.ClickHouseHealth (over HTTP) |
+| `health_deep_stub.go` | ops | done | the same controller: chReachable is false without ClickHouse |
 | `incident.controller.go` | monitors | done | monitors.api.IncidentController |
 | `instance_url.go` | projects | done | InstanceUrl |
 | `invitation.controller.go` | accounts | done | InvitationController |
@@ -122,7 +122,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | ingest_prefetch, ingest_admission, use_gzip_decompress | todo | ingest.IngestMiddleware |
 | use_runner_auth | done | monitors.RunnerAuth |
 | use_setup_auth | todo | agentauth.SetupAuth (denies everything) |
-| self_monitoring | todo |  |
+| self_monitoring | done | monitoring.SelfMonitoring |
 
 ## Subsystems and workers
 
@@ -130,7 +130,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 |---|---|---|---|
 | cmd/run.go: services.InitJWT, TRUSTED_PROXIES check, exitOnMisconfiguration | core | done | Main, auth.Jwt, http.IpAddresses |
 | cmd/run.go: db.Init, chdb.Init, migrations.Run | core | done | db.Db, db.Connections, db.Migrations (sqlite, sqlite_telemetry, duckdb_telemetry; golang-migrate ledgers for pg and ch); ClickHouse over HTTP (db.ClickHouse) |
-| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | selfmonitoring | todo | MONITORING_TRACEWAY_URL is read into Config and ignored |
+| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. Go's ClickHouse native pool gauges have no counterpart over HTTP; the source map cache needs to register an ops.health.SymbolCacheStats.Source to be reported |
 | cmd/run.go: storage.Init (local disk / S3) | ingest | todo | STORAGE_* read into Config only |
 | backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | todo | put them in DashboardsModule.migrated |
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |
@@ -148,7 +148,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | notifications.StartEvaluator | alerting | todo |  |
 | synthetics.Start (+ RegisterTransitionWriter) | monitors | done | monitors.engine.Synthetics; the remote runner is monitors.runner.Runner (bin/traceway-java-runner) |
 | slo.Start | alerting | todo |  |
-| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles | telemetry | todo | the auth-token prune repository methods exist (PersonalAccessTokenRepository.pruneExpired, AgentWriteEventRepository.pruneOlderThan) |
+| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover (SQLite; DuckDB and ClickHouse need their own LegacyRepository). METRIC_ROLLUP_REPAIR, a ClickHouse worker, is not ported |
 | recordings.Start (session recording uploader) | ingest | todo |  |
 | services.StartClientMetrics, metric histogram compaction | ingest | todo | startup.py test_compaction |
 | sourcemapbackfill.Start | ingest | todo |  |
@@ -158,5 +158,5 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | static assets: createSPAHandler, /assets, /_app, favicon, robots, /embed/dashboard, status custom domains | core | done | app.CoreModule; the custom-domain lookup is app.StatusDomains, which monitors installs |
 | /health, /version, /.well-known/* | core | done |  |
 | /mcp, /mcp/write (services/mcpmount) | mcp | partial | bearer check with the resource_metadata challenge done (mcp.McpAuth); the MCP server itself is Stub.todo |
-| notifySystemd, startMigrationHeartbeat | core | todo | no sd_notify |
-| ShutdownOnSignal / Shutdown | core | partial | SIGTERM stops Jetty, then Module.stop in reverse order; worker handoff belongs to each worker |
+| notifySystemd, startMigrationHeartbeat | ops | done | ops.systemd.Systemd |
+| ShutdownOnSignal / Shutdown | ops | done | ops.lifecycle.Termination: every Module.stop at the same time within SHUTDOWN_TIMEOUT_SECONDS, then the signal ends the process |

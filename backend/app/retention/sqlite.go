@@ -3,7 +3,6 @@ package retention
 import (
 	"context"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/tracewayapp/lit/v2"
@@ -139,9 +138,7 @@ func reclaimTelemetryDisk(ctx context.Context) {
 		}
 		return
 	}
-	if err := releaseFreePages(ctx); err != nil {
-		traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: telemetry incremental vacuum failed: %w", err))
-	}
+	freeTelemetryPages(ctx)
 	for _, stmt := range []string{
 		"PRAGMA optimize",
 		"PRAGMA wal_checkpoint(TRUNCATE)",
@@ -155,37 +152,55 @@ func reclaimTelemetryDisk(ctx context.Context) {
 	}
 }
 
-// vacuumBatchPages bounds how long one incremental vacuum holds the write lock.
-const vacuumBatchPages = 10_000
+const (
+	vacuumPagesPerWrite = 1000
+	// A writer waiting for the lock sleeps up to 100ms between tries, so a
+	// shorter pause could keep ingest out until its busy timeout.
+	vacuumPause = 150 * time.Millisecond
+)
 
-func releaseFreePages(ctx context.Context) error {
-	previous := int64(math.MaxInt64)
+// freeTelemetryPages moves the pages that deletes left unused out of the SQLite
+// file, a few megabytes per write transaction so ingest can write in between. The
+// file itself shrinks at the next checkpoint. It frees nothing in a file that was
+// created without auto-vacuum.
+func freeTelemetryPages(ctx context.Context) {
+	ctx, span := traceway.StartSpan(ctx, "incremental_vacuum")
+	defer span.End()
+	ctx = traceway.WithoutStatementSpans(ctx)
+
 	for {
-		var free int64
-		if err := db.TelemetryDB.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free); err != nil {
-			return err
+		freed, err := vacuumPages(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: telemetry incremental_vacuum failed: %w", err))
+			}
+			return
 		}
-		// The count does not move on a file created without auto_vacuum.
-		if free == 0 || free >= previous {
-			return nil
+		if freed < vacuumPagesPerWrite {
+			return
 		}
-		previous = free
-		if err := vacuumBatch(ctx); err != nil {
-			return err
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(vacuumPause):
 		}
 	}
 }
 
-// The pragma frees one page per result row, so Exec would stop after the first.
-func vacuumBatch(ctx context.Context) error {
-	rows, err := db.TelemetryDB.QueryContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", vacuumBatchPages))
+// vacuumPages frees up to vacuumPagesPerWrite pages and returns how many it freed.
+// The pragma frees one page per result row, so it has to be read to the end; Exec
+// would stop after the first.
+func vacuumPages(ctx context.Context) (int, error) {
+	rows, err := db.TelemetryDB.QueryContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", vacuumPagesPerWrite))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer rows.Close()
+	freed := 0
 	for rows.Next() {
+		freed++
 	}
-	return rows.Err()
+	return freed, rows.Err()
 }
 
 // histogramMinuteWindow is how long histogram rows stay at minute grain before the

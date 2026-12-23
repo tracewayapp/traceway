@@ -5,6 +5,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
@@ -35,17 +36,14 @@ func openSQLite(path string, telemetry bool) (*sql.DB, error) {
 	if path == ":memory:" {
 		dsn = path
 	} else {
-		var params []string
-		if telemetry {
-			// Has to run before journal_mode(WAL), which creates the file:
-			// SQLite ignores a change of auto_vacuum after that.
-			params = append(params, "_pragma=auto_vacuum(incremental)")
-		}
-		params = append(params,
+		params := []string{
 			"_pragma=journal_mode(WAL)",
 			"_pragma=busy_timeout(5000)",
-		)
+		}
 		if telemetry {
+			if err := createWithAutoVacuum(path); err != nil {
+				return nil, fmt.Errorf("failed to create sqlite at %s: %w", path, err)
+			}
 			params = append(params,
 				"_pragma=synchronous(NORMAL)",
 				fmt.Sprintf("_pragma=cache_size(-%d)", telemetryCacheMB()*1024),
@@ -92,4 +90,23 @@ func openSQLite(path string, telemetry bool) (*sql.DB, error) {
 		d.SetMaxOpenConns(1)
 	}
 	return d, nil
+}
+
+// createWithAutoVacuum creates the file with incremental auto-vacuum on, which
+// lets retention give deleted pages back to the disk. SQLite takes the mode only
+// while the file is empty, so this runs before anything switches it to WAL. The
+// mode is kept in the file, and it must not become a DSN pragma: setting it takes
+// the write lock, so a read that opens a new pooled connection during a long
+// retention delete would fail with SQLITE_BUSY.
+func createWithAutoVacuum(path string) error {
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+		return nil
+	}
+	d, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	_, err = d.Exec("PRAGMA auto_vacuum = incremental")
+	return err
 }

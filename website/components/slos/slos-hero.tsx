@@ -25,7 +25,7 @@ export function SlosHero() {
 
       <section className="pb-24 md:pb-28" aria-label="The SLOs page">
         <div className="wrap">
-          <Shot shot="storefrontObjectives" frame="hero" priority className="mx-auto max-w-[1120px]" />
+          <Shot shot="storefrontObjectives" frame="hero" priority sizes="(min-width: 1180px) 1120px, 100vw" className="mx-auto max-w-[1120px]" />
         </div>
       </section>
     </>

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Image from "next/image";
 import { getPublicImageDimensions } from "@/lib/image-dimensions";
 
 const W = 1200;
@@ -375,25 +376,26 @@ export function BlogCover({
   cover,
   className,
   priority = false,
+  sizes,
 }: {
   slug: string;
   cover?: string;
   className?: string;
   priority?: boolean;
+  sizes?: string;
 }) {
   if (cover?.startsWith("/")) {
     const dims = getPublicImageDimensions(cover);
     return (
       <div className={`blog-cover ${className ?? ""}`}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
+        <Image
           src={cover}
           alt=""
           width={dims?.width ?? 1200}
           height={dims?.height ?? 630}
-          loading={priority ? "eager" : "lazy"}
+          sizes={sizes ?? (priority ? "(max-width: 767px) 100vw, 720px" : "(max-width: 767px) 100vw, 400px")}
+          priority={priority}
           fetchPriority={priority ? "high" : undefined}
-          decoding="async"
         />
       </div>
     );

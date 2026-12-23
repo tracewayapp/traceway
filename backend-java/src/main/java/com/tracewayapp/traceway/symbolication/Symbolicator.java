@@ -23,7 +23,7 @@ public interface Symbolicator {
     }
 
     /**
-     * @param stackTrace a trace {@link JsStack#canonicalize} already normalized
+     * @param stackTrace a trace in the form {@link JsStack#canonicalize} writes, which the native SDKs also send
      * @param debugIds ECMA-426 debug ids by bundle file name, or null
      */
     default String resolveJs(Project project, String stackTrace, Map<String, String> debugIds) {

@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.util.GoStrings;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -21,10 +22,15 @@ public final class JsStack {
 
     /** A trace in no known engine's format is returned as it is. */
     public static String canonicalize(String trace) {
+        return converted(trace).orElse(trace);
+    }
+
+    /** Empty for a trace in no known engine's format. */
+    public static Optional<String> converted(String trace) {
         String[] lines = trace.split("\n", -1);
         Function<String, Frame> parser = detectParser(lines);
         if (parser == null) {
-            return trace;
+            return Optional.empty();
         }
         List<String> out = new ArrayList<>(lines.length * 2);
         boolean converted = false;
@@ -57,7 +63,7 @@ public final class JsStack {
             out.add("    " + frame.location());
             converted = true;
         }
-        return converted ? String.join("\n", out) : trace;
+        return converted ? Optional.of(String.join("\n", out)) : Optional.empty();
     }
 
     private static Function<String, Frame> detectParser(String[] lines) {

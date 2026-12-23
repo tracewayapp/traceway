@@ -671,6 +671,14 @@ fn logs(
     sessions.write(&tx, id, ip)?;
     outcome.record(&rows, id, &events)?;
     rows.finish()?;
+    #[cfg(feature = "pgch")]
+    tx.commit_in_order(&[
+        "session_recording_reasons",
+        "log_records",
+        "sessions",
+        "exceptions_v2",
+    ])?;
+    #[cfg(not(feature = "pgch"))]
     tx.commit()?;
     drop(db);
     // Only once the upload is stored: a client resends one that failed.
@@ -827,7 +835,11 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
     // before the write, which may take a while, and forgotten again if the write fails.
     let undo = histograms.commit(&mut cache);
     drop(cache);
-    if let Err(e) = tx.commit() {
+    #[cfg(feature = "pgch")]
+    let written = tx.commit_in_order(&["metric_points", "metric_histograms"]);
+    #[cfg(not(feature = "pgch"))]
+    let written = tx.commit();
+    if let Err(e) = written {
         undo.revert(&mut app.histograms.guard());
         return Err(e.into());
     }

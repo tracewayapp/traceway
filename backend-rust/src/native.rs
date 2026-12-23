@@ -984,9 +984,16 @@ pub fn ingest(
         }
     }
     let converted = started.elapsed();
-    // Go writes the spans first: when that fails nothing else is stored, so the SDK's retry repeats no row.
     #[cfg(feature = "pgch")]
-    tx.flush_table("spans_v2")?;
+    tx.commit_in_order(&[
+        "spans_v2",
+        "endpoints_v2",
+        "tasks_v2",
+        "sessions",
+        "exceptions_v2",
+        "metric_points",
+    ])?;
+    #[cfg(not(feature = "pgch"))]
     tx.commit()?;
     if !recordings {
         if client {

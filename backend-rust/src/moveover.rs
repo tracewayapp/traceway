@@ -966,13 +966,14 @@ impl Mover<'_> {
         for span in &spans {
             insert_span(&stored, span)?;
         }
-        // An entity that is stored vouches for its span when a resumed day skips it.
-        #[cfg(feature = "pgch")]
-        tx.flush_table("spans_v2")?;
         for entity in &entities {
             insert_entity(&stored, table, entity)?;
         }
         stored.finish()?;
+        // An entity that is stored vouches for its span when a resumed day skips it.
+        #[cfg(feature = "pgch")]
+        tx.commit_in_order(&["spans_v2"])?;
+        #[cfg(not(feature = "pgch"))]
         tx.commit()?;
         Ok(())
     }

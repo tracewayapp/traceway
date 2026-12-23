@@ -87,11 +87,11 @@ final class SqlDashboardRepository implements DashboardRepository {
     }
 
     @Override
-    public void assign(Handle tx, UUID projectId, int dashboardId, int position) {
+    public void assign(Handle tx, UUID projectId, int dashboardId, int position, Instant createdAt) {
         tx.createUpdate("INSERT INTO project_dashboards (project_id, dashboard_id, position, created_at)"
                         + " VALUES (:project, :dashboard, :position, :now) ON CONFLICT (project_id, dashboard_id) DO NOTHING")
                 .bind("project", projectId).bind("dashboard", dashboardId).bind("position", position)
-                .bind("now", Instant.now()).execute();
+                .bind("now", createdAt).execute();
     }
 
     @Override

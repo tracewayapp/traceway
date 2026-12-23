@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.auth;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectCache;
 
@@ -27,6 +28,10 @@ public final class ServiceAuth {
         }
         c.set(AuthContext.PROJECT, p);
         c.set(AuthContext.PROJECT_ID, p.id());
+        Monitoring.setAttribute("project_id", p.id());
+        if (p.organizationId() != null) {
+            Monitoring.setAttribute("organization_id", p.organizationId());
+        }
         c.next();
     };
 

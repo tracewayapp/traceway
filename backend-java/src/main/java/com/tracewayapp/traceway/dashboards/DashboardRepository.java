@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.DashboardAssignment;
 import com.tracewayapp.traceway.dashboards.DashboardModels.ProjectDashboard;
 import com.tracewayapp.traceway.dashboards.DashboardModels.StarredWidget;
 import com.tracewayapp.traceway.db.Repositories;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -41,7 +42,11 @@ public interface DashboardRepository {
     List<DashboardAssignment> findAssignmentsByOrganization(Handle tx, int organizationId);
 
     /** Does nothing when the project shows the dashboard already. */
-    void assign(Handle tx, UUID projectId, int dashboardId, int position);
+    void assign(Handle tx, UUID projectId, int dashboardId, int position, Instant createdAt);
+
+    default void assign(Handle tx, UUID projectId, int dashboardId, int position) {
+        assign(tx, projectId, dashboardId, position, Instant.now());
+    }
 
     void moveAssignment(Handle tx, int assignmentId, int position);
 

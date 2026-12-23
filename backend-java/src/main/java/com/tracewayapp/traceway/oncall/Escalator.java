@@ -14,6 +14,7 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.oncall.OncallModels.Page;
 import com.tracewayapp.traceway.oncall.OncallModels.PageNotification;
 import com.tracewayapp.traceway.oncall.OncallModels.PolicyDefinition;
@@ -61,7 +62,8 @@ public final class Escalator {
     }
 
     private static Config config;
-    private static final Worker WORKER = new Worker("oncall.escalate", () -> tick(Instant.now()));
+    private static final Worker WORKER = new Worker("oncall.escalate",
+            () -> Monitoring.runTask("oncall.escalate", () -> tick(Instant.now())));
 
     static void init(Config cfg) {
         config = cfg;
@@ -85,7 +87,11 @@ public final class Escalator {
         try {
             due = Db.transaction(tx -> PageRepository.get().findDue(tx, now)).stream().map(Page::id).toList();
         } catch (RuntimeException e) {
-            Log.error("escalator tick failed", e);
+            Log.errorOnSpan("escalator tick failed", e);
+            return;
+        }
+        if (due.isEmpty()) {
+            Monitoring.skipTask();
             return;
         }
         int enqueued = 0;
@@ -102,7 +108,7 @@ public final class Escalator {
             } catch (ClaimLost e) {
                 // A benign race.
             } catch (RuntimeException e) {
-                Log.error("failed to escalate page " + pageId, e);
+                Log.errorOnSpan("failed to escalate page " + pageId, e);
             }
         }
         if (enqueued > 0) {

@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.alerting.NotificationMessage;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.json.RawJson;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.oncall.PageNotificationRepository;
 import com.tracewayapp.traceway.util.Worker;
 import java.io.IOException;
@@ -52,7 +53,8 @@ public final class Drain {
 
     private static volatile Sender sender;
     private static volatile TerminalHook terminalHook = (row, status, error) -> {};
-    private static final Worker WORKER = new Worker("outbox.drain", () -> drainOnce(Instant.now()));
+    private static final Worker WORKER = new Worker("outbox.drain",
+            () -> Monitoring.runTask("outbox.drain", () -> drainOnce(Instant.now())));
 
     public static void configure(Sender send, TerminalHook hook) {
         sender = send;
@@ -93,14 +95,18 @@ public final class Drain {
                 return won;
             });
         } catch (RuntimeException e) {
-            Log.error("outbox drain tick failed", e);
+            Log.errorOnSpan("outbox drain tick failed", e);
+            return;
+        }
+        if (due[0] == 0) {
+            Monitoring.skipTask();
             return;
         }
         Semaphore slots = new Semaphore(CONCURRENCY);
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             for (OutboxDelivery row : claimed) {
                 slots.acquireUninterruptibly();
-                pool.submit(() -> {
+                pool.submit(Monitoring.inherit(() -> {
                     try {
                         send(row);
                     } catch (RuntimeException | Error e) {
@@ -108,7 +114,7 @@ public final class Drain {
                     } finally {
                         slots.release();
                     }
-                });
+                }));
             }
         }
         if (due[0] == BATCH) {
@@ -151,7 +157,7 @@ public final class Drain {
             throw new Exception("outbox sender not registered");
         }
         CompletableFuture<Exception> done = new CompletableFuture<>();
-        Thread thread = Thread.ofVirtual().name("outbox-send-" + row.id()).start(() -> {
+        Thread thread = Thread.ofVirtual().name("outbox-send-" + row.id()).start(Monitoring.inherit(() -> {
             try {
                 sender.send(row.adapterType(), row.adapterConfig(), msg);
                 done.complete(null);
@@ -160,7 +166,7 @@ public final class Drain {
             } catch (Exception e) {
                 done.complete(e);
             }
-        });
+        }));
         Exception failure;
         try {
             failure = done.get(SEND_TIMEOUT.plus(ABANDON_GRACE).toMillis(), TimeUnit.MILLISECONDS);
@@ -190,7 +196,7 @@ public final class Drain {
                 return true;
             });
         } catch (RuntimeException e) {
-            Log.error("failed to finalize outbox row " + row.id(), e);
+            Log.errorOnSpan("failed to finalize outbox row " + row.id(), e);
             return;
         }
         if (finalized) {
@@ -205,11 +211,11 @@ public final class Drain {
         try {
             Db.transaction(tx -> OutboxRepository.get().markFailed(tx, row.id(), text(failure), next, now));
         } catch (RuntimeException e) {
-            Log.error("failed to finalize outbox row " + row.id(), e);
+            Log.errorOnSpan("failed to finalize outbox row " + row.id(), e);
             return;
         }
         // A failure must be visible before it turns terminal.
-        Log.error("outbox delivery " + row.id() + " (" + row.kind() + " via " + row.adapterType() + ") attempt "
+        Log.errorOnSpan("outbox delivery " + row.id() + " (" + row.kind() + " via " + row.adapterType() + ") attempt "
                 + row.attempts() + " failed, will retry", failure);
     }
 
@@ -227,14 +233,14 @@ public final class Drain {
                 return true;
             });
         } catch (RuntimeException e) {
-            Log.error("failed to finalize outbox row " + row.id(), e);
+            Log.errorOnSpan("failed to finalize outbox row " + row.id(), e);
             return;
         }
         if (!finalized) {
             return;
         }
         TERMINAL_FAILURES.incrementAndGet();
-        Log.error("outbox delivery " + row.id() + " (" + row.kind() + " via " + row.adapterType() + ") permanently failed after "
+        Log.errorOnSpan("outbox delivery " + row.id() + " (" + row.kind() + " via " + row.adapterType() + ") permanently failed after "
                 + row.attempts() + " attempts: " + error, null);
         terminalHook.finished(row, OutboxDelivery.FAILED, error);
     }

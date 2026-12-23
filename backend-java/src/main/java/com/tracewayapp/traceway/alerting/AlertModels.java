@@ -13,7 +13,7 @@ public final class AlertModels {
                                       boolean enabled, Integer createdBy, Instant createdAt, Instant updatedAt) {}
 
     public record NotificationRule(int id, UUID projectId, int channelId, String name, String ruleType, RawJson config,
-                                   boolean enabled, int cooldownMinutes, String severity, Instant snoozedUntil,
+                                   boolean enabled, long cooldownMinutes, String severity, Instant snoozedUntil,
                                    Integer createdBy, Instant createdAt, Instant updatedAt) {
         public NotificationRule withEnabled(boolean on) {
             return new NotificationRule(id, projectId, channelId, name, ruleType, config, on, cooldownMinutes, severity,
@@ -27,7 +27,7 @@ public final class AlertModels {
     }
 
     public record NotificationRuleWithChannel(int id, UUID projectId, int channelId, String name, String ruleType,
-                                              RawJson config, boolean enabled, int cooldownMinutes, String severity,
+                                              RawJson config, boolean enabled, long cooldownMinutes, String severity,
                                               Instant snoozedUntil, Integer createdBy, Instant createdAt,
                                               Instant updatedAt, String channelName, String channelType) {
         boolean snoozed(Instant now) {

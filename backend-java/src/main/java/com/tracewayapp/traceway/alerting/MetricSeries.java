@@ -37,8 +37,8 @@ final class MetricSeries {
      * @param minCount      for distributions: the observations a series needs before it is judged
      * @param goodThreshold for distributions: the limit {@code good_ratio} counts under
      */
-    record Config(String metricName, String operator, double thresholdValue, String aggregation, int lookbackMinutes,
-                  Map<String, String> tags, List<String> groupBy, int minCount, double goodThreshold) {
+    record Config(String metricName, String operator, double thresholdValue, String aggregation, long lookbackMinutes,
+                  Map<String, String> tags, List<String> groupBy, long minCount, double goodThreshold) {
         Config {
             metricName = metricName == null ? "" : metricName;
             operator = operator == null ? "" : operator;
@@ -131,7 +131,7 @@ final class MetricSeries {
     private static void grouped(NotificationRule rule, Config cfg, Scan scan, UUID projectId) throws Exception {
         List<Series> series = scan.series.stream()
                 .map(s -> new Series(s.key, s.value, s.insufficient, cfg.metricName + label(cfg.groupBy, s.key))).toList();
-        Duration cooldown = Duration.ofMinutes(rule.cooldownMinutes());
+        Duration cooldown = Minutes.of(rule.cooldownMinutes());
         List<Series> fresh = series.stream()
                 .filter(s -> cfg.breaches(s) && !Cooldowns.isDuplicate(dedupKey(rule.id(), s.key), cooldown))
                 .sorted(Comparator.comparingDouble((Series s) -> -Math.abs(s.value - cfg.thresholdValue)).thenComparing(Series::key))

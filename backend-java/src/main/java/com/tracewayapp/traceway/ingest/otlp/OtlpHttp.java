@@ -36,6 +36,17 @@ public final class OtlpHttp {
         RequestBody body = c.requestBody();
         body.guard(IngestMiddleware.OTLP_IDLE, IngestMiddleware.OTLP_TOTAL);
         body.limit(maxBytes);
+        boolean readAhead = body.buffered();
+        try {
+            return decompressed(c, body, maxBytes);
+        } finally {
+            if (!readAhead && !body.empty()) {
+                IngestBody.recordWire(body);
+            }
+        }
+    }
+
+    private static byte[] decompressed(Ctx c, RequestBody body, long maxBytes) throws IOException {
         if (!c.header("Content-Encoding").equalsIgnoreCase("gzip")) {
             return body.buffer();
         }

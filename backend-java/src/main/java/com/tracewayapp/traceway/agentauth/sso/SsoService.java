@@ -1,0 +1,84 @@
+package com.tracewayapp.traceway.agentauth.sso;
+
+import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.util.GoText;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** {@code services.InitOAuth}: the providers this server has credentials for, and how OIDC accounts are treated. */
+final class SsoService {
+    private final Map<String, SsoProvider> providers = new LinkedHashMap<>();
+    private final SsoSessions sessions;
+    private final RoleMapping oidcRoles;
+
+    SsoService(List<SsoProvider> providers, SsoSessions sessions, RoleMapping oidcRoles) {
+        providers.forEach(p -> this.providers.put(p.name(), p));
+        this.sessions = sessions;
+        this.oidcRoles = oidcRoles;
+    }
+
+    static SsoService fromConfig(Config cfg) {
+        String base = GoText.trimRight(cfg.appBaseURL, "/");
+        String callback = base + "/api/auth/callback/";
+        List<SsoProvider> providers = new ArrayList<>();
+        if (!cfg.googleClientID.isEmpty() && !cfg.googleClientSecret.isEmpty()) {
+            providers.add(new GoogleProvider(cfg.googleClientID, cfg.googleClientSecret, callback + "google", GoogleProvider.Endpoints.GOOGLE));
+        }
+        if (!cfg.gitHubClientID.isEmpty() && !cfg.gitHubClientSecret.isEmpty()) {
+            providers.add(new GitHubProvider(cfg.gitHubClientID, cfg.gitHubClientSecret, callback + "github", GitHubProvider.Endpoints.GITHUB));
+        }
+        OidcProvider oidc = oidc(cfg, callback + "oidc");
+        if (oidc != null) {
+            providers.add(oidc);
+        }
+        String secret = cfg.oauthSessionSecret.isEmpty() ? cfg.jwtSecret : cfg.oauthSessionSecret;
+        return new SsoService(providers, new SsoSessions(secret, cfg.appBaseURL.startsWith("https://")),
+                RoleMapping.parse(cfg.oidcRoleClaim, cfg.oidcRoleMap));
+    }
+
+    /** Null when OIDC is not configured or its discovery document cannot be read. */
+    private static OidcProvider oidc(Config cfg, String callback) {
+        boolean manual = !cfg.oidcAuthURL.isEmpty() && !cfg.oidcTokenURL.isEmpty() && !cfg.oidcUserInfoURL.isEmpty();
+        if (cfg.oidcClientID.isEmpty() || cfg.oidcClientSecret.isEmpty() || (cfg.oidcDiscoveryURL.isEmpty() && !manual)) {
+            return null;
+        }
+        List<String> scopes = new ArrayList<>(List.of("openid", "email", "profile"));
+        for (String scope : cfg.oidcExtraScopes.split(",")) {
+            if (!scope.isBlank()) {
+                scopes.add(GoText.trimSpace(scope));
+            }
+        }
+        try {
+            OidcProvider.Endpoints endpoints = cfg.oidcDiscoveryURL.isEmpty()
+                    ? OidcProvider.Endpoints.manual(cfg.oidcAuthURL, cfg.oidcTokenURL, cfg.oidcUserInfoURL)
+                    : OidcProvider.Endpoints.discover(cfg.oidcDiscoveryURL);
+            return new OidcProvider(cfg.oidcClientID, cfg.oidcClientSecret, callback, endpoints, scopes);
+        } catch (SsoException e) {
+            Log.error("OIDC provider init failed (discovery URL may be unreachable)", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return null;
+    }
+
+    List<String> names() {
+        return List.copyOf(providers.keySet());
+    }
+
+    /** Null when unknown or not configured. */
+    SsoProvider provider(String name) {
+        return providers.get(name);
+    }
+
+    SsoSessions sessions() {
+        return sessions;
+    }
+
+    RoleMapping oidcRoles() {
+        return oidcRoles;
+    }
+}

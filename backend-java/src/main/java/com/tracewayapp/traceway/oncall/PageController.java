@@ -25,7 +25,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** {@code page.controller.go}. Acknowledging and resolving need no write role: a paged responder must never be blocked. */
-final class PageController {
+public final class PageController {
     private PageController() {}
 
     private static final int MAX_BULK = 100;
@@ -36,15 +36,24 @@ final class PageController {
 
     record ResolveRequest(boolean archiveIssue) {}
 
-    record BulkRequest(List<Integer> ids, boolean archiveIssues) {}
+    record AcknowledgeRequest(List<Long> ids) {}
+
+    record BulkResolveRequest(List<Long> ids, boolean archiveIssues) {}
 
     record IssuesRequest(@Required List<String> hashes) {}
 
     /** A page with the exception it was opened for ({@code ""} for none) and the names of who handled it. */
-    record PageResponse(@JsonUnwrapped Page page, String issueHash, @OmitEmpty String acknowledgedByName,
+    public record PageResponse(@JsonUnwrapped Page page, String issueHash, @OmitEmpty String acknowledgedByName,
                         @OmitEmpty String resolvedByName) {
         static PageResponse of(Page page, Map<Integer, OrganizationMember> members) {
             return new PageResponse(page, page.issueHash(), name(members, page.acknowledgedBy()), name(members, page.resolvedBy()));
+        }
+
+        /** Reads the names only when somebody handled one of the pages. */
+        public static List<PageResponse> of(Handle tx, int organizationId, List<Page> pages) {
+            boolean handled = pages.stream().anyMatch(page -> page.acknowledgedBy() != null || page.resolvedBy() != null);
+            Map<Integer, OrganizationMember> members = handled ? OncallService.members(tx, organizationId) : Map.of();
+            return pages.stream().map(page -> of(page, members)).toList();
         }
 
         private static String name(Map<Integer, OrganizationMember> members, Integer id) {
@@ -146,7 +155,8 @@ final class PageController {
 
     /** Pages of another project or in another state are skipped: a bulk action races the escalator and other responders. */
     static void bulkAcknowledge(Ctx c) {
-        List<Integer> ids = bulkIds(c, bulk(c), "acknowledged");
+        AcknowledgeRequest request = bulk(c, AcknowledgeRequest.class);
+        List<Long> ids = bulkIds(c, request == null ? null : request.ids, "acknowledged");
         if (ids == null) {
             return;
         }
@@ -163,8 +173,8 @@ final class PageController {
 
     /** Archives the issues of the whole selection: a page someone else resolved a moment ago was still meant. */
     static void bulkResolve(Ctx c) {
-        BulkRequest request = bulk(c);
-        List<Integer> ids = bulkIds(c, request, "resolved");
+        BulkResolveRequest request = bulk(c, BulkResolveRequest.class);
+        List<Long> ids = bulkIds(c, request == null ? null : request.ids, "resolved");
         if (ids == null) {
             return;
         }
@@ -186,30 +196,30 @@ final class PageController {
         c.json(200, GoJson.h("resolved", resolved, "archivedIssues", hashes.size()));
     }
 
-    private static BulkRequest bulk(Ctx c) {
+    private static <T> T bulk(Ctx c, Class<T> type) {
         try {
-            return c.bindJson(BulkRequest.class);
+            return c.bindJson(type);
         } catch (Binder.BindException e) {
             return null;
         }
     }
 
-    private static List<Integer> bulkIds(Ctx c, BulkRequest request, String done) {
-        if (request == null || request.ids == null || request.ids.isEmpty()) {
+    private static List<Long> bulkIds(Ctx c, List<Long> ids, String done) {
+        if (ids == null || ids.isEmpty()) {
             c.json(400, GoJson.error("ids array is required"));
             return null;
         }
-        if (request.ids.size() > MAX_BULK) {
+        if (ids.size() > MAX_BULK) {
             c.json(422, GoJson.error("a maximum of " + MAX_BULK + " pages can be " + done + " at once"));
             return null;
         }
-        return request.ids;
+        return ids;
     }
 
-    private static List<Page> ofProject(Ctx c, List<Integer> ids) {
+    private static List<Page> ofProject(Ctx c, List<Long> ids) {
         UUID projectId = AuthContext.projectId(c);
-        return ids.stream().filter(id -> id != null).distinct()
-                .flatMap(id -> PageRepository.get().findById(Db.tx(c), id).stream())
+        return ids.stream().filter(id -> id != null && id == id.intValue()).distinct()
+                .flatMap(id -> PageRepository.get().findById(Db.tx(c), id.intValue()).stream())
                 .filter(p -> p.projectId().equals(projectId)).toList();
     }
 

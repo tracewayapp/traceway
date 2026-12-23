@@ -27,6 +27,10 @@ final class SeriesReader {
             stats.read(time - lookback, time);
         }
         int i = next - 1;
+        // Of several samples at this very time Prometheus stops at the first.
+        while (i > 0 && times[i] == time && times[i - 1] == time) {
+            i--;
+        }
         return i < 0 || times[i] != time && times[i] <= time - lookback || series.isStale(i) ? -1 : i;
     }
 

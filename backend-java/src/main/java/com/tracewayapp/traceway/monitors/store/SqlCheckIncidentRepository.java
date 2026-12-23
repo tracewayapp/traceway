@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.monitors.store;
 
 import com.tracewayapp.traceway.db.Rows;
+import com.tracewayapp.traceway.db.Like;
 import com.tracewayapp.traceway.monitors.model.CheckIncident;
 import com.tracewayapp.traceway.monitors.model.OrgIncident;
 import org.jdbi.v3.core.Handle;
@@ -101,8 +102,8 @@ public final class SqlCheckIncidentRepository implements CheckIncidentRepository
         }
         if (!filter.search().isEmpty()) {
             condition += """
-                     AND (LOWER(i.title) LIKE :search ESCAPE '\\' OR LOWER(c.name) LIKE :search ESCAPE '\\' \
-                    OR LOWER(sp.name) LIKE :search ESCAPE '\\' OR LOWER(i.error_message) LIKE :search ESCAPE '\\')""";
+                     AND (LOWER(i.title) LIKE :search ESCAPE '!' OR LOWER(c.name) LIKE :search ESCAPE '!' \
+                    OR LOWER(sp.name) LIKE :search ESCAPE '!' OR LOWER(i.error_message) LIKE :search ESCAPE '!')""";
         }
         return condition;
     }

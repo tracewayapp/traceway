@@ -4,6 +4,8 @@
 //! hooks, post-registration hooks, ingest permission & usage report hooks, alert hooks, startup and
 //! shutdown hooks, and custom `/api/*` routes — all compiled into one single Rust binary.
 use super::*;
+/// Go's `url.Parse`, for a decision that must not depend on how another parser normalizes a URL.
+pub use crate::http1::url as go_url;
 use axum::http::HeaderMap;
 use std::cell::RefCell;
 use std::future::Future;

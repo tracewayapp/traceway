@@ -4,15 +4,19 @@ import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.io.Content;
+import org.eclipse.jetty.io.SocketChannelEndPoint;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -51,7 +55,7 @@ public final class Ctx {
     private boolean written;
     private final Headers responseHeaders = new Headers();
     private ByteArrayOutputStream out = new ByteArrayOutputStream();
-    private OutputStream stream;
+    private CountingStream stream;
     private boolean closeConnection;
 
     Ctx(HttpServer server, Request request, Response response, String method, String path, String rawPath, String rawQuery) {
@@ -243,6 +247,16 @@ public final class Ctx {
         return server.remoteIp(request);
     }
 
+    public int remotePort() {
+        return HttpServer.remotePort(request);
+    }
+
+    /** The HTTP version as in {@code r.Proto}, without its name: {@code 1.1}. */
+    public String protocolVersion() {
+        String version = request.getConnectionMetaData().getHttpVersion().asString();
+        return version.substring(version.indexOf('/') + 1);
+    }
+
     /** {@code c.ClientIP()} with the configured trusted proxies and platform header. */
     public String clientIP() {
         return server.clientIp(this);
@@ -430,7 +444,7 @@ public final class Ctx {
             url += query;
         }
         boolean hadContentType = responseHeaders.has("Content-Type");
-        responseHeaders.set("Location", url);
+        responseHeaders.set("Location", escapeNonAscii(url));
         if (!hadContentType && (method.equals("GET") || method.equals("HEAD"))) {
             responseHeaders.set("Content-Type", "text/html; charset=utf-8");
         }
@@ -442,6 +456,22 @@ public final class Ctx {
         }
     }
 
+    /** {@code http.hexEscapeNonASCII}: a Location is ASCII, with lowercase escapes for the rest. */
+    private static String escapeNonAscii(String s) {
+        if (s.chars().allMatch(ch -> ch < 0x80)) {
+            return s;
+        }
+        StringBuilder b = new StringBuilder(s.length() + 16);
+        for (byte raw : s.getBytes(StandardCharsets.UTF_8)) {
+            if (raw >= 0) {
+                b.append((char) raw);
+            } else {
+                b.append('%').append(HexFormat.of().toHexDigits(raw));
+            }
+        }
+        return b.toString();
+    }
+
     /**
      * Switches to streaming: commits the status and headers now and returns a stream to the client. Only for
      * handlers outside {@code Transactional}; nothing is compressed.
@@ -450,7 +480,7 @@ public final class Ctx {
         if (stream == null) {
             written = true;
             server.commitStreaming(this);
-            stream = Content.Sink.asOutputStream(response);
+            stream = new CountingStream(Content.Sink.asOutputStream(response));
         }
         return stream;
     }
@@ -458,6 +488,51 @@ public final class Ctx {
     /** Lifts the connection idle timeout for a long-lived handler (an SSE stream, a long poll). */
     public void disableIdleTimeout() {
         request.getConnectionMetaData().getConnection().getEndPoint().setIdleTimeout(0);
+    }
+
+    /** {@code c.Writer.Size()}: the body bytes written so far. */
+    public long responseSize() {
+        return stream == null ? out.size() : stream.count;
+    }
+
+    private static final class CountingStream extends FilterOutputStream {
+        private long count;
+
+        CountingStream(OutputStream out) {
+            super(out);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            out.write(b);
+            count++;
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            out.write(b, off, len);
+            count += len;
+        }
+    }
+
+    /**
+     * Whether the client closed the connection, for a handler that waits before it does something for the client. Asks
+     * the socket, since Jetty only notices while it reads. Call it after the body was read. A byte that arrives now is a
+     * pipelined request; it is lost, so the connection closes after this answer and the client sends it again.
+     */
+    public boolean clientGone() {
+        if (!(request.getConnectionMetaData().getConnection().getEndPoint() instanceof SocketChannelEndPoint endPoint)) {
+            return false;
+        }
+        try {
+            int read = endPoint.getChannel().read(ByteBuffer.allocate(1));
+            if (read > 0) {
+                closeConnection();
+            }
+            return read < 0;
+        } catch (IOException e) {
+            return true;
+        }
     }
 
     boolean streaming() {

@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.json.GoJson;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -89,8 +90,36 @@ public final class Jwt {
         payload.append(",\"exp\":").append(expires.getEpochSecond())
                 .append(",\"nbf\":").append(now)
                 .append(",\"iat\":").append(now).append('}');
-        String signingInput = HEADER + "." + b64(payload.toString().getBytes(StandardCharsets.UTF_8));
-        return signingInput + "." + b64(hmac("HmacSHA256", signingInput));
+        return sign(secret, payload.toString());
+    }
+
+    /** A key of its own for another kind of token, so that such a token never validates as a session, nor the reverse. */
+    public static byte[] derivedKey(String purpose) {
+        return hmac(secret, "HmacSHA256", purpose);
+    }
+
+    /** The HS256 token of a JSON object of claims. */
+    public static String sign(byte[] key, String claims) {
+        String signingInput = HEADER + "." + b64(claims.getBytes(StandardCharsets.UTF_8));
+        return signingInput + "." + b64(hmac(key, "HmacSHA256", signingInput));
+    }
+
+    /**
+     * The claims of an HS256 token as they were signed, null when the token is malformed or its signature is not the key's.
+     * The caller checks what they say, the expiry included.
+     */
+    public static byte[] verified(byte[] key, String token) {
+        String[] parts = token.split("\\.", -1);
+        if (parts.length != 3) {
+            return null;
+        }
+        try {
+            boolean hs256 = GoJson.MAPPER.readTree(b64d(parts[0])).path("alg").asText("").equals("HS256");
+            boolean signed = MessageDigest.isEqual(hmac(key, "HmacSHA256", parts[0] + "." + parts[1]), b64d(parts[2]));
+            return hs256 && signed ? b64d(parts[1]) : null;
+        } catch (IOException | IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /** {@code ValidateToken}: null when the token is malformed, badly signed, expired or not yet valid. */
@@ -114,7 +143,7 @@ public final class Jwt {
             if (mac == null) {
                 return null;
             }
-            byte[] expected = hmac(mac, parts[0] + "." + parts[1]);
+            byte[] expected = hmac(secret, mac, parts[0] + "." + parts[1]);
             if (!MessageDigest.isEqual(expected, b64d(parts[2]))) {
                 return null;
             }
@@ -186,10 +215,10 @@ public final class Jwt {
         return Instant.ofEpochSecond(seconds, nanos);
     }
 
-    private static byte[] hmac(String algorithm, String input) {
+    private static byte[] hmac(byte[] key, String algorithm, String input) {
         try {
             Mac mac = Mac.getInstance(algorithm);
-            mac.init(new SecretKeySpec(secret, algorithm));
+            mac.init(new SecretKeySpec(key, algorithm));
             return mac.doFinal(input.getBytes(StandardCharsets.UTF_8));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);

@@ -4,12 +4,17 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.regex.Pattern;
 
-/** Go's {@code strconv.FormatFloat}. */
+/** Go's {@code strconv.ParseFloat} and {@code strconv.FormatFloat}. */
 public final class GoFloat {
     private static final Pattern NUMBER =
             Pattern.compile("[+-]?(\\d++(\\.\\d*+)?|\\.\\d++)([eE][+-]?\\d++)?|[+-]?0[xX]\\p{XDigit}*+\\.?\\p{XDigit}*+[pP][+-]?\\d++");
     private static final Pattern INFINITE = Pattern.compile("[+-]?inf(inity)?", Pattern.CASE_INSENSITIVE);
     private static final MathContext ONE_DIGIT = new MathContext(1);
+
+    /** Go literal syntax: an underscore stands between two digits, or between a hex prefix and a digit. */
+    private static final Pattern MISPLACED_UNDERSCORE = Pattern.compile("(?<![0-9])_|_(?![0-9])");
+    private static final Pattern MISPLACED_HEX_UNDERSCORE = Pattern.compile("(?<![0-9a-fA-FxX])_|_(?!\\p{XDigit})");
+    private static final Pattern HEX = Pattern.compile("[+-]?0[xX].*");
 
     private GoFloat() {}
 
@@ -20,6 +25,12 @@ public final class GoFloat {
         }
         if (s.equalsIgnoreCase("nan")) {
             return Double.NaN;
+        }
+        if (s.indexOf('_') >= 0) {
+            if ((HEX.matcher(s).matches() ? MISPLACED_HEX_UNDERSCORE : MISPLACED_UNDERSCORE).matcher(s).find()) {
+                return null;
+            }
+            s = s.replace("_", "");
         }
         if (!NUMBER.matcher(s).matches()) {
             return null;

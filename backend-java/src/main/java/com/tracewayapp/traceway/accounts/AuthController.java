@@ -104,10 +104,15 @@ public final class AuthController {
      * {@code authserver.IssueTokenSet}: a 15-minute scoped access JWT and a 90-day refresh token opening a new family.
      */
     public static TokenSet issueTokenSet(Handle tx, int userId, String email, String clientId, String scope) {
+        return issueTokenSet(tx, userId, email, clientId, scope, UUID.randomUUID().toString());
+    }
+
+    /** {@code issueTokenSetWithFamily}: the next tokens of an existing family. */
+    public static TokenSet issueTokenSet(Handle tx, int userId, String email, String clientId, String scope, String familyId) {
         String s = Scopes.WRITE.equals(scope) ? Scopes.WRITE : Scopes.READ;
         String access = Jwt.generateAccessToken(userId, email, s, clientId, ACCESS_TOKEN_TTL);
         String refresh = AuthTokens.opaque("twr_");
-        RefreshTokenRepository.get().insert(tx, refresh, UUID.randomUUID().toString(), userId, clientId, s,
+        RefreshTokenRepository.get().insert(tx, refresh, familyId, userId, clientId, s,
                 Instant.now().plus(REFRESH_TOKEN_TTL));
         return new TokenSet(access, refresh, "Bearer", (int) ACCESS_TOKEN_TTL.toSeconds(), email, s);
     }

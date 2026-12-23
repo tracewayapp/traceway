@@ -1,11 +1,40 @@
 package com.tracewayapp.traceway.agentauth;
 
-import com.tracewayapp.traceway.app.Stub;
+import com.tracewayapp.traceway.agentauth.SetupTokenRepository.ActiveSetupToken;
+import com.tracewayapp.traceway.auth.AuthContext;
+import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 
-/** {@code UseSetupAuth} (the {@code tws_} setup tokens). Not ported yet: refuses every request. */
+/** {@code UseSetupAuth}: accepts only {@code tws_} setup tokens, which are bound to one user and organization. */
 public final class SetupAuth {
     private SetupAuth() {}
 
-    public static final Handler USE_SETUP_AUTH = Stub.deny("UseSetupAuth");
+    static final String TOKEN_PREFIX = "tws_";
+    private static final String BEARER = "Bearer ";
+    private static final String ORGANIZATION_ID = "setupOrganizationId";
+
+    public static final Handler USE_SETUP_AUTH = c -> {
+        String header = c.header("Authorization");
+        if (!header.startsWith(BEARER + TOKEN_PREFIX)) {
+            c.abortWithStatus(401);
+            return;
+        }
+        String token = header.substring(BEARER.length());
+        ActiveSetupToken active = Db.main().withHandle(h -> SetupTokenRepository.get().findActiveByToken(h, token)).orElse(null);
+        if (active == null) {
+            c.abortWithStatus(401);
+            return;
+        }
+        c.set(AuthContext.USER_ID, active.userId());
+        c.set(AuthContext.USER_EMAIL, active.email());
+        c.set(ORGANIZATION_ID, active.organizationId());
+        c.next();
+    };
+
+    /** The organization the setup token was created for. */
+    static int organizationId(Ctx c) {
+        Integer id = c.get(ORGANIZATION_ID);
+        return id == null ? 0 : id;
+    }
 }

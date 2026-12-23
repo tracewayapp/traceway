@@ -4,9 +4,12 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.http.RequestBody;
 import com.tracewayapp.traceway.middleware.Bodies;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
@@ -59,19 +62,28 @@ final class BodyPrefetch implements Handler {
         Budget budget = Budget.SHARED;
         RequestBody body = c.requestBody();
         long length = body.declaredLength();
-        if (length <= 0 || length > maxBytes.getAsLong() || length > budget.limit / REQUEST_SHARE || !budget.tryTake(length)) {
+        String skip = length <= 0 ? "no_length"
+                : length > maxBytes.getAsLong() || length > budget.limit / REQUEST_SHARE ? "too_large"
+                : !budget.tryTake(length) ? "budget_full" : null;
+        if (skip != null) {
+            Monitoring.setAttribute("ingest.body.prefetch_skipped", skip);
+            Monitoring.count("traceway.ingest.prefetch.skipped", 1, Map.of("reason", skip));
             c.next();
             return;
         }
         try {
+            Monitoring.metricMax("traceway.ingest.prefetch.budget_used_pcnt", 100.0 * budget.used.get() / budget.limit, Map.of());
             body.guard(idle, total);
-            try {
+            Monitoring.setAttribute("ingest.body.prefetched", "true");
+            try (TracedSpan _ = Monitoring.startSpan("ingest.read_body")) {
                 body.buffer();
             } catch (IOException e) {
+                IngestBody.recordWire(body);
                 Bodies.rejectIngestBindError(c, e, "Could not read request body");
                 c.abort();
                 return;
             }
+            IngestBody.recordWire(body);
             c.next();
         } finally {
             budget.used.addAndGet(-length);

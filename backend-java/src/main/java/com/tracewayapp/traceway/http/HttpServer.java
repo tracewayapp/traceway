@@ -195,7 +195,7 @@ public final class HttpServer {
 
     /** gin.Recovery: a panic becomes a 500 with no body unless a response was already written. */
     private void recover(Ctx c, Throwable t) {
-        Log.localError("[Recovery] panic recovered: " + c.method() + " " + c.path(), t);
+        Log.localError("[Recovery] panic recovered: " + routeOf(c), t);
         if (!c.written()) {
             c.abortWithStatus(500);
         }
@@ -228,7 +228,15 @@ public final class HttpServer {
     }
 
     void logError(Ctx c, Throwable err) {
-        Log.localError("Error on " + c.method() + " " + c.path(), err);
+        int status = c.responseStatus();
+        Log.localError(status >= 500
+                ? routeOf(c) + " answered " + status + " after " + c.elapsed().toMillis() + " ms"
+                : "Error on " + routeOf(c), err);
+    }
+
+    /** The route's pattern: a path can hold a secret, such as an invitation or a password reset token. */
+    private static String routeOf(Ctx c) {
+        return c.method() + " " + (c.fullPath().isEmpty() ? "(no route)" : c.fullPath());
     }
 
     // ---- writing ----------------------------------------------------------------------------------------------

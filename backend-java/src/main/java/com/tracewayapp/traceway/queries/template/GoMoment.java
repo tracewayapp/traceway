@@ -22,7 +22,7 @@ public record GoMoment(long seconds, int nanos, Location location) {
     /** @param abbreviation of a zone with a fixed offset, null when it depends on the time */
     public record Location(String name, ZoneId zone, String abbreviation) {
         /** Null for an unknown name. */
-        static Location load(String name) {
+        public static Location load(String name) {
             ZoneId zone = GoTime.loadLocation(name);
             if (zone == null) {
                 return null;
@@ -60,11 +60,11 @@ public record GoMoment(long seconds, int nanos, Location location) {
         return new GoMoment(instant.getEpochSecond(), instant.getNano(), UTC);
     }
 
-    static GoMoment ofNanos(long nanos) {
+    public static GoMoment ofNanos(long nanos) {
         return new GoMoment(Math.floorDiv(nanos, NANOS), (int) Math.floorMod(nanos, NANOS), UTC);
     }
 
-    GoMoment in(Location location) {
+    public GoMoment in(Location location) {
         return new GoMoment(seconds, nanos, location);
     }
 
@@ -85,15 +85,15 @@ public record GoMoment(long seconds, int nanos, Location location) {
         return location.abbreviation != null ? location.abbreviation : ABBREVIATION.format(instant().atZone(location.zone));
     }
 
-    long unixNano() {
+    public long unixNano() {
         return seconds * NANOS + nanos;
     }
 
-    long unixMilli() {
+    public long unixMilli() {
         return seconds * 1000 + nanos / 1_000_000;
     }
 
-    long unixMicro() {
+    public long unixMicro() {
         return seconds * 1_000_000 + nanos / 1000;
     }
 

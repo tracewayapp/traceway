@@ -69,6 +69,83 @@ public final class GoDuration {
         return total.longValue();
     }
 
+    /** {@code time.ParseDuration}, such as {@code -1.5h30m}; null when the text is not one. */
+    public static Long tryParse(String s) {
+        boolean negative = s.startsWith("-");
+        int i = negative || s.startsWith("+") ? 1 : 0;
+        if (s.substring(i).equals("0")) {
+            return 0L;
+        }
+        if (i == s.length()) {
+            return null;
+        }
+        BigInteger limit = BigInteger.ONE.shiftLeft(63);
+        BigInteger total = BigInteger.ZERO;
+        while (i < s.length()) {
+            int start = i;
+            while (i < s.length() && isDigit(s.charAt(i))) {
+                i++;
+            }
+            String whole = s.substring(start, i);
+            String fraction = "";
+            if (i < s.length() && s.charAt(i) == '.') {
+                start = ++i;
+                while (i < s.length() && isDigit(s.charAt(i))) {
+                    i++;
+                }
+                fraction = s.substring(start, i);
+            }
+            if (whole.isEmpty() && fraction.isEmpty()) {
+                return null;
+            }
+            start = i;
+            while (i < s.length() && s.charAt(i) != '.' && !isDigit(s.charAt(i))) {
+                i++;
+            }
+            long unit = switch (s.substring(start, i)) {
+                case "ns" -> 1;
+                case "us", "\u00b5s", "\u03bcs" -> 1000;
+                case "ms" -> MILLISECOND;
+                case "s" -> SECOND;
+                case "m" -> MINUTE;
+                case "h" -> HOUR;
+                default -> 0;
+            };
+            if (unit == 0) {
+                return null;
+            }
+            total = total.add(new BigInteger(whole.isEmpty() ? "0" : whole).multiply(BigInteger.valueOf(unit)))
+                .add(BigInteger.valueOf(fractionOf(fraction, unit)));
+            if (total.compareTo(limit) > 0) {
+                return null;
+            }
+        }
+        if (!negative && total.equals(limit)) {
+            return null;
+        }
+        return negative ? total.negate().longValue() : total.longValue();
+    }
+
+    /** Digits past what a long holds are ignored, and the rest goes through a double, as in Go. */
+    private static long fractionOf(String digits, long unit) {
+        long value = 0;
+        double scale = 1;
+        for (int i = 0; i < digits.length() && value <= Long.MAX_VALUE / 10; i++) {
+            long next = value * 10 + digits.charAt(i) - '0';
+            if (next < 0) {
+                break;
+            }
+            value = next;
+            scale *= 10;
+        }
+        return value == 0 ? 0 : (long) (value * (unit / scale));
+    }
+
+    /** {@code Duration.Seconds()}. */
+    public static double seconds(long nanos) {
+        return (double) (nanos / SECOND) + (double) (nanos % SECOND) / 1e9;
+    }
+
     private static final String[] NAMES = {"y", "w", "d", "h", "m", "s", "ms"};
     private static final long[] UNITS = {YEAR, WEEK, DAY, HOUR, MINUTE, SECOND, MILLISECOND};
 

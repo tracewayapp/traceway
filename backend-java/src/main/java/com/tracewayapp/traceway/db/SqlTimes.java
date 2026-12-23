@@ -71,7 +71,7 @@ public final class SqlTimes {
         if (v.isEmpty()) {
             return null;
         }
-        if (v.matches(".*\\d[+-]\\d\\d$")) {
+        if (v.indexOf(':') > 0 && v.matches(".*:\\d\\d(\\.\\d+)?[+-]\\d\\d$")) {
             v = v + ":00";
         }
         int m = v.indexOf(" m=");

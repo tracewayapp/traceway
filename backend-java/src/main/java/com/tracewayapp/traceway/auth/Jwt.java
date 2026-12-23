@@ -71,7 +71,13 @@ public final class Jwt {
     }
 
     private static String generate(int userId, String email, String scope, String clientId, Duration ttl) {
-        long now = Instant.now().getEpochSecond();
+        Instant now = Instant.now();
+        return sign(userId, email, scope, clientId, now, now.plus(ttl));
+    }
+
+    /** The token golang-jwt signs for these claims (times truncated to seconds). */
+    static String sign(int userId, String email, String scope, String clientId, Instant issued, Instant expires) {
+        long now = issued.getEpochSecond();
         StringBuilder payload = new StringBuilder("{\"userId\":").append(userId)
                 .append(",\"email\":").append(GoJson.encodeString(email));
         if (!scope.isEmpty()) {
@@ -80,7 +86,7 @@ public final class Jwt {
         if (!clientId.isEmpty()) {
             payload.append(",\"cid\":").append(GoJson.encodeString(clientId));
         }
-        payload.append(",\"exp\":").append(Instant.now().plus(ttl).getEpochSecond())
+        payload.append(",\"exp\":").append(expires.getEpochSecond())
                 .append(",\"nbf\":").append(now)
                 .append(",\"iat\":").append(now).append('}');
         String signingInput = HEADER + "." + b64(payload.toString().getBytes(StandardCharsets.UTF_8));

@@ -36,6 +36,12 @@ public final class PromQuery {
         }
     }
 
+    /** The query broken over lines where it is long. */
+    public static String format(String query) {
+        Expr expr = parse(query);
+        return DeepStack.call(query.length(), expr::pretty);
+    }
+
     private static void requireLength(String what, String text) {
         int length = GoStrings.utf8Length(text);
         if (length > MAX_QUERY_LENGTH) {

@@ -134,11 +134,8 @@ public final class GoFloat {
             i++;
         }
         boolean hex = s.regionMatches(true, i, "0x", 0, 2);
-        String number = s;
+        String number = s.indexOf('_') >= 0 ? stripUnderscores(s, i, hex) : s;
         if (hex) {
-            if (s.indexOf('_') >= 0) {
-                number = stripUnderscores(s, i);
-            }
             int exponent = Math.max(number.indexOf('p'), number.indexOf('P'));
             if (exponent < 0) {
                 throw syntax(s);
@@ -164,6 +161,29 @@ public final class GoFloat {
         return value;
     }
 
+    /** A number of PromQL: an integer with Go's base prefixes (so {@code 010} is 8), else what {@link #parse} reads. */
+    public static double parseLiteral(String s) {
+        String digits = s.indexOf('_') >= 0 ? s.replace("_", "") : s;
+        int radix = 10;
+        if (digits.regionMatches(true, 0, "0x", 0, 2)) {
+            radix = 16;
+            digits = digits.substring(2);
+        } else if (digits.length() > 1 && digits.charAt(0) == '0') {
+            radix = 8;
+        }
+        for (int i = 0; i < digits.length(); i++) {
+            char c = digits.charAt(i);
+            if (c >= 0x80 || Character.digit(c, radix) < 0) {
+                return parse(s);
+            }
+        }
+        try {
+            return Long.parseLong(digits, radix);
+        } catch (NumberFormatException e) {
+            return parse(s);
+        }
+    }
+
     /** The value of {@link #parse}, or null when Go's ParseFloat returns an error. */
     public static Double tryParse(String s) {
         try {
@@ -187,12 +207,13 @@ public final class GoFloat {
         return i == 0 && rest.equalsIgnoreCase("nan") ? Double.NaN : null;
     }
 
-    private static String stripUnderscores(String s, int start) {
+    private static String stripUnderscores(String s, int start, boolean hex) {
+        int radix = hex ? 16 : 10;
         // Go allows an underscore between the base prefix and a digit, or between two digits.
         for (int i = start; i < s.length(); i++) {
             if (s.charAt(i) == '_') {
-                boolean before = i == start + 2 || Character.digit(s.charAt(i - 1), 16) >= 0;
-                boolean after = i + 1 < s.length() && Character.digit(s.charAt(i + 1), 16) >= 0;
+                boolean before = hex && i == start + 2 || i > start && Character.digit(s.charAt(i - 1), radix) >= 0;
+                boolean after = i + 1 < s.length() && Character.digit(s.charAt(i + 1), radix) >= 0;
                 if (!before || !after) {
                     throw syntax(s);
                 }

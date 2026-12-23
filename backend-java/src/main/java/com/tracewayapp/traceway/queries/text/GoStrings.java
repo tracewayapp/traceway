@@ -54,7 +54,7 @@ public final class GoStrings {
     /** {@code strconv.QuoteRune}, fmt's {@code %q} of a rune. */
     public static String quoteRune(int c) {
         StringBuilder out = new StringBuilder().append('\'');
-        appendQuoted(out, c, '\'');
+        appendQuoted(out, Character.isValidCodePoint(c) ? c : 0xfffd, '\'');
         return out.append('\'').toString();
     }
 

@@ -70,7 +70,7 @@ pub fn media_type(v: &str) -> Option<(String, Vec<(String, String)>)> {
         rest = rest[1..].trim_start();
         let value = if let Some(quoted) = rest.strip_prefix('"') {
             let mut out = String::new();
-            let mut chars = quoted.char_indices();
+            let mut chars = quoted.char_indices().peekable();
             let mut end = None;
             while let Some((i, c)) = chars.next() {
                 match c {
@@ -78,7 +78,11 @@ pub fn media_type(v: &str) -> Option<(String, Vec<(String, String)>)> {
                         end = Some(i + 1);
                         break;
                     }
-                    '\\' => out.push(chars.next()?.1),
+                    // Only a special character is escaped: Windows paths keep their backslashes.
+                    '\\' => match chars.next_if(|(_, c)| "()<>@,;:\\\"/[]?=".contains(*c)) {
+                        Some((_, special)) => out.push(special),
+                        None => out.push('\\'),
+                    },
                     '\r' | '\n' => return None,
                     c => out.push(c),
                 }
@@ -444,5 +448,27 @@ pub fn parse(content_type: &str, body: &[u8]) -> Result<Form, Fail> {
             memory -= len;
         }
         form.files.push((name, filename, data));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_backslash_escapes_only_special_characters() {
+        let name = |v: &str| {
+            let (_, params) = super::media_type(&format!("form-data; filename=\"{v}\""))?;
+            Some(params[0].1.clone())
+        };
+        for (sent, read) in [
+            (r"..\..\evil.js", r"..\..\evil.js"),
+            (r"dist\app.js", r"dist\app.js"),
+            (r"a\\b", r"a\b"),
+            (r#"a\"b"#, r#"a"b"#),
+            (r"a\/b", "a/b"),
+            (r"a\ b", r"a\ b"),
+        ] {
+            assert_eq!(name(sent).as_deref(), Some(read), "{sent}");
+        }
+        assert_eq!(name(r"a\"), None);
     }
 }

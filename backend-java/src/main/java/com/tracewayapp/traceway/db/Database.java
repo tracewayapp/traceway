@@ -238,7 +238,8 @@ public final class Database implements Closeable {
         }
 
         @Override
-        protected Argument build(RawJson value, ConfigRegistry config) {
+        protected Argument build(RawJson raw, ConfigRegistry config) {
+            RawJson value = raw.text().isEmpty() ? RawJson.EMPTY_OBJECT : raw;
             if (dialect == Dialect.SQLITE) {
                 return (pos, st, ctx) -> st.setBytes(pos, value.bytes());
             }

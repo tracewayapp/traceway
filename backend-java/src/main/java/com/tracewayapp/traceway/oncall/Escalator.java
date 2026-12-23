@@ -24,8 +24,8 @@ import com.tracewayapp.traceway.oncall.OncallModels.UserNotificationRule;
 import com.tracewayapp.traceway.outbox.Drain;
 import com.tracewayapp.traceway.outbox.Outbox;
 import com.tracewayapp.traceway.outbox.OutboxDelivery;
-import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoQuote;
+import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Worker;
 import java.io.IOException;
 import java.time.Duration;
@@ -297,7 +297,7 @@ public final class Escalator {
 
     /** An oversized label would fail the insert and roll back the claim. */
     static String truncate(String desc) {
-        if (GoFormat.byteLength(desc) <= MAX_DESC_BYTES) {
+        if (GoStrings.utf8Length(desc) <= MAX_DESC_BYTES) {
             return desc;
         }
         int bytes = 0;

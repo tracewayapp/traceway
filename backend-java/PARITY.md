@@ -135,7 +135,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | todo | put them in DashboardsModule.migrated |
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |
 | cmd/seed.go: embedded Run(opts...) | core | n/a | the Java server has no embedding API |
-| cache.ProjectCache (+ Postgres LISTEN project_cache_changed) | projects | partial | cache done and kept up to date by the project endpoints; PgNotify sends the NOTIFY, but no listener reloads other replicas yet (ProjectCache.reload is ready for it) |
+| cache.ProjectCache (+ Postgres LISTEN project_cache_changed) | projects | done | projects.ProjectCache; PgNotify sends the NOTIFY in the write transaction, db.PgListener reloads the announced project and refreshes everything after a reconnect |
 | cache.SdkConfigCache (+ LISTEN sdk_config_changed) | sdkconfig | todo |  |
 | services.InitSourceMapCache, EnableSymbolicatorDiskCache, scopes.SetParser | ingest | todo | SOURCEMAP_* in Config |
 | middleware.InitIngestDrain and the ingest admission gates | ingest | todo | ingest.IngestMiddleware pass-through placeholders |

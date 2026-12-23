@@ -61,6 +61,7 @@ class SliDefinitionTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
         "promql|up[5m]", "promql|up @ end()", "promql|up offset -5m", "promql|rate(up[$unknown])", "logql|''",
+        "logql|{service_name=\\\"api\\\"}",
         "traceql|{} | count_over_time()", "sql|up"})
     void queriesThatHaveNoNumberPerSliceAreRefused(String type, String query) {
         problem("metric", query(type, query));
@@ -69,6 +70,13 @@ class SliDefinitionTest {
     @Test
     void aPromqlDefinitionIsStoredInOneForm() {
         SliDefinition saved = check("metric", query("promql", " max(avg_over_time(queue_depth[$__interval])) "));
+        assertEquals(saved, check("metric", saved.config().text()));
+    }
+
+    @Test
+    void aLogqlDefinitionIsStoredInOneForm() {
+        SliDefinition saved = check("metric",
+                query("logql", "sum(count_over_time({service_name=\\\"api\\\"}[$__auto])) or vector(0)"));
         assertEquals(saved, check("metric", saved.config().text()));
     }
 

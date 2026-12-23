@@ -93,8 +93,8 @@ public final class SqliteProfileReads implements ProfileReads {
     }
 
     private static Sql where(Range range, String alias) {
-        return Sql.of("project_id = ? AND type = ? AND service_name = ? AND start_time >= ? AND start_time <= ?"
-                        .replaceAll("(?=\\b(project_id|type|service_name|start_time)\\b)", alias),
+        return Sql.of(alias + "project_id = ? AND " + alias + "type = ? AND " + alias + "service_name = ? AND " + alias
+                        + "start_time >= ? AND " + alias + "start_time <= ?",
                 range.window().projectId(), range.type(), range.service(), range.window().from(), range.window().to());
     }
 

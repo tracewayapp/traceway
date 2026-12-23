@@ -15,6 +15,7 @@ import com.tracewayapp.traceway.telemetry.read.EndpointReads;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
 import com.tracewayapp.traceway.telemetry.read.LogReads;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
+import com.tracewayapp.traceway.telemetry.read.ProfileReads;
 import com.tracewayapp.traceway.telemetry.read.SessionReads;
 import com.tracewayapp.traceway.telemetry.read.SpanReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteAiReads;
@@ -22,6 +23,7 @@ import com.tracewayapp.traceway.telemetry.read.SqliteEndpointReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteExceptionReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteLogReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteMetricReads;
+import com.tracewayapp.traceway.telemetry.read.SqliteProfileReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteSessionReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteSpanReads;
 import com.tracewayapp.traceway.telemetry.read.SqliteTaskReads;
@@ -48,6 +50,7 @@ public final class TelemetryModule implements Module {
             Repositories.register(SpanReads.class, new SqliteSpanReads());
             Repositories.register(LogReads.class, new SqliteLogReads());
             Repositories.register(MetricReads.class, new SqliteMetricReads());
+            Repositories.register(ProfileReads.class, new SqliteProfileReads());
         }
     }
 
@@ -74,15 +77,15 @@ public final class TelemetryModule implements Module {
         api.post("/sessions/:sessionId", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, SessionController::detail);
         api.get("/sessions/:sessionId/recording", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, SessionController::recording);
         api.get("/sessions/:sessionId/timeline", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, SessionTimelineController::get);
-        api.post("/profiles/grouped", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("ProfileController.FindGroupedByService"));
-        api.post("/profiles/series", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("ProfileController.GetSeries"));
-        api.post("/profiles/series/breakdown", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("ProfileController.GetSeriesBreakdown"));
-        api.post("/profiles/dimensions", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("ProfileController.DiscoverDimensions"));
-        api.post("/profiles/types", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("ProfileController.DiscoverTypes"));
-        api.post("/profiles/flamegraph", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("ProfileController.GetFlameGraph"));
-        api.post("/profiles/top", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("ProfileController.GetTopFunctions"));
-        api.post("/profiles/pprof", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("ProfileController.DownloadPprof"));
-        api.post("/profiles/labels", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Stub.todo("ProfileController.DiscoverLabels"));
+        api.post("/profiles/grouped", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProfileController::grouped);
+        api.post("/profiles/series", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProfileController::series);
+        api.post("/profiles/series/breakdown", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProfileController::breakdown);
+        api.post("/profiles/dimensions", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProfileController::dimensions);
+        api.post("/profiles/types", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProfileController::types);
+        api.post("/profiles/flamegraph", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProfileController::flameGraph);
+        api.post("/profiles/top", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProfileController::topFunctions);
+        api.post("/profiles/pprof", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProfileController::download);
+        api.post("/profiles/labels", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProfileController::labels);
         api.post("/ai-traces/grouped", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, AiTraceController::grouped);
         api.post("/ai-traces/trace", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, AiTraceController::ofTraceName);
         api.post("/ai-traces/:traceId", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, AiTraceController::detail);

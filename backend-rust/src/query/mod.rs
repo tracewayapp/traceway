@@ -192,6 +192,34 @@ fn expression(query: &str) -> Result<Expr> {
     parse_expr(query)
 }
 
+/// The label a client means. Grafana asks for a name that is not a classic one in Prometheus' value encoding:
+/// `U__` and the name, each such character as `_<hex>_` and an underscore doubled.
+fn label_name(name: &str) -> String {
+    let decode = |text: &str| {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some((plain, coded)) = rest.split_once('_') {
+            out.push_str(plain);
+            rest = if let Some(after) = coded.strip_prefix('_') {
+                out.push('_');
+                after
+            } else {
+                let (hex, after) = coded.split_once('_')?;
+                if hex.len() > 5 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+                after
+            };
+        }
+        out.push_str(rest);
+        Some(out)
+    };
+    name.strip_prefix("U__")
+        .and_then(decode)
+        .unwrap_or_else(|| name.to_owned())
+}
+
 pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Result {
     if log {
         return loki::api(app, c, project, endpoint);
@@ -220,11 +248,12 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
         _ => return Err(err(404, "")),
     }
     let form = params::Form::read(c).map_err(|e| err(400, &format!("invalid parameters: {e}")))?;
+    let asked = asked.map(label_name);
     let result = match endpoint {
         "format_query" => format_query(form.get("query")),
         "metadata" => metadata(app, project, &form),
         "query" | "query_range" => run(app, project, &form, endpoint == "query"),
-        _ => series(app, project, &form, endpoint, asked),
+        _ => series(app, project, &form, endpoint, asked.as_deref()),
     };
     result.map_err(|e| match e.0 {
         503 => err(503, TIMED_OUT),
@@ -470,23 +499,30 @@ fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
         );
     }
     let instant = instant && kind != ValueType::Matrix;
-    let mut result: Vec<_> = data
+    let mut result: Vec<(Labels, Value)> = data
         .into_iter()
         .map(|(labels, values)| {
-            if instant {
+            let row = if instant {
                 json!({"metric":labels,"value":sample(end,values[0].1)})
             } else {
                 json!({"metric":labels,"values":values.into_iter().map(|(t,v)|sample(t,v)).collect::<Vec<_>>()})
-            }
+            };
+            (labels, row)
         })
         .collect();
     for (m, values) in hist {
-        if instant {
-            result.push(json!({"metric":m,"histogram":engine::hist::sample(end,&values[0].1)}));
+        let row = if instant {
+            json!({"metric":m,"histogram":engine::hist::sample(end,&values[0].1)})
         } else {
-            result.push(json!({"metric":m,"histograms":values.iter().map(|(t,h)|engine::hist::sample(*t,h)).collect::<Vec<_>>()}));
-        }
+            json!({"metric":m,"histograms":values.iter().map(|(t,h)|engine::hist::sample(*t,h)).collect::<Vec<_>>()})
+        };
+        result.push((m, row));
     }
+    // Prometheus sorts a matrix. A vector keeps the engine's order, which is what sort() and topk() set.
+    if !instant {
+        result.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    let mut result: Vec<Value> = result.into_iter().map(|(_, row)| row).collect();
     if limit > 0 && result.len() > limit {
         result.truncate(limit);
         warnings.push(TRUNCATED.into());
@@ -885,7 +921,11 @@ fn parse_dashboard(query: &str, step: i64, range: i64) -> Result<Expr> {
 }
 
 pub fn validate_widget(query: &str) -> Result<()> {
-    let expr = parse_dashboard(query, 60000, 3600000)?;
+    if query.trim().is_empty() {
+        return Err(validation("a PromQL source needs a query"));
+    }
+    let expr = parse_dashboard(query, 60000, 3600000)
+        .map_err(|e| validation(&format!("PromQL: {}", e.1)))?;
     charted(&expr)
 }
 fn charted(expr: &Expr) -> Result<()> {
@@ -1109,6 +1149,20 @@ pub fn slo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn label_names_decode_like_prometheus() {
+        for (asked, name) in [
+            ("U__host_2e_name", "host.name"),
+            ("U__a__b_2603_", "a_b☃"),
+            ("host_name", "host_name"),
+            ("U__bad_zz_", "U__bad_zz_"),
+            ("U__open_2e", "U__open_2e"),
+            ("U___d800_", "U___d800_"),
+        ] {
+            assert_eq!(label_name(asked), name);
+        }
+    }
 
     #[test]
     fn expands_dashboard_variables() {

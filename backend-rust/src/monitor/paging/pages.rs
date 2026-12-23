@@ -80,7 +80,7 @@ pub fn ack_link(app: &App, c: &Call, token: &str) -> Result {
     if !token.starts_with("twk_") || !(40..=64).contains(&token.len()) {
         return Err(missing());
     }
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let (p,uid,name)=tx.query_row("SELECT p.*,n.user_id AS recipient,pr.name AS project_name FROM pages p JOIN page_notifications n ON n.page_id=p.id JOIN projects pr ON pr.id=p.project_id WHERE n.ack_token_hash=? AND p.status<>'resolved'",[auth::hash(token)],|r|Ok((page(r)?,r.get::<_,Option<i64>>("recipient")?,r.get::<_,String>("project_name")?))).optional()?.ok_or_else(missing)?;
     if c.method == "POST" {

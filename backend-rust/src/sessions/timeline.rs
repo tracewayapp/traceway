@@ -49,10 +49,10 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
             r.get::<_, String>(3)?,
         ))
     }
-    let mut stmt=db.prepare(&format!("SELECT recorded_at,span_attributes,trace_id,span_id,name,duration,status_code FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND span_kind=3 AND {}=? ORDER BY recorded_at {order} LIMIT 2000",select("span_attributes")))?;
+    let mut stmt=db.prepare(&format!("SELECT start_time_unix_nano,span_attributes,trace_id,span_id,name,duration,status_code FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND span_kind=3 AND {}=? ORDER BY {} {order} LIMIT 2000",select("span_attributes"),spans::START))?;
     let mut rows = stmt.query(telemetry::params![p, stamp(a), stamp(b), id])?;
     while let Some(r) = rows.next()? {
-        let at = date(&display_date(r.get(0)?))?;
+        let at = spans::started(r, "start_time_unix_nano")?;
         let fields: Value = r.get::<_, crate::go_json::Column>(1)?.0;
         let value = |k| attr(&fields, k);
         let method = match value("http.request.method") {
@@ -66,7 +66,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
             } else {
                 value("error.type")
             };
-        spans.push((at,clean(json!({"type":"network","timestamp":at,"method":method,"url":value("url.full"),"durationMs":r.get::<_,i64>(5)?/1000000,"statusCode":status,"error":error,"traceId":r.get::<_,String>(2)?,"spanId":r.get::<_,String>(3)?}))));
+        spans.push((at,clean(json!({"type":"network","timestamp":display_date(stamp(at)),"method":method,"url":value("url.full"),"durationMs":r.get::<_,i64>(5)?/1000000,"statusCode":status,"error":error,"traceId":r.get::<_,String>(2)?,"spanId":r.get::<_,String>(3)?}))));
     }
     let mut start = a;
     let mut end = b;
@@ -119,7 +119,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
                 } else if event == "traceway.message" {
                     level = "info"
                 }
-                logs.push(json!({"type":"log","timestamp":at,"level":level,"message":message}));
+                logs.push(json!({"type":"log","timestamp":display_date(stamp(at)),"level":level,"message":message}));
                 continue;
             }
             "browser.navigation" => {
@@ -135,7 +135,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
                     url
                 };
                 url = value("url.full").to_string();
-                json!({"type":"navigation","timestamp":at,"action":action,"from":from,"to":url,"route":value("app.screen.route")})
+                json!({"type":"navigation","timestamp":display_date(stamp(at)),"action":action,"from":from,"to":url,"route":value("app.screen.route")})
             }
             "browser.user_action.click" => {
                 let mut data = json!({});
@@ -151,10 +151,10 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
                         data[k] = json!(value(a))
                     }
                 }
-                json!({"type":"custom","timestamp":at,"category":"ui","name":"click","data":crate::go_json::sorted(data)})
+                json!({"type":"custom","timestamp":display_date(stamp(at)),"category":"ui","name":"click","data":crate::go_json::sorted(data)})
             }
             "traceway.action" => {
-                json!({"type":"custom","timestamp":at,"category":value("traceway.action.category"),"name":value("traceway.action.name"),"data":crate::go_json::from_str::<Value>(value("traceway.action.data")).ok().filter(Value::is_object).map(crate::go_json::sorted_all)})
+                json!({"type":"custom","timestamp":display_date(stamp(at)),"category":value("traceway.action.category"),"name":value("traceway.action.name"),"data":crate::go_json::from_str::<Value>(value("traceway.action.data")).ok().filter(Value::is_object).map(crate::go_json::sorted_all)})
             }
             _ => {
                 let data = fields
@@ -166,7 +166,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
                     .into_iter()
                     .take(20)
                     .collect::<BTreeMap<_, _>>();
-                json!({"type":"custom","timestamp":at,"category":"event","name":event,"data":data})
+                json!({"type":"custom","timestamp":display_date(stamp(at)),"category":"event","name":event,"data":data})
             }
         };
         actions.push((at, clean(v)))

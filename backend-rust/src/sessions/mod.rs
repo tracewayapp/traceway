@@ -197,9 +197,18 @@ struct Segment {
     activity: Time,
     received: Time,
 }
-fn segments(db: &telemetry::Connection, p: &str, id: &str) -> Result<Vec<Segment>> {
-    let mut stmt=db.prepare("SELECT file_path,recorded_at,ended_at FROM session_recordings WHERE project_id=? AND session_id=? ORDER BY segment_index,recorded_at DESC")?;
-    let mut rows = stmt.query(telemetry::params![p, id])?;
+/// A session's telemetry is read within a day of its start, which keeps the read to a few partitions.
+fn day_around(at: Time) -> Result<[String; 2]> {
+    let day = Delta::days(1);
+    Ok([
+        stamp(at.checked_sub_signed(day).ok_or_else(invalid)?),
+        stamp(at.checked_add_signed(day).ok_or_else(invalid)?),
+    ])
+}
+fn segments(db: &telemetry::Connection, p: &str, id: &str, start: Time) -> Result<Vec<Segment>> {
+    let [from, to] = day_around(start)?;
+    let mut stmt=db.prepare("SELECT file_path,recorded_at,ended_at FROM session_recordings WHERE project_id=? AND session_id=? AND recorded_at BETWEEN ? AND ? ORDER BY segment_index,recorded_at DESC")?;
+    let mut rows = stmt.query(telemetry::params![p, id, from, to])?;
     let mut data = vec![];
     let mut seen = std::collections::HashSet::new();
     while let Some(r) = rows.next()? {
@@ -419,15 +428,41 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     }
     let loading = monitoring::span("loading session");
     let failing = monitoring::error_context("error loading session");
-    let mut stmt = db.prepare(&format!(
-        "SELECT * FROM {table} WHERE project_id=? AND id=? ORDER BY started_at DESC LIMIT 1"
-    ))?;
-    let mut rows = stmt.query(telemetry::params![p, id])?;
-    let found = rows.next()?.map(session_row).transpose()?;
-    drop(rows);
-    drop(stmt);
+    let find = |around: Option<Time>| -> Result<Option<Value>> {
+        let mut args = vec![p.to_string(), id.clone()];
+        let mut bounds = "";
+        if let Some(at) = around {
+            args.extend(day_around(at)?);
+            bounds = " AND started_at BETWEEN ? AND ?";
+        }
+        let mut stmt = db.prepare(&format!(
+            "SELECT * FROM {table} WHERE project_id=? AND id=?{bounds} ORDER BY started_at DESC LIMIT 1"
+        ))?;
+        let mut rows = stmt.query(telemetry::params_from_iter(args))?;
+        Ok(rows.next()?.map(session_row).transpose()?)
+    };
+    let hint = if action == "recording" {
+        get(&c.query, "startedAt").to_string()
+    } else {
+        serde_json::from_slice::<Value>(&c.body)
+            .ok()
+            .and_then(|b| b["startedAt"].as_str().map(String::from))
+            .unwrap_or_default()
+    };
+    let found = match gobind::time(&hint).ok().map(|at| find(Some(at))) {
+        Some(Ok(Some(row))) => Some(row),
+        _ => find(None)?,
+    };
     let (mut row, segs) = match found {
-        Some(row) => (row, segments(&db, p, &id)?),
+        Some(row) => {
+            let segs = segments(
+                &db,
+                p,
+                &id,
+                date(row["startedAt"].as_str().unwrap_or_default())?,
+            )?;
+            (row, segs)
+        }
         None => {
             drop(loading);
             return Err(err(404, "Session not found"));
@@ -451,8 +486,9 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     let _loading = monitoring::span("loading session exceptions");
     let _failing = monitoring::error_context("error loading session exceptions");
     list::attach_reasons(&db, p, std::slice::from_mut(&mut row))?;
-    let mut stmt=db.prepare("SELECT id,exception_hash,stack_trace,recorded_at,is_message FROM exceptions_v2 WHERE project_id=? AND session_id=? AND recorded_at<=? ORDER BY recorded_at")?;
-    let mut rows = stmt.query(telemetry::params![p, id, stamp(cutoff)])?;
+    let mut stmt=db.prepare("SELECT id,exception_hash,stack_trace,recorded_at,is_message FROM exceptions_v2 WHERE project_id=? AND session_id=? AND recorded_at BETWEEN ? AND ? AND recorded_at<=? ORDER BY recorded_at")?;
+    let [from, to] = day_around(date(row["startedAt"].as_str().unwrap_or_default())?)?;
+    let mut rows = stmt.query(telemetry::params![p, id, from, to, stamp(cutoff)])?;
     let mut exceptions = vec![];
     while let Some(r) = rows.next()? {
         exceptions.push(json!({"id":r.get::<_,String>(0)?,"exceptionHash":r.get::<_,String>(1)?,"stackTrace":r.get::<_,String>(2)?,"recordedAt":display_date(r.get(3)?),"isMessage":r.get::<_,bool>(4)?}))

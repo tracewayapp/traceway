@@ -104,7 +104,7 @@ pub fn session(app: &App, c: &Call) -> Result {
     if !c.token.starts_with("tws_") {
         return Err(err(401, ""));
     }
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let (user,org,email,name)=tx.query_row("SELECT s.user_id,s.organization_id,u.email,o.name FROM setup_tokens s JOIN users u ON u.id=s.user_id JOIN organizations o ON o.id=s.organization_id JOIN organization_users m ON m.user_id=s.user_id AND m.organization_id=s.organization_id WHERE m.role<>'readonly' AND s.token_hash=? AND s.expires_at>?",params![auth::hash(&c.token),now()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?.ok_or(err(401,""))?;
     if gobind::cut().is_some() {
@@ -149,7 +149,7 @@ pub fn session(app: &App, c: &Call) -> Result {
 }
 
 pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let input = if c.body.is_empty() {
         Value::Null

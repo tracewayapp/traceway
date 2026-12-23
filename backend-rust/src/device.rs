@@ -55,7 +55,7 @@ pub fn consent(app: &App, c: &Call, user: i64) -> Result {
     if code.is_empty() {
         return Err(err(400, "user_code is required"));
     }
-    let db = app.db()?;
+    let db = app.serve(c)?;
     let missing = || err(404, "not_found");
     let (cid,state,expires,created):(String,String,String,String)=db.query_row(
         "SELECT client_id,status,expires_at,created_at FROM device_authorizations WHERE user_code=?",

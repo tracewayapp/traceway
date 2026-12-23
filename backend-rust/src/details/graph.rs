@@ -2,7 +2,7 @@ use super::*;
 use plan::field;
 use telemetry::params_from_iter;
 
-pub const COLUMNS: &str = "project_id,trace_id,span_id,parent_span_id,name,duration,recorded_at,service_name,scope_name,status_message,span_kind,status_code";
+pub const COLUMNS: &str = "project_id,trace_id,span_id,parent_span_id,name,duration,recorded_at,start_time_unix_nano,service_name,scope_name,status_message,span_kind,status_code";
 const MAX_ROWS: usize = 20000;
 const PER_SPAN: usize = 256 << 10;
 const BUDGET: usize = 32 << 20;
@@ -141,17 +141,15 @@ impl<'a> Graphs<'a> {
         anchor: Option<DateTime<Utc>>,
     ) -> telemetry::Result<(Vec<Value>, bool)> {
         let mut sql = spans::winning("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
-        let mut args = params.to_vec();
-        let lower;
         if let Some(at) = anchor {
-            sql.push_str(" AND recorded_at>=?");
-            lower = stamp(at);
-            args.push(&lower)
+            let lower = at.timestamp_nanos_opt().unwrap_or_default().max(0);
+            sql.push_str(&format!(" AND {}>={lower}", spans::START));
         }
         let mut stmt = self.db.prepare(&format!(
-            "SELECT {COLUMNS} FROM {sql} ORDER BY recorded_at,span_id LIMIT 20001{LIMITS}"
+            "SELECT {COLUMNS} FROM {sql} ORDER BY {},span_id LIMIT 20001{LIMITS}",
+            spans::START
         ))?;
-        let mut rows = stmt.query(params_from_iter(args))?;
+        let mut rows = stmt.query(params_from_iter(params))?;
         let mut items = Vec::new();
         while let Some(r) = rows.next()? {
             items.push(spans::topology(r, false)?);
@@ -207,7 +205,8 @@ pub fn parents(
     let sql = spans::winning("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
     let read = || {
         db.prepare(&format!(
-            "SELECT span_id,parent_span_id FROM {sql} ORDER BY recorded_at,span_id LIMIT 20001{LIMITS}"
+            "SELECT span_id,parent_span_id FROM {sql} ORDER BY {},span_id LIMIT 20001{LIMITS}",
+            spans::START
         ))?
         .query_map(params_from_iter(params), |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect()
@@ -245,9 +244,9 @@ pub fn attributes<'a>(
     // Bound the bytes before they leave the database, including on a remote store.
     let query=format!("SELECT span_id,nbytes,CASE WHEN nbytes>{PER_SPAN} OR running>{budget} THEN '' ELSE encoded END
         FROM (SELECT span_id,encoded,nbytes,sum(CASE WHEN nbytes>{PER_SPAN} THEN 0 ELSE nbytes END)
-        OVER (ORDER BY recorded_at,span_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running
-        FROM (SELECT span_id,recorded_at,encoded,{bytes} AS nbytes
-        FROM (SELECT span_id,recorded_at,{encoded} AS encoded FROM {scope}) AS fields) AS sized) AS limited{LIMITS}");
+        OVER (ORDER BY start_ns,span_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running
+        FROM (SELECT span_id,start_ns,encoded,{bytes} AS nbytes
+        FROM (SELECT span_id,{} AS start_ns,{encoded} AS encoded FROM {scope}) AS fields) AS sized) AS limited{LIMITS}",spans::START);
     let mut stmt = db.prepare(&query)?;
     let mut rows = stmt.query(params_from_iter(args))?;
     let mut result = HashMap::new();

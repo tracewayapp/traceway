@@ -397,7 +397,7 @@ max(e.recorded_at) AS seen,max(e.is_root),max(CASE WHEN e.is_root=0 THEN 1 ELSE 
                 "Endpoint is healthy".into()
             }
         } else if slow == score {
-            let secs = self.p99 / 1e9;
+            let secs = self.p99.trunc() / 1e9;
             if secs >= 10.0 {
                 format!("P99 latency is {secs:.0}s")
             } else {
@@ -564,6 +564,28 @@ mod page_tests {
     fn counts_read_as_in_go() {
         let read = [7, 999, 1_000, 45_067, 999_999, 1_250_000].map(commas);
         assert_eq!(read, ["7", "999", "1,000", "45,067", "999,999", "1.2M"]);
+    }
+
+    #[test]
+    fn an_interpolated_percentile_reads_in_whole_nanoseconds() {
+        let stats = Stats {
+            name: "GET /".into(),
+            count: 2,
+            p50: 0.,
+            p95: 0.,
+            p99: 10_500_000_000.4,
+            avg: 0.,
+            last: String::new(),
+            root: true,
+            child: false,
+            stream: false,
+            offset: 0,
+            satisfied: 1,
+            tolerating: 1,
+            client_errors: 0,
+            server_errors: 0,
+        };
+        assert_eq!(stats.impact().1, "P99 latency is 10s");
     }
 
     #[test]

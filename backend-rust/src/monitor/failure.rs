@@ -190,6 +190,15 @@ fn certificate(text: &str, host: &str, port: u16) -> String {
     format!("tls: failed to verify certificate: x509: {x509}")
 }
 
+/// A TCP connection that was not made, in the words of Go's dialer.
+pub fn dial(addr: &std::net::SocketAddr, e: &std::io::Error) -> String {
+    use std::io::ErrorKind::{InvalidInput, TimedOut, WouldBlock};
+    if matches!(e.kind(), TimedOut | WouldBlock | InvalidInput) {
+        return format!("dial tcp {addr}: i/o timeout");
+    }
+    format!("dial tcp {addr}: connect: {}", errno(e))
+}
+
 pub fn describe(e: Error, op: &str, url: &Url) -> String {
     match cause(&e, url) {
         Some(cause) => format!("{op} {:?}: {cause}", url.as_str()),

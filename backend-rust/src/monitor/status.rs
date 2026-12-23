@@ -558,7 +558,7 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
     let path = c.path.split('/').collect::<Vec<_>>();
     let org = id(path[1])?;
     let parts = &path[2..];
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let role = members::role(&tx, org, user.id)?.ok_or(err(403, "Access denied"))?;
     if !read(c) && !matches!(role.as_str(), "admin" | "owner") {

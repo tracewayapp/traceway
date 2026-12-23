@@ -413,6 +413,16 @@ impl App {
         db.revive()?;
         Ok(db)
     }
+    /// The main database for a request. On PostgreSQL one that only reads does not queue behind the
+    /// writer, which may be waiting for a row that another server has locked.
+    #[cfg_attr(not(feature = "pgch"), allow(unused_variables))]
+    fn serve(&self, c: &Call) -> Result<Box<dyn std::ops::DerefMut<Target = Connection> + '_>> {
+        #[cfg(feature = "pgch")]
+        if c.reads() {
+            return Ok(Box::new(self.readers.get()?));
+        }
+        Ok(Box::new(self.db()?))
+    }
     /// The main database for a lookup. On PostgreSQL it waits for no writer and cannot write.
     #[cfg(feature = "pgch")]
     fn read(&self) -> Result<pool::Leased<'_, Connection>> {
@@ -502,6 +512,18 @@ impl Call {
     }
     fn user(&self) -> Result<&auth::Identity> {
         self.user.as_ref().ok_or_else(|| err(401, ""))
+    }
+    /// Whether the handler behind this request leaves the main database as it is.
+    #[cfg(feature = "pgch")]
+    fn reads(&self) -> bool {
+        self.method == "GET"
+            || matches!(
+                self.path.as_str(),
+                "pages" | "pages/for-issues" | "sdk-config/preview"
+            )
+            || self.path.starts_with("organizations/")
+                && (self.path.ends_with("/overview/pages")
+                    || self.path.ends_with("/overview/incidents"))
     }
     fn record(&self, app: &App, status: u16) {
         if self.audit
@@ -697,11 +719,11 @@ impl Call {
                         members::handle(app, self, user.id)?
                     }
                     _ if matches!(resource, "dashboard-templates" | "dashboards")
-                        && dashboards::unscoped(self)
+                        && dashboards::unscoped(app, self, user.id)
                         && !(user.kind != "session"
                             && documents::agent(self).is_some_and(|r| r.1)) =>
                     {
-                        let mut db = app.db()?;
+                        let mut db = app.serve(self)?;
                         let tx = db.transaction()?;
                         let result = dashboards::handle(
                             &tx,

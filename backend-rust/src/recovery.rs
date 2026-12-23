@@ -116,7 +116,7 @@ pub fn admin(app: &App, c: &Call, user: i64) -> Result<Response> {
     let parts = c.path.split('/').collect::<Vec<_>>();
     let org = parts[1].parse::<i64>().map_err(|_| invalid())?;
     let invited = (c.method == "POST").then(|| invitee(&c.body)).transpose()?;
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     administers(&tx, org, user)?;
     match (c.method.as_str(), &parts[3..]) {
@@ -217,7 +217,7 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
     } else {
         None
     };
-    let mut db = app.db()?;
+    let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let (email, verified) = if existing {
         let found = tx

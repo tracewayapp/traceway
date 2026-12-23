@@ -1,5 +1,5 @@
 use super::*;
-use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Offset, TimeZone};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone};
 use chrono_tz::Tz;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -206,18 +206,39 @@ pub fn canonical(db: &Connection, org: i64, input: &Value) -> Result {
     Ok(def)
 }
 
+/// The offsets of a timezone from the host's database, which is what Go reads and what a system update
+/// keeps current. The table compiled into this binary only serves a host without one.
+struct Zone {
+    compiled: Tz,
+    host: Option<jiff::tz::TimeZone>,
+}
+impl Zone {
+    fn new(tz: Tz) -> Self {
+        Self {
+            compiled: tz,
+            host: jiff::tz::TimeZone::get(tz.name()).ok(),
+        }
+    }
+    fn offset(&self, utc: NaiveDateTime) -> Duration {
+        let at = jiff::Timestamp::from_second(utc.and_utc().timestamp()).ok();
+        let seconds = match self.host.as_ref().zip(at) {
+            Some((host, at)) => host.to_offset(at).seconds(),
+            None => {
+                let offset = self.compiled.offset_from_utc_datetime(&utc);
+                offset.fix().local_minus_utc()
+            }
+        };
+        Duration::seconds(seconds.into())
+    }
+    fn date(&self, at: Time) -> NaiveDate {
+        (at.naive_utc() + self.offset(at.naive_utc())).date()
+    }
+}
+
 // Match time.Date's second offset lookup when the first estimate crosses a DST boundary.
-fn wall(tz: Tz, date: NaiveDate, time: NaiveTime) -> Time {
+fn wall(tz: &Zone, date: NaiveDate, time: NaiveTime) -> Time {
     let civil = date.and_time(time);
-    let offset = |d| {
-        Duration::seconds(
-            tz.offset_from_utc_datetime(&d)
-                .fix()
-                .local_minus_utc()
-                .into(),
-        )
-    };
-    (civil - offset(civil - offset(civil))).and_utc()
+    (civil - tz.offset(civil - tz.offset(civil))).and_utc()
 }
 
 fn coalesce(mut shifts: Vec<Shift>) -> Vec<Shift> {
@@ -238,7 +259,7 @@ fn coalesce(mut shifts: Vec<Shift>) -> Vec<Shift> {
     out
 }
 
-fn render(layer: &Value, tz: Tz, from: Time, to: Time) -> Result<Vec<Shift>> {
+fn render(layer: &Value, tz: &Zone, from: Time, to: Time) -> Result<Vec<Shift>> {
     let users = layer["userIds"]
         .as_array()
         .filter(|a| !a.is_empty())
@@ -254,8 +275,8 @@ fn render(layer: &Value, tz: Tz, from: Time, to: Time) -> Result<Vec<Shift>> {
         "custom" => number(layer, "intervalDays").clamp(1, 365),
         _ => 1,
     };
-    let start = from.with_timezone(&tz).date_naive();
-    let end = to.with_timezone(&tz).date_naive();
+    let start = tz.date(from);
+    let end = tz.date(to);
     let mut windows = vec![];
     let restrictions = layer["restrictions"]
         .as_array()
@@ -318,7 +339,7 @@ pub fn resolve(
     from: Time,
     to: Time,
 ) -> Result<(Vec<Value>, Vec<Shift>)> {
-    let tz = timezone(text(schedule, "timezone")).unwrap_or(Tz::UTC);
+    let tz = Zone::new(timezone(text(schedule, "timezone")).unwrap_or(Tz::UTC));
     let mut layers = vec![];
     let mut shifts = vec![];
     for layer in schedule["definition"]["layers"]
@@ -326,7 +347,7 @@ pub fn resolve(
         .into_iter()
         .flatten()
     {
-        let items = render(layer, tz, from, to)?;
+        let items = render(layer, &tz, from, to)?;
         layers.push(json!({"id":layer["id"],"name":layer["name"],"shifts":items}));
         shifts.extend(items);
     }
@@ -370,4 +391,22 @@ pub fn resolve(
         last = t;
     }
     Ok((layers, coalesce(out)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_decides_the_offset_of_a_zone() {
+        let day = NaiveDate::from_ymd_opt(2024, 7, 1).unwrap();
+        let mut zone = Zone {
+            compiled: Tz::America__New_York,
+            host: jiff::tz::TimeZone::posix("XXX3").ok(),
+        };
+        let at = |zone: &Zone| wall(zone, day, NaiveTime::MIN).to_rfc3339();
+        assert_eq!(at(&zone), "2024-07-01T03:00:00+00:00");
+        zone.host = None;
+        assert_eq!(at(&zone), "2024-07-01T04:00:00+00:00");
+    }
 }

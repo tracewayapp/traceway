@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from server import fresh, serve
+from server import PAGE, Client, fresh, serve
 
 
 def session():
@@ -80,6 +80,39 @@ class Replicas(unittest.TestCase):
             for thread in threads:
                 thread.join()
         self.assertEqual(failed, [])
+
+    def test_pages_open_while_another_server_locks_a_row(self):
+        """A write that waits for the row must not hold up what only reads."""
+        with fresh() as c:
+            org = c.register()["organizations"][0]["id"]
+            path = f'saved-filters/{c.call("POST", "saved-filters", dict(page="logs", name="Slow", query="search=a"), scoped=True, status=201)["id"]}'
+            other = session()
+            self.addCleanup(other.communicate)
+            other.stdin.write("BEGIN; SELECT 'locked' FROM saved_filters FOR UPDATE;\n")
+            other.stdin.flush()
+            self.assertEqual(other.stdout.readline().strip(), "locked")
+            writer = Client(c.conn.port)
+            writer.token, writer.project = c.token, c.project
+            self.addCleanup(writer.conn.close)
+            write = threading.Thread(target=writer.call, args=("PUT", path, dict(name="Slower")), kwargs=dict(scoped=True))
+            write.start()
+            time.sleep(.5)
+            self.assertTrue(write.is_alive())
+            reads = [("GET", p, None) for p in (
+                "dashboards", "saved-filters?page=logs", "slos", "post-mortems", "me/preferences",
+                "me/invitations", "contact-methods", "pages/open-count", "escalation-policies",
+                *(f"organizations/{org}/{p}" for p in ("settings", "members", "invitations", "teams", "schedules",
+                                                       "oncall/now", "incidents", "status-pages", "overview/monitors")))]
+            reads += [("POST", "pages", PAGE), ("POST", f"organizations/{org}/overview/pages", PAGE)]
+            c.conn.timeout = 5
+            started = time.monotonic()
+            for method, p, body in reads:
+                with self.subTest(path=p):
+                    c.call(method, p, body, scoped=True)
+            self.assertLess(time.monotonic() - started, 4)
+            other.communicate("ROLLBACK;\n", timeout=20)
+            write.join(20)
+            self.assertFalse(write.is_alive())
 
 
 if __name__ == "__main__":

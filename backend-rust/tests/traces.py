@@ -140,6 +140,32 @@ class Traces(unittest.TestCase):
         result = self.c.call("GET", f"spans/traces/{TRACE}?at=" + iso(AT), scoped=True)
         self.assertEqual(result["spans"][0]["name"], "request")
 
+    def test_subsecond_starts(self):
+        """Spans of one second keep their own start and order, whatever their ids are."""
+        data = batch()
+        names = ["first", "second", "third"]
+        data["resourceSpans"][0]["scopeSpans"][0]["spans"] = [dict(
+            traceId=TRACE, spanId=f"{9-i:016x}", kind=1, name=name, startTimeUnixNano=str(AT*10**9+(i+1)*123456789),
+            endTimeUnixNano=str(AT*10**9+(i+1)*123456789+5*10**6)) for i, name in enumerate(names)]
+        self.c.call("POST", "otel/v1/traces", data, token=self.c.ingest)
+        starts = [f"{iso(AT)[:-1]}.{(i+1)*123456789:09}Z" for i in range(3)]
+        graph = self.c.call("GET", f"spans/traces/{TRACE}?at=" + iso(AT), scoped=True)["spans"]
+        self.assertEqual([(s["name"], s["startTime"]) for s in graph], list(zip(names, starts)))
+        for order, want in [("start_time asc", names), ("start_time desc", names[::-1]),
+                            ("duration desc", names[::-1])]:
+            found = self.post("spans/search", orderBy=order)["data"]
+            self.assertEqual([s["name"] for s in found], want, order)
+
+    def test_open_range(self):
+        """A body without `fromDate` reads from the beginning."""
+        self.send()
+        body = dict(toDate=iso(AT+60), pagination=dict(page=1, pageSize=10))
+        for path in ("endpoints", "endpoints/grouped", "logs", "tasks", "exception-stack-traces", "sessions"):
+            with self.subTest(path=path):
+                found = self.c.call("POST", path, body, scoped=True)["pagination"]["total"]
+                if path.startswith("endpoints"):
+                    self.assertGreater(found, 0)
+
     def raw_bench(self):
         self.send()
         path = f"otel/spans/{TRACE}/{1:016x}?at=" + iso(AT)

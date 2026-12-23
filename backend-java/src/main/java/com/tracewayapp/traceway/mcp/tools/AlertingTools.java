@@ -31,7 +31,7 @@ final class AlertingTools {
             return effect != Effect.READ;
         }
 
-        Tool tool() {
+        Tool toTool() {
             return Tool.passThrough(tool, effect, writes() ? description + WRITE_NOTICE : description, Configuration.class,
                     (call, in) -> run(call, this, in));
         }
@@ -267,8 +267,8 @@ final class AlertingTools {
                     and their open pages resolved; inspect get_slo first. Set enabled false with update_slo to \
                     pause instead."""));
 
-    static final List<Tool> READ = OPERATIONS.stream().filter(o -> !o.writes()).map(Operation::tool).toList();
-    static final List<Tool> WRITE = OPERATIONS.stream().filter(Operation::writes).map(Operation::tool).toList();
+    static final List<Tool> READ = OPERATIONS.stream().filter(o -> !o.writes()).map(Operation::toTool).toList();
+    static final List<Tool> WRITE = OPERATIONS.stream().filter(Operation::writes).map(Operation::toTool).toList();
 
     private static final Duration LONGEST_TIMELINE = Duration.ofDays(62);
 

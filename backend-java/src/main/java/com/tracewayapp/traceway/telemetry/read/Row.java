@@ -1,0 +1,67 @@
+package com.tracewayapp.traceway.telemetry.read;
+
+import com.tracewayapp.traceway.db.Database;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/** One result row, with the value conventions of the embedded telemetry stores. */
+public record Row(ResultSet columns) {
+    public String text(String column) throws SQLException {
+        String value = columns.getString(column);
+        return value == null ? "" : value;
+    }
+
+    /** Null stays null. */
+    public String textOrNull(String column) throws SQLException {
+        return columns.getString(column);
+    }
+
+    public long number(String column) throws SQLException {
+        return columns.getLong(column);
+    }
+
+    public int integer(String column) throws SQLException {
+        return columns.getInt(column);
+    }
+
+    public double decimal(String column) throws SQLException {
+        return columns.getDouble(column);
+    }
+
+    public boolean flag(String column) throws SQLException {
+        return columns.getLong(column) != 0;
+    }
+
+    public boolean isNull(String column) throws SQLException {
+        return columns.getObject(column) == null;
+    }
+
+    public byte[] bytes(String column) throws SQLException {
+        return columns.getBytes(column);
+    }
+
+    /** Null when the column is NULL. */
+    public Instant time(String column) throws SQLException {
+        return Database.instant(columns.getObject(column));
+    }
+
+    public UUID uuid(String column) throws SQLException {
+        return Database.uuid(columns.getObject(column));
+    }
+
+    /** An attribute map; one without entries is null, as the Go server reads it. */
+    public Map<String, String> map(String column) throws SQLException {
+        Map<String, String> map = Database.stringMap(columns.getString(column));
+        return map == null || map.isEmpty() ? null : map;
+    }
+
+    /** A comma separated list ({@code tool_names}); an empty column is null. */
+    public List<String> csv(String column) throws SQLException {
+        String value = columns.getString(column);
+        return value == null || value.isEmpty() ? null : List.of(value.split(",", -1));
+    }
+}

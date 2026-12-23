@@ -1,5 +1,8 @@
 package com.tracewayapp.traceway.util;
 
+import java.math.BigDecimal;
+import java.time.Duration;
+
 /** The parts of Go's {@code strings} package whose rules differ from {@link String}. */
 public final class GoStrings {
     private GoStrings() {}
@@ -76,5 +79,27 @@ public final class GoStrings {
             i += width;
         }
         return s;
+    }
+
+    /** Whether {@code strconv.ParseBool} reads the text as true; false for anything it refuses. */
+    public static boolean parseBool(String s) {
+        return switch (s) {
+            case "1", "t", "T", "true", "TRUE", "True" -> true;
+            default -> false;
+        };
+    }
+
+    /** {@code time.Duration.String()} of a time rounded to milliseconds, such as {@code 1h0m2.5s} or {@code 15ms}. */
+    public static String duration(Duration time) {
+        long millis = Math.round(time.toNanos() / 1e6);
+        if (millis < 1000) {
+            return millis == 0 ? "0s" : millis + "ms";
+        }
+        String seconds = BigDecimal.valueOf(millis % 60_000, 3).stripTrailingZeros().toPlainString() + "s";
+        long minutes = millis / 60_000;
+        if (minutes == 0) {
+            return seconds;
+        }
+        return (minutes < 60 ? "" : minutes / 60 + "h") + minutes % 60 + "m" + seconds;
     }
 }

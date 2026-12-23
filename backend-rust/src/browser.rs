@@ -38,10 +38,14 @@ fn read_file(dir: &Path, path: &Path, limit: usize) -> Result<Vec<u8>> {
 }
 impl Harness {
     pub fn load(default: &str) -> Result<Self> {
-        let root =
-            PathBuf::from(env::var("SYNTHETICS_PLAYWRIGHT_DIR").unwrap_or_else(|_| default.into()))
-                .canonicalize()
-                .context("missing Playwright harness")?;
+        let root = PathBuf::from(
+            env::var("SYNTHETICS_PLAYWRIGHT_DIR")
+                .ok()
+                .filter(|dir| !dir.is_empty())
+                .unwrap_or_else(|| default.into()),
+        )
+        .canonicalize()
+        .context("missing Playwright harness")?;
         ensure!(
             root.join("node_modules/@playwright/test/cli.js").is_file(),
             "missing @playwright/test in {}",

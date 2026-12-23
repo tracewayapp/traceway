@@ -100,15 +100,13 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         let synthetics = || -> rusqlite::Result<Value> {
             let seen = stamp(Utc::now() - chrono::Duration::minutes(2));
             let online = "SELECT count(*) FROM synthetic_runners WHERE last_seen_at>=?";
-            rusqlite::Result::Ok(
-                json!({"browserMode":env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_else(|_| "off".into()),
+            rusqlite::Result::Ok(json!({"browserMode":crate::monitor::runner::mode(),
                 "queuedRuns":number("SELECT count(*) FROM check_runs WHERE status='queued'")?,
                 "claimedRuns":number("SELECT count(*) FROM check_runs WHERE status='claimed'")?,
                 "oldestQueuedAgeSec":age("SELECT MIN(scheduled_for) FROM check_runs WHERE status='queued'")?,
                 "checksDown":number("SELECT count(*) FROM synthetic_checks WHERE enabled=true AND current_status='down'")?,
                 "runnersOnline":db.query_row(online, [seen], |r| r.get::<_, i64>(0))?,
-                "executedTotal":total(&app.health.executed),"missedTotal":total(&app.health.missed)}),
-            )
+                "executedTotal":total(&app.health.executed),"missedTotal":total(&app.health.missed)}))
         };
         // Best effort, as in Go: a section that cannot be read is left out of the answer.
         for (name, section) in [("outbox", outbox()), ("synthetics", synthetics())] {

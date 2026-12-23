@@ -1595,13 +1595,24 @@ async fn run_async(startup: Vec<ext::PostStartupHook>) -> anyhow::Result<()> {
     }
     result
 }
+/// An empty SQLITE_PATH is an unset one, as in the environment reference. SQLite itself takes it for a
+/// temporary database, deleted at exit.
+#[cfg(not(feature = "pgch"))]
+fn sqlite_path() -> String {
+    env::var("SQLITE_PATH")
+        .ok()
+        .filter(|path| !path.is_empty())
+        .unwrap_or_else(|| "traceway.db".into())
+}
 async fn serve(
     reporter: Option<monitoring::Reporter>,
     startup: Vec<ext::PostStartupHook>,
 ) -> anyhow::Result<()> {
     let proxies = proxies::Proxies::from_env()?;
     symbols::check_settings()?;
-    let secret = env::var("JWT_SECRET")?;
+    let secret = env::var("JWT_SECRET").map_err(|_| {
+        anyhow::anyhow!("JWT_SECRET is required: set a unique value of at least 32 bytes")
+    })?;
     monitoring::blocking(storage::init).await??;
     anyhow::ensure!(
         secret.len() >= 32
@@ -1613,7 +1624,7 @@ async fn serve(
         "JWT_SECRET must be unique and at least 32 bytes"
     );
     #[cfg(not(feature = "pgch"))]
-    let path = env::var("SQLITE_PATH").unwrap_or("traceway.db".into());
+    let path = sqlite_path();
     let ports = env::var("PORTS")
         .ok()
         .filter(|s| !s.is_empty())

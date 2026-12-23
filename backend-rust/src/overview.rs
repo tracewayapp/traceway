@@ -62,7 +62,7 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
     }
     #[cfg(feature = "duckdb")]
     {
-        let path = env::var("SQLITE_PATH").unwrap_or_else(|_| "./traceway.db".into());
+        let path = crate::sqlite_path();
         let dbfile = format!(
             "{}_telemetry.duckdb",
             path.strip_suffix(".db").unwrap_or(&path)

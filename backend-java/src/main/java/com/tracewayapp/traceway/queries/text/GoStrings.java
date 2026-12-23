@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.queries.text;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 /**
  * Go's string rules: byte order, {@code strconv.Quote} and {@code strconv.Unquote}. A Go string may hold bytes that are
@@ -50,9 +51,27 @@ public final class GoStrings {
         return n;
     }
 
+    /** {@code strings.ContainsAny}, for characters of the basic plane. */
+    public static boolean containsAny(String s, String characters) {
+        for (int i = 0; i < characters.length(); i++) {
+            if (s.indexOf(characters.charAt(i)) >= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** {@code utf8.ValidString}. */
     public static boolean isValidUtf8(String s) {
-        return s.codePoints().noneMatch(GoStrings::isRawByte);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isHighSurrogate(c)) {
+                i++;
+            } else if (isRawByte(c)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isRawByte(int c) {
@@ -197,6 +216,36 @@ public final class GoStrings {
             }
         }
         return decode(out.toByteArray());
+    }
+
+    /** The bytes of a Go string, raw ones as they were. */
+    public static byte[] toBytes(String s) {
+        if (isValidUtf8(s)) {
+            return s.getBytes(StandardCharsets.UTF_8);
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(s.length());
+        s.codePoints().forEach(c -> writeRune(out, c));
+        return out.toByteArray();
+    }
+
+    /** The Go string of these bytes; those that are not UTF-8 stay raw. */
+    public static String fromBytes(byte[] bytes) {
+        return fromBytes(bytes, 0, bytes.length);
+    }
+
+    public static String fromBytes(byte[] bytes, int from, int to) {
+        String text = new String(bytes, from, to - from, StandardCharsets.UTF_8);
+        return text.indexOf('\ufffd') < 0 ? text : decode(Arrays.copyOfRange(bytes, from, to));
+    }
+
+    /** The text as Go writes it to JSON: a byte that is not UTF-8 becomes U+FFFD. */
+    public static String toValidUtf8(String s) {
+        if (isValidUtf8(s)) {
+            return s;
+        }
+        StringBuilder out = new StringBuilder(s.length());
+        fromBytes(toBytes(s)).codePoints().forEach(c -> out.appendCodePoint(isRawByte(c) ? 0xfffd : c));
+        return out.toString();
     }
 
     private static String decode(byte[] bytes) {

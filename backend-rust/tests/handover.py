@@ -147,6 +147,18 @@ class Handover(DatabaseCase):
         self.assertEqual(self.api("PUT", "user-notification-rules", dict(high=[], low=steps), 422)["error"],
                          "A step references a disabled contact method. Enable it first.")
 
+    def test_renaming_an_slo_keeps_its_history(self):
+        for stored in ("250", "250.0"):
+            body = dict(name="Fast " + stored, sliKind="endpoint", sliConfig=dict(good="latency", latencyThresholdMs=250),
+                        targetPercent=99, windowDays=7, enabled=False)
+            slo = self.api("POST", "slos", body, 201)["id"]
+            config = '{"endpoint":"","good":"latency","latencyThresholdMs":%s}' % stored
+            self.sql(f"UPDATE slos SET sli_config='{config}',status='healthy',current_sli=98.5 WHERE id={slo}")
+            self.api("PUT", f"slos/{slo}", dict(body, name="Renamed " + stored))
+            self.assertEqual(self.sql(f"SELECT status FROM slos WHERE id={slo}"), ["healthy"])
+            self.api("PUT", f"slos/{slo}", dict(body, sliConfig=dict(good="latency", latencyThresholdMs=300)))
+            self.assertEqual(self.sql(f"SELECT status FROM slos WHERE id={slo}"), ["no_data"])
+
     def test_a_deleted_slo_takes_its_deliveries_along(self):
         slo = self.api("POST", "slos", dict(name="API", windowDays=7, sliKind="endpoint", targetPercent=95,
                        sliConfig=dict(good="availability")), 201)["id"]

@@ -458,7 +458,10 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
     let enabled = req["enabled"].as_bool().unwrap_or(old["enabled"] != false);
     let t = now();
     let changed = id != 0
-        && (old["sliKind"] != kind || old["sliConfig"] != cfg || old["bucketMinutes"] != step);
+        && (old["sliKind"] != kind
+            || old["bucketMinutes"] != step
+            // Go writes 250 where this writes 250.0: compare both as this would write them.
+            || config(&old).map_or(true, |(stored, _)| stored != cfg));
     let id = if id == 0 {
         tx.query_row("INSERT INTO slos(project_id,name,description,sli_kind,sli_config,target_percent,window_days,bucket_minutes,enabled,created_by,sli_since,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",params![p,name,desc,stored,cfg,target,days,step,enabled,user,t,t,t],|r|r.get::<_,i64>(0))?
     } else {

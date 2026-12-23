@@ -350,14 +350,40 @@ impl Store {
         Ok(())
     }
     fn send(&self, sql: &str, data: Vec<u8>) -> Result<()> {
-        self.request(sql, data, &[]).map(drop)
+        self.request(sql, data, &[]).and_then(Self::done)
+    }
+    /// A statement without a result answers with nothing. An exception the server met after it had sent
+    /// its status is in the body of a 200.
+    fn done((response, _slot): (Response, Slot)) -> Result<()> {
+        let mut raw = Vec::new();
+        decoded(response)
+            .take(1 << 20)
+            .read_to_end(&mut raw)
+            .map_err(unavailable)?;
+        let raw = String::from_utf8_lossy(&raw);
+        if raw.contains("DB::Exception") {
+            return Err(Self::exception(None, 200, &raw));
+        }
+        Ok(())
+    }
+    fn exception(header: Option<&str>, status: u16, raw: &str) -> Error {
+        let raw = exception_text(raw);
+        let code = exception_code(header, &raw);
+        let transient = transient_exception(code, &raw)
+            || (code.is_none() && matches!(status, 429 | 502 | 503 | 504));
+        let msg = go_exception(&raw).chars().take(400).collect::<String>();
+        if transient {
+            unavailable(msg)
+        } else {
+            failure(msg)
+        }
     }
     pub fn command(&self, sql: &str) -> Result<()> {
         self.send(sql, vec![])
     }
     pub fn query_command(&self, sql: &str, args: Vec<Value>) -> Result<()> {
         let (sql, params) = bind(sql, &args)?;
-        self.request(&sql, vec![], &params).map(drop)
+        self.request(&sql, vec![], &params).and_then(Self::done)
     }
     fn request(
         &self,
@@ -398,10 +424,12 @@ impl Store {
         sql: &str,
         mut data: Vec<u8>,
         params: &[(String, String)],
+        timeout: Duration,
     ) -> Result<Response> {
         let mut request = self
             .client
             .post(&self.url)
+            .timeout(timeout)
             .query(params)
             .basic_auth(&self.user, Some(&self.password))
             .header(ACCEPT_ENCODING, "lz4")
@@ -424,35 +452,28 @@ impl Store {
             if data.len() > COMPRESSED_FROM {
                 let mut packed = FrameEncoder::new(Vec::with_capacity(data.len() / 4));
                 packed.write_all(&data).map_err(failure)?;
-        timeout: Duration,
                 data = packed.finish().map_err(failure)?;
                 request = request.header(CONTENT_ENCODING, "lz4");
             }
         }
-            .timeout(timeout)
         let response = request.body(data).send().map_err(unavailable)?;
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
-            let header = response
-                .headers()
-                .get("x-clickhouse-exception-code")
-                .and_then(|v| v.to_str().ok())
-                .map(String::from);
+        let status = response.status();
+        let header = response
+            .headers()
+            .get("x-clickhouse-exception-code")
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        if !status.is_success() || header.is_some() {
             let mut raw = Vec::new();
             decoded(response)
                 .take(1 << 20)
                 .read_to_end(&mut raw)
                 .map_err(unavailable)?;
-            let raw = exception_text(&String::from_utf8_lossy(&raw));
-            let code = exception_code(header.as_deref(), &raw);
-            let transient = transient_exception(code, &raw)
-                || (code.is_none() && matches!(status, 429 | 502 | 503 | 504));
-            let msg = go_exception(&raw).chars().take(400).collect::<String>();
-            return Err(if transient {
-                unavailable(msg)
-            } else {
-                failure(msg)
-            });
+            return Err(Self::exception(
+                header.as_deref(),
+                status.as_u16(),
+                &String::from_utf8_lossy(&raw),
+            ));
         }
         Ok(response)
     }
@@ -646,6 +667,7 @@ impl Store {
         let sql = format!("{sql} FORMAT JSONCompactEachRowWithNames");
         let (response, slot) = self.request(&sql, vec![], &params)?;
         let mut stream = Stream {
+            _slot: slot,
             source: BufReader::with_capacity(64 << 10, decoded(response)),
             line: vec![],
             names: Arc::default(),
@@ -667,12 +689,12 @@ fn decoded(response: Response) -> Box<dyn Read + Send> {
     {
         Box::new(FrameDecoder::new(response))
     } else {
-            _slot: slot,
         Box::new(response)
     }
 }
 
 pub struct Stream {
+    _slot: Slot,
     source: BufReader<Box<dyn Read + Send>>,
     line: Vec<u8>,
     names: Arc<Vec<String>>,
@@ -694,7 +716,6 @@ impl Stream {
             .map_err(failure)?
             .into_iter()
             .map(|c| c.0)
-    _slot: Slot,
             .collect::<Vec<_>>();
         if self.otlp {
             let part = |i: usize| match values.get(i) {

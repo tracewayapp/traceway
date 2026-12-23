@@ -133,6 +133,31 @@ class Outage(unittest.TestCase):
         for t in threads:
             t.join(30)
 
+    def test_an_exception_after_the_status_is_no_success(self):
+        class Late(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                body = b"Code: 241. DB::Exception: Memory limit exceeded. (MEMORY_LIMIT_EXCEEDED)"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+        c = self.c
+        c.call("POST", "otel/v1/logs", logs(1), token=c.ingest)
+        fake = ThreadingHTTPServer(("127.0.0.1", 0), Late)
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        self.addCleanup(fake.shutdown)
+        self.http.close()
+        self.http.upstream = fake.server_port
+        self.http.open()
+        c.call("POST", "otel/v1/logs", logs(1), token=c.ingest, status=503)
+        self.assertTrue(c.last_headers["Retry-After"])
+
     def test_a_deleted_rule_and_a_new_error(self):
         """Deleting a rule clears its cooldowns while alerts are being written for it."""
         c = self.c

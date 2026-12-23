@@ -66,6 +66,9 @@ func flatten(data *dwarf.Data, textVMAddr uint64, uuid string) *flatBuilder {
 			rdr.SkipChildren()
 			continue
 		}
+		if !cu.Children {
+			continue
+		}
 
 		lr, lrErr := data.LineReader(cu)
 

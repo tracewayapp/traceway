@@ -139,6 +139,9 @@ func flatten(data *dwarf.Data, base map[string]uint64, buildID string) *flatBuil
 			rdr.SkipChildren()
 			continue
 		}
+		if !cu.Children {
+			continue
+		}
 
 		lr, lrErr := data.LineReader(cu)
 

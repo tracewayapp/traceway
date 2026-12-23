@@ -22,6 +22,16 @@ public record Trigger(
         Integer maxPerSession,
         @OmitEmpty List<TriggerStep> steps,
         @OmitEmpty List<TriggerAction> actions) {
+    /** Steps are only valid next to an action. */
+    private static final TriggerAction ANY_ACTION = new TriggerAction("startReplay", null, 1.0, null, null, "", null);
+
+    /** Reads the steps a client says made a trigger fire; they must be steps a rule could give that trigger. */
+    public static List<TriggerStep> parseReportedSteps(String id, String json) throws InvalidDocumentException {
+        List<TriggerStep> steps = DocumentDecoder.decodeReported(json, TriggerStep.class);
+        SettingsValidator.validate(new Trigger(id, null, null, null, null, null, steps, List.of(ANY_ACTION)));
+        return steps;
+    }
+
     boolean isPatch() {
         return steps == null || steps.isEmpty();
     }

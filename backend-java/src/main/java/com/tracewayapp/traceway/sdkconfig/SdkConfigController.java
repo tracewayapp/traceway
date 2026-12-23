@@ -18,7 +18,6 @@ import com.tracewayapp.traceway.sdkconfig.document.Conditions;
 import com.tracewayapp.traceway.sdkconfig.document.Evaluation;
 import com.tracewayapp.traceway.sdkconfig.document.InvalidDocumentException;
 import com.tracewayapp.traceway.sdkconfig.document.RenderedSettings;
-import com.tracewayapp.traceway.sdkconfig.document.SdkFrameworks;
 import com.tracewayapp.traceway.sdkconfig.document.Settings;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Uuids;
@@ -338,7 +337,7 @@ final class SdkConfigController {
     /** The project of the request, or null once a 403 says that its SDK takes no remote configuration. */
     private static Project project(Ctx c) {
         Project project = ProjectRepository.get().findById(Db.tx(c), AuthContext.projectId(c)).orElse(null);
-        if (project == null || !SdkFrameworks.isSupported(project.framework())) {
+        if (project == null || !SdkFrameworks.supportsRemoteConfig(project.framework())) {
             c.json(403, GoJson.error("Remote SDK configuration is only available for browser, Flutter, iOS, Android and React Native projects"));
             return null;
         }

@@ -80,6 +80,15 @@ class Outage(unittest.TestCase):
         found = json.dumps(c.call("GET", "metrics/discover", scoped=True))
         self.assertIn("during.outage", found)
 
+    def test_a_moment_without_clickhouse_loses_no_insert(self):
+        """A native report gets 500 when an insert fails, so a blip must not reach the client."""
+        for _ in range(5):
+            self.c.call("POST", "report", frame(), token=self.c.ingest)
+            self.http.close()
+            threading.Timer(.08, self.http.open).start()
+            self.c.call("POST", "report", frame(), token=self.c.ingest)
+            time.sleep(.2)
+
     def test_a_slow_insert_holds_up_nobody(self):
         c = self.c
         uploads = [self.other() for _ in range(8)]

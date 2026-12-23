@@ -4,7 +4,7 @@ use lz4_flex::frame::{FrameDecoder, FrameEncoder};
 use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span};
 use prost::Message;
 use reqwest::{
-    blocking::{Client, Response},
+    blocking::{Client, RequestBuilder, Response},
     header::{ACCEPT_ENCODING, CONTENT_ENCODING},
 };
 use serde::{
@@ -107,6 +107,21 @@ fn go_exception(raw: &str) -> String {
 
 fn unavailable(e: impl std::fmt::Display) -> Error {
     failure(format!("{TRANSIENT}: {e}"))
+}
+
+/// An insert that found nobody listening is tried again, as often as Go's chdb.RetryOnConn does: a restart
+/// or a failover is over in a moment. Once connected the rows may have arrived, and are not sent twice.
+fn send(request: RequestBuilder, insert: bool) -> reqwest::Result<Response> {
+    for pause in [50, 100] {
+        let Some(attempt) = request.try_clone().filter(|_| insert) else {
+            break;
+        };
+        match attempt.send() {
+            Err(e) if e.is_connect() => std::thread::sleep(Duration::from_millis(pause)),
+            answer => return answer,
+        }
+    }
+    request.send()
 }
 
 fn async_insert() -> bool {
@@ -339,7 +354,8 @@ impl Store {
                 ("wait_end_of_query", "1"),
                 ("enable_http_compression", "1"),
             ]);
-        if data.is_empty() {
+        let insert = !data.is_empty();
+        if !insert {
             data = sql.as_bytes().to_vec()
         } else {
             request = request.query(&[("query", sql)]);
@@ -353,7 +369,7 @@ impl Store {
                 request = request.header(CONTENT_ENCODING, "lz4");
             }
         }
-        let response = request.body(data).send().map_err(unavailable)?;
+        let response = send(request.body(data), insert).map_err(unavailable)?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let header = response

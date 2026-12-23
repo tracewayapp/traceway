@@ -12,18 +12,22 @@ from pathlib import Path
 from server import fresh, serve
 
 
+def session():
+    s = json.loads(os.environ["TEST_DATABASES"])
+    env = dict(PATH=os.environ["PATH"], PGPASSWORD=s["POSTGRES_PASSWORD"], PGHOST=s["POSTGRES_HOST"],
+               PGPORT=str(s["POSTGRES_PORT"]), PGUSER=s["POSTGRES_USERNAME"], PGDATABASE=s["POSTGRES_DATABASE"])
+    return subprocess.Popen(["psql", "-qAtX"], env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+
 @unittest.skipUnless(json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres",
                      "needs PostgreSQL (tests/storage.py case)")
 class Replicas(unittest.TestCase):
     def test_changes_are_announced(self):
         """Go processes on the same database cache projects and SDK rules until they hear of a change."""
-        s = json.loads(os.environ["TEST_DATABASES"])
-        env = dict(PATH=os.environ["PATH"], PGPASSWORD=s["POSTGRES_PASSWORD"], PGHOST=s["POSTGRES_HOST"],
-                   PGPORT=str(s["POSTGRES_PORT"]), PGUSER=s["POSTGRES_USERNAME"], PGDATABASE=s["POSTGRES_DATABASE"])
         with fresh() as c:
             c.register()
             ready = c.directory / "ready"
-            psql = subprocess.Popen(["psql", "-qAtX"], env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            psql = session()
             psql.stdin.write(f"LISTEN project_cache_changed; LISTEN sdk_config_changed;\n\\! touch {ready}\n")
             psql.stdin.flush()
             for _ in range(200):
@@ -43,8 +47,9 @@ class Replicas(unittest.TestCase):
                              [(True, True, False), (True, True, False), (True, False, True), (False, True, False)], heard)
 
     def test_two_first_starts(self):
-        """ClickHouse applies a migration twice unless one server waits for the other."""
-        binaries = os.environ["SERVER"], os.getenv("PEER") or os.environ["SERVER"]
+        """ClickHouse applies a migration twice unless one server waits for the other. The peer queues first
+        for the lock around it: Go lets go of that lock with PostgreSQL still empty."""
+        binaries = os.getenv("PEER") or os.environ["SERVER"], os.environ["SERVER"]
         secret, failed = secrets.token_hex(32), []
 
         def start(binary):
@@ -54,11 +59,26 @@ class Replicas(unittest.TestCase):
             except Exception as e:
                 failed.append(f"{binary}: {e}")
 
-        threads = [threading.Thread(target=start, args=(b,)) for b in binaries]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
+        def ask(sql):
+            psql.stdin.write(sql + "\n")
+            psql.stdin.flush()
+            return psql.stdout.readline().strip()
+
+        psql, threads = session(), []
+        try:
+            ask("SELECT 1 FROM (SELECT pg_advisory_lock(824737010)) l;")
+            for queued, binary in enumerate(binaries, 1):
+                threads.append(threading.Thread(target=start, args=(binary,)))
+                threads[-1].start()
+                deadline = time.time() + 30
+                while ask("SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid=l.database WHERE locktype='advisory'"
+                          " AND datname=current_database() AND NOT granted;") != str(queued):
+                    self.assertLess(time.time(), deadline, "the servers do not wait for the lock")
+                    time.sleep(0.05)
+        finally:
+            psql.communicate()
+            for thread in threads:
+                thread.join()
         self.assertEqual(failed, [])
 
 

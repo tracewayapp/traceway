@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 // An error of the connection and not of the statement: ingest answers it with 503 and Retry-After.
 pub const UNAVAILABLE: &str = "postgres unavailable";
 
-/// golang-migrate's database.GenerateAdvisoryLockId for its default migrations table.
-fn migrate_lock(schema: &str, database: &str) -> u32 {
+const LEDGER: &str = "schema_migrations";
+
+/// golang-migrate's database.GenerateAdvisoryLockId for one of its version tables.
+fn migrate_lock(schema: &str, table: &str, database: &str) -> u32 {
     let mut crc = flate2::Crc::new();
-    crc.update(format!("{schema}\0schema_migrations\0{database}").as_bytes());
+    crc.update(format!("{schema}\0{table}\0{database}").as_bytes());
     crc.sum().wrapping_mul(1_486_364_155)
 }
 
@@ -92,7 +94,49 @@ impl Store {
     }
     /// Runs the migrations of both stores under the lock golang-migrate takes, so a Go server that
     /// starts on the same database never migrates at the same time.
+    ///
+    /// Go migrates ClickHouse first and lets go of the lock before PostgreSQL, so on two empty stores
+    /// one may be migrated and the other not yet. That gets a minute before it counts as a mistake.
     pub fn migrate(&self, ch: &clickhouse::Store) -> anyhow::Result<()> {
+        let since = Instant::now();
+        while !self.try_migrate(ch)? {
+            anyhow::ensure!(
+                since.elapsed() < Duration::from_secs(60),
+                "Only one of PostgreSQL and ClickHouse has a migration history. Check both database names before upgrading"
+            );
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        Ok(())
+    }
+    /// False, with nothing changed, when only one of the stores has been migrated.
+    fn try_migrate(&self, ch: &clickhouse::Store) -> anyhow::Result<bool> {
+        let upgrade = setting("RUST_ALLOW_SCHEMA_UPGRADE", "") == "true";
+        self.command("BEGIN")?;
+        // One transaction keeps the core and extension ledgers together. Its
+        // locks are released on error, including a failed ClickHouse migration.
+        let result = (|| {
+            self.lock_ledger(LEDGER)?;
+            self.command("SELECT pg_advisory_xact_lock(824737010)")?;
+            let telemetry = ch.preflight(upgrade)?;
+            if !upgrade && (self.applied(LEDGER)? == 0) != (telemetry == 0) {
+                self.command("ROLLBACK")?;
+                return Ok(false);
+            }
+            self.migrate_set(LEDGER, crate::PG, upgrade)?;
+            for set in crate::ext::pg_migrations() {
+                self.lock_ledger(set.table)?;
+                self.migrate_set(set.table, set.files, upgrade)?;
+            }
+            ch.migrate(telemetry)?;
+            self.command("COMMIT")?;
+            Ok(true)
+        })();
+        if result.is_err() {
+            self.rollback();
+        }
+        result
+    }
+    fn lock_ledger(&self, table: &str) -> anyhow::Result<()> {
         let names: String = self
             .query(
                 "SELECT current_schema() || '|' || current_database()",
@@ -102,38 +146,31 @@ impl Store {
             .ok_or(Error::QueryReturnedNoRows)?
             .get(0)?;
         let (schema, database) = names.split_once('|').unwrap_or(("public", &names));
-        let lock = migrate_lock(schema, database);
-        let upgrade = setting("RUST_ALLOW_SCHEMA_UPGRADE", "") == "true";
-        self.command("BEGIN")?;
-        // One transaction keeps the core and extension ledgers together. Its
-        // locks are released on error, including a failed ClickHouse migration.
-        let result = (|| {
-            self.command(&format!("SELECT pg_advisory_xact_lock({lock})"))?;
-            self.command("SELECT pg_advisory_xact_lock(824737010)")?;
-            let telemetry = ch.preflight(upgrade)?;
-            let main = self.migrate_set("schema_migrations", crate::PG, upgrade)?;
-            anyhow::ensure!(
-                upgrade || (main == 0) == (telemetry == 0),
-                "Only one of PostgreSQL and ClickHouse has a migration history. Check both database names before upgrading"
-            );
-            for set in crate::ext::pg_migrations() {
-                self.migrate_set(set.table, set.files, upgrade)?;
-            }
-            ch.migrate(telemetry)?;
-            self.command("COMMIT")?;
-            Ok(())
-        })();
-        if result.is_err() {
-            self.rollback();
-        }
-        result
+        let lock = migrate_lock(schema, table, database);
+        self.command(&format!("SELECT pg_advisory_xact_lock({lock})"))?;
+        Ok(())
     }
     fn migrate_set(
         &self,
         table: &str,
         files: &[(&str, &str)],
         upgrade: bool,
-    ) -> anyhow::Result<i64> {
+    ) -> anyhow::Result<()> {
+        let applied = self.applied(table)?;
+        let target = migration_target(table, files, applied, upgrade)?;
+        for &(name, sql) in files {
+            let version = migration_version(name)?;
+            if version > applied && version <= target {
+                self.command(sql)
+                    .map_err(|e| anyhow::anyhow!("{table}/{name}: {e}"))?;
+                self.command(&format!("DELETE FROM {table}"))?;
+                self.command(&format!("INSERT INTO {table} VALUES ({version},false)"))?;
+            }
+        }
+        Ok(())
+    }
+    /// The version a ledger is at, which is created when missing.
+    fn applied(&self, table: &str) -> anyhow::Result<i64> {
         anyhow::ensure!(
             !table.is_empty()
                 && table
@@ -150,25 +187,14 @@ impl Store {
             current.len() <= 1,
             "Multiple PostgreSQL versions in {table}"
         );
-        let mut applied = 0;
-        if let Some(row) = current.first() {
-            anyhow::ensure!(
-                !row.get::<_, bool>(1)?,
-                "Postgres migrations ({table}) are dirty"
-            );
-            applied = row.get(0)?;
-        }
-        let target = migration_target(table, files, applied, upgrade)?;
-        for &(name, sql) in files {
-            let version = migration_version(name)?;
-            if version > applied && version <= target {
-                db.command(sql)
-                    .map_err(|e| anyhow::anyhow!("{table}/{name}: {e}"))?;
-                db.command(&format!("DELETE FROM {table}"))?;
-                db.command(&format!("INSERT INTO {table} VALUES ({version},false)"))?;
-            }
-        }
-        Ok(applied)
+        let Some(row) = current.first() else {
+            return Ok(0);
+        };
+        anyhow::ensure!(
+            !row.get::<_, bool>(1)?,
+            "Postgres migrations ({table}) are dirty"
+        );
+        Ok(row.get(0)?)
     }
     /// The error of a statement, marked as worth a retry when it is the connection that failed.
     fn lost(&self, e: Error) -> Error {
@@ -313,6 +339,9 @@ impl Store {
 mod tests {
     #[test]
     fn migrations_take_the_lock_golang_migrate_takes() {
-        assert_eq!(super::migrate_lock("public", "traceway"), 3_115_116_942);
+        assert_eq!(
+            super::migrate_lock("public", super::LEDGER, "traceway"),
+            3_115_116_942
+        );
     }
 }

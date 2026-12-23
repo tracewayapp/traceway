@@ -231,7 +231,7 @@ async fn handle(
         && let Some(org_id) = rest.strip_suffix("/sre/status")
         && method == "GET"
     {
-        let _ = ctx.authenticate(req.headers())?;
+        let _ = ctx.authenticate_read(req.headers())?;
         return Ok(axum::Json(json!({
             "organizationId": 1,
             "on": true,
@@ -242,6 +242,27 @@ async fn handle(
             "pageUrl": "https://cloud.tracewayapp.com/sre",
         }))
         .into_response());
+    }
+
+    if let Some(rest) = decoded_path.strip_prefix("/api/organizations/")
+        && let Some(org_id) = rest.strip_suffix("/sre/switch")
+        && method == "POST"
+    {
+        let headers = req.headers().clone();
+        let project = raw_query.strip_prefix("projectId=").unwrap_or_default();
+        return ctx
+            .agent_write(
+                &headers,
+                ext::AgentWrite {
+                    method: &method,
+                    route: "/api/organizations/:organizationId/sre/switch",
+                    path: &decoded_path,
+                    project,
+                    organization: org_id.parse().unwrap_or_default(),
+                },
+                |_| async { Err(Context::err(409, "Resume AI SRE first")) },
+            )
+            .await;
     }
 
     if decoded_path.starts_with("/api/example/echo/") {

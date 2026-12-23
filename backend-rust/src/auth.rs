@@ -16,6 +16,7 @@ struct Claims {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     cid: String,
 }
+#[derive(Clone)]
 pub struct Identity {
     pub id: i64,
     pub email: String,
@@ -114,6 +115,10 @@ pub fn identity(app: &App, token: &str) -> Result<Identity> {
     };
     Ok(user)
 }
+pub const AGENT_FORBIDDEN: &str = "This endpoint is not available to personal access tokens, the CLI, or MCP clients. Use the Traceway dashboard.";
+pub const AGENT_WRITES_OFF: &str = "Agent write access is turned off for this organization. An organization admin can turn it on in Settings > Agent Access.";
+pub const OTHER_ORGANIZATION: &str =
+    "projectId must belong to the organization in the request path";
 pub const SCOPE_REQUIRED: &str = "This credential is read-only. Writes need a write token: create one in the dashboard, or log in with traceway-write.";
 
 pub fn policy(c: &Call) -> Option<(&'static str, &'static str)> {
@@ -138,10 +143,7 @@ pub fn guard(app: &App, c: &mut Call, (scope, role): (&str, &str)) -> Result<()>
     let agent = user.kind != "session";
     let write = agent && scope == "Write";
     if agent && scope == "Dashboard" {
-        return Err(err(
-            403,
-            "This endpoint is not available to personal access tokens, the CLI, or MCP clients. Use the Traceway dashboard.",
-        ));
+        return Err(err(403, AGENT_FORBIDDEN));
     }
     if write && user.scope != "traceway:write" {
         return Err(err(403, SCOPE_REQUIRED));
@@ -162,20 +164,14 @@ pub fn guard(app: &App, c: &mut Call, (scope, role): (&str, &str)) -> Result<()>
         if c.path.starts_with("organizations/")
             && c.path.split('/').nth(1).and_then(|id| id.parse().ok()) != Some(p.org)
         {
-            return Err(err(
-                403,
-                "projectId must belong to the organization in the request path",
-            ));
+            return Err(err(403, OTHER_ORGANIZATION));
         }
         if !app.read()?.query_row(
             "SELECT agent_write_enabled FROM organizations WHERE id=?",
             [p.org],
             |r| r.get::<_, bool>(0),
         )? {
-            return Err(err(
-                403,
-                "Agent write access is turned off for this organization. An organization admin can turn it on in Settings > Agent Access.",
-            ));
+            return Err(err(403, AGENT_WRITES_OFF));
         }
     }
     if role == "Write" && c.project.as_ref().is_some_and(|p| p.readonly) {
@@ -203,15 +199,29 @@ pub fn guard(app: &App, c: &mut Call, (scope, role): (&str, &str)) -> Result<()>
 }
 
 pub fn audit(app: &App, c: &Call, status: u16) -> Result<()> {
-    let user = c.user()?;
     let p = c.project.as_ref().ok_or_else(invalid)?;
     let path = format!("/api/{}", c.path);
     let route = format!(
         "/api{}",
         routes::pattern(&c.method, &path[4..]).ok_or_else(invalid)?
     );
+    record_agent_write(
+        app,
+        c.user()?,
+        (p.org, &p.id),
+        (&c.method, &route, &path),
+        status,
+    )
+}
+pub fn record_agent_write(
+    app: &App,
+    user: &Identity,
+    (org, project): (i64, &str),
+    (method, route, path): (&str, &str, &str),
+    status: u16,
+) -> Result<()> {
     app.db()?.execute("INSERT INTO agent_write_events(id,organization_id,project_id,user_id,credential_kind,credential_ref,method,route,path,status_code,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,c.method,route,path,status,now()])?;
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),org,project,user.id,user.kind,user.reference,method,route,path,status,now()])?;
     Ok(())
 }
 pub fn sign_token(

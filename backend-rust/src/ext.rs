@@ -99,6 +99,29 @@ impl AuthIdentity {
     }
 }
 
+impl From<auth::Identity> for AuthIdentity {
+    fn from(id: auth::Identity) -> Self {
+        Self {
+            id: id.id,
+            email: id.email,
+            kind: id.kind,
+            reference: id.reference,
+            scope: id.scope,
+        }
+    }
+}
+
+/// The request `Context::agent_write` decides on.
+pub struct AgentWrite<'a> {
+    pub method: &'a str,
+    /// Go's route template, such as `/api/organizations/:organizationId/sre/switch`.
+    pub route: &'a str,
+    pub path: &'a str,
+    /// The `projectId` query parameter.
+    pub project: &'a str,
+    pub organization: i64,
+}
+
 /// Project membership info returned by `Context::check_project_access`.
 #[derive(Clone, Debug)]
 pub struct ProjectAccess {
@@ -474,21 +497,87 @@ impl Context {
         &self.0.secret
     }
 
-    /// Authenticates a Bearer JWT, PAT (`twp_`/`tww_`), or OAuth token using core's `UseAppAuth`.
+    /// Authenticates a dashboard session and refuses every agent credential (personal access
+    /// tokens, the CLI, MCP clients), which is what Go's `UseAppAuth` does for a route outside
+    /// `agentRoutes`. A route agents may call uses `authenticate_read` or `agent_write`.
     pub fn authenticate(&self, headers: &HeaderMap) -> Result<AuthIdentity> {
+        let user = self.authenticate_read(headers)?;
+        if user.is_agent() {
+            return Err(err(403, auth::AGENT_FORBIDDEN));
+        }
+        Ok(user)
+    }
+
+    /// Authenticates any credential, for a read route agents may call.
+    pub fn authenticate_read(&self, headers: &HeaderMap) -> Result<AuthIdentity> {
+        Ok(self.identity(headers)?.into())
+    }
+
+    fn identity(&self, headers: &HeaderMap) -> Result<auth::Identity> {
         let token = headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .unwrap_or_default();
-        let id = auth::identity(&self.0, token)?;
-        Ok(AuthIdentity {
-            id: id.id,
-            email: id.email,
-            kind: id.kind,
-            reference: id.reference,
-            scope: id.scope,
-        })
+        auth::identity(&self.0, token)
+    }
+
+    /// Runs a write route agents may call: Go's agent gate in front of `handler`, and a row in
+    /// `agent_write_events` with the status it answered. Dashboard sessions skip both.
+    pub async fn agent_write<F>(
+        &self,
+        headers: &HeaderMap,
+        write: AgentWrite<'_>,
+        handler: impl FnOnce(AuthIdentity) -> F,
+    ) -> Result<Response>
+    where
+        F: Future<Output = Result<Response>>,
+    {
+        let user = self.identity(headers)?;
+        if user.kind == "session" {
+            return handler(user.into()).await;
+        }
+        if user.scope != "traceway:write" {
+            return Err(err(403, auth::SCOPE_REQUIRED));
+        }
+        let project = Uuid::parse_str(write.project)
+            .ok()
+            .filter(|v| !v.is_nil())
+            .ok_or_else(|| err(400, "projectId is required"))?
+            .to_string();
+        let (org, enabled) = {
+            let db = self.read()?;
+            let access = self
+                .check_project_access(&db, &project, user.id)?
+                .ok_or_else(|| err(403, "You do not have access to this project"))?;
+            let enabled: bool = db.query_row(
+                "SELECT agent_write_enabled FROM organizations WHERE id=?",
+                [access.organization_id],
+                |r| r.get(0),
+            )?;
+            (access.organization_id, enabled)
+        };
+        let answer = if write.organization != org {
+            Err(err(403, auth::OTHER_ORGANIZATION))
+        } else if !enabled {
+            Err(err(403, auth::AGENT_WRITES_OFF))
+        } else {
+            handler(user.clone().into()).await
+        };
+        let status = match &answer {
+            Ok(r) => r.status().as_u16(),
+            Err(e) => e.0,
+        };
+        if let Err(e) = auth::record_agent_write(
+            &self.0,
+            &user,
+            (org, &project),
+            (write.method, write.route, write.path),
+            status,
+        ) {
+            monitoring::capture_error("failed to record agent write", &e.1);
+        }
+        answer
     }
 
     /// Signs a 7-day dashboard session JWT for `user_id` and `email`.

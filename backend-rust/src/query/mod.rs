@@ -499,23 +499,30 @@ fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
         );
     }
     let instant = instant && kind != ValueType::Matrix;
-    let mut result: Vec<_> = data
+    let mut result: Vec<(Labels, Value)> = data
         .into_iter()
         .map(|(labels, values)| {
-            if instant {
+            let row = if instant {
                 json!({"metric":labels,"value":sample(end,values[0].1)})
             } else {
                 json!({"metric":labels,"values":values.into_iter().map(|(t,v)|sample(t,v)).collect::<Vec<_>>()})
-            }
+            };
+            (labels, row)
         })
         .collect();
     for (m, values) in hist {
-        if instant {
-            result.push(json!({"metric":m,"histogram":engine::hist::sample(end,&values[0].1)}));
+        let row = if instant {
+            json!({"metric":m,"histogram":engine::hist::sample(end,&values[0].1)})
         } else {
-            result.push(json!({"metric":m,"histograms":values.iter().map(|(t,h)|engine::hist::sample(*t,h)).collect::<Vec<_>>()}));
-        }
+            json!({"metric":m,"histograms":values.iter().map(|(t,h)|engine::hist::sample(*t,h)).collect::<Vec<_>>()})
+        };
+        result.push((m, row));
     }
+    // Prometheus sorts a matrix. A vector keeps the engine's order, which is what sort() and topk() set.
+    if !instant {
+        result.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    let mut result: Vec<Value> = result.into_iter().map(|(_, row)| row).collect();
     if limit > 0 && result.len() > limit {
         result.truncate(limit);
         warnings.push(TRUNCATED.into());

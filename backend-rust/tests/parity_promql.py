@@ -128,6 +128,12 @@ class Parity(unittest.TestCase):
                 found = self.prom(f"label/{name}/values", **{"match[]": "hosted", "start": AT - 60, "end": AT + 60})
                 self.assertEqual(found["data"], ["h1", "h2"])
 
+    def test_range_series_are_sorted(self):
+        rows = self.values('{__name__=~"many|rooms|temp"}', AT, AT + 60, 30)
+        names = [sorted(metric.items()) for metric, _ in rows]
+        self.assertGreater(len(names), 200)
+        self.assertEqual(names, sorted(names))
+
     def test_widgets_name_the_language(self):
         for query, want in [(" ", "a PromQL source needs a query"), ("sum(", "PromQL: 1:5: parse error: unclosed left parenthesis"),
                             ("up{job=\"$job\"}", "PromQL: $job is not a variable a dashboard has; use $__interval, $__rate_interval or $__range")]:

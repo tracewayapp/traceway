@@ -549,6 +549,20 @@ impl Context {
         auth::identity(&self.0, token)
     }
 
+    /// Reads the first JSON value the way Go's `json.Decoder` and gin's binder read it into a
+    /// struct: null leaves a field at its zero, keys match ignoring case, unpaired surrogates and
+    /// invalid UTF-8 become U+FFFD.
+    pub fn decode_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
+        decode(data)
+    }
+
+    /// `decode_json` that refuses anything after the value, like `json.Unmarshal`.
+    pub fn unmarshal_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
+        let readable = gobind::readable(data);
+        serde_json::from_slice::<serde::de::IgnoredAny>(readable.as_deref().unwrap_or(data))?;
+        decode(data)
+    }
+
     /// Runs a write route agents may call: Go's agent gate in front of `handler`, and a row in
     /// `agent_write_events` with the status it answered. Dashboard sessions skip both.
     pub async fn agent_write<F>(

@@ -105,6 +105,14 @@ public sealed interface EmbeddedDialect permits SqliteDialect, DuckDbDialect {
         return percentiles(rows, "", row -> "", quantiles).getOrDefault("", new double[quantiles.length]);
     }
 
+    /**
+     * A page of a query's rows with their number in all.
+     *
+     * @param counted what is counted when that takes a query of its own: the source, or the part of it that decides
+     * @param source  the query from its FROM on
+     */
+    <T> Page<T> page(String columns, Sql counted, Sql source, String order, Page.Request page, Sql.Mapper<T> mapper);
+
     /** The time a {@link #bucket} column holds. */
     static Instant bucketTime(Row row) throws SQLException {
         return Instant.ofEpochSecond(row.number("bucket"));

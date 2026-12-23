@@ -76,15 +76,10 @@ public final class EmbeddedLogReads implements LogReads {
 
     @Override
     public Page<LogRecord> search(LogSearch search, Page.Request page, SortOrder order) {
-        Sql where = matching(search);
-        long total = Sql.of("SELECT COUNT(*) FROM log_records WHERE ").add(where).number();
-        if (total == 0) {
-            return new Page<>(null, 0);
-        }
+        Sql source = Sql.of(" FROM log_records WHERE ").add(matching(search));
         String direction = order.direction().equalsIgnoreCase("asc") ? "ASC" : "DESC";
-        return new Page<>(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
-                .add(" ORDER BY " + order.column(SORTABLE, "timestamp") + " " + direction + ", id LIMIT ? OFFSET ?", page.size(),
-                        page.offset()).list(EmbeddedLogReads::record), total);
+        return dialect.page(COLUMNS, source, source, order.column(SORTABLE, "timestamp") + " " + direction + ", id", page,
+                EmbeddedLogReads::record);
     }
 
     @Override

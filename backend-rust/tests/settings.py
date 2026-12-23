@@ -152,12 +152,12 @@ PORTS=1
                        settings=dict(SSL_CERT_FILE="/dev/null", SSL_CERT_DIR="/nonexistent", HOME=str(self.home), POSTGRES_SSLMODE="verify-full")):
                 self.fail("trusted an unknown authority")
 
-    @unittest.skipUnless(STORES, "PostgreSQL and ClickHouse only")
     def test_misspelled_browser_mode(self):
         """Only the exact names count: another spelling is off, not a mode without its secret."""
         with fresh(SYNTHETICS_BROWSER_MODE="Remote", HEALTH_DEEP_TOKEN="deep") as c:
             self.assertEqual(c.call("GET", "health/deep", token="deep")["synthetics"]["browserMode"], "off")
 
+    @unittest.skipUnless(STORES, "PostgreSQL and ClickHouse only")
     def test_unnamed_database(self):
         """Without CLICKHOUSE_DATABASE the tables are in the user's default database."""
         self.server(CLICKHOUSE_DATABASE=None)

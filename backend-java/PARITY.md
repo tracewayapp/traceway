@@ -8,30 +8,30 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 
 | Go file | Domain | Status | Notes |
 |---|---|---|---|
-| `ack.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `ack.controller.go` | oncall | done | oncall.AckController |
 | `agent_connection.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `ai_trace.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `ai_trace.controller.go` | telemetry | done | AiTraceController; reads in read.AiReads, AiConversations |
 | `auth.controller.go` | accounts | done | AuthController (login, scoped login, register, login bundle, has-organizations) |
-| `chart.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `chart.go` | telemetry | done | read.Charts, ChartBinning, SqliteCharts |
 | `clientcontrollers/app_issue_fingerprint.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `clientcontrollers/client.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `clientcontrollers/log_throttle.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `clientcontrollers/profile_ingest.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `clientcontrollers/recordings.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `contact_method.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
-| `dashboard.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `contact_method.controller.go` | oncall | done | oncall.ContactMethodController |
+| `dashboard.controller.go` | telemetry | done | HomeController, HomeMetrics, SetupGuide |
 | `dashboard_embed.controller.go` | dashboards | done | EmbedController, EmbedLink (tokens in Go's format), EmbedWidgets |
 | `dashboard_io.controller.go` | dashboards | partial | TransferController, dashboards/grafana; needs LogQuery and WidgetQueries (java/engines) for query sources |
 | `dashboard_template.controller.go` | dashboards | done | TemplateController, TemplateInstaller |
 | `dashboard_widgets.controller.go` | dashboards | partial | WidgetController, StarController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
 | `dashboards.controller.go` | dashboards | partial | DashboardController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
 | `device_auth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `distributed_trace.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `email_preview.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
-| `endpoint.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `endpoint_detail.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `escalation_policy.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
-| `exception_stack_trace.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `distributed_trace.controller.go` | telemetry | done | DistributedTraceController, DistributedTrace, SpanParents |
+| `email_preview.controller.go` | alerting | done | alerting.EmailPreviewController |
+| `endpoint.controller.go` | telemetry | done | EndpointController; read.EndpointReads |
+| `endpoint_detail.controller.go` | telemetry | done | EndpointController.detail, OccurrenceErrors |
+| `escalation_policy.controller.go` | oncall | done | oncall.EscalationPolicyController |
+| `exception_stack_trace.controller.go` | telemetry | done | IssueController, Recordings; read.ExceptionReads, ExceptionRecording |
 | `health_deep.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `health_deep_ch.go` | telemetry | todo | routes registered, handler is Stub.todo |
 | `health_deep_stub.go` | telemetry | todo | routes registered, handler is Stub.todo |
@@ -39,26 +39,26 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `instance_url.go` | projects | done | InstanceUrl |
 | `invitation.controller.go` | accounts | done | InvitationController |
 | `limits.go` | projects | done | ProjectHooks.Limit, AccountHooks.memberLimit / organizationLimit (cloud only; none registered) |
-| `log.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram |
 | `loki_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
 | `member.controller.go` | accounts | done | OrganizationController (members); schedule cleanup on removal is an AccountHooks.MEMBER_REMOVED hook the oncall domain registers |
 | `metric_logql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
 | `metric_promql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
 | `metric_query.controller.go` | queries | done | metrics/MetricQueryController, MetricDiscoveryController, MetricQueries |
-| `metric_record.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `metric_record.controller.go` | telemetry | done | HomeController.stats |
 | `metric_traceql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
 | `metrics.controller.go` | queries | done | metrics/MetricsController |
 | `multipart_upload.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `notification_channel.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
-| `notification_history.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
-| `notification_rule.controller.go` | alerting | todo | routes registered, handler is Stub.todo |
+| `notification_channel.controller.go` | alerting | done | alerting.NotificationChannelController, one *Adapter per channel type |
+| `notification_history.controller.go` | alerting | partial | alerting.NotificationHistoryController; FiredNotificationRepository has only its SQLite version, DuckDB and ClickHouse are missing |
+| `notification_rule.controller.go` | alerting | done | alerting.NotificationRuleController |
 | `oauth.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `oauth_authorize.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
-| `oncall.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `oncall.controller.go` | oncall | done | oncall.OncallController, ScheduleResolver |
 | `opampcontrollers/opamp.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
 | `organization.controller.go` | accounts | done | OrganizationController |
-| `organization_overview.controller.go` | monitors | todo | routes registered, handler is Stub.todo |
-| `otel_span.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `organization_overview.controller.go` | monitors | done | telemetry.overview: OrganizationOverviewController, Servers, Issues |
+| `otel_span.controller.go` | telemetry | done | SpanController.otlp |
 | `otelcontrollers/ai_attributes.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `otelcontrollers/browser_metrics.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `otelcontrollers/canonical_spans.go` | ingest | todo | routes registered, handler is Stub.todo |
@@ -71,7 +71,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `otelcontrollers/otel.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `otelcontrollers/otlp_json.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `otelcontrollers/trace_converter.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `page.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `page.controller.go` | oncall | done | oncall.PageController; archiving issues with a page needs alerting.IssueArchive, SQLite only so far |
 | `password_reset.controller.go` | accounts | done | PasswordResetController |
 | `pat.controller.go` | accounts | done | PatController |
 | `post_mortem.controller.go` | monitors | done | monitors.api.PostMortemController |
@@ -82,25 +82,25 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `routes.go` | core | done | every route registered in the *Module classes with its Go middleware chain |
 | `saved_filter.controller.go` | queries | done | metrics/SavedFilterController |
 | `sdk_config.controller.go` | sdkconfig | todo | routes registered, handler is Stub.todo |
-| `session.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `session_detail.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `session_timeline.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `session.controller.go` | telemetry | done | SessionController; read.SessionReads, SessionEnd |
+| `session_detail.controller.go` | telemetry | done | SessionController.detail and recording, Recordings |
+| `session_timeline.controller.go` | telemetry | done | SessionTimelineController, SessionTimeline; read.Breadcrumbs |
 | `setup.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `setup_token.controller.go` | agentauth | todo | routes registered, handler is Stub.todo |
 | `slo.controller.go` | alerting | partial | slo/SloController; LogQL definitions need LogQuery, PromQL ones a registered MetricStore (java/engines) |
 | `sourcemap.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
-| `span_explorer.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `span_explorer.controller.go` | telemetry | done | SpanController; read.SpanReads, SpanSearch, SpanGraphs |
 | `status_page.controller.go` | monitors | done | monitors.api.StatusPageController, PublicStatusPages (custom domains through app.StatusDomains) |
 | `symbols.controller.go` | ingest | todo | routes registered, handler is Stub.todo |
 | `synthetic_check.controller.go` | monitors | done | monitors.api.SyntheticCheckController; check_results on SQLite only, DuckDB and ClickHouse missing |
 | `synthetic_runner.controller.go` | monitors | done | monitors.api.SyntheticRunnerController |
-| `task.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `task_detail.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `team.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
-| `trace_exceptions.go` | telemetry | todo | routes registered, handler is Stub.todo |
-| `user_notification_rule.controller.go` | oncall | todo | routes registered, handler is Stub.todo |
+| `task.controller.go` | telemetry | done | TaskController; read.TaskReads |
+| `task_detail.controller.go` | telemetry | done | TaskController.detail, OccurrenceErrors |
+| `team.controller.go` | oncall | done | oncall.TeamController |
+| `trace_exceptions.go` | telemetry | done | OccurrenceErrors |
+| `user_notification_rule.controller.go` | oncall | done | oncall.UserNotificationRuleController |
 | `user_preference.controller.go` | accounts | done | PreferencesController |
-| `visitor_paths.controller.go` | telemetry | todo | routes registered, handler is Stub.todo |
+| `visitor_paths.controller.go` | telemetry | done | VisitorPathsController; read.VisitorPaths, VisitorPathReader |
 | `wellknown.controller.go` | agentauth | done | agentauth.WellKnown, agentauth.Issuer |
 
 ## Middleware (`backend/app/middleware`)
@@ -143,9 +143,9 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | services.InitTurnstile | accounts | done | accounts.Turnstile |
 | services.InitOAuth (SSO providers) | agentauth | todo |  |
 | PostStartupHooks | core | n/a | Module.start |
-| outbox.StartDrain (+ RegisterSender, RegisterTerminalHook) | alerting | todo |  |
-| oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | todo |  |
-| notifications.StartEvaluator | alerting | todo |  |
+| outbox.StartDrain (+ RegisterSender, RegisterTerminalHook) | alerting | done | outbox.Drain, sending through alerting.Dispatch |
+| oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | done | oncall.Escalator, oncall.Pager |
+| notifications.StartEvaluator | alerting | partial | alerting.Evaluator (PolledRules, MetricSeries, HistogramSeries, ReleaseRegression, SloRules), EventAlerts, CheckAlerts; AlertReads has only its SQLite version, DuckDB and ClickHouse are missing |
 | synthetics.Start (+ RegisterTransitionWriter) | monitors | done | monitors.engine.Synthetics; the remote runner is monitors.runner.Runner (bin/traceway-java-runner) |
 | slo.Start | alerting | done | slo/SloWorker, started by DashboardsModule; its PostgreSQL shard leases have not run against PostgreSQL |
 | retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles | telemetry | todo | the auth-token prune repository methods exist (PersonalAccessTokenRepository.pruneExpired, AgentWriteEventRepository.pruneOlderThan) |

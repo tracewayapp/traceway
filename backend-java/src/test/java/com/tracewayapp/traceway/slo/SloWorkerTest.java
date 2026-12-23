@@ -18,7 +18,6 @@ import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
 import com.tracewayapp.traceway.monitors.store.CheckResultRepository;
 import com.tracewayapp.traceway.monitors.store.SqliteCheckResultRepository;
-import com.tracewayapp.traceway.ops.health.SloHealth;
 import com.tracewayapp.traceway.queries.promquery.MetricStore;
 import com.tracewayapp.traceway.queries.promquery.SqliteMetricStore;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
@@ -384,7 +383,7 @@ class SloWorkerTest {
                 .bind("at", now.minus(Duration.ofMinutes(10))).bind("id", stale.id()).execute());
         change("UPDATE slos SET computed_at = NULL, history_from = NULL WHERE id NOT IN (?, ?)", fresh.id(), stale.id());
 
-        SloHealth.Freshness freshness = SloFreshness.read(now);
+        SloHealth.Freshness freshness = SloHealth.Freshness.read(now);
         assertEquals(3, freshness.enabled());
         assertEquals(2, freshness.stale());
         assertEquals(1, freshness.backfillPending());

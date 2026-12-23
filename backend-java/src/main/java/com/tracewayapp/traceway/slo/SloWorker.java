@@ -4,7 +4,6 @@ import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.monitoring.Monitoring;
-import com.tracewayapp.traceway.ops.health.SloHealth;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.SliBucket;
@@ -308,10 +307,14 @@ final class SloWorker {
                 : "failed to compute " + name, run.error);
     }
 
+    int instances() {
+        return shards.instances();
+    }
+
     SloHealth health() {
         SloHealth.Freshness freshness = null;
         try {
-            freshness = SloFreshness.read(Instant.now());
+            freshness = SloHealth.Freshness.read(Instant.now());
         } catch (RuntimeException e) {
             Log.error("failed to load slo health", e);
         }

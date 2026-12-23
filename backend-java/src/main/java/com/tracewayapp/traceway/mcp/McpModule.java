@@ -22,7 +22,9 @@ public final class McpModule implements Module {
     public void routes(App app, Router.Group api, Router.Group root) {
         List<String> methods = List.of("GET", "POST", "DELETE", "OPTIONS");
         for (String path : List.of("/mcp", "/mcp/", "/mcp/write", "/mcp/write/")) {
-            root.match(methods, path, Cors.MCP_CORS, Stub.todo("mcpmount.GinHandler " + path));
+            boolean write = path.startsWith("/mcp/write");
+            root.match(methods, path, Cors.MCP_CORS, McpAuth.requireBearer(write ? "/mcp/write" : "/mcp", write),
+                    Stub.todo("mcpmount.GinHandler " + path));
         }
     }
 }

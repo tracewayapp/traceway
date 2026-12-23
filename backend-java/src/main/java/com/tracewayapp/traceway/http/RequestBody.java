@@ -37,7 +37,7 @@ public final class RequestBody {
     private long readSinceStart;
     private boolean eof;
     private boolean failed;
-    private boolean cutOff;
+    private BodyErrors.BodyCutOffException cutOff;
     private long limit = Long.MAX_VALUE;
     private long consumed;
     private byte[] buffered;
@@ -91,7 +91,7 @@ public final class RequestBody {
     }
 
     public boolean cutOff() {
-        return cutOff;
+        return cutOff != null;
     }
 
     public boolean tooLarge() {
@@ -183,6 +183,9 @@ public final class RequestBody {
         if (failed) {
             throw new BodyErrors.BodyTooSlowException("request body timed out");
         }
+        if (cutOff != null) {
+            throw cutOff;
+        }
         if (eof) {
             return -1;
         }
@@ -199,9 +202,8 @@ public final class RequestBody {
             if (Content.Chunk.isFailure(chunk)) {
                 Throwable failure = chunk.getFailure();
                 chunk.release();
-                cutOff = true;
-                eof = true;
-                throw new BodyErrors.BodyCutOffException(failure);
+                cutOff = new BodyErrors.BodyCutOffException(failure);
+                throw cutOff;
             }
             pending = chunk.getByteBuffer();
             pendingChunk = chunk;
@@ -298,7 +300,7 @@ public final class RequestBody {
             releasePending();
             return true;
         }
-        if (failed || cutOff) {
+        if (failed || cutOff != null) {
             return false;
         }
         if (declared >= 0 && declared - consumed > max) {

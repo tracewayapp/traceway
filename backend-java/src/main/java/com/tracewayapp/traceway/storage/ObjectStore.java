@@ -11,7 +11,7 @@ import java.io.IOException;
 public interface ObjectStore {
     /** {@code storage.ErrNotFound}. */
     final class NotFoundException extends IOException {
-        NotFoundException() {
+        public NotFoundException() {
             super("storage: object not found");
         }
     }

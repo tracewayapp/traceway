@@ -6,6 +6,8 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Gives the frames of a Java or Kotlin stack trace the names and lines they had before R8 or ProGuard. */
 public final class AndroidTrace {
@@ -21,6 +23,8 @@ public final class AndroidTrace {
 
     /** {@code <indent>at <reference>(<location>)} */
     private record Line(String indent, String reference, String location) {
+        private static final Pattern NUMBER = Pattern.compile(":([+-]?[0-9]+)\\z");
+
         static Optional<Line> parse(String line) {
             int start = skipSpace(line, 0);
             int reference = skipSpace(line, Math.min(line.length(), start + 2));
@@ -45,12 +49,16 @@ public final class AndroidTrace {
             return at;
         }
 
-        /** 0 when the location has none. */
+        /** 0 when the location has none; a number that is too large counts as the largest one. */
         long lineNumber() {
-            try {
-                return Long.parseLong(location, location.lastIndexOf(':') + 1, location.length(), 10);
-            } catch (NumberFormatException e) {
+            Matcher number = NUMBER.matcher(location);
+            if (!number.find()) {
                 return 0;
+            }
+            try {
+                return Long.parseLong(number.group(1));
+            } catch (NumberFormatException e) {
+                return number.group(1).startsWith("-") ? Long.MIN_VALUE : Long.MAX_VALUE;
             }
         }
     }

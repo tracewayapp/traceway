@@ -50,6 +50,7 @@ public final class Ctx {
     private Map<String, String> params = Map.of();
     private final Map<String, Object> attributes = new HashMap<>();
     private final List<Throwable> errors = new ArrayList<>();
+    private final long arrived = System.nanoTime();
 
     private int status = 200;
     private boolean written;
@@ -130,6 +131,11 @@ public final class Ctx {
     }
 
     // ---- request ---------------------------------------------------------------------------------------------
+
+    /** The time since the request arrived. */
+    Duration elapsed() {
+        return Duration.ofNanos(System.nanoTime() - arrived);
+    }
 
     public String method() {
         return method;

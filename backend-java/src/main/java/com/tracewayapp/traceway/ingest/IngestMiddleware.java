@@ -22,20 +22,21 @@ public final class IngestMiddleware {
 
     /** Client metrics have a gate of their own, so a flood of phones cannot take slots from backend ingest, or the reverse. */
     private static final class Gates {
-        static final Handler INGEST = gate(EnvNumber.positive("INGEST_MAX_CONCURRENT", Math.max(CPUS * 4, 4)),
+        static final Handler INGEST = gate("ingest", EnvNumber.positive("INGEST_MAX_CONCURRENT", Math.max(CPUS * 4, 4)),
                 Duration.ofSeconds(EnvNumber.notNegative("INGEST_ADMISSION_WAIT_SECONDS", 5)),
                 new AdmissionGate.Rejection("ingest saturated, retry later", "2", IngestCounters::ingestRejected));
         /** A slot costs 64 KB at most and only touches memory, so there are many and none is waited for. */
-        static final Handler CLIENT_METRICS = gate(EnvNumber.positive("CLIENT_METRICS_MAX_CONCURRENT", Math.max(CPUS * 64, 256)),
+        static final Handler CLIENT_METRICS = gate("client_metrics",
+                EnvNumber.positive("CLIENT_METRICS_MAX_CONCURRENT", Math.max(CPUS * 64, 256)),
                 Duration.ZERO, new AdmissionGate.Rejection("metrics ingest is busy", "60"));
         /** A wave of polls must not take slots from ingest. A rejected client keeps its last config, so it may wait a minute. */
-        static final Handler OPAMP = gate(EnvNumber.positive("OPAMP_MAX_CONCURRENT", Math.max(CPUS * 4, 8)),
+        static final Handler OPAMP = gate("opamp", EnvNumber.positive("OPAMP_MAX_CONCURRENT", Math.max(CPUS * 4, 8)),
                 Duration.ofSeconds(1), new AdmissionGate.Rejection("remote config is busy, retry later", "60"));
-        static final Handler UPLOAD = gate(EnvNumber.positive("UPLOAD_MAX_CONCURRENT", 4),
+        static final Handler UPLOAD = gate("upload", EnvNumber.positive("UPLOAD_MAX_CONCURRENT", 4),
                 Duration.ofSeconds(30), new AdmissionGate.Rejection("upload queue saturated, retry later", "2"));
 
-        private static Handler gate(int capacity, Duration wait, AdmissionGate.Rejection rejection) {
-            return new AdmissionGate(capacity, AdmissionGate.waitersFor(capacity), wait, rejection);
+        private static Handler gate(String name, int capacity, Duration wait, AdmissionGate.Rejection rejection) {
+            return new AdmissionGate(name, capacity, AdmissionGate.waitersFor(capacity), wait, rejection);
         }
     }
 

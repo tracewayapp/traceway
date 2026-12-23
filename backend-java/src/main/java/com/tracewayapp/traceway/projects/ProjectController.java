@@ -22,7 +22,6 @@ import java.util.UUID;
 public final class ProjectController {
     private ProjectController() {}
 
-    static final int MAX_BATCH_PROJECTS = 20;
     static final String LABEL_ENDPOINT = "endpoint";
 
     /** The language packs of {@code services/contentflag/terms}. */
@@ -300,80 +299,13 @@ public final class ProjectController {
         if (!requireOrgWrite(c, tx, request.organizationId())) {
             return;
         }
-        record Result(Project project, String status, boolean uploadTokenAdded) {}
-        List<Result> results = new ArrayList<>();
         try {
-            List<BatchProjectInput> inputs = request.projects();
-            if (inputs.isEmpty()) {
-                throw new Unprocessable("At least one project is required");
-            }
-            if (inputs.size() > MAX_BATCH_PROJECTS) {
-                throw new Unprocessable("At most 20 projects per request");
-            }
-            List<BatchProjectInput> cleaned = new ArrayList<>();
-            for (BatchProjectInput in : inputs) {
-                String name = in.name().strip();
-                String msg = ProjectValidation.validateName(name);
-                if (!msg.isEmpty()) {
-                    throw new Unprocessable(msg);
-                }
-                if (!ProjectValidation.VALID_FRAMEWORKS.contains(in.framework())) {
-                    throw new Unprocessable(ProjectValidation.INVALID_FRAMEWORK);
-                }
-                cleaned.add(new BatchProjectInput(name, in.framework()));
-            }
-            java.util.Map<String, Project> byName = new java.util.HashMap<>();
-            for (Project p : ProjectRepository.get().findByOrganizationId(tx, request.organizationId())) {
-                byName.put(p.name(), p);
-            }
-            for (BatchProjectInput in : cleaned) {
-                Project existing = byName.get(in.name());
-                if (existing != null) {
-                    if (!existing.framework().equals(in.framework())) {
-                        throw new Unprocessable("Project " + in.name() + " already exists with framework " + existing.framework()
-                                + "; requested " + in.framework());
-                    }
-                    boolean added = false;
-                    if (existing.sourceMapToken() == null && Project.uploadsBuildArtifacts(existing.framework())) {
-                        var ensured = ProjectRepository.get().ensureSourceMapToken(tx, existing.id());
-                        existing = existing.withSourceMapToken(ensured.token());
-                        added = ensured.added();
-                    }
-                    results.add(new Result(existing, "existing", added));
-                    continue;
-                }
-                ProjectHooks.checkLimit(tx, request.organizationId());
-                Project p = ProjectRepository.get().createWithOrganization(tx, in.name(), in.framework(), request.organizationId());
-                ProjectHooks.populateDashboards(tx, p, AuthContext.userId(c));
-                byName.put(p.name(), p);
-                results.add(new Result(p, "created", false));
-            }
-        } catch (Unprocessable | ProjectHooks.LimitExceededException e) {
+            List<ProjectBatch.Result> results = ProjectBatch.create(tx, request.organizationId(), AuthContext.userId(c), request.projects());
+            ProjectBatch.cacheOnCommit(c, results);
+            c.json(201, GoJson.h("projects", ProjectBatch.response(c, results)));
+        } catch (ProjectBatch.RejectedException e) {
             c.json(422, GoJson.error(e.getMessage()));
-            return;
         }
-        List<Project> created = new ArrayList<>();
-        List<Project> withToken = new ArrayList<>();
-        for (Result r : results) {
-            if (r.status().equals("created")) {
-                created.add(r.project());
-            } else if (r.uploadTokenAdded()) {
-                withToken.add(r.project());
-            }
-        }
-        if (!created.isEmpty() || !withToken.isEmpty()) {
-            Db.onCommit(c, () -> {
-                created.forEach(ProjectCache::addProject);
-                withToken.forEach(p -> ProjectCache.updateSourceMapToken(p.id(), p.sourceMapToken()));
-            });
-        }
-        String url = InstanceUrl.of(c);
-        List<BatchProjectResponseItem> items = new ArrayList<>();
-        for (Result r : results) {
-            Project p = r.project();
-            items.add(new BatchProjectResponseItem(p.id(), p.name(), p.framework(), p.token(), p.sourceMapToken(), url, r.status()));
-        }
-        c.json(201, GoJson.h("projects", items));
     }
 
     /** {@code requireOrgWrite} (dashboards.controller.go): a member above readonly of the organization; false when it answered. */

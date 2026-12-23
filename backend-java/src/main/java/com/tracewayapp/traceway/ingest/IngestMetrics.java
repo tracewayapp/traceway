@@ -1,16 +1,22 @@
 package com.tracewayapp.traceway.ingest;
 
+import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.projects.Project;
 
 /** What ingest tells the server's monitoring of itself. The default listens to nothing. */
 public interface IngestMetrics {
     enum Signal { TRACES, METRICS, LOGS, PROFILES, NATIVE }
 
-    /** One stored upload: how long converting and storing took, and what it held. */
-    record Batch(Signal signal, double convertMillis, double insertMillis, int rows, int bodyBytes) {}
+    /** One stored upload, by the table that took most of it: how long converting and storing took, and what it held. */
+    record Batch(Signal signal, String table, double convertMillis, double insertMillis, int rows, int bodyBytes) {}
 
     /** Work handed to the recording uploader since the last report, and what it still holds. */
     record Uploads(int queued, int inFlight, long uploaded, long dropped, long failed) {}
+
+    /** An upload handler began; {@link #finished} follows. */
+    default void started() {}
+
+    default void finished() {}
 
     default void stored(Batch batch) {}
 
@@ -40,6 +46,19 @@ public interface IngestMetrics {
 
     static void install(IngestMetrics metrics) {
         Installed.metrics = metrics;
+    }
+
+    /** Counts the uploads being handled. */
+    static Handler counted(Handler upload) {
+        return c -> {
+            IngestMetrics metrics = get();
+            metrics.started();
+            try {
+                upload.handle(c);
+            } finally {
+                metrics.finished();
+            }
+        };
     }
 
     /** Reports the upload as plan limited when the project's organization may not store all of it. */

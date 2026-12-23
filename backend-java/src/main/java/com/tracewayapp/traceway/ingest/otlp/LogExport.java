@@ -63,7 +63,7 @@ public final class LogExport implements Handler {
         if (permission.data()) {
             observe(c, project, converted.observations());
         }
-        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.LOGS, convertMillis, timer.lapMillis(),
+        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.LOGS, "log_records", convertMillis, timer.lapMillis(),
                 records.size(), export.bytes()));
         broadcast(project, permission, exceptions, export.bytes());
         OtlpHttp.respond(c, response(admitted.dropped()));

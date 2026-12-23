@@ -18,7 +18,9 @@ public final class Worker {
     }
 
     public synchronized void start(Duration poll) {
-        thread = Thread.ofPlatform().daemon().name(name).start(() -> loop(poll));
+        // Assigned before it starts: the loop ends as soon as it is not the current thread.
+        thread = Thread.ofPlatform().daemon().name(name).unstarted(() -> loop(poll));
+        thread.start();
     }
 
     private void loop(Duration poll) {

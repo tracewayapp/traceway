@@ -3,8 +3,11 @@ package com.tracewayapp.traceway.ingest;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
@@ -24,13 +27,20 @@ public final class AdmissionGate implements Handler {
         }
     }
 
+    private final Map<String, String> tags;
+    private final int capacity;
     private final Semaphore slots;
     private final Semaphore waiters;
     private final Duration wait;
     private final Rejection rejection;
 
-    /** @param maxWaiters how many requests may wait for a slot; one more is rejected at once */
-    public AdmissionGate(int capacity, int maxWaiters, Duration wait, Rejection rejection) {
+    /**
+     * @param name the {@code gate} tag of its metrics
+     * @param maxWaiters how many requests may wait for a slot; one more is rejected at once
+     */
+    public AdmissionGate(String name, int capacity, int maxWaiters, Duration wait, Rejection rejection) {
+        this.tags = Map.of("gate", name);
+        this.capacity = capacity;
         this.slots = new Semaphore(capacity, true);
         this.waiters = new Semaphore(maxWaiters);
         this.wait = wait;
@@ -62,7 +72,24 @@ public final class AdmissionGate implements Handler {
         }
     }
 
+    /**
+     * Reports, per export interval, the largest share of the slots in use and the longest wait for one. Both rise before the
+     * first rejection, which is all the reject counter can show.
+     */
     private boolean acquire() throws InterruptedException {
+        try (TracedSpan span = Monitoring.startSpan("admission.wait")) {
+            span.set("admission.capacity", capacity);
+            long start = System.nanoTime();
+            if (!takeSlot()) {
+                return false;
+            }
+            Monitoring.metricMax("traceway.admission.in_use_pcnt", 100.0 * (capacity - slots.availablePermits()) / capacity, tags);
+            Monitoring.metricMax("traceway.admission.wait_ms", (System.nanoTime() - start) / 1000 / 1000.0, tags);
+            return true;
+        }
+    }
+
+    private boolean takeSlot() throws InterruptedException {
         if (slots.tryAcquire()) {
             return true;
         }

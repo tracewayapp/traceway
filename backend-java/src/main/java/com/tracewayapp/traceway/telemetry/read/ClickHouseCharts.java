@@ -32,7 +32,7 @@ final class ClickHouseCharts {
     }
 
     static List<ChartBinning.Counted> bins(Sql values, ChartBinning binning, String settings) {
-        return ClickHouseSql.list(Sql.of("SELECT greatest(0, least(toInt64(").add(binning.index("v", "greatest"))
+        return ClickHouseSql.list(Sql.of("SELECT greatest(0, least(toInt64(").add(binning.index("v", "greatest(v, ?)"))
                 .add("), ?)) AS bin, count() AS counted FROM (", binning.count() - 1).add(values)
                 .add(") WHERE num GROUP BY bin" + settings),
                 row -> new ChartBinning.Counted(row.integer("bin"), row.number("counted")));

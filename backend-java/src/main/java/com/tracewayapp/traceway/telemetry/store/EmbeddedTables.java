@@ -89,7 +89,7 @@ final class EmbeddedTables {
     }
 
     /** A list column of the AI trace table. */
-    private static String csv(List<String> values) {
+    static String csv(List<String> values) {
         return values == null ? "" : String.join(",", values);
     }
 }

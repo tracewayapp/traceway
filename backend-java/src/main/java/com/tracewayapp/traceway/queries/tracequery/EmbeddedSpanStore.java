@@ -7,15 +7,14 @@ import com.tracewayapp.traceway.queries.sql.SqlRead;
 import com.tracewayapp.traceway.telemetry.read.Row;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 /** Spans of an embedded telemetry store. {@link SqlRead} gives times the form the store keeps them in. */
 public final class EmbeddedSpanStore implements SpanStore {
     private static final String COLUMNS = "trace_id, span_id, parent_span_id, duration, otlp";
     private static final SpanSelect.Dialect SQLITE = new SpanSelect.Dialect("json_extract(span_attributes, '$.\"' || ? || '\"')",
-        "substr(%s, 1, 1) = '['", "CAST(start_time_unix_nano AS INTEGER)", "otlp", COLUMNS, UUID::toString, Function.identity());
+        "substr(%s, 1, 1) = '['", "CAST(start_time_unix_nano AS INTEGER)", "otlp", COLUMNS, UUID::toString, time -> time);
     private static final SpanSelect.Dialect DUCKDB = new SpanSelect.Dialect("json_extract_string(span_attributes, '$.\"' || ? || '\"')",
-        "starts_with(%s, '[')", "start_time_unix_nano", "otlp", COLUMNS, UUID::toString, Function.identity());
+        "starts_with(%s, '[')", "start_time_unix_nano", "otlp", COLUMNS, UUID::toString, time -> time);
 
     private final Database database;
 

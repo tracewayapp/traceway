@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.mcp.text;
 
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoQuote;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -64,6 +64,6 @@ final class ToolCall {
     }
 
     static String string(String text) {
-        return GoText.quote(text);
+        return GoQuote.quote(text);
     }
 }

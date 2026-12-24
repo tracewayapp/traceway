@@ -13,8 +13,8 @@ import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
 import com.tracewayapp.traceway.mcp.tools.ToolCall;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoQuote;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
@@ -77,7 +77,7 @@ public final class StreamableHttp implements Handler {
     /** A browser page that rebinds its name to this machine sends its own name as the host. */
     private static void refuseForeignHost(Ctx c) throws HttpRefusal {
         if (loopback(c.remoteIP()) && !loopback(withoutPort(c.host()))) {
-            throw HttpRefusal.text(403, "Forbidden: invalid Host header " + GoText.quote(c.host()));
+            throw HttpRefusal.text(403, "Forbidden: invalid Host header " + GoQuote.quote(c.host()));
         }
     }
 
@@ -201,7 +201,7 @@ public final class StreamableHttp implements Handler {
         }
         String id = c.header(LAST_EVENT);
         throw HttpRefusal.text(400, id.matches("[^_]*_\\+?[0-9]{1,18}") ? "stream replay unsupported"
-                : "malformed Last-Event-ID " + GoText.quote(id));
+                : "malformed Last-Event-ID " + GoQuote.quote(id));
     }
 
     private void delete(Ctx c) throws HttpRefusal {
@@ -311,7 +311,7 @@ public final class StreamableHttp implements Handler {
     }
 
     private static void refuseUnfit(Messages.Request request, String version) throws HttpRefusal {
-        String name = GoText.quote(request.method());
+        String name = GoQuote.quote(request.method());
         Method method = Method.named(request.method());
         if (method == null) {
             String problem = "JSON RPC not handled: " + name + " unsupported";
@@ -338,7 +338,7 @@ public final class StreamableHttp implements Handler {
         }
         if (!request.method().equals(Method.DISCOVER.wire)) {
             throw HttpRefusal.rpc(400, request.id(), new RpcException(RpcException.UNSUPPORTED_VERSION,
-                    "protocol version " + GoText.quote(version) + " is not supported by this server",
+                    "protocol version " + GoQuote.quote(version) + " is not supported by this server",
                     new RpcException.VersionData(Versions.SERVED, version)));
         }
         String header = c.header(VERSION);
@@ -350,8 +350,8 @@ public final class StreamableHttp implements Handler {
                     new RpcException(RpcException.INVALID_PARAMS, "missing or invalid _meta field \"" + Versions.META_KEY + "\""));
         }
         if (!header.equals(named)) {
-            throw mismatch(request, VERSION + " header " + GoText.quote(header) + " does not match request "
-                    + Versions.META_KEY + " " + GoText.quote(named));
+            throw mismatch(request, VERSION + " header " + GoQuote.quote(header) + " does not match request "
+                    + Versions.META_KEY + " " + GoQuote.quote(named));
         }
     }
 

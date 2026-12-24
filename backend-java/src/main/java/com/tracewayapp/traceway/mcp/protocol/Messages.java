@@ -9,8 +9,8 @@ import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoQuote;
 import java.util.List;
 
 /** JSON-RPC 2.0 as Go's MCP SDK reads and writes it, down to the texts of its errors. */
@@ -83,7 +83,7 @@ final class Messages {
             Wire wire = SegmentJson.decode(json, Wire.class);
             String version = wire == null ? "" : wire.jsonrpc;
             if (!version.equals("2.0")) {
-                throw new MalformedException("invalid message version tag " + GoText.quote(version) + "; expected \"2.0\"");
+                throw new MalformedException("invalid message version tag " + GoQuote.quote(version) + "; expected \"2.0\"");
             }
             Object id = wire.id == null || wire.id.isNull() ? null : id(wire.id);
             if (wire.method != null) {
@@ -117,7 +117,7 @@ final class Messages {
         } catch (NumberFormatException e) {
             double value = Double.parseDouble(text);
             if (Double.isInfinite(value)) {
-                throw new MalformedException("parse error: invalid numeric ID " + GoText.quote(text));
+                throw new MalformedException("parse error: invalid numeric ID " + GoQuote.quote(text));
             }
             return value >= -0x1p63 && value < 0x1p63 ? (long) value : Long.MIN_VALUE;
         }

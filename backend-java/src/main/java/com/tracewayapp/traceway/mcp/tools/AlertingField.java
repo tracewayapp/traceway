@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.mcp.tools;
 
 import com.tracewayapp.traceway.json.GoJson;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoStrings;
 import java.util.List;
 import java.util.Map;
 
@@ -48,7 +48,7 @@ final class AlertingField {
         if (!(value instanceof String text)) {
             return name + " must be a string";
         }
-        return unless(!needed || !GoText.trimSpace(text).isEmpty(), name + " must not be empty");
+        return unless(!needed || !GoStrings.trimSpace(text).isEmpty(), name + " must not be empty");
     }
 
     private static String rangeProblem(String name, Object value, long min, long max) {
@@ -67,7 +67,7 @@ final class AlertingField {
         if (!(value instanceof List<?> ids) || !ids.stream().allMatch(id -> id == null || id instanceof String)) {
             return "projectIds must be an array of project IDs";
         }
-        return unless(ids.stream().allMatch(id -> id != null && !GoText.trimSpace((String) id).isEmpty()),
+        return unless(ids.stream().allMatch(id -> id != null && !GoStrings.trimSpace((String) id).isEmpty()),
                 "projectIds must not contain empty IDs");
     }
 

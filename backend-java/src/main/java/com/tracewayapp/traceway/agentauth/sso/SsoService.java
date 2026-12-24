@@ -2,8 +2,8 @@ package com.tracewayapp.traceway.agentauth.sso;
 
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoStrings;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,7 +22,7 @@ final class SsoService {
     }
 
     static SsoService fromConfig(Config cfg) {
-        String base = GoText.trimRight(cfg.appBaseURL, "/");
+        String base = GoStrings.trimRight(cfg.appBaseURL, "/");
         String callback = base + "/api/auth/callback/";
         List<SsoProvider> providers = new ArrayList<>();
         if (!cfg.googleClientID.isEmpty() && !cfg.googleClientSecret.isEmpty()) {
@@ -49,7 +49,7 @@ final class SsoService {
         List<String> scopes = new ArrayList<>(List.of("openid", "email", "profile"));
         for (String scope : cfg.oidcExtraScopes.split(",")) {
             if (!scope.isBlank()) {
-                scopes.add(GoText.trimSpace(scope));
+                scopes.add(GoStrings.trimSpace(scope));
             }
         }
         try {

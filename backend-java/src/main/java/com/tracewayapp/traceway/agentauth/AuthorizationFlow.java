@@ -12,7 +12,9 @@ import com.tracewayapp.traceway.auth.Scopes;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.GoUri;
 import com.tracewayapp.traceway.http.GoUrl;
-import com.tracewayapp.traceway.util.GoText;
+import com.tracewayapp.traceway.util.GoFormat;
+import com.tracewayapp.traceway.util.GoQuote;
+import com.tracewayapp.traceway.util.GoStrings;
 import org.jdbi.v3.core.Handle;
 
 import java.nio.charset.StandardCharsets;
@@ -49,8 +51,8 @@ final class AuthorizationFlow {
                           String scope) {}
 
     static OauthClient register(Handle tx, String clientName, List<String> redirectUris) throws OAuthError {
-        String name = GoText.trimSpace(clientName);
-        if (name.isEmpty() || GoText.runes(name) > 100) {
+        String name = GoStrings.trimSpace(clientName);
+        if (name.isEmpty() || GoFormat.runeCount(name) > 100) {
             throw invalidMetadata("client_name is required and must be at most 100 characters");
         }
         if (redirectUris == null || redirectUris.isEmpty() || redirectUris.size() > 10) {
@@ -76,7 +78,7 @@ final class AuthorizationFlow {
         if (raw.isEmpty() || utf8Length(raw) > MAX_URL_BYTES) {
             return "redirect_uri must be a non-empty URL of at most 2048 characters";
         }
-        String quoted = "redirect_uri " + GoText.quote(raw);
+        String quoted = "redirect_uri " + GoQuote.quote(raw);
         GoUri uri = GoUri.parse(raw);
         if (uri == null) {
             return quoted + " is not a valid URL";
@@ -91,7 +93,7 @@ final class AuthorizationFlow {
             case "https" -> uri.host().isEmpty() ? quoted + " must have a host" : null;
             case "http" -> LOOPBACK.contains(uri.hostname()) ? null : quoted + ": http is only allowed for loopback addresses";
             default -> FORBIDDEN_SCHEMES.contains(uri.scheme())
-                    ? quoted + ": scheme " + GoText.quote(uri.scheme()) + " is not allowed" : null;
+                    ? quoted + ": scheme " + GoQuote.quote(uri.scheme()) + " is not allowed" : null;
         };
     }
 

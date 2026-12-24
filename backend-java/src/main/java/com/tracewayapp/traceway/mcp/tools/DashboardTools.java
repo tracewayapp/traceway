@@ -7,8 +7,8 @@ import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoStrings;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -115,7 +115,7 @@ final class DashboardTools {
                 .setUnlessEmpty("expiresAt", expiresAt == null ? null : expiresAt.truncatedTo(ChronoUnit.SECONDS));
         Map<String, Object> link = call.rawPost(path.toString(), body);
         if (link.get("embedPath") instanceof String embedPath) {
-            link.put("url", GoText.trimRight(call.instanceUrl(), "/") + embedPath);
+            link.put("url", GoStrings.trimRight(call.instanceUrl(), "/") + embedPath);
         }
         return link;
     }
@@ -156,7 +156,7 @@ final class DashboardTools {
         if (filters.size() > EMBED_MAX_TAG_FILTERS) {
             return "at most " + EMBED_MAX_TAG_FILTERS + " tag filters can be applied";
         }
-        if (filters.entrySet().stream().anyMatch(f -> GoText.trimSpace(f.getKey()).isEmpty() || f.getValue().isEmpty())) {
+        if (filters.entrySet().stream().anyMatch(f -> GoStrings.trimSpace(f.getKey()).isEmpty() || f.getValue().isEmpty())) {
             return "a tag filter needs a non-empty tag and value";
         }
         return filters.containsKey("__name__") ? "__name__ cannot be a tag filter" : null;

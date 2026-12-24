@@ -2,8 +2,8 @@ package com.tracewayapp.traceway.mcp.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.json.GoJson;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoStrings;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
@@ -48,7 +48,7 @@ public final class ApiException extends Exception {
             case 404 -> notFound();
             case 429 -> new ApiException("rate_limited", "rate limit exceeded — slow down or retry later", "");
             default -> {
-                String body = GoText.trimSpace(new String(response.body(), StandardCharsets.UTF_8));
+                String body = GoStrings.trimSpace(new String(response.body(), StandardCharsets.UTF_8));
                 yield new ApiException(response.status() >= 500 ? "server_error" : "api_error",
                         "traceway API error: status " + response.status() + (body.isEmpty() ? "" : ": " + body), "");
             }

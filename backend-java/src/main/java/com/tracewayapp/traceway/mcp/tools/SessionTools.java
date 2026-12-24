@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-import com.tracewayapp.traceway.util.GoText;
+import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Uuids;
 
 import java.time.OffsetDateTime;
@@ -83,7 +83,7 @@ final class SessionTools {
     private static ListSessionsResponse list(ToolCall call, ListSessions in) throws ToolException, ApiException {
         String path = in.project.path(PATH);
         Fields body = Fields.of(in.range.resolve(), in.paging.resolve())
-                .setUnlessEmpty("search", GoText.trimSpace(in.search))
+                .setUnlessEmpty("search", GoStrings.trimSpace(in.search))
                 .orderBy(ToolCall.oneOf("order_by", in.orderBy, "startedAt", ORDER_BY))
                 .set("sortDirection", ToolCall.oneOf("sort_direction", in.sortDirection, "desc", LogTools.SORT_DIRECTIONS));
         return call.api().post(path, body, ListSessionsResponse.class);
@@ -118,7 +118,7 @@ final class SessionTools {
     private static SessionDetailResponse get(ToolCall call, GetSession in) throws ToolException, ApiException {
         String project = in.project.id();
         ToolCall.uuid("id", in.id);
-        OffsetDateTime startedAt = GoText.trimSpace(in.startedAt).isEmpty()
+        OffsetDateTime startedAt = GoStrings.trimSpace(in.startedAt).isEmpty()
                 ? start(call, project, in.id) : ToolCall.timestamp("started_at", in.startedAt);
         return call.api().post(ToolCall.in(project, PATH + "/" + ToolCall.segment(in.id)),
                 GoJson.h("startedAt", startedAt), SessionDetailResponse.class);

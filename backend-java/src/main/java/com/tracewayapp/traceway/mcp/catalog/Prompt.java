@@ -3,8 +3,8 @@ package com.tracewayapp.traceway.mcp.catalog;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.text.Knowledge;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoQuote;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
@@ -74,7 +74,7 @@ public record Prompt(List<Argument> arguments, String description, String name, 
                 (min_severity 17), and the worst endpoints by impact, then summarize what deserves attention and why. \
                 Use the traceway MCP tools with since=%s. These recipes show the shape of each query:
 
-                %s""".formatted(window, GoText.quote(window), Knowledge.chunk("query-recipes.md"));
+                %s""".formatted(window, GoQuote.quote(window), Knowledge.chunk("query-recipes.md"));
     }
 
     private static List<Argument> argument(String name, String description, boolean required) {

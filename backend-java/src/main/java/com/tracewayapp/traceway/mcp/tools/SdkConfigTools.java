@@ -8,8 +8,8 @@ import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoStrings;
 import java.util.List;
 import java.util.Map;
 
@@ -94,7 +94,7 @@ final class SdkConfigTools {
                     before writing one. Server-owned captures and limits are forbidden.""")
             @Required Map<String, Object> settings) {
         Fields body() throws ToolException {
-            if (GoText.trimSpace(name).isEmpty() || conditions == null || settings == null) {
+            if (GoStrings.trimSpace(name).isEmpty() || conditions == null || settings == null) {
                 throw ToolException.usage("name, conditions and settings are required; use {} conditions for all clients");
             }
             Fields body = new Fields().set("name", name).set("conditions", conditions).set("settings", settings);

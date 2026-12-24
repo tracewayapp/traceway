@@ -40,10 +40,6 @@ final class CliTranslator {
             "expected-updated-at", "organization", "incident", "offset-ms", "reason", "title", "mode", "timeframe",
             "expires-in-days", "expires-at", "theme", "status", "project");
 
-    /** The CLI flags without one. */
-    private static final Set<String> CLI_ONLY_FLAGS = Set.of("yes", "output", "fields", "url", "profile", "username",
-            "password", "password-stdin", "token", "token-stdin", "no-browser", "plan");
-
     private static final Set<String> SWITCHES = Set.of("include-archived", "whole-range", "archive-issue", "unlink-incident", "yes");
 
     private static final Map<String, String> RENAMED_FLAGS = Map.of("service", "service_name", "minutes", "duration_minutes",
@@ -409,10 +405,5 @@ final class CliTranslator {
     private static String foldRepeat(MatchResult pair) {
         String arguments = pair.group(2) == null ? "" : pair.group(2);
         return Matcher.quoteReplacement(pair.group(1).equals(pair.group(3)) ? "`" + pair.group(1) + arguments + "`" : pair.group());
-    }
-
-    /** Whether a flag belongs to the Traceway CLI, with or without a parameter. */
-    static boolean isCliFlag(String name) {
-        return PARAMETER_FLAGS.contains(name) || CLI_ONLY_FLAGS.contains(name);
     }
 }

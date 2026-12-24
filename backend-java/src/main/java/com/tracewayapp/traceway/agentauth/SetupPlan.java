@@ -4,8 +4,9 @@ import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.projects.ProjectBatch;
 import com.tracewayapp.traceway.projects.ProjectValidation;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoFormat;
+import com.tracewayapp.traceway.util.GoStrings;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -96,14 +97,14 @@ record SetupPlan(List<PlannedProject> projects) {
 
         private PlannedProject trimmed() {
             Deployment d = deployment == null ? null
-                    : new Deployment(GoText.trimSpace(deployment.platform()), GoText.trimSpace(deployment.instructions()));
-            return new PlannedProject(GoText.trimSpace(name), framework, envFile, envVar, envFormat, urlEnvVar,
+                    : new Deployment(GoStrings.trimSpace(deployment.platform()), GoStrings.trimSpace(deployment.instructions()));
+            return new PlannedProject(GoStrings.trimSpace(name), framework, envFile, envVar, envFormat, urlEnvVar,
                     uploadTokenEnvFile, uploadTokenEnvVar, d);
         }
 
         private void check() throws InvalidPlanException {
             require(ProjectValidation.VALID_FRAMEWORKS.contains(framework), ProjectValidation.INVALID_FRAMEWORK);
-            require(GoText.runes(envFile) <= 300 && GoText.runes(uploadTokenEnvFile) <= 300, "envFile must be 300 characters or fewer");
+            require(GoFormat.runeCount(envFile) <= 300 && GoFormat.runeCount(uploadTokenEnvFile) <= 300, "envFile must be 300 characters or fewer");
             require(validKey(envVar, envFile), "envVar must be a valid environment variable name");
             require(validKey(urlEnvVar, envFile), "urlEnvVar must be a valid environment variable name");
             require(validKey(uploadTokenEnvVar, uploadFile()), "uploadTokenEnvVar must be a valid environment variable name");
@@ -117,13 +118,13 @@ record SetupPlan(List<PlannedProject> projects) {
         }
 
         private void checkLengths() throws InvalidPlanException {
-            require(GoText.runes(envVar) <= 100 && GoText.runes(urlEnvVar) <= 100 && GoText.runes(uploadTokenEnvVar) <= 100,
+            require(GoFormat.runeCount(envVar) <= 100 && GoFormat.runeCount(urlEnvVar) <= 100 && GoFormat.runeCount(uploadTokenEnvVar) <= 100,
                     "envVar must be 100 characters or fewer");
             require(envFormat.isEmpty() || envFormat.equals("token") || envFormat.equals(CONNECTION_STRING),
                     "envFormat must be \"token\" or \"connectionString\"");
             if (deployment != null) {
-                require(GoText.runes(deployment.platform()) <= 100, "deployment platform must be 100 characters or fewer");
-                require(GoText.runes(deployment.instructions()) <= 2000, "deployment instructions must be 2000 characters or fewer");
+                require(GoFormat.runeCount(deployment.platform()) <= 100, "deployment platform must be 100 characters or fewer");
+                require(GoFormat.runeCount(deployment.instructions()) <= 2000, "deployment instructions must be 2000 characters or fewer");
             }
         }
     }

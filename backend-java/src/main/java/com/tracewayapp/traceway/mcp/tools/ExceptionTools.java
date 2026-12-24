@@ -11,8 +11,8 @@ import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoQuote;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -143,7 +143,7 @@ final class ExceptionTools {
         String project = in.project.id();
         PageIn.Page page = in.paging.resolve();
         if (!HASH.matcher(in.hash).matches()) {
-            throw ToolException.usage("invalid hash " + GoText.quote(in.hash) + ": must be 16 lowercase hex characters, from"
+            throw ToolException.usage("invalid hash " + GoQuote.quote(in.hash) + ": must be 16 lowercase hex characters, from"
                     + " list_exceptions or an /issues/<hash> dashboard URL");
         }
         return call.api().post(ToolCall.in(project, PATH + "/" + in.hash), GoJson.h("pagination", page), GetExceptionResponse.class);

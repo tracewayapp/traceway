@@ -195,11 +195,6 @@ public final class Labels implements Iterable<Label>, Comparable<Labels> {
         return true;
     }
 
-    /** {@code [a-zA-Z_:][a-zA-Z0-9_:]*}: a metric name PromQL can write without quotes. */
-    public static boolean isLegacyMetricName(String name) {
-        return !name.isEmpty() && isLegacyName(name.replace(':', '_'));
-    }
-
     /** {@code {a="b", c="d"}} with names quoted when PromQL needs it. */
     @Override
     public String toString() {

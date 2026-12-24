@@ -9,6 +9,7 @@ import com.tracewayapp.traceway.queries.promquery.PromResult;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.time.Duration;
 import java.util.List;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -35,11 +36,18 @@ public final class LogQuery {
 
     /** Throws {@link QueryError} of type bad_data. */
     public static LogqlQuery parse(String query) {
-        int length = GoStrings.utf8Length(query);
-        if (length > MAX_QUERY_LENGTH) {
-            throw QueryError.badData("the query is " + length + " bytes long; a query may be at most " + MAX_QUERY_LENGTH);
-        }
         return parse(query, false);
+    }
+
+    private static LogqlQuery parse(String query, boolean dashboard) {
+        return reading(query, tokens -> {
+            int first = 0;
+            while (tokens.get(first).is("(")) {
+                first++;
+            }
+            return tokens.get(first).is("{") ? new LoggedLines(LogqlParser.parseLog(query, tokens))
+                : MetricQuery.parse(query, tokens, dashboard);
+        });
     }
 
     /** Parses a stream selector alone. An empty text selects every stream. Throws {@link QueryError} of type bad_data. */
@@ -47,26 +55,21 @@ public final class LogQuery {
         if (com.tracewayapp.traceway.util.GoStrings.trimSpace(selector).isEmpty()) {
             return List.of();
         }
-        LogExpr expr = switch (parse(selector)) {
-            case LoggedLines(var lines) -> lines;
-            case MetricQuery _ -> throw QueryError.badData("expected a stream selector without a pipeline");
-        };
+        LogExpr expr = reading(selector, tokens -> LogqlParser.parseLog(selector, tokens));
         if (!expr.stages().isEmpty()) {
             throw QueryError.badData("expected a stream selector without a pipeline");
         }
         return expr.matchers();
     }
 
-    private static LogqlQuery parse(String query, boolean dashboard) {
+    private static <T> T reading(String query, Function<List<LogToken>, T> parser) {
+        int length = GoStrings.utf8Length(query);
+        if (length > MAX_QUERY_LENGTH) {
+            throw QueryError.badData("the query is " + length + " bytes long; a query may be at most " + MAX_QUERY_LENGTH);
+        }
         return DeepStack.call(query.length(), () -> {
             try {
-                List<LogToken> tokens = LogLexer.lex(query);
-                int first = 0;
-                while (tokens.get(first).is("(")) {
-                    first++;
-                }
-                return tokens.get(first).is("{") ? new LoggedLines(LogqlParser.parseLog(query, tokens))
-                    : MetricQuery.parse(query, tokens, dashboard);
+                return parser.apply(LogLexer.lex(query));
             } catch (LogParseException e) {
                 throw QueryError.badData(e.getMessage());
             }
@@ -81,10 +84,6 @@ public final class LogQuery {
         String expanded = expandVariables(query, interval, range);
         LogqlQuery parsed;
         try {
-            int length = GoStrings.utf8Length(expanded);
-            if (length > MAX_QUERY_LENGTH) {
-                throw QueryError.badData("the query is " + length + " bytes long; a query may be at most " + MAX_QUERY_LENGTH);
-            }
             parsed = parse(expanded, true);
         } catch (QueryError e) {
             throw e.getMessage().contains("variable the client should have replaced") ? QueryError.badData("a dashboard query can use"

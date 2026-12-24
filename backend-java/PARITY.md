@@ -130,7 +130,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 |---|---|---|---|
 | cmd/run.go: services.InitJWT, TRUSTED_PROXIES check, exitOnMisconfiguration | core | done | Main, auth.Jwt, http.IpAddresses |
 | cmd/run.go: db.Init, chdb.Init, migrations.Run | core | done | db.Db, db.Connections, db.Migrations (sqlite, sqlite_telemetry, duckdb_telemetry; golang-migrate ledgers for pg and ch); ClickHouse over HTTP (db.ClickHouse) |
-| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. Go's ClickHouse native pool gauges have no counterpart over HTTP |
+| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. traceway.ch.pool.open counts requests in flight; traceway.ch.pool.idle is missing, since the JDK's HTTP client does not tell |
 | cmd/run.go: storage.Init (local disk / S3) | ingest | done | storage.LocalStore, storage.S3Store |
 | backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | done | dashboards/backfill, from DashboardsModule.migrated |
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |

@@ -220,7 +220,10 @@
 				});
 		} else if (!exists && !multiline) {
 			if (field?.kind === 'select' && !field.remote && (!field.loadOptions || !remoteBlocked)) {
-				result.push(...optionChoices(selected, options[field.key] ?? field.options, q));
+				const known = options[field.key] ?? field.options;
+				result.push(...optionChoices(selected, known, q));
+				if (field.searchable && q && !lookup(known, draft))
+					result.unshift({ target: selected, name: label(selected), value: draft, label: draft });
 			} else {
 				const values = field?.kind === 'text' && field.examples ? field.examples : remote;
 				for (const v of values)
@@ -333,9 +336,9 @@
 				: c.value
 		);
 	}
-	function apply(next: Chip[], keepOpen = false) {
+	function apply(next: Chip[], keepOpen = false, literal = false) {
 		if (disabled) return;
-		const result = asQuery(next, schema, options);
+		const result = asQuery(next, schema, options, literal);
 		if (typeof result === 'string') {
 			error = result;
 			opened = true;
@@ -349,7 +352,7 @@
 	function remove(index: number) {
 		apply(chips.filter((_, i) => i !== index));
 	}
-	function commit(t: Target, value: string) {
+	function commit(t: Target, value: string, literal = false) {
 		let v = value;
 		if (t.kind === 'field') {
 			const f = fields.find((f) => f.key === t.key);
@@ -359,6 +362,7 @@
 					!option &&
 					!f.remote &&
 					!f.loadOptions &&
+					!f.searchable &&
 					!(editing !== null && value === chips[editing]?.value)
 				) {
 					error = m.shell_filter_invalid();
@@ -366,7 +370,7 @@
 				}
 				v = option?.value ?? value;
 			}
-			if (!v && (f?.kind !== 'select' || f.remote || f.loadOptions)) {
+			if (!v && (f?.kind !== 'select' || f.remote || f.loadOptions || f.searchable)) {
 				error = m.shell_filter_attr_error_empty_value();
 				return;
 			}
@@ -388,11 +392,12 @@
 			void focus(false, true);
 			return;
 		}
-		apply([...prefix, chip], true);
+		apply([...prefix, chip], true, literal);
 	}
 	function pick(o: Choice) {
 		if (o.value === undefined) choose(o.target);
-		else commit(o.target, o.value);
+		// A suggested value comes from the data, where a trailing space counts.
+		else commit(o.target, o.value, o.value !== draft);
 	}
 	function submit() {
 		if (disabled) return;
@@ -411,7 +416,9 @@
 			return;
 		}
 		if (selected) {
-			commit(selected, unquote(draft));
+			// A chip's own value is literal: quotes in it are part of the value.
+			const kept = editing !== null && draft === chips[editing]?.value;
+			commit(selected, kept ? draft : unquote(draft));
 			return;
 		}
 		if (!draft.trim()) {
@@ -561,6 +568,20 @@
 </script>
 
 <svelte:window onpointerdown={outside} onfocusin={outside} />
+{#snippet rawEditor()}
+	<textarea
+		bind:this={input}
+		value={draft}
+		oninput={(e) => change(e.currentTarget.value.replace(/\n/g, ' '))}
+		onkeydown={keydown}
+		aria-label={m.shell_filter_raw()}
+		aria-describedby="{uid}-description"
+		rows="1"
+		spellcheck="false"
+		autocomplete="off"
+		class="raw min-w-0 grow resize-none bg-transparent text-base outline-none md:text-sm"
+	></textarea>
+{/snippet}
 {#snippet editor()}
 	<input
 		bind:this={input}
@@ -582,16 +603,14 @@
 				? exists
 					? '↵'
 					: m.shell_filter_attr_value_placeholder()
-				: raw
-					? ''
-					: schema.showSearch
-						? placeholder
-						: attrs
-							? m.shell_filter_manual()
-							: m.shell_filter_pick()}
+				: schema.showSearch
+					? placeholder
+					: attrs
+						? m.shell_filter_manual()
+						: m.shell_filter_pick()}
 		spellcheck="false"
 		autocomplete="off"
-		class="min-w-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+		class="min-w-0 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
 		class:in-chip={!!selected}
 		class:grow={!selected}
 		style:width={armed
@@ -604,8 +623,10 @@
 {#snippet editingChip(t: Target)}
 	<span class="chip max-w-full" class:armed>
 		<span class="truncate text-muted-foreground">{label(t)}</span>
-		<span class="divider" class:split={!t.op || t.op === '='}
-			>{t.op ? operatorOption(t.op).pill : ':'}</span
+		<span
+			class="divider"
+			class:split={!t.op || t.op === '='}
+			class:text-red-500={t.op?.startsWith('!')}>{t.op ? operatorOption(t.op).pill : ':'}</span
 		>
 		{#if armed && editing !== null && chips[editing]}<span class="truncate"
 				>{shown(chips[editing])}</span
@@ -696,7 +717,8 @@
 					{/if}
 				{/each}
 			{/if}
-			{#if !selected}<div class="flex min-w-24 flex-1 px-1">{@render editor()}</div>
+			{#if raw}<div class="flex min-w-0 flex-1 px-1 max-md:basis-[80%]">{@render rawEditor()}</div>
+			{:else if !selected}<div class="flex min-w-24 flex-1 px-1">{@render editor()}</div>
 			{:else if editing === null}{@render editingChip(selected)}{/if}
 			<div class="ml-auto flex items-center gap-0.5">
 				{#if restored}<History
@@ -772,8 +794,9 @@
 								>{#if op.value === (selected.op ?? '=')}<span>{op.label}</span>{/if}</button
 							>
 						{/each}
-						<kbd class="ml-auto self-center px-2 text-xs text-muted-foreground" aria-hidden="true"
-							>{draft ? 'Alt + ← →' : '← →'}</kbd
+						<kbd
+							class="ml-auto self-center px-2 text-xs text-muted-foreground pointer-coarse:hidden"
+							aria-hidden="true">{draft ? 'Alt + ← →' : '← →'}</kbd
 						>
 					</div>
 				{/if}
@@ -914,5 +937,29 @@
 	}
 	.in-chip {
 		font: inherit;
+	}
+	.raw {
+		field-sizing: content;
+		max-height: 8rem;
+	}
+	/* iOS zooms the page into a focused input whose text is under 16px. */
+	@media (max-width: 767px) {
+		.in-chip {
+			font-size: 1rem;
+		}
+	}
+	@media (pointer: coarse) {
+		.chip,
+		.tool {
+			min-height: 2.25rem;
+		}
+		.tool {
+			width: 2.25rem;
+		}
+		.remove {
+			height: 2.25rem;
+			width: 1.75rem;
+			margin-right: -0.25rem;
+		}
 	}
 </style>

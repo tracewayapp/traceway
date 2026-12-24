@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 
 const { post, get, goto } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), goto: vi.fn() }));
 const suggestions = vi.hoisted(() => vi.fn());
+vi.mock('$app/state', () => import('../../test/mocks/page-url.svelte'));
 vi.mock('$lib/api', () => ({
 	api: {
 		post: (path: string, body: { suggest?: unknown }, options: unknown) =>

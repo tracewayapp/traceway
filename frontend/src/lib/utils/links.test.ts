@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveHref } from './links';
+import { hrefWithParams, resolveHref } from './links';
 
 describe('resolveHref', () => {
 	// resolve() from $app/paths reads these as route ids and dereferences a
@@ -31,4 +31,11 @@ describe('resolveHref', () => {
 		expect(resolveHref('mailto:support@example.com')).toBe('mailto:support@example.com');
 		expect(resolveHref('tel:+15551234')).toBe('tel:+15551234');
 	});
+});
+
+it('writes one parameter per list item and leaves empty ones out', () => {
+	expect(hrefWithParams('/logs', { projectId: 'a', attr: ['x=1', 'y!=2'], search: '' })).toBe(
+		'/logs?projectId=a&attr=x%3D1&attr=y%21%3D2'
+	);
+	expect(hrefWithParams('/logs', { attr: [], search: null })).toBe('/logs');
 });

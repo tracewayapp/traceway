@@ -1,5 +1,6 @@
 <!-- The same field shares a suggestion preference across pages in the current project. -->
 <script lang="ts">
+	import { page } from '$app/state';
 	import { Info, SlidersHorizontal } from '@lucide/svelte';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as m from '$lib/paraglide/messages';
@@ -118,7 +119,11 @@
 			<Info size={14} class="mt-0.5 shrink-0" aria-hidden="true" />
 			<div>
 				<p>{m.shell_filter_suggestion_mode_resources()}</p>
-				<p>{m.shell_filter_suggestion_mode_scope()}</p>
+				<p>
+					{page.url.pathname.startsWith('/organization')
+						? m.shell_filter_suggestion_mode_scope_organization()
+						: m.shell_filter_suggestion_mode_scope()}
+				</p>
 			</div>
 		</div>
 	</Popover.Content>

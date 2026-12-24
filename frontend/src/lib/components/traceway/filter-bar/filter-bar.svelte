@@ -1,11 +1,13 @@
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
+	import { page } from '$app/state';
 	import SavedFiltersMenu from '../saved-filters-menu.svelte';
 	import type { ChipFilterPage, ExplorerPage, SavedFilter } from '$lib/utils/saved-filters';
 	import { savedChipQuery, restoreSavedChips } from './saved-chips';
 	import QuickFilter from './quick-filter.svelte';
 	import { getCurrentUserFromToken } from '$lib/state/auth.svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import { withoutNewHistoryEntry } from '$lib/utils/url-params';
 	import { asQuery, ordered, type Chip, type Suggestions } from './query';
 	import { canRestore, queryKey, readChips, rememberChips } from './query-memory';
 	import {
@@ -89,11 +91,12 @@
 	const applied = $derived({ search, values, attributes: [...appliedAttrs] });
 	const chips = $derived(ordered(applied, fields, order));
 	let restored = $state(false);
+	// The same bar stays mounted from one endpoint or service to the next, so read the reactive URL.
 	const scope = $derived(
 		typeof window === 'undefined'
 			? null
 			: queryKey(
-					new URL(window.location.href),
+					page.url,
 					getCurrentUserFromToken()?.userId,
 					projectsState.currentProjectId,
 					section
@@ -106,8 +109,9 @@
 		hasRemote && typeof window !== 'undefined'
 			? suggestionKey(
 					getCurrentUserFromToken()?.userId,
-					projectsState.currentProjectId ||
-						new URL(window.location.href).searchParams.get('projectId')
+					page.url.pathname.startsWith('/organization')
+						? 'organization:' + page.url.searchParams.get('organizationId')
+						: projectsState.currentProjectId || page.url.searchParams.get('projectId')
 				)
 			: null
 	);
@@ -117,12 +121,22 @@
 		saveSuggestionModes(preferenceKey, suggestionModes);
 	}
 
+	// On a client navigation this bar's effects run before the page has read the new URL, so the
+	// chips still belong to the previous scope. Wait for the page before reading or writing memory.
+	let settled = $state<string | null>(untrack(() => scope));
+	$effect(() => {
+		const next = scope;
+		void tick().then(() => {
+			if (scope === next) settled = next;
+		});
+	});
+
 	let initialized: string | null = null;
 	let lastSelection = '';
 	// An explicit URL takes precedence over local history. After initialization, also
 	// remember filters applied from a result row or the Saved filters menu.
 	$effect(() => {
-		if (!scope || disabled) return;
+		if (!scope || scope !== settled || disabled) return;
 		const signature = JSON.stringify(chips);
 		if (initialized === scope) {
 			if (signature !== lastSelection) {
@@ -142,13 +156,13 @@
 		order = stored;
 		lastSelection = JSON.stringify(ordered(applied, fields, stored));
 		if (!stored.length || chips.length || !canRestore(new URL(window.location.href))) return;
-		const result = asQuery(stored, schema);
+		const result = asQuery(stored, schema, {}, true);
 		if (typeof result === 'string') {
 			rememberChips(scope, []);
 			return;
 		}
 		restored = true;
-		untrack(() => onApply(result));
+		untrack(() => withoutNewHistoryEntry(() => onApply(result)));
 	});
 	export function openAttribute(seed: AttributeFilter) {
 		quickFilter?.openAttribute(seed);

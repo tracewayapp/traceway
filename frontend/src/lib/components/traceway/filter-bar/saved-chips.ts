@@ -45,7 +45,7 @@ function readSavedChips(query: string): Chip[] {
 export function restoreSavedChips(query: string, schema: Schema) {
 	const chips = readSavedChips(query);
 	if (!chips.length) return m.shell_saved_filters_incompatible();
-	const result = asQuery(chips, schema);
+	const result = asQuery(chips, schema, {}, true);
 	if (typeof result === 'string') return result;
 	// A renamed option could now match a different ID. Reject a lossy restore.
 	const actual = ordered(result, schema.fields, chips);

@@ -17,11 +17,19 @@ export function queryKey(
 }
 
 export function canRestore(url: URL) {
-	return [...url.searchParams.keys()].every((k) =>
-		['projectId', 'organizationId', 'tab', 'preset', 'from', 'to', 'depth', 'dashboardId'].includes(
-			k
-		)
-	);
+	const view = [
+		'projectId',
+		'organizationId',
+		'tab',
+		'preset',
+		'from',
+		'to',
+		'depth',
+		'dashboardId'
+	];
+	// A service's profile page always names its profile type. Elsewhere `type` is a filter.
+	if (url.pathname.startsWith('/profiles/')) view.push('type');
+	return [...url.searchParams.keys()].every((k) => view.includes(k));
 }
 
 export function readChips(key: string | null): Chip[] {

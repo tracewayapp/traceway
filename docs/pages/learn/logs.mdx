@@ -113,11 +113,11 @@ All filters combine. Results load newest first, and a "Load more" button at the 
 
 ### Attribute Filters
 
-Click the sliders button (**Add filter**) to open the filter dialog. Enter a key with its layer prefix, pick the operator, and set the value. The **Not equals** operator excludes matching logs, which is useful for muting a noisy logger or a known-chatty endpoint.
+Type an attribute key with its layer prefix in the filter bar, such as `log.city`, or pick one from the suggestions. Then pick the operator from the row above the suggested values and choose or type a value. You can also type the whole condition at once: `log.city!=Kazan`. The **Not equals** operator excludes matching logs, which is useful for muting a noisy logger or a known-chatty endpoint.
 
 **Key exists** and **Key does not exist** match on the key alone and take no value: `log.retries` exists keeps the logs that carry a `retries` attribute, whatever its value, and does not exist keeps the others. Value filters that exclude (not equals, not contains) also keep logs without the key.
 
-<img src="/logs/logs-filter-dialog-negative.png" alt="Attribute filter dialog with the Not equals operator selected" style={{ maxWidth: '520px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1024} height={744} decoding="async" loading="lazy" />
+<img src="/logs/logs-attribute-filter.png" alt="Adding an attribute filter in the filter bar, with the Not equals operator selected and suggested values below" style={{ maxWidth: '520px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={964} height={508} decoding="async" loading="lazy" />
 
 To change an attribute operator, click the chip, pick the operator, and press Enter.
 
@@ -159,7 +159,7 @@ The line under each name shows the saved conditions in chip order. Hover over a 
 
 On Logs and [Spans](/learn/spans#saved-filters), links and saved filters keep the chip order and chart. Select **Include the time range** to restore the period too. Other project filter bars, including Sessions and Visitor Paths, restore the search conditions in order and keep the current time range.
 
-<img src="/logs/logs-saved-filters.png" alt="The saved filters menu, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={832} height={598} decoding="async" loading="lazy" />
+<img src="/logs/logs-saved-filters.png" alt="The saved filters menu, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={816} height={674} decoding="async" loading="lazy" />
 
 - Select a saved filter to run it. The button shows its name while the query matches.
 - Use the pencil to rename a filter. Select **Replace its filters with the current ones** to update its conditions. Editing the chips alone leaves the saved filter unchanged.

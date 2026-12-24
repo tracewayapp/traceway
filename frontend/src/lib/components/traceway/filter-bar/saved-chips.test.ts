@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/sve
 import FilterBar from './filter-bar.svelte';
 import { savedChipQuery } from './saved-chips';
 
+vi.mock('$app/state', () => import('../../../../test/mocks/page-url.svelte'));
+
 const { api, project } = vi.hoisted(() => ({
 	api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 	project: { currentProjectId: 'test', canWriteCurrentProject: false }

@@ -5,6 +5,12 @@ import FilterBar from './filter-bar.svelte';
 import { attributeConfig } from './attributes';
 import { traceIdField } from './presets';
 import { comparison, type FilterField } from './fields';
+import { page } from '../../../../test/mocks/page-url.svelte';
+import { queryKey, readChips, rememberChips } from './query-memory';
+import { authState } from '$lib/state/auth.svelte';
+import { projectsState } from '$lib/state/projects.svelte';
+
+vi.mock('$app/state', () => import('../../../../test/mocks/page-url.svelte'));
 
 const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
 beforeEach(() => {
@@ -121,7 +127,7 @@ it('removes only the selected chip and clears search together with all filters',
 it('applies multiple conditions in one text submission and rejects a bad trace ID', async () => {
 	const { onApply } = setup();
 	await fireEvent.click(screen.getByRole('button', { name: 'Edit query as text' }));
-	const input = screen.getByRole('combobox');
+	const input = screen.getByRole('textbox', { name: 'Edit query as text' });
 	expect(input.getAttribute('aria-describedby')).toBe(
 		screen.getByText('Applied to spans in the last 1h').id
 	);
@@ -675,4 +681,66 @@ it('loads dashboard lists independently and fetches each list once per edit', as
 	await fireEvent.input(input, { target: { value: 'wind' } });
 	expect(country).toHaveBeenCalledTimes(1);
 	expect(os).toHaveBeenCalledTimes(1);
+});
+
+it('leaves a chip whose value contains quotes alone when it is confirmed unchanged', async () => {
+	const { onApply } = setup({
+		search: '"exact phrase"',
+		values: { kind: '2', trace: '', status: 'active' },
+		attributes: undefined
+	});
+	await fireEvent.click(screen.getByRole('button', { name: /Edit filter Search/ }));
+	await fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+	const last = onApply.mock.lastCall?.[0];
+	expect(last?.search ?? '"exact phrase"').toBe('"exact phrase"');
+	expect(last?.values.kind ?? '2').toBe('2');
+	expect(screen.getByRole('button', { name: 'Edit filter Search = "exact phrase"' })).toBeTruthy();
+});
+
+it('lets a searchable select take a value its options do not list', async () => {
+	const { onApply } = setup({
+		search: '',
+		values: {},
+		attributes: undefined,
+		fields: [{ kind: 'select', key: 'model', label: 'Model', searchable: true, options: [] }, level]
+	});
+	const input = screen.getByRole('combobox');
+	await fireEvent.input(input, { target: { value: 'model:old-model' } });
+	await fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+	expect(onApply.mock.lastCall?.[0].values.model).toBe('old-model');
+});
+
+it('remembers filters per endpoint when the bar stays mounted across a navigation', async () => {
+	const original = page.url;
+	authState.token = `x.${btoa(JSON.stringify({ userId: 1, email: 'a@acme.test' }))}.x`;
+	const at = (name: string) => new URL(`/endpoints/${name}?projectId=p1`, original);
+	const keyOf = (name: string) => queryKey(at(name), 1, projectsState.currentProjectId, '');
+	try {
+		page.url = at('a');
+		const { onApply, rerender } = setup({ search: 'first', values: {}, attributes: undefined });
+		await rerender({ search: 'first edited' });
+		rememberChips(keyOf('b'), [{ kind: 'text', key: 'text', value: 'second' }]);
+		page.url = at('b');
+		await rerender({ search: '' });
+		await waitFor(() => expect(onApply.mock.lastCall?.[0].search).toBe('second'));
+		expect(readChips(keyOf('a')).map((c) => c.value)).toEqual(['first edited']);
+		expect(readChips(keyOf('b')).map((c) => c.value)).toEqual(['second']);
+	} finally {
+		page.url = original;
+		authState.token = null;
+		localStorage.clear();
+	}
+});
+
+it('keeps the trailing space of a suggested attribute value', async () => {
+	const { onApply } = setup({
+		search: '',
+		values: {},
+		fields: [],
+		attributes: attributeConfig([], { operators: keyOperatorOptions, value: 'trim-end' }),
+		suggest: async () => ['two words ']
+	});
+	await fireEvent.input(screen.getByRole('combobox'), { target: { value: 'note=' } });
+	await fireEvent.click(await screen.findByRole('option', { name: /two words/ }));
+	expect(onApply.mock.lastCall?.[0].attributes[0].value).toBe('two words ');
 });

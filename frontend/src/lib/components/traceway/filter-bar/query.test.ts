@@ -65,6 +65,8 @@ it('uses a distinct key per account, project, section, route and honors explicit
 	expect(queryKey(url, 1, 'b', '')).not.toBe(key);
 	url.searchParams.set('attr', 'foo=bar');
 	expect(canRestore(url)).toBe(false);
+	expect(canRestore(new URL('/profiles/api?projectId=a&preset=1h&type=cpu', url))).toBe(true);
+	expect(canRestore(new URL('/organization/traces?type=cpu', url))).toBe(false);
 	const chips: Chip[] = [{ kind: 'text', key: 'text', value: 'timeout' }];
 	rememberChips(key, chips);
 	expect(readChips(key)).toEqual(chips);
@@ -156,4 +158,34 @@ it('rejects stale, corrupt or ambiguous saved chips before replacing a live sear
 		])
 	])
 		expect(typeof restoreSavedChips(query, schema)).toBe('string');
+});
+
+it('gives stored attribute values back as they were, and trims only typed ones', () => {
+	const trimming: Schema = {
+		...schema,
+		attributes: attributeConfig([], { operators: keyOperatorOptions })
+	};
+	const chips: Chip[] = [{ kind: 'attr', key: 'tenant', op: '=', value: ' api ' }];
+	const typed = asQuery(chips, trimming);
+	const stored = asQuery(chips, trimming, {}, true);
+	if (typeof typed === 'string' || typeof stored === 'string') throw Error();
+	expect(typed.attributes[0].value).toBe('api');
+	expect(stored.attributes[0].value).toBe(' api ');
+	const saved = restoreSavedChips(savedChipQuery(chips), trimming);
+	if (typeof saved === 'string') throw Error(saved);
+	expect(saved.result.attributes[0].value).toBe(' api ');
+});
+
+it('accepts a value outside the known options only for a searchable select', () => {
+	const chips: Chip[] = [{ kind: 'field', key: 'model', value: 'old-model' }];
+	const model = {
+		kind: 'select' as const,
+		key: 'model',
+		label: 'Model',
+		options: [{ value: 'new', label: 'new' }]
+	};
+	expect(typeof asQuery(chips, { ...schema, fields: [model] })).toBe('string');
+	const applied = asQuery(chips, { ...schema, fields: [{ ...model, searchable: true }] });
+	if (typeof applied === 'string') throw Error(applied);
+	expect(applied.values.model).toBe('old-model');
 });

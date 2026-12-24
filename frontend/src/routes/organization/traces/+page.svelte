@@ -110,7 +110,14 @@
 			maxKey: 'maxMs',
 			unit: 'ms'
 		},
-		{ kind: 'text', key: 'service', label: m.org_traces_filter_service() },
+		{
+			kind: 'text',
+			key: 'service',
+			examples: [
+				...new Set(traces.flatMap((trace) => trace.parts.map((part) => part.serviceName)))
+			].filter(Boolean),
+			label: m.org_traces_filter_service()
+		},
 		traceIdField('traceId', m.org_traces_trace_hint())
 	]);
 

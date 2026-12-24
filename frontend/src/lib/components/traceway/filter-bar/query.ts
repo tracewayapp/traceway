@@ -107,7 +107,9 @@ export function inPreviousOrder(chips: Chip[], previous: readonly Chip[]) {
 export function asQuery(
 	chips: readonly Chip[],
 	schema: Schema,
-	options: Record<string, FilterOption[]> = {}
+	options: Record<string, FilterOption[]> = {},
+	// Stored chips were normalized when they were typed. A value taken from a row may end in a space.
+	stored = false
 ): FilterApply | string {
 	const { fields, attributes, showSearch } = schema;
 	const result: FilterApply = { search: '', values: clearedValues(fields, {}), attributes: [] };
@@ -122,7 +124,9 @@ export function asQuery(
 			const original = attributes.filters.find(
 				(a) => a.key === c.key && a.value === c.value && filterOperator(a) === c.op
 			);
-			result.attributes.push(original ?? parsed);
+			result.attributes.push(
+				original ?? (stored && !parsed.exists ? { ...parsed, value: c.value } : parsed)
+			);
 			continue;
 		}
 		if (seen.has(c.kind + c.key)) return m.shell_filter_attr_error_duplicate();

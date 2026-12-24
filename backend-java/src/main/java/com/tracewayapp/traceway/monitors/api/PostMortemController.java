@@ -16,6 +16,7 @@ import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -82,7 +83,7 @@ public final class PostMortemController {
         List<String> tags = validate(request);
         validateIncident(tx, scope, request.incidentId());
         int userId = AuthContext.userId(c);
-        Instant now = Instant.now();
+        Instant now = now();
         PostMortem document = new PostMortem(0, scope.organizationId(), scope.projectId(), request.incidentId(), request.title(),
                 request.contentMd(), tags, userId, userId, now, now);
         int[] id = {0};
@@ -106,7 +107,7 @@ public final class PostMortemController {
         List<String> changes = changes(saved, request, tags);
         if (!changes.isEmpty()) {
             int userId = AuthContext.userId(c);
-            Instant now = Instant.now();
+            Instant now = now();
             onePerIncident(() -> PostMortemRepository.get().update(tx, new PostMortem(id, saved.organizationId(), saved.projectId(),
                     request.incidentId(), request.title(), request.contentMd(), tags, saved.createdBy(), userId, saved.createdAt(), now)));
             PostMortemRepository.get().recordEvent(tx, new PostMortem.Event(0, id, userId, PostMortem.Event.UPDATED, changes, now));
@@ -210,5 +211,10 @@ public final class PostMortemController {
 
     private static Refusal notFound() {
         return Refusal.notFound("Post-mortem not found");
+    }
+
+    /** As PostgreSQL stores it, so the revision a create answers with is the one a later update compares. */
+    private static Instant now() {
+        return Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
 }

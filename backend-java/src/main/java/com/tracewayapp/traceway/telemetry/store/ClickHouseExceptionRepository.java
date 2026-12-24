@@ -15,7 +15,7 @@ public final class ClickHouseExceptionRepository implements ExceptionRepository 
     public void insert(List<ExceptionStackTrace> exceptions) {
         ClickHouseInserts.insert(INSERT, exceptions, e -> new Object[] {
             e.id(), e.projectId(), e.traceId(), e.spanId(), e.traceType(), e.exceptionHash(), e.stackTrace(),
-            e.recordedAt(), SqliteInserts.json(e.attributes()), e.appVersion(), e.serverName(), e.isMessage(),
+            e.recordedAt(), EmbeddedTables.json(e.attributes()), e.appVersion(), e.serverName(), e.isMessage(),
             e.sessionId(),
         });
     }

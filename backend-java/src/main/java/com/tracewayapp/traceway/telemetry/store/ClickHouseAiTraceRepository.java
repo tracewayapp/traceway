@@ -19,9 +19,9 @@ public final class ClickHouseAiTraceRepository implements AiTraceRepository {
             t.id(), t.projectId(), t.recordedAt(), t.duration(), t.statusCode(), t.model(), t.responseModel(),
             t.provider(), t.operation(), t.inputTokens(), t.outputTokens(), t.totalTokens(), t.cachedTokens(),
             t.reasoningTokens(), t.inputCost(), t.outputCost(), t.totalCost(), t.traceName(), t.userId(),
-            t.finishReason(), t.serverName(), t.appVersion(), t.storageKey(), SqliteInserts.json(t.attributes()),
+            t.finishReason(), t.serverName(), t.appVersion(), t.storageKey(), EmbeddedTables.json(t.attributes()),
             t.traceId(), t.spanId(), t.parentSpanId(), t.isRoot(), t.conversationId(), t.toolCallCount(),
-            SqliteInserts.csv(t.toolNames()), t.flagged(), SqliteInserts.csv(t.flaggedTerms()),
+            EmbeddedTables.csv(t.toolNames()), t.flagged(), EmbeddedTables.csv(t.flaggedTerms()),
         });
     }
 }

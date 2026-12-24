@@ -15,7 +15,7 @@ public final class ClickHouseTaskRepository implements TaskRepository {
     public void insert(List<Task> tasks) {
         ClickHouseInserts.insert(INSERT, tasks, t -> new Object[] {
             t.id(), t.projectId(), t.taskName(), t.duration(), t.recordedAt(), t.clientIP(),
-            SqliteInserts.json(t.attributes()), t.appVersion(), t.serverName(), t.traceId(), t.spanId(),
+            EmbeddedTables.json(t.attributes()), t.appVersion(), t.serverName(), t.traceId(), t.spanId(),
             t.parentSpanId(), t.isRoot(),
         });
     }

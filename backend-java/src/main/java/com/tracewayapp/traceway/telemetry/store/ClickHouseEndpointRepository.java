@@ -15,7 +15,7 @@ public final class ClickHouseEndpointRepository implements EndpointRepository {
     public void insert(List<Endpoint> endpoints) {
         ClickHouseInserts.insert(INSERT, endpoints, e -> new Object[] {
             e.id(), e.projectId(), e.endpoint(), e.duration(), e.recordedAt(), e.statusCode(), e.bodySize(), e.clientIP(),
-            SqliteInserts.json(e.attributes()), e.appVersion(), e.serverName(), e.traceId(), e.spanId(),
+            EmbeddedTables.json(e.attributes()), e.appVersion(), e.serverName(), e.traceId(), e.spanId(),
             e.parentSpanId(), e.isStream(), e.isRoot(),
         });
     }

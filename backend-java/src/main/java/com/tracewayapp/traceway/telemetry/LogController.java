@@ -3,9 +3,11 @@ package com.tracewayapp.traceway.telemetry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.http.binding.Max;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.read.ChartBinning;
 import com.tracewayapp.traceway.telemetry.read.Charts;
@@ -62,9 +64,10 @@ final class LogController {
         List<LogSearch.Attribute> attributeFilters();
     }
 
-    record LogPaginationParams(@Min(1) int page, @Min(1) @Max(500) int pageSize) {}
+    record LogPaginationParams(@GoType("int") @Min(1) long page, @Min(1) @Max(500) int pageSize) {}
 
-    record LogSearchRequest(Instant fromDate, Instant toDate, String search, String searchType, @Min(0) @Max(255) int minSeverity,
+    @GoType("controllers.request")
+    record LogSearchRequest(Instant fromDate, Instant toDate, String search, String searchType, @IntSize(IntSize.Type.UINT8) int minSeverity,
                             String serviceName, String traceId, boolean wholeTrace, String spanId, String scopeName, String body,
                             List<LogSearch.Attribute> attributeFilters, String orderBy, String sortDirection,
                             LogPaginationParams pagination) implements Filter {
@@ -75,8 +78,9 @@ final class LogController {
         }
     }
 
+    @GoType("controllers.request")
     record LogHistogramRequest(Instant fromDate, Instant toDate, String search, String searchType,
-                               @Min(0) @Max(255) int minSeverity, String serviceName, String traceId, boolean wholeTrace,
+                               @IntSize(IntSize.Type.UINT8) int minSeverity, String serviceName, String traceId, boolean wholeTrace,
                                String spanId, String scopeName, String body, List<LogSearch.Attribute> attributeFilters,
                                int maxBuckets) implements Filter {
         LogHistogramRequest {
@@ -87,8 +91,9 @@ final class LogController {
 
     record AttributeRef(String scope, String key) {}
 
+    @GoType("controllers.request")
     record LogAttributeChartRequest(Instant fromDate, Instant toDate, String search, String searchType,
-                                    @Min(0) @Max(255) int minSeverity, String serviceName, String traceId, boolean wholeTrace,
+                                    @IntSize(IntSize.Type.UINT8) int minSeverity, String serviceName, String traceId, boolean wholeTrace,
                                     String spanId, String scopeName, String body, List<LogSearch.Attribute> attributeFilters,
                                     AttributeRef attribute, int maxBuckets, int bins) implements Filter {
         LogAttributeChartRequest {

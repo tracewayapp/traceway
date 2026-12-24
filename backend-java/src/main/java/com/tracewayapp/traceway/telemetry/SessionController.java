@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.telemetry;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.sdkconfig.SdkConfigRepository;
@@ -37,7 +38,7 @@ final class SessionController {
     private static final int MAX_TRIGGER_ID = 64;
 
     /** @param ruleId narrows the list to sessions recorded by a trigger of that Data Collection rule */
-    record SessionSearchRequest(String triggerId, long ruleId, Instant fromDate, Instant toDate, String orderBy,
+    record SessionSearchRequest(String triggerId, @GoType("int") long ruleId, Instant fromDate, Instant toDate, String orderBy,
                                 String sortDirection, String search, List<AttributeFilter> attributeFilters,
                                 Pagination.Body pagination) {
         SessionSearchRequest {

@@ -20,6 +20,7 @@ import com.tracewayapp.traceway.queries.promql.parser.Grammar.Symbol;
 import com.tracewayapp.traceway.queries.text.GoDuration;
 import com.tracewayapp.traceway.queries.text.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoRegex;
+import com.tracewayapp.traceway.queries.text.GoMath;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.util.ArrayList;
 import java.util.List;
@@ -485,7 +486,7 @@ public final class PromqlParser implements Grammar.Actions {
             return 0;
         }
         double nanos = n.value * 1e9;
-        return (long) Math.copySign(Math.floor(Math.abs(nanos) + 0.5), nanos);
+        return GoMath.toLong(GoMath.round(nanos));
     }
 
     private static NumberLiteral signedValue(Item sign, NumberLiteral n) {

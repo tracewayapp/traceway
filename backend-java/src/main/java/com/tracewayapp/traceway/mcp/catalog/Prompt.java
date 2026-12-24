@@ -12,7 +12,8 @@ import java.util.function.UnaryOperator;
  * A prompt with one argument; its JSON is the entry of {@code prompts/list}. The text ends with the playbook the prompt
  * teaches, so the two cannot drift apart.
  */
-public record Prompt(List<Argument> arguments, String description, String name, String title, @JsonIgnore UnaryOperator<String> text) {
+public record Prompt(List<Argument> arguments, String description, String name, String title,
+        @JsonIgnore UnaryOperator<String> text) {
 
     public record Argument(String name, String description, @OmitEmpty boolean required) {}
 

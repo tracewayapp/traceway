@@ -5,10 +5,10 @@ import java.util.List;
 /** One page of rows and how many there are in all. Null rows are the JSON {@code null} the API answers for none. */
 public record Page<T>(List<T> rows, long total) {
     /** Which page of how many rows was asked for. */
-    public record Request(int number, int size) {
+    public record Request(long number, int size) {
         /** Negative for a page before the first. */
         public long offset() {
-            return (number - 1L) * size;
+            return (number - 1) * size;
         }
     }
 

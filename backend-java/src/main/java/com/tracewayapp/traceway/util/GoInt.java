@@ -4,8 +4,20 @@ package com.tracewayapp.traceway.util;
 public final class GoInt {
     /** Text that is no such number; the message is what {@code strconv.NumError} prints. */
     public static final class NumberException extends Exception {
-        private NumberException(String function, String text, String problem) {
+        private final long nearest;
+
+        private NumberException(String function, String text, String problem, long nearest) {
             super("strconv." + function + ": parsing " + GoQuote.quote(text) + ": " + problem);
+            this.nearest = nearest;
+        }
+
+        private static NumberException syntax(String function, String text) {
+            return new NumberException(function, text, "invalid syntax", 0);
+        }
+
+        /** The number Go returns beside the error: the largest or smallest one when the text is out of range, else 0. */
+        public long nearest() {
+            return nearest;
         }
     }
 
@@ -16,22 +28,23 @@ public final class GoInt {
         String function = "ParseInt";
         boolean negative = text.startsWith("-");
         String digits = negative || text.startsWith("+") ? text.substring(1) : text;
-        long value = magnitude(function, text, digits, base);
+        long limit = negative ? Long.MIN_VALUE : Long.MAX_VALUE;
+        long value = magnitude(function, text, digits, base, limit);
         // The magnitude is unsigned: only -2^63 may use the top bit.
         if (value < 0 && !(negative && value == Long.MIN_VALUE)) {
-            throw new NumberException(function, text, "value out of range");
+            throw new NumberException(function, text, "value out of range", limit);
         }
         return negative ? -value : value;
     }
 
     /** The unsigned value, in the bits of a long. */
     public static long parseUnsigned(String text, int base) throws NumberException {
-        return magnitude("ParseUint", text, text, base);
+        return magnitude("ParseUint", text, text, base, -1);
     }
 
-    private static long magnitude(String function, String text, String digits, int base) throws NumberException {
+    private static long magnitude(String function, String text, String digits, int base, long limit) throws NumberException {
         if (digits.isEmpty()) {
-            throw new NumberException(function, text, "invalid syntax");
+            throw NumberException.syntax(function, text);
         }
         int radix = base;
         int start = 0;
@@ -49,16 +62,16 @@ public final class GoInt {
             }
             int digit = c < 0x80 ? Character.digit(c, 36) : -1;
             if (digit < 0 || digit >= radix) {
-                throw new NumberException(function, text, "invalid syntax");
+                throw NumberException.syntax(function, text);
             }
             if (Long.compareUnsigned(value, Long.divideUnsigned(-1L, radix)) > 0
                     || Long.compareUnsigned(value * radix + digit, value * radix) < 0) {
-                throw new NumberException(function, text, "value out of range");
+                throw new NumberException(function, text, "value out of range", limit);
             }
             value = value * radix + digit;
         }
         if (underscores && !underscoresSeparateDigits(digits)) {
-            throw new NumberException(function, text, "invalid syntax");
+            throw NumberException.syntax(function, text);
         }
         return value;
     }

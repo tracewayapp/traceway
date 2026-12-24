@@ -109,7 +109,7 @@ public final class SqlPostMortemRepository implements PostMortemRepository {
     }
 
     @Override
-    public List<PostMortem.ListItem> list(Handle tx, Filter filter, int limit, int offset) {
+    public List<PostMortem.ListItem> list(Handle tx, Filter filter, int limit, long offset) {
         return bindFilter(tx.createQuery("SELECT " + LIST_COLUMNS + NAMES + matching(filter)
                 + " ORDER BY pm.updated_at DESC, pm.id DESC LIMIT :limit OFFSET :offset"), filter)
                 .bind("limit", limit).bind("offset", offset).mapTo(PostMortem.ListItem.class).list();

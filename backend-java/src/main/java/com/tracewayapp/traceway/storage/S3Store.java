@@ -38,11 +38,15 @@ final class S3Store implements ObjectStore {
     private final String prefix;
     private final String region;
     private final AwsCredentials credentials;
-    private final HttpClient client = new HttpClient(HttpClient.Options.DEFAULT.withRedirects(false));
+    private final HttpClient client;
+    /** By when every call has to be over, on the clock of {@link System#nanoTime}; null for no such limit. */
+    private final Long deadline;
 
     S3Store(String bucket, String region, String endpoint, AwsCredentials credentials) {
         this.region = region;
         this.credentials = credentials;
+        client = new HttpClient(HttpClient.Options.DEFAULT.withRedirects(false));
+        deadline = null;
         if (!endpoint.isEmpty()) {
             prefix = endpoint.replaceFirst("/+$", "") + "/" + escape(bucket) + "/";
         } else if (bucket.indexOf('.') >= 0) {
@@ -51,6 +55,28 @@ final class S3Store implements ObjectStore {
         } else {
             prefix = "https://" + bucket + ".s3." + region + ".amazonaws.com/";
         }
+    }
+
+    private S3Store(S3Store store, Duration limit) {
+        prefix = store.prefix;
+        region = store.region;
+        credentials = store.credentials;
+        client = store.client;
+        deadline = System.nanoTime() + limit.toNanos();
+    }
+
+    @Override
+    public ObjectStore within(Duration limit) {
+        return new S3Store(this, limit);
+    }
+
+    /** How long the next attempt may take; zero when no time is left. */
+    private Duration attemptTimeout() {
+        if (deadline == null) {
+            return ATTEMPT_TIMEOUT;
+        }
+        long left = Math.max(0, deadline - System.nanoTime());
+        return left < ATTEMPT_TIMEOUT.toNanos() ? Duration.ofNanos(left) : ATTEMPT_TIMEOUT;
     }
 
     @Override
@@ -102,11 +128,11 @@ final class S3Store implements ObjectStore {
             try {
                 Answer a = attempt(method, key, headers, body);
                 boolean transientError = a.status() == 429 || a.status() >= 500 && a.status() != 501;
-                if (!transientError || attempt == ATTEMPTS) {
+                if (!transientError || attempt == ATTEMPTS || attemptTimeout().isZero()) {
                     return a;
                 }
             } catch (HttpClient.RequestException e) {
-                if (attempt == ATTEMPTS) {
+                if (attempt == ATTEMPTS || attemptTimeout().isZero()) {
                     throw e;
                 }
             }
@@ -125,7 +151,7 @@ final class S3Store implements ObjectStore {
         // Asked for as stored: a signed transfer must not be decoded on the way.
         request.headers().set("Accept-Encoding", "identity");
         AwsSignature.sign(request, credentials.get(), region, Instant.now());
-        try (CallContext ctx = CallContext.withTimeout(ATTEMPT_TIMEOUT);
+        try (CallContext ctx = CallContext.withTimeout(attemptTimeout());
              HttpClient.Response response = client.send(ctx, request)) {
             return new Answer(response.status(), response.body().readAllBytes());
         }

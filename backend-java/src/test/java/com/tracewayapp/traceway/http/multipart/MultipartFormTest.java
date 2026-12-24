@@ -105,9 +105,20 @@ class MultipartFormTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "multipart/mixed; boundary=test", "multipart/form-data", "multipart/form-data; boundary=\"\"",
-            "multipart/form-data; boundary", "text"})
+            "multipart/form-data; boundary", "text", "multipart/form-data; boundary=test; boundary=other",
+            "multipart/form-data; boundary*=UTF-8''test", "multipart/form-data; boundary*0=te; boundary*1=st"})
     void refusesOtherTypes(String type) {
         assertThrows(MultipartException.class, () -> parse(type, file("a", "x") + END));
+    }
+
+    /** Only a second boundary is a contradiction; other parameters are nobody's business. */
+    @ParameterizedTest
+    @ValueSource(strings = {"multipart/form-data; boundary=test; boundary=test", "multipart/form-data; charset=a; charset=b; boundary=test",
+            "multipart/form-data; boundary*=UTF-8''other; boundary=test", "Multipart/Form-Data ; BOUNDARY = \"test\" ;"})
+    void readsTypesWithRepeatedParameters(String type) throws Exception {
+        try (MultipartForm form = parse(type, file("a", "x") + END)) {
+            assertEquals(1, form.files("files").size());
+        }
     }
 
     @ParameterizedTest

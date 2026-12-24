@@ -4,11 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
+import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRule;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.model.HistogramCell;
-import com.tracewayapp.traceway.telemetry.store.SqliteMetricHistogramRepository;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -17,17 +19,25 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The scenarios of {@code metric_histogram_sqlite_test.go}. */
+@OnEmbeddedStores
+@ExtendWith(ClosesDatabases.class)
 class HistogramRulesTest {
     private static final String LCP = "browser.web_vital.lcp";
     private TestServer server;
+    private final Storage storage;
     private int channel;
+
+    HistogramRulesTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void start(@TempDir Path dir) throws Exception {
-        server = new TestServer(dir, Map.of());
+        server = new TestServer(storage, dir, Map.of());
         channel = server.channel("slack", "{\"webhookUrl\":\"https://hooks.example.com/x\"}");
     }
 
@@ -36,7 +46,7 @@ class HistogramRulesTest {
         for (int i = 0; i < n; i++) {
             h.observe(value, 1);
         }
-        new SqliteMetricHistogramRepository().insertCells(
+        MetricHistogramRepository.get().insertCells(
                 List.of(new HistogramCell(server.project, metric, at.truncatedTo(ChronoUnit.MINUTES), dims, h)));
     }
 

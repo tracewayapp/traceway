@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.multipart.MultipartForm;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.util.GoPath;
 
@@ -21,7 +23,7 @@ public final class SourceMapController {
 
     /** Files of other kinds are skipped, so a whole build directory can be sent. */
     public static void upload(Ctx c) {
-        try (MultipartForm form = UploadForm.read(c, UploadForm.MAX_BYTES)) {
+        try (MultipartForm form = read(c)) {
             if (form == null) {
                 return;
             }
@@ -30,6 +32,18 @@ public final class SourceMapController {
                 c.json(400, GoJson.error("No files uploaded"));
                 return;
             }
+            store(c, files);
+        }
+    }
+
+    private static MultipartForm read(Ctx c) {
+        try (TracedSpan _ = Monitoring.startSpan("reading source map upload")) {
+            return UploadForm.read(c, UploadForm.MAX_BYTES);
+        }
+    }
+
+    private static void store(Ctx c, List<MultipartForm.File> files) {
+        try (TracedSpan span = Monitoring.startSpan("storing source map upload").set("upload.file_count", files.size())) {
             List<MultipartForm.File> accepted = files.stream()
                     .filter(file -> EXTENSIONS.contains(GoPath.extension(file.name()))).toList();
             for (MultipartForm.File file : accepted) {
@@ -38,13 +52,11 @@ public final class SourceMapController {
                     return;
                 }
             }
-            try {
-                new SourceMapUpload(AuthContext.projectId(c), ObjectStore.get()).store(accepted);
-            } catch (IOException e) {
-                c.abortWithError(500, e);
-                return;
-            }
+            span.set("upload.store_concurrency", SourceMapUpload.CONCURRENCY);
+            new SourceMapUpload(AuthContext.projectId(c), ObjectStore.get()).store(accepted);
             c.json(200, Map.of("uploaded", accepted.size()));
+        } catch (IOException e) {
+            c.abortWithError(500, e);
         }
     }
 }

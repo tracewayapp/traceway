@@ -213,10 +213,10 @@ public final class SyntheticCheckController {
         if (!RESULT_FILTERS.contains(request.status())) {
             throw Refusal.badRequest("Invalid status filter");
         }
-        int page = request.pagination().page();
+        long page = request.pagination().page();
         int pageSize = request.pagination().pageSize();
         CheckResultRepository.Page found = CheckResultRepository.get()
-                .findByCheck(projectId, id, range.from(), range.to(), request.status(), page, pageSize);
+                .findByCheck(projectId, id, range.from(), range.to(), request.status(), Math.clamp(page, 1, Integer.MAX_VALUE), pageSize);
         c.json(200, new Pagination.Response<>(found.entries(), Pagination.of(page, pageSize, found.total())));
     }
 

@@ -73,14 +73,7 @@ public final class GoText {
 
     /** {@code strconv.Atoi}: null when Go returns an error. */
     public static Integer atoi(String s) {
-        if (!s.matches("[+-]?[0-9]+")) {
-            return null;
-        }
-        try {
-            return Integer.valueOf(s);
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        return GoFormat.atoi(s);
     }
 
     /** {@code strconv.Quote}, the {@code %q} verb. */

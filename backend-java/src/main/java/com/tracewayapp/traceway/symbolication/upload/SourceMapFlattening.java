@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.symbolication.upload.SourceMapRepository.StoredM
 import com.tracewayapp.traceway.util.GoPath;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
@@ -18,6 +19,9 @@ import java.util.UUID;
  * sourcemapbackfill}). A project that fails is tried again at the next start.
  */
 public final class SourceMapFlattening {
+    /** So that a store that hangs does not hold up the projects behind it. */
+    private static final Duration TIME_PER_FILE = Duration.ofSeconds(15);
+
     private final SourceMapRepository maps;
     private final ObjectStore store;
 
@@ -57,7 +61,7 @@ public final class SourceMapFlattening {
                 String name = GoPath.base(file.fileName());
                 String key = SymbolKeys.sourceMap(projectId, name);
                 if (seen.add(name) && !key.equals(file.storageKey())) {
-                    copyUnlessThere(file.storageKey(), key);
+                    copyUnlessThere(store.within(TIME_PER_FILE), file.storageKey(), key);
                     UploadListener.get().sourceMapStored(projectId, name);
                 }
             }
@@ -73,7 +77,7 @@ public final class SourceMapFlattening {
     }
 
     /** A file that is there already is a newer upload; one whose original is gone has nothing left to copy. */
-    private void copyUnlessThere(String from, String to) throws IOException {
+    private static void copyUnlessThere(ObjectStore store, String from, String to) throws IOException {
         try {
             store.read(to);
         } catch (ObjectStore.NotFoundException e) {

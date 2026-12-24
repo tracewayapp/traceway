@@ -12,9 +12,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 /** Searches match the text as written, wildcards and escape characters included. */
+@ExtendWith(ClosesDatabases.class)
 class SearchTest {
     private static final List<String> SUBJECTS = List.of("disk 90% full", "disk 90 full", "rate_limit", "rateXlimit", "stop!",
             "path C:\\temp", "\u00c9CART", "plain");

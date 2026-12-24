@@ -13,7 +13,12 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Registers the metrics uploads carry. Names this process has seen before cost no query. */
 public final class MetricRegistrar {
-    private record Key(UUID projectId, String name) {}
+    /** A name known as a gauge is looked at again when it arrives as a distribution, which changes its row. */
+    private record Key(UUID projectId, String name, boolean histogram) {
+        static Key of(UUID projectId, MetricRegistration metric) {
+            return new Key(projectId, metric.name(), metric.type().equals(MetricRegistration.HISTOGRAM));
+        }
+    }
 
     private static final Set<Key> KNOWN = ConcurrentHashMap.newKeySet();
 
@@ -40,7 +45,7 @@ public final class MetricRegistrar {
     }
 
     private static List<MetricRegistration> unseen(UUID projectId, List<MetricRegistration> metrics) {
-        return metrics.stream().filter(metric -> !KNOWN.contains(new Key(projectId, metric.name()))).toList();
+        return metrics.stream().filter(metric -> !KNOWN.contains(Key.of(projectId, metric))).toList();
     }
 
     private static void store(UUID projectId, List<MetricRegistration> metrics) {
@@ -49,7 +54,7 @@ public final class MetricRegistrar {
                 metrics.forEach(metric -> register(tx, projectId, metric));
                 return null;
             });
-            metrics.forEach(metric -> KNOWN.add(new Key(projectId, metric.name())));
+            metrics.forEach(metric -> KNOWN.add(Key.of(projectId, metric)));
         } catch (RuntimeException e) {
             Log.error("failed to auto-register metrics", e);
         }

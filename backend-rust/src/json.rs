@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{
-    Value,
+    Map, Value,
     ser::{CompactFormatter, Formatter, Serializer},
 };
 
@@ -15,6 +15,22 @@ where
     T: Deserialize<'de> + Default,
 {
     Option::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
+/// Reads an object, such as the settings of a monitor or a channel, in which a `null` member is one
+/// that was left out.
+pub fn object<T: DeserializeOwned>(value: &Value) -> serde_json::Result<T> {
+    let mut members = Map::<String, Value>::deserialize(value)?;
+    members.retain(|_, value| !value.is_null());
+    serde_json::from_value(Value::Object(members))
+}
+
+/// The same for settings that may be left out altogether.
+pub fn object_or_default<T: DeserializeOwned + Default>(value: &Value) -> serde_json::Result<T> {
+    if value.is_null() {
+        return Ok(T::default());
+    }
+    object(value)
 }
 
 /// Reads what an SDK recorded. A script can cut a string through the middle of an emoji, and JSON

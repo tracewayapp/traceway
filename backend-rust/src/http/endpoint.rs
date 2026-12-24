@@ -14,7 +14,7 @@ use std::{marker::PhantomData, sync::Arc, time::Duration};
 use axum::{
     extract::{FromRequest, FromRequestParts, MatchedPath, RawPathParams, Request},
     handler::Handler,
-    http::request::Parts,
+    http::{header, request::Parts},
     response::{IntoResponse, Response},
 };
 
@@ -200,7 +200,7 @@ where
         parts.extensions.insert(self.body_limit);
         let args = Args::from_request(Request::from_parts(parts, body), &app)
             .await
-            .map_err(IntoResponse::into_response);
+            .map_err(|rejection| refusal(rejection.into_response()));
         let response = match args {
             Ok(args) => blocking(move || self.handler.call(args)).await?,
             Err(rejection) => rejection,
@@ -282,6 +282,16 @@ impl Target {
             organization: find("organizationId"),
             route,
         })
+    }
+}
+
+/// What axum's own extractors answer is plain text; a client reads the `error` of a JSON body.
+fn refusal(rejection: Response) -> Response {
+    match rejection.headers().get(header::CONTENT_TYPE) {
+        Some(kind) if kind.as_bytes().starts_with(b"text/plain") => {
+            err(rejection.status().as_u16(), "Invalid request parameters").into_response()
+        }
+        _ => rejection,
     }
 }
 

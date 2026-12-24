@@ -323,7 +323,7 @@ impl Parser {
                 ));
             };
             re = Some(
-                crate::query::go_regex::matcher(s)
+                crate::query::re2::matcher(s)
                     .map_err(|e| error(&t, format!("invalid regular expression {:?}: {e}", s)))?,
             );
         }

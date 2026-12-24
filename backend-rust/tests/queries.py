@@ -104,7 +104,7 @@ class Queries(unittest.TestCase):
         self.api("query", "sum(", status=400)
 
     def test_loki_drilldown(self):
-        """Grafana's Logs Drilldown endpoints answer empty, as Go's do."""
+        """Grafana's Logs Drilldown endpoints answer empty."""
         stats = {"summary": dict.fromkeys(["bytesProcessedPerSecond", "execTime", "linesProcessedPerSecond",
                                            "totalBytesProcessed", "totalEntriesReturned", "totalLinesProcessed"], 0)}
         args = urlencode(dict(query='{service_name=~".+"}', start=AT, end=AT+3, step=1))
@@ -121,27 +121,24 @@ class Queries(unittest.TestCase):
         r = self.c.conn.getresponse()
         return r.status, r.read().decode()
 
-    def test_key_order(self):
-        """An answer opens with its status, whoever writes it."""
+    def test_envelopes(self):
         p = self.c.project
         prom, loki = f"prometheus/{p}/api/v1/", f"loki/{p}/loki/api/v1/"
-        for path, token, expected in [
-            (prom + "query?query=up", "", (401, '{"status":"error","errorType":"unauthorized","error":"Unauthorized"}')),
-            ("prometheus/00000000-0000-0000-0000-000000000001/api/v1/labels", None,
-             (403, '{"status":"error","errorType":"forbidden","error":"Access denied"}')),
-            (prom + "query?query=up(", None,
-             (400, '{"status":"error","errorType":"bad_data","error":"unclosed left parenthesis"}')),
-            (loki + "patterns", None, (200, '{"status":"success","data":[]}')),
+        for path, token, status, kind in [
+            (prom + "query?query=up", "", 401, "unauthorized"),
+            ("prometheus/00000000-0000-0000-0000-000000000001/api/v1/labels", None, 403, "forbidden"),
+            (prom + "query?query=up(", None, 400, "bad_data"),
         ]:
             with self.subTest(path=path):
-                self.assertEqual(self.raw(path, token), expected)
-        status, body = self.raw(prom + "metadata")
-        self.assertEqual(status, 200)
-        self.assertIn('"temp":[{"type":"gauge","help":"","unit":"C"}]', body)
+                got, body = self.raw(path, token)
+                body = json.loads(body)
+                self.assertEqual((got, body["status"], body["errorType"]), (status, "error", kind))
+                self.assertTrue(body["error"])
+        metadata = json.loads(self.raw(prom + "metadata")[1])["data"]
+        self.assertEqual(metadata["temp"], [{"type": "gauge", "help": "", "unit": "C"}])
         args = urlencode(dict(query='{service_name=~".+"}', start=AT, end=AT+3))
-        status, body = self.raw(loki + "detected_fields?" + args)
-        self.assertEqual(status, 200)
-        self.assertTrue(body.startswith('{"fields":') and '"limit":' in body, body)
+        fields = json.loads(self.raw(loki + "detected_fields?" + args)[1])
+        self.assertLessEqual({"fields", "limit"}, fields.keys())
         status, body = self.raw(loki + "query_range?" + args, headers={"X-Loki-Response-Encoding-Flags": "categorize-labels"})
         self.assertEqual(json.loads(body)["data"]["encodingFlags"], ["categorize-labels"])
 

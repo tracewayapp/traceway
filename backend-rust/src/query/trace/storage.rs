@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::internal;
 use crate::telemetry;
 
 /// What differs between the stores. `attribute` is a span attribute's stored
@@ -219,13 +220,6 @@ impl Select {
     }
 }
 
-fn storage_failed(e: impl std::fmt::Display) -> Error {
-    Error {
-        kind: ErrorType::Internal,
-        message: e.to_string(),
-    }
-}
-
 #[cfg(feature = "pgch")]
 fn read_row(r: &telemetry::Row) -> telemetry::Result<SpanRow> {
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -285,14 +279,14 @@ fn stream_rows(
     mut f: impl FnMut(SpanRow) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let (sql, args) = sel.sql(DIALECT);
-    let mut stmt = db.prepare(&sql).map_err(storage_failed)?;
+    let mut stmt = db.prepare(&sql).map_err(internal)?;
     let mut rows = stmt
         .query(telemetry::params_from_iter(
             args.into_iter().map(Arg::boxed),
         ))
-        .map_err(storage_failed)?;
-    while let Some(r) = rows.next().map_err(storage_failed)? {
-        f(read_row(r).map_err(storage_failed)?)?;
+        .map_err(internal)?;
+    while let Some(r) = rows.next().map_err(internal)? {
+        f(read_row(r).map_err(internal)?)?;
     }
     Ok(())
 }
@@ -342,15 +336,16 @@ pub fn stream_traces(
 /// Evaluates a metrics query over the stored spans.
 pub fn evaluate(
     db: &telemetry::Connection,
-    ctx: &Ctx,
-    req: MetricsRequest,
-    max_spans_read: usize,
+    timeout: Duration,
+    req: &MetricsRequest,
 ) -> Result<MetricsResult, Error> {
-    let mut m = Metrics::new(req)?;
+    let ctx = &Ctx::with_timeout(timeout);
+    let mut m = Metrics::new(*req)?;
     let sel = m.select();
-    stream_traces(db, ctx, &sel, &req.query.filters, max_spans_read, |t| {
+    stream_traces(db, ctx, &sel, &req.query.filters, MAX_SPANS_READ, |t| {
         m.observe_trace(ctx, t)
-    })?;
+    })
+    .map_err(|e| if ctx.done() { Ctx::late() } else { e })?;
     m.finish(ctx)
 }
 

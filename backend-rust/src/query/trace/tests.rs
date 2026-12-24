@@ -1137,14 +1137,14 @@ fn compare_cancellation() {
     let (q, mut store, tr, root) = compare_fixture();
     let m = q.metrics.as_ref().unwrap();
     let mut c = Comparison::new(m).unwrap();
-    let ctx = Ctx::background().with_cancel(Arc::new(AtomicBool::new(true)));
+    let ctx = Ctx::with_timeout(Duration::ZERO);
     let span = Bound {
         span: root,
         ..Bound::default()
     };
     let err = c.observe(&ctx, m, &mut store, &tr, span, 0);
     assert!(
-        matches!(&err, Err(e) if e.kind == ErrorType::Canceled) && store.series.is_empty(),
+        matches!(&err, Err(e) if e.status() == 504) && store.series.is_empty(),
         "error {err:?}, series {}",
         store.series.len()
     );
@@ -1244,8 +1244,8 @@ fn metric_budgets() {
                 .try_for_each(|t| m.observe_trace(&ctx, t))
                 .and_then(|()| m.finish(&ctx).map(|_| ()));
             assert_eq!(
-                result.map_err(|e| e.kind),
-                Err(ErrorType::Execution),
+                result.map_err(|e| e.status()),
+                Err(422),
                 "{text} with limits {points}, {series}"
             );
         }
@@ -1267,8 +1267,8 @@ fn trace_read_range() {
         (max - TimeDelta::seconds(1), max),
     ] {
         assert_eq!(
-            validate_range(start, end).map_err(|e| e.kind),
-            Err(ErrorType::BadData),
+            validate_range(start, end).map_err(|e| e.status()),
+            Err(400),
             "{start} {end}"
         );
     }

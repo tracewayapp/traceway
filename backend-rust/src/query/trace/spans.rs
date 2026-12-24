@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::internal;
 use prost::Message;
 
 pub(super) const MISSING_ROOT_SERVICE: &str = "<root span not yet received>";
@@ -127,9 +128,11 @@ pub struct SpanRow {
 }
 
 fn decode_span(row: &SpanRow) -> Result<Span, Error> {
-    let internal = |reason: &str| Error {
-        kind: ErrorType::Internal,
-        message: format!("span {} of trace {}: {reason}", row.span_id, row.trace_id),
+    let internal = |reason: &str| {
+        internal(format!(
+            "span {} of trace {}: {reason}",
+            row.span_id, row.trace_id
+        ))
     };
     let mut rs = pb::ResourceSpans::decode(row.payload.as_slice())
         .map_err(|_| internal("proto: cannot parse invalid wire-format data"))?;

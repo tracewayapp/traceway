@@ -240,7 +240,7 @@ The owner of a distributed exception is the closest promoted span on the parent 
 
 ## LogQL stream boundaries
 
-The extra Loki routes follow the Go logql branch at `0a266b230`. The time range for a stream is inclusive at the start and exclusive at the end. The storage predicate uses a strict lower and inclusive upper bound after subtracting one nanosecond from both endpoints. The storage drivers then determine the effective precision. SQLite retains nanosecond boundaries. DuckDB stores microseconds. The Go ClickHouse query binds the adjusted endpoints at whole seconds. A line 100 ns after a whole second can therefore be missing when the requested end is the next whole second. The Rust query reproduces this behavior.
+The time range of a stream is inclusive at the start and exclusive at the end. A range aggregation is the other way round: its windows are exclusive at the start and inclusive at the end. The storage predicate uses the second form for both, a strict lower and an inclusive upper bound, after subtracting one nanosecond from both endpoints of a stream. SQLite and ClickHouse compare whole nanoseconds. DuckDB stores microseconds, so its bounds are cut to them.
 
 `tests/log_templates.py` checks seven boundary pairs, including an empty range, and two directions over a 30-minute range. The first search window is five minutes and subsequent windows grow by a factor of four. With five matches and a limit of four, the two directions omit opposite ends of the result. The test compares which events were selected, independent of how the streams are ordered.
 

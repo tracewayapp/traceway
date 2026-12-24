@@ -1,29 +1,31 @@
-//! Go's regular expressions on the regex crate, with Go's error messages.
+//! Regular expressions in RE2 syntax, which is what the query languages and Grafana document. The
+//! regex crate reads a few of its constructs differently or not at all.
+
 use regex::Regex;
 
 pub(crate) fn compile(pattern: &str) -> Result<Regex, String> {
-    build(pattern, "", "")
-}
-/// As a label matcher: anchored at both ends, a dot matching a newline too.
-pub(crate) fn matcher(pattern: &str) -> Result<Regex, String> {
-    build(pattern, "^(?s:", ")$")
-}
-fn build(pattern: &str, open: &str, close: &str) -> Result<Regex, String> {
-    let translated = translate(pattern);
-    // On its own first, so that a pattern cannot close the group around it.
-    Regex::new(&translated)
-        .and_then(|re| match open {
-            "" => Ok(re),
-            _ => Regex::new(&format!("{open}{translated}{close}")),
-        })
-        .map_err(|e| {
-            let reason = reason(pattern, &translated, &e.to_string());
-            format!("error parsing regexp: {reason}")
-        })
+    Regex::new(&translate(pattern)).map_err(|e| refusal(pattern, &e))
 }
 
-// Go reads a brace that starts no repetition and a bracket inside a class
-// literally, \Q..\E and octal escapes, and its \d, \w, \s and \b know ASCII only.
+/// As a label matcher: anchored at both ends, and a dot matches a newline too.
+pub(crate) fn matcher(pattern: &str) -> Result<Regex, String> {
+    // On its own first, so that a pattern cannot close the group around it.
+    compile(pattern)?;
+    let anchored = format!("^(?s:{})$", translate(pattern));
+    Regex::new(&anchored).map_err(|e| refusal(pattern, &e))
+}
+
+fn refusal(pattern: &str, error: &regex::Error) -> String {
+    // The last line names the problem. Those before it point into the translated pattern, which
+    // nobody wrote.
+    let message = error.to_string();
+    let reason = message.lines().last().unwrap_or_default();
+    let reason = reason.strip_prefix("error: ").unwrap_or(reason);
+    format!("invalid regular expression {pattern:?}: {reason}")
+}
+
+/// Rewrites what RE2 reads literally (a brace that starts no repetition, a bracket inside a class),
+/// `\Q..\E`, octal escapes, and `\d`, `\w`, `\s` and `\b`, which know ASCII only.
 fn translate(pattern: &str) -> String {
     let chars: Vec<char> = pattern.chars().collect();
     let find = |from: usize, end: &[char]| {
@@ -111,54 +113,12 @@ fn translate(pattern: &str) -> String {
     out
 }
 
-fn reason(pattern: &str, translated: &str, message: &str) -> String {
-    let lines: Vec<&str> = message.lines().collect();
-    let reason = lines
-        .last()
-        .map_or(message, |line| line.strip_prefix("error: ").unwrap_or(line));
-    let marked = lines
-        .iter()
-        .find(|line| line.trim_start().starts_with('^') && line.trim().chars().all(|c| c == '^'))
-        .and_then(|line| {
-            let start = line
-                .chars()
-                .take_while(|c| *c == ' ')
-                .count()
-                .checked_sub(4)?;
-            let chars: Vec<char> = translated.chars().collect();
-            let end = (start + line.trim().len()).min(chars.len());
-            Some((
-                chars.get(start..end)?.iter().collect::<String>(),
-                chars.get(start..)?.iter().collect::<String>(),
-            ))
-        });
-    let (at, rest) = marked.unwrap_or_default();
-    match reason {
-        "unclosed group" => format!("missing closing ): `{pattern}`"),
-        "unopened group" => format!("unexpected ): `{pattern}`"),
-        "unclosed character class" => format!("missing closing ]: `{rest}`"),
-        "repetition operator missing expression" => {
-            format!("missing argument to repetition operator: `{at}`")
-        }
-        "incomplete escape sequence, reached end of pattern prematurely" => {
-            "trailing backslash at end of expression: ``".into()
-        }
-        "unrecognized escape sequence" | "backreferences are not supported" => {
-            format!("invalid escape sequence: `{at}`")
-        }
-        "invalid character class range, the start must be <= the end" => {
-            format!("invalid character class range: `{at}`")
-        }
-        _ => reason.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{compile, matcher};
 
     #[test]
-    fn reads_patterns_as_go_does() {
+    fn reads_re2_syntax() {
         for (pattern, text, found) in [
             (r#"{"a"#, r#"{"a":1}"#, true),
             ("a{,2}", "a{,2}", true),
@@ -187,14 +147,14 @@ mod tests {
         assert!(matcher("a.b|c").unwrap().is_match("a\nb"));
         assert!(!matcher("a|c").unwrap().is_match("ab"));
         for (pattern, reason) in [
-            ("a)(b", "unexpected ): `a)(b`"),
-            ("(a", "missing closing ): `(a`"),
-            ("a|*", "missing argument to repetition operator: `*`"),
-            ("[a", "missing closing ]: `[a`"),
-            (r"\1", r"invalid escape sequence: `\1`"),
+            ("a)(b", "unopened group"),
+            ("(a", "unclosed group"),
+            ("a|*", "repetition operator missing expression"),
+            ("[a", "unclosed character class"),
         ] {
-            let want = format!("error parsing regexp: {reason}");
+            let want = format!("invalid regular expression {pattern:?}: {reason}");
             assert_eq!(matcher(pattern).unwrap_err(), want);
         }
+        assert!(compile(r"\1").is_err());
     }
 }

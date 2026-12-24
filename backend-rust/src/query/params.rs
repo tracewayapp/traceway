@@ -66,6 +66,29 @@ pub fn timestamp(value: &str) -> Result<i64> {
         .map_err(|_| err(400, &format!("cannot parse {value:?} to a valid timestamp")))
 }
 
+/// A time as Loki clients send one, in nanoseconds: nanoseconds since 1970, seconds when it has a
+/// fraction or at most ten digits, or RFC 3339.
+pub fn nanoseconds(value: &str) -> Result<i64> {
+    let digits = value.trim_start_matches(['+', '-']);
+    let read = if let Ok(number) = value.parse::<i64>() {
+        match digits.len() {
+            ..=10 => number.checked_mul(1_000_000_000),
+            _ => Some(number),
+        }
+    } else if let Some((seconds, fraction)) = value.split_once('.')
+        && seconds.parse::<i64>().is_ok()
+    {
+        let is_fraction = fraction.bytes().all(|b| b.is_ascii_digit());
+        let joined = format!("{seconds}{fraction:0<9}");
+        let fits = is_fraction && (1..=9).contains(&fraction.len());
+        fits.then(|| joined.parse().ok()).flatten()
+    } else {
+        let time = DateTime::parse_from_rfc3339(value).ok();
+        time.and_then(|time| time.timestamp_nanos_opt())
+    };
+    read.ok_or_else(|| err(400, &format!("cannot parse {value:?} to a valid timestamp")))
+}
+
 /// A duration as Prometheus clients send one, seconds or `5m`, in nanoseconds.
 pub fn duration(value: &str) -> Result<i64> {
     let nanoseconds = match value.parse::<f64>() {
@@ -89,6 +112,21 @@ mod tests {
             1_700_000_000_000
         );
         assert!(timestamp("inf").is_err() && timestamp("yesterday").is_err());
+        for (text, read) in [
+            ("1.5", 1_500_000_000),
+            ("-1.5", -1_500_000_000),
+            ("-0.5", -500_000_000),
+            ("1700000000.123456789", 1_700_000_000_123_456_789),
+            ("-1700000000", -1_700_000_000_000_000_000),
+            ("+1700000000", 1_700_000_000_000_000_000),
+            ("17000000001", 17_000_000_001),
+            ("2024-01-01T00:00:00.000000001Z", 1_704_067_200_000_000_001),
+        ] {
+            assert_eq!(nanoseconds(text).unwrap(), read, "{text}");
+        }
+        for refused in ["", "1.1234567891", "1.", ".5", "1.x", "9999999999", "now"] {
+            assert!(nanoseconds(refused).is_err(), "{refused}");
+        }
         assert_eq!(duration("0.5").unwrap(), 500_000_000);
         assert_eq!(duration("1h30m").unwrap(), 5_400_000_000_000);
         assert_eq!(duration("5ms").unwrap(), 5_000_000);

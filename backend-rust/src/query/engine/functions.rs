@@ -1,404 +1,202 @@
-use super::*;
-use chrono::{Datelike, Timelike};
-use promql_parser::label::MatchOp;
+//! Functions of instant vectors and scalars.
 
-fn string(arg: &Expr) -> Result<&str> {
-    match arg {
-        Expr::StringLiteral(s) => Ok(&s.val),
-        Expr::Paren(p) => string(&p.expr),
+mod calendar;
+mod labels;
+mod over_time;
+
+use std::cmp::Ordering;
+
+use promql_parser::{
+    label::MatchOp,
+    parser::{Call, Expr, value::ValueType},
+};
+
+use super::eval::{Eval, Found, bare, unnamed};
+use crate::{
+    error::{Result, invalid, validation},
+    query::{Labels, Vector, promql::selector_of},
+};
+
+pub use labels::check_label;
+
+pub fn string(expr: &Expr) -> Result<&str> {
+    match bare(expr) {
+        Expr::StringLiteral(literal) => Ok(&literal.val),
         _ => Err(validation("expected string argument")),
     }
 }
-fn valid_label(name: &str) -> Result<()> {
-    if name.is_empty()
-        || name
-            .bytes()
-            .enumerate()
-            .any(|(i, b)| !(b == b'_' || b.is_ascii_alphabetic() || i > 0 && b.is_ascii_digit()))
-    {
-        return Err(validation("invalid label name"));
-    }
-    Ok(())
-}
-fn absent(arg: &Expr) -> Vector {
-    let mut labels = Labels::new();
-    let selector = match arg {
-        Expr::VectorSelector(v) => Some(v),
-        Expr::MatrixSelector(m) => Some(&m.vs),
-        _ => None,
-    };
-    if let Some(v) = selector {
-        let mut seen = BTreeSet::new();
-        for m in &v.matchers.matchers {
-            if m.name != "__name__"
-                && m.op == MatchOp::Equal
-                && !m.value.is_empty()
-                && seen.insert(&m.name)
-            {
-                labels.insert(m.name.clone(), m.value.clone());
-            } else {
-                labels.remove(&m.name);
-            }
-        }
-    }
-    vec![(labels, 1.)]
-}
-fn calendar(op: &str, x: f64) -> Result<f64> {
-    let Some(dt) = DateTime::from_timestamp(x.trunc() as i64, 0) else {
-        return Ok(f64::NAN);
-    };
-    Ok(match op {
-        "year" => dt.year() as f64,
-        "month" => dt.month() as f64,
-        "day_of_month" => dt.day() as f64,
-        "day_of_week" => dt.weekday().num_days_from_sunday() as f64,
-        "day_of_year" => dt.ordinal() as f64,
-        "hour" => dt.hour() as f64,
-        "minute" => dt.minute() as f64,
-        "days_in_month" => (28..=31)
-            .rev()
-            .find(|&n| dt.with_day(n).is_some())
-            .unwrap_or(28) as f64,
-        _ => return Err(validation(&format!("unsupported function {op}"))),
-    })
-}
-fn order(v: &mut Vector, descending: bool) {
-    v.sort_by(|(_, x), (_, y)| match (x.is_nan(), y.is_nan()) {
-        (true, false) => std::cmp::Ordering::Greater,
-        (false, true) => std::cmp::Ordering::Less,
-        _ if descending => y.total_cmp(x),
-        _ => x.total_cmp(y),
+
+/// Sorts by value, with NaN always at the end.
+pub fn order(vector: &mut Vector, descending: bool) {
+    vector.sort_by(|(_, a), (_, b)| match (a.is_nan(), b.is_nan()) {
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        _ if descending => b.total_cmp(a),
+        _ => a.total_cmp(b),
     });
 }
-impl Eval<'_> {
-    pub(super) fn scalar(&mut self, expr: &Expr, t: i64) -> Result<f64> {
-        let values = self.eval(expr, t)?;
-        Ok(if values.len() == 1 {
-            values[0].1
+
+/// What `absent` answers: 1, with the labels the selector asks for.
+fn absent(expr: &Expr) -> Found {
+    let mut labels = Labels::new();
+    let mut asked = vec![];
+    let selector = match expr {
+        Expr::VectorSelector(_) | Expr::MatrixSelector(_) => selector_of(expr),
+        _ => None,
+    };
+    for matcher in selector.iter().flat_map(|s| &s.matchers.matchers) {
+        let is_value = matcher.op == MatchOp::Equal && !matcher.value.is_empty();
+        if is_value && matcher.name != "__name__" && !asked.contains(&&matcher.name) {
+            asked.push(&matcher.name);
+            labels.insert(matcher.name.clone(), matcher.value.clone());
         } else {
-            f64::NAN
+            labels.remove(&matcher.name);
+        }
+    }
+    vec![(labels, 1.)].into()
+}
+
+impl Eval<'_> {
+    /// The number of an expression with exactly one, and NaN of any other.
+    pub fn scalar(&mut self, expr: &Expr, time: i64) -> Result<f64> {
+        Ok(only(&self.at(expr, time)?.numbers))
+    }
+
+    pub fn call(&mut self, call: &Call, time: i64) -> Result<Found> {
+        let name = call.func.name;
+        let seconds = time as f64 / 1000.;
+        let args: Vec<&Expr> = call.args.args.iter().map(|arg| bare(arg)).collect();
+        if name.starts_with("histogram_") {
+            return Ok(self.histogram_function(name, &args, time)?.into());
+        }
+        let Some(&first) = args.first() else {
+            return Ok(match name {
+                "time" => seconds,
+                "pi" => std::f64::consts::PI,
+                _ => calendar::function(name).ok_or_else(|| unsupported(name))?(seconds),
+            }
+            .into());
+        };
+        if let Some(range) = args
+            .iter()
+            .find(|arg| arg.value_type() == ValueType::Matrix)
+        {
+            return self.over_time(name, &args, range, time);
+        }
+        if let ("timestamp", Expr::VectorSelector(selector)) = (name, first) {
+            let (series, histograms) = self.last(selector, time)?;
+            let series = series.into_iter().map(|(m, points)| (m, points[0].0));
+            let histograms = histograms.into_iter().map(|(m, points)| (m, points[0].0));
+            let times = series.chain(histograms);
+            let times = times.map(|(m, at)| (unnamed(m), at as f64 / 1000.));
+            return Ok(times.collect::<Vector>().into());
+        }
+        let mut found = self.at(first, time)?;
+        Ok(match name {
+            "absent" if found.numbers.is_empty() && found.histograms.is_empty() => absent(first),
+            "absent" => Found::default(),
+            "scalar" => only(&found.numbers).into(),
+            "sort" | "sort_desc" => {
+                if !self.window.instant {
+                    self.notes.warn("sort is ineffective for range queries since results are always ordered by labels");
+                }
+                order(&mut found.numbers, name == "sort_desc");
+                found.numbers.into()
+            }
+            "label_join" | "label_replace" => labels::change(name, &args, found)?,
+            _ => {
+                let Some(function) = self.number_function(name, &args, time)? else {
+                    return Ok(Found::default());
+                };
+                let numbers = found.numbers.into_iter();
+                let changed = numbers.map(|(m, number)| (unnamed(m), function(number)));
+                changed.collect::<Vector>().into()
+            }
         })
     }
-    pub(super) fn group(
+
+    /// A function that changes each number on its own. `None` when it keeps none of them.
+    fn number_function(
         &mut self,
-        a: &parser::AggregateExpr,
-        mut values: Vector,
-        hists: &hist::Values,
-        t: i64,
-    ) -> Result<Vector> {
-        let op = a.op.to_string();
-        let param = a.param.as_deref();
-        let field = if op == "count_values" {
-            let name = string(param.ok_or_else(invalid)?)?;
-            valid_label(name)?;
-            Some(name)
-        } else {
-            None
+        name: &str,
+        args: &[&Expr],
+        time: i64,
+    ) -> Result<Option<Box<dyn Fn(f64) -> f64>>> {
+        let mut argument = |index: usize| match args.get(index) {
+            Some(arg) => self.scalar(arg, time).map(Some),
+            None => Ok(None),
         };
-        let parameter = if field.is_none()
-            && let Some(p) = param
-        {
-            self.scalar(p, t)?
-        } else {
-            0.
-        };
-        if op == "quantile" && !(values.is_empty() && hists.is_empty()) {
-            self.check_quantile(parameter);
-        }
-        if matches!(op.as_str(), "count" | "group") {
-            values.extend(hists.keys().map(|m| (m.clone(), 0.)))
-        } else if !hists.is_empty() && !matches!(op.as_str(), "sum" | "avg" | "count_values") {
-            self.inform(format_args!("ignored histogram in {op} aggregation"));
-        }
-        let mut groups = BTreeMap::<Labels, Vector>::new();
-        let texts = field.map(|_| hists.iter().map(|(m, h)| (m, hist::text(h))));
-        for (m, text) in texts.into_iter().flatten() {
-            let mut labels = m.clone();
-            grouped(&mut labels, a);
-            labels.extend(field.map(|field| (field.to_owned(), text)));
-            groups.entry(labels).or_default().push((m.clone(), 0.));
-        }
-        for (m, x) in values {
-            let mut labels = m.clone();
-            grouped(&mut labels, a);
-            labels.extend(field.map(|field| (field.to_owned(), number(x))));
-            groups.entry(labels).or_default().push((m, x));
-        }
-        let mut result = vec![];
-        for (labels, mut points) in groups {
-            if matches!(op.as_str(), "topk" | "bottomk") {
-                order(&mut points, op == "topk");
-                result.extend(points.into_iter().take(parameter as usize));
-                continue;
-            }
-            let values: Vec<_> = points.into_iter().map(|(_, x)| x).collect();
-            let x = match op.as_str() {
-                "count_values" => values.len() as f64,
-                "quantile" => quantile(parameter, values),
-                _ => aggregate(&op, &values)?,
-            };
-            result.push((labels, x));
-        }
-        Ok(result)
-    }
-    pub(super) fn function(&mut self, f: &parser::Call, t: i64) -> Result<Both> {
-        let op = f.func.name;
-        let floats = |v: Vector| Ok((v, hist::Values::new()));
-        if op.starts_with("histogram_") {
-            return floats(self.hist_function(f, t)?);
-        }
-        let args = &f.args.args;
-        let single = |x| floats(vec![(Labels::new(), x)]);
-        if args.is_empty() {
-            return single(match op {
-                "time" => t as f64 / 1000.,
-                "pi" => std::f64::consts::PI,
-                _ => calendar(op, t as f64 / 1000.)?,
-            });
-        }
-        let arg = bare(&args[0]);
-        let range = if op == "quantile_over_time" {
-            bare(&args[1])
-        } else {
-            arg
-        };
-        if matches!(
-            range,
-            Expr::MatrixSelector(_) | Expr::Subquery(_) | Expr::Extension(_)
-        ) {
-            let p = match op {
-                "quantile_over_time" => self.scalar(arg, t)?,
-                "predict_linear" => self.scalar(&args[1], t)?,
-                _ => 0.,
-            };
-            let Ranges {
-                floats: mut series,
-                mut hists,
-                end,
-                width,
-            } = self.matrix(range, t)?;
-            if op == "absent_over_time" {
-                return floats(if series.is_empty() && hists.is_empty() {
-                    absent(range)
-                } else {
-                    vec![]
-                });
-            }
-            if matches!(op, "present_over_time" | "count_over_time") {
-                for (labels, points) in std::mem::take(&mut hists) {
-                    let points = points.into_iter().map(|(at, _)| (at, 0.));
-                    series.entry(labels).or_default().extend(points)
-                }
-            }
-            if op == "quantile_over_time" && !series.is_empty() {
-                self.check_quantile(p)
-            }
-            let named = |labels: &Labels| labels.get("__name__").cloned();
-            let first = series.keys().next().and_then(named).filter(|name| {
-                !self.log
-                    && matches!(op, "rate" | "increase")
-                    && !["_total", "_sum", "_count", "_bucket"]
-                        .iter()
-                        .any(|suffix| name.ends_with(suffix))
-            });
-            if let Some(name) = first
-                && series.values().any(|points| !points.is_empty())
-            {
-                self.inform(format_args!("metric might not be a counter, name does not end in _total/_sum/_count/_bucket: {name:?}"));
-            }
-            let renamed = |mut labels: Labels| {
-                if self.log || !matches!(op, "first_over_time" | "last_over_time") {
-                    labels.remove("__name__");
-                }
-                labels
-            };
-            let (mut result, mut kept) = (vec![], hist::Values::new());
-            for (labels, points) in series {
-                if let Some(x) = range_value(op, &points, end, width, self.log, p)? {
-                    result.push((renamed(labels), x));
-                }
-            }
-            let mut counters = BTreeSet::new();
-            for (labels, points) in hists {
-                match hist::reduce(op, &points, end, width)? {
-                    Some(binary::Cell::Hist(h)) => {
-                        // Every stored distribution is read as a counter.
-                        let stored = match range {
-                            Expr::Subquery(s) => matches!(bare(&s.expr), Expr::VectorSelector(_)),
-                            _ => true,
-                        };
-                        if matches!(op, "delta" | "idelta") && stored {
-                            counters.extend(named(&labels))
-                        }
-                        kept.insert(renamed(labels), *h);
-                    }
-                    Some(binary::Cell::Float(x)) => result.push((renamed(labels), x)),
-                    None => {}
-                }
-            }
-            for name in counters {
-                self.warn(format_args!(
-                    "this native histogram metric is not a gauge: {name:?}"
-                ));
-            }
-            return Ok((result, kept));
-        }
-        if op == "timestamp"
-            && let Expr::VectorSelector(v) = arg
-        {
-            let (numbers, hists) = self.select(v, t, self.window.lookback, true)?;
-            let numbers = numbers.into_iter().map(|(m, p)| (m, p[0].0));
-            let hists = hists.into_iter().map(|(m, p)| (m, p[0].0));
-            let times = numbers.chain(hists).map(|(mut m, at)| {
-                m.remove("__name__");
-                (m, at as f64 / 1000.)
-            });
-            return floats(times.collect());
-        }
-        let (mut input, hists) = self.both(arg, t)?;
-        if op == "absent" {
-            return floats(if input.is_empty() && hists.is_empty() {
-                absent(arg)
-            } else {
-                vec![]
-            });
-        }
-        match op {
-            "scalar" => {
-                return single(if input.len() == 1 {
-                    input[0].1
-                } else {
-                    f64::NAN
-                });
-            }
-            "sort" | "sort_desc" => {
-                order(&mut input, op == "sort_desc");
-                return floats(input);
-            }
-            "label_join" | "label_replace" => {
-                let dest = string(&args[1])?;
-                valid_label(dest)?;
-                let pattern = string(&args[2])?;
-                let fields = args[3..]
-                    .iter()
-                    .map(|a| string(a))
-                    .collect::<Result<Vec<_>>>()?;
-                let re = if op == "label_replace" {
-                    Some(go_regex::matcher(fields[1]).map_err(|_| {
-                        validation(&format!(
-                            "invalid regular expression in label_replace(): {}",
-                            fields[1]
-                        ))
-                    })?)
-                } else {
-                    None
+        Ok(Some(match name {
+            "clamp" | "clamp_min" | "clamp_max" => {
+                let (least, most) = match name {
+                    "clamp" => (argument(1)?, argument(2)?),
+                    "clamp_min" => (argument(1)?, Some(f64::INFINITY)),
+                    _ => (Some(f64::NEG_INFINITY), argument(1)?),
                 };
-                let mut seen = BTreeSet::new();
-                let mut relabel = |m: &mut Labels| {
-                    let get = |key: &str| m.get(key).map_or("", String::as_str);
-                    let value = if let Some(re) = &re {
-                        re.captures(get(fields[0])).map(|caps| {
-                            let mut buf = String::new();
-                            caps.expand(pattern, &mut buf);
-                            buf
-                        })
-                    } else {
-                        Some(
-                            fields
-                                .iter()
-                                .map(|k| get(k))
-                                .collect::<Vec<_>>()
-                                .join(pattern),
-                        )
-                    };
-                    if let Some(value) = value {
-                        if value.is_empty() {
-                            m.remove(dest);
-                        } else {
-                            m.insert(dest.into(), value);
-                        }
-                    }
-                    if !seen.insert(m.clone()) {
-                        return Err(validation(
-                            "vector cannot contain metrics with the same labelset",
-                        ));
-                    }
-                    Ok(())
+                let (Some(least), Some(most)) = (least, most) else {
+                    return Err(invalid());
                 };
-                for (m, _) in &mut input {
-                    relabel(m)?
+                if least > most {
+                    return Ok(None);
                 }
-                let mut kept = hist::Values::new();
-                for (mut m, h) in hists {
-                    relabel(&mut m)?;
-                    kept.insert(m, h);
-                }
-                return Ok((input, kept));
-            }
-            _ => {}
-        }
-        let mut lo = f64::NEG_INFINITY;
-        let mut hi = f64::INFINITY;
-        if matches!(op, "clamp" | "clamp_min") {
-            lo = self.scalar(&args[1], t)?
-        }
-        if matches!(op, "clamp" | "clamp_max") {
-            hi = self.scalar(args.last().ok_or_else(invalid)?, t)?
-        }
-        if lo > hi {
-            return floats(vec![]);
-        }
-        let scale = if op == "round" && args.len() > 1 {
-            1. / self.scalar(&args[1], t)?
-        } else {
-            1.
-        };
-        for (m, v) in &mut input {
-            m.remove("__name__");
-            let x = *v;
-            *v = match op {
-                "clamp" | "clamp_max" | "clamp_min" => {
-                    if lo.is_nan() || hi.is_nan() {
+                Box::new(move |x| {
+                    if least.is_nan() || most.is_nan() {
                         f64::NAN
                     } else {
-                        x.clamp(lo, hi)
+                        x.clamp(least, most)
                     }
-                }
-                "timestamp" => t as f64 / 1000.,
-                "abs" => x.abs(),
-                "ceil" => x.ceil(),
-                "floor" => x.floor(),
-                "round" => (x * scale + 0.5).floor() / scale,
-                "sqrt" => x.sqrt(),
-                "vector" => x,
-                "ln" => x.ln(),
-                "log10" => x.log10(),
-                "log2" => x.log2(),
-                "exp" => x.exp(),
-                "sgn" => {
-                    if x == 0. {
-                        0.
-                    } else {
-                        x.signum()
-                    }
-                }
-                "sin" => x.sin(),
-                "sinh" => x.sinh(),
-                "asin" => x.asin(),
-                "asinh" => x.asinh(),
-                "cos" => x.cos(),
-                "cosh" => x.cosh(),
-                "acos" => x.acos(),
-                "acosh" => x.acosh(),
-                "tan" => x.tan(),
-                "tanh" => x.tanh(),
-                "atan" => x.atan(),
-                "atanh" => x.atanh(),
-                "rad" => x.to_radians(),
-                "deg" => x.to_degrees(),
-                _ => calendar(op, x)?,
+                })
             }
-        }
-        floats(input)
+            "round" => {
+                let scale = argument(1)?.map_or(1., |to| 1. / to);
+                Box::new(move |x| (x * scale + 0.5).floor() / scale)
+            }
+            "timestamp" => Box::new(move |_| time as f64 / 1000.),
+            _ => {
+                let function = math(name).or_else(|| calendar::function(name));
+                Box::new(function.ok_or_else(|| unsupported(name))?)
+            }
+        }))
     }
+}
+
+fn only(vector: &Vector) -> f64 {
+    match vector[..] {
+        [(_, number)] => number,
+        _ => f64::NAN,
+    }
+}
+
+fn unsupported(name: &str) -> crate::error::Error {
+    validation(&format!("unsupported function {name}"))
+}
+
+fn math(name: &str) -> Option<fn(f64) -> f64> {
+    Some(match name {
+        "vector" => |x| x,
+        "abs" => f64::abs,
+        "ceil" => f64::ceil,
+        "floor" => f64::floor,
+        "sqrt" => f64::sqrt,
+        "exp" => f64::exp,
+        "ln" => f64::ln,
+        "log2" => f64::log2,
+        "log10" => f64::log10,
+        "sgn" => |x| if x == 0. { 0. } else { x.signum() },
+        "sin" => f64::sin,
+        "sinh" => f64::sinh,
+        "asin" => f64::asin,
+        "asinh" => f64::asinh,
+        "cos" => f64::cos,
+        "cosh" => f64::cosh,
+        "acos" => f64::acos,
+        "acosh" => f64::acosh,
+        "tan" => f64::tan,
+        "tanh" => f64::tanh,
+        "atan" => f64::atan,
+        "atanh" => f64::atanh,
+        "rad" => f64::to_radians,
+        "deg" => f64::to_degrees,
+        _ => return None,
+    })
 }

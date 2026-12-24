@@ -25,7 +25,7 @@ import com.tracewayapp.traceway.telemetry.store.MetricPointRepository;
 import com.tracewayapp.traceway.telemetry.store.SessionRepository;
 import com.tracewayapp.traceway.telemetry.store.SpanRepository;
 import com.tracewayapp.traceway.telemetry.store.TaskRepository;
-
+import io.opentelemetry.context.Context;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Map;
@@ -66,8 +66,9 @@ public final class ReportHandler implements Handler {
 
         long started = System.nanoTime();
         ConvertedReport converted;
+        Context parent = Context.current();
         try (TracedSpan _ = Monitoring.startSpan("report.convert_frames")) {
-            converted = ReportConverter.convert(project, c.clientIP(), admitted.request());
+            converted = ReportConverter.convert(project, c.clientIP(), admitted.request(), parent);
         }
         if (admitted.review() != null) {
             converted.exceptions().add(admitted.review());

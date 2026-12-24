@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Locale;
 
 /** Conditions and expressions the ClickHouse reads share. */
-final class ClickHouseConditions {
+public final class ClickHouseConditions {
     /** The attributes column of the tables that keep it as JSON text, as a map. */
     static final String JSON_ATTRIBUTES = "JSONExtract(attributes, 'Map(String, String)')";
 
@@ -52,5 +52,10 @@ final class ClickHouseConditions {
             }
         }
         return sql;
+    }
+
+    /** A LIKE pattern for texts that contain this one. ClickHouse has no ESCAPE clause: a backslash always escapes. */
+    public static String containing(String text) {
+        return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 }

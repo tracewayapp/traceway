@@ -41,6 +41,8 @@ final class ClickHouseReporter implements Runnable {
     @Override
     public void run() {
         deadline = System.nanoTime() + TICK_DEADLINE.toNanos();
+        // The HTTP client does not tell how many idle connections it keeps, so there is no gauge of those.
+        Monitoring.metric("traceway.ch.pool.open", clickhouse.requestsInFlight());
         for (String table : TABLES) {
             attempt("system.parts query for \"" + table + "\"", () -> reportParts(table));
         }

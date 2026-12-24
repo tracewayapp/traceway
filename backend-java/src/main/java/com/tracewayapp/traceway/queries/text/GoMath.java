@@ -73,7 +73,7 @@ public final class GoMath {
     }
 
     public static double log10(double x) {
-        return log(x) * (1 / 2.30258509299404568401799145468436421);
+        return log(x) * 0.43429448190325182765;
     }
 
     /** The Taylor series of Go's amd64 assembly. */
@@ -236,8 +236,6 @@ public final class GoMath {
         2.48015872888517045348e-5, -1.38888888888730564116e-3, 4.16666666666665929218e-2,
     };
     /** From here on Go switches to Payne-Hanek reduction, as StrictMath does. */
-    private static final double REDUCE_THRESHOLD = 1 << 29;
-
     private static double polynomial(double[] c, double zz) {
         double p = c[0] * zz + c[1];
         for (int i = 2; i < c.length; i++) {
@@ -256,14 +254,57 @@ public final class GoMath {
         return 1.0 - 0.5 * zz + zz * zz * polynomial(COS, zz);
     }
 
-    private static long octant(double x) {
-        long j = (long) (x * (4 / PI));
-        return j + (j & 1);
-    }
+    /**
+     * What is left of a positive number after an even count of pi/4.
+     *
+     * @param index the count modulo 8
+     */
+    private record Octant(long index, double rest) {
+        private static final double QUARTER_PI = PI / 4;
+        /** From here on the plain reduction loses too many bits. */
+        private static final double LARGE = 1 << 29;
+        /** The binary digits of 4/pi. */
+        private static final long[] DIGITS = {
+            0x0000000000000001L, 0x45f306dc9c882a53L, 0xf84eafa3ea69bb81L, 0xb6c52b3278872083L,
+            0xfca2c757bd778ac3L, 0x6e48dc74849ba5c0L, 0x0c925dd413a32439L, 0xfc3bd63962534e7dL,
+            0xd1046bea5d768909L, 0xd338e04d68befc82L, 0x7323ac7306a673e9L, 0x3908bf177bf25076L,
+            0x3ff12fffbc0b301fL, 0xde5e2316b414da3eL, 0xda6cfd9e4f96136eL, 0x9e8c7ecd3cbfd45aL,
+            0xea4f758fd7cbe2f6L, 0x7a0e73ef14a525d4L, 0xd7f6bf623f1aba10L, 0xac06608df8f6d757L
+        };
 
-    private static double reduce(double x, long octant) {
-        double y = octant;
-        return ((x - y * 7.85398125648498535156e-1) - y * 3.77489470793079817668e-8) - y * 2.69515142907905952645e-15;
+        static Octant of(double x) {
+            if (x >= LARGE) {
+                return ofLarge(x);
+            }
+            long count = (long) (x * (4 / PI));
+            count += count & 1;
+            double rest = ((x - count * 7.85398125648498535156e-1) - count * 3.77489470793079817668e-8) - count * 2.69515142907905952645e-15;
+            return new Octant(count & 7, rest);
+        }
+
+        /** The Payne-Hanek reduction: multiplies with only those digits of 4/pi that can change the result. */
+        private static Octant ofLarge(double x) {
+            long mantissa = Double.doubleToRawLongBits(x) & (1L << 52) - 1 | 1L << 52;
+            int position = Math.getExponent(x) - 52 + 61;
+            int digit = position / 64;
+            int shift = position % 64;
+            long middle = digits(digit + 1, shift);
+            long low = Math.unsignedMultiplyHigh(digits(digit + 2, shift), mantissa);
+            long lower = middle * mantissa + low;
+            long carry = Long.compareUnsigned(lower, low) < 0 ? 1 : 0;
+            long upper = digits(digit, shift) * mantissa + Math.unsignedMultiplyHigh(middle, mantissa) + carry;
+            long count = upper >>> 61;
+            long fraction = upper << 3 | lower >>> 61;
+            int zeros = Long.numberOfLeadingZeros(fraction);
+            // The implicit first bit is shifted out.
+            long bits = (zeros == 63 ? 0 : fraction << zeros + 1) | (lower >>> 63 - zeros);
+            double rest = Double.longBitsToDouble(1023L - (zeros + 1) << 52 | bits >>> 12);
+            return (count & 1) == 0 ? new Octant(count, rest * QUARTER_PI) : new Octant(count + 1 & 7, (rest - 1) * QUARTER_PI);
+        }
+
+        private static long digits(int index, int shift) {
+            return shift == 0 ? DIGITS[index] : DIGITS[index] << shift | DIGITS[index + 1] >>> 64 - shift;
+        }
     }
 
     public static double sin(double x) {
@@ -274,12 +315,9 @@ public final class GoMath {
             return Double.NaN;
         }
         double abs = Math.abs(x);
-        if (abs >= REDUCE_THRESHOLD) {
-            return StrictMath.sin(x);
-        }
-        long j = octant(abs);
-        double z = reduce(abs, j);
-        j &= 7;
+        Octant octant = Octant.of(abs);
+        long j = octant.index;
+        double z = octant.rest;
         boolean negative = x < 0 ^ j > 3;
         double y = (j & 3) == 2 ? cosSeries(z) : sinSeries(z);
         return negative ? -y : y;
@@ -290,12 +328,9 @@ public final class GoMath {
             return Double.NaN;
         }
         double abs = Math.abs(x);
-        if (abs >= REDUCE_THRESHOLD) {
-            return StrictMath.cos(x);
-        }
-        long j = octant(abs);
-        double z = reduce(abs, j);
-        j &= 7;
+        Octant octant = Octant.of(abs);
+        long j = octant.index;
+        double z = octant.rest;
         boolean negative = j > 3 ^ (j & 3) > 1;
         double y = (j & 3) == 2 ? sinSeries(z) : cosSeries(z);
         return negative ? -y : y;
@@ -309,11 +344,9 @@ public final class GoMath {
             return Double.NaN;
         }
         double abs = Math.abs(x);
-        if (abs >= REDUCE_THRESHOLD) {
-            return StrictMath.tan(x);
-        }
-        long j = octant(abs);
-        double z = reduce(abs, j);
+        Octant octant = Octant.of(abs);
+        long j = octant.index;
+        double z = octant.rest;
         double zz = z * z;
         double y = z;
         if (zz > 1e-14) {

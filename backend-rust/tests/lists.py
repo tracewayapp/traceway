@@ -63,7 +63,7 @@ class Lists(unittest.TestCase):
         self.assertEqual(self.names("tasks/grouped", orderBy="p95_duration"), ["mail", "sweep"])
         self.assertEqual(self.names("tasks/grouped", orderBy="count", sortDirection="asc"), ["mail", "sweep"])
         past = self.post(grouped, pagination=dict(page=9, pageSize=50))
-        self.assertEqual((past["data"], past["pagination"]["total"]), (EMPTY, 7))
+        self.assertEqual((past["data"], past["pagination"]["total"]), ([], 7))
         home = self.c.call("GET", "dashboard/overview", scoped=True)["worstEndpoints"]
         self.assertEqual((home[0]["endpoint"], len(home)), ("POST /c", 7))
 

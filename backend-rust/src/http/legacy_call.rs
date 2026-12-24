@@ -177,9 +177,6 @@ impl Call {
                     ("GET", "device") | ("POST", "device/approve" | "device/deny") => {
                         device::consent(app, self, user.id)?
                     }
-                    ("POST", p) if p.starts_with("distributed-traces/") => {
-                        details::distributed(app, self, user.id)?
-                    }
                     _ if overview::org_path(self) => overview::organization(app, self, user.id)?,
                     ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
                     ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
@@ -297,14 +294,6 @@ impl Call {
                             ("POST", "projects") => {
                                 account::create(app, self, user.id, project.org)?
                             }
-                            (
-                                "POST",
-                                "exception-stack-traces/archive"
-                                | "exception-stack-traces/unarchive",
-                            ) => issues::archive(app, self, &project, user)?,
-                            ("POST", p) if issues::read_path(p) => {
-                                issues::read(app, self, &project.id)?
-                            }
                             ("GET", "visitor-paths") => {
                                 sessions::visitor::query(app, self, &project.id)?
                             }
@@ -328,25 +317,6 @@ impl Call {
                             _ if resource == "sessions" => {
                                 sessions::handle(app, self, &project.id)?
                             }
-                            _ if details::read(self) && resource != "sessions" => {
-                                details::handle(app, self, &project.id)?
-                            }
-                            ("POST", "spans/search" | "spans/distribution" | "spans/series") => {
-                                spans::search(app, self, &project)?
-                            }
-                            ("GET", path) if path.starts_with("otel/spans/") => {
-                                return spans::raw(app, self, &project.id);
-                            }
-                            ("GET", path) if path.starts_with("spans/traces/") => {
-                                spans::graph(app, self, &project)?
-                            }
-                            (
-                                "POST",
-                                "logs"
-                                | "logs/histogram"
-                                | "logs/attribute-distribution"
-                                | "logs/attribute-series",
-                            ) => logs::query(app, self, &project)?,
                             ("PUT", "metrics/registry") => metrics::update(app, self, &project)?,
                             ("POST", "metrics/exemplars") => {
                                 metrics::exemplars(app, self, &project.id)?

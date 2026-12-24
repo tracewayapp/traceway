@@ -1,0 +1,499 @@
+//! OTLP trace uploads: every span is stored, and some also as an endpoint request, a task run, an
+//! AI call or an issue.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    sync::atomic::Ordering::Relaxed,
+    time::Instant,
+};
+
+use axum::{
+    Json,
+    response::{IntoResponse, Response},
+};
+use chrono::Utc;
+use opentelemetry_proto::tonic::{
+    collector::trace::v1::{
+        ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse,
+    },
+    common::v1::{InstrumentationScope, KeyValue},
+    trace::v1::{ResourceSpans, ScopeSpans, Span},
+};
+use prost::Message;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{
+    classify::{
+        Endpoint, Healthchecks, Index, Key, Promoted, carries_exception, from_browser_sdk, index,
+        int_attr, is_streaming, key, promoted, valid_ids,
+    },
+    columns::{column, events, links, metadata},
+};
+use crate::{
+    ai::ingest::{CallData, Matcher, Payload, is_model, upload as store_payloads},
+    app::App,
+    error::{Result, internal},
+    ext::Upload,
+    ingest::{attrs, otel_id, otel_time, stored_attrs, string_attr},
+    issues,
+    monitor::{self, Events},
+    monitoring, now,
+    sdk::progress::Captures,
+    telemetry::{Inserts, params},
+};
+
+/// How many daily partitions ClickHouse takes in one insert, and in how many inserts an upload is
+/// stored at most. Spans of days past the last insert are refused.
+const DAYS_PER_INSERT: usize = 100;
+const INSERTS: usize = 8;
+const SECONDS_PER_DAY: u64 = 86_400;
+const NANOS: u64 = 1_000_000_000;
+
+const SPAN_COLUMNS: &str = "span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp";
+
+pub fn export(
+    app: &App,
+    id: &str,
+    batch: ExportTraceServiceRequest,
+    protobuf: bool,
+    symbols_enabled: bool,
+    client: bool,
+    upload: &Upload,
+) -> Result<Response> {
+    let started = Instant::now();
+    let kept = upload.allowed.data;
+    let spans = batch
+        .resource_spans
+        .iter()
+        .flat_map(|resource| &resource.scope_spans)
+        .flat_map(|group| &group.spans);
+    let calls_models = !client && kept && spans.clone().any(is_model);
+    let days = Days::of(spans);
+    let mut export = Export {
+        app,
+        project: id,
+        namespace: Uuid::parse_str(id).map_err(internal)?,
+        symbols_enabled,
+        client,
+        kept,
+        upload,
+        removed: if client {
+            HashSet::new()
+        } else {
+            healthy_healthchecks(app, id, &batch)?
+        },
+        matcher: calls_models.then(|| Matcher::load(app, id)).transpose()?,
+        events: Events::new(upload),
+        captures: Captures::default(),
+        ingested: now(),
+        ai_calls: vec![],
+        payloads: vec![],
+        rejected: 0,
+        refused: 0,
+    };
+    let mut db = app.store()?;
+    for insert in 0..days.inserts() {
+        let transaction = db.transaction()?;
+        let rows = Inserts::new(&transaction);
+        for resource in &batch.resource_spans {
+            let origin = Origin::of(resource)?;
+            for group in &resource.scope_spans {
+                let scope = Scope::of(group)?;
+                for span in &group.spans {
+                    if !valid_ids(span) {
+                        export.rejected += i64::from(insert == 0);
+                    } else if days.insert_of(span) == insert && !export.removed.contains(&key(span))
+                    {
+                        if insert < INSERTS {
+                            export.store(&rows, &origin, &scope, span)?;
+                        } else {
+                            export.refused += 1;
+                        }
+                    }
+                }
+            }
+        }
+        rows.finish()?;
+        transaction.commit()?;
+    }
+    drop(db);
+    store_payloads(export.payloads);
+    // One transaction stores the tables together, so each took as long as all.
+    let stored = format!("{:.1}", started.elapsed().as_secs_f64() * 1000.);
+    for table in ["spans", "endpoints", "tasks", "exceptions", "ai_traces"] {
+        if table != "ai_traces" || !export.ai_calls.is_empty() {
+            monitoring::request_attr(&format!("ingest.traces.{table}.store_ms"), &stored);
+        }
+    }
+    export.captures.commit(app, id);
+    export.events.publish(app, id);
+    if let Err(error) = monitor::rules::ai(app, id, export.ai_calls) {
+        monitoring::capture_error("AI notification failed", &error.message());
+    }
+    Ok(answer(export.rejected, export.refused, protobuf))
+}
+
+/// How many spans were not stored and why, as OTLP says it.
+fn answer(rejected: i64, refused: i64, protobuf: bool) -> Response {
+    let mut reasons = vec![];
+    if rejected > 0 {
+        reasons.push(format!(
+            "{rejected} spans need valid non-zero trace and span IDs"
+        ));
+    }
+    if refused > 0 {
+        let limit = DAYS_PER_INSERT * INSERTS;
+        monitoring::capture(format!(
+            "otel span insert: rejected {refused} spans, one request spans more than {limit} daily partitions"
+        ));
+        reasons.push(format!("{refused} spans could not be stored"));
+    }
+    let rejected = rejected + refused;
+    let message = reasons.join("; ");
+    if protobuf {
+        let answer = ExportTraceServiceResponse {
+            partial_success: (rejected > 0).then_some(ExportTracePartialSuccess {
+                rejected_spans: rejected,
+                error_message: message,
+            }),
+        };
+        let content_type = [("content-type", "application/x-protobuf")];
+        (content_type, answer.encode_to_vec()).into_response()
+    } else if rejected > 0 {
+        // OTLP/JSON writes 64-bit integers as strings.
+        let partial = json!({"rejectedSpans": rejected.to_string(), "errorMessage": message});
+        Json(json!({"partialSuccess": partial})).into_response()
+    } else {
+        Json(json!({})).into_response()
+    }
+}
+
+/// The spans of `batch` that a project which drops its healthy healthchecks does not store.
+fn healthy_healthchecks<'a>(
+    app: &App,
+    project: &str,
+    batch: &'a ExportTraceServiceRequest,
+) -> Result<HashSet<Key<'a>>> {
+    let (enabled, paths): (bool, Value) = app.known.probes.or_last(project, || {
+        Ok(app.lookup()?.query_row(
+            "SELECT drop_healthy_healthchecks,healthcheck_paths FROM projects WHERE id=?",
+            [project],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    })?;
+    if !enabled {
+        return Ok(HashSet::new());
+    }
+    let paths = serde_json::from_value(paths).unwrap_or_default();
+    let (removed, healthy) = Healthchecks { paths }.healthy(batch);
+    if healthy > 0 {
+        monitoring::count(
+            "traceway.ingest.healthchecks_dropped",
+            healthy as i64,
+            &[("signal", "traces")],
+        );
+    }
+    Ok(removed)
+}
+
+/// Which insert the spans of each day go into. Only ClickHouse needs more than one.
+struct Days(HashMap<u64, usize>);
+
+impl Days {
+    fn of<'a>(spans: impl Iterator<Item = &'a Span>) -> Self {
+        if !cfg!(feature = "pgch") {
+            return Self(HashMap::new());
+        }
+        let days: BTreeSet<_> = spans.filter(|span| valid_ids(span)).map(day).collect();
+        let days = days.into_iter().enumerate();
+        Self(days.map(|(at, day)| (day, at / DAYS_PER_INSERT)).collect())
+    }
+
+    fn inserts(&self) -> usize {
+        self.0.values().max().map_or(1, |last| last + 1)
+    }
+
+    fn insert_of(&self, span: &Span) -> usize {
+        self.0.get(&day(span)).copied().unwrap_or_default()
+    }
+}
+
+/// A time in nanoseconds as it is stored, unless it is missing or later than any store can hold.
+pub fn storable_time(start: u64) -> Option<String> {
+    (1..=u64::from(u32::MAX) * NANOS)
+        .contains(&start)
+        .then(|| otel_time(start))
+}
+
+/// The daily partition a span lands in: one without a usable time is stored under the current one.
+fn day(span: &Span) -> u64 {
+    let start = span.start_time_unix_nano;
+    let seconds = match storable_time(start) {
+        Some(_) => start / NANOS,
+        None => Utc::now().timestamp() as u64,
+    };
+    seconds / SECONDS_PER_DAY
+}
+
+/// What sent spans, and how it is stored with them.
+struct Origin<'a> {
+    resource: &'a ResourceSpans,
+    raw: &'a [KeyValue],
+    attributes: BTreeMap<String, String>,
+    service: &'a str,
+    version: &'a str,
+    from_browser: bool,
+    index: Index<'a>,
+    json: String,
+}
+
+impl<'a> Origin<'a> {
+    fn of(resource: &'a ResourceSpans) -> Result<Self> {
+        let about = resource.resource.as_ref();
+        let raw = about.map(|about| &*about.attributes).unwrap_or_default();
+        let dropped = about.map_or(0, |about| about.dropped_attributes_count);
+        let version = match string_attr(raw, "service.version") {
+            "" => string_attr(raw, "cloudflare.script_version.id")
+                .rsplit_once('-')
+                .map_or("", |(_, version)| version),
+            version => version,
+        };
+        Ok(Self {
+            resource,
+            raw,
+            attributes: attrs(raw),
+            service: string_attr(raw, "service.name"),
+            version,
+            from_browser: from_browser_sdk(raw),
+            index: index(resource),
+            json: column(&metadata(raw, dropped))?,
+        })
+    }
+}
+
+/// The library that made spans.
+struct Scope<'a> {
+    group: &'a ScopeSpans,
+    about: InstrumentationScope,
+    json: String,
+}
+
+impl<'a> Scope<'a> {
+    fn of(group: &'a ScopeSpans) -> Result<Self> {
+        let about = group.scope.clone().unwrap_or_default();
+        let mut json = metadata(&about.attributes, about.dropped_attributes_count);
+        for (key, text) in [("name", &about.name), ("version", &about.version)] {
+            if !text.is_empty() {
+                json[key] = json!(text);
+            }
+        }
+        Ok(Self {
+            group,
+            json: column(&json)?,
+            about,
+        })
+    }
+}
+
+/// One upload on its way into storage.
+struct Export<'a> {
+    app: &'a App,
+    project: &'a str,
+    /// The project again, from which the ids of its records are derived.
+    namespace: Uuid,
+    symbols_enabled: bool,
+    /// Whether the project is a browser's or an app's, whose spans are never promoted.
+    client: bool,
+    /// Whether the plan still stores spans.
+    kept: bool,
+    upload: &'a Upload,
+    removed: HashSet<Key<'a>>,
+    matcher: Option<Matcher>,
+    events: Events<'a>,
+    captures: Captures,
+    ingested: String,
+    ai_calls: Vec<Value>,
+    payloads: Vec<Payload>,
+    rejected: i64,
+    refused: i64,
+}
+
+impl Export<'_> {
+    fn store(&mut self, rows: &Inserts, origin: &Origin, scope: &Scope, span: &Span) -> Result<()> {
+        let trace_id = otel_id(&span.trace_id, 16);
+        let span_id = otel_id(&span.span_id, 8);
+        let parent_id = otel_id(&span.parent_span_id, 8);
+        let is_root = parent_id.is_empty();
+        let (start, end) = (span.start_time_unix_nano, span.end_time_unix_nano);
+        let at = storable_time(start).unwrap_or_else(|| {
+            self.app.health.span_fallback.fetch_add(1, Relaxed);
+            self.ingested.clone()
+        });
+        let duration = i64::try_from(end.saturating_sub(start)).unwrap_or(i64::MAX);
+        let status = span.status.clone().unwrap_or_default();
+        let mut attributes = attrs(&span.attributes);
+        if self.kept {
+            self.captures.observe(&attributes);
+        }
+        attributes.remove("exception.stacktrace");
+        if self.kept {
+            let Origin {
+                resource, service, ..
+            } = origin;
+            let Scope { group, about, .. } = scope;
+            let otlp = ResourceSpans {
+                resource: resource.resource.clone(),
+                schema_url: resource.schema_url.clone(),
+                scope_spans: vec![ScopeSpans {
+                    scope: group.scope.clone(),
+                    schema_url: group.schema_url.clone(),
+                    spans: vec![span.clone()],
+                }],
+            };
+            rows.span(
+                self.project,
+                &trace_id,
+                SPAN_COLUMNS,
+                params![
+                    span_id,
+                    parent_id,
+                    span.name,
+                    span.kind,
+                    status.code,
+                    status.message,
+                    service,
+                    about.name,
+                    about.version,
+                    start.to_string(),
+                    end.to_string(),
+                    duration,
+                    at,
+                    span.trace_state,
+                    span.flags,
+                    span.dropped_attributes_count,
+                    span.dropped_events_count,
+                    span.dropped_links_count,
+                    resource.schema_url,
+                    group.schema_url,
+                    json!(stored_attrs(&span.attributes)),
+                    origin.json,
+                    scope.json,
+                    events(&span.events)?,
+                    links(&span.links)?,
+                    otlp.encode_to_vec()
+                ],
+            )?;
+        }
+
+        let kind = if self.client || origin.from_browser {
+            None
+        } else {
+            promoted(span, &origin.index)
+        };
+        if kind.is_none() && !carries_exception(span) {
+            return Ok(());
+        }
+        let id = Uuid::new_v5(
+            &self.namespace,
+            &[span.trace_id.as_slice(), &span.span_id].concat(),
+        )
+        .to_string();
+        let client_ip = match string_attr(&span.attributes, "client.address") {
+            "" => string_attr(&span.attributes, "net.peer.ip"),
+            address => address,
+        };
+        match kind {
+            Some(Promoted::Endpoint) if self.kept => {
+                let Endpoint { name, status } = Endpoint::of(span);
+                let size = int_attr(&span.attributes, "http.response.body.size")
+                    .or_else(|| int_attr(&span.attributes, "http.response_content_length"))
+                    .unwrap_or_default() as i32;
+                self.upload.endpoint();
+                rows.add(
+                    "endpoints_v2",
+                    "id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root",
+                    params![
+                        id,
+                        self.project,
+                        trace_id,
+                        span_id,
+                        parent_id,
+                        name,
+                        duration,
+                        at,
+                        status,
+                        size,
+                        client_ip,
+                        json!(attributes),
+                        origin.version,
+                        origin.service,
+                        is_streaming(&span.attributes, status),
+                        is_root
+                    ],
+                )?;
+            }
+            Some(Promoted::Task) if self.kept => {
+                self.upload.task();
+                rows.add(
+                    "tasks_v2",
+                    "id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root",
+                    params![
+                        id,
+                        self.project,
+                        trace_id,
+                        span_id,
+                        parent_id,
+                        span.name,
+                        duration,
+                        at,
+                        client_ip,
+                        json!(attributes),
+                        origin.version,
+                        origin.service,
+                        is_root
+                    ],
+                )?;
+            }
+            Some(Promoted::AiTrace) => {
+                if let Some(matcher) = &self.matcher {
+                    let call = CallData {
+                        project: self.project,
+                        uuid: &id,
+                        trace: &trace_id,
+                        span: &span_id,
+                        parent: &parent_id,
+                        at: &at,
+                        duration,
+                        status: status.code,
+                        resource: origin.raw,
+                        service: origin.service,
+                        version: origin.version,
+                        matcher,
+                    };
+                    let call = call.store(rows, span, &attributes, &mut self.payloads)?;
+                    self.ai_calls.push(call);
+                }
+            }
+            _ => {}
+        }
+        issues::Source {
+            symbols_enabled: self.symbols_enabled,
+            client: self.client,
+            events: &self.events,
+            scope: &scope.about.name,
+            project: self.project,
+            trace: &trace_id,
+            span: &span_id,
+            resource: &origin.attributes,
+            resource_raw: origin.raw,
+            version: origin.version,
+        }
+        .span_events(
+            rows,
+            span,
+            kind.map(Promoted::trace_type).unwrap_or_default(),
+            &attributes,
+        )
+    }
+}

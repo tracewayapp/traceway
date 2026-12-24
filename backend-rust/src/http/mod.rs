@@ -33,8 +33,9 @@ pub use legacy::Call;
 
 use crate::{
     app::App,
+    details,
     error::{Result, err},
-    ext, filters, frontend, groups, ingest, mcp, monitor, sdk, symbols,
+    ext, filters, frontend, groups, ingest, issues, logs, mcp, monitor, sdk, spans, symbols,
 };
 use extract::ClientIp;
 
@@ -45,13 +46,17 @@ pub fn router(app: Arc<App>) -> Router {
         .compress_when(SizeAbove::new(1024).and(DefaultPredicate::new()));
     Router::new()
         .merge(legacy::routes())
+        .merge(details::routes())
         .merge(filters::routes())
         .merge(groups::routes())
         .merge(ingest::routes())
+        .merge(issues::routes())
+        .merge(logs::routes())
         .merge(mcp::routes())
         .merge(monitor::runner::routes())
         .merge(symbols::routes())
         .merge(sdk::routes())
+        .merge(spans::routes())
         .route("/health", get("OK"))
         .route("/version", get(version))
         .fallback(unrouted)

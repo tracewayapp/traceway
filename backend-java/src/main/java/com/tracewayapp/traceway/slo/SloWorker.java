@@ -115,7 +115,7 @@ final class SloWorker {
         try {
             owned = shards.claim();
         } catch (RuntimeException e) {
-            Log.error("failed to lease SLO shards", e);
+            Log.errorOnSpan("failed to lease SLO shards", e);
             return;
         }
         if (owned.isEmpty()) {
@@ -139,7 +139,7 @@ final class SloWorker {
                 Monitoring.skipTask();
             }
         } catch (RuntimeException e) {
-            Log.error("failed to load enabled SLOs", e);
+            Log.errorOnSpan("failed to load enabled SLOs", e);
         } finally {
             tickStarted = 0;
         }
@@ -159,7 +159,7 @@ final class SloWorker {
             lastPrune = now;
             return true;
         } catch (RuntimeException e) {
-            Log.error("failed to prune slo buckets", e);
+            Log.errorOnSpan("failed to prune slo buckets", e);
             return false;
         }
     }
@@ -199,7 +199,7 @@ final class SloWorker {
         try {
             shards.renew();
         } catch (RuntimeException e) {
-            Log.error("failed to renew SLO shard leases", e);
+            Log.errorOnSpan("failed to renew SLO shard leases", e);
         }
     }
 
@@ -303,7 +303,7 @@ final class SloWorker {
         }
         errors.incrementAndGet();
         String name = "SLO " + run.slo.id() + " (" + run.slo.sliKind() + ")";
-        Log.error(run.timedOut ? name + " of project " + run.slo.projectId() + " timed out after " + timeout.toSeconds() + "s"
+        Log.errorOnSpan(run.timedOut ? name + " of project " + run.slo.projectId() + " timed out after " + GoStrings.duration(timeout)
                 : "failed to compute " + name, run.error);
     }
 

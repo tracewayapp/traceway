@@ -1,25 +1,37 @@
 //! Reads of an embedded telemetry database. Each has a connection of its own, so neither ingest nor
 //! another page waits for it, and one that takes too long or lost its reader is interrupted.
-use super::*;
-use crate::http::scope::Scope;
-use crate::pool::{Leased, Pool, Session};
+
 use std::{
     collections::BTreeMap,
-    sync::{Condvar, Once},
+    ops::{Deref, DerefMut},
+    sync::{Condvar, Mutex, Once, PoisonError},
+    thread,
+    time::{Duration, Instant},
 };
 
-// Go's telemetryMaxOpenConns and duckDBMaxReadConns.
+use crate::{
+    error::{Result, internal},
+    http::scope::Scope,
+    monitoring,
+    pool::{Leased, Pool, Session},
+    telemetry,
+    unwind::{Lock, Reset},
+};
+
+/// How many pages read at once.
 pub const READERS: usize = 4;
-// Go sets none for most pages. Past this, whoever asked has long given up.
+/// For pages that set no limit of their own. Past this, whoever asked has long given up.
 const PATIENCE: Duration = Duration::from_secs(300);
 
 impl Session for telemetry::Connection {
     fn settle(&mut self) -> bool {
-        unwind::Reset::reset(self);
+        Reset::reset(self);
         self.is_autocommit()
     }
 }
+
 pub type Views = Pool<telemetry::Connection>;
+
 pub fn open(db: &telemetry::Connection, path: &str) -> anyhow::Result<Views> {
     let connect = telemetry::reader(db, path)?;
     Ok(Pool::new(READERS, move || connect().map_err(internal)))
@@ -30,17 +42,21 @@ pub struct View<'a> {
     _limit: Limit,
     db: Leased<'a, telemetry::Connection>,
 }
-impl std::ops::Deref for View<'_> {
+
+impl Deref for View<'_> {
     type Target = telemetry::Connection;
     fn deref(&self) -> &telemetry::Connection {
         &self.db
     }
 }
-impl std::ops::DerefMut for View<'_> {
+
+impl DerefMut for View<'_> {
     fn deref_mut(&mut self) -> &mut telemetry::Connection {
         &mut self.db
     }
 }
+
+/// Reads end at `until`.
 pub fn view(pool: &Views, until: Option<Instant>) -> Result<View<'_>> {
     let db = pool.get()?;
     monitoring::telemetry_reads();
@@ -51,7 +67,7 @@ pub fn view(pool: &Views, until: Option<Instant>) -> Result<View<'_>> {
 }
 
 #[cfg(feature = "duckdb")]
-type Interrupt = Arc<duckdb::InterruptHandle>;
+type Interrupt = std::sync::Arc<duckdb::InterruptHandle>;
 #[cfg(not(feature = "duckdb"))]
 type Interrupt = rusqlite::InterruptHandle;
 
@@ -60,6 +76,7 @@ struct Watched {
     request: Option<Scope>,
     interrupt: Interrupt,
 }
+
 #[derive(Default)]
 struct Watch {
     next: u64,
@@ -73,11 +90,12 @@ static ADDED: Condvar = Condvar::new();
 
 /// Ends what `db` reads past `until`, for as long as it is held.
 pub struct Limit(u64);
+
 impl Limit {
     pub fn new(until: Instant, db: &telemetry::Connection) -> Self {
         static WATCHER: Once = Once::new();
         WATCHER.call_once(|| {
-            std::thread::Builder::new()
+            thread::Builder::new()
                 .name("read-limits".into())
                 .spawn(enforce)
                 .expect("the thread that ends long reads starts");
@@ -99,18 +117,18 @@ impl Limit {
         Self(id)
     }
 }
+
 impl Drop for Limit {
     fn drop(&mut self) {
         WATCH.guard().running.remove(&self.0);
     }
 }
+
 fn enforce() {
     loop {
         let mut watch = WATCH.guard();
         while watch.running.is_empty() {
-            watch = ADDED
-                .wait(watch)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            watch = ADDED.wait(watch).unwrap_or_else(PoisonError::into_inner);
         }
         // An interrupt ends the statement that is running, so it is repeated until the reader is done.
         for read in watch.running.values() {
@@ -119,7 +137,7 @@ fn enforce() {
             }
         }
         drop(watch);
-        std::thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -140,7 +158,7 @@ mod tests {
         let slow = view(&views, Some(started + Duration::from_millis(300))).unwrap();
         let error = slow
             .query_row(LONG, [], |r| r.get::<_, i64>(0))
-            .map_err(Error::from)
+            .map_err(crate::Error::from)
             .unwrap_err();
         assert_eq!(error.status(), 504, "{error}");
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -157,7 +175,7 @@ mod tests {
         db.execute_batch("INSERT INTO archived_exceptions(project_id,exception_hash,archived_at) VALUES('p','h','2026-01-01')")
             .unwrap();
         assert_eq!(count(), 1);
-        assert_eq!(views.stats().0, 1);
+        assert_eq!(views.stats().open, 1);
     }
 
     #[cfg(not(feature = "duckdb"))]

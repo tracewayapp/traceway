@@ -1,87 +1,120 @@
 //! What one server consists of, and how the rest of it reaches the databases.
 
-use super::*;
-use crate::http::limits::Limits;
+use std::{
+    sync::{Arc, Mutex, MutexGuard, mpsc::SyncSender},
+    time::Instant,
+};
+
+use serde_json::Value;
+use tokio::sync::RwLock;
+
+#[cfg(not(feature = "pgch"))]
+use crate::views::{self, View, Views};
+use crate::{
+    Connection, admission::Admission, client_logs, client_metrics, error::Result,
+    http::limits::Limits, ingest, mcp, memory::Memory, metrics, monitor, monitoring, native, oauth,
+    overview, proxies::Proxies, recordings, sdk, sso, telemetry,
+};
+#[cfg(feature = "pgch")]
+use crate::{
+    error::internal,
+    pool::{Leased, Pool},
+    remote,
+    unwind::Lock,
+};
 
 /// Everything the handlers and workers of one server share.
 pub struct App {
-    pub proxies: proxies::Proxies,
+    pub proxies: Proxies,
     pub reporter: Option<monitoring::Reporter>,
-    pub draining: Arc<tokio::sync::RwLock<bool>>,
+    /// Whether recordings are no longer taken, since the server stops.
+    pub draining: Arc<RwLock<bool>>,
     pub recordings: recordings::Queue,
     pub executor: monitor::Executor,
     pub client_metrics: Mutex<client_metrics::Pipeline>,
     pub client_flush: Mutex<()>,
     pub client_logs: Mutex<client_logs::Limiter>,
-    pub client_slots: admission::Admission,
+    /// Uploads of client metrics at once.
+    pub client_slots: Admission,
     pub progress: sdk::progress::Progress,
     pub providers: Vec<sso::Provider>,
     pub health: overview::Health,
     pub slo_publish: Mutex<()>,
-    pub slo_wake: std::sync::mpsc::SyncSender<()>,
+    pub slo_wake: SyncSender<()>,
+    /// Where this server reaches itself.
     pub local: String,
     pub mcp: mcp::Sessions,
-    pub gate: admission::Admission,
-    pub upload_gate: admission::Admission,
-    pub polls: admission::Admission,
+    /// Uploads of telemetry at once.
+    pub gate: Admission,
+    /// Uploads of source maps and symbols at once.
+    pub upload_gate: Admission,
+    /// Polls for the SDK configuration at once.
+    pub polls: Admission,
+    /// The most bytes a report of an SDK may have.
     pub report_limit: usize,
+    /// The session that writes to the main database.
     pub main: Mutex<Connection>,
     #[cfg(feature = "pgch")]
-    pub readers: pool::Pool<Connection>,
+    pub readers: Pool<Connection>,
     #[cfg(feature = "pgch")]
-    pub lookups: pool::Pool<Connection>,
+    pub lookups: Pool<Connection>,
     #[cfg(not(feature = "pgch"))]
-    pub views: views::Views,
+    pub views: Views,
     pub telemetry: Mutex<telemetry::Connection>,
     #[cfg(feature = "duckdb")]
     pub log_writers: ingest::Writers,
     pub secret: String,
+    /// The address people open the dashboard at, if it is configured.
     pub url: String,
     pub limits: Limits,
     pub rules: monitor::rules::Memory,
     pub late_events: monitor::events::Late,
     pub histograms: Mutex<metrics::histogram::Cache>,
     pub rotations: oauth::Rotations,
-    /// Metric names known to be in the registry, by project.
     pub registered: ingest::Registry,
     pub known: Known,
 }
-/// The project settings ingest reads (`memory`).
+
+/// The project settings ingest reads (see `Memory`).
 #[derive(Default)]
 pub struct Known {
-    pub tokens: memory::Memory<ingest::Project>,
-    pub probes: memory::Memory<(bool, Value)>,
-    pub native: memory::Memory<native::Settings>,
-    pub languages: memory::Memory<(Value, Value)>,
-    pub profiles: memory::Memory<(String, Value)>,
+    pub tokens: Memory<ingest::Project>,
+    pub probes: Memory<(bool, Value)>,
+    pub native: Memory<native::Settings>,
+    pub languages: Memory<(Value, Value)>,
+    pub profiles: Memory<(String, Value)>,
 }
 
 impl App {
     /// The main database, for whoever may write. There is one such session, so keep it briefly.
-    pub fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+    pub fn db(&self) -> Result<MutexGuard<'_, Connection>> {
         #[cfg_attr(not(feature = "pgch"), allow(unused_mut))]
         let mut db = monitoring::MAIN_POOL.lock(&self.main)?;
         #[cfg(feature = "pgch")]
         db.revive()?;
         Ok(db)
     }
+
     /// The main database for a lookup. On PostgreSQL it waits for no writer and cannot write.
     #[cfg(feature = "pgch")]
-    pub fn read(&self) -> Result<pool::Leased<'_, Connection>> {
+    pub fn read(&self) -> Result<Leased<'_, Connection>> {
         self.readers.get()
     }
+
     #[cfg(not(feature = "pgch"))]
-    pub fn read(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+    pub fn read(&self) -> Result<MutexGuard<'_, Connection>> {
         self.db()
     }
-    /// The main database for what an upload needs to know about its project (`memory::Memory`). On
+
+    /// The main database for what an upload needs to know about its project (see `Memory`). On
     /// PostgreSQL it fails within seconds when the server is stuck, and with the lookup it queued behind.
     #[cfg(feature = "pgch")]
-    pub fn lookup(&self) -> Result<pool::Leased<'_, Connection>> {
+    pub fn lookup(&self) -> Result<Leased<'_, Connection>> {
         self.lookup_asked(Instant::now())
     }
+
     #[cfg(feature = "pgch")]
-    pub fn lookup_asked(&self, asked: Instant) -> Result<pool::Leased<'_, Connection>> {
+    pub fn lookup_asked(&self, asked: Instant) -> Result<Leased<'_, Connection>> {
         let answers = || {
             if remote::gave_up_since(asked) {
                 return Err(internal("the main database does not answer").retry_after(2));
@@ -93,28 +126,34 @@ impl App {
         answers()?;
         Ok(db)
     }
+
     #[cfg(not(feature = "pgch"))]
-    pub fn lookup(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+    pub fn lookup(&self) -> Result<MutexGuard<'_, Connection>> {
         self.db()
     }
+
     #[cfg(not(feature = "pgch"))]
-    pub fn lookup_asked(&self, _: Instant) -> Result<std::sync::MutexGuard<'_, Connection>> {
+    pub fn lookup_asked(&self, _: Instant) -> Result<MutexGuard<'_, Connection>> {
         self.db()
     }
+
     #[cfg(feature = "pgch")]
     pub fn store(&self) -> Result<remote::Lease> {
         Ok(remote::Lease::new(self.telemetry.guard().try_clone()?))
     }
+
     #[cfg(not(feature = "pgch"))]
-    pub fn store(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
+    pub fn store(&self) -> Result<MutexGuard<'_, telemetry::Connection>> {
         monitoring::TELEMETRY_POOL.lock(&self.telemetry)
     }
+
     /// Telemetry for a read. In the embedded builds it cannot write and waits for no writer; past
     /// `until` its statements fail with a 504.
     #[cfg(not(feature = "pgch"))]
-    pub fn view(&self, until: Option<Instant>) -> Result<views::View<'_>> {
+    pub fn view(&self, until: Option<Instant>) -> Result<View<'_>> {
         views::view(&self.views, until)
     }
+
     #[cfg(feature = "pgch")]
     pub fn view(&self, until: Option<Instant>) -> Result<remote::Lease> {
         let db = self.telemetry.guard().try_clone()?;

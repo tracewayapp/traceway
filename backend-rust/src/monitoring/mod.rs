@@ -41,7 +41,9 @@ pub use span::{ClientSpan, attr, blocking, request_attr, scoped, span, spanned, 
 #[cfg(feature = "pgch")]
 pub use task::Task;
 pub use task::task;
-pub use wire::{now, string};
+#[cfg(not(feature = "pgch"))]
+pub use wire::now;
+pub use wire::string;
 
 /// Uploads of telemetry, by route.
 pub use ingest::ROUTES as INGEST_ROUTES;

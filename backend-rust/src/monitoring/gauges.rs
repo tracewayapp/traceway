@@ -292,14 +292,14 @@ impl Gauges {
             wait_ms,
         });
         let writer = super::pool::TELEMETRY_POOL.stats(&app.telemetry);
-        let (open, in_use, waits, wait_ns) = app.views.stats();
+        let views = app.views.stats();
         self.pool(PoolUse {
             name: "telemetry",
             max: 1 + crate::views::READERS as u64,
-            open: 1 + open,
-            in_use: writer.0 + in_use,
-            waits: writer.1 + waits,
-            wait_ms: writer.2 + wait_ns / 1_000_000,
+            open: 1 + views.open as u64,
+            in_use: writer.0 + views.in_use as u64,
+            waits: writer.1 + views.waits,
+            wait_ms: writer.2 + views.waited.as_millis() as u64,
         });
     }
 
@@ -318,11 +318,11 @@ impl Gauges {
             wait_ms,
         };
         for pool in [&app.readers, &app.lookups] {
-            let (open, in_use, waits, wait_ns) = pool.stats();
-            main.open += open;
-            main.in_use += in_use;
-            main.waits += waits;
-            main.wait_ms += wait_ns / 1_000_000;
+            let pool = pool.stats();
+            main.open += pool.open as u64;
+            main.in_use += pool.in_use as u64;
+            main.waits += pool.waits;
+            main.wait_ms += pool.waited.as_millis() as u64;
         }
         self.pool(main);
     }

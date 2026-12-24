@@ -1,12 +1,12 @@
-//! The `.env` file as the Go server reads it: a port of godotenv 1.5.1, which other parsers do not
-//! agree with on unquoted spaces, `$`, `\` and repeated names. One file serves both servers.
+//! The `.env` file, in the dialect of godotenv 1.5.1. Parsers disagree on unquoted spaces, `$`, `\`
+//! and repeated names, and the same file configures the Go server.
+
 use regex::bytes::{Captures, Regex};
 use std::{borrow::Cow, env, ffi::OsStr, os::unix::ffi::OsStrExt, sync::LazyLock};
 
 type Vars = Vec<(Vec<u8>, Vec<u8>)>;
 
-/// Sets what `.env` holds and the environment does not. Like Go, a file with an error sets nothing;
-/// unlike Go, it says so.
+/// Sets what `.env` holds and the environment does not. A file with an error sets nothing.
 ///
 /// # Safety
 /// No other thread may exist yet.
@@ -32,7 +32,7 @@ pub unsafe fn load() {
     }
 }
 
-// godotenv's isSpace. It is given single bytes as well as characters, hence the two Latin-1 ones.
+/// A space within a line. U+0085 and U+00A0 are also what those bytes of other encodings read as.
 fn space(c: char) -> bool {
     matches!(
         c,

@@ -1,8 +1,14 @@
-use super::*;
+//! The address of a client behind reverse proxies.
+
+use std::{env, net::IpAddr, sync::Once};
+
+use anyhow::Context;
 use axum::http::{HeaderMap, HeaderName};
 use ipnet::IpNet;
-use std::sync::Once;
 
+use crate::monitoring;
+
+/// The proxies whose word is taken for the address of a client.
 pub struct Proxies {
     trusted: Vec<IpNet>,
     header: Option<HeaderName>,
@@ -17,30 +23,29 @@ impl Proxies {
             "*" => "0.0.0.0/0,::/0",
             list => list,
         };
-        let mut trusted = vec![];
-        for item in networks.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            trusted.push(
-                item.parse::<IpNet>()
-                    .or_else(|_| item.parse::<IpAddr>().map(IpNet::from))
-                    .map_err(|_| {
-                        anyhow::anyhow!("FATAL: invalid TRUSTED_PROXIES entry {item:?}")
-                    })?,
-            );
-        }
-        let header = env::var("TRUSTED_PROXY_HEADER")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .map(|s| s.parse())
-            .transpose()?;
+        let networks = networks.split(',').map(str::trim);
+        let networks = networks.filter(|network| !network.is_empty());
+        let trusted = networks.map(|network| {
+            let address = || network.parse::<IpAddr>().map(IpNet::from);
+            let parsed = network.parse().or_else(|_| address());
+            parsed.with_context(|| format!("FATAL: invalid TRUSTED_PROXIES entry {network:?}"))
+        });
+        let header = env::var("TRUSTED_PROXY_HEADER").unwrap_or_default();
         Ok(Self {
-            trusted,
-            header,
+            trusted: trusted.collect::<anyhow::Result<_>>()?,
+            header: match header.as_str() {
+                "" => None,
+                name => Some(name.parse().context("invalid TRUSTED_PROXY_HEADER")?),
+            },
             warning: Once::new(),
         })
     }
+
     fn trusts(&self, ip: IpAddr) -> bool {
         self.trusted.iter().any(|net| net.contains(&ip))
     }
+
+    /// Who sent a request that came from `peer`.
     pub fn client(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
         if let Some(header) = &self.header
             && let Some(ip) = headers
@@ -53,16 +58,13 @@ impl Proxies {
         for key in ["x-forwarded-for", "x-real-ip"] {
             // A proxy may add a line of its own instead of extending the client's: all of them count.
             let lines = headers.get_all(key).iter().map(|v| v.to_str());
-            let chain = lines
-                .filter_map(std::result::Result::ok)
-                .collect::<Vec<_>>()
-                .join(",");
+            let chain = lines.filter_map(Result::ok).collect::<Vec<_>>().join(",");
             if chain.is_empty() {
                 continue;
             }
             if !self.trusts(peer) {
                 if self.header.is_none() {
-                    self.warning.call_once(||monitoring::log(&format!("X-Forwarded-For or X-Real-IP received from {peer}, which is not in TRUSTED_PROXIES. The header is ignored, so per-IP rate limits and session client IPs see that address instead of the real client. If {peer} is your proxy or CDN, add its range to TRUSTED_PROXIES.")));
+                    self.warning.call_once(|| warn_of(peer));
                 }
                 return peer;
             }
@@ -79,4 +81,12 @@ impl Proxies {
         }
         peer
     }
+}
+
+fn warn_of(peer: IpAddr) {
+    monitoring::log(&format!(
+        "X-Forwarded-For or X-Real-IP received from {peer}, which is not in TRUSTED_PROXIES. \
+        The header is ignored, so per-IP rate limits and session client IPs see that address \
+        instead of the real client. If {peer} is your proxy or CDN, add its range to TRUSTED_PROXIES."
+    ));
 }

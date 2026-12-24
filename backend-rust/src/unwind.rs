@@ -1,31 +1,37 @@
-//! What outlives a panic. Go has no lock poisoning: a recovered handler leaves every mutex it held
-//! unlocked, and the transaction middleware rolls back what it began.
-use std::sync::{Mutex, MutexGuard};
+//! What outlives a panic: a request or a pass of a worker that fails takes nothing down with it, not a
+//! thread, a lock or a transaction.
+
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, Mutex, MutexGuard},
+    thread,
+};
 
 /// One pass of a background worker: a panic ends the pass, never the worker.
-pub fn tick<T>(f: impl FnOnce() -> T) -> Option<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+pub fn tick<T>(pass: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(pass)).ok()
 }
 
 /// Work that outlives the request which starts it. The caller does it when the system gives no thread.
-pub fn detached<F: FnOnce() + Send + 'static>(work: F) {
-    fn run<F: FnOnce()>(work: &Mutex<Option<F>>) {
+pub fn detached(work: impl FnOnce() + Send + 'static) {
+    fn run(work: &Mutex<Option<impl FnOnce()>>) {
         let work = work.guard().take();
         if let Some(work) = work {
-            work()
+            work();
         }
     }
-    let work = std::sync::Arc::new(Mutex::new(Some(work)));
-    let apart = work.clone();
-    let thread = std::thread::Builder::new().spawn(move || run(&apart));
-    if thread.is_err() {
-        run(&work)
+    let work = Arc::new(Mutex::new(Some(work)));
+    let theirs = work.clone();
+    if thread::Builder::new().spawn(move || run(&theirs)).is_err() {
+        run(&work);
     }
 }
 
+/// Locks a mutex, also after a panic of whoever held it.
 pub trait Lock<T> {
     fn guard(&self) -> MutexGuard<'_, T>;
 }
+
 impl<T> Lock<T> for Mutex<T> {
     fn guard(&self) -> MutexGuard<'_, T> {
         self.lock().unwrap_or_else(|poisoned| {
@@ -39,6 +45,7 @@ impl<T> Lock<T> for Mutex<T> {
 pub trait Reset {
     fn reset(&mut self);
 }
+
 impl Reset for rusqlite::Connection {
     fn reset(&mut self) {
         if !self.is_autocommit() {
@@ -46,9 +53,11 @@ impl Reset for rusqlite::Connection {
         }
     }
 }
+
 impl Reset for () {
     fn reset(&mut self) {}
 }
+
 #[cfg(feature = "duckdb")]
 impl Reset for duckdb::Connection {
     fn reset(&mut self) {
@@ -57,6 +66,7 @@ impl Reset for duckdb::Connection {
         }
     }
 }
+
 #[cfg(feature = "pgch")]
 impl Reset for crate::remote::Connection {
     fn reset(&mut self) {
@@ -65,9 +75,9 @@ impl Reset for crate::remote::Connection {
 }
 
 /// Like `guard`, and a connection a panic left poisoned is rolled back before it is handed out.
-pub fn connection<T: Reset>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| {
-        m.clear_poison();
+pub fn connection<T: Reset>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| {
+        mutex.clear_poison();
         let mut guard = poisoned.into_inner();
         guard.reset();
         guard

@@ -82,7 +82,6 @@ pub use rusqlite::{Connection, Row};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     env,

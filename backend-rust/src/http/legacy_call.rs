@@ -15,9 +15,6 @@ impl App {
 pub struct Call {
     pub project: Option<account::Project>,
     pub user: Option<auth::Identity>,
-    pub sso_cookie: String,
-    /// The Cookie header without the one of a pending sign-in.
-    pub cookies: String,
     pub host: String,
     /// The address this request reached the server at (`origin::issuer`).
     pub base: String,
@@ -63,15 +60,7 @@ impl Call {
             route,
             (
                 "POST",
-                "register"
-                    | "oauth/register"
-                    | "auth/finish-setup"
-                    | "organizations"
-                    | "setup-tokens"
-                    | "projects/batch"
-                    | "projects"
-                    | "personal-access-tokens"
-                    | "synthetics/checks"
+                "synthetics/checks"
                     | "slos"
                     | "notification-rules"
                     | "notification-channels"
@@ -101,100 +90,21 @@ impl Call {
             ("GET" | "POST", p) if p.starts_with("ack/") => {
                 monitor::paging::ack_link(app, self, &p[4..])?
             }
-            ("GET", "setup/session" | "setup/plan") | ("PUT", "setup/plan") => {
-                setup::session(app, self)?
-            }
             ("GET", path) if path.starts_with("embedded-dashboards/") => {
                 dashboards::embed::read(app, self)?
             }
             ("GET", path) if path == "email-preview" || path.starts_with("email-preview/") => {
                 return monitor::mail::preview(self);
             }
-            ("GET", "auth/providers") => sso::list(app),
-            ("GET", path)
-                if path.starts_with("auth/start/") || path.starts_with("auth/callback/") =>
-            {
-                return sso::browser(app, self);
-            }
-            (_, path)
-                if (matches!(path, "login" | "register" | "forgot-password")
-                    || path.starts_with("password-reset/"))
-                    && !sso::password_enabled() =>
-            {
-                return Err(err(
-                    403,
-                    "Password login is disabled. Please use SSO to sign in.",
-                ));
-            }
             ("GET", "health/deep") => return overview::health(app, self),
-            // Go does not register it there.
-            ("GET", "has-organizations") if cloud_mode() => return Err(err(404, "Not found")),
-            ("GET", "has-organizations") => {
-                json!({"hasOrganizations":app.read()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
-            }
-            ("POST", "forgot-password") => recovery::reset(app, self)?,
-            ("POST" | "GET", p) if p.starts_with("password-reset/") => recovery::reset(app, self)?,
-            (_, p)
-                if p.starts_with("invitations/")
-                    || p == "me/invitations"
-                    || p.starts_with("me/invitations/") =>
-            {
-                return recovery::accept(app, self);
-            }
-            ("POST", "login" | "register") => auth::login(app, self)?,
-            ("POST", "oauth/register") => return oauth::register(app, self),
-            ("POST", "auth/device/authorize") => device::start(app, self)?,
-            ("POST", "auth/token" | "auth/device/token") => {
-                let key = format!("{} token", self.ip);
-                if let Err(refused) = app.limits.check(key, 60, Duration::from_secs(60)) {
-                    let device = auth::parameters(self).is_ok_and(|q| auth::is_device(&q));
-                    // RFC 8628 defines it for a polling device, and no other grant knows it.
-                    return Err(if device { err(400, "slow_down") } else { refused });
-                }
-                auth::grant(app, self)?
-            }
-            ("POST", "auth/logout") => auth::grant(app, self)?,
             _ => {
                 let user = self.user()?;
                 match route {
-                    ("POST", "setup-tokens" | "projects/batch") | ("GET", "setup/drafts") => {
-                        setup::dashboard(app, self, user.id)?
-                    }
-                    ("POST", path) if path.starts_with("setup/drafts/") => {
-                        setup::dashboard(app, self, user.id)?
-                    }
-                    ("GET", "oauth/client") | ("POST", "oauth/approve" | "oauth/deny") => {
-                        oauth::consent(app, self, user.id)?
-                    }
-                    ("GET", "device") | ("POST", "device/approve" | "device/deny") => {
-                        device::consent(app, self, user.id)?
-                    }
                     ("POST", p) if p.starts_with("distributed-traces/") => {
                         details::distributed(app, self, user.id)?
                     }
                     _ if overview::org_path(self) => overview::organization(app, self, user.id)?,
                     ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
-                    ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
-                    ("GET", "me/agent-connections") => tokens::connections(app, user.id)?,
-                    ("POST", "personal-access-tokens") if user.kind == "session" => {
-                        tokens::create(app, self, user)?
-                    }
-                    ("DELETE", p) if p.starts_with("personal-access-tokens/") => {
-                        tokens::revoke(app, self, user.id)?
-                    }
-                    ("GET", "projects") => {
-                        Value::Array(account::projects(&*app.read()?, user.id, &self.base)?)
-                    }
-                    ("POST", "auth/finish-setup" | "organizations") => {
-                        sso::create(app, self, user.id)?
-                    }
-                    ("GET", "me/login-bundle") => {
-                        account::bundle(&*app.read()?, user.id, &self.base)?
-                    }
-                    ("GET", "me/preferences")
-                    | ("PUT", "me/preferences/span-viewer" | "me/preferences/language") => {
-                        account::preferences(app, self, user.id)?
-                    }
                     _ if monitor::status::route(self) => {
                         overview::incidents(app, self, user.id)?;
                         return monitor::status::handle(app, self, user);
@@ -211,15 +121,6 @@ impl Call {
                                 return Ok((StatusCode::CONFLICT, Json(conflict)).into_response());
                             }
                         }
-                    }
-                    (_, p)
-                        if p.starts_with("organizations/")
-                            && p.split('/').nth(2) == Some("invitations") =>
-                    {
-                        return recovery::admin(app, self, user.id);
-                    }
-                    ("GET" | "PUT" | "DELETE", p) if p.starts_with("organizations/") => {
-                        members::handle(app, self, user.id)?
                     }
                     _ if matches!(resource, "dashboard-templates" | "dashboards")
                         && dashboards::unscoped(app, self, user.id)
@@ -268,26 +169,6 @@ impl Call {
                             }
                             _ if monitor::route(self).is_some() => {
                                 monitor::handle(app, self, &project, user)?
-                            }
-                            ("POST", "personal-access-tokens") => tokens::create(app, self, user)?,
-                            ("POST", "projects/source-map-token") => {
-                                if project.readonly {
-                                    return Err(err(403, "Access denied"));
-                                }
-                                let token = Uuid::new_v4().simple().to_string();
-                                let db = app.db()?;
-                                db.execute(
-                                    "UPDATE projects SET source_map_token=? WHERE id=?",
-                                    params![token, project.id],
-                                )?;
-                                changed(&db, "project_cache_changed", &project.id)?;
-                                json!({"sourceMapToken":token})
-                            }
-                            ("PUT" | "DELETE", "projects") => {
-                                account::edit(app, self, &project, user.id)?
-                            }
-                            ("POST", "projects") => {
-                                account::create(app, self, user.id, project.org)?
                             }
                             (
                                 "POST",
@@ -350,9 +231,6 @@ impl Call {
                                 | "metrics/discover/tags"
                                 | "metrics/discover/instances",
                             ) => metrics::discover(app, self, &project.id)?,
-                            ("POST" | "GET", "endpoints/slow") => {
-                                account::slow(app, self, &project)?
-                            }
                             _ => return Err(err(404, "")),
                         }
                     }
@@ -374,28 +252,9 @@ impl Call {
 
 fn ip_limit(method: &str, route: &str) -> Option<u32> {
     Some(match (method, route) {
-        ("POST", "/forgot-password") => 5,
-        (
-            "POST",
-            "/login"
-            | "/register"
-            | "/auth/device/authorize"
-            | "/oauth/register"
-            | "/password-reset/:token"
-            | "/invitations/:token/accept"
-            | "/ack/:token",
-        ) => 10,
-        ("GET", "/auth/start/:provider" | "/auth/callback/:provider")
-        | ("POST", "/auth/logout")
-        | ("PUT", "/setup/plan") => 20,
-        (
-            "GET",
-            "/password-reset/:token" | "/invitations/:token" | "/status/:slug" | "/ack/:token",
-        ) => 30,
-        (
-            "GET",
-            "/setup/session" | "/setup/plan" | "/status/:slug/logo" | "/embedded-dashboards/:uuid",
-        ) => 60,
+        ("POST", "/ack/:token") => 10,
+        ("GET", "/status/:slug" | "/ack/:token") => 30,
+        ("GET", "/status/:slug/logo" | "/embedded-dashboards/:uuid") => 60,
         ("GET", "/embedded-dashboards/:uuid/widgets/:wid") => 600,
         _ => return None,
     })
@@ -403,8 +262,6 @@ fn ip_limit(method: &str, route: &str) -> Option<u32> {
 
 fn user_limit(method: &str, route: &str) -> Option<(u32, u64)> {
     Some(match (method, route) {
-        ("POST", "/setup-tokens") => (10, 3600),
-        ("GET", "/setup/drafts") => (60, 60),
         ("POST", "/contact-methods") => (20, 600),
         ("PUT", "/contact-methods/:id") => (30, 600),
         ("POST", "/contact-methods/:id/test") => (10, 600),

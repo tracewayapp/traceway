@@ -1,12 +1,30 @@
-//! A sign-in that was started and not finished, stored as Go stores it (gothic over gorilla/sessions),
-//! so that either server can finish what the other started. The cookie holds the id of a row in
-//! oauth_sessions and the row a map from provider to session, each as a gob value that is encrypted
+//! A sign-in that was started and not finished, stored so that a Go server (gothic over
+//! gorilla/sessions) can finish what this one started and the reverse. The cookie holds the id of a row
+//! in oauth_sessions and the row a map from provider to session, each as a gob value that is encrypted
 //! with AES-256-CTR and signed.
-use super::*;
-use base64::{Engine, engine::general_purpose::URL_SAFE};
-use hmac::{Hmac, Mac};
-use openssl::symm::{Cipher, decrypt, encrypt};
+
 use std::io::{Read, Write};
+
+use axum::http::HeaderMap;
+use base64::{Engine, engine::general_purpose::URL_SAFE};
+use chrono::{DateTime, TimeDelta, Utc};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use hmac::{Hmac, Mac};
+use openssl::{
+    rand::rand_bytes,
+    symm::{Cipher, decrypt, encrypt},
+};
+use rusqlite::{OptionalExtension, params, types::Value as Stored};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use url::Url;
+
+use super::{cookies, provider::Kind, setting};
+use crate::{
+    app::App,
+    error::{Result, internal},
+    now, stamp,
+};
 
 pub const COOKIE: &str = "_gothic_session";
 const SECONDS: i64 = 600;
@@ -19,13 +37,16 @@ const MAP_ID: usize = 128;
 const STRING_ID: usize = 12;
 
 fn secret(app: &App) -> String {
-    Some(setting("OAUTH_SESSION_SECRET"))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| app.secret.clone())
+    match setting("OAUTH_SESSION_SECRET") {
+        secret if secret.is_empty() => app.secret.clone(),
+        secret => secret,
+    }
 }
+
 fn block_key(secret: &str) -> [u8; 32] {
     Sha256::digest(format!("{secret}:oauth-session-encryption")).into()
 }
+
 fn mac(secret: &str, signed: &[u8]) -> Hmac<Sha256> {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any length is a key");
     mac.update(COOKIE.as_bytes());
@@ -33,9 +54,10 @@ fn mac(secret: &str, signed: &[u8]) -> Hmac<Sha256> {
     mac.update(signed);
     mac
 }
+
 fn seal(secret: &str, plain: &[u8], at: i64) -> anyhow::Result<String> {
     let mut sealed = vec![0; 16];
-    openssl::rand::rand_bytes(&mut sealed)?;
+    rand_bytes(&mut sealed)?;
     let hidden = encrypt(
         Cipher::aes_256_ctr(),
         &block_key(secret),
@@ -49,6 +71,7 @@ fn seal(secret: &str, plain: &[u8], at: i64) -> anyhow::Result<String> {
     out.extend(sum);
     Ok(URL_SAFE.encode(out))
 }
+
 fn unseal(secret: &str, text: &[u8], now: i64) -> Option<Vec<u8>> {
     let raw = URL_SAFE.decode(text).ok()?;
     let mut parts = raw.splitn(3, |b| *b == b'|');
@@ -73,10 +96,12 @@ fn put_number(out: &mut Vec<u8>, n: usize) {
     out.push((bytes.len() as u8).wrapping_neg());
     out.extend(bytes);
 }
+
 fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     put_number(out, bytes.len());
     out.extend(bytes);
 }
+
 fn number(src: &mut &[u8]) -> Option<usize> {
     let (&first, rest) = src.split_first()?;
     *src = rest;
@@ -89,12 +114,14 @@ fn number(src: &mut &[u8]) -> Option<usize> {
         .iter()
         .try_fold(0usize, |n, b| Some(n.checked_mul(256)? | usize::from(*b)))
 }
+
 fn bytes<'a>(src: &mut &'a [u8]) -> Option<&'a [u8]> {
     let n = number(src)?;
     let (bytes, rest) = src.split_at_checked(n)?;
     *src = rest;
     Some(bytes)
 }
+
 fn expect(src: &mut &[u8], n: usize) -> Option<()> {
     (number(src)? == n).then_some(())
 }
@@ -106,12 +133,14 @@ fn encode_id(id: &str) -> Vec<u8> {
     put_bytes(&mut out, &value);
     out
 }
+
 fn decode_id(mut src: &[u8]) -> Option<String> {
     let mut value = bytes(&mut src)?;
     expect(&mut value, STRING_ID)?;
     expect(&mut value, 0)?;
     String::from_utf8(bytes(&mut value)?.to_vec()).ok()
 }
+
 fn encode_sessions(provider: &str, session: &[u8]) -> Vec<u8> {
     let mut map = vec![];
     put_number(&mut map, MAP_ID);
@@ -127,6 +156,7 @@ fn encode_sessions(provider: &str, session: &[u8]) -> Vec<u8> {
     put_bytes(&mut out, &map);
     out
 }
+
 fn decode_session(mut src: &[u8], provider: &str) -> Option<Vec<u8>> {
     let mut map = loop {
         let mut message = bytes(&mut src)?;
@@ -152,14 +182,15 @@ fn decode_session(mut src: &[u8], provider: &str) -> Option<Vec<u8>> {
     None
 }
 
-fn goth_name(provider: &str) -> &str {
-    match provider {
-        "oidc" => "openid-connect",
-        name => name,
+fn goth_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Oidc => "openid-connect",
+        kind => kind.name(),
     }
 }
-fn cookie(c: &Call, value: &str, expires: DateTime<Utc>, max_age: i64) -> String {
-    let secure = if c.base.starts_with("https://") {
+
+fn cookie(base: &str, value: &str, expires: DateTime<Utc>, max_age: i64) -> String {
+    let secure = if base.starts_with("https://") {
         "; Secure"
     } else {
         ""
@@ -169,21 +200,23 @@ fn cookie(c: &Call, value: &str, expires: DateTime<Utc>, max_age: i64) -> String
         "{COOKIE}={value}; Path=/; Expires={expires}; Max-Age={max_age}; HttpOnly{secure}; SameSite=Lax"
     )
 }
-pub fn cleared(c: &Call) -> String {
-    cookie(c, "", DateTime::from_timestamp(1, 0).unwrap(), 0)
+
+pub fn cleared(base: &str) -> String {
+    cookie(base, "", DateTime::UNIX_EPOCH, 0)
 }
 
 /// Remembers the address the browser is sent to, which carries the state, and returns the cookie.
-pub fn start(app: &App, c: &Call, provider: &str, url: &str) -> Result<String> {
+pub fn start(app: &App, base: &str, kind: Kind, url: &Url) -> Result<String> {
     let mut id = [0; 32];
-    openssl::rand::rand_bytes(&mut id).map_err(internal)?;
+    rand_bytes(&mut id).map_err(internal)?;
     let id = hex::encode(id);
-    let mut zip = flate2::write::GzEncoder::new(vec![], flate2::Compression::default());
-    zip.write_all(json!({ "AuthURL": url }).to_string().as_bytes())
+    let mut zip = GzEncoder::new(vec![], Compression::default());
+    zip.write_all(json!({"AuthURL": url.as_str()}).to_string().as_bytes())
         .map_err(internal)?;
-    let session = encode_sessions(goth_name(provider), &zip.finish().map_err(internal)?);
-    let (secret, at) = (secret(app), Utc::now());
-    let expires = at + chrono::Duration::seconds(SECONDS);
+    let session = encode_sessions(goth_name(kind), &zip.finish().map_err(internal)?);
+    let secret = secret(app);
+    let at = Utc::now();
+    let expires = at + TimeDelta::seconds(SECONDS);
     let data = seal(&secret, &session, at.timestamp()).map_err(internal)?;
     let db = app.db()?;
     db.execute("DELETE FROM oauth_sessions WHERE expires_at<=?", [now()])?;
@@ -192,51 +225,66 @@ pub fn start(app: &App, c: &Call, provider: &str, url: &str) -> Result<String> {
         params![id, data.as_bytes(), stamp(expires)],
     )?;
     let value = seal(&secret, &encode_id(&id), at.timestamp()).map_err(internal)?;
-    Ok(cookie(c, &value, expires, SECONDS))
+    Ok(cookie(base, &value, expires, SECONDS))
 }
 
-/// Uses up the browser's sign-in, whatever its outcome. None when there is none, else whether it was
-/// started for this provider and with this state.
-pub fn take(app: &App, c: &Call, provider: &str, state: &str) -> Result<Option<bool>> {
-    let (secret, at) = (secret(app), Utc::now().timestamp());
-    let Some(id) = unseal(&secret, c.sso_cookie.as_bytes(), at).and_then(|plain| decode_id(&plain))
-    else {
-        return Ok(None);
+/// What a browser that comes back from a provider had started.
+pub enum Pending {
+    /// Nothing, or too long ago.
+    Missing,
+    /// A sign-in with another provider or another state.
+    Foreign,
+    Started,
+}
+
+/// Uses up the browser's sign-in, whatever its outcome.
+pub fn take(app: &App, headers: &HeaderMap, kind: Kind, state: &str) -> Result<Pending> {
+    let secret = secret(app);
+    let at = Utc::now().timestamp();
+    let id = cookies(headers)
+        .find(|(name, _)| *name == COOKIE)
+        .and_then(|(_, value)| unseal(&secret, value.as_bytes(), at))
+        .and_then(|plain| decode_id(&plain));
+    let Some(id) = id else {
+        return Ok(Pending::Missing);
     };
-    let Some(data) = app
+    let stored = app
         .db()?
         .query_row(
             "DELETE FROM oauth_sessions WHERE id=? AND expires_at>? RETURNING data",
             params![id, now()],
-            |r| r.get::<_, rusqlite::types::Value>(0),
+            |row| row.get(0),
         )
-        .optional()?
-    else {
-        return Ok(None);
-    };
-    let data = match data {
-        rusqlite::types::Value::Blob(data) => data,
+        .optional()?;
+    let data = match stored {
+        None => return Ok(Pending::Missing),
+        Some(Stored::Blob(data)) => data,
         // PostgreSQL's text form of BYTEA.
-        rusqlite::types::Value::Text(hex) => {
-            hex::decode(hex.trim_start_matches("\\x")).map_err(internal)?
+        Some(Stored::Text(text)) => {
+            hex::decode(text.trim_start_matches("\\x")).map_err(internal)?
         }
-        _ => vec![],
+        Some(_) => vec![],
     };
-    let started = || {
-        let session = decode_session(&unseal(&secret, &data, at)?, goth_name(provider))?;
-        let mut text = String::new();
-        flate2::read::GzDecoder::new(&session[..])
-            .take(1 << 20)
-            .read_to_string(&mut text)
-            .ok()?;
-        let session: Value = serde_json::from_str(&text).ok()?;
-        let url = url::Url::parse(session["AuthURL"].as_str()?).ok()?;
-        let (_, state) = url.query_pairs().find(|(k, _)| k == "state")?;
-        Some(state.into_owned())
-    };
-    Ok(Some(
-        !state.is_empty() && started().is_some_and(|s| s == state),
-    ))
+    let started = unseal(&secret, &data, at)
+        .and_then(|sessions| decode_session(&sessions, goth_name(kind)))
+        .and_then(|session| state_of(&session));
+    Ok(match started {
+        Some(started) if !state.is_empty() && started == state => Pending::Started,
+        _ => Pending::Foreign,
+    })
+}
+
+/// The state in the address of a stored session.
+fn state_of(session: &[u8]) -> Option<String> {
+    let mut text = String::new();
+    GzDecoder::new(session)
+        .take(1 << 20)
+        .read_to_string(&mut text)
+        .ok()?;
+    let session: Value = serde_json::from_str(&text).ok()?;
+    let url = Url::parse(session["AuthURL"].as_str()?).ok()?;
+    let (_, state) = url.query_pairs().find(|(key, _)| key == "state")?;
+    Some(state.into_owned())
 }
 
 #[cfg(test)]

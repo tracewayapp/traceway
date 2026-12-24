@@ -33,8 +33,10 @@ class Device(unittest.TestCase):
         refused('redirect_uri "https:///cb" must have a host',dict(client_name="x",redirect_uris=["https:///cb"]))
         refused('redirect_uri "DATA:x": scheme "data" is not allowed',dict(client_name="x",redirect_uris=["DATA:x"]))
         refused('redirect_uri "x/a:b" must be absolute',dict(client_name="x",redirect_uris=["x/a:b"]))
-        made=self.c.call("POST","oauth/register",dict(Client_Name="x",Redirect_Uris=["https://u:p@a/cb#","myapp:/cb"]),token="",status=201)
-        self.assertEqual(made["redirect_uris"],["https://u:p@a/cb#","myapp:/cb"])
+        refused('redirect_uri "https://a/cb#x" must not contain a fragment',dict(client_name="x",redirect_uris=["https://a/cb#x"]))
+        refused('redirect_uri "https://u:p@a/cb" must not contain a user name',dict(client_name="x",redirect_uris=["https://u:p@a/cb"]))
+        made=self.c.call("POST","oauth/register",dict(client_name="x",redirect_uris=["https://a/cb?b","myapp:/cb"]),token="",status=201)
+        self.assertEqual(made["redirect_uris"],["https://a/cb?b","myapp:/cb"])
 
     def test_pkce(self):
         import base64

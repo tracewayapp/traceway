@@ -1,259 +1,593 @@
-use super::*;
-use plan::field;
-fn writable(db: &Connection, user: i64, org: i64) -> Result<()> {
-    let role = db
-        .query_row(
-            "SELECT role FROM organization_users WHERE user_id=? AND organization_id=?",
-            [user, org],
-            |r| r.get::<_, String>(0),
+//! Setting up projects from a terminal: `traceway-setup` proposes a plan with a short-lived token, and
+//! somebody in the dashboard decides on it.
+
+use std::{sync::Arc, time::Duration};
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
+};
+use chrono::{TimeDelta, Utc};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{
+    Connection,
+    account::projects::{self, Framework},
+    app::App,
+    auth::{self, Identity},
+    changed, display_date,
+    error::{Error, Result, err, internal, validation},
+    ext,
+    http::{
+        endpoint::{Role, allow, public},
+        extract::{BaseUrl, Body, Query, bearer},
+    },
+    members::{self, OrgRole},
+    now, origin, plan, stamp,
+};
+
+const TOKEN_LIFETIME: TimeDelta = TimeDelta::hours(6);
+const MINUTE: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(3600);
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/api/setup/session", get(public(session).per_ip(60)))
+        .route(
+            "/api/setup/plan",
+            get(public(plan_status).per_ip(60))
+                .put(public(propose).per_ip(20).body_limit(64 << 10)),
         )
-        .optional()?;
-    match role.as_deref() {
-        None | Some("") => Err(err(404, "Organization not found")),
-        Some("readonly") => Err(err(403, "You have read-only access to this organization")),
-        _ => Ok(()),
+        .route(
+            "/api/setup-tokens",
+            post(allow(Role::User, new_token).per_user(10, HOUR)),
+        )
+        .route("/api/projects/batch", post(allow(Role::User, create_all)))
+        .route(
+            "/api/setup/drafts",
+            get(allow(Role::User, draft).per_user(60, MINUTE)),
+        )
+        .route(
+            "/api/setup/drafts/{id}/approve",
+            post(allow(Role::User, approve)),
+        )
+        .route(
+            "/api/setup/drafts/{id}/reject",
+            post(allow(Role::User, reject)),
+        )
+}
+
+/// Refuses who may not add projects to an organization.
+fn check_writer(db: &Connection, organization: i64, user: i64) -> Result<()> {
+    match members::role(db, organization, user)? {
+        None => Err(err(404, "Organization not found")),
+        Some(OrgRole::Readonly) => Err(err(403, "You have read-only access to this organization")),
+        Some(_) => Ok(()),
     }
 }
-// Go binds into typed structs first: a value of another JSON type is a 400 before any validation.
-fn typed(input: &Value, plan: bool) -> Result<()> {
-    let text = |v: &Value, keys: &[&str]| {
-        (v.is_null() || v.is_object()) && keys.iter().all(|k| v[k].is_null() || v[k].is_string())
-    };
-    let keys: &[&str] = if plan {
-        &[
-            "name",
-            "framework",
-            "envFile",
-            "envVar",
-            "envFormat",
-            "urlEnvVar",
-            "uploadTokenEnvFile",
-            "uploadTokenEnvVar",
-        ]
-    } else {
-        &["name", "framework"]
-    };
-    let ok = (input.is_null() || input.is_object())
-        && match &input["projects"] {
-            Value::Null => plan,
-            Value::Array(items) => items.iter().all(|p| {
-                text(p, keys) && (!plan || text(&p["deployment"], &["platform", "instructions"]))
-            }),
-            _ => false,
-        };
-    if ok { Ok(()) } else { Err(invalid()) }
+
+/// A project as a plan names it. What else the plan says about it is for the program that wrote it.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Planned {
+    name: String,
+    framework: String,
 }
-fn canonical(data: &Value) -> Result {
-    let payload = plan::validate(data, std::path::Path::new("")).map_err(|s| validation(&s))?;
-    for p in payload["projects"].as_array().unwrap() {
-        if !account::FRAMEWORKS.split(", ").any(|s| p["framework"] == s) {
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Plan<P> {
+    projects: Vec<P>,
+}
+
+/// Where a project's token goes, and how the project is deployed.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Proposed {
+    #[serde(flatten)]
+    project: Planned,
+    env_file: Option<String>,
+    env_var: Option<String>,
+    env_format: Option<String>,
+    url_env_var: Option<String>,
+    upload_token_env_file: Option<String>,
+    upload_token_env_var: Option<String>,
+    deployment: Option<Deployment>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Deployment {
+    platform: Option<String>,
+    instructions: Option<String>,
+}
+
+impl<P: Serialize> Plan<P> {
+    /// The plan as it is stored, by the rules the setup program checks it with too.
+    fn checked(&self) -> Result<Value> {
+        let plan = plan::validate(&json!(self), std::path::Path::new(""))
+            .map_err(|problem| validation(&problem))?;
+        for project in Plan::<Planned>::stored(plan.clone())?.projects {
+            Framework::parse(&project.framework)?;
+        }
+        Ok(plan)
+    }
+}
+
+impl Plan<Planned> {
+    fn stored(plan: Value) -> Result<Self> {
+        serde_json::from_value(plan).map_err(internal)
+    }
+
+    /// Creates the projects that are not there yet.
+    fn carry_out(&self, tx: &Connection, organization: i64, user: i64) -> Result<Vec<Outcome>> {
+        self.projects
+            .iter()
+            .map(|project| project.create(tx, organization, user))
+            .collect()
+    }
+}
+
+/// What became of a project of a plan.
+#[derive(Serialize, Deserialize)]
+struct Outcome {
+    id: String,
+    status: Status,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    Created,
+    Existing,
+}
+
+impl Planned {
+    fn create(&self, tx: &Connection, organization: i64, user: i64) -> Result<Outcome> {
+        let framework = Framework::parse(&self.framework)?;
+        let existing: Option<(String, String)> = tx
+            .query_row(
+                "SELECT id,framework FROM projects WHERE organization_id=? AND name=?
+                 ORDER BY created_at LIMIT 1",
+                params![organization, self.name],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((id, current)) = existing else {
+            ext::limit_project(tx, organization)?;
+            return Ok(Outcome {
+                id: projects::insert(tx, organization, &self.name, framework, user)?,
+                status: Status::Created,
+            });
+        };
+        if current != framework.name() {
             return Err(validation(&format!(
-                "Framework must be one of: {}",
-                account::FRAMEWORKS
+                "Project {} already exists with framework {current}; requested {}",
+                self.name, self.framework
             )));
         }
+        if framework.uploads_symbols() {
+            tx.execute(
+                "UPDATE projects SET source_map_token=? WHERE id=? AND source_map_token IS NULL",
+                params![projects::new_token(), id],
+            )?;
+            changed(tx, "project_cache_changed", &id)?;
+        }
+        Ok(Outcome {
+            id,
+            status: Status::Existing,
+        })
     }
-    Ok(payload)
 }
 
-fn create(db: &Connection, org: i64, user: i64, payload: &Value) -> Result {
-    let mut ids = vec![];
-    for entry in payload["projects"].as_array().ok_or_else(invalid)? {
-        let name = field(entry, "name");
-        let framework = field(entry, "framework");
-        let existing=db.query_row("SELECT id,framework FROM projects WHERE organization_id=? AND name=? ORDER BY created_at LIMIT 1",params![org,name],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
-        let (id, status) = if let Some((id, old)) = existing {
-            if old != framework {
-                return Err(validation(&format!(
-                    "Project {name} already exists with framework {old}; requested {framework}"
-                )));
-            }
-            if matches!(
-                framework,
-                "react" | "svelte" | "vuejs" | "jquery" | "flutter" | "android" | "ios"
-            ) {
-                db.execute("UPDATE projects SET source_map_token=? WHERE id=? AND source_map_token IS NULL",params![Uuid::new_v4().simple().to_string(),id])?;
-                changed(db, "project_cache_changed", &id)?;
-            }
-            (id, "existing")
-        } else {
-            ext::limit_project(db, org)?;
-            (
-                account::insert_project(db, org, name, framework, user, 422)?,
-                "created",
-            )
-        };
-        ids.push(json!({"id":id,"status":status}))
-    }
-    Ok(Value::Array(ids))
-}
-fn resolve(db: &Connection, org: i64, ids: &Value, url: &str) -> Result {
-    let mut items = vec![];
-    for entry in ids.as_array().ok_or_else(invalid)? {
-        if let Some(item)=db.query_row("SELECT name,framework,token,source_map_token FROM projects WHERE organization_id=? AND id=?",params![org,field(entry,"id")],|r|{
-            let mut item=json!({"id":entry["id"],"name":r.get::<_,String>(0)?,"framework":r.get::<_,String>(1)?,"token":r.get::<_,String>(2)?});
-            if let Some(token)=r.get::<_,Option<String>>(3)?{item["sourceMapToken"]=json!(token)}
-            item["backendUrl"]=json!(origin::instance(url));
-            item["status"]=entry["status"].clone();
-            Ok(item)
-        }).optional()?{items.push(item)}
-    }
-    Ok(Value::Array(items))
-}
-pub fn session(app: &App, c: &Call) -> Result {
-    if !c.token.starts_with("tws_") {
-        return Err(err(401, ""));
-    }
-    let mut db = app.serve(c)?;
-    let tx = db.transaction()?;
-    let (user,org,email,name)=tx.query_row("SELECT s.user_id,s.organization_id,u.email,o.name FROM setup_tokens s JOIN users u ON u.id=s.user_id JOIN organizations o ON o.id=s.organization_id JOIN organization_users m ON m.user_id=s.user_id AND m.organization_id=s.organization_id WHERE m.role<>'readonly' AND s.token_hash=? AND s.expires_at>?",params![auth::hash(&c.token),now()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?.ok_or(err(401,""))?;
-    if c.path == "setup/session" {
-        let items=tx.prepare("SELECT id,name,framework FROM projects WHERE organization_id=? ORDER BY created_at")?.query_map([org],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"framework":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        return Ok(
-            json!({"organizationId":org,"organizationName":name,"email":email,"backendUrl":origin::instance(&c.base),"projects":items}),
-        );
-    }
-    if c.method == "PUT" {
-        let input = parse(&c.body)?;
-        typed(&input, true)?;
-        let data = canonical(&input)?;
-        tx.execute(
-            "DELETE FROM setup_plans WHERE user_id=? AND organization_id=?",
-            [user, org],
-        )?;
-        tx.execute("INSERT INTO setup_plans(id,user_id,organization_id,payload,status,created_at) VALUES(?,?,?,?,'pending',?)",params![Uuid::new_v4().to_string(),user,org,data,now()])?;
-        tx.commit()?;
-        return Ok(json!({"status":"pending"}));
-    }
-    let row=tx.query_row("SELECT status,reject_reason,result FROM setup_plans WHERE user_id=? AND organization_id=? ORDER BY created_at DESC LIMIT 1",[user,org],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?))).optional()?;
-    let Some((status, reason, result)) = row else {
-        return Ok(json!({"status":"none"}));
-    };
-    let mut v = json!({"status":status});
-    match status.as_str() {
-        "approved" => {
-            v["projects"] = resolve(
-                &tx,
-                org,
-                &serde_json::from_str(result.as_deref().unwrap_or("[]")).map_err(internal)?,
-                &c.base,
-            )?
-        }
-        "rejected" => v["reason"] = json!(reason),
-        _ => {}
-    }
-    Ok(v)
+/// A project with the credentials to set it up.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Credentials {
+    id: String,
+    name: String,
+    framework: String,
+    token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_map_token: Option<String>,
+    backend_url: String,
+    status: Status,
 }
 
-pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
-    let mut db = app.serve(c)?;
-    let tx = db.transaction()?;
-    let input = if c.body.is_empty() {
-        Value::Null
-    } else if c.path.starts_with("setup/drafts") {
-        serde_json::from_slice(&c.body).unwrap_or(Value::Null)
-    } else {
-        parse(&c.body)?
-    };
-    let v = match c.path.as_str() {
-        "projects/batch" | "setup-tokens" => {
-            let org = input["organizationId"]
-                .as_i64()
-                .filter(|n| *n != 0 && input.is_object())
-                .ok_or_else(invalid)?;
-            if c.path == "projects/batch" {
-                typed(&input, false)?;
-            }
-            writable(&tx, user, org)?;
-            if c.path == "projects/batch" {
-                let ids = create(&tx, org, user, &canonical(&input)?)?;
-                json!({"projects":resolve(&tx,org,&ids,&c.base)?})
-            } else {
-                let token = auth::opaque("tws_");
-                let prefix = &token[..12];
-                let end = stamp(Utc::now() + chrono::Duration::hours(6));
-                tx.execute(
-                    "DELETE FROM setup_tokens WHERE user_id=? AND organization_id=?",
-                    [user, org],
-                )?;
-                tx.execute("INSERT INTO setup_tokens(id,token_hash,prefix,user_id,organization_id,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),auth::hash(&token),prefix,user,org,now(),end])?;
-                json!({"token":token,"prefix":prefix,"expiresAt":end,"organizationId":org,"backendUrl":origin::instance(&c.base)})
-            }
-        }
-        "setup/drafts" => {
-            let org = get(&c.query, "organizationId")
-                .parse::<i64>()
-                .map_err(|_| err(400, "organizationId is required"))?;
-            writable(&tx, user, org)?;
-            let row=tx.query_row("SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=? ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",[org],|r|Ok((json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"payload":r.get::<_, Value>(2)?,"createdAt":display_date(r.get(3)?),"requestedByEmail":r.get::<_,String>(4)?,"backendUrl":origin::instance(&c.base)}),r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
-            let Some((mut draft, reason, result)) = row else {
-                return Ok(json!({"draft":null}));
-            };
-            if let Some(s) = reason.filter(|s| !s.is_empty()) {
-                draft["rejectReason"] = json!(s)
-            }
-            if let Some(s) = result.filter(|s| !s.is_empty()) {
-                draft["projects"] = resolve(
-                    &tx,
-                    org,
-                    &serde_json::from_str(&s).map_err(internal)?,
-                    &c.base,
-                )?
-            }
-            json!({"draft":draft})
-        }
-        path => {
-            let (key, action) = path
-                .trim_start_matches("setup/drafts/")
-                .split_once('/')
-                .ok_or_else(invalid)?;
-            let (org, status, payload) = tx
+impl Credentials {
+    /// Of the projects that were not deleted since.
+    fn of(
+        db: &Connection,
+        organization: i64,
+        outcomes: &[Outcome],
+        base: &str,
+    ) -> Result<Vec<Self>> {
+        let mut found = Vec::with_capacity(outcomes.len());
+        for Outcome { id, status } in outcomes {
+            let credentials = db
                 .query_row(
-                    "SELECT organization_id,status,payload FROM setup_plans WHERE id=?",
-                    [key],
-                    |r| {
-                        Ok((
-                            r.get::<_, i64>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, Value>(2)?,
-                        ))
+                    "SELECT name,framework,token,source_map_token FROM projects
+                     WHERE organization_id=? AND id=?",
+                    params![organization, id],
+                    |row| {
+                        Ok(Self {
+                            id: id.clone(),
+                            name: row.get(0)?,
+                            framework: row.get(1)?,
+                            token: row.get(2)?,
+                            source_map_token: row.get(3)?,
+                            backend_url: origin::instance(base),
+                            status: *status,
+                        })
                     },
                 )
-                .optional()?
-                .ok_or(err(404, "Proposal not found"))?;
-            writable(&tx, user, org)?;
-            let decided = || err(409, "This proposal was already decided");
-            let rejected;
-            if status != "pending" {
-                return Err(decided());
-            }
-            let (state, reason, ids) = match action {
-                "reject" => {
-                    rejected = sdk::doc::members(&c.body)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|(k, ..)| k.eq_ignore_ascii_case("reason"))
-                        .fold(String::new(), |reason, (_, v, _)| match v {
-                            sdk::doc::J::Str(s) => s,
-                            _ => reason,
-                        });
-                    let reason = rejected.trim();
-                    if reason.chars().count() > 500 {
-                        return Err(validation("Reason must be 500 characters or fewer"));
-                    }
-                    ("rejected", reason, None)
-                }
-                "approve" => ("approved", "", Some(create(&tx, org, user, &payload)?)),
-                _ => return Err(err(404, "")),
-            };
-            if tx.execute("UPDATE setup_plans SET status=?,reject_reason=?,result=?,decided_at=?,decided_by=? WHERE id=? AND status='pending'",params![state,reason,ids,now(),user,key])?!=1{return Err(decided())}
-            if let Some(ids) = ids {
-                json!({"projects":resolve(&tx,org,&ids,&c.base)?})
-            } else {
-                json!({"status":state})
-            }
+                .optional()?;
+            found.extend(credentials);
         }
+        Ok(found)
+    }
+
+    fn of_stored(
+        db: &Connection,
+        organization: i64,
+        outcomes: Option<&str>,
+        base: &str,
+    ) -> Result<Vec<Self>> {
+        let outcomes: Vec<Outcome> =
+            serde_json::from_str(outcomes.unwrap_or("[]")).map_err(internal)?;
+        Self::of(db, organization, &outcomes, base)
+    }
+}
+
+/// Whoever holds a setup token.
+struct Session {
+    user: i64,
+    organization: i64,
+    organization_name: String,
+    email: String,
+}
+
+impl Session {
+    fn open(db: &Connection, headers: &HeaderMap) -> Result<Self> {
+        let token = bearer(headers);
+        if !token.starts_with("tws_") {
+            return Err(err(401, ""));
+        }
+        db.query_row(
+            "SELECT s.user_id,s.organization_id,o.name,u.email FROM setup_tokens s
+             JOIN users u ON u.id=s.user_id
+             JOIN organizations o ON o.id=s.organization_id
+             JOIN organization_users m
+                ON m.user_id=s.user_id AND m.organization_id=s.organization_id
+             WHERE m.role<>'readonly' AND s.token_hash=? AND s.expires_at>?",
+            params![auth::hash(token), now()],
+            |row| {
+                Ok(Self {
+                    user: row.get(0)?,
+                    organization: row.get(1)?,
+                    organization_name: row.get(2)?,
+                    email: row.get(3)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| err(401, ""))
+    }
+}
+
+fn session(
+    State(app): State<Arc<App>>,
+    BaseUrl(base): BaseUrl,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let db = app.read()?;
+    let session = Session::open(&db, &headers)?;
+    let projects = db
+        .prepare(
+            "SELECT id,name,framework FROM projects WHERE organization_id=? ORDER BY created_at",
+        )?
+        .query_map([session.organization], |row| {
+            Ok(json!({
+                "id": row.get::<_, String>(0)?,
+                "name": row.get::<_, String>(1)?,
+                "framework": row.get::<_, String>(2)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Json(json!({
+        "organizationId": session.organization,
+        "organizationName": session.organization_name,
+        "email": session.email,
+        "backendUrl": origin::instance(&base),
+        "projects": projects,
+    })))
+}
+
+/// What became of the last plan.
+fn plan_status(
+    State(app): State<Arc<App>>,
+    BaseUrl(base): BaseUrl,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let db = app.read()?;
+    let session = Session::open(&db, &headers)?;
+    let plan: Option<(String, Option<String>, Option<String>)> = db
+        .query_row(
+            "SELECT status,reject_reason,result FROM setup_plans
+             WHERE user_id=? AND organization_id=? ORDER BY created_at DESC LIMIT 1",
+            [session.user, session.organization],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((status, reason, result)) = plan else {
+        return Ok(Json(json!({"status": "none"})));
     };
+    Ok(Json(match status.as_str() {
+        "approved" => json!({
+            "status": status,
+            "projects": Credentials::of_stored(&db, session.organization, result.as_deref(), &base)?,
+        }),
+        "rejected" => json!({"status": status, "reason": reason}),
+        _ => json!({"status": status}),
+    }))
+}
+
+/// Replaces the plan of this user, decided or not.
+fn propose(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Body(plan): Body<Plan<Proposed>>,
+) -> Result<Json<Value>> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let session = Session::open(&tx, &headers)?;
+    let plan = plan.checked()?;
+    tx.execute(
+        "DELETE FROM setup_plans WHERE user_id=? AND organization_id=?",
+        [session.user, session.organization],
+    )?;
+    tx.execute(
+        "INSERT INTO setup_plans(id,user_id,organization_id,payload,status,created_at)
+         VALUES(?,?,?,?,'pending',?)",
+        params![
+            Uuid::new_v4().to_string(),
+            session.user,
+            session.organization,
+            plan,
+            now()
+        ],
+    )?;
     tx.commit()?;
-    Ok(v)
+    Ok(Json(json!({"status": "pending"})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewToken {
+    organization_id: i64,
+}
+
+/// Gives the user a token for the setup program, in place of the one they had.
+fn new_token(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    BaseUrl(base): BaseUrl,
+    Body(NewToken { organization_id }): Body<NewToken>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    check_writer(&tx, organization_id, user.id)?;
+    let token = auth::opaque("tws_");
+    let prefix = &token[..12];
+    let expires = stamp(Utc::now() + TOKEN_LIFETIME);
+    tx.execute(
+        "DELETE FROM setup_tokens WHERE user_id=? AND organization_id=?",
+        [user.id, organization_id],
+    )?;
+    tx.execute(
+        "INSERT INTO setup_tokens(id,token_hash,prefix,user_id,organization_id,created_at,
+            expires_at)
+         VALUES(?,?,?,?,?,?,?)",
+        params![
+            Uuid::new_v4().to_string(),
+            auth::hash(&token),
+            prefix,
+            user.id,
+            organization_id,
+            now(),
+            expires
+        ],
+    )?;
+    tx.commit()?;
+    let created = json!({
+        "token": token,
+        "prefix": prefix,
+        "expiresAt": expires,
+        "organizationId": organization_id,
+        "backendUrl": origin::instance(&base),
+    });
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Batch {
+    organization_id: i64,
+    projects: Vec<Planned>,
+}
+
+fn create_all(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    BaseUrl(base): BaseUrl,
+    Body(input): Body<Batch>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let organization = input.organization_id;
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    check_writer(&tx, organization, user.id)?;
+    let plan = Plan {
+        projects: input.projects,
+    };
+    let outcomes = Plan::stored(plan.checked()?)?.carry_out(&tx, organization, user.id)?;
+    let projects = Credentials::of(&tx, organization, &outcomes, &base)?;
+    tx.commit()?;
+    Ok((StatusCode::CREATED, Json(json!({"projects": projects}))))
+}
+
+/// The plan an organization has to decide on, else the last one it decided.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Draft {
+    id: String,
+    status: String,
+    payload: Value,
+    created_at: String,
+    requested_by_email: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reject_reason: Option<String>,
+    backend_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    projects: Option<Vec<Credentials>>,
+}
+
+fn draft(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    BaseUrl(base): BaseUrl,
+    query: Query,
+) -> Result<Json<Value>> {
+    let organization = query
+        .text("organizationId")
+        .parse()
+        .map_err(|_| err(400, "organizationId is required"))?;
+    let db = app.read()?;
+    check_writer(&db, organization, user.id)?;
+    let found = db
+        .query_row(
+            "SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result
+             FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=?
+             ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",
+            [organization],
+            |row| {
+                let draft = Draft {
+                    id: row.get(0)?,
+                    status: row.get(1)?,
+                    payload: row.get(2)?,
+                    created_at: display_date(row.get(3)?),
+                    requested_by_email: row.get(4)?,
+                    reject_reason: row
+                        .get::<_, Option<String>>(5)?
+                        .filter(|reason| !reason.is_empty()),
+                    backend_url: origin::instance(&base),
+                    projects: None,
+                };
+                Ok((draft, row.get::<_, Option<String>>(6)?))
+            },
+        )
+        .optional()?;
+    let Some((mut draft, result)) = found else {
+        return Ok(Json(json!({"draft": null})));
+    };
+    if let Some(outcomes) = result.filter(|outcomes| !outcomes.is_empty()) {
+        draft.projects = Some(Credentials::of_stored(
+            &db,
+            organization,
+            Some(&outcomes),
+            &base,
+        )?);
+    }
+    Ok(Json(json!({"draft": draft})))
+}
+
+/// The organization and the payload of a plan that `user` may still decide on.
+fn undecided(tx: &Connection, id: &str, user: i64) -> Result<(i64, Value)> {
+    let (organization, status, payload) = tx
+        .query_row(
+            "SELECT organization_id,status,payload FROM setup_plans WHERE id=?",
+            [id],
+            |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)),
+        )
+        .optional()?
+        .ok_or_else(|| err(404, "Proposal not found"))?;
+    check_writer(tx, organization, user)?;
+    if status != "pending" {
+        return Err(already_decided());
+    }
+    Ok((organization, payload))
+}
+
+fn already_decided() -> Error {
+    err(409, "This proposal was already decided")
+}
+
+fn approve(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path(id): Path<String>,
+    BaseUrl(base): BaseUrl,
+) -> Result<Json<Value>> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let (organization, payload) = undecided(&tx, &id, user.id)?;
+    let outcomes = Plan::stored(payload)?.carry_out(&tx, organization, user.id)?;
+    decide(&tx, &id, user.id, "approved", "", Some(&outcomes))?;
+    let projects = Credentials::of(&tx, organization, &outcomes, &base)?;
+    tx.commit()?;
+    Ok(Json(json!({"projects": projects})))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Rejection {
+    reason: String,
+}
+
+fn reject(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path(id): Path<String>,
+    Body(input): Body<Rejection>,
+) -> Result<Json<Value>> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    undecided(&tx, &id, user.id)?;
+    let reason = input.reason.trim();
+    if reason.chars().count() > 500 {
+        return Err(validation("Reason must be 500 characters or fewer"));
+    }
+    decide(&tx, &id, user.id, "rejected", reason, None)?;
+    tx.commit()?;
+    Ok(Json(json!({"status": "rejected"})))
+}
+
+/// Records a decision, which succeeds once even when two instances try.
+fn decide(
+    tx: &Connection,
+    id: &str,
+    user: i64,
+    status: &str,
+    reason: &str,
+    outcomes: Option<&[Outcome]>,
+) -> Result<()> {
+    let decided = tx.execute(
+        "UPDATE setup_plans SET status=?,reject_reason=?,result=?,decided_at=?,decided_by=?
+         WHERE id=? AND status='pending'",
+        params![
+            status,
+            reason,
+            outcomes.map(|outcomes| json!(outcomes)),
+            now(),
+            user,
+            id
+        ],
+    )?;
+    if decided != 1 {
+        return Err(already_decided());
+    }
+    Ok(())
 }

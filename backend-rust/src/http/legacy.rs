@@ -5,7 +5,7 @@ use std::{net::IpAddr, sync::Arc, time::Duration};
 use axum::{
     Router,
     extract::{FromRequest, FromRequestParts, Request, State},
-    http::{Method, header},
+    http::header,
     response::Response,
     routing::{MethodFilter, on},
 };
@@ -31,24 +31,10 @@ impl FromRequest<Arc<App>> for Call {
             let named = query.iter().filter(|(key, _)| key == name);
             named.map(|(_, value)| value.clone()).collect::<Vec<_>>()
         };
-        let cookies: Vec<&str> = text(&parts.headers, header::COOKIE)
-            .split(';')
-            .map(str::trim)
-            .collect();
-        let sso_cookie = cookies
-            .iter()
-            .find_map(|cookie| cookie.strip_prefix(sso::COOKIE)?.strip_prefix('='))
-            .unwrap_or_default()
-            .to_owned();
-        let kept = cookies
-            .into_iter()
-            .filter(|cookie| cookie.split('=').next() != Some(sso::COOKIE));
         let path = parts.uri.path().strip_prefix("/api/").unwrap_or_default();
         let call = Self {
             project: parts.extensions.get().cloned(),
             user: parts.extensions.get().cloned(),
-            sso_cookie,
-            cookies: kept.collect::<Vec<_>>().join("; "),
             host: text(&parts.headers, header::HOST).to_owned(),
             base,
             ip,
@@ -99,7 +85,6 @@ fn method(name: &str) -> MethodFilter {
 
 pub fn routes() -> Router<Arc<App>> {
     let mut router = Router::new();
-    let mut oauth = Router::new();
     let pattern = |path: &str| {
         let segments = path
             .split('/')
@@ -143,16 +128,7 @@ pub fn routes() -> Router<Arc<App>> {
         if verb == "POST" {
             endpoint = endpoint.body_limit(64 << 10);
         }
-        // The endpoints an MCP client that runs in a browser signs in through.
-        let group = match path {
-            "/api/auth/device/authorize"
-            | "/api/auth/device/token"
-            | "/api/auth/token"
-            | "/api/auth/logout"
-            | "/api/oauth/register" => &mut oauth,
-            _ => &mut router,
-        };
-        *group = std::mem::take(group).route(&pattern(path), on(method(verb), endpoint));
+        router = router.route(&pattern(path), on(method(verb), endpoint));
     }
-    router.merge(super::cross_origin(oauth, mcp::cors([Method::POST])))
+    router
 }

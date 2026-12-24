@@ -176,7 +176,7 @@ class Consent(Accounts):
                      dict(client_id=client), dict(client_id=client, redirect_uri="https://other.example/cb")):
             self.ask("POST", "oauth/deny", body, status=400)
         for body, error in ((dict(client_id="unknown", extra=1), "invalid_client"), (dict(client_id="unknown", state=1), "invalid_request"),
-                            (dict(CLIENT_ID=client, redirect_uri="https://other.example/cb"), "invalid_redirect_uri")):
+                            (dict(client_id=client, redirect_uri="https://other.example/cb"), "invalid_redirect_uri")):
             self.assertEqual(self.ask("POST", "oauth/deny", body, status=400), {"error": error})
 
     def test_device(self):

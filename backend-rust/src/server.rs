@@ -180,7 +180,7 @@ async fn serve(
         issue_cooldowns: Mutex::default(),
         late_events: Default::default(),
         histograms: Mutex::default(),
-        rotations: Mutex::default(),
+        rotations: Default::default(),
         registered: Default::default(),
         known: Known::default(),
     };

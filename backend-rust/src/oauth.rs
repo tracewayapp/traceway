@@ -1,260 +1,397 @@
-use super::*;
-use crate::gourl::{go_url, port};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use subtle::ConstantTimeEq;
-use url::Url;
+//! The OAuth server MCP clients sign in with: registration (RFC 7591) and the user's consent, which
+//! gives a client a code (RFC 6749 with PKCE). `token` is where codes become tokens.
 
-fn redirect(raw: &str) -> Option<Url> {
-    if raw.len() > 2048 || raw.chars().any(|c| c.is_control()) || raw.trim() != raw {
-        return None;
-    }
-    let u = Url::parse(raw).ok()?;
-    if u.fragment().is_some() || !u.username().is_empty() || u.password().is_some() {
-        return None;
-    }
-    match u.scheme() {
-        "javascript" | "data" | "vbscript" | "file" | "blob" | "about" => None,
-        "http" if !matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) => None,
-        _ => Some(u),
-    }
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware::map_response,
+    response::Response,
+    routing::{get, post},
+};
+use chrono::{TimeDelta, Utc};
+use rusqlite::{OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use url::{Host, Url, form_urlencoded};
+use uuid::Uuid;
+
+use crate::{
+    Connection,
+    app::App,
+    auth::{self, Identity, Scope},
+    device,
+    error::{Error, Result, err},
+    http::{
+        cross_origin,
+        endpoint::{Role, allow, public},
+        extract::{BaseUrl, Query, Raw, json as parse},
+    },
+    mcp, now, stamp,
+};
+
+mod token;
+
+pub use token::{Grant, Rotations, TokenSet, parameters};
+
+const CODE_MINUTES: i64 = 5;
+const MAX_URL: usize = 2048;
+
+pub fn routes() -> Router<Arc<App>> {
+    // Clients that run in a browser call these from their own origin.
+    let clients = Router::new()
+        .route(
+            "/api/oauth/register",
+            post(public(register).per_ip(10).body_limit(64 << 10)),
+        )
+        .merge(device::client_routes())
+        .merge(token::routes())
+        .layer(map_response(no_store))
+        .merge(token::logout_routes());
+    Router::new()
+        .route("/api/oauth/client", get(allow(Role::User, client)))
+        .route("/api/oauth/approve", post(allow(Role::User, approve)))
+        .route("/api/oauth/deny", post(allow(Role::User, deny)))
+        .merge(cross_origin(clients, mcp::cors([Method::POST])))
 }
-fn pkce(value: &str) -> bool {
-    (43..=128).contains(&value.len())
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"._~-".contains(&c))
+
+/// What holds a credential is not for a cache to keep (RFC 6749, 5.1).
+async fn no_store(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    response
 }
-fn target(c: &Call, resource: &str) -> Result<()> {
-    if resource.is_empty() {
-        return Ok(());
-    }
-    let bad = || err(400, "invalid_target");
-    let issuer = Url::parse(&c.base).map_err(|_| bad())?;
-    if resource.len() > 2048 || Url::parse(resource).map_err(|_| bad())?.origin() != issuer.origin()
-    {
-        return Err(bad());
-    }
-    Ok(())
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Registration {
+    client_name: String,
+    redirect_uris: Vec<String>,
 }
-fn redirect_error(raw: &str) -> Option<String> {
-    let q = sdk::doc::go_quote(raw);
-    if raw.is_empty() || raw.len() > 2048 {
-        return Some("redirect_uri must be a non-empty URL of at most 2048 characters".into());
-    }
-    let Some((scheme, authority, fragment)) = go_url(raw) else {
-        return Some(format!("redirect_uri {q} is not a valid URL"));
-    };
-    if scheme.is_empty() {
-        return Some(format!("redirect_uri {q} must be absolute"));
-    }
-    if !fragment.is_empty() {
-        return Some(format!("redirect_uri {q} must not contain a fragment"));
-    }
-    let hostname = match authority.rfind(':') {
-        Some(i) if port(&authority[i..]) => &authority[..i],
-        _ => authority.as_str(),
-    };
-    let hostname = hostname
-        .strip_prefix('[')
-        .and_then(|h| h.strip_suffix(']'))
-        .unwrap_or(hostname);
-    match scheme.as_str() {
-        "https" if authority.is_empty() => Some(format!("redirect_uri {q} must have a host")),
-        "http" if !matches!(hostname, "localhost" | "127.0.0.1" | "::1") => Some(format!(
-            "redirect_uri {q}: http is only allowed for loopback addresses"
-        )),
-        "javascript" | "data" | "vbscript" | "file" | "blob" | "about" => Some(format!(
-            "redirect_uri {q}: scheme {} is not allowed",
-            sdk::doc::go_quote(&scheme)
-        )),
-        _ => None,
-    }
-}
-pub fn register(app: &App, c: &Call) -> Result<Response> {
-    c.no_store(true);
+
+fn register(State(app): State<Arc<App>>, Raw(body): Raw) -> Result<(StatusCode, Json<Value>)> {
     let bad = |description: &str| {
-        let body = json!({"error":"invalid_client_metadata","error_description":description});
-        Ok((StatusCode::BAD_REQUEST, Json(body)).into_response())
+        Error::json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "invalid_client_metadata", "error_description": description}),
+        )
     };
-    let body = gobind::readable(&c.body).unwrap_or_else(|| c.body.to_vec());
-    let Ok(input) = gobind::bind(
-        &body,
-        "RegisterClientRequest",
-        &[
-            ("client_name", gobind::Go::Text),
-            ("redirect_uris", gobind::Go::Texts),
-        ],
-    ) else {
-        return bad("body must be a JSON object with client_name and redirect_uris");
-    };
-    let name = input["client_name"].as_str().unwrap_or_default().trim();
-    let uris: Vec<String> = input["redirect_uris"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .map(|u| u.as_str().unwrap_or_default().to_owned())
-        .collect();
-    if name.is_empty() || name.chars().count() > 100 {
-        return bad("client_name is required and must be at most 100 characters");
+    let Registration {
+        client_name,
+        redirect_uris,
+    } = parse(&body)
+        .map_err(|_| bad("body must be a JSON object with client_name and redirect_uris"))?;
+    let name = client_name.trim();
+    if !(1..=100).contains(&name.chars().count()) {
+        return Err(bad(
+            "client_name is required and must be at most 100 characters",
+        ));
     }
-    if uris.is_empty() || uris.len() > 10 {
-        return bad("redirect_uris must contain between 1 and 10 entries");
+    if !(1..=10).contains(&redirect_uris.len()) {
+        return Err(bad("redirect_uris must contain between 1 and 10 entries"));
     }
-    if let Some(e) = uris.iter().find_map(|u| redirect_error(u)) {
-        return bad(e.as_str());
+    for uri in &redirect_uris {
+        redirect_url(uri).map_err(|reason| bad(&reason))?;
     }
     let id = Uuid::new_v4().to_string();
     let at = Utc::now();
     app.db()?.execute(
         "INSERT INTO oauth_clients(id,name,redirect_uris,created_at) VALUES(?,?,?,?)",
-        params![id, name, json!(uris), stamp(at)],
+        params![id, name, json!(redirect_uris), stamp(at)],
     )?;
-    let body = json!({"client_id":id,"client_name":name,"redirect_uris":uris,"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none","client_id_issued_at":at.timestamp()});
-    Ok((StatusCode::CREATED, Json(body)).into_response())
+    let registered = json!({
+        "client_id": id,
+        "client_name": name,
+        "redirect_uris": redirect_uris,
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+        "client_id_issued_at": at.timestamp(),
+    });
+    Ok((StatusCode::CREATED, Json(registered)))
 }
 
-pub fn consent(app: &App, c: &Call, user: i64) -> Result {
-    let req = if c.method == "GET" {
-        c.query.clone()
-    } else {
-        use gobind::Go::Text;
-        const FIELDS: gobind::Fields = &[
-            ("client_id", Text),
-            ("redirect_uri", Text),
-            ("state", Text),
-            ("code_challenge", Text),
-            ("code_challenge_method", Text),
-            ("resource", Text),
-            ("scope", Text),
-        ];
-        let fields = if c.path == "oauth/approve" {
-            FIELDS
-        } else {
-            &FIELDS[..3]
-        };
-        let input = gobind::bind(&c.body, "", fields).map_err(|_| err(400, "invalid_request"))?;
-        input
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-            .collect()
-    };
-    let client = get(&req, "client_id");
-    let mut db = app.serve(c)?;
-    let tx = db.transaction()?;
-    if c.method == "GET" && client.is_empty() {
+/// An address a client may have its users sent back to, or why it may not.
+fn redirect_url(raw: &str) -> std::result::Result<Url, String> {
+    if raw.is_empty() || raw.len() > MAX_URL {
+        return Err(format!(
+            "redirect_uri must be a non-empty URL of at most {MAX_URL} characters"
+        ));
+    }
+    let refused = |reason: &str| format!("redirect_uri {raw:?}{reason}");
+    // The parser would drop these, and what is stored is not what it parsed.
+    if raw.contains(char::is_control) || raw.trim() != raw {
+        return Err(refused(" is not a valid URL"));
+    }
+    let url = Url::parse(raw).map_err(|error| match error {
+        url::ParseError::RelativeUrlWithoutBase => refused(" must be absolute"),
+        url::ParseError::EmptyHost => refused(" must have a host"),
+        _ => refused(" is not a valid URL"),
+    })?;
+    if url.fragment().is_some() {
+        return Err(refused(" must not contain a fragment"));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(refused(" must not contain a user name"));
+    }
+    match url.scheme() {
+        "http" | "https" if !names_host(raw) => Err(refused(" must have a host")),
+        "http" if !is_loopback(&url) => {
+            Err(refused(": http is only allowed for loopback addresses"))
+        }
+        scheme @ ("javascript" | "data" | "vbscript" | "file" | "blob" | "about") => {
+            Err(refused(&format!(": scheme {scheme:?} is not allowed")))
+        }
+        _ => Ok(url),
+    }
+}
+
+/// Whether the host is where it belongs. The parser finds one in `https:host` and `https:///host` too,
+/// which not every client reads alike.
+fn names_host(raw: &str) -> bool {
+    raw.split_once("://")
+        .is_some_and(|(_, rest)| !rest.starts_with(['/', '\\']))
+}
+
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// Whether `presented` is one of the addresses a client registered. A program on the user's machine
+/// listens on whatever port is free (RFC 8252, 7.3), so that one is not compared.
+fn is_registered(registered: &[String], raw: &str, presented: &Url) -> bool {
+    registered.iter().any(|known| {
+        known == raw
+            || presented.scheme() == "http"
+                && redirect_url(known).is_ok_and(|known| {
+                    known.scheme() == "http"
+                        && known.host() == presented.host()
+                        && known.path() == presented.path()
+                })
+    })
+}
+
+struct Client {
+    name: String,
+    redirect_uris: Vec<String>,
+}
+
+impl Client {
+    fn find(db: &Connection, id: &str) -> Result<Option<Self>> {
+        let found: Option<(String, Value)> = db
+            .query_row(
+                "SELECT name,redirect_uris FROM oauth_clients WHERE id=?",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        Ok(found.map(|(name, uris)| Self {
+            name,
+            redirect_uris: serde_json::from_value(uris).unwrap_or_default(),
+        }))
+    }
+}
+
+/// What the consent page shows before the user decides.
+fn client(State(app): State<Arc<App>>, user: Identity, query: Query) -> Result<Json<Value>> {
+    let id = query.text("client_id");
+    if id.is_empty() {
         return Err(err(400, "client_id is required"));
     }
-    let (name, uris) = tx
-        .query_row(
-            "SELECT name,redirect_uris FROM oauth_clients WHERE id=?",
-            [client],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?)),
-        )
-        .optional()?
-        .ok_or_else(|| {
-            if c.method == "GET" {
-                err(404, "not_found")
-            } else {
-                err(400, "invalid_client")
-            }
-        })?;
-    if c.method == "GET" {
-        return Ok(json!({"clientName":name,"grantee":device::grantee(&tx,user)?}));
-    }
-    let raw = get(&req, "redirect_uri");
-    let invalid_uri = || err(400, "invalid_redirect_uri");
-    let u = redirect(raw).ok_or_else(invalid_uri)?;
-    if !uris
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .any(|s| {
-            s == raw
-                || u.scheme() == "http"
-                    && redirect(s).is_some_and(|r| {
-                        r.scheme() == "http" && r.host() == u.host() && r.path() == u.path()
-                    })
-        })
-    {
-        return Err(invalid_uri());
-    }
-    let state = get(&req, "state");
-    let mut pairs = url::form_urlencoded::Serializer::new(String::new());
-    if c.path == "oauth/approve" {
-        let challenge = get(&req, "code_challenge");
-        if get(&req, "code_challenge_method") != "S256" || !pkce(challenge) || state.len() > 2048 {
-            return Err(err(400, "invalid_request"));
-        }
-        target(c, get(&req, "resource"))?;
-        let scope = if get(&req, "scope")
-            .split_whitespace()
-            .any(|s| s == "traceway:write")
-        {
-            "traceway:write"
-        } else {
-            "traceway:read"
-        };
-        let code = auth::opaque("twa_");
-        tx.execute(
-            "DELETE FROM authorization_codes WHERE expires_at<?",
-            [now()],
-        )?;
-        tx.execute("INSERT INTO authorization_codes(code_hash,client_id,user_id,redirect_uri,code_challenge,scope,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",params![auth::hash(&code),client,user,raw,challenge,scope,stamp(Utc::now()+chrono::Duration::minutes(5)),now()])?;
-        pairs.append_pair("code", &code);
-    } else {
-        pairs.append_pair("error", "access_denied");
-    }
-    if !state.is_empty() {
-        pairs.append_pair("state", state);
-    }
-    tx.commit()?;
-    let sep = if raw.contains('?') { '&' } else { '?' };
-    Ok(json!({"redirectTo":format!("{raw}{sep}{}",pairs.finish())}))
+    let db = app.read()?;
+    let client = Client::find(&db, id)?.ok_or_else(|| err(404, "not_found"))?;
+    Ok(Json(json!({
+        "clientName": client.name,
+        "grantee": device::Grantee::read(&db, user.id)?,
+    })))
 }
 
-pub fn redeem(app: &App, c: &Call, req: &Query) -> Result {
-    target(c, get(req, "resource"))?;
-    let bad = || err(400, "invalid_grant");
-    if ["code", "client_id", "code_verifier", "redirect_uri"]
-        .iter()
-        .any(|k| get(req, k).is_empty())
-    {
-        return Err(bad());
+/// The authorization request the consent page answers.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Authorization {
+    client_id: String,
+    redirect_uri: String,
+    state: String,
+    code_challenge: String,
+    code_challenge_method: String,
+    resource: String,
+    scope: String,
+}
+
+impl Authorization {
+    fn read(body: &[u8]) -> Result<Self> {
+        parse(body).map_err(|_| err(400, "invalid_request"))
     }
+
+    /// Nothing may be sent to an address before it is known to be the client's.
+    fn check_target(&self, db: &Connection) -> Result<()> {
+        let client =
+            Client::find(db, &self.client_id)?.ok_or_else(|| err(400, "invalid_client"))?;
+        redirect_url(&self.redirect_uri)
+            .ok()
+            .filter(|url| is_registered(&client.redirect_uris, &self.redirect_uri, url))
+            .map(|_| ())
+            .ok_or_else(|| err(400, "invalid_redirect_uri"))
+    }
+
+    /// Where the browser takes the answer.
+    fn answer(&self, key: &str, value: &str) -> Json<Value> {
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        query.append_pair(key, value);
+        if !self.state.is_empty() {
+            query.append_pair("state", &self.state);
+        }
+        let uri = &self.redirect_uri;
+        let separator = if uri.contains('?') { '&' } else { '?' };
+        Json(json!({"redirectTo": format!("{uri}{separator}{}", query.finish())}))
+    }
+
+    fn scope(&self) -> Scope {
+        let write = Scope::Write.as_str();
+        if self.scope.split_whitespace().any(|scope| scope == write) {
+            Scope::Write
+        } else {
+            Scope::Read
+        }
+    }
+}
+
+fn approve(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    BaseUrl(base): BaseUrl,
+    Raw(body): Raw,
+) -> Result<Json<Value>> {
+    let request = Authorization::read(&body)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let (user,client,uri,challenge,scope,expires)=tx.query_row("DELETE FROM authorization_codes WHERE code_hash=? RETURNING user_id,client_id,redirect_uri,code_challenge,scope,expires_at",[auth::hash(get(req,"code"))],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?))).optional()?.ok_or_else(bad)?;
-    let verifier = get(req, "code_verifier");
-    let proof = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
-    let email = tx
-        .query_row("SELECT email FROM users WHERE id=?", [user], |r| {
-            r.get::<_, String>(0)
-        })
-        .optional()?;
-    if email.is_none()
-        || date(&display_date(expires))? <= Utc::now()
-        || client != get(req, "client_id")
-        || uri != get(req, "redirect_uri")
-        || !pkce(verifier)
-        || !bool::from(proof.as_bytes().ct_eq(challenge.as_bytes()))
+    request.check_target(&tx)?;
+    if request.code_challenge_method != "S256"
+        || !is_pkce(&request.code_challenge)
+        || request.state.len() > MAX_URL
     {
-        // A failed proof consumes the single-use grant too.
-        tx.commit()?;
-        return Err(bad());
+        return Err(err(400, "invalid_request"));
     }
-    let tokens = auth::issue(
-        app,
-        &tx,
-        user,
-        &email.unwrap(),
-        &scope,
-        &client,
-        &Uuid::new_v4().to_string(),
+    check_resource(&base, &request.resource)?;
+    let code = auth::opaque("twa_");
+    tx.execute(
+        "DELETE FROM authorization_codes WHERE expires_at<?",
+        [now()],
+    )?;
+    tx.execute(
+        "INSERT INTO authorization_codes(code_hash,client_id,user_id,redirect_uri,code_challenge,
+            scope,expires_at,created_at)
+         VALUES(?,?,?,?,?,?,?,?)",
+        params![
+            auth::hash(&code),
+            request.client_id,
+            user.id,
+            request.redirect_uri,
+            request.code_challenge,
+            request.scope(),
+            stamp(Utc::now() + TimeDelta::minutes(CODE_MINUTES)),
+            now()
+        ],
     )?;
     tx.commit()?;
-    Ok(tokens)
+    Ok(request.answer("code", &code))
+}
+
+fn deny(State(app): State<Arc<App>>, _: Identity, Raw(body): Raw) -> Result<Json<Value>> {
+    let request = Authorization::read(&body)?;
+    request.check_target(&*app.read()?)?;
+    Ok(request.answer("error", "access_denied"))
+}
+
+/// Whether `text` can be a PKCE verifier or challenge (RFC 7636, 4.1).
+fn is_pkce(text: &str) -> bool {
+    (43..=128).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b))
+}
+
+/// Refuses a token for another server than this one (RFC 8707).
+fn check_resource(base: &str, resource: &str) -> Result<()> {
+    let same_origin = || {
+        let (resource, issuer) = (Url::parse(resource).ok()?, Url::parse(base).ok()?);
+        Some(resource.origin() == issuer.origin())
+    };
+    if resource.is_empty() || resource.len() <= MAX_URL && same_origin() == Some(true) {
+        Ok(())
+    } else {
+        Err(err(400, "invalid_target"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_redirect_goes_to_a_program_or_over_https() {
+        for uri in [
+            "https://app.example.com/callback?a=b",
+            "http://localhost:4321/callback",
+            "http://127.0.0.1/",
+            "http://[::1]:9/x",
+            "cursor://anysphere.cursor-mcp/oauth/callback",
+            "com.example.app:/done",
+        ] {
+            assert!(redirect_url(uri).is_ok(), "{uri}");
+        }
+        for uri in [
+            "",
+            "/callback",
+            "callback",
+            "https://",
+            "https:app.example.com/callback",
+            "https:///app.example.com/callback",
+            "https://app.example.com/#done",
+            "https://user@app.example.com/",
+            "http://example.com/callback",
+            "http://localhost.example.com/",
+            "http://localhost@example.com/",
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "data:text/html,x",
+            " https://app.example.com/",
+            "https://app.exa\tmple.com/",
+        ] {
+            assert!(redirect_url(uri).is_err(), "{uri}");
+        }
+        assert!(redirect_url(&format!("https://x.com/{}", "a".repeat(MAX_URL))).is_err());
+    }
+
+    #[test]
+    fn only_the_port_of_a_loopback_address_may_differ() {
+        let known = [
+            "http://localhost/callback".to_owned(),
+            "https://app.example.com/callback".to_owned(),
+        ];
+        let matches = |uri| is_registered(&known, uri, &redirect_url(uri).unwrap());
+        assert!(matches("http://localhost:4321/callback"));
+        assert!(matches("https://app.example.com/callback"));
+        assert!(!matches("http://127.0.0.1:4321/callback"));
+        assert!(!matches("http://localhost:4321/other"));
+        assert!(!matches("https://app.example.com:444/callback"));
+    }
+
+    #[test]
+    fn a_token_is_for_this_server() {
+        let base = "https://t.example.com";
+        assert!(check_resource(base, "").is_ok());
+        assert!(check_resource(base, "https://t.example.com/mcp").is_ok());
+        assert!(check_resource(base, "https://other.example.com/mcp").is_err());
+        assert!(check_resource(base, "mcp").is_err());
+    }
 }

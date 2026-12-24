@@ -3,7 +3,6 @@ compile_error!("choose one telemetry backend");
 
 pub mod browser;
 pub mod egress;
-pub mod gourl;
 #[cfg(not(test))]
 #[path = "monitoring/runner.rs"]
 pub mod runner_monitoring;
@@ -36,6 +35,7 @@ mod gobind;
 mod groups;
 mod http;
 mod ingest;
+mod invitations;
 mod issues;
 mod json;
 mod logs;

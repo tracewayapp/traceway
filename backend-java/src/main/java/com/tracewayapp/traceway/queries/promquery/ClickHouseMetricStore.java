@@ -73,7 +73,7 @@ public final class ClickHouseMetricStore implements MetricStore {
             if (read.maxSamples() > 0 && samples[0] > read.maxSamples()) {
                 throw new PointRead.TooManySamples();
             }
-            return series.add(new PointSeries(row.text("name"), tags == null ? Map.of() : tags, times,
+            return series.add(new PointSeries(row.text("name"), tags, times,
                 read.seriesOnly() ? new double[0] : row.decimals("measured")));
         });
         return series;

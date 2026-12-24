@@ -568,39 +568,6 @@ pub fn org_path(c: &Call) -> bool {
             | ("POST", ["organizations", _, "overview", "issues"])
     )
 }
-// The listing itself lives in monitor::status; this is the body check Go runs first.
-pub fn incidents(app: &App, c: &Call, user: i64) -> Result<()> {
-    use monitor::paging::{instant, string};
-    let parts = c.path.split('/').collect::<Vec<_>>();
-    let ["organizations", org, "overview", "incidents"] = parts[..] else {
-        return Ok(());
-    };
-    let member = match org.parse::<i64>() {
-        Ok(org) => members::role(&*app.read()?, org, user)?.is_some(),
-        Err(_) => false,
-    };
-    if c.method != "POST" || !member {
-        return Ok(());
-    }
-    let input: Value = parse(&c.body)?;
-    if !(input.is_object() || input.is_null()) {
-        return Err(invalid());
-    }
-    string(&input, "search")?;
-    let from = instant(&input, "fromDate")?;
-    let to = instant(&input, "toDate")?;
-    serde_json::from_value::<groups::Page>(input["pagination"].clone())
-        .map_err(|_| invalid())?
-        .offset()?;
-    if let (Some(from), Some(to)) = (from, to)
-        && to < from
-    {
-        return Err(validation(
-            "The end of the range must not be before its start",
-        ));
-    }
-    Ok(())
-}
 pub fn organization(app: &App, c: &Call, user: i64) -> Result {
     let org = c
         .path
@@ -641,18 +608,26 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         });
         return Ok(json!({"partial":partial,"refreshedAt":now,"servers":data}));
     }
-    use monitor::paging::{instant, string, zero};
     let input: Value = parse(&c.body)?;
     if !(input.is_object() || input.is_null()) {
         return Err(invalid());
     }
-    let from = instant(&input, "fromDate")?.unwrap_or_else(zero);
-    let to = instant(&input, "toDate")?.unwrap_or_else(zero);
+    let string = |key: &str| match &input[key] {
+        Value::Null => Ok(""),
+        Value::String(text) => Ok(text.as_str()),
+        _ => Err(invalid()),
+    };
+    let instant = |key: &str| match &input[key] {
+        Value::Null => Ok(DateTime::UNIX_EPOCH),
+        time => serde_json::from_value::<DateTime<Utc>>(time.clone()).map_err(|_| invalid()),
+    };
+    let from = instant("fromDate")?;
+    let to = instant("toDate")?;
     let mut req = json!({"fromDate":stamp(from),"toDate":stamp(to)});
     for key in ["search", "searchType"] {
-        req[key] = json!(string(&input, key)?);
+        req[key] = json!(string(key)?);
     }
-    let order = string(&input, "orderBy")?;
+    let order = string("orderBy")?;
     let (key, order) = match order.trim_end_matches("_asc") {
         "first_seen" => ("firstSeen", order),
         "last_seen" => ("lastSeen", order),

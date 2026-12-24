@@ -1,308 +1,377 @@
-use super::*;
-use hmac::{Hmac, Mac};
+//! The outbox: notifications wait there from the transaction that decided on them until a service took
+//! them, and are tried again when it did not.
 
-const WEBHOOK_REDIRECTS: usize = 3;
+use std::sync::atomic::Ordering;
 
-fn same_site(host: &str, origin: &str) -> bool {
-    let (host, origin) = (host.to_lowercase(), origin.to_lowercase());
-    host == origin || host.ends_with(&format!(".{origin}"))
+use axum::Json;
+use chrono::{DateTime, TimeDelta, Utc};
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
+
+use super::{
+    OUTBOX,
+    adapters::{Adapter, Failure},
+    message::Message,
+    rules::Rule,
+};
+use crate::{
+    Connection,
+    app::App,
+    error::{Result, internal, validation},
+    ext, now, stamp, telemetry,
+};
+
+const MAX_ATTEMPTS: usize = 5;
+/// A sender that has not reported back after this long is gone.
+const LOST: TimeDelta = TimeDelta::minutes(5);
+
+/// What a notification is for.
+#[derive(Clone, Copy)]
+pub enum Purpose<'a> {
+    Rule(&'a Rule),
+    /// `notification` is the entry in the page's delivery log.
+    Page {
+        page: i64,
+        notification: i64,
+    },
+    Verification {
+        method: i64,
+    },
 }
 
-// 301, 307 and 308 ask for the payload again elsewhere. A 302 or 303 is the receiver pointing at its
-// response (Apps Script), so the payload arrived, unless it upgrades the same site to https.
-fn resend_target(status: u16, from: &url::Url, location: Option<&str>) -> Option<url::Url> {
-    let next = from.join(location?).ok()?;
-    match status {
-        301 | 307 | 308 => Some(next),
-        302 | 303
-            if from.scheme() == "http"
-                && next.scheme() == "https"
-                && same_site(
-                    next.host_str().unwrap_or_default(),
-                    from.host_str().unwrap_or_default(),
-                ) =>
-        {
-            Some(next)
+impl Purpose<'_> {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Rule(_) => "rule",
+            Self::Page { .. } => "page",
+            Self::Verification { .. } => "verification",
         }
+    }
+
+    fn cancel_key(self) -> String {
+        match self {
+            Self::Rule(_) => String::new(),
+            Self::Page { page, .. } => page_cancel_key(page),
+            Self::Verification { method } => format!("verify:{method}"),
+        }
+    }
+}
+
+fn page_cancel_key(page: i64) -> String {
+    format!("page:{page}")
+}
+
+/// Puts a notification into the outbox. `adapter` is the kind of the service and its settings.
+pub fn enqueue(
+    tx: &Connection,
+    purpose: Purpose,
+    (adapter, config): (&str, &str),
+    message: &Message,
+    due: DateTime<Utc>,
+) -> Result<i64> {
+    let rule = match purpose {
+        Purpose::Rule(rule) => Some(rule),
         _ => None,
-    }
+    };
+    let notification = match purpose {
+        Purpose::Page { notification, .. } => Some(notification),
+        _ => None,
+    };
+    Ok(tx.query_row(
+        "INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,
+            rule_id,project_id,channel_name,cancel_key,page_notification_id,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+        params![
+            purpose.name(),
+            adapter,
+            config,
+            serde_json::to_string(message).map_err(internal)?,
+            stamp(due),
+            rule.map(|rule| rule.id),
+            rule.map(|rule| rule.project.as_str()),
+            rule.map_or("", |rule| rule.channel.name.as_str()),
+            purpose.cancel_key(),
+            notification,
+            now()
+        ],
+        |row| row.get(0),
+    )?)
 }
 
-pub(super) fn webhook(config: &Value, msg: &Value) -> std::result::Result<(), String> {
-    let method = text(config, "method");
-    let payload = json!({"subject":msg["Subject"],"body":msg["Body"],"severity":msg["Severity"],
-        "ruleName":msg["RuleName"],"ruleType":msg["RuleType"],"url":msg["URL"],
-        "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Secs,true)});
-    let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
-    // Go's client gives the redirects and the request 30 seconds together.
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    let client = egress::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
-    let method = if method.is_empty() {
-        reqwest::Method::POST
-    } else {
-        method.parse().map_err(|_| "invalid method")?
-    };
-    let origin = url::Url::parse(text(config, "url"))
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
-        .unwrap_or_default();
-    let mut target = text(config, "url").to_owned();
-    for redirects in 0.. {
-        let mut request = client
-            .request(method.clone(), &target)
-            .timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-            .header("Content-Type", "application/json");
-        let url = url::Url::parse(&target).ok();
-        let host = url.as_ref().and_then(|u| u.host_str()).unwrap_or_default();
-        if !origin.is_empty() && same_site(host, &origin) {
-            if let Some(headers) = config["headers"].as_object() {
-                for (k, v) in headers {
-                    request = request.header(k, v.as_str().unwrap_or_default());
-                }
-            }
-            let secret = text(config, "secret");
-            if !secret.is_empty() {
-                let mut mac =
-                    Hmac::<Sha256>::new_from_slice(secret.as_bytes()).map_err(|e| e.to_string())?;
-                mac.update(&bytes);
-                request = request.header(
-                    "X-Traceway-Signature",
-                    format!("sha256={}", hex::encode(mac.finalize().into_bytes())),
-                );
-            }
-        }
-        let response = request.body(bytes.clone()).send().map_err(|e| {
-            let cause = e
-                .url()
-                .and_then(|url| super::failure::cause(&e, url))
-                .unwrap_or_else(|| e.without_url().to_string());
-            format!("webhook request failed: {cause}")
-        })?;
-        let status = response.status().as_u16();
-        if status >= 400 {
-            return Err(format!("webhook returned status {status}"));
-        }
-        let location = response
-            .headers()
-            .get("location")
-            .and_then(|v| v.to_str().ok());
-        let Some(next) = url.and_then(|from| resend_target(status, &from, location)) else {
-            return Ok(());
-        };
-        if redirects == WEBHOOK_REDIRECTS {
-            return Err(format!(
-                "webhook redirected more than {WEBHOOK_REDIRECTS} times"
-            ));
-        }
-        target = next.into();
-    }
+/// Withdraws what has not been sent.
+pub fn cancel(tx: &Connection, purpose: Purpose) -> Result<()> {
+    withdraw(tx, &purpose.cancel_key(), &now())
+}
+
+fn withdraw(tx: &Connection, cancel_key: &str, at: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE notification_outbox SET status='cancelled',sent_at=?
+        WHERE cancel_key=? AND status IN ('pending','sending')",
+        params![at, cancel_key],
+    )?;
     Ok(())
 }
 
-pub fn test(channel: &Value) -> Result {
-    adapters::send(text(channel,"channelType"),&channel["config"],&json!({"Email":{"Template":"test","Test":{"Target":"notification channel"}},"Subject":"Traceway Test Notification","Body":"This is a test notification from Traceway. If you received this, your notification channel is configured correctly.","RuleName":"Test","RuleType":"test","Severity":"info","URL":""})).map_err(|e|validation(&format!("Test notification failed: {}",e.0)))?;
-    Ok(json!({"success":true}))
+/// Withdraws what is left of a page. The outbox comes first, as in [`drain`], so that the two never
+/// wait for each other.
+pub fn cancel_page(tx: &Connection, page: i64) -> Result<()> {
+    let (key, at) = (page_cancel_key(page), now());
+    withdraw(tx, &key, &at)?;
+    tx.execute(
+        "UPDATE page_notifications SET status='cancelled',sent_at=? WHERE page_id=?
+        AND status='pending' AND id IN (SELECT page_notification_id FROM notification_outbox
+        WHERE cancel_key=? AND status='cancelled')",
+        params![at, page, key],
+    )?;
+    Ok(())
 }
 
-pub(super) struct PageHistory {
-    pub rule: i64,
-    pub kind: String,
-    pub channel: String,
-    pub message: Value,
-    pub status: &'static str,
-    pub error: String,
+/// Queues what a rule has to say, in the transaction that found it due.
+pub fn queue(tx: &Connection, rule: &Rule, message: &Message) -> Result<()> {
+    let adapter = (rule.channel.kind.as_str(), rule.channel.config.as_str());
+    let id = enqueue(tx, Purpose::Rule(rule), adapter, message, Utc::now())?;
+    let delivery = format!("delivery-{id}");
+    ext::alert_fired(tx, &rule.project, rule.id, &delivery, message)
 }
 
-impl PageHistory {
-    pub(super) fn record(self, app: &App, project: &str) -> Result<()> {
-        let msg = &self.message;
+/// Sends what the test buttons send, at once.
+pub fn test(kind: &str, config: &Value) -> Result<Json<Value>> {
+    let message = Message::test(
+        "notification channel",
+        "This is a test notification from Traceway. If you received this, your notification channel is configured correctly.",
+    );
+    send(kind, config, &message)
+        .map_err(|failure| validation(&format!("Test notification failed: {}", failure.reason)))?;
+    Ok(Json(json!({"success": true})))
+}
+
+fn unusable(reason: String) -> Failure {
+    Failure {
+        reason,
+        permanent: true,
+    }
+}
+
+fn send(kind: &str, config: &Value, message: &Message) -> Result<(), Failure> {
+    let adapter = Adapter::read(kind, config)
+        .ok_or_else(|| unusable(format!("unknown channel type {kind:?}")))?;
+    adapter
+        .map_err(|error| unusable(error.reason().into()))?
+        .send(message)
+}
+
+/// A line of the notification history.
+struct Fired<'a> {
+    project: &'a str,
+    rule: i64,
+    channel_type: &'a str,
+    channel_name: &'a str,
+    message: &'a Message,
+    status: &'a str,
+    error: &'a str,
+}
+
+impl Fired<'_> {
+    fn record(&self, app: &App) -> Result<()> {
+        let message = self.message;
         app.store()?.execute(
             "INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,
-             severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            telemetry::params![project,self.rule,self.kind,text(msg,"RuleName"),"escalation",self.channel,
-                text(msg,"Severity"),text(msg,"Subject"),text(msg,"Body"),self.status,&self.error,text(msg,"URL"),now()]
+            severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            telemetry::params![
+                self.project,
+                self.rule,
+                message.rule_type,
+                message.rule_name,
+                self.channel_type,
+                self.channel_name,
+                message.severity.as_str(),
+                message.subject,
+                message.body,
+                self.status,
+                self.error,
+                message.url,
+                now()
+            ],
         )?;
         Ok(())
     }
 }
 
-pub(super) fn queue(
-    tx: &Connection,
-    check: &Value,
-    base: &str,
-    failures: i64,
-    error: &str,
-) -> Result<Vec<PageHistory>> {
-    let mut history = Vec::new();
-    let id = number(check, "id");
-    let project = text(check, "projectId");
-    let name = text(check, "name");
-    let at = now();
-    let mut rules=tx.prepare("SELECT r.id,r.name,r.severity,c.name,CAST(c.config AS TEXT),p.name,c.channel_type FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type='check_down' AND r.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover','escalation') AND ((c.enabled=true AND (r.snoozed_until IS NULL OR r.snoozed_until<=?))
-        OR (c.channel_type='escalation' AND ?=0))")?;
-    let mut rows = rules.query(params![project, at, failures])?;
-    while let Some(r) = rows.next()? {
-        let rule: i64 = r.get(0)?;
-        let rule_name: String = r.get(1)?;
-        let severity: String = r.get(2)?;
-        let channel: String = r.get(3)?;
-        let config: String = r.get(4)?;
-        let project_name: String = r.get(5)?;
-        let (subject, body, level) = if failures == 0 {
-            (
-                "recovered",
-                format!("The synthetic check {name:?} is passing again."),
-                "info",
-            )
-        } else {
-            (
-                "is down",
-                format!(
-                    "The synthetic check {name:?} is failing ({failures} consecutive failures).\n\nLast error: {error}"
-                ),
-                if severity.is_empty() {
-                    "critical"
-                } else {
-                    &severity
-                },
-            )
-        };
-        let adapter: String = r.get(6)?;
-        let email = json!({"Template":if failures==0{"check_recovered"}else{"check_down"},"Check":{"ProjectName":project_name,"CheckName":name,"ConsecutiveFailures":failures,"LastError":error}});
-        let msg = json!({"Subject":format!("[{project_name}] Check {name:?} {subject}"),"Body":body,"Severity":level,
-          "RuleName":rule_name,"RuleType":"check_down","URL":format!("{base}/monitors/{id}?projectId={project}"),
-          "Email":email,"Recovered":failures==0,"DedupToken":format!("check:{id}")});
-        if adapter == "escalation" {
-            use paging::PageOutcome;
-            let (status, error) = match paging::trigger(tx, project, rule, &config, &msg)? {
-                PageOutcome::Opened => ("sent", String::new()),
-                PageOutcome::Deduped => ("deduped", String::new()),
-                PageOutcome::MissingPolicy(reason) => ("failed", reason),
-                PageOutcome::Recovered => continue,
-            };
-            history.push(PageHistory {
-                rule,
-                kind: "check_down".into(),
-                channel,
-                message: msg,
-                status,
-                error,
-            });
-            continue;
+/// What became of an alert that opens a page. It goes into the history after the commit.
+pub struct PageHistory {
+    rule: i64,
+    project: String,
+    channel: String,
+    message: Message,
+    status: &'static str,
+    error: String,
+}
+
+impl PageHistory {
+    pub fn new(rule: &Rule, message: &Message, status: &'static str, error: String) -> Self {
+        Self {
+            rule: rule.id,
+            project: rule.project.clone(),
+            channel: rule.channel.name.clone(),
+            message: message.clone(),
+            status,
+            error,
         }
-        notify(tx, project, (rule, &channel), (&adapter, &config), &msg)?;
     }
-    Ok(history)
+
+    /// Whether the page could not be opened.
+    pub fn failed(&self) -> bool {
+        self.status == "failed"
+    }
+
+    pub fn record(&self, app: &App) -> Result<()> {
+        Fired {
+            project: &self.project,
+            rule: self.rule,
+            channel_type: "escalation",
+            channel_name: &self.channel,
+            message: &self.message,
+            status: self.status,
+            error: &self.error,
+        }
+        .record(app)
+    }
 }
 
-/// Queues a rule's notification for its channel, in the transaction that found it due.
-pub fn notify(
-    tx: &Connection,
-    project: &str,
-    (rule, channel): (i64, &str),
-    (adapter, config): (&str, &str),
-    msg: &Value,
-) -> Result<()> {
-    let id: i64 = tx.query_row(
-        "INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4) RETURNING id",
-        params![adapter, config, msg, now(), rule, project, channel],
-        |r| r.get(0),
-    )?;
-    let delivery = format!("delivery-{id}");
-    ext::alert_fired(tx, project, rule, &delivery, msg)
+/// An entry of the outbox that this sender claimed.
+struct Entry {
+    id: i64,
+    claimed_at: String,
+    adapter: String,
+    config: Value,
+    message: Value,
+    attempt: usize,
+    project: Option<String>,
+    rule: Option<i64>,
+    channel: String,
+    page_notification: Option<i64>,
 }
 
+impl Entry {
+    fn claim(app: &App) -> Result<Option<Self>> {
+        let claimed_at = now();
+        let lock = if cfg!(feature = "pgch") {
+            " FOR UPDATE SKIP LOCKED"
+        } else {
+            ""
+        };
+        let due =
+            "((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2))";
+        let sql = format!(
+            "UPDATE notification_outbox SET status='sending',claimed_at=?1,attempts=attempts+1
+            WHERE id=(SELECT id FROM notification_outbox WHERE {due}
+                ORDER BY CASE WHEN kind='page' THEN 0 ELSE 1 END,next_attempt_at,id LIMIT 1{lock})
+            AND {due}
+            RETURNING id,adapter_type,adapter_config,message,attempts,project_id,rule_id,channel_name,
+                page_notification_id"
+        );
+        let lost = stamp(Utc::now() - LOST);
+        Ok(app
+            .db()?
+            .query_row(&sql, params![claimed_at, lost], |row| {
+                Ok(Self {
+                    id: row.get(0)?,
+                    claimed_at: claimed_at.clone(),
+                    adapter: row.get(1)?,
+                    config: row.get(2)?,
+                    message: row.get(3)?,
+                    attempt: row.get(4)?,
+                    project: row.get(5)?,
+                    rule: row.get(6)?,
+                    channel: row.get(7)?,
+                    page_notification: row.get(8)?,
+                })
+            })
+            .optional()?)
+    }
+
+    /// Records how sending went. Returns whether this sender still held the entry.
+    fn settle(&self, app: &App, status: &str, next: DateTime<Utc>, error: &str) -> Result<bool> {
+        let at = now();
+        let done = status != "pending";
+        let mut db = app.db()?;
+        let tx = db.transaction()?;
+        let held = tx.execute(
+            "UPDATE notification_outbox SET status=?,next_attempt_at=?,last_error=?,sent_at=?,claimed_at=NULL
+            WHERE id=? AND claimed_at=? AND status='sending'",
+            params![
+                status,
+                stamp(next),
+                error,
+                done.then_some(&at),
+                self.id,
+                self.claimed_at
+            ],
+        )? == 1;
+        if held
+            && done
+            && let Some(notification) = self.page_notification
+        {
+            tx.execute(
+                "UPDATE page_notifications SET status=?,error_msg=?,sent_at=? WHERE id=?",
+                params![status, error, at, notification],
+            )?;
+        }
+        tx.commit()?;
+        Ok(held)
+    }
+}
+
+/// How long to wait after a failed attempt.
+fn backoff(attempt: usize) -> TimeDelta {
+    TimeDelta::minutes(match attempt {
+        0 | 1 => 1,
+        2 => 5,
+        3 => 15,
+        _ => 60,
+    })
+}
+
+/// Sends the next notification that is due. Returns whether there was one.
 pub fn drain(app: &App) -> Result<bool> {
-    let claimed = now();
-    let cutoff = stamp(Utc::now() - chrono::Duration::minutes(5));
-    let lock = if cfg!(feature = "pgch") {
-        " FOR UPDATE SKIP LOCKED"
-    } else {
-        ""
-    };
-    let entry=app.db()?.query_row(&format!("UPDATE notification_outbox SET status='sending',claimed_at=?1,attempts=attempts+1
-        WHERE id=(SELECT id FROM notification_outbox WHERE adapter_type IN ('webhook','email','slack','telegram','github','pushover','sms') AND kind IN ('rule','page','verification')
-        AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2)) ORDER BY CASE WHEN kind='page' THEN 0 ELSE 1 END,next_attempt_at,id LIMIT 1{lock})
-        AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2))
-        RETURNING id,adapter_config,message,attempts,coalesce(project_id,'00000000-0000-0000-0000-000000000000'),coalesce(rule_id,0),channel_name,adapter_type,page_notification_id"),
-        params![claimed,cutoff],|r|Ok((r.get::<_,i64>(0)?,r.get::<_, Value>(1)?,r.get::<_, Value>(2)?,r.get::<_,usize>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?,r.get::<_,Option<i64>>(8)?))).optional()?;
-    let Some((id, cfg, msg, attempt, project, rule, channel, adapter, notification)) = entry else {
+    let Some(entry) = Entry::claim(app)? else {
         return Ok(false);
     };
-    // More rows may be due: another sender looks while this one waits for its receiver.
-    super::OUTBOX.notify();
-    let adapters::Failure(error, permanent) = adapters::send(&adapter, &cfg, &msg)
-        .err()
-        .unwrap_or_else(|| adapters::Failure(String::new(), false));
-    let at = now();
-    let (status, next) = if error.is_empty() {
-        ("sent", at.clone())
-    } else if permanent || attempt >= 5 {
-        ("failed", at.clone())
-    } else {
-        (
-            "pending",
-            stamp(
-                Utc::now() + chrono::Duration::minutes([1, 5, 15, 60][attempt.saturating_sub(1)]),
-            ),
-        )
-    };
-    let mut db = app.db()?;
-    let tx = db.transaction()?;
-    let changed=tx.execute("UPDATE notification_outbox SET status=?,next_attempt_at=?,last_error=?,sent_at=?,claimed_at=NULL WHERE id=? AND claimed_at=? AND status='sending'",params![status,next,error,(status!="pending").then_some(&at),id,claimed])?;
-    if changed == 1
-        && status != "pending"
-        && let Some(n) = notification
-    {
-        tx.execute(
-            "UPDATE page_notifications SET status=?,error_msg=?,sent_at=? WHERE id=?",
-            params![status, error, at, n],
-        )?;
-    }
-    tx.commit()?;
-    drop(db);
-    if changed == 1 && status != "pending" {
-        if status == "sent" {
-            &app.health.sent
-        } else {
-            &app.health.terminal
+    // More may be due. Another sender looks while this one waits for its service.
+    OUTBOX.notify();
+    let (message, failure) = match serde_json::from_value(entry.message.clone()) {
+        Ok(message) => {
+            let failure = send(&entry.adapter, &entry.config, &message).err();
+            (message, failure)
         }
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Err(error) => (Message::default(), Some(unusable(error.to_string()))),
+    };
+    let now = Utc::now();
+    let (status, next) = match &failure {
+        None => ("sent", now),
+        Some(failure) if failure.permanent || entry.attempt >= MAX_ATTEMPTS => ("failed", now),
+        Some(_) => ("pending", now + backoff(entry.attempt)),
+    };
+    let error = failure.map(|failure| failure.reason).unwrap_or_default();
+    if !entry.settle(app, status, next, &error)? {
+        return Ok(true);
     }
-    if changed == 1 && status != "pending" && notification.is_none() && rule != 0 {
-        app.store()?.execute("INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,rule,text(&msg,"RuleType"),text(&msg,"RuleName"),adapter,channel,text(&msg,"Severity"),text(&msg,"Subject"),text(&msg,"Body"),status,error,text(&msg,"URL"),at])?;
+    match status {
+        "sent" => app.health.sent.fetch_add(1, Ordering::Relaxed),
+        "failed" => app.health.terminal.fetch_add(1, Ordering::Relaxed),
+        _ => return Ok(true),
+    };
+    if let (Some(rule), Some(project)) = (entry.rule, &entry.project) {
+        Fired {
+            project,
+            rule,
+            channel_type: &entry.adapter,
+            channel_name: &entry.channel,
+            message: &message,
+            status,
+            error: &error,
+        }
+        .record(app)?;
     }
     Ok(true)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn webhook_redirects_like_go() {
-        let from = url::Url::parse("http://hooks.example.com/a").unwrap();
-        let next =
-            |status, location| resend_target(status, &from, Some(location)).map(String::from);
-        assert_eq!(
-            next(307, "/b").as_deref(),
-            Some("http://hooks.example.com/b")
-        );
-        assert_eq!(
-            next(301, "https://other.test/").as_deref(),
-            Some("https://other.test/")
-        );
-        assert_eq!(next(302, "/result"), None);
-        assert_eq!(next(303, "https://elsewhere.test/"), None);
-        assert_eq!(
-            next(302, "https://api.hooks.example.com/a").as_deref(),
-            Some("https://api.hooks.example.com/a")
-        );
-        assert_eq!(next(200, "/b"), None);
-        assert!(resend_target(308, &from, None).is_none());
-        assert!(same_site("A.Example.com", "example.com"));
-        assert!(!same_site("badexample.com", "example.com"));
-    }
 }

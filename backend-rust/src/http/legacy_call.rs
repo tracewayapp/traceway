@@ -52,11 +52,8 @@ impl Call {
         self.method == "GET"
             || matches!(
                 self.path.as_str(),
-                "pages" | "pages/for-issues" | "sdk-config/preview"
+                "sdk-config/preview"
             )
-            || self.path.starts_with("organizations/")
-                && (self.path.ends_with("/overview/pages")
-                    || self.path.ends_with("/overview/incidents"))
     }
     fn run(&self, app: &App) -> Result<Response> {
         let route = (self.method.as_str(), self.path.as_str());
@@ -72,25 +69,10 @@ impl Call {
                     | "projects/batch"
                     | "projects"
                     | "personal-access-tokens"
-                    | "synthetics/checks"
-                    | "slos"
-                    | "notification-rules"
-                    | "notification-channels"
             )
         );
         let resource = self.path.split('/').next().unwrap_or_default();
         let created = matches!(route, ("POST", "sdk-config/rules" | "sdk-config/captures"))
-            || (route.0 == "POST"
-                && monitor::paging::agent(self).is_some_and(|(path, _)| {
-                    matches!(
-                        path,
-                        "contact-methods"
-                            | "organizations/:organizationId/teams"
-                            | "organizations/:organizationId/schedules"
-                            | "organizations/:organizationId/schedules/:scheduleId/overrides"
-                            | "organizations/:organizationId/escalation-policies"
-                    )
-                }))
             || created
             || (route.0 == "POST"
                 && matches!(
@@ -98,18 +80,11 @@ impl Call {
                     "post-mortems" | "dashboards" | "dashboard-templates"
                 ));
         let value = match route {
-            ("GET", p) if p.starts_with("status/") => return monitor::status::public(app, self),
-            ("GET" | "POST", p) if p.starts_with("ack/") => {
-                monitor::paging::ack_link(app, self, &p[4..])?
-            }
             ("GET", "setup/session" | "setup/plan") | ("PUT", "setup/plan") => {
                 setup::session(app, self)?
             }
             ("GET", path) if path.starts_with("embedded-dashboards/") => {
                 dashboards::embed::read(app, self)?
-            }
-            ("GET", path) if path == "email-preview" || path.starts_with("email-preview/") => {
-                return monitor::mail::preview(self);
             }
             ("GET", "auth/providers") => sso::list(app),
             ("GET", path)
@@ -203,23 +178,6 @@ impl Call {
                     | ("PUT", "me/preferences/span-viewer" | "me/preferences/language") => {
                         account::preferences(app, self, user.id)?
                     }
-                    _ if monitor::status::route(self) => {
-                        overview::incidents(app, self, user.id)?;
-                        return monitor::status::handle(app, self, user);
-                    }
-                    _ if monitor::paging::agent(self).is_some()
-                        || matches!(
-                            route,
-                            ("POST", "pages/bulk-resolve" | "pages/bulk-acknowledge")
-                        ) =>
-                    {
-                        match monitor::paging::handle(app, self, user)? {
-                            Ok(value) => value,
-                            Err(conflict) => {
-                                return Ok((StatusCode::CONFLICT, Json(conflict)).into_response());
-                            }
-                        }
-                    }
                     (_, p)
                         if p.starts_with("organizations/")
                             && p.split('/').nth(2) == Some("invitations") =>
@@ -271,12 +229,6 @@ impl Call {
                             {
                                 documents::handle(app, self, &project, user)?
                             }
-                            ("GET", "synthetics/output" | "synthetics/screenshot") => {
-                                return monitor::runner::artifact(&project.id, self);
-                            }
-                            _ if monitor::route(self).is_some() => {
-                                monitor::handle(app, self, &project, user)?
-                            }
                             ("POST", "personal-access-tokens") => tokens::create(app, self, user)?,
                             ("POST", "projects/source-map-token") => {
                                 if project.readonly {
@@ -321,7 +273,6 @@ impl Call {
                                 return profiles::query(app, self, &project.id);
                             }
                             _ if ai::read(self) => ai::handle(app, self, &project.id)?,
-                            _ if resource == "slos" => slo::handle(app, self, &project, user)?,
                             _ if resource == "sdk-config" => {
                                 sdk::handle(app, self, &project, user)?
                             }
@@ -390,19 +341,18 @@ fn ip_limit(method: &str, route: &str) -> Option<u32> {
             | "/auth/device/authorize"
             | "/oauth/register"
             | "/password-reset/:token"
-            | "/invitations/:token/accept"
-            | "/ack/:token",
+            | "/invitations/:token/accept",
         ) => 10,
         ("GET", "/auth/start/:provider" | "/auth/callback/:provider")
         | ("POST", "/auth/logout")
         | ("PUT", "/setup/plan") => 20,
         (
             "GET",
-            "/password-reset/:token" | "/invitations/:token" | "/status/:slug" | "/ack/:token",
+            "/password-reset/:token" | "/invitations/:token",
         ) => 30,
         (
             "GET",
-            "/setup/session" | "/setup/plan" | "/status/:slug/logo" | "/embedded-dashboards/:uuid",
+            "/setup/session" | "/setup/plan" | "/embedded-dashboards/:uuid",
         ) => 60,
         ("GET", "/embedded-dashboards/:uuid/widgets/:wid") => 600,
         _ => return None,
@@ -413,11 +363,6 @@ fn user_limit(method: &str, route: &str) -> Option<(u32, u64)> {
     Some(match (method, route) {
         ("POST", "/setup-tokens") => (10, 3600),
         ("GET", "/setup/drafts") => (60, 60),
-        ("POST", "/contact-methods") => (20, 600),
-        ("PUT", "/contact-methods/:id") => (30, 600),
-        ("POST", "/contact-methods/:id/test") => (10, 600),
-        ("POST", "/contact-methods/:id/verify") => (10, 60),
-        ("POST", "/contact-methods/:id/resend-code") => (3, 300),
         _ => return None,
     })
 }

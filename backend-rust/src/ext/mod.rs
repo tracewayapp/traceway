@@ -10,6 +10,7 @@ use crate::http::{
     endpoint::{Access, Agent, Role, Target},
     extract::bearer,
 };
+use crate::monitor::message::Message;
 use axum::http::HeaderMap;
 use std::cell::RefCell;
 use std::future::Future;
@@ -348,22 +349,24 @@ pub(crate) fn alert_fired(
     project: &str,
     rule: i64,
     delivery: &str,
-    msg: &Value,
+    message: &Message,
 ) -> Result<()> {
     let Some(ext) = get() else {
         return Ok(());
     };
-    if ext.alert.is_empty() || msg["Recovered"] == true {
+    if ext.alert.is_empty() || message.recovered {
         return Ok(());
     }
+    let email = message.email.as_ref();
+    let exception = email.and_then(|email| email.exception.as_ref());
     let alert = Alert {
         project_id: project.into(),
         rule_id: rule,
         delivery_id: delivery.into(),
-        rule_type: plan::field(msg, "RuleType").into(),
-        issue_hash: plan::field(&msg["Email"]["Exception"], "Hash").into(),
-        subject: plan::field(msg, "Subject").into(),
-        body: plan::field(msg, "Body").into(),
+        rule_type: message.rule_type.clone(),
+        issue_hash: exception.map_or_else(String::new, |exception| exception.hash.clone()),
+        subject: message.subject.clone(),
+        body: message.body.clone(),
     };
     for hook in &ext.alert {
         run_alert_hook(tx, hook, &alert)?;

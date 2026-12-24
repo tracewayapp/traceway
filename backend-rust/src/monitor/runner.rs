@@ -1,19 +1,56 @@
-use super::*;
-use crate::http::{
-    body::{self, Pace},
-    extract::{self, Raw, bearer},
-    scope::blocking,
-};
+//! Browser checks, which run in this process or on a fleet of runners that ask for work.
+
+use std::{env, sync::Arc, thread, time::Duration};
+
 use axum::{
-    extract::{FromRequest, Path, State},
-    http::HeaderMap,
-    routing::post,
+    Json, Router,
+    extract::{FromRequest, Path, Request, State},
+    http::{HeaderMap, header},
+    response::IntoResponse,
+    routing::{get, post},
 };
-use base64::Engine;
-
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
+use tokio::time::Instant;
 
-/// Go's BrowserMode: anything but the two exact names is off.
+use super::{checks::Check, outcome::Outcome, probe::Measurement, queue};
+use crate::{
+    account::Project,
+    app::App,
+    browser::Harness,
+    cloud_mode,
+    error::{Result, err, internal, validation},
+    http::{
+        body::{self, Pace},
+        endpoint::{Role, allow},
+        extract::{self, Query, Raw, bearer},
+        scope::blocking,
+    },
+    monitoring, now, storage, unwind,
+};
+
+/// Room for a screenshot in base64.
+const MAX_REPORT: usize = 6 << 20;
+const MAX_OUTPUT: usize = 16 << 10;
+/// How long a runner's request for work is held open.
+const HOLD: Duration = Duration::from_secs(25);
+const HARNESS: &str = "/opt/traceway-playwright";
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/api/runners/poll", post(poll))
+        .route("/api/runners/results/{runId}", post(report))
+        .route("/api/synthetics/output", get(allow(Role::Project, output)))
+        .route(
+            "/api/synthetics/screenshot",
+            get(allow(Role::Project, screenshot)),
+        )
+}
+
+/// Where browser checks run: `remote`, `embedded` or `off`.
 pub fn mode() -> &'static str {
     match env::var("SYNTHETICS_BROWSER_MODE").as_deref() {
         Ok("remote") => "remote",
@@ -21,75 +58,198 @@ pub fn mode() -> &'static str {
         _ => "off",
     }
 }
-pub fn remote() -> bool {
-    mode() == "remote"
-}
-fn embedded() -> bool {
-    mode() == "embedded"
-}
+
 pub fn active() -> bool {
-    remote() || embedded()
+    mode() != "off"
+}
+
+/// How the browser of this process is confined: `bwrap` or `off`.
+pub fn sandbox() -> &'static str {
+    match env::var("SYNTHETICS_BROWSER_SANDBOX").as_deref() {
+        Ok("bwrap") if mode() == "embedded" => "bwrap",
+        _ => "off",
+    }
+}
+
+pub fn require_browser() -> Result<()> {
+    if active() {
+        return Ok(());
+    }
+    Err(validation(
+        "This instance is not running in a mode that can execute browser checks. An operator needs to enable SYNTHETICS_BROWSER_MODE=embedded (the :browser image) or connect a runner fleet with SYNTHETICS_BROWSER_MODE=remote. See https://docs.tracewayapp.com/server/runner",
+    ))
 }
 
 pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !remote() || env::var("SYNTHETICS_RUNNER_SECRET").is_ok_and(|s| !s.is_empty()),
-        "remote browser checks require SYNTHETICS_RUNNER_SECRET"
-    );
-    if !embedded() {
+    if mode() == "remote" {
+        anyhow::ensure!(
+            !secret().is_empty(),
+            "remote browser checks require SYNTHETICS_RUNNER_SECRET"
+        );
+    }
+    if mode() != "embedded" {
         return Ok(());
     }
     anyhow::ensure!(
         !cloud_mode(),
         "embedded browser checks are disabled in cloud mode"
     );
-    let harness = Arc::new(crate::browser::Harness::load("/opt/traceway-playwright")?);
-    let count = env::var("SYNTHETICS_BROWSER_CONCURRENCY")
+    let harness = Arc::new(Harness::load(HARNESS)?);
+    let threads = env::var("SYNTHETICS_BROWSER_CONCURRENCY")
         .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|n| *n > 0)
+        .and_then(|threads| threads.parse().ok())
+        .filter(|threads| *threads > 0)
         .unwrap_or(2);
-    for _ in 0..count {
+    for _ in 0..threads {
         let app = Arc::downgrade(app);
         let harness = harness.clone();
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             while let Some(app) = app.upgrade() {
                 if app.executor.stopped() {
                     break;
                 }
-                match crate::unwind::tick(|| run_next(&app, &app.executor.owner, &harness)) {
+                match unwind::tick(|| run_next(&app, &harness)) {
                     Some(Ok(true)) => continue,
-                    Some(Err(e)) => monitoring::capture_error("browser check failed", &e.message()),
-                    _ => {}
+                    Some(Err(error)) => {
+                        monitoring::capture_error("browser check failed", error.message());
+                    }
+                    _ => (),
                 }
-                std::thread::sleep(Duration::from_millis(200));
+                thread::sleep(Duration::from_millis(200));
             }
         });
     }
     Ok(())
 }
-fn run_next(app: &App, owner: &str, harness: &crate::browser::Harness) -> Result<bool> {
+
+/// A browser script for a runner.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Job {
+    run_id: i64,
+    check_id: i64,
+    timeout_seconds: i64,
+    script: Value,
+    env: Value,
+}
+
+impl Job {
+    fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Self>> {
+        let claimed = queue::claim_scripts(app, owner, limit)?;
+        let job = |(run_id, mut check): (i64, Check)| Self {
+            run_id,
+            check_id: check.id,
+            timeout_seconds: check.timeout_seconds,
+            script: check.config["script"].take(),
+            env: check.config["env"].take(),
+        };
+        Ok(claimed.into_iter().map(job).collect())
+    }
+}
+
+/// How a script ended.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Report {
+    status: String,
+    latency_ms: f64,
+    error_message: String,
+    screenshot_base64: String,
+    output_tail: String,
+}
+
+fn run_next(app: &App, harness: &Harness) -> Result<bool> {
     let Some(_attempt) = app.executor.enter() else {
         return Ok(false);
     };
-    let Some(job) = claim(app, owner, 1)?.pop() else {
+    let owner = &app.executor.owner;
+    let Some(job) = Job::claim(app, owner, 1)?.pop() else {
         return Ok(false);
     };
-    let run = number(&job, "runId");
-    let result = serde_json::from_value(harness.run(&job)).map_err(internal)?;
-    finish_browser(app, "embedded", owner, run, result)
+    let run = job.run_id;
+    let report = harness.run(&serde_json::to_value(job).map_err(internal)?);
+    let report = serde_json::from_value(report).map_err(internal)?;
+    finish(app, "embedded", owner, run, report)
 }
 
-pub fn require_browser() -> Result<()> {
-    if !active() {
-        return Err(validation(
-            "This instance is not running in a mode that can execute browser checks. An operator needs to enable SYNTHETICS_BROWSER_MODE=embedded (the :browser image) or connect a runner fleet with SYNTHETICS_BROWSER_MODE=remote. See https://docs.tracewayapp.com/server/runner",
-        ));
-    }
-    Ok(())
+/// The files of a failed script. A script that passed leaves none.
+struct Artifact {
+    key: String,
+    bytes: Vec<u8>,
 }
+
+impl Artifact {
+    /// Returns whether there is a file under the key.
+    fn store(&self) -> bool {
+        !self.key.is_empty()
+            && storage::write(&self.key, &self.bytes)
+                .inspect_err(|error| {
+                    monitoring::capture(format!("failed to store runner artifact: {error}"));
+                })
+                .is_ok()
+    }
+}
+
+fn finish(app: &App, executor: &str, owner: &str, run: i64, report: Report) -> Result<bool> {
+    let Some(claim) = queue::claimed_script(app, run, owner)? else {
+        return Ok(false);
+    };
+    let failed = report.status == "down";
+    let base = format!("synthetics/{}/{}/{run}", claim.project, claim.check);
+    let artifact = |extension: &str, bytes: Vec<u8>| Artifact {
+        key: if failed && !bytes.is_empty() {
+            format!("{base}.{extension}")
+        } else {
+            String::new()
+        },
+        bytes,
+    };
+    let output = report.output_tail.trim();
+    let output = &output.as_bytes()[output.len().saturating_sub(MAX_OUTPUT)..];
+    let screenshot = STANDARD
+        .decode(report.screenshot_base64)
+        .unwrap_or_default();
+    let mut artifacts = [
+        artifact("png", screenshot),
+        artifact("log", output.to_vec()),
+    ];
+    // A runner's result only names what was stored. The files of this process follow the result, so
+    // that a run it lost meanwhile leaves none behind.
+    let remote = executor != "embedded";
+    if remote {
+        for artifact in &mut artifacts {
+            if !artifact.store() {
+                artifact.key.clear();
+            }
+        }
+    }
+    let measured = Measurement {
+        latency_ms: report.latency_ms,
+        error: failed.then_some(report.error_message),
+        ..Measurement::default()
+    };
+    let outcome = Outcome {
+        run: &claim,
+        measured: &measured,
+        executor,
+        screenshot: &artifacts[0].key,
+        output: &artifacts[1].key,
+    };
+    let accepted = outcome.finish(app)?;
+    if accepted && !remote {
+        for artifact in &artifacts {
+            artifact.store();
+        }
+    }
+    Ok(accepted)
+}
+
+fn secret() -> String {
+    env::var("SYNTHETICS_RUNNER_SECRET").unwrap_or_default()
+}
+
 fn authorize(token: &str) -> Result<()> {
-    let secret = env::var("SYNTHETICS_RUNNER_SECRET").unwrap_or_default();
+    let secret = secret();
     if secret.is_empty() {
         return Err(err(
             401,
@@ -101,51 +261,26 @@ fn authorize(token: &str) -> Result<()> {
     }
     Ok(())
 }
-fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Value>> {
-    let mut db = app.db()?;
-    if app.executor.stopped() {
-        return Ok(vec![]);
-    }
-    let tx = db.transaction()?;
-    let at = now();
-    let candidates=tx.prepare("SELECT r.id,c.id,c.timeout_seconds,c.config FROM check_runs r JOIN synthetic_checks c ON c.id=r.check_id AND c.project_id=r.project_id WHERE r.status='queued' AND c.enabled=true AND r.expires_at>? AND r.check_type='browser' ORDER BY r.scheduled_for,r.id LIMIT ?")?
-        .query_map(params![at,limit],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_, Value>(3)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut jobs = vec![];
-    for (run, id, timeout, cfg) in candidates {
-        if tx.execute("UPDATE check_runs SET status='claimed',claimed_by=?,claimed_at=?,expires_at=CASE WHEN ? THEN created_at ELSE expires_at END WHERE id=? AND status='queued' AND expires_at>? AND EXISTS(SELECT 1 FROM synthetic_checks WHERE id=check_runs.check_id AND enabled=true)",params![owner,at,owner.starts_with("embedded:"),run,at])?==1{
-            jobs.push(json!({"runId":run,"checkId":id,"timeoutSeconds":timeout,"script":cfg["script"],"env":cfg["env"]}));
-        }
-    }
-    tx.commit()?;
-    Ok(jobs)
-}
-
-pub fn routes() -> axum::Router<Arc<App>> {
-    axum::Router::new()
-        .route("/api/runners/poll", post(poll))
-        .route("/api/runners/results/{runId}", post(report))
-}
 
 /// The name a runner goes by, once it proved to know the shared secret and is on record as alive.
 async fn admit(app: &Arc<App>, headers: &HeaderMap) -> Result<String> {
     authorize(bearer(headers))?;
-    let name = extract::text(headers, "x-traceway-runner-name");
-    let version = extract::text(headers, "x-traceway-runner-version");
-    let name = match name.trim() {
-        "" => "unnamed",
-        other => other,
-    };
+    let name = extract::text(headers, "x-traceway-runner-name").trim();
+    let name = if name.is_empty() { "unnamed" } else { name };
     let name = name[..name.floor_char_boundary(200)].to_owned();
-    let version = version.to_string();
-    let instance = app.clone();
-    let runner = name.clone();
-    if let Err(e)=blocking(move||->Result<()>{
-        instance.db()?.execute("INSERT INTO synthetic_runners(name,version,first_seen_at,last_seen_at) VALUES(?,?,?3,?3)
-        ON CONFLICT(name) DO UPDATE SET last_seen_at=excluded.last_seen_at,version=COALESCE(NULLIF(excluded.version,''),synthetic_runners.version)",params![runner,version,now()])?;
+    let version = extract::text(headers, "x-traceway-runner-version").to_owned();
+    let (app, runner) = (app.clone(), name.clone());
+    let recorded = blocking(move || -> Result<()> {
+        app.db()?.execute(
+            "INSERT INTO synthetic_runners(name,version,first_seen_at,last_seen_at) VALUES(?,?,?3,?3)
+            ON CONFLICT(name) DO UPDATE SET last_seen_at=excluded.last_seen_at,
+                version=COALESCE(NULLIF(excluded.version,''),synthetic_runners.version)",
+            params![runner, version, now()],
+        )?;
         Ok(())
-    }).await?{
-        monitoring::capture_error("failed to register runner", &e.message());
+    });
+    if let Err(error) = recorded.await? {
+        monitoring::capture_error("failed to register runner", error.message());
     }
     Ok(name)
 }
@@ -156,165 +291,70 @@ struct Poll {
     max_jobs: i64,
 }
 
-/// Holds the request until there is work, or for 25 seconds.
-async fn poll(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+/// Holds the request until there is work.
+async fn poll(State(app): State<Arc<App>>, request: Request) -> Result<Json<Value>> {
     let name = admit(&app, request.headers()).await?;
     let Raw(body) = Raw::from_request(request, &app).await?;
-    if !remote() {
+    if mode() != "remote" {
         return Err(err(
             403,
             "This instance is not in remote browser mode (SYNTHETICS_BROWSER_MODE=remote).",
         ));
     }
-    let Poll { max_jobs } = match body.is_empty() {
-        true => Poll::default(),
-        false => extract::json(&body)?,
+    let Poll { max_jobs } = if body.is_empty() {
+        Poll::default()
+    } else {
+        extract::json(&body)?
     };
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+    let limit = max_jobs.clamp(1, 5);
+    let deadline = Instant::now() + HOLD;
     loop {
-        let instance = app.clone();
-        let owner = format!("runner:{name}");
-        let limit = max_jobs.clamp(1, 5);
-        let jobs = blocking(move || claim(&instance, &owner, limit)).await??;
-        if !jobs.is_empty() || tokio::time::Instant::now() >= deadline {
-            return Ok(Json(json!({ "jobs": jobs })).into_response());
+        let (app, owner) = (app.clone(), format!("runner:{name}"));
+        let jobs = blocking(move || Job::claim(&app, &owner, limit)).await??;
+        if !jobs.is_empty() || Instant::now() >= deadline {
+            return Ok(Json(json!({"jobs": jobs})));
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
 
-/// Room for a screenshot in base64.
-const MAX_REPORT: usize = 6 << 20;
-
 async fn report(
     State(app): State<Arc<App>>,
     Path(run): Path<i64>,
     request: Request,
-) -> Result<Response> {
+) -> Result<Json<Value>> {
     let name = admit(&app, request.headers()).await?;
     let body = body::read(request.into_body(), MAX_REPORT, Pace::DASHBOARD).await?;
-    if run <= 0 {
-        return Err(err(400, "Invalid run id"));
-    }
-    let result: Report = extract::json(&body)?;
-    if !matches!(result.status.as_str(), "up" | "down") {
+    let report: Report = extract::json(&body)?;
+    if !matches!(report.status.as_str(), "up" | "down") {
         return Err(validation("Status must be up or down."));
     }
-    let accepted = blocking(move || submit(&app, &name, run, result)).await??;
-    Ok(Json(json!({ "accepted": accepted })).into_response())
+    let accepted = blocking(move || {
+        let owner = format!("runner:{name}");
+        finish(&app, &name, &owner, run, report)
+    });
+    let accepted = accepted.await??;
+    Ok(Json(json!({"accepted": accepted})))
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Report {
-    status: String,
-    latency_ms: f64,
-    error_message: String,
-    screenshot_base64: String,
-    output_tail: String,
+/// The key a request asks for, if it is a file of the project's monitors.
+fn requested(query: &Query, project: &Project) -> Option<String> {
+    let key = query.text("key");
+    let own = key.starts_with(&format!("synthetics/{}/", project.id)) && !key.contains("..");
+    own.then(|| key.to_owned())
 }
-fn save(key: &str, bytes: &[u8]) -> bool {
-    storage::write(key, bytes)
-        .inspect_err(|e| {
-            monitoring::capture(format!("failed to store runner artifact: {e}"));
-        })
-        .is_ok()
+
+fn output(project: Project, query: Query) -> Result<impl IntoResponse> {
+    let key = requested(&query, &project)
+        .filter(|key| key.ends_with(".log"))
+        .ok_or_else(|| err(400, "Invalid output key"))?;
+    let bytes = storage::read(&key).map_err(|_| err(404, "Output not found"))?;
+    let kind = "text/plain; charset=utf-8";
+    Ok(([(header::CONTENT_TYPE, kind)], bytes))
 }
-pub fn artifact(project: &str, c: &Call) -> Result<Response> {
-    let key = get(&c.query, "key");
-    let log = c.path == "synthetics/output";
-    if !key.starts_with(&format!("synthetics/{project}/"))
-        || key.contains("..")
-        || (log && !key.ends_with(".log"))
-    {
-        return Err(err(
-            400,
-            if log {
-                "Invalid output key"
-            } else {
-                "Invalid screenshot key"
-            },
-        ));
-    }
-    let data = storage::read(key).map_err(|_| {
-        err(
-            404,
-            if log {
-                "Output not found"
-            } else {
-                "Screenshot not found"
-            },
-        )
-    })?;
-    Ok((
-        [(
-            "content-type",
-            if log {
-                "text/plain; charset=utf-8"
-            } else {
-                "image/png"
-            },
-        )],
-        data,
-    )
-        .into_response())
-}
-fn submit(app: &App, name: &str, run: i64, result: Report) -> Result<bool> {
-    finish_browser(app, name, &format!("runner:{name}"), run, result)
-}
-fn finish_browser(app: &App, name: &str, owner: &str, run: i64, result: Report) -> Result<bool> {
-    let Some((id,project,scheduled))=app.db()?.query_row("SELECT check_id,project_id,scheduled_for FROM check_runs WHERE id=? AND claimed_by=? AND status='claimed' AND check_type='browser'",
-        params![run,owner],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()? else{return Ok(false)};
-    let down = result.status == "down";
-    let key = format!("synthetics/{project}/{id}/{run}");
-    let screenshot = base64::engine::general_purpose::STANDARD
-        .decode(result.screenshot_base64)
-        .unwrap_or_default();
-    let tail = result.output_tail.trim().as_bytes();
-    let screenshot_key = if down && !screenshot.is_empty() {
-        format!("{key}.png")
-    } else {
-        String::new()
-    };
-    let output_key = if down && !tail.is_empty() {
-        format!("{key}.log")
-    } else {
-        String::new()
-    };
-    // A runner's result carries a link only to what was stored, as in Go. The embedded browser's files
-    // follow its result, so a lost claim leaves none behind.
-    let tail = &tail[tail.len().saturating_sub(16384)..];
-    let remote = owner.starts_with("runner:");
-    let mut keys = [(screenshot_key, &screenshot[..]), (output_key, tail)];
-    if remote {
-        for (key, bytes) in &mut keys {
-            if !key.is_empty() && !save(key, bytes) {
-                key.clear();
-            }
-        }
-    }
-    let won = worker::finish(
-        app,
-        worker::Outcome {
-            owner,
-            run,
-            scheduled: &scheduled,
-            id,
-            project: &project,
-            code: 0,
-            days: -1,
-            latency: result.latency_ms,
-            ok: !down,
-            error: &result.error_message,
-            executor: name,
-            screenshot: &keys[0].0,
-            output: &keys[1].0,
-        },
-    )?;
-    if won && !remote {
-        for (key, bytes) in keys.iter().filter(|(key, _)| !key.is_empty()) {
-            save(key, bytes);
-        }
-    }
-    Ok(won)
+
+fn screenshot(project: Project, query: Query) -> Result<impl IntoResponse> {
+    let key = requested(&query, &project).ok_or_else(|| err(400, "Invalid screenshot key"))?;
+    let bytes = storage::read(&key).map_err(|_| err(404, "Screenshot not found"))?;
+    Ok(([(header::CONTENT_TYPE, "image/png")], bytes))
 }

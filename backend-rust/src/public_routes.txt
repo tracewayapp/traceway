@@ -1,9 +1,6 @@
-GET /api/ack/:token
 GET /api/auth/callback/:provider
 GET /api/auth/providers
 GET /api/auth/start/:provider
-GET /api/email-preview
-GET /api/email-preview/:template
 GET /api/embedded-dashboards/:uuid
 GET /api/embedded-dashboards/:uuid/widgets/:wid
 GET /api/has-organizations
@@ -12,9 +9,6 @@ GET /api/invitations/:token
 GET /api/password-reset/:token
 GET /api/setup/plan
 GET /api/setup/session
-GET /api/status/:slug
-GET /api/status/:slug/logo
-POST /api/ack/:token
 POST /api/auth/device/authorize
 POST /api/auth/device/token
 POST /api/auth/logout

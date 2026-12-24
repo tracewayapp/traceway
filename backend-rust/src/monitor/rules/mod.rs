@@ -1,341 +1,316 @@
-use super::*;
-use chrono::Duration as Delta;
-use std::collections::{BTreeMap, BTreeSet};
+//! Alert rules: what each kind watches, and what it says when it fires.
+//!
+//! Most kinds are looked at every minute. What an upload contains is checked when it arrives: new
+//! exceptions in [`super::events`], AI calls in [`ai`]. A monitor reports its own changes.
+
+mod ai;
+mod impact;
+mod memory;
 mod metric;
-mod poll;
-pub(crate) use poll::phrase;
+mod release;
+mod requests;
 mod series;
+pub mod settings;
+mod slo;
+mod tasks;
+mod volume;
 
-fn value(cfg: &Value, k: &str) -> f64 {
-    cfg[k].as_f64().unwrap_or_default()
-}
-fn positive(cfg: &Value, k: &str, default: i64) -> i64 {
-    cfg[k].as_i64().filter(|n| *n > 0).unwrap_or(default)
-}
-fn array<'a>(cfg: &'a Value, k: &str) -> &'a [Value] {
-    cfg[k].as_array().map(Vec::as_slice).unwrap_or_default()
-}
-pub fn known(kind: &str) -> bool {
-    matches!(
-        kind,
-        "error_rate_threshold"
-            | "endpoint_p95_threshold"
-            | "endpoint_p99_threshold"
-            | "apdex_drop"
-            | "metric_threshold"
-            | "metric_release_regression"
-            | "no_data"
-            | "error_count_threshold"
-            | "task_duration_threshold"
-            | "task_failure_rate"
-            | "throughput_drop"
-            | "endpoint_error_rate"
-            | "new_error"
-            | "error_regression"
-            | "impact_score_critical"
-            | "impact_score_high"
-            | "impact_score_medium"
-            | "ai_trace_cost"
-            | "ai_conversation_cost"
-            | "ai_flagged_content"
-            | "check_down"
-            | "slo_burn_rate"
-            | "slo_budget_consumed"
-    )
-}
-// `cfg` is None when the request has no config at all, which Go cannot decode.
-pub fn validate(db: &Connection, p: &str, kind: &str, cfg: Option<&Value>) -> Result<()> {
-    let fields: &[(&str, Go)] = match kind {
-        "metric_release_regression" => &[
-            ("metricName", Go::Text),
-            ("aggregation", Go::Text),
-            ("thresholdPercent", Go::Float),
-            ("groupBy", Go::Texts),
-        ],
-        "metric_threshold" => &[
-            ("aggregation", Go::Text),
-            ("tags", Go::Dict),
-            ("groupBy", Go::Texts),
-        ],
-        "slo_burn_rate" => &[
-            ("sloId", Go::Int),
-            ("longWindowMinutes", Go::Int),
-            ("shortWindowMinutes", Go::Int),
-            ("burnRateThreshold", Go::Float),
-        ],
-        "slo_budget_consumed" => &[("sloId", Go::Int), ("consumedPercent", Go::Float)],
-        _ => return Ok(()),
-    };
-    let decodes = |v: &&Value| (v.is_null() || v.is_object()) && unfit(v, fields, "").is_none();
-    let Some(cfg) = cfg.filter(decodes) else {
-        return Err(validation("The rule configuration is not valid JSON."));
-    };
-    if kind.starts_with("metric_") {
-        return metric::validate(kind, cfg);
-    }
-    if kind == "slo_burn_rate" {
-        let long = number(cfg, "longWindowMinutes");
-        if !(5..=10080).contains(&long) {
-            return Err(validation(
-                "Long window must be between 5 minutes and 7 days.",
-            ));
-        }
-        if !(1..long).contains(&number(cfg, "shortWindowMinutes")) {
-            return Err(validation(
-                "Short window must be at least 1 minute and shorter than the long window.",
-            ));
-        }
-        if value(cfg, "burnRateThreshold") <= 0. {
-            return Err(validation("Burn rate threshold must be above 0."));
-        }
-    } else if !(value(cfg, "consumedPercent") > 0. && value(cfg, "consumedPercent") <= 100.) {
-        return Err(validation(
-            "Budget consumed must be between 1 and 100 percent.",
-        ));
-    }
-    let slo = number(cfg, "sloId");
-    if slo < 1 {
-        return Err(validation("Select an SLO."));
-    }
-    if !db
-        .prepare("SELECT 1 FROM slos WHERE project_id=? AND id=?")?
-        .exists(params![p, slo])?
-    {
-        return Err(validation("SLO not found in this project."));
-    }
-    Ok(())
-}
-// A rule's own cooldown, as opposed to one of its series or AI subjects.
-const RULE: &str = "\0rule";
-static IMPACT: std::sync::LazyLock<std::sync::Mutex<HashMap<i64, BTreeSet<String>>>> =
-    std::sync::LazyLock::new(Default::default);
+use std::{env, fmt, sync::Arc, thread, time::Duration};
 
-pub(crate) fn clear(app: &App, id: i64) -> Result<()> {
-    app.issue_cooldowns
-        .guard()
-        .retain(|(rule, _), _| *rule != id);
-    IMPACT.guard().remove(&id);
-    Ok(())
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use rusqlite::params;
+use serde::{
+    Deserialize, Serialize,
+    de::{DeserializeOwned, IntoDeserializer, value::StrDeserializer},
+};
+use serde_json::Value;
+
+use super::{
+    delivery::{self, PageHistory},
+    message::{Alert, Email, Message, Severity},
+    paging::{self, PageOutcome},
+};
+use crate::{
+    Connection, Row,
+    app::App,
+    error::{Result, validation},
+    json::object_or_default,
+    monitoring, now, origin, unwind,
+};
+
+pub use ai::report as ai;
+pub use memory::Memory;
+use memory::WHOLE_RULE;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    AiConversationCost,
+    AiFlaggedContent,
+    AiTraceCost,
+    ApdexDrop,
+    CheckDown,
+    EndpointErrorRate,
+    EndpointP95Threshold,
+    EndpointP99Threshold,
+    ErrorCountThreshold,
+    ErrorRateThreshold,
+    ErrorRegression,
+    ImpactScoreCritical,
+    ImpactScoreHigh,
+    ImpactScoreMedium,
+    MetricReleaseRegression,
+    MetricThreshold,
+    NewError,
+    NoData,
+    SloBudgetConsumed,
+    SloBurnRate,
+    TaskDurationThreshold,
+    TaskFailureRate,
+    ThroughputDrop,
 }
 
-fn cooldown_until(minutes: i64, since: DateTime<Utc>) -> Option<Instant> {
-    let end = since.checked_add_signed(Delta::try_minutes(minutes.max(0))?)?;
-    let left = (end - Utc::now()).to_std().ok()?;
-    Instant::now().checked_add(left)
+impl Kind {
+    pub fn parse(name: &str) -> Option<Self> {
+        let name: StrDeserializer<serde::de::value::Error> = name.into_deserializer();
+        Self::deserialize(name).ok()
+    }
+
+    fn about_ai(self) -> bool {
+        matches!(
+            self,
+            Self::AiConversationCost | Self::AiFlaggedContent | Self::AiTraceCost
+        )
+    }
+
+    /// Whether the rule waits for something to be reported instead of looking for it.
+    fn is_event(self) -> bool {
+        self.about_ai()
+            || matches!(
+                self,
+                Self::CheckDown | Self::NewError | Self::ErrorRegression
+            )
+    }
+
+    /// Whether the rule stays in its state until it recovers, and tells of each change once.
+    fn has_state(self) -> bool {
+        matches!(self, Self::SloBudgetConsumed | Self::SloBurnRate)
+    }
 }
 
-// Rule cooldowns survive restarts: the last delivered or queued notification of each rule still holds it.
-fn seed(app: &App) -> Result<()> {
-    let mut fired = BTreeMap::<i64, DateTime<Utc>>::new();
-    let mut note = |rule: i64, at: String| {
-        if let Ok(at) = date(&display_date(at)) {
-            let last = fired.entry(rule).or_insert(at);
-            *last = (*last).max(at);
-        }
-    };
-    {
-        let store = app.view(None)?;
-        let mut stmt = store.prepare(
-            "SELECT rule_id,max(fired_at) FROM fired_notifications WHERE status='sent' GROUP BY rule_id",
-        )?;
-        let mut rows = stmt.query(telemetry::params![])?;
-        while let Some(r) = rows.next()? {
-            note(r.get(0)?, r.get(1)?);
-        }
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.serialize(f)
     }
-    let db = app.read()?;
-    let mut stmt =
-        db.prepare("SELECT rule_id,created_at FROM notification_outbox WHERE rule_id IS NOT NULL AND kind='rule'")?;
-    let mut rows = stmt.query([])?;
-    while let Some(r) = rows.next()? {
-        note(r.get(0)?, r.get(1)?);
-    }
-    let mut stmt = db.prepare("SELECT id,cooldown_minutes FROM notification_rules")?;
-    let mut rows = stmt.query([])?;
-    let mut cooldowns = app.issue_cooldowns.guard();
-    while let Some(r) = rows.next()? {
-        let id: i64 = r.get(0)?;
-        let minutes: i64 = r.get(1)?;
-        if let Some(until) = fired.get(&id).and_then(|at| cooldown_until(minutes, *at)) {
-            cooldowns.insert((id, RULE.to_owned()), until);
-        }
-    }
-    Ok(())
 }
 
-struct Rule {
-    id: i64,
-    project: String,
-    kind: String,
-    name: String,
-    severity: String,
-    cooldown: i64,
-    cfg: Value,
-    adapter: String,
-    config: String,
-    channel: String,
-    project_name: String,
+/// Where a rule sends its messages.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Channel {
+    pub kind: String,
+    pub config: String,
+    pub name: String,
+}
+
+/// An enabled rule with everything a message of it needs.
+#[derive(Clone, Debug)]
+pub struct Rule {
+    pub id: i64,
+    pub project: String,
+    pub project_name: String,
+    pub kind: Kind,
+    pub name: String,
+    /// Replaces the severity the rule would choose.
+    pub severity: Severity,
+    pub cooldown_minutes: i64,
+    pub config: Value,
+    pub channel: Channel,
+    /// Changes with every edit.
     revision: String,
 }
-fn load(app: &App, p: Option<&str>) -> Result<Vec<Rule>> {
-    let filter = if p.is_some() {
-        "r.project_id=?2 AND r.rule_type IN ('ai_trace_cost','ai_conversation_cost','ai_flagged_content')"
-    } else {
-        "r.rule_type NOT IN ('ai_trace_cost','ai_conversation_cost','ai_flagged_content','check_down','new_error','error_regression')"
-    };
-    let db = app.read()?;
-    let mut stmt=db.prepare(&format!("SELECT r.id,r.project_id,r.rule_type,r.name,r.severity,r.cooldown_minutes,r.config,c.channel_type,CAST(c.config AS TEXT),c.name,p.name,r.updated_at FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.enabled=true AND c.enabled=true AND (r.snoozed_until IS NULL OR r.snoozed_until<=?1) AND {filter} ORDER BY r.id"))?;
-    let mut rows = if let Some(project) = p {
-        stmt.query(params![now(), project])?
-    } else {
-        stmt.query([now()])?
-    };
-    let mut rules = vec![];
-    while let Some(r) = rows.next()? {
-        rules.push(Rule {
-            id: r.get(0)?,
-            project: r.get(1)?,
-            kind: r.get(2)?,
-            name: r.get(3)?,
-            severity: r.get(4)?,
-            cooldown: r.get(5)?,
-            cfg: r.get(6)?,
-            adapter: r.get(7)?,
-            config: r.get(8)?,
-            channel: r.get(9)?,
-            project_name: r.get(10)?,
-            revision: r.get(11)?,
-        })
-    }
-    Ok(rules)
-}
+
+const RULES: &str =
+    "SELECT r.id,r.project_id,r.rule_type,r.name,r.severity,r.cooldown_minutes,r.config,
+    r.updated_at,c.channel_type,CAST(c.config AS TEXT),c.name,p.name
+    FROM notification_rules r
+    JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
+    JOIN projects p ON p.id=r.project_id";
+
+/// A rule that may notify now.
+const AWAKE: &str = "c.enabled=true AND (r.snoozed_until IS NULL OR r.snoozed_until<=?1)";
+
 impl Rule {
-    fn message(&self, title: String, path: &str, key: &str, critical: bool) -> Value {
-        self.alert(
-            title.clone(),
-            title,
-            if critical { "critical" } else { "warning" },
-            path,
-            key,
-            json!({}),
-        )
+    /// The rules of one project that wait for `kinds`.
+    pub fn waiting_for(db: &Connection, project: &str, kinds: &[Kind]) -> Result<Vec<Self>> {
+        Self::select(db, project, kinds, AWAKE)
     }
-    // The fields mirror Go's message builders: the subject gets the project prefix, the headline is the body.
+
+    /// The rules to tell that a monitor recovered. A page is resolved even if its rule is snoozed or
+    /// its channel switched off meanwhile.
+    pub fn told_of_recovery(db: &Connection, project: &str) -> Result<Vec<Self>> {
+        let condition = format!("(({AWAKE}) OR c.channel_type='escalation')");
+        Self::select(db, project, &[Kind::CheckDown], &condition)
+    }
+
+    fn select(
+        db: &Connection,
+        project: &str,
+        kinds: &[Kind],
+        condition: &str,
+    ) -> Result<Vec<Self>> {
+        let kinds: Vec<_> = kinds.iter().map(|kind| format!("'{kind}'")).collect();
+        let sql = format!(
+            "{RULES} WHERE r.enabled=true AND {condition} AND r.project_id=?2
+            AND r.rule_type IN ({}) ORDER BY r.id",
+            kinds.join(",")
+        );
+        let mut statement = db.prepare(&sql)?;
+        let rules = statement
+            .query_map(params![now(), project], Self::read)?
+            .filter_map(rusqlite::Result::transpose)
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rules)
+    }
+
+    /// Every rule that has to be looked at.
+    fn polled(db: &Connection) -> Result<Vec<Self>> {
+        let sql = format!("{RULES} WHERE r.enabled=true AND {AWAKE} ORDER BY r.id");
+        let mut statement = db.prepare(&sql)?;
+        let rules = statement
+            .query_map([now()], Self::read)?
+            .filter_map(rusqlite::Result::transpose)
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rules
+            .into_iter()
+            .filter(|rule| !rule.kind.is_event())
+            .collect())
+    }
+
+    /// `None` for a kind that only a later version knows.
+    fn read(row: &Row) -> rusqlite::Result<Option<Self>> {
+        let Some(kind) = Kind::parse(&row.get::<_, String>(2)?) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            id: row.get(0)?,
+            project: row.get(1)?,
+            kind,
+            name: row.get(3)?,
+            severity: Severity::parse(&row.get::<_, String>(4)?),
+            cooldown_minutes: row.get(5)?,
+            config: row.get(6)?,
+            revision: row.get(7)?,
+            channel: Channel {
+                kind: row.get(8)?,
+                config: row.get(9)?,
+                name: row.get(10)?,
+            },
+            project_name: row.get(11)?,
+        }))
+    }
+
+    pub fn settings<T: DeserializeOwned + Default>(&self) -> Result<T> {
+        read_settings(&self.config)
+    }
+
+    /// Whether the rule reports each thing it watches on its own.
+    fn per_series(&self) -> bool {
+        let grouped = || {
+            let groups = self.config["groupBy"].as_array();
+            groups.is_some_and(|groups| !groups.is_empty())
+        };
+        self.kind.about_ai()
+            || self.kind == Kind::MetricReleaseRegression
+            || (self.kind == Kind::MetricThreshold && grouped())
+    }
+
+    /// Looking is the expensive part, so most rules rest during their cooldown. One that may still have
+    /// to recover, or to report another series, does not.
+    fn looks_while_cooling(&self) -> bool {
+        self.kind.has_state() || self.per_series()
+    }
+
+    /// An alert about `token`, or about the only thing the rule watches when that is empty.
     fn alert(
         &self,
+        severity: Severity,
         subject: String,
-        headline: String,
-        severity: &str,
         path: &str,
-        key: &str,
-        fields: Value,
-    ) -> Value {
-        let severity = if self.severity.is_empty() {
-            severity
-        } else {
-            &self.severity
-        };
-        let mut alert = json!({"ProjectName":self.project_name,"Headline":headline});
-        if let Some(fields) = fields.as_object() {
-            for (k, v) in fields {
-                alert[k] = v.clone();
-            }
+        token: &str,
+        alert: Alert,
+    ) -> Message {
+        Message {
+            subject: format!("[{}] {subject}", self.project_name),
+            body: alert.headline.clone(),
+            severity: self.severity.or(severity),
+            rule_type: self.kind.to_string(),
+            rule_name: self.name.clone(),
+            url: self.link(path),
+            email: Some(Email {
+                template: "alert".into(),
+                alert: Some(Alert {
+                    project_name: self.project_name.clone(),
+                    ..alert
+                }),
+                ..Email::default()
+            }),
+            recovered: false,
+            dedup_token: token.into(),
         }
-        json!({"Subject":format!("[{}] {subject}",self.project_name),"Body":headline,"Severity":severity,"URL":self.link(path),"RuleType":self.kind,"RuleName":self.name,"DedupToken":key,"Email":{"Template":"alert","Alert":alert}})
     }
+
     fn link(&self, path: &str) -> String {
         let separator = if path.contains('?') { '&' } else { '?' };
-        format!(
-            "{}{path}{separator}projectId={}",
-            self.url_base(),
-            self.project
-        )
+        let base = origin::configured();
+        format!("{base}{path}{separator}projectId={}", self.project)
     }
-    fn url_base(&self) -> String {
-        origin::configured()
-    }
-    fn per_series(&self) -> bool {
-        self.kind.starts_with("ai_")
-            || self.kind == "metric_release_regression"
-            || (self.kind == "metric_threshold" && !array(&self.cfg, "groupBy").is_empty())
-    }
-    fn stateful(&self) -> bool {
-        self.kind.starts_with("slo_")
-    }
-    fn enqueue(&self, db: &Connection, msg: &Value) -> Result<Option<delivery::PageHistory>> {
-        if self.adapter == "escalation" {
-            let (status, error) =
-                match paging::trigger(db, &self.project, self.id, &self.config, msg)? {
-                    paging::PageOutcome::Opened => ("sent", String::new()),
-                    paging::PageOutcome::Deduped => ("deduped", String::new()),
-                    paging::PageOutcome::MissingPolicy(reason) => ("failed", reason),
-                    paging::PageOutcome::Recovered => return Ok(None),
-                };
-            return Ok(Some(delivery::PageHistory {
-                rule: self.id,
-                kind: self.kind.clone(),
-                channel: self.channel.clone(),
-                message: msg.clone(),
-                status,
-                error,
-            }));
+
+    /// Hands a message to the rule's channel in the transaction that found it due: a page is opened
+    /// or resolved, anything else is queued. What became of a page has to be recorded after the commit.
+    pub fn dispatch(&self, tx: &Connection, message: &Message) -> Result<Option<PageHistory>> {
+        if self.channel.kind != "escalation" {
+            delivery::queue(tx, self, message)?;
+            return Ok(None);
         }
-        delivery::notify(
-            db,
-            &self.project,
-            (self.id, &self.channel),
-            (&self.adapter, &self.config),
-            msg,
-        )?;
-        Ok(None)
+        let config = &self.channel.config;
+        let (status, error) = match paging::trigger(tx, &self.project, self.id, config, message)? {
+            PageOutcome::Opened => ("sent", String::new()),
+            PageOutcome::Deduped => ("deduped", String::new()),
+            PageOutcome::MissingPolicy(reason) => ("failed", reason),
+            PageOutcome::Recovered => return Ok(None),
+        };
+        Ok(Some(PageHistory::new(self, message, status, error)))
     }
-    fn fire(&self, app: &App, mut msg: Value) -> Result<()> {
-        let recovering = msg["Recovered"] == true;
+
+    /// Sends a message unless the rule has just sent it.
+    fn fire(&self, app: &App, mut message: Message) -> Result<()> {
+        let rules = &app.rules;
+        let recovered = message.recovered;
         let token = if self.per_series() {
-            text(&msg, "DedupToken")
+            message.dedup_token.clone()
         } else {
-            RULE
+            WHOLE_RULE.into()
         };
-        let key = (self.id, token.to_owned());
-        let cooling = |app: &App| -> Result<bool> {
-            let mut cooldowns = app.issue_cooldowns.guard();
-            cooldowns.retain(|_, until| *until > Instant::now());
-            Ok(cooldowns.contains_key(&key))
-        };
-        if !recovering && (self.per_series() || self.stateful()) && cooling(app)? {
-            return Ok(());
-        }
-        let cool = |app: &App| -> Result<()> {
-            let until = Instant::now().checked_add(Duration::from_secs(
-                (self.cooldown.max(0) as u64).saturating_mul(60),
-            ));
-            if let Some(until) = until {
-                app.issue_cooldowns.guard().insert(key.clone(), until);
+        let cooldown = || rules.hold(self.id, &token, self.cooldown_minutes);
+        if !recovered {
+            if self.looks_while_cooling() && rules.cooling(self.id, &token) {
+                return Ok(());
             }
-            Ok(())
-        };
-        // AI rules hold their subject before dispatch, so a failing delivery retries once per cooldown.
-        if !recovering && self.kind.starts_with("ai_") {
-            cool(app)?;
+            // Nobody looks at an AI call twice, so one that cannot be reported waits like any other.
+            if self.kind.about_ai() {
+                cooldown();
+            }
         }
         let mut db = app.db()?;
         let tx = db.transaction()?;
-        if self.stateful() {
-            let at = now();
-            let changed = if recovering {
-                tx.execute("UPDATE notification_rule_states SET firing=false,since=NULL,updated_at=? WHERE rule_id=? AND firing=true",params![at,self.id])?
-            } else {
-                tx.execute("INSERT INTO notification_rule_states(rule_id,firing,since,updated_at) VALUES(?,true,?,?) ON CONFLICT(rule_id) DO UPDATE SET firing=true,since=excluded.since,updated_at=excluded.updated_at WHERE notification_rule_states.firing=false",params![self.id,at,at])?
-            };
-            if changed == 0 {
-                return Ok(());
-            }
+        if self.kind.has_state() && !self.change_state(&tx, !recovered)? {
+            return Ok(());
         }
-        if recovering {
-            msg["Severity"] = json!("info")
+        if recovered {
+            message.severity = Severity::Info;
         }
-        let history = self.enqueue(&tx, &msg)?;
-        let failed = history.as_ref().is_some_and(|h| h.status == "failed");
+        let history = self.dispatch(&tx, &message)?;
+        let failed = history.as_ref().is_some_and(PageHistory::failed);
         if failed {
             drop(tx);
         } else {
@@ -344,181 +319,156 @@ impl Rule {
         drop(db);
         super::wake();
         if let Some(history) = history {
-            history.record(app, &self.project)?;
+            history.record(app)?;
         }
-        if !recovering && !failed && !self.kind.starts_with("ai_") {
-            cool(app)?;
+        if !recovered && !failed && !self.kind.about_ai() {
+            cooldown();
         }
         Ok(())
     }
-}
 
-fn price(v: f64) -> String {
-    if v < 0.01 {
-        format!("${v:.4}")
-    } else {
-        format!("${v:.2}")
+    /// Returns whether this is a change.
+    fn change_state(&self, tx: &Connection, firing: bool) -> Result<bool> {
+        let at = now();
+        let changed = if firing {
+            tx.execute(
+                "INSERT INTO notification_rule_states(rule_id,firing,since,updated_at) VALUES(?1,true,?2,?2)
+                ON CONFLICT(rule_id) DO UPDATE SET firing=true,since=excluded.since,updated_at=excluded.updated_at
+                WHERE notification_rule_states.firing=false",
+                params![self.id, at],
+            )?
+        } else {
+            tx.execute(
+                "UPDATE notification_rule_states SET firing=false,since=NULL,updated_at=?
+                WHERE rule_id=? AND firing=true",
+                params![at, self.id],
+            )?
+        };
+        Ok(changed > 0)
     }
-}
-pub fn ai(app: &App, p: &str, calls: Vec<Value>) -> Result<()> {
-    if calls.is_empty() {
-        return Ok(());
-    }
-    for r in load(app, Some(p))? {
-        let threshold = value(&r.cfg, "thresholdCost");
-        let mut seen = BTreeSet::new();
-        for call in &calls {
-            let id = text(call, "conversation");
-            let name = text(call, "name");
-            let cost = value(call, "cost");
-            let msg = match r.kind.as_str() {
-                "ai_trace_cost"
-                    if threshold > 0.
-                        && cost >= threshold
-                        && (matches!(text(&r.cfg, "traceName"), "" | "*")
-                            || text(&r.cfg, "traceName") == name) =>
-                {
-                    let (cost, limit) = (price(cost), price(threshold));
-                    r.alert(
-                        format!("AI trace {name} cost {cost} exceeds {limit}"),
-                        format!(
-                            "The AI trace {name:?} cost {cost}, exceeding the threshold of {limit}."
-                        ),
-                        if value(call, "cost") >= threshold * 3. {
-                            "critical"
-                        } else {
-                            "warning"
-                        },
-                        "/ai-traces?preset=60m",
-                        name,
-                        json!({"ScopeLabel":"AI trace","Scope":name,"Observed":cost,"Threshold":limit}),
-                    )
-                }
-                "ai_conversation_cost" if threshold > 0. && !id.is_empty() && seen.insert(id) => {
-                    let cost:f64=app.view(None)?.query_row("SELECT COALESCE(SUM(total_cost),0) FROM ai_traces_v2 WHERE project_id=? AND conversation_id=? AND recorded_at BETWEEN ? AND ?",telemetry::params![p,id,stamp(Utc::now()-Delta::days(1)),now()],|row|row.get(0))?;
-                    if cost < threshold {
-                        continue;
-                    }
-                    let severity = if cost >= threshold * 3. {
-                        "critical"
-                    } else {
-                        "warning"
-                    };
-                    let (cost, limit) = (price(cost), price(threshold));
-                    r.alert(
-                        format!("AI conversation cost {cost} exceeds {limit}"),
-                        format!(
-                            "The AI conversation {id:?} has cost {cost} over the last 24 hours, exceeding the threshold of {limit}."
-                        ),
-                        severity,
-                        "/ai-traces/conversations?preset=24h",
-                        id,
-                        json!({"ScopeLabel":"Conversation","Scope":id,"Observed":format!("{cost} in 24 hours"),"Threshold":limit}),
-                    )
-                }
-                "ai_flagged_content" => {
-                    let include = array(&r.cfg, "terms")
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(|x| x.trim().to_lowercase())
-                        .filter(|x| !x.is_empty())
-                        .collect::<BTreeSet<_>>();
-                    let terms: Vec<_> = text(call, "terms")
-                        .split(',')
-                        .filter(|s| !s.is_empty() && (include.is_empty() || include.contains(*s)))
-                        .collect();
-                    if terms.is_empty() {
-                        continue;
-                    }
-                    let list = terms.join(", ");
-                    let user = text(call, "user");
-                    let mut body = if id.is_empty() {
-                        format!("An AI conversation matched flagged terms: {list}.")
-                    } else {
-                        format!("AI conversation {id:?} matched flagged terms: {list}.")
-                    };
-                    if !user.is_empty() {
-                        body.push_str(&format!(" User: {user}."));
-                    }
-                    let subject = flagged_subject(id, name);
-                    let mut msg = r.alert(
-                        format!("AI conversation flagged: {list}"),
-                        body,
-                        "warning",
-                        "/ai-traces/conversations?preset=24h&flagged=1",
-                        subject,
-                        json!({}),
-                    );
-                    msg["Email"] = json!({"Template":"ai_flagged","Flagged":{"ProjectName":r.project_name,"ConversationId":id,"UserId":user,"Terms":terms}});
-                    msg
-                }
-                _ => continue,
-            };
-            r.fire(app, msg)?;
+
+    fn evaluate(&self, app: &App) -> Result<()> {
+        match self.kind {
+            Kind::ErrorCountThreshold => volume::error_count(app, self),
+            Kind::NoData => volume::silence(app, self),
+            Kind::ThroughputDrop => volume::throughput(app, self),
+            Kind::TaskDurationThreshold => tasks::duration(app, self),
+            Kind::TaskFailureRate => tasks::failure_rate(app, self),
+            Kind::ErrorRateThreshold => requests::error_rate(app, self),
+            Kind::EndpointErrorRate => requests::endpoint_error_rate(app, self),
+            Kind::ApdexDrop => requests::apdex(app, self),
+            Kind::EndpointP95Threshold => requests::latency(app, self, "P95", 0.95),
+            Kind::EndpointP99Threshold => requests::latency(app, self, "P99", 0.99),
+            Kind::ImpactScoreCritical => impact::evaluate(app, self, impact::Level::Critical),
+            Kind::ImpactScoreHigh => impact::evaluate(app, self, impact::Level::High),
+            Kind::ImpactScoreMedium => impact::evaluate(app, self, impact::Level::Medium),
+            Kind::MetricThreshold => metric::evaluate(app, self),
+            Kind::MetricReleaseRegression => release::evaluate(app, self),
+            Kind::SloBurnRate => slo::burn_rate(app, self),
+            Kind::SloBudgetConsumed => slo::budget(app, self),
+            Kind::AiConversationCost
+            | Kind::AiFlaggedContent
+            | Kind::AiTraceCost
+            | Kind::CheckDown
+            | Kind::ErrorRegression
+            | Kind::NewError => Ok(()),
         }
     }
-    Ok(())
 }
-// A flagged call without a conversation is deduplicated on its trace name, never with every other such call.
-fn flagged_subject<'a>(conversation: &'a str, trace: &'a str) -> &'a str {
-    if conversation.is_empty() {
-        trace
-    } else {
-        conversation
+
+fn read_settings<T: DeserializeOwned + Default>(config: &Value) -> Result<T> {
+    object_or_default(config).map_err(|_| validation("The rule configuration is not valid JSON."))
+}
+
+/// The time a rule looks at.
+struct Window {
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    minutes: i64,
+}
+
+impl Window {
+    /// The last `minutes`, or `default` of them when the rule does not say.
+    fn last(minutes: i64, default: i64) -> Self {
+        let minutes = if minutes > 0 { minutes } else { default };
+        let to = Utc::now();
+        Self {
+            from: before(to, minutes),
+            to,
+            minutes,
+        }
     }
 }
-fn seconds(value: Option<String>, default: u64) -> u64 {
-    value
-        .and_then(|x| x.parse::<u64>().ok())
-        .filter(|x| *x >= 5)
-        .unwrap_or(default)
+
+/// `at` some minutes earlier, or the first moment there is when that is out of reach.
+fn before(at: DateTime<Utc>, minutes: i64) -> DateTime<Utc> {
+    TimeDelta::try_minutes(minutes)
+        .and_then(|span| at.checked_sub_signed(span))
+        .unwrap_or(DateTime::UNIX_EPOCH)
+        .max(DateTime::UNIX_EPOCH)
 }
-pub fn poll_seconds(key: &str, default: u64) -> u64 {
-    seconds(env::var(key).ok(), default)
+
+/// The endpoints page over the last `minutes`, plus one for the rows still being written.
+fn endpoints_page(now: DateTime<Utc>, minutes: i64) -> String {
+    let at = |at: DateTime<Utc>| at.to_rfc3339_opts(SecondsFormat::Secs, true);
+    let (from, to) = (before(now, minutes), now + TimeDelta::minutes(1));
+    format!("/endpoints?from={}&to={}", at(from), at(to))
 }
+
+fn critical_if(critical: bool) -> Severity {
+    if critical {
+        Severity::Critical
+    } else {
+        Severity::Warning
+    }
+}
+
+/// An interval of a background worker, which has a floor so that a typo does not make it spin.
+pub fn poll_seconds(variable: &str, default: u64) -> Duration {
+    Duration::from_secs(interval(env::var(variable).ok().as_deref(), default))
+}
+
+fn interval(setting: Option<&str>, default: u64) -> u64 {
+    let seconds = setting.and_then(|text| text.parse().ok());
+    seconds.filter(|seconds| *seconds >= 5).unwrap_or(default)
+}
+
 pub fn start(app: &Arc<App>) {
-    if let Err(e) = seed(app) {
-        monitoring::capture_error("failed to seed notification cooldowns", &e.message())
+    if let Err(error) = app.rules.restore(app) {
+        monitoring::capture_error("failed to seed notification cooldowns", error.message());
     }
     monitoring::log("Starting notification evaluator");
-    let weak = Arc::downgrade(app);
-    let secs = poll_seconds("NOTIFICATION_POLL_SECONDS", 60);
-    std::thread::spawn(move || {
+    let app = Arc::downgrade(app);
+    let every = poll_seconds("NOTIFICATION_POLL_SECONDS", 60);
+    thread::spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_secs(secs));
-            let Some(app) = weak.upgrade() else { break };
-            crate::unwind::tick(|| {
-                monitoring::task("notifications.evaluate", |t| match load(&app, None) {
-                    Ok(rules) => {
-                        if rules.is_empty() {
-                            t.skip();
-                        }
-                        for rule in rules {
-                            let cooling = || -> Result<bool> {
-                                let mut cooldowns = app.issue_cooldowns.guard();
-                                cooldowns.retain(|_, until| *until > Instant::now());
-                                Ok(cooldowns.contains_key(&(rule.id, RULE.to_owned())))
-                            };
-                            if !rule.stateful() && !rule.per_series() && cooling().unwrap_or(false)
-                            {
-                                continue;
-                            }
-                            if let Err(e) = poll::evaluate(&app, &rule) {
-                                monitoring::capture_error(
-                                    &format!("notification evaluator error (rule={})", rule.id),
-                                    &e.message(),
-                                )
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        monitoring::capture_error(
-                            "failed to load polled notification rules",
-                            &e.message(),
-                        );
-                    }
-                })
-            });
+            thread::sleep(every);
+            let Some(app) = app.upgrade() else { break };
+            unwind::tick(|| evaluate_all(&app));
+        }
+    });
+}
+
+fn evaluate_all(app: &App) {
+    monitoring::task("notifications.evaluate", |task| {
+        let rules = match app.read().and_then(|db| Rule::polled(&db)) {
+            Ok(rules) => rules,
+            Err(error) => {
+                let failure = "failed to load polled notification rules";
+                return monitoring::capture_error(failure, error.message());
+            }
+        };
+        if rules.is_empty() {
+            task.skip();
+        }
+        for rule in rules {
+            if !rule.looks_while_cooling() && app.rules.cooling(rule.id, WHOLE_RULE) {
+                continue;
+            }
+            if let Err(error) = rule.evaluate(app) {
+                let failure = format!("notification evaluator error (rule={})", rule.id);
+                monitoring::capture_error(&failure, error.message());
+            }
         }
     });
 }
@@ -526,23 +476,30 @@ pub fn start(app: &Arc<App>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn seeded_cooldown_runs_from_the_last_notification() {
-        assert!(cooldown_until(15, Utc::now() - Delta::minutes(20)).is_none());
-        let left = cooldown_until(15, Utc::now() - Delta::minutes(5)).unwrap() - Instant::now();
-        assert!((590..=600).contains(&left.as_secs()));
-        assert!(cooldown_until(0, Utc::now()).is_none());
+    fn a_poll_interval_has_a_floor() {
+        assert_eq!(interval(Some("7"), 15), 7);
+        assert_eq!(interval(Some("4"), 15), 15);
+        assert_eq!(interval(Some("x"), 30), 30);
+        assert_eq!(interval(None, 30), 30);
     }
+
     #[test]
-    fn poll_intervals_have_a_floor() {
-        assert_eq!(seconds(Some("7".into()), 15), 7);
-        assert_eq!(seconds(Some("4".into()), 15), 15);
-        assert_eq!(seconds(Some("x".into()), 30), 30);
-        assert_eq!(seconds(None, 30), 30);
+    fn a_kind_is_spelled_as_it_is_stored() {
+        let kind = Kind::EndpointP95Threshold;
+        assert_eq!(kind.to_string(), "endpoint_p95_threshold");
+        assert_eq!(Kind::parse("endpoint_p95_threshold"), Some(kind));
+        assert_eq!(Kind::parse("nope"), None);
     }
+
     #[test]
-    fn flagged_calls_without_a_conversation_use_the_trace() {
-        assert_eq!(flagged_subject("", "assistant"), "assistant");
-        assert_eq!(flagged_subject("room", "assistant"), "room");
+    fn a_link_covers_the_window_and_a_little_more() {
+        let at = "2026-01-02T03:04:05Z".parse().unwrap();
+        assert_eq!(
+            endpoints_page(at, 15),
+            "/endpoints?from=2026-01-02T02:49:05Z&to=2026-01-02T03:05:05Z"
+        );
+        assert_eq!(before(at, i64::MAX), DateTime::UNIX_EPOCH);
     }
 }

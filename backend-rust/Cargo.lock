@@ -3207,6 +3207,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rusqlite",
+ "rustls",
  "rusty-s3",
  "ruzstd",
  "serde",

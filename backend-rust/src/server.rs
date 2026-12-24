@@ -190,7 +190,7 @@ async fn serve(
         secret,
         url: origin::configured(),
         limits: Default::default(),
-        issue_cooldowns: Mutex::default(),
+        rules: Default::default(),
         late_events: Default::default(),
         histograms: Mutex::default(),
         rotations: Mutex::default(),

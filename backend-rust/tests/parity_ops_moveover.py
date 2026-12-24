@@ -6,7 +6,9 @@ write the same V2 rows."""
 import json
 import os
 import secrets
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import time
 import unittest
@@ -178,7 +180,6 @@ def clickhouse(sql, data=None, database=None):
 
 
 def postgres(sql):
-    import subprocess
     return subprocess.run(["psql", "-At", "-h", DATABASES["POSTGRES_HOST"], "-p", DATABASES["POSTGRES_PORT"],
                            "-U", DATABASES["POSTGRES_USERNAME"], "-d", DATABASES["POSTGRES_DATABASE"], "-c", sql],
                           env=dict(os.environ, PGPASSWORD=DATABASES["POSTGRES_PASSWORD"]),
@@ -236,6 +237,44 @@ class MoveOverClickHouse(unittest.TestCase):
         rows = self.move(os.environ["SERVER"])
         self.assertEqual(len(rows["spans_v2"]), 7)
         self.assertEqual(len(rows["exceptions_v2"]), 3)
+        if go := os.getenv("GO_SERVER"):
+            self.assertEqual(self.move(go), rows)
+
+
+@unittest.skipUnless(os.getenv("TEST_TELEMETRY") == "duckdb" and shutil.which("duckdb"), "needs DuckDB and its client")
+class MoveOverDuckDB(unittest.TestCase):
+    def move(self, binary):
+        def query(sql, data=None):
+            return subprocess.run(["duckdb", "-json", str(directory / "traceway_telemetry.duckdb"), sql], check=True,
+                                  input=data, capture_output=True, text=True).stdout
+
+        with tempfile.TemporaryDirectory() as d:
+            directory, key = Path(d), secrets.token_hex(32)
+            with serve(binary, directory, key):
+                pass
+            rows = Rows()
+            legacy(rows)
+            for table, row in rows.rows:
+                columns = ",".join(row)
+                values = ",".join("?" if v is None else "'" + str(v).replace("'", "''") + "'" for v in row.values())
+                query(f"INSERT INTO {table}({columns}) VALUES ({values.replace('?', 'NULL')})")
+            env = dict(V2_MOVE_OVER="true", V2_MOVE_OVER_OLDEST=(DAY - timedelta(days=3)).strftime("%Y-%m-%d"))
+            with serve(binary, directory, key, settings=env):
+                for _ in range(400):
+                    with closing(sqlite3.connect(directory / "traceway.db")) as main:
+                        states = sorted(main.execute("SELECT source_table, day, state FROM v2_move_over_days"))
+                    if states == DONE:
+                        break
+                    time.sleep(.05)
+                else:
+                    raise AssertionError(f"move-over did not finish: {states}")
+            return {table: sorted(json.dumps(row, sort_keys=True) for row in json.loads(query(f"SELECT * FROM {table}")))
+                    for table in TABLES}
+
+    def test_move(self):
+        rows = self.move(os.environ["SERVER"])
+        self.assertEqual({table: len(rows[table]) for table in TABLES},
+                         dict(endpoints_v2=2, tasks_v2=2, ai_traces_v2=1, exceptions_v2=3, spans_v2=7))
         if go := os.getenv("GO_SERVER"):
             self.assertEqual(self.move(go), rows)
 

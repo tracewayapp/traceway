@@ -40,7 +40,7 @@ class Replicas(unittest.TestCase):
             rule = dict(name="All", enabled=True, conditions={}, settings=dict(schemaVersion=1))
             c.call("POST", "sdk-config/rules", rule, scoped=True, status=201)
             # A refused change announces nothing.
-            c.call("PUT", "projects", dict(name="", framework="react"), scoped=True, status=400)
+            c.call("PUT", "projects", dict(name="", framework="react"), scoped=True, status=422)
             heard, _ = psql.communicate("SELECT 1;\n", timeout=30)
             lines = [line for line in heard.splitlines() if "notification" in line]
             self.assertEqual([("project" in x.split('"')[1], c.project in x, second in x) for x in lines],

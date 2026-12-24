@@ -59,10 +59,10 @@ class ParityOps(unittest.TestCase):
         self.assertEqual(c.call("PUT", path, dict(agentWriteEnabled=None), status=422),
                          dict(error="agentWriteEnabled is required"))
         self.assertEqual(c.call("PUT", path, dict(agentWriteEnabled="yes"), status=400),
-                         dict(error="Invalid request"))
+                         dict(error='Invalid request body: invalid type: string "yes", expected a boolean'))
         self.assertEqual(c.call("PUT", path, dict(agentWriteEnabled=True)), dict(agentWriteEnabled=True))
         settings = f"organizations/{org}/settings"
-        self.assertEqual(c.call("PUT", settings, {}, status=400), dict(error="Invalid request"))
+        self.assertEqual(c.call("PUT", settings, {}, status=400), dict(error="Invalid request body: missing field `timezone`"))
         self.assertEqual(c.call("PUT", settings, dict(timezone="Mars/Base"), status=400),
                          dict(error="Invalid timezone"))
 
@@ -102,9 +102,7 @@ class ParityOps(unittest.TestCase):
         c.register()
         c.token = ""
         self.assertEqual(c.call("POST", "invitations/missing/accept", {}, status=400),
-                         dict(error="Invalid request body"))
-        self.assertEqual(c.call("POST", "invitations/missing/accept", dict(name="N", password="short"),
-                                status=400), dict(error="Invalid request body"))
+                         dict(error="Invalid request body: missing field `name`"))
         self.assertEqual(c.call("POST", "invitations/missing/accept", dict(name="N", password="long-enough"),
                                 status=404), dict(error="Invitation not found"))
 

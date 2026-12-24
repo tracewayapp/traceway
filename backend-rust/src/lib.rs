@@ -4,8 +4,8 @@ compile_error!("choose one telemetry backend");
 pub mod browser;
 pub mod egress;
 #[cfg(not(test))]
-#[path = "monitoring/runner.rs"]
-pub mod runner_monitoring;
+#[cfg(not(test))]
+pub use monitoring::runner as runner_monitoring;
 
 mod account;
 mod admission;
@@ -94,7 +94,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     env,
-    net::{IpAddr, SocketAddr},
+    net::IpAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };

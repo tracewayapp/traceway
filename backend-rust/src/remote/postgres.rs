@@ -1,10 +1,16 @@
 use super::*;
+use crate::monitoring::sql::{Database, begin, end_transaction, traced};
 use libpq::{Format, Status};
 use std::ffi::CString;
 use std::time::{Duration, Instant};
 
 // An error of the connection and not of the statement: ingest answers it with 503 and Retry-After.
 pub const UNAVAILABLE: &str = "postgres unavailable";
+
+static DATABASE: Database = Database {
+    system: "postgresql",
+    name: std::borrow::Cow::Borrowed("main"),
+};
 
 const LEDGER: &str = "schema_migrations";
 
@@ -302,10 +308,9 @@ impl Store {
         }
     }
     pub fn command(&self, sql: &str) -> Result<()> {
-        use crate::monitoring::sql;
         match sql {
             "BEGIN" => {
-                sql::begin("postgresql", "main");
+                begin(&DATABASE);
                 let mut result = Self::check(self.conn.exec(sql));
                 if result.is_err() && self.renewed() {
                     result = Self::check(self.conn.exec(sql));
@@ -314,11 +319,11 @@ impl Store {
                 return result.map(|_| ()).map_err(|e| self.lost(e));
             }
             "COMMIT" | "ROLLBACK" => {
-                sql::end_tx("postgresql", "main");
+                end_transaction(&DATABASE);
                 self.begun.set(false);
             }
             _ => {
-                return sql::traced("postgresql", "main", sql, 0, || {
+                return traced(&DATABASE, sql, 0, || {
                     Self::check(self.conn.exec(sql))
                         .map(|_| ())
                         .map_err(|e| self.lost(e))
@@ -346,7 +351,7 @@ impl Store {
             .iter()
             .map(|v| v.as_ref().map(|s| s.as_bytes_with_nul()))
             .collect();
-        crate::monitoring::sql::traced("postgresql", "main", &statement, 0, || {
+        traced(&DATABASE, &statement, 0, || {
             let send = || {
                 if self.role == Role::Lookup {
                     self.answer(&statement, &values)

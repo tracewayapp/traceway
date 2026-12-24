@@ -339,8 +339,8 @@ fn shut_down(app: &Arc<App>, deadline: Instant, recordings: Option<tokio::task::
             Err(_) if Instant::now() < deadline && midpoint.take().is_some() => {
                 pending += 1;
                 start(Box::new(move |app: &App| {
-                    if let Some(reporter) = &app.reporter {
-                        reporter.flush(deadline.saturating_duration_since(Instant::now()))
+                    if app.reporter.is_some() {
+                        monitoring::flush(deadline.saturating_duration_since(Instant::now()));
                     }
                 }));
             }
@@ -350,7 +350,7 @@ fn shut_down(app: &Arc<App>, deadline: Instant, recordings: Option<tokio::task::
             }
         }
     }
-    if let Some(reporter) = &app.reporter {
-        reporter.stop(deadline.saturating_duration_since(Instant::now()))
+    if app.reporter.is_some() {
+        monitoring::stop(deadline.saturating_duration_since(Instant::now()));
     }
 }

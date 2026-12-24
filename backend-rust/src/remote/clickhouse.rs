@@ -432,7 +432,11 @@ impl Store {
         } else {
             data.iter().filter(|b| **b == b'\n').count().max(1)
         };
-        crate::monitoring::sql::traced("clickhouse", &self.database, sql, rows, || {
+        let database = crate::monitoring::sql::Database {
+            system: "clickhouse",
+            name: self.database.clone().into(),
+        };
+        crate::monitoring::sql::traced(&database, sql, rows, || {
             let until = self.until.get();
             let left = |most: Duration| {
                 until.map_or(most, |until| {

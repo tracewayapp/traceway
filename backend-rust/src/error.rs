@@ -138,8 +138,6 @@ impl std::error::Error for Error {}
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        #[cfg(not(feature = "pgch"))]
-        let error = monitoring::sql::failure_text(&error);
         Self::storage(
             error,
             &[

@@ -167,7 +167,7 @@ fn claim(app: &App, id: i64) -> Result<bool> {
         .map(Vec::as_slice)
         .unwrap_or_default();
     if steps.is_empty() {
-        monitoring::capture_ctx(format!(
+        monitoring::capture(format!(
             "page {key} has an unusable policy snapshot, stopping its escalation"
         ));
     }

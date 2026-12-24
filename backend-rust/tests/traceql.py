@@ -494,9 +494,11 @@ class Engine(Base):
             self.assertEqual(self.count(text + " | count_over_time()", start, end), [1], text)
 
     def test_long_predicate(self):
-        t0 = self.t0
-        query = "{" + 'name="a" || ' * 1050 + 'name="sync"}'
-        self.assertEqual(self.count(query + " | count_over_time()", t0 - 60, t0 + 3600), [TRACES // 4])
+        def query(terms):
+            return "{" + 'name="a" || ' * (terms - 1) + 'name="sync"}'
+        self.assertEqual(self.count(query(120) + " | count_over_time()", self.t0 - 60, self.t0 + 3600), [TRACES // 4])
+        with self.assertRaisesRegex(AssertionError, "nests more than 250"):
+            self.count(query(1050) + " | count_over_time()", self.t0 - 60, self.t0 + 3600)
 
 
 class Storage(Base):

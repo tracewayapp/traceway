@@ -67,10 +67,7 @@ fn clean(path: &Path, cutoff: SystemTime, removed: &mut usize) -> std::io::Resul
         for entry in fs::read_dir(path)? {
             let child = entry?.path();
             if let Err(e) = clean(&child, cutoff, removed) {
-                monitoring::capture_ctx(format!(
-                    "retention: walk error at {}: {e}",
-                    child.display()
-                ));
+                monitoring::capture(format!("retention: walk error at {}: {e}", child.display()));
             }
             // Only empty directories can be removed. Never follow a symlink.
             if child.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -187,17 +184,16 @@ fn files(dirs: &[(&'static str, PathBuf, u64)]) {
             let mut removed = 0;
             match path.symlink_metadata() {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => monitoring::capture_ctx(format!(
-                    "retention: stat {} failed: {e}",
-                    path.display()
-                )),
-                Ok(m) if !m.is_dir() => monitoring::capture_ctx(format!(
+                Err(e) => {
+                    monitoring::capture(format!("retention: stat {} failed: {e}", path.display()))
+                }
+                Ok(m) if !m.is_dir() => monitoring::capture(format!(
                     "retention: cleanup path {} is not a directory",
                     path.display()
                 )),
                 Ok(_) => {
                     if let Err(e) = clean(path, cutoff, &mut removed) {
-                        monitoring::capture_ctx(format!(
+                        monitoring::capture(format!(
                             "retention: walk {} failed: {e}",
                             path.display()
                         ));
@@ -227,7 +223,7 @@ fn cap_logs(app: &App) -> Result<()> {
             let result = app.store().and_then(|db| Ok(db.execute("DELETE FROM log_records WHERE timestamp < (SELECT timestamp FROM log_records ORDER BY timestamp DESC LIMIT 1 OFFSET ?)",[n-1])?>0));
             match &result {
                 Ok(false) => t.skip(),
-                Err(e) => monitoring::capture_ctx(format!(
+                Err(e) => monitoring::capture(format!(
                     "retention: log_records row cap delete failed: {}",
                     e.message()
                 )),
@@ -290,7 +286,7 @@ fn prune(app: &App) -> Result<()> {
                 &format!("DELETE FROM {table} WHERE {col} < ?"),
                 [stamp(limit)],
             ) {
-                monitoring::capture_ctx(format!(
+                monitoring::capture(format!(
                     "retention: delete from telemetry.{table} failed: {e}"
                 ))
             }
@@ -299,7 +295,7 @@ fn prune(app: &App) -> Result<()> {
             "DELETE FROM session_recording_reasons WHERE fired_at < ?",
             [limit.timestamp_millis()],
         ) {
-            monitoring::capture_ctx(format!("retention: recording reasons: {e}"))
+            monitoring::capture(format!("retention: recording reasons: {e}"))
         }
     }
     loop {
@@ -307,7 +303,7 @@ fn prune(app: &App) -> Result<()> {
             Ok(true) => {}
             Ok(false) => break,
             Err(e) => {
-                monitoring::capture_ctx(format!(
+                monitoring::capture(format!(
                     "retention: metric_histograms compaction failed: {}",
                     e.message()
                 ));
@@ -423,7 +419,7 @@ pub fn start(app: &Arc<App>) {
         every(app, Duration::from_secs(3600), move |app| {
             monitoring::task(name, |_| {
                 if let Err(e) = prune(app) {
-                    monitoring::capture_ctx(format!("retention: {name} failed: {}", e.message()))
+                    monitoring::capture(format!("retention: {name} failed: {}", e.message()))
                 }
             })
         });
@@ -450,7 +446,7 @@ pub fn start(app: &Arc<App>) {
             monitoring::task(&format!("retention.{worker}"), |t| {
                 match prune_accounts(app, worker) {
                     Ok(false) => t.skip(),
-                    Err(e) => monitoring::capture_ctx(format!(
+                    Err(e) => monitoring::capture(format!(
                         "retention: prune {worker} failed: {}",
                         e.message()
                     )),

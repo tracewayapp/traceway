@@ -1,16 +1,21 @@
-//! Self-monitoring of the traceway-runner binary (Go's TRACEWAY_RUNNER_MONITORING): the server's
-//! exporter, task spans, exceptions and runtime metrics, without the server's reporters.
-pub use crate::monitoring::otel::{Task, capture_ctx, enabled, stop, task};
+//! The self-monitoring of `traceway-runner`: its tasks, errors and what the process uses.
 
-/// Starts exporting under the runner's name; an unusable string answers why, as Go's Setup does.
-pub fn start(raw: &str, name: &str) -> Result<(), String> {
-    let (token, base) = crate::monitoring::otel::parse(raw)?;
-    crate::monitoring::otel::start(
+use super::{exception, export, runtime, settings};
+pub use super::{
+    exception::capture,
+    export::{enabled, stop},
+    task::{Task, task},
+};
+
+/// Starts reporting under the runner's name.
+pub fn start(connection: &str, name: &str) -> Result<(), String> {
+    let (token, base) = settings::connection(connection)?;
+    export::start(
         format!("{base}/api/otel/v1"),
         format!("Bearer {token}"),
         Some(name),
     );
-    crate::monitoring::otel::install_panic_hook();
-    crate::monitoring::runtime::observe();
+    exception::install_panic_hook();
+    runtime::start();
     Ok(())
 }

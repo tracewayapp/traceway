@@ -1,14 +1,26 @@
-//! The DuckDB telemetry connection with Go's statement spans: DuckDB has no trace hook, so the
-//! connection, its statements, transactions and appenders are wrapped. A statement's span runs
-//! from its preparation until it is dropped, the way Go's span runs until the rows are closed.
-use super::otel::now;
-use super::sql::{begin, end_tx, record};
-use duckdb::{CachedStatement, Params, Result, Row};
-use std::cell::{Cell, RefCell};
-use std::ops::{Deref, DerefMut};
+//! DuckDB's connection with its statements as spans. DuckDB has no hook to trace them with, so the
+//! connection, its statements, transactions and appenders are wrapped. The span of a statement runs from
+//! its preparation until it is dropped, when its rows have been read.
 
-const SYSTEM: &str = "duckdb";
-const NAMESPACE: &str = "telemetry";
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    marker::PhantomData,
+    ops::{Deref, DerefMut},
+};
+
+use duckdb::{CachedStatement, Params, Result, Row};
+
+use super::{
+    sql::{self, Database, begin, end_transaction, record},
+    wire::now,
+};
+use crate::unwind::Reset;
+
+static DATABASE: Database = Database {
+    system: "duckdb",
+    name: Cow::Borrowed("telemetry"),
+};
 
 thread_local! {
     static OPEN: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
@@ -37,7 +49,16 @@ impl Timed {
 impl Drop for Timed {
     fn drop(&mut self) {
         let error = OPEN.with(|o| o.borrow_mut().pop()).flatten();
-        record(SYSTEM, NAMESPACE, &self.sql, self.start, now(), error, 0);
+        record(
+            &DATABASE,
+            sql::Statement {
+                sql: &self.sql,
+                start: self.start,
+                end: now(),
+                rows: 0,
+                error,
+            },
+        );
     }
 }
 fn timed<T>(sql: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -62,7 +83,7 @@ impl DerefMut for Connection {
         &mut self.0
     }
 }
-impl crate::unwind::Reset for Connection {
+impl Reset for Connection {
     fn reset(&mut self) {
         self.0.reset()
     }
@@ -75,7 +96,7 @@ impl From<duckdb::Connection> for Connection {
 pub struct Statement<'a, S> {
     inner: S,
     _timed: Timed,
-    _conn: std::marker::PhantomData<&'a ()>,
+    _conn: PhantomData<&'a ()>,
 }
 impl<'a> Deref for Statement<'a, duckdb::Statement<'a>> {
     type Target = duckdb::Statement<'a>;
@@ -129,24 +150,28 @@ impl Connection {
         Ok(Statement {
             inner,
             _timed: timed,
-            _conn: std::marker::PhantomData,
+            _conn: PhantomData,
         })
     }
+
     pub fn prepare_cached(&self, sql: &str) -> Result<Statement<'_, CachedStatement<'_>>> {
         let timed = Timed::new(sql);
         let inner = self.0.prepare_cached(sql).inspect_err(failed)?;
         Ok(Statement {
             inner,
             _timed: timed,
-            _conn: std::marker::PhantomData,
+            _conn: PhantomData,
         })
     }
+
     pub fn execute<P: Params>(&self, sql: &str, params: P) -> Result<usize> {
         timed(sql, || self.0.execute(sql, params))
     }
+
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
         timed(sql, || self.0.execute_batch(sql))
     }
+
     pub fn query_row<T, P, F>(&self, sql: &str, params: P, f: F) -> Result<T>
     where
         P: Params,
@@ -154,7 +179,8 @@ impl Connection {
     {
         timed(sql, || self.0.query_row(sql, params, f))
     }
-    /// Go's DuckDB appender span: `INSERT <table>`, open while rows are appended and flushed.
+
+    /// Its span is an INSERT that is open while rows are appended and flushed.
     pub fn appender(&self, table: &str) -> Result<Appender<'_>> {
         let timed = Timed::new(&format!("INSERT INTO {table}"));
         let inner = self.0.appender(table).inspect_err(failed)?;
@@ -163,6 +189,7 @@ impl Connection {
             _timed: timed,
         })
     }
+
     /// An appender of some columns; the others take their defaults.
     pub fn appender_with_columns(&self, table: &str, columns: &[&str]) -> Result<Appender<'_>> {
         let timed = Timed::new(&format!("INSERT INTO {table}"));
@@ -175,14 +202,16 @@ impl Connection {
             _timed: timed,
         })
     }
+
     pub fn transaction(&mut self) -> Result<Transaction<'_>> {
         self.0.execute_batch("BEGIN TRANSACTION")?;
-        begin(SYSTEM, NAMESPACE);
+        begin(&DATABASE);
         Ok(Transaction {
             conn: self,
             open: Cell::new(true),
         })
     }
+
     pub fn try_clone(&self) -> Result<Self> {
         self.0.try_clone().map(Self)
     }
@@ -201,9 +230,10 @@ impl Deref for Transaction<'_> {
 impl Transaction<'_> {
     fn finish(&self, sql: &str) -> Result<()> {
         self.open.set(false);
-        end_tx(SYSTEM, NAMESPACE);
+        end_transaction(&DATABASE);
         self.conn.0.execute_batch(sql)
     }
+
     pub fn commit(self) -> Result<()> {
         self.finish("COMMIT")
     }

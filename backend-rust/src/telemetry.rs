@@ -104,8 +104,8 @@ pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
         tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
         tx.commit()?;
         super::monitoring::log(&format!(
-            "migrations: applied duckdb_telemetry/{name} in {}",
-            super::monitoring::go_millis(started.elapsed())
+            "migrations: applied duckdb_telemetry/{name} in {:.1?}",
+            started.elapsed()
         ));
     }
     Ok(())

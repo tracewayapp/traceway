@@ -649,7 +649,7 @@ fn run(app: &crate::App, task: &crate::monitoring::Task) -> Outcome<bool> {
             crate::monitoring::log(&format!(
                 "WARNING: metric rollup repair: stopped, retrying in 1h0m0s: {e}"
             ));
-            crate::monitoring::capture_ctx(format!("metric rollup repair stopped: {e}"));
+            crate::monitoring::capture(format!("metric rollup repair stopped: {e}"));
             Ok(false)
         }
         Ok(report) if !report.skipped.is_empty() => {
@@ -680,7 +680,7 @@ pub fn start(app: &Arc<crate::App>) {
                         crate::monitoring::log(&format!(
                             "WARNING: metric rollup repair: could not take the lock, retrying in 1h0m0s: {e}"
                         ));
-                        crate::monitoring::capture_ctx(format!(
+                        crate::monitoring::capture(format!(
                             "metric rollup repair: taking the lock: {e}"
                         ));
                         false

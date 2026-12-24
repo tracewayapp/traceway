@@ -812,7 +812,7 @@ impl Context {
     }
 }
 
-pub use crate::monitoring::otel::ClientSpan;
+pub use crate::monitoring::ClientSpan;
 #[cfg(feature = "pgch")]
 pub use crate::remote::preflight_connections;
 pub use crate::{Connection, Error, Result};

@@ -101,8 +101,7 @@ pub fn ready() {
         return;
     };
     crate::monitoring::log(&format!(
-        "Systemd watchdog heartbeat interval: {}",
-        crate::monitoring::go_millis(interval)
+        "Systemd watchdog heartbeat interval: {interval:?}"
     ));
     thread::spawn(move || {
         let mut failed = false;

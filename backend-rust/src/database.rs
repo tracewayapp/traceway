@@ -60,8 +60,8 @@ pub fn migrate(
         tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
         tx.commit()?;
         monitoring::log(&format!(
-            "migrations: applied {dir}/{name} in {}",
-            monitoring::go_millis(started.elapsed())
+            "migrations: applied {dir}/{name} in {:.1?}",
+            started.elapsed()
         ));
     }
     Ok(())

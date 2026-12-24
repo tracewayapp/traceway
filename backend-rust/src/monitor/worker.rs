@@ -723,8 +723,7 @@ pub fn start(app: &Arc<App>) {
         _ => "off",
     };
     monitoring::log(&format!(
-        "Starting synthetics scheduler (interval: {}, browser mode: {mode}, sandbox: {sandbox})",
-        monitoring::go_millis(Duration::from_secs(period))
+        "Starting synthetics scheduler (interval: {period}s, browser mode: {mode}, sandbox: {sandbox})"
     ));
     let n = env::var("SYNTHETICS_HTTP_CONCURRENCY")
         .ok()

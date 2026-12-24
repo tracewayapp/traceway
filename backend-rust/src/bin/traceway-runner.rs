@@ -102,7 +102,7 @@ fn main() -> Result<()> {
                                     .as_str()
                                     .and_then(|m| m.strip_prefix("browser run failed to start: "))
                                 {
-                                    monitoring::capture_ctx(format!(
+                                    monitoring::capture(format!(
                                         "browser run {id} (check {check}) failed to start: {e}"
                                     ));
                                 }
@@ -128,7 +128,7 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 eprintln!("failed to report result for run {id}");
-                                monitoring::capture_ctx(format!(
+                                monitoring::capture(format!(
                                     "failed to report result for run {id} (check {check}): {failure}"
                                 ));
                             })

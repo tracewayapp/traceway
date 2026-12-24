@@ -139,7 +139,10 @@ impl Admission {
     pub async fn acquire(&self) -> Result<OwnedSemaphorePermit> {
         let span = monitoring::start_span("admission.wait");
         if let Some(span) = &span {
-            span.set_str("admission.capacity", &self.capacity.to_string());
+            span.set(monitoring::string(
+                "admission.capacity",
+                self.capacity.to_string(),
+            ));
         }
         let started = Instant::now();
         let result = self.admit().await;

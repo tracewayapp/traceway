@@ -6,7 +6,7 @@ use chrono::{TimeDelta, Utc};
 use rusqlite::params;
 
 use super::{DAY, every};
-use crate::{App, Connection, error::Result, monitoring, time::stamp};
+use crate::{Connection, app::App, error::Result, monitoring, time::stamp};
 
 /// Deletes what is due, and tells how much that was.
 type Prune = fn(&Connection) -> Result<usize>;

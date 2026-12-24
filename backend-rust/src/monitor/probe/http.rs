@@ -29,7 +29,7 @@ use crate::{
     error::{Result, validation},
     json::or_default,
     monitor::{failure, network},
-    query::go_regex,
+    query::re2,
 };
 
 /// How much of a body is read and searched.
@@ -243,7 +243,7 @@ impl Http {
 
 impl Assertions {
     fn validate(&self) -> Result<()> {
-        if go_regex::compile(&self.body_regex).is_err() {
+        if re2::compile(&self.body_regex).is_err() {
             return Err(validation(
                 "The body regex is not a valid regular expression.",
             ));
@@ -274,7 +274,7 @@ impl Assertions {
             failures.push(format!("body does not contain {:?}", self.body_contains));
         }
         let pattern = &self.body_regex;
-        if !go_regex::compile(pattern).is_ok_and(|regex| regex.is_match(body)) {
+        if !re2::compile(pattern).is_ok_and(|regex| regex.is_match(body)) {
             failures.push(format!("body does not match regex {pattern:?}"));
         }
         let (elapsed, limit) = (measured.latency_ms, self.max_response_time_ms);

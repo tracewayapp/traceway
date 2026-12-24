@@ -56,7 +56,14 @@ fn depth(query: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::time::Duration;
+
+    use super::{MAX_DEPTH, check, depth};
+    use crate::query::{
+        Series, Window,
+        engine::{Source, evaluate},
+        loki, promql, trace,
+    };
 
     #[test]
     fn depth_counts_operators_and_open_brackets() {
@@ -71,14 +78,12 @@ mod tests {
         }
     }
 
-    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
     #[test]
     fn a_query_at_the_limit_fits_the_stack_of_a_thread() {
-        let db = crate::telemetry::open(":memory:").unwrap();
-        let window = crate::query::Window {
+        let window = Window {
             instant: true,
             lookback: 300_000,
-            timeout: std::time::Duration::from_secs(30),
+            timeout: Duration::from_secs(30),
             start: 0,
             end: 0,
             step: 1,
@@ -90,19 +95,14 @@ mod tests {
             format!("{}1{}", "(".repeat(MAX_DEPTH), ")".repeat(MAX_DEPTH)),
             format!("{}1", "-".repeat(MAX_DEPTH)),
         ] {
-            check(&query).unwrap();
-            let none = Default::default();
-            crate::query::execute(&db, "", &query, false, &window, &none, &Default::default())
-                .unwrap();
+            let expr = promql::parse(&query).unwrap();
+            evaluate(&expr, Source::Logs(&Series::new()), &window).unwrap();
             check(&format!("{query}+(1)")).unwrap_err();
         }
         let filters = vec!["a=1"; MAX_DEPTH / 2].join(" or ");
-        crate::query::loki::parse_metric(
-            &format!(r#"count_over_time({{a="b"}} | {filters} [5m])"#),
-            false,
-        )
-        .unwrap();
-        crate::query::trace::parse(&format!("{{ {} }}", vec![".a"; MAX_DEPTH - 1].join(" && ")))
-            .unwrap();
+        let query = format!(r#"count_over_time({{a="b"}} | {filters} [5m])"#);
+        loki::parse_dashboard(&query, 1, 1).unwrap();
+        let conditions = vec![".a"; MAX_DEPTH - 1].join(" && ");
+        trace::parse(&format!("{{ {conditions} }}")).unwrap();
     }
 }

@@ -1,41 +1,34 @@
 //! Queries that score the slices of an objective.
 
-use super::{
-    variables::{expand, parse_dashboard, parse_log},
-    *,
+use std::{collections::BTreeSet, time::Duration};
+
+use promql_parser::{
+    label::MatchOp,
+    parser::{AtModifier, Expr, Offset, VectorSelector, value::ValueType},
 };
 
-fn relative(e: &Expr) -> bool {
-    let bad = |offset: &Option<parser::Offset>, at: &Option<parser::AtModifier>| {
-        matches!(offset, Some(parser::Offset::Neg(_)))
-            || matches!(
-                at,
-                Some(parser::AtModifier::Start | parser::AtModifier::End)
-            )
-    };
-    match e {
-        Expr::VectorSelector(v) => bad(&v.offset, &v.at),
-        Expr::MatrixSelector(m) => bad(&m.vs.offset, &m.vs.at),
-        Expr::Subquery(s) => bad(&s.offset, &s.at) || relative(&s.expr),
-        Expr::Extension(_) => {
-            modifiers::extended(e).is_some_and(|m| bad(&m.selector.vs.offset, &m.selector.vs.at))
-        }
-        Expr::Aggregate(a) => relative(&a.expr) || a.param.as_deref().is_some_and(relative),
-        Expr::Call(f) => f.args.args.iter().any(|a| relative(a)),
-        Expr::Binary(b) => relative(&b.lhs) || relative(&b.rhs),
-        Expr::Unary(u) => relative(&u.expr),
-        Expr::Paren(p) => relative(&p.expr),
-        _ => false,
-    }
-}
+use super::{
+    Labels, Registry, TIMEOUT, Window,
+    engine::{self, Source, store::escape_metric},
+    loki,
+    promql::{extended, matchers, selector_of},
+    timestamp,
+    tree::{children, walk},
+    variables::parse_dashboard,
+};
+use crate::{
+    error::{Result, internal, validation},
+    query::TagFilters,
+    telemetry::{Connection, params},
+};
 
-/// Checks an SLO query the way it is evaluated: its macros come from the slice
-/// alone, and nothing may refer to the boundaries of the chunk being read.
+/// Checks the query of an objective whose slices are `step` milliseconds long. An objective is read
+/// in parts, so nothing in it may refer to where a part begins or ends.
 pub fn validate_slo(query: &str, log: bool, step: i64) -> Result<()> {
     if log {
-        let parsed = parse_log(query, step, step)
+        let query = loki::parse_dashboard(query, step, step)
             .map_err(|e| validation(&format!("LogQL: {}", e.message())))?;
-        if parsed.looks_ahead() {
+        if query.ranges.iter().any(|range| range.offset < 0) {
             return Err(validation(
                 "SLO queries cannot look ahead with a negative offset",
             ));
@@ -44,13 +37,10 @@ pub fn validate_slo(query: &str, log: bool, step: i64) -> Result<()> {
     }
     let expr = parse_dashboard(query, step, step)
         .map_err(|e| validation(&format!("PromQL: {}", e.message())))?;
-    if !matches!(
-        expr.value_type(),
-        parser::value::ValueType::Vector | parser::value::ValueType::Scalar
-    ) {
+    if !matches!(expr.value_type(), ValueType::Vector | ValueType::Scalar) {
         return Err(validation("an SLO needs a number per slice"));
     }
-    if relative(&expr) {
+    if depends_on_part(&expr) {
         return Err(validation(
             "SLO queries cannot use @ start(), @ end() or a negative offset",
         ));
@@ -58,90 +48,82 @@ pub fn validate_slo(query: &str, log: bool, step: i64) -> Result<()> {
     Ok(())
 }
 
-fn selectors(e: &Expr, back: i64, out: &mut Vec<(String, i64)>) {
-    let offset = |o: &Option<parser::Offset>| match o {
-        Some(parser::Offset::Pos(d)) => d.as_millis() as i64,
-        _ => 0,
+fn depends_on_part(expr: &Expr) -> bool {
+    let mut depends = false;
+    walk(expr, &mut |expr| {
+        let (offset, at) = match (expr, selector_of(expr)) {
+            (_, Some(selector)) => (&selector.offset, &selector.at),
+            (Expr::Subquery(subquery), _) => (&subquery.offset, &subquery.at),
+            _ => return,
+        };
+        depends |= matches!(offset, Some(Offset::Neg(_)))
+            || matches!(at, Some(AtModifier::Start | AtModifier::End));
+    });
+    depends
+}
+
+/// The metrics an expression names and how far before its evaluation it reads each of them.
+fn metrics_read(expr: &Expr, back: i64, read: &mut Vec<(String, i64)>) {
+    let before = |width: Duration, offset: &Option<Offset>| {
+        let offset = match offset {
+            Some(Offset::Pos(offset)) => offset.as_millis() as i64,
+            _ => 0,
+        };
+        back + width.as_millis() as i64 + offset
     };
-    let mut add = |v: &VectorSelector, range: i64| {
-        let name = v.name.clone().or_else(|| {
-            v.matchers
-                .matchers
-                .iter()
-                .find(|m| m.name == "__name__" && m.op == promql_parser::label::MatchOp::Equal)
-                .map(|m| m.value.clone())
-        });
-        if let Some(name) = name {
-            out.push((name, back + range + offset(&v.offset)))
-        }
+    if let Some(selector) = selector_of(expr) {
+        let width = match expr {
+            Expr::MatrixSelector(matrix) => matrix.range,
+            _ => extended(expr).map_or(Duration::ZERO, |extended| extended.selector.range),
+        };
+        let back = before(width, &selector.offset);
+        read.extend(metric_name(selector).map(|name| (name, back)));
+        return;
+    }
+    let back = match expr {
+        Expr::Subquery(subquery) => before(subquery.range, &subquery.offset),
+        _ => back,
     };
-    match e {
-        Expr::VectorSelector(v) => add(v, 0),
-        Expr::MatrixSelector(m) => add(&m.vs, m.range.as_millis() as i64),
-        Expr::Extension(_) => {
-            if let Some(m) = modifiers::extended(e) {
-                add(&m.selector.vs, m.selector.range.as_millis() as i64)
-            }
-        }
-        Expr::Subquery(s) => selectors(
-            &s.expr,
-            back + s.range.as_millis() as i64 + offset(&s.offset),
-            out,
-        ),
-        Expr::Aggregate(a) => {
-            selectors(&a.expr, back, out);
-            if let Some(p) = &a.param {
-                selectors(p, back, out)
-            }
-        }
-        Expr::Call(f) => f.args.args.iter().for_each(|a| selectors(a, back, out)),
-        Expr::Binary(b) => {
-            selectors(&b.lhs, back, out);
-            selectors(&b.rhs, back, out)
-        }
-        Expr::Unary(u) => selectors(&u.expr, back, out),
-        Expr::Paren(p) => selectors(&p.expr, back, out),
-        _ => {}
+    for child in children(expr) {
+        metrics_read(child, back, read);
     }
 }
 
-// Counters that collapse into one label set are added up from the start of the
-// read, so an objective scored in chunks would depend on where a chunk begins.
-fn distinct_counters(
-    db: &telemetry::Connection,
-    id: &str,
-    e: &Expr,
-    w: &Window,
+fn metric_name(selector: &VectorSelector) -> Option<String> {
+    let mut matchers = matchers(selector).into_iter();
+    matchers
+        .find(|matcher| matcher.name == "__name__" && matcher.op == MatchOp::Equal)
+        .map(|matcher| matcher.value)
+}
+
+/// Refuses counters that show the same labels. They are added up from the start of what is read, so
+/// the score would depend on where a part begins.
+fn check_counters(
+    db: &Connection,
+    project: &str,
+    expr: &Expr,
+    window: &Window,
     registry: &Registry,
 ) -> Result<()> {
     let mut read = vec![];
-    selectors(e, w.lookback, &mut read);
-    for (stored, (kind, _)) in registry {
-        let Some(back) = read
-            .iter()
-            .filter(|(name, _)| name == stored || *name == escaped(stored))
-            .map(|r| r.1)
-            .max()
-        else {
+    metrics_read(expr, window.lookback, &mut read);
+    let counters = registry.iter().filter(|(_, (kind, _))| kind == "counter");
+    for (counter, _) in counters {
+        let is_named = |name: &str| name == counter || name == escape_metric(counter);
+        let named = read.iter().filter(|(name, _)| is_named(name));
+        let Some(back) = named.map(|(_, back)| back).max() else {
             continue;
         };
-        if kind != "counter" {
-            continue;
-        }
         let mut statement = db.prepare(
             "SELECT DISTINCT tags FROM metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?",
         )?;
-        let mut rows = statement.query(telemetry::params![
-            id,
-            stored,
-            timestamp(w.start - back)?,
-            timestamp(w.end)?
-        ])?;
+        let from = timestamp(window.start - back)?;
+        let mut rows = statement.query(params![project, counter, from, timestamp(window.end)?])?;
         let mut seen = BTreeSet::new();
         while let Some(row) = rows.next()? {
-            let mut labels: Labels =
-                serde_json::from_str(&row.get::<_, String>(0)?).map_err(internal)?;
-            labels.retain(|_, v| !v.is_empty());
+            let tags: String = row.get(0)?;
+            let mut labels: Labels = serde_json::from_str(&tags).map_err(internal)?;
+            labels.retain(|_, value| !value.is_empty());
             if !seen.insert(labels) {
                 return Err(validation(
                     "expanding series: multiple counters map to the same PromQL labels; use distinct, nonempty labels for each counter",
@@ -152,35 +134,46 @@ fn distinct_counters(
     Ok(())
 }
 
-/// Evaluates an SLO query at the right edge of every slice from start to end.
+/// Evaluates the query of an objective at the end of every slice from `start` to `end`, in
+/// milliseconds.
 pub fn slo(
-    db: &telemetry::Connection,
-    id: &str,
+    db: &Connection,
+    project: &str,
     query: &str,
     log: bool,
     (start, end, step): (i64, i64, i64),
     registry: &Registry,
 ) -> Result<Vec<Vec<(i64, f64)>>> {
-    let w = Window {
+    let window = Window {
         instant: false,
-        lookback: 300000,
+        lookback: 300_000,
         timeout: TIMEOUT,
         start,
         end,
         step,
     };
-    let text = if log {
-        expand(&loki::expand_auto(query), step, step)
+    let tags = &TagFilters::new();
+    let series = if log {
+        let query = loki::parse_dashboard(query, step, step)?;
+        let mut stats = loki::Stats::default();
+        loki::evaluate(db, project, &query, &window, tags, &mut stats)?
     } else {
-        let text = expand(query, step, step);
-        distinct_counters(db, id, &parse_expr(&text)?, &w, registry)?;
-        text
+        let expr = parse_dashboard(query, step, step)?;
+        check_counters(db, project, &expr, &window, registry)?;
+        window.check()?;
+        let source = Source::Metrics {
+            db,
+            project,
+            registry,
+            tags,
+        };
+        let found = engine::evaluate(&expr, source, &window)?;
+        if !found.histograms.is_empty() {
+            return Err(validation(
+                "reduce histograms to numbers with histogram_quantile or histogram_avg",
+            ));
+        }
+        found.series
     };
-    let (data, hist, _) = execute(db, id, &text, log, &w, &Query::new(), registry)?;
-    if !hist.is_empty() {
-        return Err(validation(
-            "reduce histograms to numbers with histogram_quantile or histogram_avg",
-        ));
-    }
-    Ok(data.into_values().collect())
+    Ok(series.into_values().collect())
 }

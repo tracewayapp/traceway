@@ -19,7 +19,7 @@ use super::{
     pass::{State, save},
 };
 use crate::{
-    App,
+    app::App,
     telemetry::{self, Inserts, Row, params_from_iter},
     time::stamp,
 };

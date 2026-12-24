@@ -21,7 +21,7 @@ use super::{
     legacy::{Table, as_text, parse_time},
     log,
 };
-use crate::{App, unwind::Lock};
+use crate::{app::App, unwind::Lock};
 
 pub struct Limits {
     pub oldest: Option<NaiveDate>,

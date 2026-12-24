@@ -1,26 +1,51 @@
 //! The read side of the Prometheus HTTP API over one project.
 
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Display,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
 use axum::{
-    Router,
+    Json, Router,
     extract::{Path, State},
     middleware::{from_fn, map_response},
     routing::get,
 };
-use promql_parser::label::Matcher;
+use chrono::Utc;
+use promql_parser::{
+    label::Matcher,
+    parser::{Expr, value::ValueType},
+};
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use super::{
-    engine::store,
+    Labels, Registry, Series, TIMED_OUT, TIMEOUT, Window,
+    engine::{
+        self, Histograms, Source, histogram_sample,
+        store::{MAX_METADATA_SERIES, Names, Pick, Reading, Store, escape_metric},
+    },
     params::{self, Form},
+    promql,
     protocol::{basic_auth, prometheus_errors, read, reads},
-    *,
+    sample, seconds,
 };
-use crate::account::Project;
+use crate::{
+    account::Project,
+    app::App,
+    error::{Error, Result, err, internal},
+    metrics, monitoring,
+    query::TagFilters,
+};
 
 const MAX_RANGE: i64 = 731 * 86_400_000;
 const TRUNCATED: &str = "results truncated due to limit";
 const MAX_SELECTORS: usize = 100;
 const MAX_POINTS: i64 = 11_000;
+/// How far back a selector looks when the request does not say.
+const LOOKBACK: i64 = 300_000;
 
 pub fn routes() -> Router<Arc<App>> {
     let api = |path: &str| format!("/api/prometheus/{{projectId}}/api/v1/{path}");
@@ -61,7 +86,7 @@ fn answer(data: impl Serialize, warnings: Vec<String>, infos: Vec<String>) -> An
     }))
 }
 
-fn parameter(name: &str, e: impl std::fmt::Display) -> Error {
+fn parameter(name: &str, e: impl Display) -> Error {
     err(400, &format!("invalid parameter \"{name}\": {e}"))
 }
 
@@ -142,8 +167,8 @@ fn exemplars() -> Answer {
 }
 
 fn format_query(form: Form) -> Answer {
-    let query = parse_expr(form.get("query")).map_err(|e| parameter("query", e.message()))?;
-    answer(query.prettify(), vec![], vec![])
+    let query = promql::parse(form.get("query")).map_err(|e| parameter("query", e.message()))?;
+    answer(promql::text(&query, Expr::prettify), vec![], vec![])
 }
 
 fn metadata(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer {
@@ -175,7 +200,9 @@ fn metadata(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer
         // The exact name wins over one that is the same only once it is escaped.
         let found = metadata.remove(asked).or_else(|| {
             let mut others = metadata.into_iter();
-            others.find(|(name, _)| escaped(name) == asked).map(|m| m.1)
+            others
+                .find(|(name, _)| escape_metric(name) == asked)
+                .map(|m| m.1)
         });
         metadata = found.map(|m| (asked.to_owned(), m)).into_iter().collect();
     }
@@ -236,37 +263,44 @@ impl Found {
         }
         let start = start.max(end.saturating_sub(MAX_RANGE));
         let mut selected = selectors(form)?;
-        let mut names = store::Names::default();
+        let mut names = Names::default();
         for matchers in &selected {
             names.add(matchers);
         }
-        names.labels.extend(label.map(String::from));
+        if let Some(label) = label {
+            names.add_label(label);
+        }
         if selected.is_empty() {
-            selected.push(store::matchers(&selector(r#"{__name__=~".+"}"#)?));
+            selected.push(promql::parse_selector(r#"{__name__=~".+"}"#)?);
         }
         let deadline = Instant::now() + TIMEOUT;
         let late = |e: Error| e.or_overdue(deadline, err(503, TIMED_OUT));
         let db = app.view(Some(deadline))?;
-        let none = Registry::new();
-        let store =
-            store::Store::new(&db, &project.id, start, end, 0, &none, names, true).map_err(late)?;
+        let registry = Registry::new();
+        let reading = Reading {
+            from: start,
+            to: end,
+            step: 0,
+            names,
+            series_only: true,
+        };
+        let store = Store::new(&db, &project.id, &registry, reading).map_err(late)?;
         let mut series = BTreeSet::new();
         let mut warnings = BTreeSet::new();
         for matchers in &selected {
-            let found = store.select(matchers, "").map_err(late)?;
+            let found = store.select(matchers, Pick::Average).map_err(late)?;
             if Instant::now() > deadline {
                 return Err(err(503, TIMED_OUT));
             }
             warnings.extend(found.warnings.iter().cloned());
-            series.extend(found.floats.iter().map(|(labels, _)| labels.clone()));
-            series.extend(found.hists.iter().map(|(labels, _)| labels.clone()));
-            if series.len() > store::MAX_METADATA_SERIES {
+            series.extend(found.series.iter().map(|(labels, _)| labels.clone()));
+            series.extend(found.histograms.iter().map(|(labels, _)| labels.clone()));
+            if series.len() > MAX_METADATA_SERIES {
                 warnings.insert(format!(
-                    "PromQL warning: more than {0} series match; the answer covers the first {0}",
-                    store::MAX_METADATA_SERIES
+                    "PromQL warning: more than {MAX_METADATA_SERIES} series match; the answer covers the first {MAX_METADATA_SERIES}"
                 ));
             }
-            while series.len() > store::MAX_METADATA_SERIES {
+            while series.len() > MAX_METADATA_SERIES {
                 series.pop_last();
             }
         }
@@ -285,9 +319,7 @@ fn selectors(form: &Form) -> Result<Vec<Vec<Matcher>>> {
             &format!("{sent} match[] selectors were sent; send at most {MAX_SELECTORS}"),
         ));
     }
-    form.all("match[]")
-        .map(|text| Ok(store::matchers(&selector(text)?)))
-        .collect()
+    form.all("match[]").map(promql::parse_selector).collect()
 }
 
 fn instant(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer {
@@ -323,7 +355,8 @@ fn range(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer {
     run(&app, &project, &form, Some(step / 1_000_000), (start, end))
 }
 
-/// Evaluates the query at every `step` between the bounds, or once when there is no step.
+/// Evaluates the query at every `step` milliseconds between the bounds, or once when there is no
+/// step.
 fn run(
     app: &App,
     project: &Project,
@@ -331,14 +364,13 @@ fn run(
     step: Option<i64>,
     (start, end): (i64, i64),
 ) -> Answer {
-    let instant = step.is_none();
     let query = form.get("query");
     if query.trim().is_empty() {
         return Err(parameter("query", "empty query"));
     }
     let limit = limit(form)?;
     let lookback = match duration(form, "lookback_delta")? {
-        None | Some(0) => 300_000,
+        None | Some(0) => LOOKBACK,
         Some(d) if d < 0 => return Err(parameter("lookback_delta", "must be positive")),
         Some(d) => (d / 1_000_000).max(1),
     };
@@ -353,33 +385,23 @@ fn run(
     if left.is_zero() {
         return Err(err(503, TIMED_OUT));
     }
-    let expr = parse_expr(query)?;
+    let expr = promql::parse(query)?;
     let kind = expr.value_type();
-    use parser::value::ValueType;
-    if let Expr::StringLiteral(s) = &expr
-        && instant
-    {
-        return answer(
-            json!({"resultType":"string","result":[seconds(end),s.val]}),
-            vec![],
-            vec![],
-        );
+    match (&expr, step) {
+        (Expr::StringLiteral(text), None) => {
+            let value = json!([seconds(end), text.val]);
+            return answer(data("string", value), vec![], vec![]);
+        }
+        (_, Some(_)) if matches!(kind, ValueType::Matrix | ValueType::String) => {
+            return Err(err(
+                400,
+                &format!("a range query needs numbers, and this expression is a {kind}"),
+            ));
+        }
+        _ => {}
     }
-    if !instant && matches!(kind, ValueType::Matrix | ValueType::String) {
-        let name = if kind == ValueType::Matrix {
-            "range vector"
-        } else {
-            "string"
-        };
-        return Err(err(
-            400,
-            &format!(
-                "invalid expression type \"{name}\" for range query, must be Scalar or instant Vector"
-            ),
-        ));
-    }
-    let w = Window {
-        instant,
+    let window = Window {
+        instant: step.is_none(),
         start,
         end,
         step: step.unwrap_or(1),
@@ -387,59 +409,81 @@ fn run(
         timeout: left,
     };
     let db = app.view(Some(deadline))?;
-    let span = crate::monitoring::span("promql query");
-    crate::monitoring::attr("query", &format!("EVAL {expr}"));
-    let (data, hist, notes) =
-        engine::evaluate(&db, &project.id, &expr, None, &w, &Query::new(), &registry)
-            .map_err(|e| e.or_overdue(deadline, err(503, TIMED_OUT)))?;
+    let span = monitoring::span("promql query");
+    monitoring::attr(
+        "query",
+        &format!("EVAL {}", promql::text(&expr, Expr::to_string)),
+    );
+    let source = Source::Metrics {
+        db: &db,
+        project: &project.id,
+        registry: &registry,
+        tags: &TagFilters::new(),
+    };
+    let outcome = engine::evaluate(&expr, source, &window)
+        .map_err(|e| e.or_overdue(deadline, err(503, TIMED_OUT)))?;
     drop(span);
-    let (mut warnings, infos) = notes.into_texts();
-    if instant
-        && kind == ValueType::Scalar
-        && let Some(&(_, v)) = data.values().flatten().next()
-    {
-        return answer(
-            json!({"resultType":"scalar","result":sample(end,v)}),
-            warnings,
-            infos,
-        );
-    }
-    let instant = instant && kind != ValueType::Matrix;
-    let mut result: Vec<(Labels, Value)> = data
-        .into_iter()
-        .map(|(labels, values)| {
-            let row = if instant {
-                json!({"metric":labels,"value":sample(end,values[0].1)})
-            } else {
-                json!({"metric":labels,"values":values.into_iter().map(|(t,v)|sample(t,v)).collect::<Vec<_>>()})
-            };
-            (labels, row)
-        })
-        .collect();
-    for (m, values) in hist {
-        let row = if instant {
-            json!({"metric":m,"histogram":engine::hist::sample(end,&values[0].1)})
-        } else {
-            json!({"metric":m,"histograms":values.iter().map(|(t,h)|engine::hist::sample(*t,h)).collect::<Vec<_>>()})
-        };
-        result.push((m, row));
-    }
-    // Prometheus sorts a matrix. A vector keeps the engine's order, which is what sort() and topk() set.
-    if !instant {
-        result.sort_by(|a, b| a.0.cmp(&b.0));
-    }
-    let mut result: Vec<Value> = result.into_iter().map(|(_, row)| row).collect();
-    cut(&mut result, limit, &mut warnings);
-    answer(
-        json!({"resultType":if instant{"vector"}else{"matrix"},"result":result}),
-        warnings,
-        infos,
-    )
+    let (mut warnings, infos) = outcome.notes.into_texts();
+    let result = match (step, kind) {
+        (None, ValueType::Scalar) => {
+            let value = outcome.series.values().flatten().next();
+            data("scalar", value.map(|(_, value)| sample(end, *value)))
+        }
+        (None, ValueType::Vector) => {
+            // As the engine has it, which is what sort() and topk() set.
+            let mut rows = vector(outcome.series, outcome.histograms, end);
+            cut(&mut rows, limit, &mut warnings);
+            data("vector", rows)
+        }
+        _ => {
+            let mut rows = matrix(outcome.series, outcome.histograms);
+            cut(&mut rows, limit, &mut warnings);
+            data("matrix", rows)
+        }
+    };
+    answer(result, warnings, infos)
+}
+
+fn data(kind: &str, result: impl Serialize) -> Value {
+    json!({"resultType": kind, "result": result})
+}
+
+/// Each series with its one value.
+fn vector(series: Series, histograms: Histograms, time: i64) -> Vec<Value> {
+    let numbers = series.into_iter().filter_map(|(labels, points)| {
+        let (_, value) = points.first()?;
+        Some(json!({"metric": labels, "value": sample(time, *value)}))
+    });
+    let histograms = histograms.into_iter().filter_map(|(labels, points)| {
+        let (_, histogram) = points.first()?;
+        let sample = histogram_sample(time, histogram);
+        Some(json!({"metric": labels, "histogram": sample}))
+    });
+    numbers.chain(histograms).collect()
+}
+
+/// Each series with its values over time, in the order of the labels.
+fn matrix(series: Series, histograms: Histograms) -> Vec<Value> {
+    let numbers = series.into_iter().map(|(labels, points)| {
+        let values = points.iter().map(|(time, value)| sample(*time, *value));
+        let values: Vec<_> = values.collect();
+        let row = json!({"metric": labels, "values": values});
+        (labels, row)
+    });
+    let histograms = histograms.into_iter().map(|(labels, points)| {
+        let samples = points.iter().map(|(time, h)| histogram_sample(*time, h));
+        let samples: Vec<_> = samples.collect();
+        let row = json!({"metric": labels, "histograms": samples});
+        (labels, row)
+    });
+    let mut rows: Vec<_> = numbers.chain(histograms).collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows.into_iter().map(|(_, row)| row).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::label_name;
 
     #[test]
     fn label_names_decode_like_prometheus() {

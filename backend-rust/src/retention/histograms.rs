@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde_json::json;
 
 use crate::{
-    App,
+    app::App,
     error::{Result, internal, invalid},
     metrics::histogram::Histogram,
     telemetry::{self, Inserter, epoch, params},

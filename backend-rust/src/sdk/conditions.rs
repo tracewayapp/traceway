@@ -10,7 +10,6 @@ use uuid::Uuid;
 
 use crate::{
     error::{Result, internal, validation},
-    get,
     json::{canonical, or_default},
 };
 
@@ -129,7 +128,7 @@ impl Rollout {
     fn reaches(&self, attributes: &HashMap<String, String>, instance: &Uuid, salt: &str) -> bool {
         let subject: &[u8] = match self.by.as_str() {
             "" | "instance" => instance.as_bytes(),
-            key => get(attributes, key).as_bytes(),
+            key => attributes.get(key).map_or(&[], |value| value.as_bytes()),
         };
         if subject.is_empty() {
             return false;
@@ -187,7 +186,7 @@ impl Condition {
     }
 
     fn holds(&self, attributes: &HashMap<String, String>) -> bool {
-        let actual = get(attributes, &self.key);
+        let actual = attributes.get(&self.key).map_or("", String::as_str);
         if actual.is_empty() {
             return matches!(self.op.as_str(), "neq" | "not_in" | "not_exists");
         }

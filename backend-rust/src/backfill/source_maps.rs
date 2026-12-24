@@ -4,7 +4,7 @@ use std::{collections::HashSet, sync::Arc, thread};
 
 use rusqlite::params;
 
-use crate::{App, monitoring, storage, symbols, time::now};
+use crate::{app::App, monitoring, storage, symbols, time::now};
 
 pub fn start(app: &Arc<App>) {
     let app = app.clone();

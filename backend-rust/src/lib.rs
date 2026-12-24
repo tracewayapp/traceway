@@ -76,31 +76,16 @@ mod unwind;
 #[cfg(not(feature = "pgch"))]
 mod views;
 
-use chrono::{DateTime, Utc};
 #[cfg(feature = "pgch")]
 pub use remote::{Connection, Row};
 #[cfg(not(feature = "pgch"))]
 pub use rusqlite::{Connection, Row};
-use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    env,
-    time::{Duration, Instant},
-};
 
 /// The version of the server, as `/version` and the MCP server report it.
 const VERSION: &str = "0.0.1";
 
-use app::App;
 pub use error::{Error, Result};
-use error::{err, internal, invalid, validation};
 pub use ext::Extensions;
 pub use server::run;
-use time::{date, display_date, stamp};
 
 include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
-
-type Query = HashMap<String, String>;
-fn get<'a>(q: &'a Query, key: &str) -> &'a str {
-    q.get(key).map(String::as_str).unwrap_or_default()
-}

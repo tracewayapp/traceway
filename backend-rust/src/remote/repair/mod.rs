@@ -18,7 +18,7 @@ use chrono::NaiveDate;
 use rusqlite::types::Value;
 
 use super::{Connection, clickhouse::Store, postgres};
-use crate::{App, monitoring, unwind::tick};
+use crate::{app::App, monitoring, unwind::tick};
 use event::Event;
 use merge::Merge;
 use plan::Work;

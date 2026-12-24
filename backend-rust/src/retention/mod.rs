@@ -12,7 +12,7 @@ use std::{sync::Arc, thread, time::Duration};
 
 #[cfg(feature = "pgch")]
 use crate::remote::repair;
-use crate::{App, environment, unwind::tick};
+use crate::{app::App, environment, unwind::tick};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);

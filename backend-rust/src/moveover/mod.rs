@@ -11,7 +11,7 @@ use std::{env, sync::Arc, thread, time::Duration};
 
 use chrono::{Days, NaiveDate, Utc};
 
-use crate::{App, environment, monitoring, retention, unwind::tick};
+use crate::{app::App, environment, monitoring, retention, unwind::tick};
 use pass::Limits;
 
 const INTERVAL: Duration = Duration::from_secs(3600);

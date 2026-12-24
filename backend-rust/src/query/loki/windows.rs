@@ -1,4 +1,8 @@
+//! Range aggregations over the samples of one series.
+
 use std::collections::HashMap;
+
+use super::ast::RangeFunction;
 
 #[derive(Clone, Copy)]
 struct Summary {
@@ -51,9 +55,9 @@ impl Summary {
 /// Caches complete subtrees only: subtracting a prefix would let an expired
 /// large value round away a small one still inside the window.
 #[derive(Default)]
-struct Stats(HashMap<usize, Summary>);
+struct Summaries(HashMap<usize, Summary>);
 
-impl Stats {
+impl Summaries {
     fn get(&mut self, values: &[f64], lo: usize, hi: usize, node: usize) -> Summary {
         if hi - lo <= 128 {
             return values[lo + 1..hi]
@@ -149,11 +153,11 @@ impl Ranks {
     }
 }
 
-/// Evaluates a range aggregation over one series' samples (nanoseconds, sorted)
-/// at every evaluation time (milliseconds) whose window holds any.
-pub(super) fn evaluate(
-    func: &str,
-    param: f64,
+/// What the function makes of the samples, in order of time, in the window that ends at each of
+/// `times`. Those are in milliseconds, everything else is in nanoseconds. A window without samples
+/// has no value.
+pub fn evaluate(
+    function: RangeFunction,
     range: i64,
     offset: i64,
     times: &[i64],
@@ -161,50 +165,52 @@ pub(super) fn evaluate(
 ) -> Vec<(i64, f64)> {
     let values: Vec<f64> = samples.iter().map(|s| s.1).collect();
     let seconds = range as f64 / 1e9;
-    let mut stats = Stats::default();
-    let mut ranks = (func == "quantile_over_time").then(|| Ranks::new(&values));
+    let mut summaries = Summaries::default();
+    let mut ranks = matches!(function, RangeFunction::Quantile(_)).then(|| Ranks::new(&values));
     let mut points = vec![];
     let (mut lo, mut hi) = (0, 0);
-    let Some(first_ts) = samples.first().map(|s| s.0) else {
-        return points;
-    };
-    let first = times.partition_point(|t| t * 1_000_000 - offset < first_ts);
-    for &t in &times[first..] {
+    for &t in times {
         let end = t * 1_000_000 - offset;
         let start = end - range;
-        while lo < samples.len() && samples[lo].0 <= start {
-            lo += 1
-        }
+        lo += samples[lo..].partition_point(|sample| sample.0 <= start);
         hi = hi.max(lo);
-        while hi < samples.len() && samples[hi].0 <= end {
-            hi += 1
-        }
+        hi += samples[hi..].partition_point(|sample| sample.0 <= end);
         if lo == samples.len() {
             break;
         }
-        if hi <= lo {
+        if hi == lo {
             continue;
         }
-        let v = match func {
-            "first_over_time" => values[lo],
-            "last_over_time" => values[hi - 1],
-            "quantile_over_time" => ranks.as_mut().unwrap().quantile(&values, lo, hi, param),
-            _ => {
-                let w = stats.get(&values, lo, hi, 1);
-                match func {
-                    "min_over_time" => w.min,
-                    "max_over_time" => w.max,
-                    "avg_over_time" => w.mean,
-                    "stdvar_over_time" => w.variance,
-                    "stddev_over_time" => w.variance.sqrt(),
-                    "rate" | "bytes_rate" => w.sum / seconds,
-                    _ => w.sum,
-                }
-            }
+        let mut summary = || summaries.get(&values, lo, hi, 1);
+        let value = match function {
+            RangeFunction::First => values[lo],
+            RangeFunction::Last => values[hi - 1],
+            RangeFunction::Quantile(rank) => match &mut ranks {
+                Some(ranks) => ranks.quantile(&values, lo, hi, rank),
+                None => continue,
+            },
+            RangeFunction::Min => summary().min,
+            RangeFunction::Max => summary().max,
+            RangeFunction::Avg => summary().mean,
+            RangeFunction::Variance => summary().variance,
+            RangeFunction::Deviation => summary().variance.sqrt(),
+            RangeFunction::Rate | RangeFunction::BytesRate => summary().sum / seconds,
+            RangeFunction::Count | RangeFunction::Bytes | RangeFunction::Sum => summary().sum,
+            RangeFunction::Absent => 1.,
         };
-        points.push((t, v));
+        points.push((t, value));
     }
     points
+}
+
+/// The times whose window holds none of the samples at `at`, in order.
+pub fn empty(range: i64, offset: i64, times: &[i64], at: &[i64]) -> Vec<i64> {
+    let empty = times.iter().filter(|&&t| {
+        let end = t * 1_000_000 - offset;
+        let first = at.partition_point(|at| *at <= end - range);
+        at.get(first).is_none_or(|at| *at > end)
+    });
+    empty.copied().collect()
 }
 
 #[cfg(test)]
@@ -215,24 +221,12 @@ mod tests {
     fn signed_zeros_and_nans_have_their_own_ranks() {
         for values in [[0., -0.], [f64::NAN, -f64::NAN]] {
             let samples: Vec<(i64, f64)> = values.iter().map(|v| (1_000_000_000, *v)).collect();
-            evaluate(
-                "quantile_over_time",
-                0.5,
-                60_000_000_000,
-                0,
-                &[1000],
-                &samples,
+            let median = RangeFunction::Quantile(0.5);
+            assert_eq!(
+                evaluate(median, 60_000_000_000, 0, &[1000], &samples).len(),
+                1
             );
         }
-    }
-
-    #[test]
-    fn comments_leave_blanks() {
-        use super::super::blank_comments;
-        assert_eq!(
-            blank_comments("a # [x] €\n{b=\"#\"}[5m]"),
-            "a          \n{b=\"#\"}[5m]"
-        );
     }
 
     #[test]
@@ -243,12 +237,12 @@ mod tests {
         let times: Vec<i64> = (0..100).map(|i| i * 10_000).collect();
         let range = 60_000_000_000;
         for func in [
-            "sum_over_time",
-            "max_over_time",
-            "min_over_time",
-            "quantile_over_time",
+            RangeFunction::Sum,
+            RangeFunction::Max,
+            RangeFunction::Min,
+            RangeFunction::Quantile(0.5),
         ] {
-            for (t, v) in evaluate(func, 0.5, range, 0, &times, &samples) {
+            for (t, v) in evaluate(func, range, 0, &times, &samples) {
                 let end = t * 1_000_000;
                 let mut window: Vec<f64> = samples
                     .iter()
@@ -257,9 +251,9 @@ mod tests {
                     .collect();
                 window.sort_by(f64::total_cmp);
                 let expected = match func {
-                    "sum_over_time" => window.iter().sum(),
-                    "max_over_time" => *window.last().unwrap(),
-                    "min_over_time" => window[0],
+                    RangeFunction::Sum => window.iter().sum(),
+                    RangeFunction::Max => *window.last().unwrap(),
+                    RangeFunction::Min => window[0],
                     _ => {
                         let rank = 0.5 * (window.len() - 1) as f64;
                         let (l, w) = (rank as usize, rank.fract());
@@ -270,8 +264,19 @@ mod tests {
                         }
                     }
                 };
-                assert_eq!(v, expected, "{func} at {t}");
+                assert_eq!(v, expected, "{func:?} at {t}");
             }
         }
+    }
+
+    #[test]
+    fn a_window_is_open_below_and_closed_above() {
+        let at = [1_000_000_000, 5_000_000_000];
+        let times = [1_000, 2_000, 3_000, 5_000];
+        assert_eq!(empty(1_000_000_000, 0, &times, &at), [2_000, 3_000]);
+        assert_eq!(
+            empty(1_000_000_000, 1_000_000_000, &times, &at),
+            [1_000, 3_000, 5_000]
+        );
     }
 }

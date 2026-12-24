@@ -39,14 +39,14 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `instance_url.go` | projects | done | InstanceUrl |
 | `invitation.controller.go` | accounts | done | InvitationController |
 | `limits.go` | projects | done | ProjectHooks.Limit, AccountHooks.memberLimit / organizationLimit (cloud only; none registered) |
-| `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram; reads on SQLite, DuckDB and ClickHouse |
-| `loki_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
+| `loki_api.controller.go` | queries | done | queries.api.LokiApi; the engine is queries.logquery, its stores SqliteLogStore, DuckDbLogStore, ClickHouseLogStore |
 | `member.controller.go` | accounts | done | OrganizationController (members); schedule cleanup on removal is an AccountHooks.MEMBER_REMOVED hook the oncall domain registers |
 | `metric_logql.go` | queries | done | metrics/MetricQueries through queries.widget.WidgetQueries |
-| `metric_promql.go` | queries | done | metrics/MetricQueries through queries.widget.WidgetQueries |
+| `metric_promql.go` | queries | done | queries.widget.WidgetQueries, WidgetSeries; engine in queries.promql, reads in queries.promquery |
 | `metric_query.controller.go` | queries | done | metrics/MetricQueryController, MetricDiscoveryController, MetricQueries |
 | `metric_record.controller.go` | telemetry | done | HomeController.stats |
-| `metric_traceql.go` | queries | done | metrics/MetricQueries through queries.widget.WidgetQueries |
+| `metric_traceql.go` | queries | done | queries.widget.WidgetQueries; engine in queries.tracequery |
 | `metrics.controller.go` | queries | done | metrics/MetricsController |
 | `multipart_upload.go` | symbolication.upload | done | UploadForm on http.multipart; a boundary in RFC 2231 continuations is not read |
 | `notification_channel.controller.go` | alerting | done | alerting.NotificationChannelController, one *Adapter per channel type |
@@ -78,7 +78,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `profile.controller.go` | telemetry | done | telemetry.ProfileController; reads in ProfileReads (SQLite), charts in profiling |
 | `project.controller.go` | projects | done | ProjectController; outbox cancellation on delete is a ProjectHooks.BeforeDelete hook for alerting |
 | `project_batch.go` | projects | done | ProjectController.batchCreateProjects |
-| `prometheus_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
+| `prometheus_api.controller.go` | queries | done | queries.api.PrometheusApi; the engine is queries.promql (Prometheus' own test scripts pass), reads in queries.promquery |
 | `routes.go` | core | done | every route registered in the *Module classes with its Go middleware chain |
 | `saved_filter.controller.go` | queries | done | metrics/SavedFilterController |
 | `sdk_config.controller.go` | sdkconfig | done | SdkConfigController; the document, hash and targeting are in sdkconfig.document |

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.tracewayapp.traceway.config.Config;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class StatementCacheTest {
     @TempDir
@@ -161,6 +163,28 @@ class StatementCacheTest {
     static final class OpenFile {
         public static void main(String[] args) throws SQLException {
             java.sql.DriverManager.getConnection("jdbc:duckdb:" + args[0]).close();
+        }
+    }
+
+    /** A statement that kept its rows would hold the database as it was, and the next write would fail as out of date. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aStatementGivenBackLeavesNoRowsOpen(boolean asksForRows) throws Exception {
+        try (Database database = Connections.openSqliteMain(TestDatabases.config(directory.resolve("m.db").toString()));
+                Connection other = DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("m.db"))) {
+            database.withHandle(h -> h.execute("CREATE TABLE items (id INTEGER, name VARCHAR, seen TIMESTAMP)"));
+            try (Connection connection = database.dataSource().getConnection()) {
+                insert(connection, 0, 10);
+                try (PreparedStatement statement = connection.prepareStatement("SELECT id FROM items")) {
+                    assertTrue(statement.execute());
+                    if (asksForRows) {
+                        assertTrue(statement.getResultSet().next());
+                    }
+                }
+                insert(other, 10, 20);
+                insert(connection, 20, 30);
+                assertEquals(30, count(connection, "SELECT COUNT(*) FROM items"));
+            }
         }
     }
 }

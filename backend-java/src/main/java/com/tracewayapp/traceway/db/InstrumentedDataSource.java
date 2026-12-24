@@ -237,6 +237,8 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         private StatementCache cache;
         private boolean closed;
         private ResultSet rows;
+        /** Whether the last run has rows that nobody has asked for. */
+        private boolean unread;
         private int batched;
         private Reading reading;
 
@@ -280,12 +282,19 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
                 default -> { }
             }
             Object result = call(statement, method, args);
-            return result instanceof ResultSet rows && name.equals("getResultSet") && reading != null
-                    ? proxy(ResultSet.class, new RowsHandler(rows, reading)) : result;
+            if (!name.equals("getResultSet") || !(result instanceof ResultSet opened)) {
+                return result;
+            }
+            rows = opened;
+            return reading == null ? opened : proxy(ResultSet.class, new RowsHandler(opened, reading));
         }
 
+        /** Rows left open would keep the connection at the state the database had, and its next write would fail. */
         private void giveBack() throws SQLException {
             try {
+                if (rows == null && unread) {
+                    rows = statement.getResultSet();
+                }
                 if (rows != null) {
                     rows.close();
                 }
@@ -314,6 +323,7 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
                 throw e;
             }
             rows = result instanceof ResultSet opened ? opened : null;
+            unread = Boolean.TRUE.equals(result);
             if (!execution.traced()) {
                 return result;
             }

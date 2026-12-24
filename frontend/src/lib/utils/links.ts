@@ -14,3 +14,12 @@ export function resolveHref(href: string): string {
 	const { pathname, suffix } = splitHref(href);
 	return base + (pathname || '/') + suffix;
 }
+
+export function hrefWithParams(
+	path: string,
+	params: Record<string, string | null | undefined>
+): string {
+	const query = new URLSearchParams();
+	for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+	return query.size ? `${path}?${query}` : path;
+}

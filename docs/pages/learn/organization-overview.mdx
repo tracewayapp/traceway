@@ -100,6 +100,17 @@ The scope is a normal URL parameter (`?server=<name>`), so the link is shareable
 
 Issues from every project in the selected time range, with the project each belongs to. The page works like the project-level [Issues](/learn/issues) page: a time range picker (last 24 hours by default), a search box that matches issues, messages, or both, sortable **Events** and **Last seen** columns, and pagination. The counter next to the title is the total across the organization for that range. Every project contributes its own top groups and the page is cut from their merged order, so a page here is exactly what one combined project would show. Selecting a row opens the issue in its project, where you archive it.
 
+## Traces, Logs, Dashboards and Service Map
+
+The **Explore** group of the sidebar holds the same tools a project has, across every project of the organization.
+
+- **Traces** lists the requests that pass through more than one project, with the time each service spent in them. Change the **Projects** filter to **Any number of projects** to see all of them.
+- **Logs** is one stream of log lines from every project. The buttons above it show how many lines each project has and narrow the list to one.
+- **Dashboards** lists every dashboard of the organization and the projects that show it.
+- **Service Map** shows which service calls which, and the databases, queues and hosts they depend on. Dots move along the connections: closer dots mean more calls, faster dots mean quicker answers, and red dots are failed calls. Choose a service to see its connections and open its traces. **Cards** shows the project, calls and failures of every service, **Tiles** fits more services on the screen, with zoom and an overview to move around in. The button next to them pauses the dots.
+
+A [trace](/learn/traces) has its own service map above its spans: where the request started, which services it reached and how long each call took.
+
 ## Monitors
 
 <img src="/organization-monitors.png" alt="The organization Monitors page: every monitor across projects with status, uptime and average latency, plus recent incidents" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={3048} decoding="async" loading="lazy" />

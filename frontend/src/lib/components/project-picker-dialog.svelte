@@ -13,7 +13,10 @@
 	} from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { authState } from '$lib/state/auth.svelte';
-	import { organizationContext } from '$lib/state/organization-context.svelte';
+	import {
+		organizationContext,
+		organizationSettingsHref
+	} from '$lib/state/organization-context.svelte';
 	import { projectsState, getFrameworkLabel, type Project } from '$lib/state/projects.svelte';
 	import { gotoHref } from '$lib/utils/navigation';
 	import FrameworkIcon from './framework-icon.svelte';
@@ -110,9 +113,9 @@
 		gotoHref(`/organization?organizationId=${organizationId}`);
 	}
 
-	function openSettings(projects: Project[]) {
+	function openSettings(organizationId: number) {
 		close();
-		gotoHref(projects[0] ? `/settings?projectId=${projects[0].id}` : '/settings');
+		gotoHref(organizationSettingsHref(organizationId));
 	}
 
 	function selectFirstMatch(event: KeyboardEvent) {
@@ -135,7 +138,7 @@
 		class={cn(
 			'flex items-center rounded-lg border transition-colors',
 			current
-				? 'border-primary/50 bg-primary/8 shadow-xs dark:border-white/20 dark:bg-white/8'
+				? 'border-primary/50 bg-primary/8 dark:border-white/20 dark:bg-white/8'
 				: 'border-transparent hover:bg-accent/60'
 		)}
 	>
@@ -200,7 +203,7 @@
 		/>
 		<DialogPrimitive.Content
 			data-testid="project-picker"
-			class="fixed top-[12vh] left-1/2 z-50 flex max-h-[76vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 flex-col overflow-hidden rounded-lg border bg-background shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+			class="fixed top-[12vh] left-1/2 z-50 flex max-h-[76vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 flex-col overflow-hidden rounded-lg border bg-background duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
 		>
 			<div class="flex items-start justify-between gap-2 px-4 pt-4 pb-2">
 				<div class="min-w-0">
@@ -232,7 +235,7 @@
 							placeholder={m.shell_project_picker_search()}
 							aria-label={m.shell_project_picker_search()}
 							data-testid="project-picker-search"
-							class="h-9 w-full rounded-md border border-input bg-transparent pr-3 pl-8 text-sm shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+							class="h-9 w-full rounded-md border border-input bg-transparent pr-3 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 						/>
 					</div>
 				</div>
@@ -281,7 +284,7 @@
 										title={m.shell_project_picker_org_settings({ name: organization.name })}
 										aria-label={m.shell_project_picker_org_settings({ name: organization.name })}
 										data-testid="project-picker-org-settings"
-										onclick={() => openSettings(all)}
+										onclick={() => openSettings(organization.id)}
 									>
 										<Settings class="size-4" />
 									</Button>
@@ -340,7 +343,7 @@
 			<div class="border-t p-3">
 				<Button
 					variant="success"
-					class="w-full"
+					class="w-full shadow-none"
 					data-testid="project-picker-new"
 					onclick={addProject}
 				>

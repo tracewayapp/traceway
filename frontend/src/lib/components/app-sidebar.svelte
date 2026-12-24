@@ -1,16 +1,14 @@
 <script lang="ts">
-	import type { Component } from 'svelte';
+	import { tick, type Component } from 'svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { useSidebar } from '$lib/components/ui/sidebar';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import { dashboardsNav } from '$lib/state/dashboards-nav.svelte';
-	import SidebarUtilities from '$lib/components/sidebar-utilities.svelte';
-	import type { TimezoneNotice } from '$lib/utils/timezone-notice';
 	import { docsHrefForPath } from '$lib/utils/docs-links';
 	import { oncallState } from '$lib/state/oncall.svelte';
 	import { monitorsState } from '$lib/state/monitors.svelte';
 	import { slosState } from '$lib/state/slos.svelte';
-	import { organizationContext } from '$lib/state/organization-context.svelte';
+	import { organizationContext, organizationHref } from '$lib/state/organization-context.svelte';
 	import { authState, type CurrentUser } from '$lib/state/auth.svelte';
 	import {
 		Activity,
@@ -18,7 +16,7 @@
 		BellRing,
 		Workflow,
 		Bug,
-		Building2,
+		Boxes,
 		Link2,
 		ChartGantt,
 		ChartNoAxesCombined,
@@ -42,7 +40,9 @@
 		BookOpen,
 		KeyRound,
 		Upload,
-		LayoutDashboard
+		LayoutDashboard,
+		LayoutGrid,
+		Waypoints
 	} from '@lucide/svelte';
 	import { themeState, toggleTheme } from '$lib/state/theme.svelte';
 	import {
@@ -57,7 +57,6 @@
 	import { addStickyParamsToHref, createRowClickHandler, gotoHref } from '$lib/utils/navigation';
 	import { sectionHref } from '$lib/utils/page-sections';
 	import { resolveHref } from '$lib/utils/links';
-	import HolidayArt from '$lib/components/holiday-art.svelte';
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
 	import ProjectPickerDialog from '$lib/components/project-picker-dialog.svelte';
 	import { cn } from '$lib/utils';
@@ -67,11 +66,10 @@
 		onAddProject: () => void;
 		onEditProject: (project: Project) => void;
 		onLogout: () => void;
-		HelpSlot: typeof import('$billing/header-slot.svelte').default | null;
-		timezone: TimezoneNotice | null;
+		pickerOpen: boolean;
 	}
 
-	let { onAddProject, onEditProject, onLogout, HelpSlot, timezone }: Props = $props();
+	let { onAddProject, onEditProject, onLogout, pickerOpen = $bindable(false) }: Props = $props();
 
 	// A page listed under its parent. The parent's first one also stands for its detail pages.
 	interface SubItem {
@@ -445,6 +443,40 @@
 				]
 			},
 			{
+				id: 'explore',
+				title: m.shell_group_explore(),
+				items: [
+					{
+						id: 'traces',
+						Icon: ChartGantt,
+						href: '/organization/traces',
+						title: m.shell_nav_traces(),
+						stickyParams: ['organizationId', ...timeParams]
+					},
+					{
+						id: 'logs',
+						Icon: FileText,
+						href: '/organization/logs',
+						title: m.shell_nav_logs(),
+						stickyParams: ['organizationId', ...timeParams]
+					},
+					{
+						id: 'dashboards',
+						Icon: LayoutGrid,
+						href: '/organization/dashboards',
+						title: m.shell_nav_dashboards(),
+						stickyParams: ['organizationId']
+					},
+					{
+						id: 'service-map',
+						Icon: Waypoints,
+						href: '/organization/service-map',
+						title: m.shell_nav_service_map(),
+						stickyParams: ['organizationId', ...timeParams]
+					}
+				]
+			},
+			{
 				id: 'monitoring',
 				title: m.shell_group_monitoring(),
 				items: [
@@ -468,6 +500,21 @@
 					},
 					...(extensionItem ? [extensionItem] : [])
 				]
+			},
+			{
+				id: 'configuration',
+				title: m.shell_group_configuration(),
+				items: organizationContext.canManage
+					? [
+							{
+								id: 'organization-settings',
+								Icon: Settings,
+								href: '/settings',
+								title: m.settings_page_title(),
+								stickyParams: ['organizationId']
+							}
+						]
+					: []
 			}
 		].filter((group) => group.items.length > 0)
 	);
@@ -597,6 +644,18 @@
 		if (isOpen(allItems.dashboards)) void dashboardsNav.load(projectId);
 	});
 
+	// On a short screen the current page's item can sit outside the visible part of the menu.
+	let menuEl = $state<HTMLElement | null>(null);
+	$effect(() => {
+		void page.url.pathname;
+		void organizationContext.active;
+		const menu = menuEl;
+		if (!menu) return;
+		tick().then(() =>
+			menu.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
+		);
+	});
+
 	const userName = $derived(authState.user?.name || authState.user?.email || m.shell_nav_account());
 	const userInitials = $derived.by(() => {
 		const source = authState.user?.name?.trim() || authState.user?.email || '';
@@ -616,7 +675,11 @@
 
 	function openAccount(section: string) {
 		sidebar.setOpenMobile(false);
-		gotoHref(addStickyParamsToHref(sectionHref('/account', section)));
+		const href = sectionHref('/account', section);
+		const organizationId = organizationContext.organizationId;
+		gotoHref(
+			organizationId === null ? addStickyParamsToHref(href) : organizationHref(href, organizationId)
+		);
 	}
 
 	const currentOrganizationName = $derived.by(() => {
@@ -625,7 +688,10 @@
 		return authState.organizations.find((o) => o.id === organizationId)?.name ?? '';
 	});
 
-	let pickerOpen = $state(false);
+	function openPicker() {
+		sidebar.setOpenMobile(false);
+		pickerOpen = true;
+	}
 
 	function navFlyoutProps(active: boolean) {
 		return {
@@ -682,7 +748,7 @@
 			<Sidebar.SidebarMenuItem>
 				<Sidebar.SidebarMenuButton
 					size="lg"
-					class="border border-sidebar-border bg-background/60 px-2.5 group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent dark:bg-white/4"
+					class="border border-sidebar-border bg-background/60 px-2.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent dark:bg-white/4"
 					aria-label={m.shell_switcher_aria_label()}
 					aria-haspopup="dialog"
 					data-testid="project-picker-trigger"
@@ -690,10 +756,10 @@
 						? organizationContext.organization?.name || m.shell_select_organization()
 						: projectsState.currentProject?.name || m.shell_select_project()}
 					tooltipContentProps={navFlyoutProps(false)}
-					onclick={() => (pickerOpen = true)}
+					onclick={openPicker}
 				>
 					{#if organizationContext.active}
-						<Building2 class="size-5! text-muted-foreground" />
+						<Boxes class="size-5.5! text-sidebar-foreground" />
 						<span class="grid min-w-0 flex-1 leading-tight group-data-[collapsible=icon]:hidden">
 							<span class="truncate font-semibold"
 								>{organizationContext.organization?.name || m.shell_select_organization()}</span
@@ -727,9 +793,7 @@
 			</Sidebar.SidebarMenuItem>
 		</Sidebar.SidebarMenu>
 	</Sidebar.SidebarHeader>
-	<Sidebar.SidebarContent
-		class="gap-0 [mask-image:linear-gradient(to_bottom,transparent,black_10px,black_calc(100%-24px),transparent)] group-data-[collapsible=icon]:[mask-image:none]"
-	>
+	<Sidebar.SidebarContent bind:ref={menuEl} class="gap-0">
 		{#each groups as group, index (group.id)}
 			<Sidebar.SidebarGroup
 				data-testid="sidebar-group-{group.id}"
@@ -833,7 +897,6 @@
 	<Sidebar.SidebarFooter
 		class="border-t border-border p-2 transition-[padding] group-data-[collapsible=icon]:p-2.5"
 	>
-		<SidebarUtilities {HelpSlot} {timezone} />
 		<Sidebar.SidebarMenu>
 			<Sidebar.SidebarMenuItem>
 				<DropdownMenu.Root>
@@ -848,7 +911,12 @@
 								class="px-2 group-data-[collapsible=icon]:justify-center data-[state=open]:data-[active=false]:bg-foreground/5 dark:data-[state=open]:data-[active=false]:bg-white/8"
 							>
 								<span
-									class="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary dark:bg-white/10 dark:text-foreground"
+									class={cn(
+										'relative flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
+										onAccountPage
+											? 'bg-white/20 text-white'
+											: 'bg-primary/12 text-primary dark:bg-white/10 dark:text-foreground'
+									)}
 									aria-hidden="true">{userInitials}</span
 								>
 								<span
@@ -859,13 +927,19 @@
 									>
 									{#if authState.user?.email && authState.user.email !== userName}
 										<span
-											class="truncate text-xs font-normal text-muted-foreground"
+											class={cn(
+												'truncate text-xs font-normal',
+												onAccountPage ? 'text-white/80' : 'text-muted-foreground'
+											)}
 											data-testid="user-menu-email">{authState.user.email}</span
 										>
 									{/if}
 								</span>
 								<ChevronsUpDown
-									class="ml-auto size-4! text-muted-foreground group-data-[collapsible=icon]:hidden"
+									class={cn(
+										'ml-auto size-4! group-data-[collapsible=icon]:hidden',
+										onAccountPage ? 'text-white/80' : 'text-muted-foreground'
+									)}
 								/>
 							</Sidebar.SidebarMenuButton>
 						{/snippet}
@@ -931,15 +1005,16 @@
 							<LogOut class="size-4" />
 							{m.shell_logout()}
 						</DropdownMenu.Item>
-						<DropdownMenu.Separator />
-						<div class="flex items-center gap-1.5 px-2 py-1.5 text-xs text-muted-foreground">
-							<HolidayArt name="paper-star" class="size-3.5" />
-							Traceway v{__APP_VERSION__}
-						</div>
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 			</Sidebar.SidebarMenuItem>
 		</Sidebar.SidebarMenu>
+		<p
+			class="px-2 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden"
+			data-testid="sidebar-version"
+		>
+			Traceway v{__APP_VERSION__}
+		</p>
 	</Sidebar.SidebarFooter>
 </Sidebar.Sidebar>
 

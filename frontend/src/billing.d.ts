@@ -7,7 +7,7 @@ declare module '$billing/cross-site-notification-baner.svelte' {
 // An extension's help button: 'sidebar' is in the app's sidebar, 'header' in the setup flow's header.
 declare module '$billing/header-slot.svelte' {
 	import type { Component } from 'svelte';
-	const component: Component<{ placement?: 'header' | 'sidebar' }>;
+	const component: Component<{ placement?: 'header' | 'floating' }>;
 	export default component;
 }
 

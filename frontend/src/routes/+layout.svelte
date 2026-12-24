@@ -13,6 +13,7 @@
 	import { loadLocalePreference } from '$lib/state/locale-preference.svelte';
 	import * as m from '$lib/paraglide/messages';
 	import { getTimezone } from '$lib/state/timezone.svelte';
+	import { setShellContext } from '$lib/shell-context';
 	import { DateTime } from 'luxon';
 	import { incrementNavDepth, decrementNavDepth, clearNavDepth } from '$lib/utils/back-navigation';
 	import AppSidebar from '$lib/components/app-sidebar.svelte';
@@ -20,7 +21,11 @@
 	import AddProjectModal from '$lib/components/add-project-modal.svelte';
 	import EditProjectModal from '$lib/components/edit-project-modal.svelte';
 	import DashboardCommand from '$lib/components/dashboard/dashboard-command.svelte';
-	import { isOrganizationPath, organizationContext } from '$lib/state/organization-context.svelte';
+	import {
+		isOrganizationUrl,
+		organizationContext,
+		organizationSettingsHref
+	} from '$lib/state/organization-context.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { Button } from '$lib/components/ui/button';
 	import { Sun, Moon, LogOut, X } from '@lucide/svelte';
@@ -91,6 +96,7 @@
 	let showEditProjectModal = $state(false);
 	let editingProject = $state<Project | null>(null);
 	let showCommandPalette = $state(false);
+	let projectPickerOpen = $state(false);
 
 	const isMacPlatform =
 		typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform);
@@ -100,7 +106,7 @@
 			if (!authState.isAuthenticated || isPublicPath(page.url.pathname) || !dashboardsAvailable)
 				return;
 			if (isMacPlatform && !e.metaKey) return;
-			if (page.url.pathname === '/dashboards' || isOrganizationPath(page.url.pathname)) return;
+			if (page.url.pathname === '/dashboards' || organizationContext.active) return;
 			e.preventDefault();
 			showCommandPalette = !showCommandPalette;
 		}
@@ -149,9 +155,8 @@
 		return now.offset === 0 ? 'UTC' : `UTC${now.toFormat('Z')}`;
 	}
 
-	// Closing the notice turns it into the sidebar's timezone line for this pair of zones, so another
-	// organization timezone or a browser in another zone shows it again. Zone names rather than
-	// offsets, so a daylight saving change does not.
+	// Closed per pair of zones, so another organization timezone or a browser in another zone shows
+	// the notice again. Zone names rather than offsets, so a daylight saving change does not.
 	const timezoneNoticeKey = $derived(`traceway_timezone_notice_closed:${orgZone}|${browserZone}`);
 	const closedTimezoneNotices = new SvelteSet<string>();
 	const timezoneNoticeClosed = $derived(
@@ -164,28 +169,31 @@
 		closedTimezoneNotices.add(timezoneNoticeKey);
 	}
 
-	const timezoneSettingsHref = $derived.by(() => {
-		if (organizationContext.active) {
-			const project = organizationContext.projects[0];
-			return organizationContext.canManage && project ? `/settings?projectId=${project.id}` : null;
-		}
-		const projectId = projectsState.currentProjectId;
-		return projectsState.canManageCurrentProject && projectId
-			? `/settings?projectId=${projectId}`
-			: null;
-	});
+	const timezoneSettingsHref = $derived(
+		contextOrganizationId !== null && authState.canManageOrganization(contextOrganizationId)
+			? organizationSettingsHref(contextOrganizationId)
+			: null
+	);
 
-	const sidebarTimezone = $derived(
-		timezoneMismatch && timezoneNoticeClosed
+	const timezoneDifference = $derived(
+		timezoneMismatch
 			? {
 					label: zoneOffsetLabel(orgZone),
 					organizationZone: zoneLabel(orgZone),
 					browserZone: zoneLabel(browserZone),
-					settingsHref: timezoneSettingsHref,
-					announce: closedTimezoneNotices.has(timezoneNoticeKey)
+					settingsHref: timezoneSettingsHref
 				}
 			: null
 	);
+
+	setShellContext({
+		get timezone() {
+			return timezoneDifference;
+		},
+		get floatingHelp() {
+			return HeaderSlot !== null;
+		}
+	});
 
 	const PUBLIC_PATHS = new Set([
 		embedPage,
@@ -270,7 +278,7 @@
 			!authState.isAuthenticated ||
 			navigating.to ||
 			isPublicPath(url.pathname) ||
-			isOrganizationPath(url.pathname) ||
+			isOrganizationUrl(url) ||
 			inSetupFlow ||
 			!projectsState.loaded ||
 			projectsState.error ||
@@ -318,7 +326,7 @@
 		if (
 			authState.isAuthenticated &&
 			!isPublicPath(newPathname) &&
-			!isOrganizationPath(newPathname) &&
+			!isOrganizationUrl(newUrl) &&
 			!(newPathname === '/' && landingOwnsRoot) &&
 			projectsState.currentProjectId &&
 			!newUrl.searchParams.get('projectId')
@@ -510,19 +518,23 @@
 					showEditProjectModal = true;
 				}}
 				onLogout={handleLogout}
-				HelpSlot={HeaderSlot}
-				timezone={sidebarTimezone}
+				bind:pickerOpen={projectPickerOpen}
 			/>
 			<Sidebar.SidebarInset class="md:h-[calc(100svh-1rem)] md:overflow-hidden">
-				<MobileNav />
+				<MobileNav onOpenPicker={() => (projectPickerOpen = true)} />
 				<main
 					bind:this={panelScrollEl}
 					data-app-scroll
-					class="min-w-0 flex-1 p-4 md:min-h-0 md:overflow-y-auto"
+					class={[
+						'min-w-0 flex-1 p-4 md:min-h-0 md:overflow-y-auto',
+						// Lets the end of a page scroll clear of the floating help button. A page that ends in
+						// a pagination footer keeps clear of it sideways instead.
+						HeaderSlot && 'pb-20 has-data-pagination-footer:pb-4'
+					]}
 				>
 					{@render contextNotices()}
 					{#if projectViewAvailable}
-						{#key isOrganizationPath(page.url.pathname) ? 'organization' : (page.url.searchParams.get('projectId') ?? projectsState.currentProjectId)}
+						{#key organizationContext.active ? 'organization' : (page.url.searchParams.get('projectId') ?? projectsState.currentProjectId)}
 							{@render children()}
 						{/key}
 					{:else}
@@ -531,6 +543,9 @@
 				</main>
 			</Sidebar.SidebarInset>
 		</Sidebar.SidebarProvider>
+		{#if HeaderSlot}
+			<HeaderSlot placement="floating" />
+		{/if}
 		{@render authenticatedOverlays()}
 	{:else if isPublicPath(page.url.pathname)}
 		<main class="h-screen w-screen">

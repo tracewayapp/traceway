@@ -16,7 +16,7 @@
 
 <script lang="ts">
 	import { Badge } from '$lib/components/ui/badge';
-	import { Building2 } from '@lucide/svelte';
+	import { Boxes } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
 
 	let {
@@ -96,7 +96,7 @@
 			{#each grantee.organizations as org (org.id)}
 				{@const a = access(org)}
 				<li class="flex items-center gap-2">
-					<Building2 class="size-4 shrink-0 text-muted-foreground" />
+					<Boxes class="size-4 shrink-0 text-muted-foreground" />
 					<div class="min-w-0 flex-1">
 						<div class="truncate text-sm font-medium">{org.name}</div>
 						<div class="text-xs text-muted-foreground">

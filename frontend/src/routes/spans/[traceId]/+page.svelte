@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { api } from '$lib/api';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
@@ -15,6 +15,7 @@
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import SpanWaterfall from '$lib/components/spans/span-waterfall.svelte';
 	import SpanGraphNotice from '$lib/components/spans/span-graph-notice.svelte';
+	import TraceServiceMap from '$lib/components/service-map/trace-service-map.svelte';
 	import TraceLogsPanel from '$lib/components/trace-logs/trace-logs-panel.svelte';
 	import type { Span, SpanAttributes, SpanGraphStatus } from '$lib/types/spans';
 	import * as m from '$lib/paraglide/messages';
@@ -46,6 +47,15 @@
 	const summary = $derived(summarizeSpanTrace(spans));
 
 	const truncated = $derived(!!status?.reasons?.includes('most_important'));
+
+	let openedSpanId = $derived<string | null | undefined>(data.spanId);
+
+	// Through nothing first, so that choosing the same call twice opens its span again.
+	async function openSpan(spanId: string) {
+		openedSpanId = null;
+		await tick();
+		openedSpanId = spanId;
+	}
 
 	function loadAttributes(span: Span): Promise<SpanAttributes> {
 		return api.get(
@@ -132,6 +142,15 @@
 			onRetry={loadData}
 		/>
 	{:else}
+		{#if spans.length > 0 && data.at}
+			<TraceServiceMap
+				traceId={data.traceId}
+				at={data.at}
+				projectId={projectsState.currentProjectId ?? undefined}
+				{spans}
+				onOpenSpan={openSpan}
+			/>
+		{/if}
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>{m.spans_title()}</Card.Title>
@@ -174,7 +193,7 @@
 						{loadAttributes}
 						{projectNames}
 						missingParentLabel={truncated ? m.spans_missing_parent_truncated() : undefined}
-						selectedSpanId={data.spanId}
+						selectedSpanId={openedSpanId}
 					/>
 				{/if}
 			</Card.Content>

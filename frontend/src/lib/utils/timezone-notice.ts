@@ -3,5 +3,4 @@ export interface TimezoneNotice {
 	organizationZone: string;
 	browserZone: string;
 	settingsHref: string | null;
-	announce: boolean;
 }

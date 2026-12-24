@@ -91,7 +91,7 @@ class Rules(Alerting):
         toggle("abc", None, 400)
         toggle("abc", BROKEN, 400)
         toggle(999, None, 404)
-        toggle(999, BROKEN, 404)
+        toggle(999, BROKEN, 400)
         toggle(foreign, None, 404)
         toggle(self.rule, BROKEN, 400)
         toggle(self.rule, dict(enabled="yes"), 400)
@@ -121,7 +121,7 @@ class Rules(Alerting):
                 self.body("metric_release_regression"), release(aggregation="max"), release(aggregation="good_ratio"),
                 release(thresholdPercent=-1), release(thresholdPercent=1000.5), release(groupBy=["a", "b", "c"]),
                 release(groupBy=[" "]), release(groupBy=["a", "service.version"]),
-                dict(name="Errors", ruleType="metric_threshold", channelId=self.channel),
+                dict(name="Errors", ruleType="metric_threshold", channelId=self.channel), dict(metric(), config=None),
                 self.body("metric_threshold", "text"), metric(groupBy="room"), metric(tags=["room"]),
                 metric(aggregation="median"), metric(aggregation="P95"), metric(tags=many), metric(tags={"room": " "}),
                 metric(tags={" ": "A"}), metric(groupBy=list("abcdef")), metric(groupBy=["room", " "]),
@@ -129,7 +129,7 @@ class Rules(Alerting):
             self.refuse("notification-rules", self.rule, body)
         for body in (release(aggregation="p95", thresholdPercent=1000, groupBy=["a", "b"]), release(aggregation="avg"),
                      metric(aggregation="good_ratio", tags={"room": "A"}, groupBy=list("abcde")),
-                     dict(metric(), config=None)):
+                     metric(threshold=0)):
             self.ask("POST", "notification-rules", body, status=201, scoped=True)
             self.ask("PUT", f"notification-rules/{self.rule}", body, status=200, scoped=True)
 
@@ -253,14 +253,14 @@ class Objectives(Alerting):
 
     def test_ids(self):
         foreign = self.elsewhere("slos", SLO)
-        for row in ("abc", 0, -1):
+        for row in ("abc", "1.5"):
             self.ask("GET", f"slos/{row}", status=400, scoped=True)
             self.ask("PUT", f"slos/{row}", BROKEN, status=400, scoped=True)
             self.ask("PUT", f"slos/{row}", SLO, status=400, scoped=True)
             self.ask("DELETE", f"slos/{row}", status=400, scoped=True)
             self.ask("POST", f"slos/{row}/series", BROKEN, status=400, scoped=True)
             self.ask("POST", f"slos/{row}/series", WINDOW, status=400, scoped=True)
-        for row in (999, foreign):
+        for row in (999, foreign, 0, -1):
             self.ask("GET", f"slos/{row}", status=404, scoped=True)
             self.ask("PUT", f"slos/{row}", BROKEN, status=400, scoped=True)
             self.ask("PUT", f"slos/{row}", dict(SLO, name=""), status=404, scoped=True)

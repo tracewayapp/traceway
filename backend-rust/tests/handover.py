@@ -186,7 +186,7 @@ class Handover(DatabaseCase):
                     config=dict(metricName="q", aggregation="avg", operator="gt", threshold=1, lookbackMinutes=5))
         rule = self.api("POST", "notification-rules", body, 201)["id"]
         self.sql(f"""UPDATE notification_rules SET config='{json.dumps(dict(body["config"], threshold=1.0))}' WHERE id={rule};
-            INSERT INTO notification_rule_states(rule_id,firing,detail) VALUES({rule},true,'');""")
+            INSERT INTO notification_rule_states(rule_id,firing,updated_at,detail) VALUES({rule},true,'{iso(time.time())}','');""")
         self.api("PUT", f"notification-rules/{rule}", dict(body, name="Renamed"))
         self.assertEqual(self.sql("SELECT count(*) FROM notification_rule_states"), ["1"])
         self.api("PUT", f"notification-rules/{rule}", dict(body, config=dict(body["config"], threshold=2)))

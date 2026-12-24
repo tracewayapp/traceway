@@ -150,15 +150,19 @@ class Egress(unittest.TestCase):
         server.log, server.upstream = [], upstream
         return self.serve(server)
 
-    def certificate(self, *names):
+    def certificate(self, *names, ip=None, root=None):
+        """A server certificate for these names and the root that signed it: a new one, or `root`."""
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         run = lambda *args: subprocess.run(["openssl", *args], stderr=subprocess.DEVNULL, check=True)
-        root, key, cert = folder/"root", folder/"key", folder/"cert"
-        run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "10", "-subj", "/CN=Lab",
-            "-keyout", folder/"rootkey", "-out", root)
+        key, cert = folder/"key", folder/"cert"
+        if not root:
+            root = folder/"root"
+            run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "10", "-subj", "/CN=Lab",
+                "-keyout", folder/"rootkey", "-out", root)
         run("req", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={names[0]}", "-keyout", key, "-out", folder/"csr")
-        (folder/"ext").write_text("subjectAltName=" + ",".join(f"DNS:{n}" for n in names) + "\nbasicConstraints=CA:FALSE\n")
-        run("x509", "-req", "-in", folder/"csr", "-CA", root, "-CAkey", folder/"rootkey", "-CAcreateserial",
+        sans = [f"DNS:{n}" for n in names] + ([f"IP:{ip}"] if ip else [])
+        (folder/"ext").write_text("subjectAltName=" + ",".join(sans) + "\nbasicConstraints=CA:FALSE\n")
+        run("x509", "-req", "-in", folder/"csr", "-CA", root, "-CAkey", root.parent/"rootkey", "-CAcreateserial",
             "-days", "10", "-extfile", folder/"ext", "-out", cert)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
@@ -334,22 +338,15 @@ class Egress(unittest.TestCase):
             except OSError:
                 pass
             conn.close()
-        def tls(*names, ip=None):
-            folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-            sans = ",".join([f"DNS:{n}" for n in names] + ([f"IP:{ip}"] if ip else []))
-            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "10", "-subj", "/CN=leaf",
-                            "-addext", "subjectAltName=" + sans, "-addext", "basicConstraints=critical,CA:FALSE",
-                            "-keyout", folder/"key", "-out", folder/"cert"], stderr=subprocess.DEVNULL, check=True)
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(folder/"cert", folder/"key")
-            return context
-        self.start()
+        root, _ = self.certificate("trusted.test")
+        tls = lambda *names, ip=None: self.certificate(*names, ip=ip, root=root)[1]
+        self.start(SSL_CERT_FILE=str(root))
         cases = [
             ("http://nothing.invalid/x", "dial tcp: lookup nothing.invalid: no such host"),
             ("http://127.0.0.1:1/x", "dial tcp 127.0.0.1:1: connect: connection refused"),
             (f"http://127.0.0.1:{listen(silent)}/x", "context deadline exceeded"),
             (f"http://127.0.0.1:{listen(close)}/x", "EOF"),
-            (f"https://localhost:{listen(ok, tls('localhost'))}/x",
+            (f"https://localhost:{listen(ok, self.certificate('localhost')[1])}/x",
              "tls: failed to verify certificate: x509: certificate signed by unknown authority"),
             (f"https://127.0.0.1:{listen(ok, tls('localhost'))}/x",
              "tls: failed to verify certificate: x509: cannot validate certificate for 127.0.0.1 because it doesn't contain any IP SANs"),
@@ -422,7 +419,7 @@ class Egress(unittest.TestCase):
             site.seen.clear()
             headers = {"Host": host} if host else {}
             result = self.probe(dict(url=base+"/r0", followRedirects=True, headers=headers))
-            self.assertEqual((result["status"], result["errorMessage"]), ("down", 'Get "/r10": stopped after 10 redirects'))
+            self.assertEqual((result["status"], result["errorMessage"]), ("down", f'Get "{base}/r10": stopped after 10 redirects'))
             self.assertEqual(len(site.seen), 10)
         site.routes = {"/scheme": (302, "ftp://files.test/x", b"")}
         result = self.probe(dict(url=base+"/scheme", method="POST", followRedirects=True))

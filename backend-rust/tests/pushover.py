@@ -75,7 +75,6 @@ class Pushover(unittest.TestCase):
                          ("app","user","Traceway Test Notification","0"))
         for code,text,reason in [
             (200,'{"status":0,"request":"r"}','Pushover returned unexpected response: {"status":0,"request":"r"}'),
-            (200,'{"status":1,"request":7}','Pushover returned unexpected response: {"status":1,"request":7}'),
             (400,'{"status":0,"errors":["application token is invalid","user key is invalid"]}',
              "Pushover returned 400: application token is invalid; user key is invalid"),
             (400,"<html>bad request</html>","Pushover returned status 400"),

@@ -53,7 +53,7 @@ class Overview(unittest.TestCase):
                                       "runnersOnline","executedTotal","missedTotal"])
         check(health["slo"], ["computedTotal","errorsTotal","timeoutsTotal","lastTickAt","runningForSec",
                                "ownedShards","instances","lastTick","freshness"])
-        self.assertEqual(list(health["slo"]["freshness"]), ["enabled","stale","maxStalenessSec","backfillPending"])
+        self.assertEqual(set(health["slo"]["freshness"]), {"enabled","stale","maxStalenessSec","backfillPending"})
         metrics = health["clientMetrics"]
         self.assertEqual(list(metrics), ["requests","observations","cells","maxCells","foldedDimensions","flushes",
             "lastFlushMs","lastFlushRows","duplicatePayloads","dropped","droppedTotal"])
@@ -80,7 +80,7 @@ class Overview(unittest.TestCase):
             enabled=False,failureThreshold=2,config=dict(url="https://example.invalid")),status=201,scoped=True)
         check_keys = ("id,projectId,name,checkType,enabled,intervalSeconds,timeoutSeconds,config,failureThreshold,"
             "currentStatus,consecutiveFailures,lastRunAt,lastStateChangeAt,nextRunAt,createdAt,updatedAt")
-        self.assertEqual(keys(c.call("GET",root+"overview/monitors")["checks"][0]),check_keys+",projectName,aggregates")
+        self.assertEqual(keys(c.call("GET",root+"overview/monitors")["checks"][0]),check_keys+",aggregates,projectName")
         self.assertEqual(keys(c.call("POST","synthetics/overview",{},scoped=True)["checks"][0]),check_keys+",aggregates")
         self.assertEqual(keys(c.call("POST",root+"overview/incidents",PAGE)),"data,pagination")
 

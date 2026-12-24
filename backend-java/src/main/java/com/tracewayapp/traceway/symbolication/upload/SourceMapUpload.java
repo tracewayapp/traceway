@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.symbolication.upload;
 
 import com.tracewayapp.traceway.http.multipart.MultipartForm;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.storage.ObjectStore;
 
 import java.io.IOException;
@@ -21,7 +23,7 @@ import java.util.concurrent.Semaphore;
  * Where two files want the same key, the later one of the form is what stays.
  */
 final class SourceMapUpload {
-    private static final int CONCURRENCY = 8;
+    static final int CONCURRENCY = 8;
     private static final int BUDGET_BYTES = 128 << 20;
     /** Shared by all uploads, so parallel ones cannot multiply how many file bytes are held in memory. */
     private static final Semaphore BUDGET = new Semaphore(BUDGET_BYTES, true);
@@ -48,10 +50,10 @@ final class SourceMapUpload {
             List<Future<?>> results = new ArrayList<>();
             for (int i = 0; i < files.size(); i++) {
                 int index = i;
-                results.add(workers.submit(() -> {
+                results.add(workers.submit(Monitoring.inherit(() -> {
                     storeFile(index, files.get(index));
                     return null;
-                }));
+                })));
             }
             for (Future<?> result : results) {
                 result.get();
@@ -75,11 +77,12 @@ final class SourceMapUpload {
             if (failed) {
                 return;
             }
-            byte[] data = file.read();
-            write(index, file.name(), data);
-            String debugId = DebugIds.extract(file.name(), data);
+            byte[] data = read(file);
+            write("sourcemap.write_file", index, file.name(), data);
+            String debugId = debugId(file.name(), data);
             if (!debugId.isEmpty()) {
-                write(index, file.name().endsWith(".map") ? DebugIds.mapName(debugId) : DebugIds.bundleName(debugId), data);
+                write("sourcemap.write_debug_id_alias", index,
+                        file.name().endsWith(".map") ? DebugIds.mapName(debugId) : DebugIds.bundleName(debugId), data);
             }
         } catch (IOException | RuntimeException e) {
             failed = true;
@@ -89,16 +92,34 @@ final class SourceMapUpload {
         }
     }
 
-    private void write(int index, String name, byte[] data) throws IOException {
+    private static byte[] read(MultipartForm.File file) throws IOException {
+        try (TracedSpan span = Monitoring.startSpan("sourcemap.read_file")) {
+            byte[] data = file.read();
+            span.set("upload.bytes", data.length);
+            return data;
+        }
+    }
+
+    private static String debugId(String name, byte[] data) {
+        try (TracedSpan _ = Monitoring.startSpan("sourcemap.extract_debug_id")) {
+            return DebugIds.extract(name, data);
+        }
+    }
+
+    private void write(String spanName, int index, String name, byte[] data) throws IOException {
         String key = SymbolKeys.sourceMap(projectId, name);
         Written written = writes.computeIfAbsent(key, k -> new Written());
         synchronized (written) {
             if (written.index > index) {
                 return;
             }
-            store.write(key, data);
+            try (TracedSpan _ = Monitoring.startSpan(spanName).set("upload.bytes", data.length)) {
+                store.write(key, data);
+            }
             written.index = index;
-            UploadListener.get().sourceMapStored(projectId, name);
+            try (TracedSpan _ = Monitoring.startSpan("sourcemap.invalidate_cache")) {
+                UploadListener.get().sourceMapStored(projectId, name);
+            }
             stored.add(name);
         }
     }

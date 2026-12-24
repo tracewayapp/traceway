@@ -39,6 +39,11 @@ public final class ReadDeadline {
         return END.isBound() && END.get() - System.nanoTime() <= 0;
     }
 
+    /** What is left of the deadline, null without one. */
+    static Duration left() {
+        return END.isBound() ? Duration.ofNanos(Math.max(END.get() - System.nanoTime(), 1)) : null;
+    }
+
     static void check() {
         if (passed()) {
             throw new DeadlineExceededException(null);

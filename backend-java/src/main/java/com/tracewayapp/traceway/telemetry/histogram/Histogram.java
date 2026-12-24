@@ -60,6 +60,22 @@ public final class Histogram {
         return h;
     }
 
+    /** Restores a stored row whose buckets are two arrays, as ClickHouse keeps them. */
+    public static Histogram restore(double count, double sum, double min, double max, double zero, List<Integer> indexes,
+                                    double[] counts, double weightSquares) {
+        Histogram h = new Histogram();
+        h.count = count;
+        h.sum = sum;
+        h.min = min;
+        h.max = max;
+        h.zero = zero;
+        h.weightSquares = weightSquares;
+        for (int i = 0; i < Math.min(indexes.size(), counts.length); i++) {
+            h.buckets.put(indexes.get(i), counts[i]);
+        }
+        return h;
+    }
+
     /**
      * A finer source is merged down exactly (bucket i at scale s lies inside bucket i>>(s-3)); a coarser one goes to the
      * stored bucket in the middle of each source bucket, which is as precise as the source allows.

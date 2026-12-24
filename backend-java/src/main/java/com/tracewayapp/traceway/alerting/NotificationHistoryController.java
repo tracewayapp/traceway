@@ -36,10 +36,10 @@ final class NotificationHistoryController {
             c.json(400, GoJson.error("Invalid toDate format"));
             return;
         }
-        int page = r.pagination.page();
+        long page = r.pagination.page();
         int size = r.pagination.pageSize();
         FiredNotificationRepository.History found = FiredNotificationRepository.get()
-                .findByProject(AuthContext.projectId(c), page, size, r.search, from, to);
+                .findByProject(AuthContext.projectId(c), Math.clamp(page, 1, Integer.MAX_VALUE), size, r.search, from, to);
         c.json(200, new Pagination.Response<>(found.items(), Pagination.of(page, size, found.total())));
     }
 

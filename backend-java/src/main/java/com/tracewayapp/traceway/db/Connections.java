@@ -102,7 +102,12 @@ public final class Connections {
         hc.setConnectionInitSql("SET TIME ZONE 'UTC'");
         hc.setPoolName("postgres");
         hc.setMaximumPoolSize(25);
-        hc.setConnectionTimeout(TimeUnit.MINUTES.toMillis(10));
+        // How often InstrumentedDataSource looks whether a caller waits for a busy pool or for a server that is gone.
+        hc.setConnectionTimeout(250);
+        // Hikari would otherwise derive the driver's limit for one connection attempt from that.
+        hc.addDataSourceProperty("loginTimeout", "60");
+        // Hikari trusts a connection used in the last 500 ms, so a server that restarted within them would fail requests.
+        System.setProperty("com.zaxxer.hikari.aliveBypassWindowMs", "0");
         return new Database("main", Dialect.POSTGRES, new InstrumentedDataSource(new HikariDataSource(hc), Dialect.POSTGRES, "main"),
                 Database.TimeText.NATIVE);
     }

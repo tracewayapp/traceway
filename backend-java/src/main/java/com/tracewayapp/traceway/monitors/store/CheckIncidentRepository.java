@@ -33,7 +33,7 @@ public interface CheckIncidentRepository {
     List<OrgIncident> findRecentByOrganization(Handle tx, int organizationId, Instant since, int limit);
 
     /** The page's own incidents and those of its checks, newest first. */
-    List<OrgIncident> findByStatusPage(Handle tx, int statusPageId, List<Integer> checkIds, int limit, int offset);
+    List<OrgIncident> findByStatusPage(Handle tx, int statusPageId, List<Integer> checkIds, int limit, long offset);
 
     int countByStatusPage(Handle tx, int statusPageId, List<Integer> checkIds);
 
@@ -46,7 +46,7 @@ public interface CheckIncidentRepository {
      */
     record Filter(int organizationId, String search, Instant from, Instant to) {}
 
-    List<OrgIncident> findByOrganization(Handle tx, Filter filter, int limit, int offset);
+    List<OrgIncident> findByOrganization(Handle tx, Filter filter, int limit, long offset);
 
     int countByOrganization(Handle tx, Filter filter);
 

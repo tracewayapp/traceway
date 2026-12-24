@@ -16,6 +16,7 @@ import com.tracewayapp.traceway.middleware.RateLimit;
 import com.tracewayapp.traceway.middleware.Transactional;
 import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.slo.Slos;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseHistogramReads;
 import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
 import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
@@ -35,6 +36,8 @@ public final class DashboardsModule implements Module {
         Repositories.register(SavedFilterRepository.class, new SqlSavedFilterRepository());
         if (Db.storage() != Storage.PGCH) {
             Repositories.register(HistogramReads.class, new EmbeddedHistogramReads(EmbeddedDialect.of(Db.storage())));
+        } else {
+            Repositories.register(HistogramReads.class, new ClickHouseHistogramReads());
         }
         ProjectHooks.addAfterInsert(TemplateInstaller::ensureBrowserDefault);
         ProjectHooks.addPopulateDashboards(TemplateInstaller::populateDefaults);

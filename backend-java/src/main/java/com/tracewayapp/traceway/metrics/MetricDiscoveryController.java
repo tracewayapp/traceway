@@ -8,6 +8,8 @@ import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.telemetry.read.DiscoveredMetric;
@@ -16,6 +18,7 @@ import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.http.Failed;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,6 +30,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /** Which metrics, tags and instances a project or an organization has. */
 public final class MetricDiscoveryController {
@@ -48,8 +52,17 @@ public final class MetricDiscoveryController {
     public static void metrics(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         Window window = window(c, projectId);
-        Collection<DiscoveredMetric> found = discover(window, MetricReads.get().discover(window));
+        List<DiscoveredMetric> points = Failed.to("discover metrics",
+                () -> traced("discover metrics", () -> MetricReads.get().discover(window)));
+        Collection<DiscoveredMetric> found = merged(points,
+                Failed.to("discover distribution metrics", () -> HistogramReads.get().discover(window)));
         c.json(200, GoJson.h("metrics", describe(projectId, found)));
+    }
+
+    private static <T> T traced(String span, Supplier<T> read) {
+        try (TracedSpan _ = Monitoring.startSpan(span)) {
+            return read.get();
+        }
     }
 
     private static Window window(Ctx c, UUID projectId) {
@@ -71,10 +84,10 @@ public final class MetricDiscoveryController {
      * The point metrics with the distributions added. A name that has both (points of an earlier release) is listed once, as
      * the distribution.
      */
-    private static Collection<DiscoveredMetric> discover(Window window, List<DiscoveredMetric> points) {
+    private static Collection<DiscoveredMetric> merged(List<DiscoveredMetric> points, List<DiscoveredMetric> distributions) {
         TreeMap<String, DiscoveredMetric> byName = new TreeMap<>();
         points.forEach(m -> byName.put(m.name(), m));
-        HistogramReads.get().discover(window).forEach(m -> byName.put(m.name(), m));
+        distributions.forEach(m -> byName.put(m.name(), m));
         return byName.values();
     }
 
@@ -93,7 +106,9 @@ public final class MetricDiscoveryController {
     }
 
     public static void instances(Ctx c) {
-        c.json(200, GoJson.h("instances", MetricReads.get().servers(window(c, AuthContext.projectId(c)))));
+        Window window = window(c, AuthContext.projectId(c));
+        c.json(200, GoJson.h("instances", Failed.to("discover instances",
+                () -> traced("discover instances", () -> MetricReads.get().servers(window)))));
     }
 
     public static void tagValues(Ctx c) {
@@ -104,8 +119,10 @@ public final class MetricDiscoveryController {
             return;
         }
         Window window = lastWeek(AuthContext.projectId(c));
-        TreeSet<String> values = new TreeSet<>(MetricReads.get().tagValues(window, name, key));
-        values.addAll(HistogramReads.get().tagValues(window, name, key));
+        TreeSet<String> values = new TreeSet<>(Failed.to("discover tag values",
+                () -> traced("discover tag values: " + name + "." + key,
+                        () -> MetricReads.get().tagValues(window, name, key))));
+        values.addAll(Failed.to("discover dimension values", () -> HistogramReads.get().tagValues(window, name, key)));
         c.json(200, GoJson.h("values", List.copyOf(values)));
     }
 
@@ -122,8 +139,9 @@ public final class MetricDiscoveryController {
             return;
         }
         int userId = AuthContext.userId(c);
-        List<Project> projects = Db.transaction(tx -> OrganizationRepository.get().getUserRole(tx, organizationId, userId).isEmpty()
-                ? null : ProjectRepository.get().findByOrganizationId(tx, organizationId));
+        List<Project> projects = Failed.to("list organization projects", () -> Db.transaction(tx ->
+                OrganizationRepository.get().getUserRole(tx, organizationId, userId).isEmpty()
+                        ? null : ProjectRepository.get().findByOrganizationId(tx, organizationId)));
         if (projects == null) {
             c.json(404, GoJson.error("Organization not found"));
             return;
@@ -143,13 +161,13 @@ public final class MetricDiscoveryController {
         Window window = lastWeek(projectId);
         List<DiscoveredMetric> points;
         try {
-            points = MetricReads.get().discover(window);
+            points = traced("discover metrics: project " + projectId, () -> MetricReads.get().discover(window));
         } catch (RuntimeException e) {
             Log.error("failed to discover metrics for project " + projectId, e);
             return List.of();
         }
         try {
-            return discover(window, points);
+            return merged(points, HistogramReads.get().discover(window));
         } catch (RuntimeException e) {
             Log.error("failed to discover distribution metrics for project " + projectId, e);
             return points;

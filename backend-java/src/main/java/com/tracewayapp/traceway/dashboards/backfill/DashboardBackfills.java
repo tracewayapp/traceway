@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.dashboards.backfill;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.dashboards.TemplateInstaller;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import java.time.Instant;
 import java.util.List;
@@ -22,14 +23,15 @@ public final class DashboardBackfills {
     }
 
     public static void run() throws Exception {
-        int converted = once("dashboards", 824737001, WidgetGroups::convert);
+        int converted = once("dashboards backfill", "dashboards", 824737001, WidgetGroups::convert);
         if (converted > 0) {
             Log.logf("dashboards backfill: converted %d widget group(s) into dashboards", converted);
         }
-        logSources(once("otel-agent-dashboard-sources-v2", 824737006, OtelAgentDashboards::upgradeSources));
-        logSources(once("otel-agent-filesystem-utilization-v1", 824737006, OtelAgentDashboards::fixFilesystemSource));
-        once("browser-project-default-dashboards-v2.1", 824737008, DashboardBackfills::installBrowserDefaults);
-        int moved = once("browser-performance-dashboard-percentiles", 824737007, WebPerformanceDashboards::moveToPercentiles);
+        logSources(once("OTel agent dashboard backfill", "otel-agent-dashboard-sources-v2", 824737006, OtelAgentDashboards::upgradeSources));
+        logSources(once("OTel agent dashboard backfill", "otel-agent-filesystem-utilization-v1", 824737006, OtelAgentDashboards::fixFilesystemSource));
+        once("browser defaults migration", "browser-project-default-dashboards-v2.1", 824737008, DashboardBackfills::installBrowserDefaults);
+        int moved = once("Web Performance dashboard backfill", "browser-performance-dashboard-percentiles", 824737007,
+                WebPerformanceDashboards::moveToPercentiles);
         if (moved > 0) {
             Log.logf("Backfill: moved %d Web Performance dashboard(s) to percentiles", moved);
         }
@@ -38,6 +40,15 @@ public final class DashboardBackfills {
     private static void logSources(int updated) {
         if (updated > 0) {
             Log.logf("Backfill: updated the widget sources of %d OTel agent dashboard(s)", updated);
+        }
+    }
+
+    /** @param title what the error that stops the start names */
+    private static int once(String title, String name, int lock, Work work) {
+        try {
+            return once(name, lock, work);
+        } catch (Exception e) {
+            throw Failed.at(title + " failed", e);
         }
     }
 

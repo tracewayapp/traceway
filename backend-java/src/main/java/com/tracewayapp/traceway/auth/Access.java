@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.projects.ProjectRepository;
+import com.tracewayapp.traceway.util.GoFormat;
 
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -86,7 +87,7 @@ public final class Access {
                 c.abortWithStatus(401);
                 return;
             }
-            Integer organizationId = AgentGate.parseInt(c.param("organizationId"));
+            Integer organizationId = GoFormat.atoi(c.param("organizationId"));
             if (organizationId == null) {
                 c.abortWithStatusJson(400, GoJson.error("Invalid organization ID"));
                 return;

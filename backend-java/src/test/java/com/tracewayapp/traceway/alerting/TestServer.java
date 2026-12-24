@@ -55,6 +55,12 @@ public final class TestServer {
         project = Db.transaction(tx -> ProjectRepository.get().createWithOrganization(tx, "HS API", "gin", organization).id());
     }
 
+    /** Before the temporary directory goes: an open database puts files back while it is being deleted. */
+    public static void close() throws Exception {
+        Db.main().close();
+        Db.telemetry().close();
+    }
+
     private int user(String email, String name) {
         return Db.transaction(tx -> {
             int id = UserRepository.get().create(tx, email, name, "x").id();

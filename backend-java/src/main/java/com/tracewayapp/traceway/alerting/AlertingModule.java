@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Refusal;
@@ -48,6 +49,10 @@ public final class AlertingModule implements Module {
             Repositories.register(FiredNotificationRepository.class, new EmbeddedFiredNotificationRepository(RowWriter.of(Db.storage())));
             Repositories.register(AlertReads.class, new EmbeddedAlertReads(EmbeddedDialect.of(Db.storage())));
             Repositories.register(IssueArchive.class, new EmbeddedIssueArchive());
+        } else {
+            Repositories.register(FiredNotificationRepository.class, new ClickHouseFiredNotificationRepository());
+            Repositories.register(AlertReads.class, new ClickHouseAlertReads());
+            Repositories.register(IssueArchive.class, (projectId, hashes) -> ExceptionReads.get().archive(projectId, hashes));
         }
         ProjectHooks.addBeforeDelete(Outbox::cancelForProject);
         Drain.configure(Dispatch::send, Dispatch::onDelivered);

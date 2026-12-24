@@ -19,12 +19,11 @@ public final class GoFormat {
         return Double.doubleToRawLongBits(v) < 0 ? "-" + s : s;
     }
 
-    /** {@code strconv.Atoi}, or null when it fails. A number no id can have reads as -1. */
+    /** {@code strconv.Atoi}, or null when it fails. One past 32 bits becomes the nearest there is, which no id has. */
     public static Integer atoi(String s) {
         try {
-            long v = Long.parseLong(s);
-            return v == (int) v ? (int) v : -1;
-        } catch (NumberFormatException e) {
+            return Math.clamp(GoInt.parse(s, 10), Integer.MIN_VALUE, Integer.MAX_VALUE);
+        } catch (GoInt.NumberException e) {
             return null;
         }
     }

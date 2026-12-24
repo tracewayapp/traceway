@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.Definition;
 import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.metrics.MetricQueries;
@@ -44,7 +45,7 @@ final class EmbedController {
         Instant expiresAt = options.expiry();
         EmbedView view = options.view(c.queryArray("timeframe"));
         UUID projectId = AuthContext.projectId(c);
-        DashboardRepository.get().findApplied(Db.tx(c), projectId, id)
+        Failed.to("load dashboard " + id + " for embedding", () -> DashboardRepository.get().findApplied(Db.tx(c), projectId, id))
                 .orElseThrow(() -> new Refusal(404, "Dashboard is not applied to this project"));
         EmbedLink link = new EmbedLink(id, projectId, view, expiresAt, options.rolling());
         String token = link.token();
@@ -60,8 +61,8 @@ final class EmbedController {
         if (link == null) {
             throw new Refusal(401, "Invalid or expired dashboard link");
         }
-        Dashboard dashboard = Db.transaction(tx ->
-                DashboardRepository.get().findApplied(tx, link.projectId(), link.dashboardId()).orElse(null));
+        Dashboard dashboard = Failed.to("load embedded dashboard " + link.dashboardId(), () -> Db.transaction(tx ->
+                DashboardRepository.get().findApplied(tx, link.projectId(), link.dashboardId()).orElse(null)));
         if (dashboard == null) {
             throw new Refusal(404, "Dashboard is no longer available");
         }

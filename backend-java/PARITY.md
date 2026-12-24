@@ -121,7 +121,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | DiscardOversizedReport | done | ingest.IngestMiddleware |
 | ingest_prefetch, ingest_admission, use_gzip_decompress | done | ingest.BodyPrefetch, AdmissionGate, IngestBody. A request waiting for a slot does not notice its client leaving |
 | use_runner_auth | done | monitors.RunnerAuth |
-| use_setup_auth | todo | agentauth.SetupAuth (denies everything) |
+| use_setup_auth | done | agentauth.SetupAuth |
 | self_monitoring | done | monitoring.SelfMonitoring |
 
 ## Subsystems and workers

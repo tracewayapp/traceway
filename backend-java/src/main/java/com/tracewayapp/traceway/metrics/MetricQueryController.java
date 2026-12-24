@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.metrics;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
@@ -43,8 +44,8 @@ public final class MetricQueryController {
         MetricQueryRequest.requireRange(req.from, req.to);
         MetricQueryRequest.requireFewFilters(req.tagFilters);
         Window window = new Window(AuthContext.projectId(c), req.from, req.to);
-        c.json(200, GoJson.h("exemplars", HistogramReads.get().exemplars(window, req.name,
-                req.tagFilters == null ? Map.of() : req.tagFilters, EXEMPLARS)));
+        c.json(200, GoJson.h("exemplars", Failed.to("load exemplars of " + req.name, () -> HistogramReads.get()
+                .exemplars(window, req.name, req.tagFilters == null ? Map.of() : req.tagFilters, EXEMPLARS))));
     }
 
     public static void updateRegistry(Ctx c) {
@@ -58,7 +59,7 @@ public final class MetricQueryController {
         }
         UUID projectId = AuthContext.projectId(c);
         MetricRegistryRepository registry = MetricRegistryRepository.get();
-        RegisteredMetric updated = Db.transaction(tx -> {
+        RegisteredMetric updated = Failed.to("update metric registry", () -> Db.transaction(tx -> {
             RegisteredMetric entry = registry.findByProjectAndName(tx, projectId, req.name);
             if (entry == null) {
                 return null;
@@ -70,7 +71,7 @@ public final class MetricQueryController {
                     entry.createdAt());
             registry.update(tx, edited);
             return edited;
-        });
+        }));
         if (updated == null) {
             c.json(404, GoJson.error("metric not found in registry"));
         } else {

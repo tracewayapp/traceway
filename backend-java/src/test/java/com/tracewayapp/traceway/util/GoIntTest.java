@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
@@ -32,5 +33,19 @@ class GoIntTest {
         assertEquals("strconv.ParseUint: parsing \"-1\": invalid syntax",
                 assertThrows(GoInt.NumberException.class, () -> GoInt.parseUnsigned("-1", 10)).getMessage());
         assertThrows(GoInt.NumberException.class, () -> GoInt.parseUnsigned("10000000000000000", 16));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"99999999999999999999, 9223372036854775807", "-99999999999999999999, -9223372036854775808", "ten, 0"})
+    void keepsTheNumberGoReturnsBesideTheError(String text, long nearest) {
+        assertEquals(nearest, assertThrows(GoInt.NumberException.class, () -> GoInt.parse(text, 10)).nearest());
+    }
+
+    @Test
+    void idsPast32BitsMatchNoRow() {
+        assertEquals(42, GoFormat.atoi("+42"));
+        assertEquals(Integer.MAX_VALUE, GoFormat.atoi("3000000000"));
+        assertNull(GoFormat.atoi("9223372036854775808"));
+        assertNull(GoFormat.atoi("\u0661"));
     }
 }

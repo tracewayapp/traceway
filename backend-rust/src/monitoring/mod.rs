@@ -38,8 +38,6 @@ pub use pool::Pool;
 pub use pool::{TELEMETRY_POOL, telemetry_reads};
 pub use request::Reporter;
 pub use span::{ClientSpan, attr, blocking, request_attr, scoped, span, spanned, start_span};
-#[cfg(feature = "pgch")]
-pub use task::Task;
 pub use task::task;
 pub use wire::{now, string};
 

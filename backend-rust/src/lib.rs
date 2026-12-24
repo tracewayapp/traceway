@@ -25,6 +25,7 @@ mod database;
 mod details;
 mod device;
 mod dotenv;
+mod environment;
 mod error;
 pub mod ext;
 mod filters;

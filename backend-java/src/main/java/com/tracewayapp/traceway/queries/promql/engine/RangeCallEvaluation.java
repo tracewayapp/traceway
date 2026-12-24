@@ -136,11 +136,11 @@ final class RangeCallEvaluation {
         if (query.options.typeAndUnitLabels()) {
             String type = metric.get("__type__");
             if (!type.equals("counter") && !type.equals("histogram")) {
-                query.annotations.add(Annotation.possiblyNoCounterType(metricName, type, call.args.getFirst().range()));
+                query.annotations.add(Annotation.possiblyNoCounterType(metricName, type, RangeCall.position(call, 0)));
             }
         } else if (!metricName.endsWith("_total") && !metricName.endsWith("_sum")
             && !metricName.endsWith("_count") && !metricName.endsWith("_bucket")) {
-            query.annotations.add(Annotation.possiblyNoCounter(metricName, call.args.getFirst().range()));
+            query.annotations.add(Annotation.possiblyNoCounter(metricName, RangeCall.position(call, 0)));
         }
     }
 

@@ -66,7 +66,7 @@ impl Template {
         self,
         db: &Connection,
         organization: i64,
-        user: i64,
+        user: Option<i64>,
         project: &str,
     ) -> Result<Board> {
         let mut name = cut_name(&self.name);
@@ -167,7 +167,7 @@ pub fn install(
         input.project_ids,
         project,
     )?;
-    let board = template.install(&tx, destination.organization, user.id, "")?;
+    let board = template.install(&tx, destination.organization, Some(user.id), "")?;
     board.apply(&tx, user.id, &destination.projects)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(board.summary())))
@@ -198,9 +198,21 @@ pub fn populate(
     let Some(key) = default_key(framework) else {
         return Ok(vec![]);
     };
-    let board = Template::find(db, key)?.install(db, organization, user, name)?;
+    let board = Template::find(db, key)?.install(db, organization, Some(user), name)?;
     board.apply(db, user, [&project.to_owned()])?;
     Ok(vec![board.summary()])
+}
+
+/// Gives a project a dashboard that nobody asked for.
+pub fn add(
+    db: &Connection,
+    organization: i64,
+    project: &str,
+    project_name: &str,
+    key: &str,
+) -> Result<()> {
+    let board = Template::find(db, key)?.install(db, organization, None, project_name)?;
+    board.show(db, project)
 }
 
 pub fn populate_defaults(

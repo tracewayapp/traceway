@@ -256,14 +256,20 @@ impl Board {
                 ));
             }
             check_project_writer(db, user, project)?;
-            db.execute(
-                "INSERT INTO project_dashboards(project_id,dashboard_id,position,created_at)
-                VALUES(?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM project_dashboards
-                    WHERE project_id=?),?)
-                ON CONFLICT(project_id,dashboard_id) DO NOTHING",
-                params![project, self.id, project, now()],
-            )?;
+            self.show(db, project)?;
         }
+        Ok(())
+    }
+
+    /// Adds the dashboard to a project of its organization, as the last tab.
+    pub fn show(&self, db: &Connection, project: &str) -> Result<()> {
+        db.execute(
+            "INSERT INTO project_dashboards(project_id,dashboard_id,position,created_at)
+            VALUES(?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM project_dashboards
+                WHERE project_id=?),?)
+            ON CONFLICT(project_id,dashboard_id) DO NOTHING",
+            params![project, self.id, project, now()],
+        )?;
         Ok(())
     }
 
@@ -290,7 +296,7 @@ impl Board {
 }
 
 impl Draft {
-    pub fn create(self, db: &Connection, user: i64) -> Result<Board> {
+    pub fn create(self, db: &Connection, user: Option<i64>) -> Result<Board> {
         let name = check_name(&self.name)?;
         if named(db, self.organization, &name)?.is_some() {
             return Err(name_taken());

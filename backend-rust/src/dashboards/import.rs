@@ -172,5 +172,5 @@ fn add(db: &Connection, user: i64, mut draft: Draft) -> Result<Board> {
                 draft.name
             ))
         })?;
-    draft.create(db, user)
+    draft.create(db, Some(user))
 }

@@ -414,8 +414,7 @@ def server(binary, directory):
     env = dict(PATH=os.environ["PATH"], HOME=str(directory), PORTS=str(port), JWT_SECRET=SECRET, APP_BASE_URL=f"http://127.0.0.1:{port}",
                SQLITE_PATH=str(directory / "traceway.db"), STORAGE_PATH=str(directory / "storage"), SQLITE_RETENTION_DAYS="0",
                TRUSTED_PROXIES="127.0.0.1")
-    if "JAVA_HOME" in os.environ:
-        env["JAVA_HOME"] = os.environ["JAVA_HOME"]
+    env |= {name: os.environ[name] for name in ("JAVA_HOME", "DUCKDB_MEMORY_LIMIT") if name in os.environ}
     with open(directory / "server.log", "ab") as log:
         process = subprocess.Popen([str(Path(binary).resolve())], env=env, cwd=directory, stdout=log, stderr=subprocess.STDOUT)
     connection = HTTPConnection("127.0.0.1", port, timeout=60)
@@ -457,13 +456,23 @@ def register(connection):
 
 # ---- what they stored
 
+def duckdb(path, sql):
+    """Rows of a DuckDB file nobody has open, through the duckdb command."""
+    env = {k: v for k, v in os.environ.items() if k != "AI_AGENT"}
+    out = subprocess.run(["duckdb", "-json", str(path), sql], env=env, check=True, capture_output=True, text=True).stdout
+    return json.loads(out) if out.strip() else []
+
+
 class Stored:
     def __init__(self, directory, started, ended):
         self.directory = directory
         self.window = (started - 60, ended + 60)
         self.tables = {}
         self.columns = {}
-        self._read(directory / "traceway_telemetry.db", None)
+        if (directory / "traceway_telemetry.duckdb").exists():
+            self._read_duckdb(directory / "traceway_telemetry.duckdb")
+        else:
+            self._read(directory / "traceway_telemetry.db", None)
         self._read(directory / "traceway.db", {"metric_registry"})
         self.files = {}
         root = directory / "storage"
@@ -482,6 +491,18 @@ class Stored:
                 self.columns[name] = [c[0] for c in rows.description]
                 self.tables[name] = rows.fetchall()
         db.close()
+
+    def _read_duckdb(self, path):
+        columns = {}
+        for column in duckdb(path, "SELECT table_name, column_name, data_type FROM duckdb_columns() WHERE NOT internal ORDER BY table_name, column_index"):
+            if "migration" not in column["table_name"]:
+                columns.setdefault(column["table_name"], []).append((column["column_name"], column["data_type"]))
+        for name, found in columns.items():
+            read = ", ".join(f'hex("{c}") AS "{c}"' if kind == "BLOB" else f'"{c}"' for c, kind in found)
+            blobs = {c for c, kind in found if kind == "BLOB"}
+            self.columns[name] = [c for c, _ in found]
+            self.tables[name] = [tuple(bytes.fromhex(v) if c in blobs and v is not None else v for c, v in row.items())
+                                 for row in duckdb(path, f'SELECT {read} FROM "{name}"')]
 
     def ids(self):
         found = set()

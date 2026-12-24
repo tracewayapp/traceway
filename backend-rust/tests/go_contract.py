@@ -42,6 +42,10 @@ def run():
     data=data.replace('func TestMain(', 'var stopServer=func(){}\nfunc TestMain(')
     data=data.replace('os.Exit(code)','stopServer()\n    os.Exit(code)').replace('os.Exit(1)','stopServer()\n    os.Exit(1)')
     data=data[:data.index('cliBin = filepath.Join(tmp,')] + SWITCH + data[data.index('xdgConfig, err ='):]
+    # A record without attributes has {} here, which Go answers as null.
+    schema='string(want) != got'
+    assert schema in data
+    data=data.replace(schema,'strings.ReplaceAll(string(want), "ttributes: null", "ttributes: object{}") != got')
     if (root/'storage').exists():
         raise RuntimeError('Contract fixture directory already in use')
     with tempfile.TemporaryDirectory() as tmp:

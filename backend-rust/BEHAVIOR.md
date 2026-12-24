@@ -12,7 +12,7 @@ The two share their routes, JSON fields, stored formats, hashes, tokens and envi
 | Bodies | A body must be one JSON object. Keys match exactly, a top-level `null` member counts as left out, and nothing may follow the object. The error says what is wrong and where. Nesting stops at 128 levels, in protobuf at 100. |
 | Order of checks | A malformed body or id answers 400 before anything is looked up. An id that is 0 or negative is simply not found. |
 | Dates | A list without `fromDate` starts at the beginning. One without `toDate` answers 400. |
-| Empty lists | `[]`, never `null`. |
+| Nothing there | An empty list is `[]` and a record without attributes has `{}`, never `null`. |
 | CORS | A preflight answers 200 and lists header names in lower case. |
 | Encodings | Uploads may be gzipped or plain. Text with broken UTF-8 or half a surrogate pair is repaired, not refused. |
 | Limits | A request target over 64 KiB answers 414. `Retry-After` is sent where waiting helps. A query may hold 16 KiB and 250 operators and brackets. |

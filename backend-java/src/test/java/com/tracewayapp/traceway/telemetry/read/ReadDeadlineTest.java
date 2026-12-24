@@ -1,16 +1,21 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 @OnEmbeddedStores
@@ -48,5 +53,40 @@ class ReadDeadlineTest {
                     () -> ReadDeadline.within(Duration.ofMillis(100),
                             () -> ReadDeadline.within(Duration.ofMinutes(5), () -> count(1_000_000_000_000L)))));
         }
+    }
+
+    /** Cancels the query shortly after its read has begun. */
+    static void assertCanceled(Executable read) {
+        for (int i = 0; i < 12; i++) {
+            Interruption query = Interruption.untilCanceled();
+            Thread.startVirtualThread(() -> {
+                LockSupport.parkNanos(20_000_000);
+                query.cancel();
+            });
+            assertThrows(ReadCanceledException.class, () -> ReadDeadline.within(query, () -> {
+                read.execute();
+                return null;
+            }));
+        }
+    }
+
+    @Test
+    void aCanceledQueryStopsItsStatement(@TempDir Path dir) {
+        try (TelemetryDatabase database = new TelemetryDatabase(dir, storage)) {
+            assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+                assertCanceled(() -> count(1_000_000_000_000L));
+                assertCanceled(() -> ReadDeadline.within(Duration.ofMinutes(5), () -> count(1_000_000_000_000L)));
+                assertEquals(List.of(5L), count(5));
+            });
+        }
+    }
+
+    @Test
+    void anEngineInsideTheBlockEndsWithItsQuery() {
+        Interruption query = Interruption.untilCanceled();
+        Interruption engine = ReadDeadline.within(query, () -> ReadDeadline.interruption(Duration.ofSeconds(30)));
+        assertFalse(engine.isCanceled());
+        query.cancel();
+        assertTrue(engine.isCanceled());
     }
 }

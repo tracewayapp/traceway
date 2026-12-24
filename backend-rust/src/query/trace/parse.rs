@@ -7,8 +7,10 @@ mod metrics;
 mod tests;
 
 use super::{
-    ast::{Aggregate, Attribute, Expr, Filter, Intrinsic, Keep, Pipeline, Query, Relation},
-    ast::{Scalar, Source, Spanset, Stage},
+    ast::{
+        Aggregate, Attribute, Expr, Filter, Intrinsic, Keep, Pipeline, Query, Relation, Scalar,
+        Source, Spanset, Stage,
+    },
     lex::{Kind, Token, lex},
     operators::{Arithmetic, Comparison},
     value::Value,

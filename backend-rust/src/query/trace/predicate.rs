@@ -4,8 +4,10 @@
 use std::fmt;
 
 use super::{
-    ast::{Attribute, Expr, Filter, Function, Intrinsic, Keep, Pipeline, Query, Scope, Source},
-    ast::{Spanset, Stage},
+    ast::{
+        Attribute, Expr, Filter, Function, Intrinsic, Keep, Pipeline, Query, Scope, Source,
+        Spanset, Stage,
+    },
     operators::Comparison,
     tree::DEBUG_IDS,
     value::Value,

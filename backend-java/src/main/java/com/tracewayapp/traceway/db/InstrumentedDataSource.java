@@ -75,17 +75,24 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
     }
 
     /**
-     * Waits as long as every connection is in use, like {@code database/sql}, and fails as soon as the server refuses a new
-     * one: Hikari's timeout carries the last failure of a connection, and none when the pool was only busy.
+     * Waits as long as every connection is in use, like {@code database/sql}, and fails once the server refuses new ones:
+     * Hikari's timeout carries the last failure of a connection, and none when the pool was only busy. The failure may be
+     * from before the server came back, so it counts when the next attempt is refused as well.
      */
     private Connection borrow() throws SQLException {
         long deadline = System.nanoTime() + LONGEST_WAIT.toNanos();
+        boolean refusedBefore = false;
         while (true) {
             try {
                 return pool.getConnection();
             } catch (SQLTransientConnectionException e) {
                 if (e.getCause() instanceof SQLException refused && !CONNECTION_DIED.contains(String.valueOf(refused.getSQLState()))) {
-                    throw refused;
+                    if (refusedBefore) {
+                        throw refused;
+                    }
+                    refusedBefore = true;
+                } else {
+                    refusedBefore = false;
                 }
                 if (pool.isClosed() || System.nanoTime() - deadline >= 0) {
                     throw e;

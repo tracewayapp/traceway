@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.alerting.EventAlerts.ReportedException;
 import com.tracewayapp.traceway.db.Repositories;
+import com.tracewayapp.traceway.telemetry.ExceptionOwner;
 import com.tracewayapp.traceway.telemetry.Impact;
 import java.time.Instant;
 import java.util.List;
@@ -61,7 +62,13 @@ interface AlertReads {
 
     Optional<ReportedException> latestException(UUID projectId, String hash);
 
-    Owner owner(ReportedException exception);
+    default Owner owner(ReportedException exception) {
+        if (exception.traceId() == null || exception.spanId() == null) {
+            return Owner.NONE;
+        }
+        ExceptionOwner owner = ExceptionOwner.find(exception.projectId(), exception.traceId(), exception.spanId(), exception.recordedAt());
+        return owner == null ? Owner.NONE : new Owner(owner.traceType(), owner.name());
+    }
 
     /** The summed cost of each conversation since a time. */
     Map<String, Double> conversationCosts(UUID projectId, List<String> conversationIds, Instant since);

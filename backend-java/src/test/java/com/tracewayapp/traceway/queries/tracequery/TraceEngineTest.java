@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.queries.QueryError;
 import com.tracewayapp.traceway.queries.promql.engine.FloatPoints;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
@@ -16,6 +17,7 @@ import com.tracewayapp.traceway.queries.text.GoDuration;
 import com.tracewayapp.traceway.queries.text.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import com.tracewayapp.traceway.queries.tracequery.TraceFixture.TestSpan;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.store.SpanWrite;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,6 +38,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** The cases of Go's engine_sqlite_test.go, metrics_sqlite_test.go and metrics_test.go. */
+@OnEmbeddedStores
 class TraceEngineTest {
     private static final Duration SECOND = Duration.ofSeconds(1);
     private static final Duration FIVE_MINUTES = Duration.ofMinutes(5);
@@ -42,11 +46,21 @@ class TraceEngineTest {
 
     @TempDir
     Path directory;
+    private final Storage storage;
     private TraceFixture traces;
+
+    TraceEngineTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void create() {
-        traces = new TraceFixture(directory);
+        traces = new TraceFixture(directory, storage);
+    }
+
+    @AfterEach
+    void close() {
+        traces.close();
     }
 
     private List<SpanSeries> run(TraceLimits limits, TraceqlQuery query, Instant start, Instant end, Duration step) {

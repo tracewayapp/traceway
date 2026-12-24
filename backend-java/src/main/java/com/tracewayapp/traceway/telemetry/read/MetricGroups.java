@@ -13,10 +13,15 @@ public final class MetricGroups {
     private MetricGroups() {}
 
     static String key(Map<String, String> tags, List<String> groupBy) {
-        if (groupBy.isEmpty()) {
+        return key(groupBy.stream().map(tag -> tags.getOrDefault(tag, "")).toList());
+    }
+
+    /** @param values one of each grouping tag, empty for a series without it */
+    static String key(List<String> values) {
+        if (values.isEmpty()) {
             return ALL;
         }
-        String key = String.join(SEPARATOR, groupBy.stream().map(tag -> tags.getOrDefault(tag, "")).toList());
+        String key = String.join(SEPARATOR, values);
         return key.isEmpty() ? EMPTY : key;
     }
 }

@@ -54,6 +54,10 @@ public final class Main {
         Dns.configure();
         Env.loadDotEnv();
         Config cfg = Config.fromEnv(Storage.fromSystem());
+        if (cfg.storage == Storage.PGCH && System.getProperty("jdk.httpclient.keepalive.timeout") == null) {
+            // ClickHouse closes an idle connection after ten seconds; an insert sent on one that just closed would fail.
+            System.setProperty("jdk.httpclient.keepalive.timeout", "5");
+        }
         String selfMonitoringToken = startSelfMonitoring(cfg.monitoringTracewayURL);
         try {
             Jwt.init(cfg.jwtSecret);

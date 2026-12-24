@@ -5,6 +5,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -56,5 +58,12 @@ class JsonSyntaxTest {
         "2024-01-15T10:30:00+25:00|parsing time \"2024-01-15T10:30:00+25:00\": time zone offset hour out of range"})
     void wordsTimeErrorsAsGo(String text, String message) {
         assertEquals(message, assertThrows(IllegalArgumentException.class, () -> GoJson.parseTime(text)).getMessage());
+    }
+
+    @Test
+    void takesEveryOffsetGoTakes() {
+        assertEquals(Instant.parse("2024-01-14T10:31:00Z"), GoJson.parseTime("2024-01-15T10:30:00+23:59").toInstant());
+        assertEquals(Instant.parse("2024-01-15T16:00:00Z"), GoJson.parseTime("2024-01-15T10:30:00-05:30").toInstant());
+        assertEquals(ZoneOffset.ofHours(2), GoJson.parseTime("2024-01-15T10:30:00+02:00").getOffset());
     }
 }

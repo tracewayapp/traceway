@@ -82,6 +82,18 @@ public final class GoUrl {
         return m;
     }
 
+    /** Whether url.ParseQuery reads every pair without an error. */
+    public static boolean isValidQuery(String query) {
+        try {
+            if (query != null) {
+                queryUnescape(query);
+            }
+            return query == null || query.indexOf(';') < 0;
+        } catch (EscapeException e) {
+            return false;
+        }
+    }
+
     private static boolean shouldEscapePath(char c) {
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
             return false;

@@ -5,7 +5,6 @@ import com.tracewayapp.traceway.telemetry.histogram.HistogramSeries;
 import com.tracewayapp.traceway.telemetry.model.MetricExemplar;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 
 /** The reads over metric_histograms and metric_exemplars. */
 public interface HistogramReads {
@@ -14,21 +13,13 @@ public interface HistogramReads {
     }
 
     /**
-     * One merged histogram per group per interval.
+     * One merged histogram per group per interval. The groups are named the way the series of point metrics are.
      *
      * @param tagFilters an empty value matches rows without the tag
-     * @param group the name of the group a row's dimensions belong to, null to leave the row out before the busiest groups
-     *     are chosen; asked once for each distinct set of dimensions
      * @param maxGroups 0 for no limit
      */
     HistogramSeries.Result query(Window window, String name, int intervalMinutes, Map<String, String> tagFilters,
-                                 Function<Map<String, String>, String> group, int maxGroups);
-
-    /** Grouped and named the way the series of point metrics are. */
-    default HistogramSeries.Result query(Window window, String name, int intervalMinutes, Map<String, String> tagFilters,
-                                         List<String> groupBy, int maxGroups) {
-        return query(window, name, intervalMinutes, tagFilters, dims -> MetricGroups.key(dims, groupBy), maxGroups);
-    }
+                                 List<String> groupBy, int maxGroups);
 
     /** By name, with sorted dimension keys and the type "histogram". */
     List<DiscoveredMetric> discover(Window window);

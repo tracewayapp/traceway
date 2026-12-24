@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.http.binding.Max;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.read.AttributeFilter;
@@ -64,7 +65,7 @@ final class EndpointController {
         }
     }
 
-    record SetSlowEndpointRequest(@Required String endpoint, @Min(0) @Max(0xFFFFFFFFL) long offsetMs, String reason) {}
+    record SetSlowEndpointRequest(@Required String endpoint, @IntSize(IntSize.Type.UINT32) long offsetMs, String reason) {}
 
     record Instances(List<Endpoint> data, EndpointReads.DetailStats stats, Pagination.Info pagination) {}
 

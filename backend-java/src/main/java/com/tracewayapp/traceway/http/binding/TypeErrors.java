@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.json.RawJson;
 
 import java.lang.reflect.RecordComponent;
@@ -17,9 +18,9 @@ import java.util.UUID;
 /** Words the error about a JSON value of the wrong type as Go's decoder does, with the keys as the client wrote them. */
 final class TypeErrors {
     /** Where in the target type a value was headed. */
-    private record Target(JavaType type, GoType named) {
+    private record Target(JavaType type, String named) {
         String shownName() {
-            return named == null ? goName(type) : named.value();
+            return named == null ? goName(type) : named;
         }
 
         /** What a key or an index of this value leads to; null when the type has no such member. */
@@ -27,12 +28,18 @@ final class TypeErrors {
             if (type.isRecordType()) {
                 for (RecordComponent component : type.getRawClass().getRecordComponents()) {
                     if (component.getName().equalsIgnoreCase(segment)) {
-                        return new Target(GoJson.MAPPER.constructType(component.getGenericType()), component.getAnnotation(GoType.class));
+                        return new Target(GoJson.MAPPER.constructType(component.getGenericType()), declaredName(component));
                     }
                 }
                 return null;
             }
             return type.getContentType() == null ? null : new Target(type.getContentType(), null);
+        }
+
+        private static String declaredName(RecordComponent component) {
+            GoType named = component.getAnnotation(GoType.class);
+            IntSize size = component.getAnnotation(IntSize.class);
+            return named != null ? named.value() : size != null ? size.value().goName() : null;
         }
 
         boolean isNumber() {
@@ -69,12 +76,18 @@ final class TypeErrors {
         if (segments.length == 1) {
             return "json: cannot unmarshal " + kind + " into Go value of type " + target.shownName();
         }
-        StringBuilder path = new StringBuilder(root.getRawClass().getSimpleName());
+        StringBuilder path = new StringBuilder(structName(root.getRawClass()));
         for (int i = 1; i < segments.length; i++) {
             path.append('.').append(unescaped(segments[i]));
         }
         String field = parent.type().isCollectionLikeType() ? "" : "Go struct field ";
         return "json: cannot unmarshal " + kind + " into " + field + path + " of type " + target.shownName();
+    }
+
+    /** The name of the decoded Go struct without its package. */
+    private static String structName(Class<?> type) {
+        GoType named = type.getAnnotation(GoType.class);
+        return named == null ? type.getSimpleName() : named.value().substring(named.value().lastIndexOf('.') + 1);
     }
 
     private static String timeError(String text) {

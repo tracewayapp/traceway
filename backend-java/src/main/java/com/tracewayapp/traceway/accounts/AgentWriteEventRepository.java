@@ -18,7 +18,7 @@ public interface AgentWriteEventRepository {
 
     record Page(List<AgentWriteEvent> events, int total) {}
 
-    Page listByOrganization(Handle h, int organizationId, int page, int pageSize);
+    Page listByOrganization(Handle h, int organizationId, long page, int pageSize);
 
     int pruneOlderThan(Handle tx, Instant cutoff);
 
@@ -42,7 +42,7 @@ public interface AgentWriteEventRepository {
                    String path, int statusCode, String createdAt) {}
 
         @Override
-        public Page listByOrganization(Handle h, int organizationId, int page, int pageSize) {
+        public Page listByOrganization(Handle h, int organizationId, long page, int pageSize) {
             int total = h.createQuery("SELECT COUNT(*) FROM agent_write_events WHERE organization_id = :org_id")
                     .bind("org_id", organizationId).mapTo(Integer.class).one();
             List<Row> rows = h.createQuery("""

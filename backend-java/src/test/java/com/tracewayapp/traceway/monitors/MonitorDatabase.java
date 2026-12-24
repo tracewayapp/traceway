@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors;
 
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Db;
@@ -17,7 +18,7 @@ import com.tracewayapp.traceway.monitors.store.SqlCheckIncidentRepository;
 import com.tracewayapp.traceway.monitors.store.SqlCheckRunRepository;
 import com.tracewayapp.traceway.monitors.store.SqlIncidentUpdateRepository;
 import com.tracewayapp.traceway.monitors.store.SqlSyntheticCheckRepository;
-import com.tracewayapp.traceway.monitors.store.SqliteCheckResultRepository;
+import com.tracewayapp.traceway.monitors.store.EmbeddedCheckResultRepository;
 import com.tracewayapp.traceway.monitors.store.SyntheticCheckRepository;
 import com.zaxxer.hikari.HikariDataSource;
 import org.sqlite.SQLiteConfig;
@@ -45,7 +46,7 @@ public final class MonitorDatabase implements AutoCloseable {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
-        Repositories.register(CheckResultRepository.class, new SqliteCheckResultRepository());
+        Repositories.register(CheckResultRepository.class, new EmbeddedCheckResultRepository(EmbeddedDialect.of(Storage.SQLITE)));
         registerMain();
         createProject(project);
     }

@@ -17,12 +17,15 @@ import com.tracewayapp.traceway.middleware.ApiErrors;
 import com.tracewayapp.traceway.middleware.Transactional;
 import com.tracewayapp.traceway.queries.api.LokiApi;
 import com.tracewayapp.traceway.queries.api.PrometheusApi;
+import com.tracewayapp.traceway.queries.logquery.ClickHouseLogStore;
+import com.tracewayapp.traceway.queries.logquery.EmbeddedLogStore;
 import com.tracewayapp.traceway.queries.logquery.LogStore;
-import com.tracewayapp.traceway.queries.logquery.SqliteLogStore;
+import com.tracewayapp.traceway.queries.promquery.ClickHouseMetricStore;
+import com.tracewayapp.traceway.queries.promquery.EmbeddedMetricStore;
 import com.tracewayapp.traceway.queries.promquery.MetricStore;
-import com.tracewayapp.traceway.queries.promquery.SqliteMetricStore;
+import com.tracewayapp.traceway.queries.tracequery.ClickHouseSpanStore;
+import com.tracewayapp.traceway.queries.tracequery.EmbeddedSpanStore;
 import com.tracewayapp.traceway.queries.tracequery.SpanStore;
-import com.tracewayapp.traceway.queries.tracequery.SqliteSpanStore;
 import java.util.List;
 
 /**
@@ -37,10 +40,14 @@ public final class QueriesModule implements Module {
 
     @Override
     public void init(App app) {
-        if (Db.storage() == Storage.SQLITE) {
-            Repositories.register(MetricStore.class, new SqliteMetricStore(Db.telemetry()));
-            Repositories.register(LogStore.class, new SqliteLogStore(Db.telemetry()));
-            Repositories.register(SpanStore.class, new SqliteSpanStore(Db.telemetry()));
+        if (Db.storage() != Storage.PGCH) {
+            Repositories.register(MetricStore.class, EmbeddedMetricStore.of(Db.telemetry()));
+            Repositories.register(LogStore.class, EmbeddedLogStore.of(Db.telemetry()));
+            Repositories.register(SpanStore.class, new EmbeddedSpanStore(Db.telemetry()));
+        } else {
+            Repositories.register(MetricStore.class, new ClickHouseMetricStore());
+            Repositories.register(LogStore.class, new ClickHouseLogStore());
+            Repositories.register(SpanStore.class, new ClickHouseSpanStore());
         }
     }
 

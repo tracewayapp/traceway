@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.storage;
 import com.tracewayapp.traceway.config.Config;
 
 import java.io.IOException;
+import java.time.Duration;
 
 /**
  * Where uploads live ({@code storage.Store}): source maps, session recordings, status page logos, check screenshots.
@@ -20,6 +21,11 @@ public interface ObjectStore {
 
     /** Throws {@link NotFoundException} when there is no such object. */
     byte[] read(String key) throws IOException;
+
+    /** This store, except that all calls to the result together have {@code limit}. The local disk knows no limit. */
+    default ObjectStore within(Duration limit) {
+        return this;
+    }
 
     /** Deleting an object that does not exist succeeds. */
     void delete(String key) throws IOException;

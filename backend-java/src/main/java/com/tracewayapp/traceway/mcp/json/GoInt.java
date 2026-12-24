@@ -5,7 +5,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-/** An integer narrower than Go's {@code int}: its schema carries the bounds, and decoding enforces them. */
+/** An integer of another type than Go's {@code int}: its schema carries the bounds, and decoding enforces them. */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.RECORD_COMPONENT)
 public @interface GoInt {
@@ -13,6 +13,7 @@ public @interface GoInt {
 
     enum Width {
         INT(null, null),
+        INT64(null, null),
         INT16((long) Short.MIN_VALUE, (long) Short.MAX_VALUE),
         INT32((long) Integer.MIN_VALUE, (long) Integer.MAX_VALUE),
         UINT8(0L, 255L),

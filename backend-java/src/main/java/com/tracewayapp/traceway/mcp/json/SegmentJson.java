@@ -489,6 +489,13 @@ public final class SegmentJson {
         if (element == Long.class) {
             return prefix + "int";
         }
+        if (element == Double.class) {
+            return prefix + "float64";
+        }
+        if (element instanceof ParameterizedType generic) {
+            Type inner = generic.getActualTypeArguments()[generic.getActualTypeArguments().length - 1];
+            return goType(inner, prefix + (generic.getRawType() == List.class ? "[]" : "map[string]"));
+        }
         return prefix + RecordShape.of((Class<?>) element).goName();
     }
 

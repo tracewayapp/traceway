@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.util.GoFormat;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -57,7 +58,7 @@ public final class AgentGate {
         int organizationId = policy.get().organizationId();
         String org = c.param("organizationId");
         if (!org.isEmpty()) {
-            Integer pathOrg = parseInt(org);
+            Integer pathOrg = GoFormat.atoi(org);
             if (pathOrg == null || pathOrg != organizationId) {
                 c.abortWithStatusJson(403, GoJson.error("projectId must belong to the organization in the request path"));
                 record(c, identity, organizationId, projectId);
@@ -71,15 +72,6 @@ public final class AgentGate {
         }
         c.next();
         record(c, identity, organizationId, projectId);
-    }
-
-    /** strconv.Atoi. */
-    static Integer parseInt(String s) {
-        try {
-            return Integer.parseInt(s);
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     private static void record(Ctx c, BearerIdentity identity, int organizationId, UUID projectId) {

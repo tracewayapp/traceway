@@ -9,7 +9,9 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,6 +62,7 @@ class SourceMapFlatteningTest {
         assertEquals("NEW", store.text(prefix + "app.js.map"));
         assertEquals("CHUNK", store.text(prefix + "chunk.js.map"));
         assertEquals("OLD", store.text(prefix + "v1/app.js.map"));
+        assertEquals(List.of(Duration.ofSeconds(15), Duration.ofSeconds(15)), store.limits);
         assertEquals(1, migrations());
     }
 

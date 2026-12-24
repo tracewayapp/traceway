@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /** What calling a tool changes, told to clients as the protocol's tool annotations. */
-enum Effect {
+public enum Effect {
     READ(true, null, false),
     /** Undoable, and repeating the call changes nothing more. */
     IDEMPOTENT(false, false, true),
@@ -12,7 +12,7 @@ enum Effect {
     ADDITIVE(false, false, false),
     DESTRUCTIVE(false, true, false);
 
-    record Annotations(
+    public record Annotations(
             @JsonInclude(JsonInclude.Include.NON_NULL) Boolean destructiveHint,
             @JsonProperty("idempotentHint") boolean idempotent,
             @JsonProperty("readOnlyHint") boolean readOnly) {}

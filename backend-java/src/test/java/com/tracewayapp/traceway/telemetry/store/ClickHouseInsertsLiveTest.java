@@ -1,0 +1,144 @@
+package com.tracewayapp.traceway.telemetry.store;
+
+import com.tracewayapp.traceway.db.ClickHouseSchema;
+import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
+import com.tracewayapp.traceway.telemetry.model.MetricPoint;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseSql;
+import com.tracewayapp.traceway.telemetry.read.Sql;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.IntStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Holds what the inserts declare to the migrated schema, and the order of tags to one row per series. */
+@EnabledIfEnvironmentVariable(named = "TEST_CLICKHOUSE_URL", matches = ".+")
+class ClickHouseInsertsLiveTest {
+    private static final List<String> WRITERS = List.of(
+            "telemetry.store.ClickHouseAiTraceRepository",
+            "telemetry.store.ClickHouseEndpointRepository",
+            "telemetry.store.ClickHouseExceptionRepository",
+            "telemetry.store.ClickHouseLogRecordRepository",
+            "telemetry.store.ClickHouseMetricHistogramRepository",
+            "telemetry.store.ClickHouseMetricPointRepository",
+            "telemetry.store.ClickHouseProfileRepository",
+            "telemetry.store.ClickHouseSessionReasonRepository",
+            "telemetry.store.ClickHouseSessionRecordingRepository",
+            "telemetry.store.ClickHouseSessionRepository",
+            "telemetry.store.ClickHouseSpanRepository",
+            "telemetry.store.ClickHouseTaskRepository",
+            "telemetry.read.ClickHouseEndpointReads",
+            "telemetry.read.ClickHouseExceptionReads",
+            "alerting.ClickHouseFiredNotificationRepository",
+            "monitors.store.ClickHouseCheckResultRepository",
+            "slo.ClickHouseSloBucketRepository");
+    private static final List<String> KEYS = List.of("server_name", "host.name", "device", "direction", "os.type", "Zone", "état");
+    private static ClickHouseSchema schema;
+
+    @BeforeAll
+    static void open() throws IOException {
+        schema = new ClickHouseSchema();
+    }
+
+    @AfterAll
+    static void close() throws IOException {
+        schema.close();
+    }
+
+    private static List<InsertStatement> inserts() throws ReflectiveOperationException {
+        List<InsertStatement> inserts = new ArrayList<>();
+        for (String writer : WRITERS) {
+            for (Field field : Class.forName("com.tracewayapp.traceway." + writer).getDeclaredFields()) {
+                if (field.getType() == InsertStatement.class && Modifier.isStatic(field.getModifiers())) {
+                    field.setAccessible(true);
+                    inserts.add((InsertStatement) field.get(null));
+                }
+            }
+        }
+        return inserts;
+    }
+
+    @Test
+    void insertsNameTheColumnsAndThePartitionsOfTheirTables() throws ReflectiveOperationException {
+        List<InsertStatement> inserts = inserts();
+        assertTrue(inserts.size() >= WRITERS.size(), "every writer declares its inserts");
+        for (InsertStatement insert : inserts) {
+            Set<String> columns = new HashSet<>(ClickHouseSql.list(Sql.of(
+                    "SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ?", insert.table()),
+                    row -> row.text("name")));
+            for (String column : insert.columns()) {
+                assertTrue(columns.contains(column), insert.table() + " has no column " + column);
+            }
+            String key = ClickHouseSql.first(Sql.of("SELECT partition_key FROM system.tables WHERE database = currentDatabase()"
+                    + " AND name = ?", insert.table()), row -> row.text("partition_key"));
+            String declared = insert.partition() == null ? ""
+                    : (insert.partition().monthly() ? "toYYYYMM(" : "toYYYYMMDD(") + insert.partition().column() + ")";
+            if (insert.table().equals("log_records")) {
+                // Partitioned by a Date column the insert leaves to its default.
+                key = ClickHouseSql.first(Sql.of("SELECT default_expression FROM system.columns WHERE database = currentDatabase()"
+                        + " AND table = ? AND name = ?", insert.table(), key), row -> row.text("default_expression"));
+                declared = "toDate(" + insert.partition().column() + ")";
+            }
+            if (!declared.isEmpty() || key.contains("recorded_at") || key.contains("started_at")) {
+                assertEquals(key, declared, insert.table());
+            }
+        }
+    }
+
+    private static void assertOneRowPerSeries(String table, UUID projectId, int series) {
+        assertEquals(series, ClickHouseSql.number(Sql.of("SELECT count() AS stored FROM (SELECT tags FROM " + table
+                + " WHERE project_id = ? GROUP BY name, recorded_at, tags)", projectId)), table);
+    }
+
+    @Test
+    void aSeriesIsOneRollupRowWhateverTheOrderOfItsTags() throws IOException {
+        UUID projectId = UUID.randomUUID();
+        Instant hour = Instant.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(1));
+        var points = new ClickHouseMetricPointRepository();
+        IntStream.range(0, 30).forEach(i -> {
+            List<String> keys = new ArrayList<>(KEYS);
+            Collections.rotate(keys, i);
+            Map<String, String> tags = new java.util.LinkedHashMap<>();
+            keys.forEach(key -> tags.put(key, "of " + key));
+            points.insert(List.of(new MetricPoint(projectId, "system.network.io", i, tags, hour.plusSeconds(i))));
+        });
+        assertEquals(0, ClickHouseSql.number(Sql.of("SELECT countIf(tags != mapSort(tags)) AS unsorted FROM metric_points"
+                + " WHERE project_id = ?", projectId)));
+        for (String table : List.of("metric_points_1m", "metric_points_1h", "metric_points_1d")) {
+            assertOneRowPerSeries(table, projectId, 1);
+        }
+    }
+
+    /** A writer that does not sort, such as an older instance during a rolling deploy, must not split the rollups either. */
+    @Test
+    void theRollupViewsSortTags() {
+        UUID projectId = UUID.randomUUID();
+        for (int i = 0; i < KEYS.size(); i++) {
+            List<String> keys = new ArrayList<>(KEYS);
+            Collections.rotate(keys, i);
+            ClickHouseSql.execute(Sql.of("INSERT INTO metric_points (project_id, name, value, tags, recorded_at)"
+                    + " SELECT toUUID(?), 'system.network.io', 1, mapFromArrays(?, ?), toStartOfHour(now())",
+                    projectId, keys, keys.stream().map(key -> "of " + key).toList()));
+        }
+        for (String table : List.of("metric_points_1m", "metric_points_1h", "metric_points_1d")) {
+            assertOneRowPerSeries(table, projectId, 1);
+        }
+    }
+}

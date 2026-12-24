@@ -23,9 +23,8 @@ import com.tracewayapp.traceway.monitors.engine.SyntheticsHealth;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings;
 import com.tracewayapp.traceway.monitors.store.*;
 import com.tracewayapp.traceway.telemetry.overview.OrganizationOverviewController;
-
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
 import java.time.Duration;
-
 import static com.tracewayapp.traceway.monitors.api.Refusal.answered;
 
 /**
@@ -49,8 +48,10 @@ public final class MonitorsModule implements Module {
         Repositories.register(PostMortemRepository.class, new SqlPostMortemRepository());
         Repositories.register(StatusPageRepository.class, new SqlStatusPageRepository());
         Repositories.register(SyntheticRunnerRepository.class, new SqlSyntheticRunnerRepository());
-        if (Db.storage() == Storage.SQLITE) {
-            Repositories.register(CheckResultRepository.class, new SqliteCheckResultRepository());
+        if (Db.storage() != Storage.PGCH) {
+            Repositories.register(CheckResultRepository.class, new EmbeddedCheckResultRepository(EmbeddedDialect.of(Db.storage())));
+        } else {
+            Repositories.register(CheckResultRepository.class, new ClickHouseCheckResultRepository());
         }
         synthetics = new Synthetics(SyntheticsSettings.of(app.config()));
         Repositories.register(SyntheticsHealth.class, synthetics);

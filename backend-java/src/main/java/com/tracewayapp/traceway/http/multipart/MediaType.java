@@ -29,7 +29,8 @@ record MediaType(String type, List<Parameter> parameters) {
     }
 
     /**
-     * The value of a parameter, "" without one. A repeated parameter has to repeat its value.
+     * The value of a parameter, "" without one. A repeated parameter has to repeat its value. The numbered pieces of
+     * RFC 2231 ({@code name*0=...}) are other parameters here, as for Go's HTTP server.
      *
      * @param extended {@code name*=charset'language'value} (RFC 5987) counts too, and wins
      */

@@ -82,10 +82,22 @@ public record ChartBinning(double start, double width, int count, boolean log) {
         return log ? GoMath.pow(10, edge) : edge;
     }
 
-    /** Which bin the SQL expression {@code value} falls into, before clamping. {@code greatest} is the store's larger-of-two. */
-    Sql index(String value, String greatest) {
-        return log ? Sql.of("floor((log10(" + greatest + "(" + value + ", ?)) - ?) / ?)", edge(0), start, width)
+    /**
+     * Which bin the SQL expression {@code value} falls into, before clamping. {@code atLeast} is the larger of the value and
+     * a placeholder, in the store's dialect.
+     */
+    Sql index(String value, String atLeast) {
+        return log ? Sql.of("floor((log10(" + atLeast + ") - ?) / ?)", edge(0), start, width)
                 : Sql.of("floor((" + value + " - ?) / ?)", start, width);
+    }
+
+    /** Counts the numbers of a query of {@code (bucket, v)} rows per bin. */
+    List<Counted> count(Sql values, EmbeddedDialect dialect) {
+        Sql index = index("v", dialect.greatest("v", "?"));
+        String clamped = dialect.greatest("0", dialect.least("CAST(" + index.text() + " AS BIGINT)", "?"));
+        return Sql.of("SELECT " + clamped + " AS bin, COUNT(*) AS count FROM (", index.args().toArray())
+                .add("", count - 1).add(values).add(") AS chart WHERE v IS NOT NULL GROUP BY bin")
+                .list(row -> new Counted(row.integer("bin"), row.number("count")));
     }
 
     /** Every bin, empty ones included, so the axis is continuous. */

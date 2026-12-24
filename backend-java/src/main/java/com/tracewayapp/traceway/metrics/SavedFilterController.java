@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.metrics;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.json.GoJson;
@@ -42,7 +43,11 @@ public final class SavedFilterController {
     public static void list(Ctx c) {
         String page = c.query("page");
         requirePage(page, 400);
-        c.json(200, GoJson.h("data", SavedFilterRepository.get().list(Db.tx(c), AuthContext.projectId(c), page)));
+        c.json(200, GoJson.h("data", listed(c, AuthContext.projectId(c), page)));
+    }
+
+    private static List<SavedFilter.Listed> listed(Ctx c, UUID projectId, String page) {
+        return Failed.to("list saved filters", () -> SavedFilterRepository.get().list(Db.tx(c), projectId, page));
     }
 
     public static void create(Ctx c) {
@@ -54,14 +59,15 @@ public final class SavedFilterController {
         String name = validName(req.name);
         String query = canonicalQuery(req.page, req.query);
         UUID projectId = AuthContext.projectId(c);
-        List<SavedFilter.Listed> existing = SavedFilterRepository.get().list(Db.tx(c), projectId, req.page);
+        List<SavedFilter.Listed> existing = listed(c, projectId, req.page);
         if (existing.size() >= MAX_PER_PAGE) {
             throw new Refusal(422, "A project can have at most 100 saved filters per page");
         }
         requireFreeName(existing, name, 0);
         Instant now = now();
         SavedFilter filter = new SavedFilter(0, projectId, req.page, name, query, AuthContext.userId(c), now, now);
-        c.json(201, filter.withId(SavedFilterRepository.get().create(Db.tx(c), filter)));
+        c.json(201, filter.withId(Failed.to("create saved filter",
+                () -> SavedFilterRepository.get().create(Db.tx(c), filter))));
     }
 
     public static void update(Ctx c) {
@@ -74,17 +80,17 @@ public final class SavedFilterController {
         String name = filter.name();
         if (req.name != null) {
             name = validName(req.name);
-            requireFreeName(SavedFilterRepository.get().list(Db.tx(c), filter.projectId(), filter.page()), name, id);
+            requireFreeName(listed(c, filter.projectId(), filter.page()), name, id);
         }
         String query = req.query == null ? filter.query() : canonicalQuery(filter.page(), req.query);
         SavedFilter edited = filter.edited(name, query, now());
-        SavedFilterRepository.get().update(Db.tx(c), edited);
+        Failed.to("update saved filter", () -> SavedFilterRepository.get().update(Db.tx(c), edited));
         c.json(200, edited);
     }
 
     public static void delete(Ctx c) {
         SavedFilter filter = find(c, id(c));
-        SavedFilterRepository.get().delete(Db.tx(c), filter.projectId(), filter.id());
+        Failed.to("delete saved filter", () -> SavedFilterRepository.get().delete(Db.tx(c), filter.projectId(), filter.id()));
         c.json(200, GoJson.object());
     }
 
@@ -101,7 +107,7 @@ public final class SavedFilterController {
     }
 
     private static SavedFilter find(Ctx c, int id) {
-        return SavedFilterRepository.get().find(Db.tx(c), AuthContext.projectId(c), id)
+        return Failed.to("load saved filter", () -> SavedFilterRepository.get().find(Db.tx(c), AuthContext.projectId(c), id))
                 .orElseThrow(() -> new Refusal(404, "Saved filter not found"));
     }
 

@@ -3,6 +3,7 @@
 
 use std::{
     collections::HashMap,
+    iter,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -70,13 +71,16 @@ pub fn run(app: &App, limits: &Limits) -> anyhow::Result<()> {
         limits.workers
     ));
     let started = Instant::now();
-    let days = last.iter_days().rev().take_while(|day| *day >= first);
-    pass.move_days(days, limits.workers)?;
+    pass.move_days(days_back(last, first), limits.workers)?;
     log(&format!(
         "done, every day from {last} back to {first} is in the V2 tables ({:?})",
         started.elapsed()
     ));
     Ok(())
+}
+
+fn days_back(last: NaiveDate, first: NaiveDate) -> impl Iterator<Item = NaiveDate> + Send {
+    iter::successors(Some(last), NaiveDate::pred_opt).take_while(move |day| *day >= first)
 }
 
 struct Pass<'a> {
@@ -230,4 +234,16 @@ fn range(app: &App, table: Table) -> anyhow::Result<Option<Range>> {
 
 fn day_of(time: DateTime<Utc>) -> NaiveDate {
     time.date_naive()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_newest_day_comes_first() {
+        let day = |day| NaiveDate::from_ymd_opt(2024, 3, day).unwrap();
+        assert!(days_back(day(3), day(1)).eq([day(3), day(2), day(1)]));
+        assert_eq!(days_back(day(1), day(2)).count(), 0);
+    }
 }

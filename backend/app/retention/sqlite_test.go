@@ -172,7 +172,7 @@ func TestRunSQLiteRetention_PrunesProfilingTables(t *testing.T) {
 func TestRunSQLiteRetention_TruncatesWALAfterPass(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "telemetry.db")
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=auto_vacuum(incremental)&_pragma=wal_autocheckpoint(1000000)"
+	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(1000000)"
 
 	telDB, err := sql.Open("sqlite", dsn)
 	if err != nil {

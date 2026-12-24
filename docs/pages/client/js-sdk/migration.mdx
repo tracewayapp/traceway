@@ -1,10 +1,10 @@
 ---
-description: "Upgrade the Traceway browser SDK and its framework wrappers to 2.2.0 from 2.1, 2.0 or 1.x."
+description: "Upgrade the Traceway browser SDK and its framework wrappers to 2.3.0 from 2.2, 2.1, 2.0 or 1.x."
 ---
 
 # Upgrading
 
-This guide covers upgrading `@tracewayapp/frontend` and its React, Vue, Svelte and jQuery wrappers to 2.2.0. For `@tracewayapp/react-native`, see the [React Native guide](/client/react-native).
+This guide covers upgrading `@tracewayapp/frontend` and its React, Vue, Svelte and jQuery wrappers to 2.3.0. For `@tracewayapp/react-native`, see the [React Native guide](/client/react-native).
 
 ## Upgrade the packages
 
@@ -20,6 +20,14 @@ For a CDN script, use `@2` in the URL to follow the 2.x releases.
 ```html
 <script src="https://cdn.jsdelivr.net/npm/@tracewayapp/frontend@2/dist/traceway.iife.global.js"></script>
 ```
+
+## Upgrading from 2.2
+
+Update the packages together and keep your existing initialization and collection settings.
+
+The `@2` CDN URL picks up the new version when cached copies expire. To load this release immediately, replace `@2` with `@2.3.0` in the script URL. That pins the version until you change it again.
+
+Browser replay now honors `Retry-After` and revocation across async Worker compression, shutdown and queue limits, and strips inline images from oversized closing-tab segments so final events still upload. Sessions keep strict opt-in boundaries and check expiry on `pagehide` and `shutdown()`, and OpAMP clears stale cached settings on 401/403/404. See the [2.3.0 changelog](https://github.com/tracewayapp/js-client/blob/v2.3.0/CHANGELOG.md#230) for full details.
 
 ## Upgrading from 2.1
 

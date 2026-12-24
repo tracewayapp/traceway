@@ -1113,6 +1113,8 @@ The three profiling tables share a 30-day TTL keyed on each table's time column 
 | `SQLITE_RETENTION_DAYS` | `30` | TTL in days. Set to `0` to disable the worker entirely. Has no effect outside SQLite mode. |
 | `DUCKDB_RETENTION_DAYS` | `30` | Same worker on the DuckDB telemetry backend. When set it takes precedence there; when unset the worker falls back to `SQLITE_RETENTION_DAYS` (selection in `retention.telemetryRetentionConfig`). |
 
+On SQLite the pass then gives the freed pages back to the disk (`reclaimTelemetryDisk`: `incremental_vacuum` in small batches, then `wal_checkpoint(TRUNCATE)`). This needs `auto_vacuum`, which `openSQLite` turns on only when it creates the telemetry file, never through the DSN (see `createWithAutoVacuum`). Older files have it off and never shrink: the server warns at startup and the operator converts them with a `VACUUM` (docs `/server/sqlite#reclaiming-disk-space`).
+
 Tables it prunes (and the column used):
 
 | Database | Table | Time column |

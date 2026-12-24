@@ -135,9 +135,6 @@ pub fn routes() -> Router<Arc<App>> {
         if let Some((max, seconds)) = user_limit(verb, &path[4..]) {
             endpoint = endpoint.per_user(max, Duration::from_secs(seconds));
         }
-        if matches!(path, "/api/metrics/query" | "/api/metrics/exemplars") {
-            endpoint = endpoint.body_limit(256 << 10);
-        }
         let group = match path.split('/').nth(2) {
             Some("prometheus") => &mut prometheus,
             Some("loki") => &mut loki,

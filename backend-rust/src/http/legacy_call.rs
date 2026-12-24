@@ -177,7 +177,6 @@ impl Call {
                     ("POST", p) if p.starts_with("distributed-traces/") => {
                         details::distributed(app, self, user.id)?
                     }
-                    ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
                     ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
                     ("GET", "me/agent-connections") => tokens::connections(app, user.id)?,
                     ("POST", "personal-access-tokens") if user.kind == "session" => {
@@ -323,17 +322,6 @@ impl Call {
                                 | "logs/attribute-distribution"
                                 | "logs/attribute-series",
                             ) => logs::query(app, self, &project)?,
-                            ("PUT", "metrics/registry") => metrics::update(app, self, &project)?,
-                            ("POST", "metrics/exemplars") => {
-                                metrics::exemplars(app, self, &project.id)?
-                            }
-                            ("POST", "metrics/query") => metrics::query(app, self, &project.id)?,
-                            (
-                                "GET",
-                                "metrics/discover"
-                                | "metrics/discover/tags"
-                                | "metrics/discover/instances",
-                            ) => metrics::discover(app, self, &project.id)?,
                             ("POST" | "GET", "endpoints/slow") => {
                                 account::slow(app, self, &project)?
                             }

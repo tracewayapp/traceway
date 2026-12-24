@@ -48,10 +48,6 @@ Dashboard/User GET /api/me/agent-connections
 Dashboard/User GET /api/me/invitations
 Dashboard/User GET /api/me/login-bundle
 Dashboard/User GET /api/me/preferences
-Read/Project GET /api/metrics/discover
-Read/Project GET /api/metrics/discover/instances
-Read/User GET /api/metrics/discover/org
-Read/Project GET /api/metrics/discover/tags
 Read/Project GET /api/notification-channels
 Read/Project GET /api/notification-rules
 Dashboard/User GET /api/oauth/client
@@ -139,8 +135,6 @@ Read/Project POST /api/loki/:projectId/loki/api/v1/query
 Read/Project POST /api/loki/:projectId/loki/api/v1/query_range
 Read/Project POST /api/loki/:projectId/loki/api/v1/series
 Dashboard/User POST /api/me/invitations/:id/accept
-Dashboard/Project POST /api/metrics/exemplars
-Read/Project POST /api/metrics/query
 Write/Write POST /api/notification-channels
 Write/Write POST /api/notification-channels/:id/test
 Read/Project POST /api/notification-history
@@ -205,7 +199,6 @@ Dashboard/User PUT /api/dashboards/:id/widgets/reorder
 Dashboard/Write PUT /api/dashboards/reorder
 Dashboard/User PUT /api/me/preferences/language
 Dashboard/User PUT /api/me/preferences/span-viewer
-Dashboard/Write PUT /api/metrics/registry
 Write/Write PUT /api/notification-channels/:id
 Write/Write PUT /api/notification-rules/:id
 Dashboard/Admin PUT /api/organizations/:organizationId/agent-access

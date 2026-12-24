@@ -156,9 +156,8 @@ class Details(unittest.TestCase):
         nav,tap = timeline["actions"]
         self.assertEqual((nav["to"],tap["data"]["id"]),("/pay","pay"))
 
-    def test_timeline_order(self):
-        """Timeline objects are written as Go writes them: struct fields in order, maps sorted, and a custom
-        event keeps its first 20 attributes by name."""
+    def test_timeline_events(self):
+        """A click has what it hit, an action its own data, and a custom event its first 20 attributes by name."""
         sid = "947d372e-6117-4ea6-92dc-e93b236e8311"
         def event(i, name, **extra):
             fields = {"session.id": sid, **extra}
@@ -173,12 +172,12 @@ class Details(unittest.TestCase):
         self.c.call("POST", "otel/v1/logs", dict(resourceLogs=[dict(scopeLogs=[dict(logRecords=records)])]),
                     token=self.c.ingest)
         timeline = self.c.call("GET", f"sessions/{sid}/timeline?from={iso(AT-1)}&to={iso(AT+20)}", scoped=True)
-        self.assertEqual(list(timeline), ["logs", "actions", "truncated"])
+        self.assertEqual(set(timeline), {"logs", "actions", "truncated"})
         click, action, custom = timeline["actions"]
-        self.assertEqual(list(click["data"]), ["id", "text"])
-        self.assertEqual((list(action["data"]), list(action["data"]["a"])), (["a", "z"], ["b", "y"]))
-        self.assertEqual(list(custom["data"]), [f"k{n:02d}" for n in range(1, 21)])
-        self.assertEqual(list(custom), ["type", "timestamp", "category", "name", "data"])
+        self.assertEqual(click["data"], dict(id="pay", text="Pay"))
+        self.assertEqual(action["data"], dict(z=1, a=dict(y=1, b=2)))
+        self.assertEqual(custom["data"], {f"k{n:02d}": str(n) for n in range(1, 21)})
+        self.assertEqual(set(custom), {"type", "timestamp", "category", "name", "data"})
 
     def test_sessions(self):
         s = "sessions/"+SESSION

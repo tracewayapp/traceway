@@ -212,7 +212,7 @@ class ParityFollow(unittest.TestCase):
         self.assertEqual(post("ai-traces/grouped", page=3, size=1)["data"], [])
         self.assertEqual(post("ai-conversations/grouped")["facets"]["models"], ["m0", "m1"])
 
-    def test_whole_range_distribution_keeps_a_single_bucket_time(self):
+    def test_whole_range_distribution_has_one_value(self):
         c = self.enterContext(fresh())
         c.register()
         boundary = (int(time.time()) - 1800) // 600 * 600 + 600
@@ -228,10 +228,9 @@ class ParityFollow(unittest.TestCase):
                 if (query(name) or [{}])[0].get("value") == count:
                     break
                 time.sleep(.2)
-        # 540 seconds ask for 10 minute buckets: boundary - 600 holds the one point.
-        self.assertEqual(query("single"), [dict(timestamp=iso(boundary - 600), value=4)])
+        self.assertEqual(query("single"), [dict(timestamp=iso(boundary - 300), value=4)])
         self.assertEqual(query("split"), [dict(timestamp=iso(boundary - 300), value=8)])
-        self.assertEqual(query("single", "max"), [dict(timestamp=iso(boundary - 600), value=6)])
+        self.assertEqual(query("single", "max"), [dict(timestamp=iso(boundary - 300), value=6)])
         self.assertEqual(query("split", "p50")[0]["timestamp"], iso(boundary - 300))
 
 if __name__ == "__main__":

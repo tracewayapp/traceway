@@ -394,7 +394,7 @@ const STANDARD: &[&str] = &[
 ];
 /// The prompt and completion of a call and the object they go to.
 pub type Payload = (String, String);
-/// Go's upload goroutine: the rows are stored already, so a slow or failing store costs nobody else.
+/// The rows are stored already, so a slow or failing store costs nobody else.
 pub fn upload(payloads: Vec<Payload>) {
     if payloads.is_empty() {
         return;

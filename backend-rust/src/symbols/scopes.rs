@@ -1,6 +1,6 @@
 //! Where each function of a JavaScript bundle starts, ends and is named, which is what turns a
-//! frame's position into the name of the function around it. The scan that finds them is the file the
-//! Go server's oxc shim is built from.
+//! frame's position into the name of the function around it. The scan that finds them is one file,
+//! shared with the Go server.
 
 #[path = "../../../backend/app/symbolicator/sourcemap/scopes/oxc-shim/src/scopes.rs"]
 mod scan;
@@ -81,11 +81,11 @@ pub fn transitions(src: &str) -> Vec<Transition> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{scan, transitions};
 
     // The Go server reads the same list (scopes/scan_test.go), which keeps the two scans in step.
     #[test]
-    fn finds_the_functions_go_finds() {
+    fn finds_the_functions_both_servers_agree_on() {
         let list: Vec<(String, Option<Vec<[u32; 3]>>)> = serde_json::from_str(include_str!(
             "../../../backend/app/symbolicator/sourcemap/scopes/testdata/scopes.json"
         ))

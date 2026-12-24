@@ -1,5 +1,8 @@
-use regex::Regex;
+//! JavaScript stack traces of every engine in the one form source maps are looked up from.
+
 use std::sync::LazyLock;
+
+use regex::Regex;
 
 #[derive(Default)]
 struct Frame<'a> {
@@ -15,7 +18,8 @@ static GECKO_EVAL: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
-/// Rewrites V8 and Gecko/WebKit frames into one engine-independent form, as jsstack.Canonicalize does.
+/// Rewrites V8 and Gecko/WebKit frames into one engine-independent form: the function, then its
+/// location on a line of its own. What this prints decides an issue's hash.
 pub fn canonicalize(trace: &str) -> String {
     let lines: Vec<&str> = trace.split('\n').collect();
     let Some(parse) = detect(&lines) else {
@@ -132,7 +136,7 @@ mod tests {
     use super::canonicalize;
 
     #[test]
-    fn matches_go() {
+    fn frames_of_every_engine_read_alike() {
         let cases = [
             (
                 "Error: boom\n    at handler (https://x.io/app.js:10:5)\n    at https://x.io/app.js:20:7",

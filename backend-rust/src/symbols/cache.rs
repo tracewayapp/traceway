@@ -2,8 +2,6 @@
 //! time, the least recently used dropped first, and a file that is missing or broken left alone
 //! for a while instead of being asked for with every exception.
 
-use super::r8;
-use crate::{monitoring, storage, unwind::Lock};
 use std::{
     collections::HashMap,
     env,
@@ -15,9 +13,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::r8;
+use crate::{monitoring, storage, unwind::Lock};
+
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// Shorter than Go's minute and quarter of an hour. Another server's upload reaches this one
-/// only when the refusal ends, and until then the raw stacks form issues of their own.
+/// Short, because another server's upload reaches this one only when the refusal ends, and until
+/// then the raw stacks form issues of their own.
 const MISSING: Duration = Duration::from_secs(5);
 const FAILED: Duration = Duration::from_secs(15);
 const LONGEST: Duration = Duration::from_secs(60);
@@ -350,8 +351,8 @@ pub fn invalidate(key: &str) {
     }
 }
 
-/// Go with SOURCEMAP_CACHE_TYPE=disk keeps indexes on its own disk across restarts, where an old
-/// one would hide this upload once Go runs again.
+/// The Go server keeps indexes on its own disk with SOURCEMAP_CACHE_TYPE=disk. An old one there
+/// would hide this upload once an installation goes back to it.
 pub fn drop_from_disk(key: &str) {
     if env::var("SOURCEMAP_CACHE_TYPE").as_deref() != Ok("disk") {
         return;

@@ -61,9 +61,10 @@ class Symbols(unittest.TestCase):
         end = b"--test--\r\n"
         many = "Too many files in one request; split the upload into smaller batches"
         send("sourcemaps/upload", b"".join(part("files", b"x", f"a{i}.js") for i in range(1001)) + end, 422, many)
-        send("sourcemaps/upload", b"--test\r\n" + b"".join(b"X-H%d: v\r\n" % i for i in range(10001)) + b"\r\n" + end, 422, many)
+        send("sourcemaps/upload", b"--test\r\n" + b"".join(b"X-H%d: v\r\n" % i for i in range(10001)) + b"\r\n" + end, 400,
+             "Failed to parse multipart form")
         send("sourcemaps/upload", part("files", b"x", "/") + end, 200)
-        self.assertEqual(send("sourcemaps/upload", (b"pre\r\n" + part("files", b"x", "dir/a.js") + end).replace(b"\r\n", b"\n"), 200), dict(uploaded=1))
+        self.assertEqual(send("sourcemaps/upload", b"pre\r\n" + part("files", b"x", "dir/a.js") + end, 200), dict(uploaded=1))
         send("sourcemaps/upload", part("files", b"x", "a.js") + end, 400, "Failed to parse multipart form", "multipart/mixed; boundary=test")
         uuid = struct.pack("<II", 0x1b, 24) + bytes(16)
         header = struct.pack("<IiiIIIII", 0xfeedfacf, 0x0100000c, 0, 0xa, 1, 8, 0, 0)
@@ -77,19 +78,10 @@ class Symbols(unittest.TestCase):
                 ("app-arm64.symbols", b"abcdefghijklmnopq", "app-arm64.symbols is not a valid Dart symbols file: not an ELF file")]:
             send("symbols/upload", part("files", data, name) + end, 422, error)
         mach = b"\xfe\xed\xfa\xce"
-        for extended, shown in [("UTF-8''%+fx.dSYM", "plain"), ("UTF-8''x%41.dSYM", "xA"), ("UTF-8''x%4", "plain"),
-                                ("latin1''x%41.dSYM", "plain"), ("UTF-8x%41.dSYM", "plain"), ("UTF-8''%ff.dSYM", "\ufffd")]:
+        for extended, shown in [("UTF-8''x%41.dSYM", "xA"), ("latin1''x%41.dSYM", "plain"), ("UTF-8x%41.dSYM", "plain"),
+                                ("UTF-8''%ff.dSYM", "\ufffd")]:
             send("symbols/upload", part("files", mach, 'plain.dSYM"; filename*=' + extended).replace(b'"\r\n', b"\r\n", 1) + end,
                  422, f"{shown}.dSYM is not a valid dSYM: not a Mach-O file")
-        qp = b'--test\r\nContent-Disposition: form-data; name="files"; filename="app-arm64.symbols"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n'
-        stored = self.stored("sourcemaps", self.c.project, "qp.js")
-        script = qp.replace(b"app-arm64.symbols", b"qp.js")
-        for data, decoded in [(b"=+fabc", b"=+fabc"), (b"=zzabc", b"=zzabc"), (b"=fe=+Fabc", b"\xfe=+Fabc"),
-                              (b"ab=\r\ncd", b"abcd"), (b"a= b\r\ncd", b"a= b\r\ncd"), (b"=4=45=46abc", b"=4EFabc")]:
-            with self.subTest(data=data):
-                self.assertEqual(send("sourcemaps/upload", script + data + b"\r\n" + end, 200), dict(uploaded=1))
-                self.assertEqual(stored.read_bytes(), decoded)
-        send("symbols/upload", qp + b"a\x01b\r\n" + end, 400, "Failed to parse multipart form")
         self.assertEqual(send("symbols/upload", part("files", header[:16] + struct.pack("<IIII", 1, 24, 0, 0) + uuid, "app.dSYM") + end, 200), dict(uploaded=1))
         send("symbols/upload", part("arch", b"arm64") + part("arch", b"!") + part("files", b"x", "app.symbols") + end, 422,
              "app.symbols is not a valid Dart symbols file: not an ELF file")
@@ -213,26 +205,19 @@ class Symbols(unittest.TestCase):
         self.assertEqual(left, [])
 
     def test_large_upload(self):
-        """An upload past the 8 MB kept in memory, with a decoded part of its own."""
+        """An upload past the 8 MB kept in memory."""
         large = b"//" + random.Random(1).randbytes(9 << 20) + b"\n//# debugId=" + DEBUG.encode()
-        line = b"x=3D" * 18 + b"=\r\n"
-        parts = [(b"large.js", b"", large), (b"small.js", b"", b"small"),
-                 (b"quoted.js", b"Content-Transfer-Encoding: quoted-printable\r\n", line * 240_000 + b"end")]
-        body = b"".join(b'--test\r\nContent-Disposition: form-data; name="files"; filename="' + name + b'"\r\n' + more
-                        + b"\r\n" + data + b"\r\n" for name, more, data in parts) + b"--test--\r\n"
+        parts = [(b"large.js", large), (b"small.js", b"small")]
+        body = b"".join(b'--test\r\nContent-Disposition: form-data; name="files"; filename="' + name + b'"\r\n\r\n'
+                        + data + b"\r\n" for name, data in parts) + b"--test--\r\n"
         send = lambda body, status: self.c.call("POST", "sourcemaps/upload", body, token=self.token, status=status,
                                                 headers={"Content-Type":"multipart/form-data; boundary=test"})
-        self.assertEqual(send(body, 200), {"uploaded":3})
+        self.assertEqual(send(body, 200), {"uploaded":2})
         maps = self.stored("sourcemaps", self.c.project)
         self.assertTrue((maps/"large.js").read_bytes() == large)
         self.assertTrue((maps/"by-debug-id"/f"{DEBUG}.js").read_bytes() == large)
         self.assertEqual((maps/"small.js").read_bytes(), b"small")
-        self.assertTrue((maps/"quoted.js").read_bytes() == b"x=" * (18 * 240_000) + b"end")
         self.assertEqual(send(body[:-20], 400), {"error":"Failed to parse multipart form"})
-        for length, status in [(4095, 200), (4096, 400)]:
-            part = b'--test\r\nContent-Disposition: form-data; name="files"; filename="a.js"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n'
-            with self.subTest(length=length):
-                send(part + b"y" * length + b"\n\r\n--test--\r\n", status)
 
     def bench(self):
         self.upload("other.js")

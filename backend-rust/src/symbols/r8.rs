@@ -1,7 +1,10 @@
-//! Android stack traces and the R8/ProGuard mappings that undo their obfuscation, matched and
-//! printed as Go does it: what this prints decides an issue's hash.
+//! Android stack traces and the R8/ProGuard mappings that undo their obfuscation. What this
+//! prints decides an issue's hash.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    num::{IntErrorKind, ParseIntError},
+};
 
 const MAX_FRAMES: usize = 50;
 
@@ -261,7 +264,9 @@ impl Mapping {
     fn frame(&self, (indent, method, location): Frame, out: &mut Vec<u8>) -> Option<usize> {
         let (class, method) = method.rsplit_once('.')?;
         let (class, method) = (self.class(class.as_bytes())?, method.as_bytes());
-        let line = location.rsplit_once(':').map_or(0, |(_, line)| atoi(line));
+        let line = location
+            .rsplit_once(':')
+            .map_or(0, |(_, line)| line_number(line));
         let mut write = |class: &[u8], method: &[u8], file: &[u8], line: String| {
             for part in [indent.as_bytes(), b"at ", class, b".", method, b"(", file] {
                 out.extend(part)
@@ -335,15 +340,13 @@ impl Mapping {
     }
 }
 
-/// strconv.Atoi with its error ignored.
-fn atoi(s: &str) -> i64 {
-    use std::num::IntErrorKind::{NegOverflow, PosOverflow};
-    s.parse()
-        .unwrap_or_else(|e: std::num::ParseIntError| match e.kind() {
-            PosOverflow => i64::MAX,
-            NegOverflow => i64::MIN,
-            _ => 0,
-        })
+/// A line number that is 0 when it is none, and the nearest number when it is too large.
+fn line_number(s: &str) -> i64 {
+    s.parse().unwrap_or_else(|e: ParseIntError| match e.kind() {
+        IntErrorKind::PosOverflow => i64::MAX,
+        IntErrorKind::NegOverflow => i64::MIN,
+        _ => 0,
+    })
 }
 
 /// A frame's indent, method and location.

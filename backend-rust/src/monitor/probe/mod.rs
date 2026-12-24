@@ -49,7 +49,7 @@ impl Kind {
 
 #[derive(PartialEq)]
 pub enum Probe {
-    Http(Http),
+    Http(Box<Http>),
     Tcp(Tcp),
     Browser(Browser),
 }

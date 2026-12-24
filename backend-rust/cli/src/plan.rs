@@ -259,7 +259,7 @@ fn canonical(project: &Value, name: &str, deployment: Option<Value>) -> Value {
         "name" => Some(name.into()),
         "framework" => Some(project[key].clone()),
         "deployment" => deployment.clone(),
-        _ => Some(project[key].clone()).filter(|_| !field(project, key).is_empty()),
+        _ => (!field(project, key).is_empty()).then(|| project[key].clone()),
     };
     KEYS.into_iter()
         .filter_map(|key| Some((key.to_owned(), value(key)?)))

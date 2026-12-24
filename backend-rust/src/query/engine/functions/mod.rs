@@ -19,6 +19,9 @@ use crate::{
 
 pub use labels::check_label;
 
+/// What a function does to each number.
+type Change = Box<dyn Fn(f64) -> f64>;
+
 pub fn string(expr: &Expr) -> Result<&str> {
     match bare(expr) {
         Expr::StringLiteral(literal) => Ok(&literal.val),
@@ -116,12 +119,7 @@ impl Eval<'_> {
     }
 
     /// A function that changes each number on its own. `None` when it keeps none of them.
-    fn number_function(
-        &mut self,
-        name: &str,
-        args: &[&Expr],
-        time: i64,
-    ) -> Result<Option<Box<dyn Fn(f64) -> f64>>> {
+    fn number_function(&mut self, name: &str, args: &[&Expr], time: i64) -> Result<Option<Change>> {
         let mut argument = |index: usize| match args.get(index) {
             Some(arg) => self.scalar(arg, time).map(Some),
             None => Ok(None),

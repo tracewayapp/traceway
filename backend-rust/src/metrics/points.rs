@@ -34,11 +34,14 @@ const THIRTY_DAYS: i64 = 720 * 3600;
 impl Table {
     /// The table for a chart over some seconds.
     fn of(seconds: i64) -> Self {
-        match seconds {
-            ..=SIX_HOURS => Self::Raw,
-            ..=THREE_DAYS => Self::Minutes,
-            ..=THIRTY_DAYS => Self::Hours,
-            _ => Self::Days,
+        if seconds <= SIX_HOURS {
+            Self::Raw
+        } else if seconds <= THREE_DAYS {
+            Self::Minutes
+        } else if seconds <= THIRTY_DAYS {
+            Self::Hours
+        } else {
+            Self::Days
         }
     }
 

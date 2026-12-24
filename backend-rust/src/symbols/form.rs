@@ -86,7 +86,10 @@ impl Form {
     }
 }
 
-/// The parts of a body in order: the headers of each, and where its data is.
+/// The headers of a part, and where its data is.
+type Part<'a> = (Cow<'a, str>, Range<usize>);
+
+/// The parts of a body in order.
 struct Parts<'a> {
     body: &'a [u8],
     /// The line break before a boundary belongs to the boundary.
@@ -111,7 +114,7 @@ impl<'a> Parts<'a> {
         Ok(parts)
     }
 
-    fn next(&mut self) -> Result<Option<(Cow<'a, str>, Range<usize>)>, Fail> {
+    fn next(&mut self) -> Result<Option<Part<'a>>, Fail> {
         if self.body[self.at..].starts_with(b"--") {
             return Ok(None);
         }

@@ -90,7 +90,7 @@ enum Refusal {
     Transport(StatusCode, Cow<'static, str>),
     /// No token that opens this mount. The header says where to get one.
     Challenge(StatusCode, &'static str, HeaderValue),
-    Message(Reply),
+    Message(Box<Reply>),
     Server(Error),
 }
 
@@ -331,9 +331,9 @@ async fn send(
     Posted(body): Posted,
 ) -> Result<Response, Refusal> {
     let known = session(&app, &caller, &headers)?.map(str::to_owned);
-    let payload =
-        Payload::read(&body).map_err(|error| Refusal::Message(Reply::refusal(None, error)))?;
-    supported(&payload, text(&headers, PROTOCOL)).map_err(Refusal::Message)?;
+    let payload = Payload::read(&body)
+        .map_err(|error| Refusal::Message(Reply::refusal(None, error).into()))?;
+    supported(&payload, text(&headers, PROTOCOL))?;
     if payload.messages().iter().all(|m| m.request().is_none()) {
         return Ok(StatusCode::ACCEPTED.into_response());
     }
@@ -370,11 +370,11 @@ async fn send(
 
 /// Refuses a payload of another revision of MCP. A client of a later one learns from the answer
 /// which revisions it can fall back to.
-fn supported(payload: &Payload, version: &str) -> Result<(), Reply> {
+fn supported(payload: &Payload, version: &str) -> Result<(), Refusal> {
     let version = if version.is_empty() { UNNAMED } else { version };
     let first = payload.messages().iter().find_map(|m| m.request());
     let (id, method) = first.unzip();
-    let refuse = |error| Err(Reply::refusal(id.cloned(), error));
+    let refuse = |error| Err(Refusal::Message(Reply::refusal(id.cloned(), error).into()));
     // Asked by clients of later revisions to find out whether this is a server of theirs.
     if method == Some("server/discover") {
         return Ok(());

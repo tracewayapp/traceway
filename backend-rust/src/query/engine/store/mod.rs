@@ -59,10 +59,13 @@ pub struct Reading {
     pub series_only: bool,
 }
 
+/// The histograms of one series, with times in milliseconds.
+type HistogramSeries = (Labels, Vec<(i64, Histogram)>);
+
 #[derive(Default)]
 pub struct Selected {
     pub series: Vec<(Labels, Vec<(i64, f64)>)>,
-    pub histograms: Vec<(Labels, Vec<(i64, Histogram)>)>,
+    pub histograms: Vec<HistogramSeries>,
     pub warnings: Vec<String>,
 }
 

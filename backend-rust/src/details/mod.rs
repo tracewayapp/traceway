@@ -220,7 +220,7 @@ impl Occurrence {
 enum Entity {
     Endpoint(Run),
     Task(Run),
-    AiTrace(ai::Call),
+    AiTrace(Box<ai::Call>),
     Exception(Occurrence),
 }
 

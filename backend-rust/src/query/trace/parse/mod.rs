@@ -266,7 +266,7 @@ impl<'a> Parser<'a> {
 
     fn scalar(&mut self) -> Result<Scalar> {
         let mut left = self.scalar_product()?;
-        while let Some(sign) = self.take_as(|sign| sum(sign)) {
+        while let Some(sign) = self.take_as(sum) {
             left = Scalar::Compute(sign, left.into(), self.scalar_product()?.into());
         }
         Ok(left)

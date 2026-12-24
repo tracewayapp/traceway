@@ -41,7 +41,7 @@ fn replaced(index: &str) {
     if let Err(error) = storage::delete(index) {
         monitoring::capture_error(
             &format!("deleting the stale index {index}"),
-            &error.to_string(),
+            error.to_string(),
         );
     }
     cache::drop_from_disk(index);

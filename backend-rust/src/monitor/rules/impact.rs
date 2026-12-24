@@ -62,12 +62,15 @@ struct Impact {
     reason: String,
 }
 
+/// When the impacts were read, and what they were.
+type Reading = (Instant, Vec<Impact>);
+
 #[derive(Default)]
 pub struct Memory {
     /// The endpoints that had a rule's level when it last looked.
     known: Mutex<HashMap<i64, BTreeSet<String>>>,
     /// By project and least number of requests.
-    read: Mutex<HashMap<(String, usize), (Instant, Vec<Impact>)>>,
+    read: Mutex<HashMap<(String, usize), Reading>>,
 }
 
 impl Memory {

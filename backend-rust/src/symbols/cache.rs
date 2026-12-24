@@ -86,12 +86,12 @@ impl Build {
             return;
         }
         if let Err(e) = storage::write(key, index) {
-            monitoring::capture_error("saving a symbol index", &format!("{e:#}"))
+            monitoring::capture_error("saving a symbol index", format!("{e:#}"))
         }
         if self.stale()
             && let Err(e) = storage::delete(key)
         {
-            monitoring::capture_error("deleting a stale symbol index", &format!("{e:#}"))
+            monitoring::capture_error("deleting a stale symbol index", format!("{e:#}"))
         }
     }
 }
@@ -364,7 +364,7 @@ pub fn drop_from_disk(key: &str) {
     if let Err(e) = std::fs::remove_file(Path::new(&directory).join(key))
         && e.kind() != std::io::ErrorKind::NotFound
     {
-        monitoring::capture_error("deleting a stale symbol index from disk", &e.to_string())
+        monitoring::capture_error("deleting a stale symbol index from disk", e.to_string())
     }
 }
 

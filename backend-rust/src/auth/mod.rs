@@ -328,6 +328,6 @@ pub fn record_agent_write(app: &App, session: &Session, target: &Target, status:
         Ok(())
     });
     if let Err(error) = recorded {
-        monitoring::capture_error("failed to record agent write", &error.to_string());
+        monitoring::capture_error("failed to record agent write", error.to_string());
     }
 }

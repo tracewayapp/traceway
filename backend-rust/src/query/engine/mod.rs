@@ -71,7 +71,7 @@ pub fn evaluate(expr: &Expr, source: Source<'_>, window: &Window) -> Result<Outc
     let (step, note) = rollup::resolution(&expr, &mut window)?;
     let deadline = Instant::now() + window.timeout;
     let samples = match times::read(&expr, &window)? {
-        Some((from, to)) => Samples::Stored(Store::new(
+        Some((from, to)) => Samples::Stored(Box::new(Store::new(
             db,
             project,
             registry,
@@ -82,7 +82,7 @@ pub fn evaluate(expr: &Expr, source: Source<'_>, window: &Window) -> Result<Outc
                 names: Names::of(&expr),
                 series_only: false,
             },
-        )?),
+        )?)),
         None => Samples::None,
     };
     window.timeout = deadline.saturating_duration_since(Instant::now());

@@ -277,7 +277,7 @@ fn checked(result: PQResult) -> Result<PQResult> {
         .flatten();
     let message = primary
         .map(String::from)
-        .or_else(|| result.error_message().ok().flatten().map(String::from));
+        .or_else(|| result.error_message().ok().flatten());
     Err(failure(
         message.as_deref().unwrap_or("the statement failed"),
     ))

@@ -22,7 +22,7 @@ const MAX_SAMPLES: usize = 10_000_000;
 pub enum Samples<'a> {
     /// The query has no selector.
     None,
-    Stored(Store<'a>),
+    Stored(Box<Store<'a>>),
     /// Series a selector names.
     Given(&'a Series),
 }

@@ -105,7 +105,7 @@ impl Source {
         Ok(match self {
             Self::Endpoints => Entity::Endpoint(Run::read(row, Kind::Endpoint)?),
             Self::Tasks => Entity::Task(Run::read(row, Kind::Task)?),
-            Self::AiTraces => Entity::AiTrace(ai::Call::read(row)?),
+            Self::AiTraces => Entity::AiTrace(ai::Call::read(row)?.into()),
             Self::Exceptions => Entity::Exception(Occurrence::read(row)?),
         })
     }

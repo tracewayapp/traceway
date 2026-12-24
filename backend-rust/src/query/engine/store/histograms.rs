@@ -51,7 +51,7 @@ impl Store<'_> {
         &self,
         metric: &str,
         matchers: &[Matcher],
-    ) -> Result<Vec<(Labels, Vec<(i64, Histogram)>)>> {
+    ) -> Result<Vec<super::HistogramSeries>> {
         let step = self.interval();
         let most = MAX_SERIES.min(self.left.get() / self.intervals(step).max(1) as usize);
         if most == 0 {

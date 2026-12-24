@@ -103,7 +103,7 @@ pub fn snapshot(app: &App) -> Result<Value> {
                 Ok(section) => report[name] = section,
                 Err(e) => {
                     let context = format!("failed to load {name} health");
-                    monitoring::capture_error(&context, &e.to_string());
+                    monitoring::capture_error(&context, e.to_string());
                 }
             }
         }

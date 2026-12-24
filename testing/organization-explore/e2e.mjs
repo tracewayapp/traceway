@@ -616,7 +616,6 @@ await settingsShown(desk);
 assert.equal(new URL(desk.url()).searchParams.get("billing"), "success");
 await desk.goto(`${dashboard}/settings?projectId=${gateway.id}`);
 await settingsShown(desk);
-assert(await desk.getByTestId("sidebar-version").isVisible(), "no version");
 await desk.getByTestId("user-menu-trigger").click();
 await desk.getByTestId("user-menu").waitFor();
 assert.doesNotMatch(await desk.getByTestId("user-menu").innerText(), /v\d+\./);

@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use super::scope::{Kind, QUANTILES, Scope, percentile, quantile, runs, tally};
 use crate::{
     app::App,
-    date, display_date,
     error::{Result, internal},
     http::page::Page,
     telemetry::{self, params_from_iter},
+    time::{date, display_date},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

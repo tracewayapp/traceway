@@ -14,7 +14,8 @@ use crate::{
     auth::Identity,
     error::{Result, err, validation},
     http::extract::Body,
-    now, telemetry,
+    telemetry,
+    time::now,
 };
 
 const MAX_ISSUES: usize = 100;

@@ -18,7 +18,8 @@ use crate::{
     Connection,
     app::App,
     error::{Result, internal, validation},
-    ext, now, stamp, telemetry,
+    ext, telemetry,
+    time::{now, stamp},
 };
 
 const MAX_ATTEMPTS: usize = 5;

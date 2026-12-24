@@ -7,7 +7,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{Attributes, Time, placeholders};
-use crate::{error::Result, issues, stamp, telemetry};
+use crate::{error::Result, issues, telemetry, time::stamp};
 
 pub struct Session {
     pub id: String,

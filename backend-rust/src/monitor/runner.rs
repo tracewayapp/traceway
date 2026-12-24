@@ -20,7 +20,7 @@ use crate::{
     account::Project,
     app::App,
     browser::{Harness, Job, Report, Status},
-    cloud_mode,
+    environment::cloud_mode,
     error::{Result, err, validation},
     http::{
         body::{self, Pace},
@@ -28,7 +28,9 @@ use crate::{
         extract::{self, Query, Raw, bearer},
         scope::blocking,
     },
-    monitoring, now, storage, unwind,
+    monitoring, storage,
+    time::now,
+    unwind,
 };
 
 /// Room for a screenshot in base64.

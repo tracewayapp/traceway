@@ -13,8 +13,9 @@ use super::{
     legacy::{Attributes, Legacy, LegacyKind, Sql, Table, as_integer, integer, text},
 };
 use crate::{
-    native, stamp,
+    native,
     telemetry::{Inserts, ToSql},
+    time::stamp,
 };
 
 /// What an old row becomes. A run was one row, and is an entity with a span of its own now.

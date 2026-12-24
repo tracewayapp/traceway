@@ -9,7 +9,7 @@ use std::{
 use rusqlite::params;
 use uuid::Uuid;
 
-use crate::{app::App, error::Result, now};
+use crate::{app::App, error::Result, time::now};
 
 /// How long a shutdown waits for the probes that are under way.
 const GRACE: Duration = Duration::from_secs(2);

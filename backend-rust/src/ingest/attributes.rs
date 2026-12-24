@@ -8,7 +8,10 @@ use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value::Valu
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{json::canonical, now, stamp};
+use crate::{
+    json::canonical,
+    time::{now, stamp},
+};
 
 type Attributes = BTreeMap<String, String>;
 

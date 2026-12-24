@@ -16,7 +16,8 @@ use crate::{
     Connection,
     app::App,
     error::{Error, Result},
-    monitoring, now, telemetry,
+    monitoring, telemetry,
+    time::now,
 };
 
 pub struct Outcome<'a> {

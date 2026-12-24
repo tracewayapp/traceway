@@ -13,12 +13,12 @@ use serde_json::Value;
 use crate::{
     account::Project,
     app::App,
-    date, display_date,
     error::Result,
     groups,
     http::page::Page,
     issues::{Group, List},
-    monitoring, stamp, telemetry,
+    monitoring, telemetry,
+    time::{date, display_date, stamp},
 };
 
 /// How long after it was created an organization is shown the setup guide.

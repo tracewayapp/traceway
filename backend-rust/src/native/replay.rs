@@ -11,7 +11,8 @@ use super::{Attributes, report::attributes};
 use crate::{
     error::{Result, internal},
     json::or_default,
-    now, recordings, stamp, symbols,
+    recordings, symbols,
+    time::{now, stamp},
 };
 
 /// The body of a recordings upload.

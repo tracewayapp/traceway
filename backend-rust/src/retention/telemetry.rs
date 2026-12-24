@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use chrono::{DateTime, Days, Utc};
 
 use super::{HOUR, every, histograms};
-use crate::{App, environment, error::Result, monitoring, stamp, telemetry};
+use crate::{App, environment, error::Result, monitoring, telemetry, time::stamp};
 
 /// The tables that are pruned, and the column that says how old a row is. `archived_exceptions` and
 /// `slow_endpoints` hold what users decided, and stay.

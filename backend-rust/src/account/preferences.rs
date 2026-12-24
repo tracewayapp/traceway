@@ -20,7 +20,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::Body,
     },
-    now,
+    time::now,
 };
 
 pub fn routes() -> Router<Arc<App>> {

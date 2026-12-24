@@ -10,7 +10,13 @@ use super::{
     probe::{Kind, Probe},
     runner,
 };
-use crate::{Connection, app::App, error::Result, monitoring, now, stamp, telemetry};
+use crate::{
+    Connection,
+    app::App,
+    error::Result,
+    monitoring, telemetry,
+    time::{now, stamp},
+};
 
 /// An executor that has not reported back after this long is gone.
 const LOST: TimeDelta = TimeDelta::minutes(5);

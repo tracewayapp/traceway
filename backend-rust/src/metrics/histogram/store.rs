@@ -9,7 +9,8 @@ use serde_json::json;
 use super::Histogram;
 use crate::{
     error::{Result, internal, invalid},
-    stamp, telemetry,
+    telemetry,
+    time::stamp,
 };
 
 /// The dimensions ClickHouse keeps in columns of their own; the others stay in the tags map.

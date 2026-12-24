@@ -26,7 +26,8 @@ use crate::{
     },
     monitoring,
     spans::SpanRow,
-    stamp, telemetry,
+    telemetry,
+    time::stamp,
 };
 
 #[derive(Deserialize)]

@@ -27,7 +27,8 @@ use crate::{
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body, ClientIp, Raw, json as parse},
     },
-    now, oauth, sso,
+    oauth, sso,
+    time::now,
 };
 
 pub fn routes() -> Router<Arc<App>> {

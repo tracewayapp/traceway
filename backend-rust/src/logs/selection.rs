@@ -9,7 +9,8 @@ use crate::{
     app::App,
     error::{Result, err, validation},
     spans::valid_trace,
-    stamp, telemetry,
+    telemetry,
+    time::stamp,
 };
 
 /// The longest range whose bodies are searched without another filter: a day, and what a dashboard

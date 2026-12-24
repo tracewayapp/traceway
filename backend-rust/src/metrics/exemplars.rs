@@ -14,7 +14,8 @@ use crate::{
     error::{Result, invalid},
     http::extract::Body,
     json::or_default,
-    stamp, telemetry,
+    telemetry,
+    time::stamp,
 };
 
 #[derive(Deserialize)]

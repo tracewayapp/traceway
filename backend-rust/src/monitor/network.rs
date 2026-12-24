@@ -12,7 +12,7 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use url::Url;
 
 use crate::{
-    cloud_mode,
+    environment::cloud_mode,
     error::{Result, validation},
 };
 

@@ -6,8 +6,8 @@ use super::count::{Slices, align, instant};
 use crate::{
     app::App,
     error::Result,
-    now, stamp,
     telemetry::{self, params},
+    time::{now, stamp},
 };
 
 /// The stored slices in `from..to`, merged into ones of `step` seconds.

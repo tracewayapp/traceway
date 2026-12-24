@@ -19,7 +19,8 @@ use crate::{
     app::App,
     error::{Result, err},
     http::extract::{Query, Raw},
-    monitoring, stamp, telemetry,
+    monitoring, telemetry,
+    time::stamp,
 };
 
 /// A stored piece of a recording.

@@ -12,8 +12,8 @@ use crate::{
     error::{Result, internal},
     json,
     monitor::message::{Alert, Email, Flagged, Message, Severity},
-    stamp,
     telemetry::params,
+    time::stamp,
 };
 
 #[derive(Deserialize)]

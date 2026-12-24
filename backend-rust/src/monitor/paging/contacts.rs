@@ -17,7 +17,6 @@ use crate::{
     Connection, Row,
     app::App,
     auth::Identity,
-    display_date,
     error::{Result, err, validation},
     http::{
         endpoint::{Role, allow},
@@ -33,7 +32,7 @@ use crate::{
         delivery::{self, Purpose},
         mail, network,
     },
-    now,
+    time::{display_date, now},
 };
 
 const MAX_EMAIL: usize = 254;

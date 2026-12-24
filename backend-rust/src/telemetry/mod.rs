@@ -55,8 +55,8 @@ where
 
 /// A stored time, which each store spells in its own way.
 pub fn time(stored: String) -> crate::Result<DateTime<Utc>> {
-    let shown = crate::display_date(stored);
+    let shown = crate::time::display_date(stored);
     shown
         .parse()
-        .map_err(|_| crate::internal(format!("{shown} is not a time")))
+        .map_err(|_| crate::error::internal(format!("{shown} is not a time")))
 }

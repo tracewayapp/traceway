@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 use super::sli::{Aggregation, Language, Metric, Monitor, Sli};
 use crate::{
     app::App,
-    date,
     error::{Error, Result, err, internal, invalid, validation},
-    metrics, query, spans, stamp,
+    metrics, query, spans,
     telemetry::{self, params_from_iter},
+    time::{date, stamp},
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

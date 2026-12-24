@@ -7,8 +7,8 @@ use crate::{
     app::App,
     error::Result,
     monitor::message::{Alert, Severity, window},
-    stamp,
     telemetry::params_from_iter,
+    time::stamp,
 };
 
 const PAGE: &str = "/tasks?preset=60m";

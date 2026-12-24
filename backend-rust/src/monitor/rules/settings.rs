@@ -19,7 +19,6 @@ use crate::{
     account::Project,
     app::App,
     auth::Identity,
-    display_date,
     error::{Result, err, invalid, validation},
     http::{
         endpoint::{Role, allow},
@@ -27,7 +26,7 @@ use crate::{
     },
     json::same,
     monitor::{EDIT_LOCK, Name, channels, config_column, paging},
-    now, stamp,
+    time::{display_date, now, stamp},
 };
 
 const DEFAULT_COOLDOWN: i64 = 15;

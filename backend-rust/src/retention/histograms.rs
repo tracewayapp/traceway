@@ -9,8 +9,8 @@ use crate::{
     App,
     error::{Result, internal, invalid},
     metrics::histogram::Histogram,
-    stamp,
     telemetry::{self, Inserter, epoch, params},
+    time::stamp,
 };
 
 const MINUTE: i64 = 60;

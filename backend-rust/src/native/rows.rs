@@ -13,8 +13,9 @@ use super::{
 };
 use crate::{
     error::Result,
-    fingerprint, issues, monitor, sessions, stamp, symbols,
+    fingerprint, issues, monitor, sessions, symbols,
     telemetry::{Inserts, params},
+    time::stamp,
 };
 
 const TASK: &str = "id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name";

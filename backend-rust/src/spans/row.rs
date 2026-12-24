@@ -4,7 +4,10 @@ use chrono::{DateTime, Utc};
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
 
-use crate::{display_date, stamp, telemetry};
+use crate::{
+    telemetry,
+    time::{display_date, stamp},
+};
 
 /// The spans of `scope`, a test of `spans_v2`. A retried or split upload stores a span more than
 /// once; of those the longest counts.

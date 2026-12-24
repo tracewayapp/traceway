@@ -210,7 +210,7 @@ mod tests {
                 text("m"),
                 Value::Real(1.),
                 text("{}"),
-                Value::Text(crate::stamp(at)),
+                Value::Text(crate::time::stamp(at)),
             ];
             store.execute(INSERT, values)
         };

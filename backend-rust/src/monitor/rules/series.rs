@@ -13,14 +13,13 @@ use super::{Rule, metric::Settings};
 use crate::{
     Connection,
     app::App,
-    date, display_date,
     error::Result,
     monitor::{
         delivery::PageHistory,
         message::{Alert, Message, Severity, window},
         paging,
     },
-    now, stamp,
+    time::{date, display_date, now, stamp},
 };
 
 /// The most alerts one look opens, and the most it closes.

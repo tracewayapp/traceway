@@ -23,7 +23,6 @@ pub use query::{MAX_GROUPS, execute};
 use crate::{
     account::Project,
     app::App,
-    display_date,
     error::{Result, err, invalid, validation},
     http::{
         endpoint::{
@@ -32,6 +31,7 @@ use crate::{
         },
         extract::Body,
     },
+    time::display_date,
 };
 
 /// The most bytes a request for metrics may have.

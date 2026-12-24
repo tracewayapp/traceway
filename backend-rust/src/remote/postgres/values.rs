@@ -62,7 +62,7 @@ fn value(kind: u32, raw: &[u8]) -> Result<Value> {
         types::TIMESTAMP | types::TIMESTAMPTZ => {
             // The session's time zone is UTC.
             let time = text(raw)?.trim_end_matches("+00");
-            Value::Text(crate::display_date(time.into()))
+            Value::Text(crate::time::display_date(time.into()))
         }
         _ => Value::Text(text(raw)?.into()),
     })

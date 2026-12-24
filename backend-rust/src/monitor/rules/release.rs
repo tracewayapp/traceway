@@ -19,7 +19,8 @@ use crate::{
     json,
     metrics::histogram::{self, Dims, Histogram},
     monitor::message::{Alert, window},
-    now, sdk,
+    sdk,
+    time::now,
 };
 
 const VERSION: &str = "service.version";

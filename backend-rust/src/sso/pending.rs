@@ -23,7 +23,7 @@ use super::{cookies, provider::Kind, setting};
 use crate::{
     app::App,
     error::{Result, internal},
-    now, stamp,
+    time::{now, stamp},
 };
 
 pub const COOKIE: &str = "_gothic_session";

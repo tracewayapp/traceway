@@ -28,8 +28,8 @@ use crate::{
     error::Result,
     fingerprint, ingest, issues,
     monitor::Events,
-    now,
     telemetry::{Inserts, params},
+    time::now,
     unwind::Lock,
 };
 

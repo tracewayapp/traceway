@@ -7,11 +7,10 @@ use serde::Serialize;
 
 use crate::{
     app::App,
-    date,
     details::graph::{Lookup, parents},
-    display_date,
     error::Result,
     telemetry::params_from_iter,
+    time::{date, display_date},
 };
 
 /// How many parents up from the exception's span an owner is looked for.

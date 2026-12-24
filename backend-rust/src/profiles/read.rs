@@ -21,7 +21,8 @@ use crate::{
         page::{Page, Paginated},
     },
     json::or_default,
-    stamp, telemetry,
+    telemetry,
+    time::stamp,
 };
 
 /// Values of a label that are offered to filter by, and how long is spent on finding them.

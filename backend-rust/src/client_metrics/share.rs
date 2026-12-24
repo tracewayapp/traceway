@@ -13,7 +13,7 @@ use crate::{
     app::App,
     error::{Result, invalid},
     metrics::histogram,
-    stamp,
+    time::stamp,
     unwind::Lock,
 };
 

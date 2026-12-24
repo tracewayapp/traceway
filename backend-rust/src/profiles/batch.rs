@@ -9,7 +9,8 @@ use uuid::Uuid;
 use super::Labels;
 use crate::{
     error::{Result, err},
-    stamp, telemetry,
+    telemetry,
+    time::stamp,
 };
 
 /// What the names in an upload may add up to once every sample carries its own.

@@ -25,7 +25,8 @@ use crate::{
         delivery::{self, Purpose},
         message::{self, Email, Message, Severity},
     },
-    monitoring, now, origin, stamp,
+    monitoring, origin,
+    time::{now, stamp},
 };
 
 /// Dedup keys longer than this are hashed, because the column is indexed.

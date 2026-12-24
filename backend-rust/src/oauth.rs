@@ -29,7 +29,8 @@ use crate::{
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Query, Raw, json as parse},
     },
-    mcp, now, stamp,
+    mcp,
+    time::{now, stamp},
 };
 
 mod token;

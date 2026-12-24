@@ -8,8 +8,8 @@ use crate::{
     error::Result,
     groups,
     monitor::message::{Alert, Severity, window},
-    stamp,
     telemetry::{self, params_from_iter},
+    time::stamp,
 };
 
 /// What an Apdex score is satisfied with, in nanoseconds. It tolerates twice that.

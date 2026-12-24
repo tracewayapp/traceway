@@ -48,6 +48,7 @@ mod native;
 mod oauth;
 mod origin;
 mod overview;
+mod peers;
 mod pool;
 mod post_mortems;
 mod profiles;
@@ -69,15 +70,15 @@ mod storage;
 mod symbols;
 mod systemd;
 mod telemetry;
+mod time;
 mod tokens;
 mod unwind;
 #[cfg(not(feature = "pgch"))]
 mod views;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 #[cfg(feature = "pgch")]
 pub use remote::{Connection, Row};
-use rusqlite::params;
 #[cfg(not(feature = "pgch"))]
 pub use rusqlite::{Connection, Row};
 use serde_json::{Value, json};
@@ -86,7 +87,6 @@ use std::{
     env,
     time::{Duration, Instant},
 };
-use traceway_cli::plan;
 
 /// The version of the server, as `/version` and the MCP server report it.
 const VERSION: &str = "0.0.1";
@@ -96,50 +96,11 @@ pub use error::{Error, Result};
 use error::{err, internal, invalid, validation};
 pub use ext::Extensions;
 pub use server::run;
+use time::{date, display_date, stamp};
 
 include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
 
 type Query = HashMap<String, String>;
-/// Traceway Cloud: many organizations on one instance, and nobody trusted with its network.
-fn cloud_mode() -> bool {
-    env::var("CLOUD_MODE").as_deref() == Ok("true")
-}
-fn stamp(d: DateTime<Utc>) -> String {
-    d.to_rfc3339_opts(SecondsFormat::Nanos, true)
-}
-fn now() -> String {
-    stamp(Utc::now())
-}
-/// Tells the Go processes on this database to drop what they cached of a project, once the change
-/// commits. This server reads projects and rules from the database and caches neither.
-#[cfg_attr(not(feature = "pgch"), allow(unused_variables))]
-fn changed(db: &Connection, channel: &str, project: &str) -> Result<()> {
-    #[cfg(feature = "pgch")]
-    db.query_row("SELECT pg_notify(?,?)", params![channel, project], |_| {
-        Ok(())
-    })?;
-    Ok(())
-}
-fn date(s: &str) -> Result<DateTime<Utc>> {
-    s.parse().map_err(|_| invalid())
-}
-fn display_date(s: String) -> String {
-    let s = s.replace(" +0000 UTC", "Z").replace(' ', "T");
-    let s = if s
-        .get(19..)
-        .is_some_and(|rest| !rest.contains(['Z', '+', '-']))
-    {
-        format!("{s}Z")
-    } else {
-        s
-    };
-    date(&s)
-        .map(|d| {
-            let t = d.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
-            format!("{}Z", t.trim_end_matches('0').trim_end_matches('.'))
-        })
-        .unwrap_or(s)
-}
 fn get<'a>(q: &'a Query, key: &str) -> &'a str {
     q.get(key).map(String::as_str).unwrap_or_default()
 }

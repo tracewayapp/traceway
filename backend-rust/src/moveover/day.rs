@@ -19,8 +19,9 @@ use super::{
     pass::{State, save},
 };
 use crate::{
-    App, stamp,
+    App,
     telemetry::{self, Inserts, Row, params_from_iter},
+    time::stamp,
 };
 
 const REPORT_EVERY: Duration = Duration::from_secs(10);

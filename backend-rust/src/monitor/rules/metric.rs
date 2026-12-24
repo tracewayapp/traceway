@@ -15,7 +15,8 @@ use crate::{
     error::{Result, validation},
     groups, json,
     metrics::histogram::{self, Dims, Histogram},
-    stamp, telemetry,
+    telemetry,
+    time::stamp,
 };
 
 /// A client uploads when its page is hidden or every few minutes, so the last minutes of a

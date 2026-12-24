@@ -24,9 +24,9 @@ use super::{
 use crate::{
     Row,
     app::App,
-    date, display_date,
     error::{Error, Result, err, internal},
-    monitoring, now, stamp,
+    monitoring,
+    time::{date, display_date, now, stamp},
     unwind::{Lock, tick},
 };
 

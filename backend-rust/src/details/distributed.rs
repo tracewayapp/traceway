@@ -20,12 +20,12 @@ use crate::{
     ai,
     app::App,
     auth::Identity,
-    date, display_date,
     error::{Result, err},
     groups::Kind,
     http::extract::{Raw, json as parse},
     spans::{SpanRow, valid_trace},
     telemetry::{self, params_from_iter},
+    time::{date, display_date},
 };
 
 /// How many parents up from a span the service that owns it is looked for.

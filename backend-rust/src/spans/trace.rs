@@ -31,7 +31,6 @@ use super::{
 use crate::{
     account::Project,
     app::App,
-    date,
     details::graph::{
         BUDGET, Graph, LIMIT, Lookup, MAX_ROWS, Reason, SETTINGS, Status, attributes, clock,
         limited,
@@ -40,6 +39,7 @@ use crate::{
     http::extract::Query,
     monitoring,
     telemetry::{self, params_from_iter},
+    time::date,
 };
 
 const TIME_REQUIRED: &str =

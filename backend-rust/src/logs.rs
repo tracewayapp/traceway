@@ -12,7 +12,6 @@ use serde_json::Value;
 use crate::{
     account::Project,
     app::App,
-    display_date,
     error::Result,
     http::{
         endpoint::{Role, allow},
@@ -21,6 +20,7 @@ use crate::{
     },
     monitoring,
     telemetry::{self, params_from_iter},
+    time::display_date,
 };
 use selection::Selection;
 

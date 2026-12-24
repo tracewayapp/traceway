@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{Average, Point, Points, incomplete, trend};
-use crate::{app::App, error::Result, monitoring, stamp, telemetry};
+use crate::{app::App, error::Result, monitoring, telemetry, time::stamp};
 
 /// The metrics below come from the OpenTelemetry agent, and from the SDKs before it.
 const METRICS: &str = "'cpu.used_pcnt','mem.total','mem.used','system.cpu.utilization',

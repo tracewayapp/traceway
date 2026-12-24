@@ -9,7 +9,13 @@ use std::{
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::impact;
-use crate::{app::App, date, display_date, error::Result, telemetry, unwind::Lock};
+use crate::{
+    app::App,
+    error::Result,
+    telemetry,
+    time::{date, display_date},
+    unwind::Lock,
+};
 
 /// The token of a rule that watches one thing. No name of a series or an exception starts this way.
 pub const WHOLE_RULE: &str = "\0rule";

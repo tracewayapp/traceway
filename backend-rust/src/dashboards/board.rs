@@ -8,11 +8,11 @@ use super::{
     definition::{Definition, Widget},
 };
 use crate::{
-    Connection, Row, display_date,
+    Connection, Row,
     error::{Result, internal, validation},
     filters,
     json::canonical,
-    now,
+    time::{display_date, now},
 };
 
 const MAX_NAME: usize = 100;

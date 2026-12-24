@@ -7,8 +7,8 @@ use crate::{
     app::App,
     error::Result,
     monitor::message::{Alert, Severity, window},
-    stamp,
     telemetry::params,
+    time::stamp,
 };
 
 fn count(app: &App, project: &str, rows: &str, period: &Window) -> Result<i64> {

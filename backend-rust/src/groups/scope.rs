@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 
 use crate::{
     error::Result,
-    stamp,
     telemetry::{self, params_from_iter},
+    time::stamp,
 };
 
 /// What a server runs and the dashboard lists by name.

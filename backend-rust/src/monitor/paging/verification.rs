@@ -16,7 +16,7 @@ use crate::{
         delivery::{self, Purpose},
         message::{Message, Severity},
     },
-    now, stamp,
+    time::{now, stamp},
 };
 
 const LIFETIME: TimeDelta = TimeDelta::minutes(10);

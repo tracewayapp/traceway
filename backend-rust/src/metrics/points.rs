@@ -8,7 +8,8 @@ use serde_json::json;
 use super::query::{Aggregation, MAX_GROUPS, Point, Reader, Series, Source};
 use crate::{
     error::{Result, invalid, validation},
-    stamp, telemetry,
+    telemetry,
+    time::stamp,
 };
 
 pub(super) const NEEDS_DISTRIBUTION: &str = " needs a distribution metric, and ";

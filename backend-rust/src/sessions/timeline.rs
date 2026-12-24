@@ -18,7 +18,8 @@ use crate::{
     app::App,
     error::{Result, err, validation},
     http::extract::Query,
-    spans, stamp, telemetry,
+    spans, telemetry,
+    time::stamp,
 };
 
 /// Log records and spans that are read of each.

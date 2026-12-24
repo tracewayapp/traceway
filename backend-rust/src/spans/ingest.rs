@@ -38,9 +38,10 @@ use crate::{
     ingest::{Project, accepted, attrs, otel_id, otel_time, stored_attrs, string_attr},
     issues,
     monitor::{self, Events},
-    monitoring, now,
+    monitoring,
     sdk::progress::Captures,
     telemetry::{Inserts, params},
+    time::now,
 };
 
 /// How many daily partitions ClickHouse takes in one insert, and in how many inserts an upload is

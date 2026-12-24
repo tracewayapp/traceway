@@ -19,6 +19,11 @@ pub fn number<T: FromStr>(name: &str) -> Option<T> {
     text(name)?.parse().ok()
 }
 
+/// Traceway Cloud: many organizations on one instance, and nobody trusted with its network.
+pub fn cloud_mode() -> bool {
+    env::var("CLOUD_MODE").as_deref() == Ok("true")
+}
+
 fn parse_flag(value: &str) -> Option<bool> {
     match value {
         "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),

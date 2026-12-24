@@ -15,10 +15,10 @@ use crate::{
     fingerprint,
     ingest::string_attr,
     monitor::Events,
-    now,
     spans::{has_exception, storable_time},
     symbols,
     telemetry::{Inserts, params},
+    time::now,
 };
 
 type Fields = BTreeMap<String, String>;

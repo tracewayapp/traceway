@@ -18,8 +18,8 @@ use crate::{
     http::scope::abandoned,
     monitoring,
     spans::{START, SpanRow, winning},
-    stamp,
     telemetry::{self, params_from_iter},
+    time::stamp,
 };
 
 pub const MAX_ROWS: usize = 20_000;

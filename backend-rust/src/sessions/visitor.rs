@@ -20,7 +20,8 @@ use crate::{
     app::App,
     error::{Error, Result, err, internal, validation},
     http::extract::Query,
-    stamp, telemetry,
+    telemetry,
+    time::stamp,
 };
 
 const MAX_RECORDS: usize = 200_000;

@@ -13,10 +13,10 @@ use super::{Average, Point, Points, trend};
 use crate::{
     account::Project,
     app::App,
-    date,
     error::{Result, invalid},
     http::extract::Query,
-    monitoring, stamp, telemetry,
+    monitoring, telemetry,
+    time::{date, stamp},
 };
 
 struct Metric {

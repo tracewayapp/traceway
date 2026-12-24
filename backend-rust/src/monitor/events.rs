@@ -19,11 +19,11 @@ use super::{
 };
 use crate::{
     app::App,
-    date, display_date,
     error::Result,
     ext, issues,
     json::or_default,
     monitoring, telemetry,
+    time::{date, display_date},
     unwind::{self, Lock},
 };
 

@@ -14,13 +14,14 @@ use std::{
 
 use anyhow::{Context, ensure};
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use rusqlite::params;
 
 use super::{
     day::Mover,
     legacy::{Table, as_text, parse_time},
     log,
 };
-use crate::{App, params, unwind::Lock};
+use crate::{App, unwind::Lock};
 
 pub struct Limits {
     pub oldest: Option<NaiveDate>,

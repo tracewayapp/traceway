@@ -66,7 +66,8 @@ public final class ClickHouseMetricReads implements MetricReads {
     @Override
     public double average(Window window, String metric) {
         Table table = Table.of(window);
-        return ClickHouseSql.first(Sql.of("SELECT coalesce(" + table.aggregate("avg") + ", 0) AS average FROM " + table.table
+        // Without points the average is NaN, not NULL.
+        return ClickHouseSql.first(Sql.of("SELECT ifNotFinite(" + table.aggregate("avg") + ", 0) AS average FROM " + table.table
                 + " WHERE ").add(named(window, metric)), row -> row.decimal("average"));
     }
 

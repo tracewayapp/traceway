@@ -131,7 +131,8 @@ impl Login {
 
     fn read_password(&self) -> Result<String> {
         if !self.password_stdin && io::stdin().is_terminal() {
-            return rpassword::prompt_password("Password: ").map_err(io_error);
+            let password = rpassword::prompt_password("Password: ");
+            return password.map_err(io_error);
         }
         read_line()
     }

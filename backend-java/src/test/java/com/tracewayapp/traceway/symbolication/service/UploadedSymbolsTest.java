@@ -301,6 +301,7 @@ class UploadedSymbolsTest {
         assertFalse(objects.data.containsKey(SymbolKeys.artifact(key)));
         assertEquals(Fixtures.lines(Fixtures.text(Fixtures.ANDROID + "r8/expected.txt")),
                 Fixtures.lines(symbols.resolveAndroid(project, raw, PROGUARD)));
+        assertEquals(disk, objects.data.containsKey(SymbolKeys.artifact(key)), "only a disk cache stores the built mapping");
         assertEquals(raw, symbols.resolveAndroid(project, raw, ""));
     }
 

@@ -1009,12 +1009,6 @@
 				</DropdownMenu.Root>
 			</Sidebar.SidebarMenuItem>
 		</Sidebar.SidebarMenu>
-		<p
-			class="px-2 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden"
-			data-testid="sidebar-version"
-		>
-			Traceway v{__APP_VERSION__}
-		</p>
 	</Sidebar.SidebarFooter>
 </Sidebar.Sidebar>
 

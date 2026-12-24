@@ -69,7 +69,6 @@ final class RangeCallEvaluation {
         List<Series> matrix = new ArrayList<>();
         int held = 0;
         for (SelectedSeries selected : argument.series()) {
-            query.checkInterruption();
             budget.current -= held;
             boolean dropsName = dropName || selected.dropName();
             Series series = new Series(dropsName ? query.unnamed(selected.metric()) : selected.metric(), dropsName);
@@ -103,6 +102,7 @@ final class RangeCallEvaluation {
         long reach = range + before + after;
         int step = 0;
         for (long time = evaluator.start; time <= evaluator.end; time += evaluator.interval, step++) {
+            query.checkInterruption();
             for (int i = 0; i < rangeCall.scalars.length; i++) {
                 rangeCall.scalars[i] = scalars.get(i).value(step);
             }

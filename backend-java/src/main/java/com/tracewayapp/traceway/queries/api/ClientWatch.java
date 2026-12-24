@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.queries.api;
 
+import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
+import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -8,7 +10,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /** Cancels a query whose client went away. */
-final class ClientWatch {
+public final class ClientWatch {
     /** Most queries end before the first look. */
     private static final long POLL_MILLIS = 250;
     private static final ScheduledExecutorService POLLS =
@@ -21,6 +23,11 @@ final class ClientWatch {
     private ClientWatch(BooleanSupplier isGone, Interruption interruption) {
         this.isGone = isGone;
         this.interruption = interruption;
+    }
+
+    /** Runs telemetry reads and query engines for the client of a request, whatever they are written with. */
+    public static <T> T reads(Ctx c, Interruption interruption, Supplier<T> reads) {
+        return during(c::clientGone, interruption, () -> ReadDeadline.within(interruption, reads::get));
     }
 
     /** Runs the query. {@code isGone} is never asked again once this returns: the connection then waits for the next request. */

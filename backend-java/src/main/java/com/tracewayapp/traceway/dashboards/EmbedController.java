@@ -97,6 +97,6 @@ final class EmbedController {
             throw new Refusal(422, "Invalid widget sources");
         }
         c.json(200, query == null ? new MetricQueries.Response(List.of(), 0)
-                : MetricQueries.run(opened.link.projectId(), query, true));
+                : MetricQueries.run(c, opened.link.projectId(), query, true));
     }
 }

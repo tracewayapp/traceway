@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.alerting.EventAlerts.ReportedException;
-import com.tracewayapp.traceway.telemetry.ExceptionOwner;
 import com.tracewayapp.traceway.telemetry.Impact;
 import com.tracewayapp.traceway.telemetry.read.ClickHouseSql;
 import com.tracewayapp.traceway.telemetry.read.Sql;
@@ -156,12 +155,6 @@ final class ClickHouseAlertReads implements AlertReads {
                             row.text("stack_trace"), row.time("recorded_at"), attributes == null ? Map.of() : attributes,
                             row.text("app_version"), row.text("server_name"));
                 }));
-    }
-
-    @Override
-    public Owner owner(ReportedException exception) {
-        ExceptionOwner owner = ExceptionOwner.find(exception.projectId(), exception.traceId(), exception.spanId(), exception.recordedAt());
-        return owner == null ? Owner.NONE : new Owner(owner.traceType(), owner.name());
     }
 
     @Override

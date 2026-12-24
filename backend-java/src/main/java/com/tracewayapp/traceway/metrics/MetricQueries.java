@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.metrics;
 import com.tracewayapp.traceway.clientmetrics.Metric;
 import com.tracewayapp.traceway.clientmetrics.MetricCatalog;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.ingest.ClientSide;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
@@ -10,6 +11,7 @@ import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.metrics.MetricQueryRequest.Item;
 import com.tracewayapp.traceway.projects.ProjectCache;
+import com.tracewayapp.traceway.queries.api.ClientWatch;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.widget.WidgetQueries;
 import com.tracewayapp.traceway.queries.widget.WidgetRequest;
@@ -21,7 +23,6 @@ import com.tracewayapp.traceway.telemetry.histogram.HistogramSeries;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
-import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.TimePoint;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.config.Log;
@@ -67,7 +68,7 @@ public final class MetricQueries {
     }
 
     /** Throws a {@link Refusal} for what the user can change. */
-    public static Response run(UUID projectId, MetricQueryRequest request, boolean hideQueryText) {
+    public static Response run(Ctx c, UUID projectId, MetricQueryRequest request, boolean hideQueryText) {
         MetricQueryRequest checked;
         try {
             checked = request.checked();
@@ -76,7 +77,7 @@ public final class MetricQueries {
         }
         MetricQueries queries = new MetricQueries(projectId, checked, hideQueryText);
         try {
-            return ReadDeadline.within(TIMEOUT, queries::answer);
+            return ClientWatch.reads(c, queries.interruption, queries::answer);
         } catch (DeadlineExceededException e) {
             throw new Refusal(504, "metric query timed out after " + TIMEOUT.toSeconds()
                     + "s; narrow the time range or send fewer queries");
@@ -88,7 +89,9 @@ public final class MetricQueries {
             registry = Db.transaction(tx -> MetricRegistryRepository.get().findByProject(tx, projectId)).stream()
                     .collect(Collectors.toMap(RegisteredMetric::name, Function.identity(), (first, last) -> last));
         } catch (RuntimeException e) {
-            Log.error("failed to load metric registry for query", e);
+            if (!interruption.isCanceled() && !interruption.isExpired()) {
+                Log.error("failed to load metric registry for query", e);
+            }
         }
         clientProject = ClientSide.is(ProjectCache.getById(projectId));
         List<Result> results = new ArrayList<>();

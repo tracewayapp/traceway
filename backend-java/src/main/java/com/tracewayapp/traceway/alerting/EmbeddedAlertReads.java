@@ -15,11 +15,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import org.jdbi.v3.core.result.ResultIterator;
@@ -29,8 +27,6 @@ import org.jdbi.v3.core.statement.SqlStatement;
 final class EmbeddedAlertReads implements AlertReads {
     private static final Map<String, Double> QUANTILES = Map.of("p50", 0.5, "p75", 0.75, "p90", 0.9, "p95", 0.95, "p99", 0.99);
     private static final String IN_WINDOW = " WHERE project_id = :project_id AND recorded_at >= :from AND recorded_at <= :to";
-    private static final Duration TRACE_WINDOW = Duration.ofHours(24);
-    private static final int MAX_OWNER_DEPTH = 10000;
 
     private final EmbeddedDialect dialect;
 
@@ -299,57 +295,6 @@ final class EmbeddedAlertReads implements AlertReads {
         } catch (IOException e) {
             return Map.of();
         }
-    }
-
-    /**
-     * {@code telemetry.FindExceptionOwner}: the endpoint, task or AI trace whose span the exception was recorded on, or the
-     * nearest one above that span.
-     */
-    @Override
-    public Owner owner(ReportedException e) {
-        if (e.traceId() == null || e.traceId().isEmpty() || e.spanId() == null || e.spanId().isEmpty()) {
-            return Owner.NONE;
-        }
-        record Row(String spanId, String name) {}
-        record Parent(String spanId, String parentSpanId) {}
-        return Db.telemetry().withHandle(h -> {
-            Map<String, Owner> owners = new HashMap<>();
-            // A later table wins a span two of them claim.
-            String[][] tables = {{"ai_trace", "ai_traces_v2", "trace_name"}, {"task", "tasks_v2", "task_name"},
-                    {"endpoint", "endpoints_v2", "endpoint"}};
-            for (String[] t : tables) {
-                near(h.createQuery("SELECT span_id, " + t[2] + " AS name FROM " + t[1] + TRACE + " ORDER BY recorded_at ASC"), e)
-                        .mapTo(Row.class).forEach(row -> owners.put(row.spanId, new Owner(t[0], row.name)));
-            }
-            Owner own = owners.get(e.spanId());
-            if (own != null || owners.isEmpty()) {
-                return own == null ? Owner.NONE : own;
-            }
-            Map<String, String> parents = new HashMap<>();
-            // The one index DuckDB has on spans.
-            String traceKey = Db.telemetry().dialect() == Dialect.DUCKDB ? " AND trace_key = :project_id || ':' || :trace_id" : "";
-            near(h.createQuery("SELECT span_id, parent_span_id FROM spans_v2" + TRACE + traceKey + " AND parent_span_id <> ''"), e)
-                    .mapTo(Parent.class).forEach(p -> parents.put(p.spanId, p.parentSpanId));
-            Set<String> visited = new HashSet<>(Set.of(e.spanId()));
-            String current = parents.get(e.spanId());
-            for (int depth = 0; current != null && depth < MAX_OWNER_DEPTH && visited.add(current); depth++) {
-                Owner owner = owners.get(current);
-                if (owner != null) {
-                    return owner;
-                }
-                current = parents.get(current);
-            }
-            return Owner.NONE;
-        });
-    }
-
-    private static final String TRACE = " WHERE project_id = :project_id AND trace_id = :trace_id AND recorded_at >= :from"
-            + " AND recorded_at <= :to";
-
-    private static Query near(Query q, ReportedException e) {
-        return q.bind("project_id", e.projectId().toString()).bind("trace_id", e.traceId())
-                .bind("from", e.recordedAt().minus(TRACE_WINDOW))
-                .bind("to", e.recordedAt().plus(TRACE_WINDOW));
     }
 
     @Override

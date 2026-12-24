@@ -17,6 +17,11 @@ public final class Interruption {
         return new Interruption(System.nanoTime() + timeout.toNanos(), null);
     }
 
+    /** For work without a deadline of its own, which only a client that leaves ends; a day stands for no limit. */
+    public static Interruption untilCanceled() {
+        return after(Duration.ofDays(1));
+    }
+
     /** Ends with this one, or after the timeout when that is sooner. */
     public Interruption within(Duration timeout) {
         return new Interruption(System.nanoTime() + Math.min(timeout.toNanos(), remaining()), this);

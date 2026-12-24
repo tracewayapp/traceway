@@ -50,7 +50,9 @@ public final class AccountsModule implements Module {
         api.post("/personal-access-tokens", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, PatController::create);
         api.get("/personal-access-tokens", AppAuth.USE_APP_AUTH, PatController::list);
         api.delete("/personal-access-tokens/:id", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, PatController::revoke);
-        api.get("/has-organizations", Transactional.TRANSACTIONAL, AuthController::hasOrganizations);
+        if (!app.config().cloudMode()) {
+            api.get("/has-organizations", Transactional.TRANSACTIONAL, AuthController::hasOrganizations);
+        }
         api.post("/forgot-password", RateLimit.perIp(5, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional.TRANSACTIONAL, PasswordResetController::forgotPassword);
         api.get("/password-reset/:token", RateLimit.perIp(30, Duration.ofMinutes(1)), PasswordResetController::validateToken);
         api.post("/password-reset/:token", RateLimit.perIp(10, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional.TRANSACTIONAL, PasswordResetController::resetPassword);

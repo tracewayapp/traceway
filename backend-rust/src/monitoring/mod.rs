@@ -605,7 +605,7 @@ fn emit_delta(b: &mut Baselines, name: &'static str, current: u64) {
 }
 
 fn report(app: &App, b: &mut Baselines, tick: u64) {
-    let Ok((_, health)) = overview::health_snapshot(app) else {
+    let Ok(health) = overview::health_snapshot(app) else {
         return;
     };
     let outbox = &health["outbox"];

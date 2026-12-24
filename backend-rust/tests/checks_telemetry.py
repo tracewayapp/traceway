@@ -148,8 +148,8 @@ class Reads(Checks):
                     dict(shop, dimension="server_name", intervalMinutes="1"),
                     dict(shop, dimension="server_name", limit="ten"))
         self.refuse("profiles/top", dict(shop, limit="ten"))
-        self.refuse("profiles/flamegraph", dict(shop, unit=5))
-        self.refuse("profiles/series/breakdown", dict(shop, dimension="appVersion"), status=500)
+        self.refuse("profiles/pprof", dict(shop, unit=5))
+        self.refuse("profiles/series/breakdown", dict(shop, dimension="appVersion"), dict(shop, dimension="label:"))
 
     def test_logs(self):
         chart = dict(WINDOW, attribute=dict(scope="log", key="ms"))

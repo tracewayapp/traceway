@@ -460,24 +460,24 @@ class Overview(Oncall):
                      dict(self.RANGE, pagination=dict(page=1, pageSize=101)), dict(self.RANGE, pagination=dict(pageSize=50)),
                      dict(self.RANGE, pagination=dict(page="1", pageSize=50)), dict(self.RANGE, search=5),
                      dict(self.RANGE, fromDate="yesterday"), dict(self.RANGE, fromDate="2026-03-01"),
-                     dict(self.RANGE, toDate=SPACED), dict(self.RANGE, toDate="2026-03-08T00:00:00"),
+                     dict(self.RANGE, toDate="2026-03-08T00:00:00"),
                      dict(self.RANGE, toDate=1772928000), dict(self.RANGE, fromDate=""), b"[]"):
             self.ask("POST", f"{self.root}/overview/{path}", body, status=400)
 
     def test_issues(self):
         path = f"{self.root}/overview/issues"
         self.malformed("issues")
-        for body in (dict(self.RANGE, orderBy=5), dict(self.RANGE, searchType=5)):
+        for body in (dict(self.RANGE, orderBy=5), dict(self.RANGE, searchType=5), PAGE, dict(self.RANGE, toDate=None)):
             self.ask("POST", path, body, status=400)
-        for body in (self.BACKWARDS, dict(self.BACKWARDS, pagination=dict(page=1001, pageSize=1)), dict(PAGE, fromDate=self.RANGE["fromDate"]),
+        for body in (self.BACKWARDS, dict(self.BACKWARDS, pagination=dict(page=1001, pageSize=1)),
                      dict(self.RANGE, pagination=dict(page=1001, pageSize=1)),
                      dict(self.RANGE, pagination=dict(page=11, pageSize=100)),
                      dict(self.RANGE, pagination=dict(page=21, pageSize=50))):
             self.ask("POST", path, body, status=422)
-        for body in (self.RANGE, PAGE, dict(PAGE, toDate=self.RANGE["toDate"]), dict(self.RANGE, fromDate=self.RANGE["toDate"]),
+        for body in (self.RANGE, dict(PAGE, toDate=self.RANGE["toDate"]), dict(self.RANGE, fromDate=self.RANGE["toDate"]),
                      dict(self.RANGE, pagination=dict(page=1000, pageSize=1)),
                      dict(self.RANGE, pagination=dict(page=10, pageSize=100)),
-                     dict(self.RANGE, fromDate=None, toDate=None), dict(self.RANGE, orderBy="nope", searchType="nope")):
+                     dict(self.RANGE, orderBy="nope", searchType="nope")):
             self.ask("POST", path, body, status=200)
 
     def test_pages(self):

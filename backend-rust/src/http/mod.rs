@@ -35,7 +35,8 @@ use crate::{
     ai,
     app::App,
     error::{Result, err},
-    ext, filters, frontend, groups, ingest, mcp, monitor, sdk, sessions, symbols,
+    ext, filters, frontend, groups, ingest, mcp, monitor, overview, profiles, sdk, sessions,
+    symbols,
 };
 use extract::ClientIp;
 
@@ -52,6 +53,8 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(ingest::routes())
         .merge(mcp::routes())
         .merge(monitor::runner::routes())
+        .merge(overview::routes())
+        .merge(profiles::routes())
         .merge(sessions::routes())
         .merge(symbols::routes())
         .merge(sdk::routes())

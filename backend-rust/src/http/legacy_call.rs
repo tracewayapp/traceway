@@ -54,8 +54,7 @@ impl Call {
                 "pages" | "pages/for-issues" | "sdk-config/preview"
             )
             || self.path.starts_with("organizations/")
-                && (self.path.ends_with("/overview/pages")
-                    || self.path.ends_with("/overview/incidents"))
+                && self.path.ends_with("/overview/pages")
     }
     fn run(&self, app: &App) -> Result<Response> {
         let route = (self.method.as_str(), self.path.as_str());
@@ -126,7 +125,6 @@ impl Call {
                     "Password login is disabled. Please use SSO to sign in.",
                 ));
             }
-            ("GET", "health/deep") => return overview::health(app, self),
             // Go does not register it there.
             ("GET", "has-organizations") if cloud_mode() => return Err(err(404, "Not found")),
             ("GET", "has-organizations") => {
@@ -179,7 +177,6 @@ impl Call {
                     ("POST", p) if p.starts_with("distributed-traces/") => {
                         details::distributed(app, self, user.id)?
                     }
-                    _ if overview::org_path(self) => overview::organization(app, self, user.id)?,
                     ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
                     ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
                     ("GET", "me/agent-connections") => tokens::connections(app, user.id)?,
@@ -203,7 +200,6 @@ impl Call {
                         account::preferences(app, self, user.id)?
                     }
                     _ if monitor::status::route(self) => {
-                        overview::incidents(app, self, user.id)?;
                         return monitor::status::handle(app, self, user);
                     }
                     _ if monitor::paging::agent(self).is_some()
@@ -303,18 +299,6 @@ impl Call {
                             ) => issues::archive(app, self, &project, user)?,
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
-                            }
-                            ("GET", "dashboard/overview") => overview::home(app, &project.id)?,
-                            (
-                                "GET",
-                                "dashboard"
-                                | "metrics/application"
-                                | "metrics/stats"
-                                | "metrics/server",
-                            )
-                            | ("POST", "stats") => overview::metrics(app, self, &project.id)?,
-                            _ if profiles::agent(self) || route == ("POST", "profiles/pprof") => {
-                                return profiles::query(app, self, &project.id);
                             }
                             _ if resource == "slos" => slo::handle(app, self, &project, user)?,
                             _ if resource == "sdk-config" => {

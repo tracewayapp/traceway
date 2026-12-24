@@ -7,7 +7,6 @@ GET /api/email-preview/:template
 GET /api/embedded-dashboards/:uuid
 GET /api/embedded-dashboards/:uuid/widgets/:wid
 GET /api/has-organizations
-GET /api/health/deep
 GET /api/invitations/:token
 GET /api/password-reset/:token
 GET /api/setup/plan

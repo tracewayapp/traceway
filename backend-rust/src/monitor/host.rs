@@ -186,7 +186,7 @@ pub fn send(
             let value = HeaderValue::from_str(host).map_err(|_| INVALID)?;
             req.headers_mut().insert(HOST, value);
             let proxy = if url.scheme() == "http" && !network::restricted() {
-                egress::env_proxy(&url)
+                egress::proxy_for(&url)
             } else {
                 None
             };

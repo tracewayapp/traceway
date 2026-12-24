@@ -341,7 +341,7 @@ fn parse_rejects() {
 
 #[test]
 fn parse_limits_length() {
-    let long = format!("{{ .a = \"{}\" }}", "x".repeat(MAX_QUERY_LENGTH));
+    let long = format!("{{ .a = \"{}\" }}", "x".repeat(16 << 10));
     assert!(parse(&long).is_err(), "an oversized query must be refused");
 }
 

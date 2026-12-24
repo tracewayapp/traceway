@@ -832,15 +832,7 @@ fn blank_comments(q: &str) -> std::borrow::Cow<'_, str> {
 pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
     let blanked = blank_comments(q);
     let q = blanked.as_ref();
-    if q.len() > 16384 {
-        return Err(err(
-            400,
-            &format!(
-                "the query is {} bytes long; a query may be at most 16384",
-                q.len()
-            ),
-        ));
-    }
+    size::check(q)?;
     let first = q
         .trim_start()
         .trim_start_matches(['(', ' ', '\t', '\n', '\r']);
@@ -1594,9 +1586,7 @@ pub fn validate_widget(query: &str) -> Result<()> {
     if query.trim().is_empty() {
         return Err(validation("a LogQL source needs a query"));
     }
-    if query.len() > 16384 {
-        return Err(validation("LogQL: the query is too long"));
-    }
+    size::check(query).map_err(|e| validation(&format!("LogQL: {}", e.message())))?;
     parse_metric(
         &super::variables::expand(&expand_auto(query), 60000, 3600000),
         true,

@@ -253,8 +253,8 @@ class Egress(unittest.TestCase):
                 delivered = False
             routed[host] = bool(proxy.log)
             self.assertEqual(delivered, routed[host], host)
-        self.assertEqual(routed, {"skip.test": False, "a.skip.test": False, "noskip.test": True, "sub.test": True,
-                                  "x.sub.test": False, "star.test": True, "y.star.test": False, "port.test": True,
+        self.assertEqual(routed, {"skip.test": False, "a.skip.test": False, "noskip.test": True, "sub.test": False,
+                                  "x.sub.test": False, "star.test": False, "y.star.test": False, "port.test": True,
                                   "port.test:81": False, "upper.test": False, "other.test:9": True})
 
     def test_delivery_errors(self):
@@ -285,14 +285,14 @@ class Egress(unittest.TestCase):
                                      f"CONNECT site.test:{site.port} HTTP/1.1"])
         self.assertEqual([s["host"] for s in site.seen], [f"site.test:{site.port}", "status.example.com"])
 
-    def test_odd_scheme_proxy(self):
+    def test_unusable_proxy(self):
+        """A proxy of a kind nobody speaks is as good as none."""
         site = self.target()
         proxy = self.proxy(Forward, upstream=site.port)
         self.start(HTTP_PROXY=f"ftp://127.0.0.1:{proxy.port}")
-        self.notify("webhook", dict(url="http://hook.test/odd"))
-        result = self.probe(dict(url="http://site.test/odd"))
-        self.assertEqual(result["status"], "up", result)
-        self.assertEqual(proxy.log, ["POST http://hook.test/odd HTTP/1.1", "GET http://site.test/odd HTTP/1.1"])
+        self.notify("webhook", dict(url="http://hook.test/odd"), 422)
+        self.assertEqual(self.probe(dict(url="http://site.test/odd"))["status"], "down")
+        self.assertEqual(proxy.log, [])
 
     def test_probe_errors(self):
         def listen(handler, tls=None):
@@ -397,7 +397,7 @@ class Egress(unittest.TestCase):
         site.seen.clear()
         self.notify("webhook", dict(url=url))
         self.notify("slack", dict(webhookUrl=url))
-        self.assertEqual([dict(s["headers"])["user-agent"] for s in site.seen], ["Go-http-client/1.1"] * 2)
+        self.assertEqual([dict(s["headers"])["user-agent"] for s in site.seen], ["traceway/0.1.0"] * 2)
 
     def test_redirects(self):
         site = self.target()

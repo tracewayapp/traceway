@@ -816,7 +816,7 @@ mod tests {
     #[test]
     fn the_scanner_stops_where_go_does() {
         let scan = std::thread::Builder::new()
-            .stack_size(crate::server::STACK)
+            .stack_size(256 << 20)
             .spawn(scan);
         scan.unwrap().join().unwrap();
     }

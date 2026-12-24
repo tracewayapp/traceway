@@ -10,6 +10,7 @@ mod modifiers;
 pub(crate) mod params;
 mod prometheus;
 mod protocol;
+mod size;
 mod slo;
 mod trace;
 mod units;
@@ -102,9 +103,7 @@ impl Window {
 }
 
 fn parse_expr(s: &str) -> Result<Expr> {
-    if s.len() > 16384 {
-        return Err(err(400, "query too long"));
-    }
+    size::check(s)?;
     modifiers::parse(s)
 }
 

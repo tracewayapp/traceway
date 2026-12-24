@@ -1,4 +1,5 @@
 use super::*;
+use crate::query::size;
 
 const SPANSET_AGGREGATES: [&str; 5] = ["count", "avg", "min", "max", "sum"];
 const METRICS_FUNCTIONS: [&str; 9] = [
@@ -35,12 +36,7 @@ fn static_keyword(word: &str) -> Option<Value> {
 
 /// Reads a TraceQL query, refusing what the evaluator cannot run.
 pub fn parse(query: &str) -> Result<Query, Error> {
-    if query.len() > MAX_QUERY_LENGTH {
-        return Err(bad_data(format!(
-            "the query is {} bytes long; a query may be at most {MAX_QUERY_LENGTH}",
-            query.len()
-        )));
-    }
+    size::check(query).map_err(|e| bad_data(e.message()))?;
     let tokens = lex(query).map_err(bad_data)?;
     Parser { tokens, pos: 0 }.query().map_err(bad_data)
 }

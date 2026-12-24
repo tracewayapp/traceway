@@ -90,11 +90,12 @@ impl Store {
             ("keepalives_count", "3".into()),
             ("tcp_user_timeout", "60000".into()),
         ];
-        // lib/pq verifies against the system's authorities unless PGSSLROOTCERT names others; libpq
-        // refuses to connect without a file in the home directory.
+        // Without a file libpq looks for one in the home directory and refuses to connect.
         if setting("POSTGRES_SSLMODE", "").starts_with("verify-")
             && setting("PGSSLROOTCERT", "").is_empty()
-            && let Some(file) = crate::egress::root_file()
+            && let Some(file) = openssl_probe::probe()
+                .cert_file
+                .and_then(|file| file.into_os_string().into_string().ok())
         {
             opts.push(("sslrootcert", file));
         }

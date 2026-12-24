@@ -5,10 +5,6 @@ use crate::app::Known;
 #[cfg(not(feature = "pgch"))]
 use crate::database::{connect, migrate};
 
-// Go's goroutine stacks grow to 1 GB, so nesting Go reads (10000-deep JSON, a 16 KB query of
-// parentheses) never overflows it. Every thread here gets room for the same.
-pub const STACK: usize = 256 << 20;
-
 // A request holds a thread while it waits for a database, so there are more of them than ClickHouse
 // connections and the statements waiting for one: pages that need no ClickHouse keep answering.
 const BLOCKING: usize = 4096;
@@ -44,18 +40,9 @@ fn return_freed_memory() -> std::io::Result<()> {
 pub fn run(extensions: Extensions) -> anyhow::Result<()> {
     // SAFETY: no other thread exists yet.
     unsafe { dotenv::load() };
-    if env::var("RUST_MIN_STACK")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .is_none_or(|n| n < STACK)
-    {
-        // Safety: no other thread exists yet.
-        unsafe { env::set_var("RUST_MIN_STACK", STACK.to_string()) }
-    }
     let startup = ext::install(extensions);
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .thread_stack_size(STACK)
         .max_blocking_threads(blocking_threads())
         .build()?
         .block_on(run_async(startup))
@@ -66,7 +53,7 @@ async fn run_async(startup: Vec<ext::PostStartupHook>) -> anyhow::Result<()> {
     if let Err(e) = &result
         && monitoring::enabled()
     {
-        // Go's exitOnMisconfiguration: the reason reaches self-monitoring before the exit.
+        // The reason reaches self-monitoring before the process exits.
         monitoring::fatal(&format!("FATAL: {e}"));
         monitoring::stop(Duration::from_secs(5));
     }
@@ -287,9 +274,8 @@ async fn serve(
     Ok(())
 }
 
-// Go's cmd.Shutdown: hand SLO shards and claimed monitor runs back and save the
-// client metric cells, all under one deadline. Self-monitoring keeps exporting
-// throughout, with a snapshot halfway, and shuts down last.
+/// Hands SLO shards and claimed monitor runs back and saves the client metric cells, all under one
+/// deadline. Self-monitoring keeps exporting throughout, with a snapshot halfway, and shuts down last.
 fn shut_down(app: &Arc<App>, deadline: Instant, recordings: Option<tokio::task::JoinHandle<()>>) {
     type Work = fn(&App);
     let drain: Work = |app| {

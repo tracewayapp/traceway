@@ -4,7 +4,7 @@ use lettre::{
     message::{Mailbox, MultiPart, SinglePart},
     transport::smtp::{
         authentication::Credentials,
-        client::{Certificate, Tls, TlsParameters},
+        client::{Tls, TlsParameters},
     },
 };
 use minijinja::{AutoEscape, Environment};
@@ -159,12 +159,7 @@ fn deliver(message: &Message) -> anyhow::Result<()> {
         "" => 587,
         s => s.parse()?,
     };
-    // The system's authorities as well, like Go: a relay in the network often has a private one.
-    let mut tls = TlsParameters::builder(host.clone());
-    for der in crate::egress::root_ders() {
-        tls = tls.add_root_certificate(Certificate::from_der(der.to_vec())?);
-    }
-    let tls = tls.build()?;
+    let tls = TlsParameters::new(host.clone())?;
     let mut client = SmtpTransport::builder_dangerous(&host)
         .port(port)
         .timeout(Some(Duration::from_secs(10)));

@@ -329,7 +329,7 @@ fn probe(
     let host = host::probe_host(cfg).map_err(str::to_owned)?;
     let follow = cfg["followRedirects"] == true;
     // The probe follows redirects itself, hop by hop, with Go's rules.
-    let mut builder = egress::trusted(Client::builder())
+    let mut builder = Client::builder()
         .tls_info(true)
         .http1_title_case_headers()
         .no_proxy()
@@ -392,7 +392,7 @@ fn probe(
     if host.is_none()
         && !network::restricted()
         && let Ok(target) = url::Url::parse(text(cfg, "url").trim())
-        && let Some(proxy) = crate::egress::env_proxy(&target)
+        && let Some(proxy) = crate::egress::proxy_for(&target)
         && !proxy.has_host()
         && !matches!(proxy.scheme(), "http" | "https" | "socks5" | "socks5h")
     {

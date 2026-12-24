@@ -46,7 +46,6 @@ pub use value::*;
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Bounds the text of a query, as PromQL's does.
-pub const MAX_QUERY_LENGTH: usize = 16 << 10;
 
 /// The longest range a query may read.
 pub const MAX_RANGE: TimeDelta = TimeDelta::hours(721);

@@ -94,9 +94,7 @@ pub fn parse_dashboard(query: &str, step: i64, range: i64) -> Result<Expr> {
 }
 
 pub fn parse_log(query: &str, step: i64, range: i64) -> Result<loki::MetricQuery> {
-    if query.len() > 16384 {
-        return Err(err(400, "the query is too long"));
-    }
+    size::check(query)?;
     let text = expand(&loki::expand_auto(query), step, range);
     let open = text.trim_start().strip_prefix('{');
     if open.is_some_and(|s| s.trim().is_empty()) {

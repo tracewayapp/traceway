@@ -5,8 +5,6 @@ use super::*;
 use crate::query::units;
 use promql_parser::util::unquote_string;
 
-const MAX_QUERY: usize = 16 << 10;
-
 const PUNCTS: [&str; 29] = [
     "|=", "|~", "|>", "!=", "!~", "!>", "=~", "==", ">=", "<=", "{", "}", "(", ")", "[", "]", ",",
     "=", "|", ">", "<", "+", "-", "*", "/", "%", "^", ":", "@",
@@ -64,19 +62,6 @@ fn at(pos: usize, message: String) -> Error {
         400,
         &format!("parse error at position {}: {message}", pos + 1),
     )
-}
-
-fn too_long(query: &str) -> Result<()> {
-    if query.len() > MAX_QUERY {
-        return Err(err(
-            400,
-            &format!(
-                "the query is {} bytes long; a query may be at most {MAX_QUERY}",
-                query.len()
-            ),
-        ));
-    }
-    Ok(())
 }
 
 fn alnum(c: u8) -> bool {
@@ -917,7 +902,7 @@ fn reserved(name: &str) -> bool {
 
 /// Refuses what is not LogQL, and tells a log query (true) from a metric query.
 pub(super) fn check(query: &str) -> Result<bool> {
-    too_long(query)?;
+    size::check(query)?;
     let tokens = lex(query)?;
     let first = tokens.iter().position(|t| !t.is("(")).unwrap_or(0);
     if tokens[first].is("{") {
@@ -960,7 +945,7 @@ pub(super) fn check_selector(query: &str) -> Result<bool> {
     {
         return Ok(false);
     }
-    too_long(query)?;
+    size::check(query)?;
     if log_tokens(&lex(query)?)?.stages > 0 {
         return Err(err(400, "expected a stream selector without a pipeline"));
     }

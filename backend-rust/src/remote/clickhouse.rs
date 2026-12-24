@@ -320,10 +320,10 @@ impl Store {
             );
         }
         let db = Self {
-            // clickhouse-go speaks the native protocol straight to the server, never through a proxy.
-            client: crate::egress::trusted(Client::builder().no_proxy())
+            // The database is reached directly, never through a proxy.
+            client: Client::builder()
+                .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
-                // Go's DialTimeout.
                 .connect_timeout(Duration::from_secs(10))
                 // Shorter than ClickHouse keeps an idle connection (10 seconds in older versions), so
                 // an insert is never written to one the server has just closed.

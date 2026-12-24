@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.ListItem;
 import com.tracewayapp.traceway.dashboards.TemplateInstaller.InvalidTemplateException;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -30,7 +31,7 @@ final class TemplateController {
     static void list(Ctx c) {
         String search = GoStrings.trimSpace(c.query("search")).toLowerCase(Locale.ROOT);
         String category = GoStrings.trimSpace(c.query("category"));
-        List<TemplateItem> items = DashboardTemplateRepository.get().findAll(Db.tx(c)).stream()
+        List<TemplateItem> items = Failed.to("list dashboard templates", () -> DashboardTemplateRepository.get().findAll(Db.tx(c))).stream()
                 .filter(t -> category.isEmpty() || t.category().equals(category))
                 .filter(t -> (t.key() + " " + t.name() + " " + t.description() + " " + t.category())
                         .toLowerCase(Locale.ROOT).contains(search))
@@ -46,7 +47,8 @@ final class TemplateController {
             return;
         }
         Handle tx = Db.tx(c);
-        DashboardTemplate template = DashboardTemplateRepository.get().findByKey(tx, c.param("key"))
+        DashboardTemplate template = Failed.to("find dashboard template",
+                        () -> DashboardTemplateRepository.get().findByKey(tx, c.param("key")))
                 .orElseThrow(() -> new Refusal(404, "Template not found"));
         int organizationId = DashboardAccess.targetOrganization(c, req.organizationId);
         DashboardAccess.requireOrganizationWrite(c, organizationId);
@@ -58,10 +60,11 @@ final class TemplateController {
     static void populateDefaults(Ctx c) throws InvalidTemplateException {
         Handle tx = Db.tx(c);
         UUID projectId = AuthContext.projectId(c);
-        if (!DashboardRepository.get().findAssignmentsByProject(tx, projectId).isEmpty()) {
+        if (!Failed.to("list dashboard assignments", () -> DashboardRepository.get().findAssignmentsByProject(tx, projectId))
+                .isEmpty()) {
             throw new Refusal(422, "Project already has dashboards.");
         }
-        Project project = ProjectRepository.get().findById(tx, projectId).orElse(null);
+        Project project = Failed.to("find project", () -> ProjectRepository.get().findById(tx, projectId)).orElse(null);
         if (project == null || project.organizationId() == null) {
             throw new Refusal(422, "Project has no organization.");
         }
@@ -71,13 +74,14 @@ final class TemplateController {
             throw new Refusal(422, "No default dashboards are available for this project's framework.");
         }
         List<ListItem> items = new ArrayList<>();
-        DashboardTemplate template = DashboardTemplateRepository.get().findByKey(tx, key).orElse(null);
+        DashboardTemplate template = Failed.to("find dashboard template " + key,
+                () -> DashboardTemplateRepository.get().findByKey(tx, key)).orElse(null);
         if (template == null) {
             TemplateInstaller.reportUnseeded(key);
         } else {
             Dashboard dashboard = TemplateInstaller.install(tx, template, project.organizationId(),
                     DashboardAccess.createdBy(c), project.name());
-            DashboardRepository.get().assign(tx, projectId, dashboard.id(), 0);
+            Failed.to("assign default dashboard", () -> DashboardRepository.get().assign(tx, projectId, dashboard.id(), 0));
             items.add(ListItem.of(dashboard));
         }
         c.json(201, GoJson.h("dashboards", items));

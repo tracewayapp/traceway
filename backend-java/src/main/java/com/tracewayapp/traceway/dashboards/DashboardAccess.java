@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.ProjectDashboard;
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
@@ -16,6 +17,7 @@ import com.tracewayapp.traceway.util.Uuids;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.jdbi.v3.core.Handle;
 
 /**
@@ -29,7 +31,8 @@ final class DashboardAccess {
     private DashboardAccess() {}
 
     static Dashboard readable(Ctx c) {
-        Dashboard dashboard = DashboardRepository.get().findById(Db.tx(c), dashboardId(c)).orElse(null);
+        int id = dashboardId(c);
+        Dashboard dashboard = Failed.to("load dashboard", () -> DashboardRepository.get().findById(Db.tx(c), id)).orElse(null);
         if (dashboard == null || organizationRole(c, dashboard.organizationId()).isEmpty()) {
             throw new Refusal(404, "Dashboard not found");
         }
@@ -52,7 +55,8 @@ final class DashboardAccess {
 
     /** Empty when the caller is not a member. */
     static String organizationRole(Ctx c, int organizationId) {
-        return OrganizationRepository.get().getUserRole(Db.tx(c), organizationId, AuthContext.userId(c));
+        return Failed.to("resolve organization role",
+                () -> OrganizationRepository.get().getUserRole(Db.tx(c), organizationId, AuthContext.userId(c)));
     }
 
     static void requireOrganizationWrite(Ctx c, int organizationId) {
@@ -70,7 +74,8 @@ final class DashboardAccess {
     }
 
     static void requireProjectWrite(Ctx c, UUID projectId) {
-        String role = ProjectRepository.get().getEffectiveRole(Db.tx(c), projectId, AuthContext.userId(c));
+        String role = Failed.to("resolve project role",
+                () -> ProjectRepository.get().getEffectiveRole(Db.tx(c), projectId, AuthContext.userId(c)));
         if (role.isEmpty() || role.equals("readonly")) {
             throw new Refusal(403, "You do not have write access to this project");
         }
@@ -82,11 +87,15 @@ final class DashboardAccess {
             return explicit;
         }
         UUID projectId = queryProject(c);
-        Project project = projectId == null ? null : ProjectRepository.get().findById(Db.tx(c), projectId).orElse(null);
+        Project project = projectId == null ? null : project(Db.tx(c), projectId);
         if (project == null || project.organizationId() == null) {
             throw new Refusal(422, "An organization is required.");
         }
         return project.organizationId();
+    }
+
+    private static Project project(Handle tx, UUID projectId) {
+        return Failed.to("find project", () -> ProjectRepository.get().findById(tx, projectId)).orElse(null);
     }
 
     static UUID queryProject(Ctx c) {
@@ -108,15 +117,16 @@ final class DashboardAccess {
         Handle tx = Db.tx(c);
         DashboardRepository dashboards = DashboardRepository.get();
         for (UUID projectId : projectIds) {
-            Project project = projectId == null ? null : ProjectRepository.get().findById(tx, projectId).orElse(null);
+            Project project = projectId == null ? null : project(tx, projectId);
             if (project == null || project.organizationId() == null || project.organizationId() != dashboard.organizationId()) {
                 throw new Refusal(422, "All projects must belong to the dashboard's organization.");
             }
             requireProjectWrite(c, projectId);
-            List<ProjectDashboard> assignments = dashboards.findAssignmentsByProject(tx, projectId);
+            List<ProjectDashboard> assignments = Failed.to("list dashboard assignments",
+                    () -> dashboards.findAssignmentsByProject(tx, projectId));
             if (assignments.stream().noneMatch(a -> a.dashboardId() == dashboard.id())) {
                 int next = assignments.stream().mapToInt(a -> a.position() + 1).max().orElse(0);
-                dashboards.assign(tx, projectId, dashboard.id(), Math.max(next, 0));
+                Failed.to("assign dashboard", () -> dashboards.assign(tx, projectId, dashboard.id(), Math.max(next, 0)));
             }
         }
     }
@@ -137,28 +147,38 @@ final class DashboardAccess {
         return name;
     }
 
+    /** The dashboards a new name must differ from. */
+    static List<Dashboard> sameOrganization(Handle tx, int organizationId) {
+        return Failed.to("check duplicate dashboard name",
+                () -> DashboardRepository.get().findByOrganization(tx, organizationId));
+    }
+
     static boolean nameTaken(List<Dashboard> dashboards, String name) {
         return dashboards.stream().anyMatch(d -> d.name().equalsIgnoreCase(name));
     }
 
-    /** Inserts the row; {@code taken} is the message of a name two requests picked at once. */
-    static Dashboard create(Handle tx, Dashboard draft, String taken) {
-        try {
-            return draft.withId(DashboardRepository.get().create(tx, draft));
-        } catch (RuntimeException e) {
-            throw refusedDuplicate(e, taken);
-        }
+    /**
+     * Inserts the row.
+     *
+     * @param step  what an error says has failed
+     * @param taken the message of a name two requests picked at once
+     */
+    static Dashboard create(String step, Handle tx, Dashboard draft, String taken) {
+        return Failed.to(step, () -> refusingDuplicate(taken, () -> draft.withId(DashboardRepository.get().create(tx, draft))));
     }
 
     static void update(Handle tx, Dashboard dashboard, String taken) {
-        try {
+        Failed.to("update dashboard", () -> refusingDuplicate(taken, () -> {
             DashboardRepository.get().update(tx, dashboard);
-        } catch (RuntimeException e) {
-            throw refusedDuplicate(e, taken);
-        }
+            return dashboard;
+        }));
     }
 
-    private static RuntimeException refusedDuplicate(RuntimeException e, String taken) {
-        return Database.isUniqueViolation(e) ? new Refusal(422, taken) : e;
+    private static Dashboard refusingDuplicate(String taken, Supplier<Dashboard> write) {
+        try {
+            return write.get();
+        } catch (RuntimeException e) {
+            throw Database.isUniqueViolation(e) ? new Refusal(422, taken) : e;
+        }
     }
 }

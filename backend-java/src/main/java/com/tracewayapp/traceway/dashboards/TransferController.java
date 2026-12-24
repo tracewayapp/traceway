@@ -12,6 +12,7 @@ import com.tracewayapp.traceway.dashboards.grafana.GrafanaConverter;
 import com.tracewayapp.traceway.dashboards.grafana.GrafanaConverter.Converted;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
@@ -52,9 +53,13 @@ final class TransferController {
         if (DashboardAccess.organizationRole(c, organizationId).isEmpty()) {
             throw new Refusal(404, "Organization not found");
         }
-        List<DashboardExport> dashboards = DashboardRepository.get().findByOrganization(Db.tx(c), organizationId).stream()
+        List<DashboardExport> dashboards = listed(Db.tx(c), organizationId).stream()
                 .map(TransferController::exported).toList();
         c.json(200, new BundleExport(Definitions.SCHEMA_VERSION, dashboards));
+    }
+
+    private static List<Dashboard> listed(Handle tx, int organizationId) {
+        return Failed.to("list dashboards", () -> DashboardRepository.get().findByOrganization(tx, organizationId));
     }
 
     static void importDashboards(Ctx c) {
@@ -148,7 +153,7 @@ final class TransferController {
         RawJson definition = Definitions.write(widgets);
 
         Handle tx = Db.tx(c);
-        List<Dashboard> existing = DashboardRepository.get().findByOrganization(tx, organizationId);
+        List<Dashboard> existing = listed(tx, organizationId);
         Dashboard target = upsert
                 ? existing.stream().filter(d -> d.name().equalsIgnoreCase(name)).findFirst().orElse(null) : null;
         if (target != null) {
@@ -158,7 +163,7 @@ final class TransferController {
             return new Imported(updated, false);
         }
         String free = DashboardController.freeName(existing, name, " (imported)", alreadyExists(name));
-        Dashboard dashboard = DashboardAccess.create(tx, Dashboard.draft(organizationId, free, doc.description(),
+        Dashboard dashboard = DashboardAccess.create("import dashboard", tx, Dashboard.draft(organizationId, free, doc.description(),
                 definition, null, DashboardAccess.createdBy(c)), alreadyExists(free));
         return new Imported(dashboard, true);
     }
@@ -193,11 +198,11 @@ final class TransferController {
         }
 
         Handle tx = Db.tx(c);
-        String name = DashboardController.freeName(DashboardRepository.get().findByOrganization(tx, organizationId),
+        String name = DashboardController.freeName(listed(tx, organizationId),
                 GoFormat.truncateRunes(converted.name(), Definitions.MAX_NAME_LENGTH), " (imported)",
                 alreadyExists(converted.name()));
-        Dashboard dashboard = DashboardAccess.create(tx, Dashboard.draft(organizationId, name, converted.description(),
-                Definitions.write(widgets), null, DashboardAccess.createdBy(c)), DashboardAccess.NAME_TAKEN);
+        Dashboard dashboard = DashboardAccess.create("import Grafana dashboard", tx, Dashboard.draft(organizationId, name,
+                converted.description(), Definitions.write(widgets), null, DashboardAccess.createdBy(c)), DashboardAccess.NAME_TAKEN);
         DashboardAccess.applyToProjects(c, dashboard, DashboardAccess.targetProjects(c, req.applyToProjectIds));
         c.json(201, GoJson.h("dashboard", ListItem.of(dashboard), "warnings", converted.warnings()));
     }

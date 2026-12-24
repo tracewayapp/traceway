@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.telemetry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.http.binding.Max;
 import com.tracewayapp.traceway.http.binding.Min;
@@ -14,7 +15,6 @@ import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.read.ChartBinning;
 import com.tracewayapp.traceway.telemetry.read.Charts;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
-import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.LogHistogram;
 import com.tracewayapp.traceway.telemetry.read.LogReads;
 import com.tracewayapp.traceway.telemetry.read.LogSearch;
@@ -171,13 +171,13 @@ final class LogController {
         TracedSpan span = span("loading logs", search).set("logs.trace_filter", !request.traceId.isEmpty())
                 .set("logs.body_search", !request.search.isEmpty() && search.searchType().equals("body"))
                 .set("logs.page", page.number()).set("logs.page_size", page.size());
-        Page<LogRecord> found = Loading.of(span, "error loading logs",
+        Page<LogRecord> found = Failed.within(span, "error loading logs",
                 () -> LogReads.get().search(search, page, new SortOrder(request.orderBy, request.sortDirection)));
         c.json(200, Requests.answer(found, page));
     }
 
     private static TracedSpan span(String name, LogSearch search) {
-        return Monitoring.startSpan(name).set("logs.range_seconds", Loading.seconds(search.from(), search.to()))
+        return Monitoring.startSpan(name).set("logs.range_seconds", Requests.seconds(search.from(), search.to()))
                 .set("logs.attribute_filter_count", search.attributes().size());
     }
 
@@ -190,7 +190,7 @@ final class LogController {
         long step = LogHistogram.step(request.fromDate, request.toDate, LogHistogram.buckets(request.maxBuckets));
         TracedSpan span = span("loading log histogram", search).set("logs.histogram_step_seconds", step);
         List<LogHistogram.Bucket> buckets = LogHistogram.lay(request.fromDate, request.toDate, step,
-                Loading.of(span, "error loading log histogram", () -> LogReads.get().histogram(search, step)));
+                Failed.within(span, "error loading log histogram", () -> LogReads.get().histogram(search, step)));
         c.json(200, new Histogram(step, buckets.stream().mapToLong(LogHistogram.Bucket::total).sum(), buckets));
     }
 
@@ -223,7 +223,7 @@ final class LogController {
     private static <T> void answerChart(Ctx c, TracedSpan span, Supplier<T> chart) {
         T answer;
         try {
-            answer = Loading.of(span, "error charting log attribute", () -> ReadDeadline.within(CHART_TIMEOUT, chart::get));
+            answer = Failed.within(span, "error charting log attribute", () -> ReadDeadline.within(CHART_TIMEOUT, chart::get));
         } catch (DeadlineExceededException e) {
             c.json(504, GoJson.error("Charting this attribute took too long. Narrow the time range or add a filter."));
             return;

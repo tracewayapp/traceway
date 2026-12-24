@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.json.OmitEmpty;
@@ -13,7 +14,6 @@ import com.tracewayapp.traceway.telemetry.read.Charts;
 import com.tracewayapp.traceway.telemetry.read.ChartBinning;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
 import com.tracewayapp.traceway.telemetry.read.GraphStatus;
-import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.LogHistogram;
 import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
@@ -160,13 +160,19 @@ final class SpanController {
             return ReadDeadline.within(TIMEOUT, reads::get);
         } catch (DeadlineExceededException e) {
             c.json(422, GoJson.error(TOO_SLOW));
-        } catch (TelemetryReadException e) {
-            if (!SpanReads.get().isReadLimit(e)) {
-                throw e;
-            }
-            c.json(422, GoJson.error(TOO_SLOW));
+            return null;
         }
-        return null;
+    }
+
+    /** One step of {@link #limited}; the limits of the store count as the deadline. */
+    private static <T> T within(TracedSpan span, String what, Supplier<T> read) {
+        return Failed.within(span, what, () -> {
+            try {
+                return read.get();
+            } catch (TelemetryReadException e) {
+                throw SpanReads.get().isReadLimit(e) ? new DeadlineExceededException(e) : e;
+            }
+        });
     }
 
     static void search(Ctx c) {
@@ -194,20 +200,23 @@ final class SpanController {
     private static Page<Span> find(SpanSearch search, String orderBy, Page.Request page) {
         TracedSpan span = span("searching spans", search).set("spans.order_by", orderBy).set("spans.page", page.number())
                 .set("spans.page_size", page.size());
-        return Loading.of(span, "error searching spans", () -> {
+        return within(span, "error searching spans", () -> {
             try {
                 Page<Span> found = SpanReads.get().search(search, orderBy, page);
                 span.set("spans.total", found.total());
                 return found;
-            } catch (DeadlineExceededException | TelemetryReadException e) {
-                span.set("spans.read_limit_hit", !(e instanceof TelemetryReadException read) || SpanReads.get().isReadLimit(read));
+            } catch (DeadlineExceededException e) {
+                span.set("spans.read_limit_hit", true);
+                throw e;
+            } catch (TelemetryReadException e) {
+                span.set("spans.read_limit_hit", SpanReads.get().isReadLimit(e));
                 throw e;
             }
         });
     }
 
     private static TracedSpan span(String name, SpanSearch search) {
-        return Monitoring.startSpan(name).set("spans.range_seconds", Loading.seconds(search.from(), search.to()))
+        return Monitoring.startSpan(name).set("spans.range_seconds", Requests.seconds(search.from(), search.to()))
                 .set("spans.name_filter", !search.name().isEmpty()).set("spans.service_filter", !search.service().isEmpty())
                 .set("spans.trace_filter", !search.traceId().isEmpty()).set("spans.kind_filter", search.kind() != null)
                 .set("spans.status_filter", search.status() != null)
@@ -255,7 +264,7 @@ final class SpanController {
         }
         long step = LogHistogram.step(request.fromDate, request.toDate, LogHistogram.buckets(request.maxBuckets));
         TracedSpan span = span("charting spans", charted).set("spans.chart_step_seconds", step);
-        Charts.Series series = limited(c, () -> Loading.of(span, "error charting spans",
+        Charts.Series series = limited(c, () -> within(span, "error charting spans",
                 () -> Charts.series(SpanReads.get(), charted, step)));
         if (series != null) {
             c.json(200, series);
@@ -269,7 +278,7 @@ final class SpanController {
             return;
         }
         TracedSpan span = span("charting span distribution", charted);
-        Charts.Distribution distribution = limited(c, () -> Loading.of(span, "error charting spans",
+        Charts.Distribution distribution = limited(c, () -> within(span, "error charting spans",
                 () -> Charts.distribution(SpanReads.get(), charted, ChartBinning.bins(request.bins),
                         request.attribute.isEmpty())));
         if (distribution != null) {
@@ -285,7 +294,7 @@ final class SpanController {
             return;
         }
         List<TraceProject> readable = TraceProject.readable(c);
-        SpanGraph graph = Loading.of("loading trace spans", "error loading trace spans", () -> SpanGraphs.trace(
+        SpanGraph graph = Failed.within("loading trace spans", "error loading trace spans", () -> SpanGraphs.trace(
                 readable.stream().map(project -> SpanLookup.trace(project.id(), traceId, at)).toList()));
         if (graph.spans().isEmpty() && graph.status().state().equals(GraphStatus.COMPLETE)) {
             c.json(404, GoJson.error("Trace not found"));

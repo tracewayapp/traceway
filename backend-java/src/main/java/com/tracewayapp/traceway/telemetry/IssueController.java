@@ -3,13 +3,13 @@ package com.tracewayapp.traceway.telemetry;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.oncall.Pager;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
-import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.Pagination;
@@ -59,7 +59,7 @@ final class IssueController {
         }
         UUID projectId = AuthContext.projectId(c);
         Page.Request page = Requests.page(request.pagination);
-        Page<ExceptionReads.Group> issues = Loading.of("loading grouped exceptions", "error loading exceptions",
+        Page<ExceptionReads.Group> issues = Failed.within("loading grouped exceptions", "error loading exceptions",
                 () -> ExceptionReads.get().grouped(new Window(projectId, request.fromDate, request.toDate),
                         new ExceptionReads.Search(request.search, request.searchType, request.includeArchived), page,
                         request.orderBy));
@@ -67,7 +67,7 @@ final class IssueController {
         if (rows != null && !rows.isEmpty()) {
             Instant now = Instant.now();
             List<String> hashes = rows.stream().map(ExceptionReads.Group::exceptionHash).toList();
-            Map<String, List<ExceptionReads.TrendPoint>> trends = Loading.of("loading hourly trends", "error loading trends",
+            Map<String, List<ExceptionReads.TrendPoint>> trends = Failed.within("loading hourly trends", "error loading trends",
                     () -> ExceptionReads.get().hourlyTrends(new Window(projectId, now.minus(Duration.ofHours(24)), now), hashes));
             rows = rows.stream().map(issue -> issue.withTrend(trends.getOrDefault(issue.exceptionHash(), List.of()))).toList();
         }
@@ -82,7 +82,7 @@ final class IssueController {
             return;
         }
         Page.Request page = detailPage(c);
-        Optional<ExceptionReads.Occurrences> found = Loading.of("loading exception by hash", "error loading the group",
+        Optional<ExceptionReads.Occurrences> found = Failed.within("loading exception by hash", "error loading the group",
                 () -> ExceptionReads.get().ofHash(projectId, hash, page));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Exception not found"));
@@ -115,7 +115,7 @@ final class IssueController {
             c.json(400, GoJson.error("Invalid exception id"));
             return;
         }
-        Optional<ExceptionStackTrace> found = Loading.of("loading exception by id", "error loading the exception",
+        Optional<ExceptionStackTrace> found = Failed.within("loading exception by id", "error loading the exception",
                 () -> Requests.findNear(c, at -> ExceptionReads.get().find(projectId, id, at)));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Exception not found"));

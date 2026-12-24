@@ -9,8 +9,6 @@ import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.metrics.MetricQueryRequest.Item;
-import com.tracewayapp.traceway.monitoring.Monitoring;
-import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.projects.ProjectCache;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.widget.WidgetQueries;
@@ -24,10 +22,11 @@ import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
-import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.TimePoint;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.util.GoQuote;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -94,13 +93,10 @@ public final class MetricQueries {
         clientProject = ClientSide.is(ProjectCache.getById(projectId));
         List<Result> results = new ArrayList<>();
         for (Item q : request.queries()) {
-            if (WidgetQueries.isQuerySource(q.type())) {
-                try (TracedSpan _ = Monitoring.startSpan("query " + q.type())) {
-                    results.add(evaluate(q));
-                }
-            } else {
-                results.add(read(q));
-            }
+            results.add(WidgetQueries.isQuerySource(q.type())
+                    ? Failed.within("query " + q.type(), "failed to evaluate " + LANGUAGES.get(q.type()) + " "
+                            + GoQuote.quote(q.query()), () -> evaluate(q))
+                    : read(q));
         }
         return new Response(results, request.intervalMinutes());
     }
@@ -123,13 +119,13 @@ public final class MetricQueries {
         String unit = registered == null ? "" : registered.unit();
         Metric catalog = MetricCatalog.find(q.name());
         if (isDistribution(q.name(), aggregation, registered, catalog)) {
-            return Loading.of(spanName(q, aggregation), "failed to query metric " + q.name(),
+            return Failed.within(spanName(q, aggregation), "failed to query metric " + q.name(),
                     () -> distribution(q, aggregation, unit.isEmpty() && catalog != null ? catalog.unit() : unit, catalog));
         }
         if (HistogramAggregation.isHistogramOnly(aggregation)) {
             throw new Refusal(422, aggregation + " needs a distribution metric, and " + q.name() + " is not one");
         }
-        return Loading.of(spanName(q, aggregation), "failed to query metric " + q.name(), () -> points(q, aggregation, unit));
+        return Failed.within(spanName(q, aggregation), "failed to query metric " + q.name(), () -> points(q, aggregation, unit));
     }
 
     private static String spanName(Item q, String aggregation) {

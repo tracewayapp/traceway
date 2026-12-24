@@ -39,6 +39,11 @@ public record PointRead(
             return key.indexOf('_') < 0;
         }
 
+        /** The key as a pattern for {@link com.tracewayapp.traceway.db.Like#ESCAPE}. */
+        public String like() {
+            return key.replace("!", "!!").replace("%", "!%");
+        }
+
         /** The key as a pattern of SQLite's GLOB, which unlike its LIKE is case-sensitive. */
         public String glob() {
             StringBuilder out = new StringBuilder();

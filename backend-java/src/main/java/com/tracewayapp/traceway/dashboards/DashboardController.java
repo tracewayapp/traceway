@@ -15,6 +15,7 @@ import com.tracewayapp.traceway.dashboards.Definitions.InvalidWidgetException;
 import com.tracewayapp.traceway.dashboards.Definitions.UnsupportedVersionException;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
@@ -71,8 +72,10 @@ final class DashboardController {
     static void list(Ctx c) {
         Handle tx = Db.tx(c);
         UUID projectId = AuthContext.projectId(c);
-        List<ListItem> items = DashboardRepository.get().findByProject(tx, projectId).stream().map(ListItem::of).toList();
-        String framework = ProjectRepository.get().findById(tx, projectId).map(Project::framework).orElse("");
+        List<ListItem> items = Failed.to("list dashboards", () -> DashboardRepository.get().findByProject(tx, projectId)).stream()
+                .map(ListItem::of).toList();
+        String framework = Failed.to("find project", () -> ProjectRepository.get().findById(tx, projectId))
+                .map(Project::framework).orElse("");
         c.json(200, GoJson.h("dashboards", items, "framework", framework,
                 "canPopulateDefaults", items.isEmpty() && TemplateInstaller.defaultTemplate(framework) != null));
     }
@@ -80,11 +83,15 @@ final class DashboardController {
     static void library(Ctx c) {
         Handle tx = Db.tx(c);
         List<LibraryOrganization> organizations = new ArrayList<>();
-        for (UserOrganization org : OrganizationRepository.get().findByUserIdWithRoles(tx, AuthContext.userId(c))) {
-            Map<Integer, List<UUID>> applied = DashboardRepository.get().findAssignmentsByOrganization(tx, org.id()).stream()
+        for (UserOrganization org : Failed.to("list organizations",
+                () -> OrganizationRepository.get().findByUserIdWithRoles(tx, AuthContext.userId(c)))) {
+            List<Dashboard> stored = Failed.to("list dashboards for organization " + org.id(),
+                    () -> DashboardRepository.get().findByOrganization(tx, org.id()));
+            Map<Integer, List<UUID>> applied = Failed.to("list dashboard assignments for organization " + org.id(),
+                            () -> DashboardRepository.get().findAssignmentsByOrganization(tx, org.id())).stream()
                     .collect(Collectors.groupingBy(DashboardAssignment::dashboardId,
                             Collectors.mapping(DashboardAssignment::projectId, Collectors.toList())));
-            List<LibraryDashboard> dashboards = DashboardRepository.get().findByOrganization(tx, org.id()).stream()
+            List<LibraryDashboard> dashboards = stored.stream()
                     .map(d -> new LibraryDashboard(d.id(), d.name(), d.description(), d.templateKey(),
                             widgetCount(d.definition(), "dashboard " + d.id()), applied.getOrDefault(d.id(), List.of()),
                             d.updatedAt()))
@@ -114,10 +121,10 @@ final class DashboardController {
         int organizationId = DashboardAccess.targetOrganization(c, req.organizationId);
         DashboardAccess.requireOrganizationWrite(c, organizationId);
         String name = DashboardAccess.validName(req.name);
-        if (DashboardAccess.nameTaken(DashboardRepository.get().findByOrganization(tx, organizationId), name)) {
+        if (DashboardAccess.nameTaken(DashboardAccess.sameOrganization(tx, organizationId), name)) {
             throw new Refusal(422, DashboardAccess.NAME_TAKEN);
         }
-        Dashboard dashboard = DashboardAccess.create(tx, Dashboard.draft(organizationId, name, req.description,
+        Dashboard dashboard = DashboardAccess.create("create dashboard", tx, Dashboard.draft(organizationId, name, req.description,
                 Definitions.write(checkedWidgets(req.definition)), null, DashboardAccess.createdBy(c)),
                 DashboardAccess.NAME_TAKEN);
         DashboardAccess.applyToProjects(c, dashboard, DashboardAccess.targetProjects(c, req.applyToProjectIds));
@@ -143,14 +150,20 @@ final class DashboardController {
         Definition definition = Definitions.stored(d);
         UUID projectId = DashboardAccess.queryProject(c);
         Set<String> starred = projectId == null ? Set.of()
-                : DashboardRepository.get().findStarred(tx, projectId, d.id()).stream().map(StarredWidget::widgetId)
+                : Failed.to("load starred widgets", () -> DashboardRepository.get().findStarred(tx, projectId, d.id())).stream()
+                        .map(StarredWidget::widgetId)
                         .collect(Collectors.toSet());
         List<WidgetView> widgets = definition.widgets().stream()
                 .map(w -> new WidgetView(w.id(), w.title(), w.widgetType(), w.config(), starred.contains(w.id()))).toList();
-        List<UUID> projects = DashboardRepository.get().findAssignmentsByDashboard(tx, d.id()).stream()
+        List<UUID> projects = assignments(tx, d).stream()
                 .map(ProjectDashboard::projectId).toList();
         c.json(200, new DashboardResponse(d.id(), d.organizationId(), d.name(), d.description(), d.templateKey(),
                 d.createdAt(), d.updatedAt(), projects, widgets));
+    }
+
+    private static List<ProjectDashboard> assignments(Handle tx, Dashboard dashboard) {
+        return Failed.to("list dashboard assignments",
+                () -> DashboardRepository.get().findAssignmentsByDashboard(tx, dashboard.id()));
     }
 
     static void update(Ctx c) {
@@ -165,7 +178,7 @@ final class DashboardController {
         if (req.name != null) {
             name = DashboardAccess.validName(req.name);
             if (!name.equalsIgnoreCase(dashboard.name()) && DashboardAccess.nameTaken(
-                    DashboardRepository.get().findByOrganization(tx, dashboard.organizationId()), name)) {
+                    DashboardAccess.sameOrganization(tx, dashboard.organizationId()), name)) {
                 throw new Refusal(422, DashboardAccess.NAME_TAKEN);
             }
         }
@@ -187,7 +200,8 @@ final class DashboardController {
         Set<String> ids = kept.stream().map(Widget::id).collect(Collectors.toSet());
         for (Widget w : old.widgets()) {
             if (!ids.contains(w.id())) {
-                DashboardRepository.get().unstarWidgetEverywhere(tx, dashboard.id(), w.id());
+                Failed.to("clean up starred widgets",
+                        () -> DashboardRepository.get().unstarWidgetEverywhere(tx, dashboard.id(), w.id()));
             }
         }
     }
@@ -197,13 +211,13 @@ final class DashboardController {
         Handle tx = Db.tx(c);
         DashboardRepository dashboards = DashboardRepository.get();
         int id = DashboardAccess.dashboardId(c);
-        Dashboard dashboard = dashboards.findById(tx, id).orElse(null);
+        Dashboard dashboard = Failed.to("delete dashboard", () -> dashboards.findById(tx, id)).orElse(null);
         String role = dashboard == null ? "" : DashboardAccess.organizationRole(c, dashboard.organizationId());
         if (!role.isEmpty()) {
             DashboardAccess.refuseReadonly(role);
-            dashboards.unstarDashboardEverywhere(tx, id);
-            dashboards.unassignEverywhere(tx, id);
-            dashboards.delete(tx, id);
+            Failed.to("delete dashboard starred widgets", () -> dashboards.unstarDashboardEverywhere(tx, id));
+            Failed.to("delete dashboard assignments", () -> dashboards.unassignEverywhere(tx, id));
+            Failed.to("delete dashboard", () -> dashboards.delete(tx, id));
         }
         c.json(200, GoJson.h("deleted", true));
     }
@@ -215,7 +229,7 @@ final class DashboardController {
         }
         Dashboard dashboard = DashboardAccess.writable(c);
         Set<UUID> added = new LinkedHashSet<>(req.projectIds);
-        for (ProjectDashboard a : DashboardRepository.get().findAssignmentsByDashboard(Db.tx(c), dashboard.id())) {
+        for (ProjectDashboard a : assignments(Db.tx(c), dashboard)) {
             if (!added.remove(a.projectId())) {
                 DashboardAccess.requireProjectWrite(c, a.projectId());
                 removeFromProject(c, dashboard, a.projectId());
@@ -237,8 +251,10 @@ final class DashboardController {
     }
 
     private static void removeFromProject(Ctx c, Dashboard dashboard, UUID projectId) {
-        DashboardRepository.get().unstarDashboard(Db.tx(c), projectId, dashboard.id());
-        DashboardRepository.get().unassign(Db.tx(c), projectId, dashboard.id());
+        Handle tx = Db.tx(c);
+        Failed.to("clean up starred widgets",
+                () -> DashboardRepository.get().unstarDashboard(tx, projectId, dashboard.id()));
+        Failed.to("unassign dashboard", () -> DashboardRepository.get().unassign(tx, projectId, dashboard.id()));
     }
 
     static void copy(Ctx c) {
@@ -252,9 +268,9 @@ final class DashboardController {
         DashboardAccess.requireOrganizationWrite(c, organizationId);
         String name = GoStrings.trimSpace(req.name);
         name = GoFormat.truncateRunes(name.isEmpty() ? source.name() : name, Definitions.MAX_NAME_LENGTH);
-        name = freeName(DashboardRepository.get().findByOrganization(tx, organizationId), name, " (copy)",
+        name = freeName(DashboardAccess.sameOrganization(tx, organizationId), name, " (copy)",
                 DashboardAccess.NAME_TAKEN);
-        Dashboard copy = DashboardAccess.create(tx, Dashboard.draft(organizationId, name, source.description(),
+        Dashboard copy = DashboardAccess.create("copy dashboard", tx, Dashboard.draft(organizationId, name, source.description(),
                 source.definition(), source.templateKey(), DashboardAccess.createdBy(c)), DashboardAccess.NAME_TAKEN);
         DashboardAccess.applyToProjects(c, copy, req.applyToProjectIds == null ? List.of() : req.applyToProjectIds);
         c.json(201, ListItem.of(copy));
@@ -278,16 +294,18 @@ final class DashboardController {
             return;
         }
         Handle tx = Db.tx(c);
-        Map<Integer, ProjectDashboard> current = DashboardRepository.get()
-                .findAssignmentsByProject(tx, AuthContext.projectId(c)).stream()
+        Map<Integer, ProjectDashboard> current = Failed.to("reorder dashboards",
+                        () -> DashboardRepository.get().findAssignmentsByProject(tx, AuthContext.projectId(c))).stream()
                 .collect(Collectors.toMap(ProjectDashboard::dashboardId, Function.identity()));
         requireSameIds(req.dashboardIds, current.keySet(), STALE);
-        for (int position = 0; position < req.dashboardIds.size(); position++) {
-            ProjectDashboard a = current.get(req.dashboardIds.get(position));
-            if (a.position() != position) {
-                DashboardRepository.get().moveAssignment(tx, a.id(), position);
+        Failed.to("reorder dashboards", () -> {
+            for (int position = 0; position < req.dashboardIds.size(); position++) {
+                ProjectDashboard a = current.get(req.dashboardIds.get(position));
+                if (a.position() != position) {
+                    DashboardRepository.get().moveAssignment(tx, a.id(), position);
+                }
             }
-        }
+        });
         c.json(200, GoJson.h("reordered", true));
     }
 

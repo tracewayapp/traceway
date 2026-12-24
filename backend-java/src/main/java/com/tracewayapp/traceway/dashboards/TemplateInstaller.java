@@ -6,6 +6,8 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.DashboardTemplate;
 import com.tracewayapp.traceway.dashboards.DashboardModels.ProjectDashboard;
 import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.projects.Project;
 import java.io.IOException;
 import java.util.List;
@@ -20,7 +22,7 @@ public final class TemplateInstaller {
 
     static final class InvalidTemplateException extends Exception {
         InvalidTemplateException(String message, Throwable cause) {
-            super(message, cause);
+            super(message + " (invalid dashboard template)", cause);
         }
     }
 
@@ -45,10 +47,11 @@ public final class TemplateInstaller {
     static Dashboard install(Handle tx, DashboardTemplate template, int organizationId, Integer createdBy,
                              String projectName) throws InvalidTemplateException {
         List<Widget> widgets = Definitions.withIds(widgets(template));
-        List<Dashboard> existing = DashboardRepository.get().findByOrganization(tx, organizationId);
+        List<Dashboard> existing = Failed.to("list dashboards",
+                () -> DashboardRepository.get().findByOrganization(tx, organizationId));
         String name = Definitions.uniqueName(n -> DashboardAccess.nameTaken(existing, n), template.name(), projectName,
                 Definitions.MAX_NAME_LENGTH);
-        return DashboardAccess.create(tx, Dashboard.draft(organizationId, name, template.description(),
+        return DashboardAccess.create("install template " + template.key(), tx, Dashboard.draft(organizationId, name, template.description(),
                 Definitions.write(widgets), template.key(), createdBy), DashboardAccess.NAME_TAKEN);
     }
 
@@ -118,11 +121,12 @@ public final class TemplateInstaller {
             Dashboard dashboard = install(tx, template, project.organizationId(), createdBy, project.name());
             DashboardRepository.get().assign(tx, project.id(), dashboard.id(), 0);
         } catch (InvalidTemplateException e) {
-            Log.error("default dashboards", e);
+            Log.localError("default dashboards of project " + project.id(), e);
+            Monitoring.captureException(e);
         }
     }
 
     static void reportUnseeded(String key) {
-        Log.error("default dashboards", new IllegalStateException("default dashboard template " + key + " is not seeded"));
+        Log.error("default dashboard template " + key + " is not seeded", null);
     }
 }

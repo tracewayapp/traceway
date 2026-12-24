@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.ops.Periodic;
 import com.tracewayapp.traceway.ops.moveover.MoveOverWorker;
+import com.tracewayapp.traceway.ops.rollup.RollupRepairWorker;
 import com.tracewayapp.traceway.outbox.OutboxRepository;
 import com.tracewayapp.traceway.util.GoStrings;
 
@@ -56,8 +57,9 @@ public final class Retention implements AutoCloseable {
         if (moveOver != null) {
             retention.workers.add(moveOver);
         }
-        if (GoStrings.parseBool(cfg.metricRollupRepair.trim()) && Db.clickhouse() == null) {
-            Log.logf("metric rollup repair: METRIC_ROLLUP_REPAIR only applies to ClickHouse telemetry, nothing to do");
+        Periodic rollupRepair = RollupRepairWorker.start(cfg);
+        if (rollupRepair != null) {
+            retention.workers.add(rollupRepair);
         }
         return retention;
     }

@@ -4,12 +4,12 @@ import com.tracewayapp.traceway.accounts.Models.Organization;
 import com.tracewayapp.traceway.accounts.OrganizationRepository;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.telemetry.read.EndpointReads;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
-import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import java.time.Duration;
@@ -58,7 +58,7 @@ final class SetupGuide {
     }
 
     private static boolean exists(String span, String failure, BooleanSupplier read) {
-        return Loading.of(span, failure, () -> {
+        return Failed.within(span, failure, () -> {
             boolean found = read.getAsBoolean();
             Monitoring.setAttribute("dashboard.found", found);
             return found;

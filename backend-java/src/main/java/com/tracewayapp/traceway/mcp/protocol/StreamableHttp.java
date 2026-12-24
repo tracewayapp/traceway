@@ -21,11 +21,13 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -46,9 +48,8 @@ public final class StreamableHttp implements Handler {
     private static final String VERSION = "Mcp-Protocol-Version";
     private static final String LAST_EVENT = "Last-Event-ID";
     private static final String SUBSCRIPTION_KEY = "io.modelcontextprotocol/subscriptionId";
-    private static final Pattern JSON_MEDIA_TYPE = Pattern.compile(
-            "\\s*application/json\\s*(;\\s*[^\\s()<>@,;:\\\\\"/\\[\\]?=]+\\s*=\\s*([^\\s()<>@,;:\\\\\"/\\[\\]?=]+|\"(\\\\.|[^\"\\\\])*\")\\s*)*;?\\s*",
-            Pattern.CASE_INSENSITIVE);
+    private static final Pattern MEDIA_TYPE_PARAMETER = Pattern.compile(
+            "\\s*;\\s*([^\\s()<>@,;:\\\\\"/\\[\\]?=]+)\\s*=\\s*([^\\s()<>@,;:\\\\\"/\\[\\]?=]+|\"(?:\\\\.|[^\"\\\\])*\")");
 
     private final Options options;
     private final Sessions sessions = new Sessions();
@@ -114,6 +115,25 @@ public final class StreamableHttp implements Handler {
             }
         }
         return false;
+    }
+
+    /** A media type with a malformed parameter, or one given twice, is none. */
+    private static boolean isJson(String contentType) {
+        int end = contentType.indexOf(';') < 0 ? contentType.length() : contentType.indexOf(';');
+        if (!contentType.substring(0, end).trim().equalsIgnoreCase("application/json")) {
+            return false;
+        }
+        Map<String, String> parameters = new HashMap<>();
+        Matcher parameter = MEDIA_TYPE_PARAMETER.matcher(contentType);
+        while (parameter.region(end, contentType.length()).lookingAt()) {
+            String earlier = parameters.put(parameter.group(1).toLowerCase(Locale.ROOT), parameter.group(2));
+            if (earlier != null && !earlier.equals(parameter.group(2))) {
+                return false;
+            }
+            end = parameter.end();
+        }
+        String rest = contentType.substring(end).trim();
+        return rest.isEmpty() || rest.equals(";");
     }
 
     private static boolean acceptsEvents(Ctx c) {
@@ -192,7 +212,7 @@ public final class StreamableHttp implements Handler {
     // ---- POST ---------------------------------------------------------------------------------------------------
 
     private void post(Ctx c) throws HttpRefusal, IOException, InterruptedException {
-        if (!JSON_MEDIA_TYPE.matcher(c.header("Content-Type")).matches()) {
+        if (!isJson(c.header("Content-Type"))) {
             throw HttpRefusal.text(415, "Content-Type must be 'application/json'");
         }
         if (!accepts(c, "application/json", "application/*") || !acceptsEvents(c)) {
@@ -224,6 +244,9 @@ public final class StreamableHttp implements Handler {
             return;
         }
         EventStream.headers(c);
+        for (Messages.Request call : calls.values()) {
+            refuseUndiscoverable(session, call);
+        }
         c.header("X-Accel-Buffering", "no");
         if (requests.stream().anyMatch(request -> request.method().equals(Method.INITIALIZE.wire))) {
             c.header(SESSION, session.id);
@@ -314,11 +337,9 @@ public final class StreamableHttp implements Handler {
             return;
         }
         if (!request.method().equals(Method.DISCOVER.wire)) {
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("supported", Versions.SERVED);
-            data.put("requested", version);
             throw HttpRefusal.rpc(400, request.id(), new RpcException(RpcException.UNSUPPORTED_VERSION,
-                    "protocol version " + GoText.quote(version) + " is not supported by this server", data));
+                    "protocol version " + GoText.quote(version) + " is not supported by this server",
+                    new RpcException.VersionData(Versions.SERVED, version)));
         }
         String header = c.header(VERSION);
         if (header.isEmpty()) {
@@ -339,13 +360,36 @@ public final class StreamableHttp implements Handler {
     }
 
     private static String namedVersion(RawJson params) {
+        return meta(params).get(Versions.META_KEY) instanceof String version ? version : "";
+    }
+
+    private static Map<?, ?> meta(RawJson params) {
         try {
             Map<String, Object> object = params == null ? null : SegmentJson.read(params.bytes()).decodeObject();
-            return object != null && object.get("_meta") instanceof Map<?, ?> meta
-                    && meta.get(Versions.META_KEY) instanceof String version ? version : "";
+            return object != null && object.get("_meta") instanceof Map<?, ?> meta ? meta : Map.of();
         } catch (JsonReadException e) {
-            return "";
+            return Map.of();
         }
+    }
+
+    /** Only a client that speaks the revision without sessions expects an HTTP status with these errors. */
+    private static void refuseUndiscoverable(Session session, Messages.Request request) throws HttpRefusal {
+        if (!discovers(request)) {
+            return;
+        }
+        try {
+            session.server.discover(meta(request.params()));
+        } catch (RpcException e) {
+            if (e.error().code() == RpcException.UNSUPPORTED_VERSION || !session.initialized()) {
+                throw HttpRefusal.rpc(400, request.id(), e);
+            }
+        }
+    }
+
+    /** A revision with sessions has no such method. */
+    private static boolean discovers(Messages.Request request) {
+        String version = namedVersion(request.params());
+        return request.method().equals(Method.DISCOVER.wire) && !version.isEmpty() && !Versions.SERVED.contains(version);
     }
 
     private static void refuseMisnamed(Ctx c, Messages.Request request) throws HttpRefusal {
@@ -378,6 +422,9 @@ public final class StreamableHttp implements Handler {
 
     private byte[] answer(Ctx c, Session session, Messages.Request request, EventStream events) throws InterruptedException {
         try {
+            if (discovers(request)) {
+                return Messages.result(request.id(), session.server.discover(meta(request.params())));
+            }
             Method method = Method.named(request.method());
             refuseOutOfOrder(session, method);
             if (method == Method.LISTEN && !request.withoutParams()) {
@@ -386,7 +433,9 @@ public final class StreamableHttp implements Handler {
             ToolCall call = new ToolCall(new ApiClient(options.api, bearer(c)), session.server.instanceUrl());
             Object result = session.server.answer(method, request.params(), call);
             if (method == Method.INITIALIZE) {
-                session.initialize();
+                if (!session.initialize()) {
+                    throw new RpcException(RpcException.INTERNAL, "duplicate \"initialize\" received");
+                }
                 sessions.open(session);
             }
             return Messages.result(request.id(), result);
@@ -401,9 +450,6 @@ public final class StreamableHttp implements Handler {
     }
 
     private static void refuseOutOfOrder(Session session, Method method) throws RpcException {
-        if (method == Method.INITIALIZE && session.initialized()) {
-            throw new RpcException(RpcException.INTERNAL, "duplicate \"initialize\" received");
-        }
         if (method == Method.DISCOVER) {
             throw McpServer.notFound(method);
         }

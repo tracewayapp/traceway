@@ -75,8 +75,23 @@ public final class SpanContext {
         return scopeJson;
     }
 
+    /** The {@code ResourceSpans} without its spans. */
+    public byte[] resourceEnvelope() {
+        return resourceEnvelope;
+    }
+
+    /** The {@code ScopeSpans} without its spans. */
+    public byte[] scopeEnvelope() {
+        return scopeEnvelope;
+    }
+
     /** The {@code ResourceSpans} holding exactly this span, as OTLP protobuf. */
     public byte[] payload(byte[] span) {
+        return payload(resourceEnvelope, scopeEnvelope, span);
+    }
+
+    /** Puts a span back between the envelopes it was stored next to. */
+    public static byte[] payload(byte[] resourceEnvelope, byte[] scopeEnvelope, byte[] span) {
         int scopeSize = scopeEnvelope.length
                 + CodedOutputStream.computeTagSize(ScopeSpans.SPANS_FIELD_NUMBER)
                 + CodedOutputStream.computeUInt32SizeNoTag(span.length) + span.length;

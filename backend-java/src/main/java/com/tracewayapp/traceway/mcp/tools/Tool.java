@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.JsonReadException;
@@ -10,9 +9,9 @@ import com.tracewayapp.traceway.mcp.schema.SchemaValidator;
 
 import java.util.Map;
 
-/** One tool: the JSON {@code tools/list} describes it with, and the code that answers a call. */
+/** One tool: how it is described to clients, and the code that answers a call. */
 public record Tool(Effect.Annotations annotations, String description, Schema inputSchema, String name, Schema outputSchema,
-        @JsonIgnore Handler handler) {
+        Handler handler) {
 
     /** Answers a call whose arguments have passed the schema. */
     interface Handler {

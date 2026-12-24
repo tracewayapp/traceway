@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.Database;
+import java.sql.Blob;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -30,11 +31,13 @@ public record Row(ResultSet columns) {
     }
 
     public double decimal(String column) throws SQLException {
-        return columns.getDouble(column);
+        double value = columns.getDouble(column);
+        // DuckDB hands NULL out as NaN.
+        return columns.wasNull() ? 0 : value;
     }
 
     public boolean flag(String column) throws SQLException {
-        return columns.getLong(column) != 0;
+        return columns.getObject(column) instanceof Boolean flag ? flag : columns.getLong(column) != 0;
     }
 
     public boolean isNull(String column) throws SQLException {
@@ -42,12 +45,12 @@ public record Row(ResultSet columns) {
     }
 
     public byte[] bytes(String column) throws SQLException {
-        return columns.getBytes(column);
+        return columns.getObject(column) instanceof Blob blob ? blob.getBytes(1, (int) blob.length()) : columns.getBytes(column);
     }
 
     /** Null when the column is NULL. */
     public Instant time(String column) throws SQLException {
-        return Database.instant(columns.getObject(column));
+        return Database.storedInstant(columns, column);
     }
 
     public UUID uuid(String column) throws SQLException {

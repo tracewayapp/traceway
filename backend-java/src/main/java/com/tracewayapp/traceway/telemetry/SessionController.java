@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.telemetry;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
@@ -10,7 +11,6 @@ import com.tracewayapp.traceway.sdkconfig.SdkConfigRepository;
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
 import com.tracewayapp.traceway.telemetry.read.AttributeFilter;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
-import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.telemetry.read.RecordingReason;
 import com.tracewayapp.traceway.telemetry.read.Session;
@@ -85,7 +85,7 @@ final class SessionController {
             }
             filters.add(recordedBy(String.join(",", triggers.get())));
         }
-        Page<Session> sessions = Loading.of("loading sessions", "error loading sessions",
+        Page<Session> sessions = Failed.within("loading sessions", "error loading sessions",
                 () -> SessionReads.get().list(new Window(projectId, request.fromDate, request.toDate), request.search, filters, page,
                         new SortOrder(request.orderBy, request.sortDirection)));
         c.json(200, Requests.answer(new Page<>(withReasons(projectId, sessions.rows()), sessions.total()), page));
@@ -141,14 +141,14 @@ final class SessionController {
         if (id == null) {
             return;
         }
-        Optional<Session> found = Loading.of("loading session", "error loading session",
+        Optional<Session> found = Failed.within("loading session", "error loading session",
                 () -> Requests.findNear(c, at -> SessionReads.get().find(projectId, id, at)));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Session not found"));
             return;
         }
         Session session = found.get();
-        List<ExceptionInfo> exceptions = Loading.of("loading session exceptions", "error loading session exceptions",
+        List<ExceptionInfo> exceptions = Failed.within("loading session exceptions", "error loading session exceptions",
                         () -> ExceptionReads.get().ofSession(projectId, id, session.startedAt())).stream()
                 .filter(exception -> !exception.recordedAt().isAfter(session.cutoffAt()))
                 .map(exception -> new ExceptionInfo(exception.id(), exception.exceptionHash(), exception.stackTrace(),
@@ -163,7 +163,7 @@ final class SessionController {
             return;
         }
         Instant startedAt = Requests.time(c.query("startedAt"));
-        Optional<Session> found = Loading.of("loading session", "error loading session",
+        Optional<Session> found = Failed.within("loading session", "error loading session",
                 () -> Requests.findNear(startedAt, at -> SessionReads.get().find(projectId, id, at)));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Session not found"));
@@ -171,9 +171,9 @@ final class SessionController {
         }
         Session session = found.get();
         List<SessionRecording> segments = onePerFile(SessionEnd.segmentsUntil(
-                Loading.of("loading session segments", "error loading session segments",
+                Failed.within("loading session segments", "error loading session segments",
                         () -> SessionReads.get().recordingOfSession(projectId, id, session.startedAt())), session.cutoffAt()));
-        c.json(200, Loading.of("reading session segments", "error reading session segments",
+        c.json(200, Failed.within("reading session segments", "error reading session segments",
                 () -> Recordings.of(segments, Recordings.Limits.DEFAULT)));
     }
 

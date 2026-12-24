@@ -1,21 +1,11 @@
 package com.tracewayapp.traceway.ops.moveover;
 
+import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
+import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.Repositories;
-import com.tracewayapp.traceway.db.SqlTimes;
-import com.tracewayapp.traceway.monitors.MonitorDatabase;
 import com.tracewayapp.traceway.ops.moveover.MoveOverProgress.Day;
 import com.tracewayapp.traceway.ops.moveover.MoveOverProgress.State;
-import com.tracewayapp.traceway.telemetry.store.AiTraceRepository;
-import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
-import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
-import com.tracewayapp.traceway.telemetry.store.SpanRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteAiTraceRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteEndpointRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteExceptionRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteSpanRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteTaskRepository;
-import com.tracewayapp.traceway.telemetry.store.TaskRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,23 +27,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@OnEmbeddedStores
 class MoveOverTest {
     private static final Instant TODAY = LocalDate.now(ZoneOffset.UTC).atTime(10, 0).toInstant(ZoneOffset.UTC);
     private static final Map<String, Integer> ONE_DAY = Map.of("endpoints_v2", 1, "tasks_v2", 1, "exceptions_v2", 1, "spans_v2", 5);
 
     @TempDir
     Path directory;
-    private MonitorDatabase database;
+    private final Storage storage;
+    private TelemetryDatabase database;
     private final UUID project = UUID.randomUUID();
+
+    MoveOverTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void open() {
-        database = new MonitorDatabase(directory);
-        Repositories.register(SpanRepository.class, new SqliteSpanRepository());
-        Repositories.register(EndpointRepository.class, new SqliteEndpointRepository());
-        Repositories.register(TaskRepository.class, new SqliteTaskRepository());
-        Repositories.register(AiTraceRepository.class, new SqliteAiTraceRepository());
-        Repositories.register(ExceptionRepository.class, new SqliteExceptionRepository());
+        database = new TelemetryDatabase(directory, storage);
     }
 
     @AfterEach
@@ -66,8 +57,7 @@ class MoveOverTest {
         Db.telemetry().useHandle(handle -> {
             var update = handle.createUpdate("INSERT INTO " + table + " (" + String.join(", ", columns) + ") VALUES (:"
                     + String.join(", :", columns) + ")");
-            row.forEach((column, value) -> update.bind(column, value instanceof Instant time ? SqlTimes.fixedNano(time)
-                    : value instanceof Number number ? number : value.toString()));
+            row.forEach((column, value) -> update.bind(column, value instanceof UUID id ? id.toString() : value));
             update.execute();
         });
     }
@@ -110,7 +100,7 @@ class MoveOverTest {
     }
 
     private static MoveOver moveOver(MoveOverProgress progress, int workers, LocalDate oldest) {
-        return new MoveOver(new SqliteLegacyRepository(), progress, Clock.systemUTC(), 2, workers, oldest);
+        return new MoveOver(new EmbeddedLegacyRepository(), progress, Clock.systemUTC(), 2, workers, oldest);
     }
 
     private static LocalDate day(Instant time) {

@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.text.GoDuration;
 import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.queries.text.GoMath;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.util.ArrayList;
 import java.util.List;
@@ -246,6 +247,6 @@ final class Printer {
         if (!e.duration) {
             return GoFloat.f(e.value);
         }
-        return (e.value < 0 ? "-" : "") + GoDuration.formatPrometheus((long) (Math.abs(e.value) * 1e9));
+        return (e.value < 0 ? "-" : "") + GoDuration.formatPrometheus(GoMath.toLong(Math.abs(e.value) * 1e9));
     }
 }

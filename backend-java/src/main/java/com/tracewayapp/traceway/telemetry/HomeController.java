@@ -2,13 +2,13 @@ package com.tracewayapp.traceway.telemetry;
 
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.metrics.MetricsController;
 import com.tracewayapp.traceway.metrics.Tile;
 import com.tracewayapp.traceway.metrics.Tiles;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.telemetry.read.EndpointReads;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
-import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.telemetry.read.Window;
@@ -45,13 +45,13 @@ final class HomeController {
         Monitoring.setAttribute("project_id", projectId);
         Instant now = Instant.now();
         Window day = new Window(projectId, now.minus(DAY), now);
-        List<ExceptionReads.Group> issues = Loading.of("loading recent issues", "error loading recent issues",
+        List<ExceptionReads.Group> issues = Failed.within("loading recent issues", "error loading recent issues",
                 () -> ExceptionReads.get().grouped(day, new ExceptionReads.Search("", "issues", false), new Page.Request(1, LISTED),
                         "last_seen").rows());
-        List<EndpointReads.Stats> worst = Loading.of("loading worst endpoints", "error loading worst endpoints",
+        List<EndpointReads.Stats> worst = Failed.within("loading worst endpoints", "error loading worst endpoints",
                 () -> EndpointReads.get().worst(day, LISTED));
         boolean quiet = (worst == null || worst.isEmpty()) && (issues == null || issues.isEmpty());
-        c.json(200, new Overview(issues, worst, !quiet || Loading.of("checking project data", "error checking project data",
+        c.json(200, new Overview(issues, worst, !quiet || Failed.within("checking project data", "error checking project data",
                 () -> SetupGuide.hasData(projectId, now))));
     }
 
@@ -78,7 +78,7 @@ final class HomeController {
         Instant now = Instant.now();
         Window today = new Window(projectId, now.minus(DAY), now);
         Window yesterday = new Window(projectId, now.minus(DAY.multipliedBy(2)), now.minus(DAY));
-        BiFunction<String, Function<Window, Number>, Comparison> compare = (what, read) -> Loading.of("loading " + what,
+        BiFunction<String, Function<Window, Number>, Comparison> compare = (what, read) -> Failed.within("loading " + what,
                 "error loading " + what, () -> Comparison.of(read.apply(today).doubleValue(), read.apply(yesterday).doubleValue()));
         c.json(200, new Stats(compare.apply("requests stats", EndpointReads.get()::count),
                 compare.apply("exceptions stats", ExceptionReads.get()::count),

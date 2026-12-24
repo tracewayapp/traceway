@@ -9,6 +9,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
@@ -53,7 +54,7 @@ public final class SloController {
         }
 
         SliDefinition sli(Handle tx, UUID projectId) {
-            return SliDefinition.checked(tx, projectId, sliKind, sliConfig, bucketMinutes);
+            return Failed.to("validate SLO", () -> SliDefinition.checked(tx, projectId, sliKind, sliConfig, bucketMinutes));
         }
     }
 
@@ -72,18 +73,20 @@ public final class SloController {
     }
 
     private static Slo find(Ctx c, int id) {
-        return SloRepository.get().findByIdForProject(Db.tx(c), id, AuthContext.projectId(c))
+        return Failed.to("load SLO", () -> SloRepository.get().findByIdForProject(Db.tx(c), id, AuthContext.projectId(c)))
                 .orElseThrow(() -> new Refusal(404, "SLO not found"));
     }
 
     /** The alert rules that watch an objective. */
-    private static List<NotificationRuleWithChannel> rules(Ctx c, int sloId) {
-        return NotificationRuleRepository.get().findByProjectWithChannel(Db.tx(c), AuthContext.projectId(c)).stream()
+    private static List<NotificationRuleWithChannel> rules(Ctx c, int sloId, String purpose) {
+        return Failed.to("load notification rules for " + purpose,
+                        () -> NotificationRuleRepository.get().findByProjectWithChannel(Db.tx(c), AuthContext.projectId(c))).stream()
                 .filter(rule -> RuleConfigs.sloTarget(rule.ruleType(), rule.config()) == sloId).toList();
     }
 
     public static void list(Ctx c) {
-        c.json(200, GoJson.h("slos", SloRepository.get().findByProject(Db.tx(c), AuthContext.projectId(c))));
+        c.json(200, GoJson.h("slos", Failed.to("list SLOs",
+                () -> SloRepository.get().findByProject(Db.tx(c), AuthContext.projectId(c)))));
     }
 
     public static void create(Ctx c) {
@@ -95,16 +98,16 @@ public final class SloController {
         UUID projectId = AuthContext.projectId(c);
         Request r = body.checked();
         int userId = AuthContext.userId(c);
-        Slo slo = Slo.created(projectId, r.name, r.description, r.sli(tx, projectId), r.targetPercent, r.windowDays,
+        Slo draft = Slo.created(projectId, r.name, r.description, r.sli(tx, projectId), r.targetPercent, r.windowDays,
                 r.enabled == null || r.enabled, userId > 0 ? userId : null);
-        slo = slo.withId(SloRepository.get().create(tx, slo));
+        Slo slo = draft.withId(Failed.to("create SLO", () -> SloRepository.get().create(tx, draft)));
         Db.onCommit(c, Slos::wake);
         c.json(201, slo);
     }
 
     public static void get(Ctx c) {
         Slo slo = find(c, id(c));
-        c.json(200, GoJson.h("slo", slo, "rules", rules(c, slo.id())));
+        c.json(200, GoJson.h("slo", slo, "rules", rules(c, slo.id(), "SLO")));
     }
 
     public static void update(Ctx c) {
@@ -119,23 +122,25 @@ public final class SloController {
         SliDefinition sli = r.sli(tx, before.projectId());
         Slo edited = before.edited(r.name, r.description, sli, r.targetPercent, r.windowDays,
                 r.enabled == null ? before.enabled() : r.enabled);
-        SloRepository.get().update(tx, edited);
+        Failed.to("update SLO", () -> SloRepository.get().update(tx, edited));
         if (!before.sliKind().equals(sli.kind()) || !sli.sameAs(before)) {
-            SloRepository.get().resetHistory(tx, id, edited.updatedAt());
+            Failed.to("reset SLO history", () -> SloRepository.get().resetHistory(tx, id, edited.updatedAt()));
         }
         Db.onCommit(c, Slos::wake);
-        c.json(200, SloRepository.get().findByIdForProject(tx, id, before.projectId()).orElseThrow());
+        c.json(200, Failed.to("reload SLO",
+                () -> SloRepository.get().findByIdForProject(tx, id, before.projectId()).orElseThrow()));
     }
 
     public static void delete(Ctx c) {
         Slo slo = find(c, id(c));
         Handle tx = Db.tx(c);
-        for (NotificationRuleWithChannel rule : rules(c, slo.id())) {
-            Pager.resolveRulePage(tx, rule.id(), SloAlertSource.dedupToken(slo.id()));
-            NotificationRuleRepository.get().delete(tx, rule.id());
+        for (NotificationRuleWithChannel rule : rules(c, slo.id(), "SLO cleanup")) {
+            Failed.to("resolve pages for deleted SLO",
+                    () -> Pager.resolveRulePage(tx, rule.id(), SloAlertSource.dedupToken(slo.id())));
+            Failed.to("delete rule of deleted SLO", () -> NotificationRuleRepository.get().delete(tx, rule.id()));
             Cooldowns.clearRule(rule.id());
         }
-        SloRepository.get().delete(tx, slo.id(), slo.projectId());
+        Failed.to("delete SLO", () -> SloRepository.get().delete(tx, slo.id(), slo.projectId()));
         Db.onCommit(c, () -> {
             try {
                 SloBucketRepository.get().deleteBySlo(slo.projectId(), slo.id());
@@ -158,12 +163,12 @@ public final class SloController {
         Instant from = date(r.fromDate, "fromDate", now.minus(Duration.ofHours(24)));
         Instant to = date(r.toDate, "toDate", now);
         refuse(!to.isAfter(from), "toDate must be after fromDate.");
-        from = Computation.later(from, to.minus(MAX_SERIES_RANGE));
-        int interval = r.intervalMinutes < 1 ? DEFAULT_INTERVAL : Math.min(r.intervalMinutes, MAX_INTERVAL);
-        double minutes = Duration.between(from, to).toNanos() / 60e9;
-        interval = Math.max(interval, (int) ((minutes + MAX_SERIES_POINTS - 1) / MAX_SERIES_POINTS));
-        c.json(200, GoJson.h("buckets",
-                SloBucketRepository.get().series(AuthContext.projectId(c), id, from, to, interval)));
+        Instant start = Computation.later(from, to.minus(MAX_SERIES_RANGE));
+        int wanted = r.intervalMinutes < 1 ? DEFAULT_INTERVAL : Math.min(r.intervalMinutes, MAX_INTERVAL);
+        double minutes = Duration.between(start, to).toNanos() / 60e9;
+        int interval = Math.max(wanted, (int) ((minutes + MAX_SERIES_POINTS - 1) / MAX_SERIES_POINTS));
+        c.json(200, GoJson.h("buckets", Failed.to("load SLO series",
+                () -> SloBucketRepository.get().series(AuthContext.projectId(c), id, start, to, interval))));
     }
 
     private static Instant date(String value, String name, Instant fallback) {
@@ -185,7 +190,8 @@ public final class SloController {
             return;
         }
         UUID projectId = AuthContext.projectId(c);
-        SliDefinition sli = SliDefinition.checked(null, projectId, r.sliKind, r.sliConfig, r.bucketMinutes);
+        SliDefinition sli = Failed.to("validate the SLO preview",
+                () -> SliDefinition.checked(null, projectId, r.sliKind, r.sliConfig, r.bucketMinutes));
         Instant to = Computation.floor(Instant.now(), Duration.ofMinutes(sli.bucketMinutes()));
         Instant from = to.minus(PREVIEW_WINDOW);
         Events events;
@@ -196,6 +202,8 @@ public final class SloController {
             throw new Refusal(422, e.getMessage());
         } catch (DeadlineExceededException e) {
             throw new Refusal(504, "SLO preview timed out.");
+        } catch (IOException | RuntimeException e) {
+            throw Failed.at("failed to preview SLO", e);
         }
         Double share = events.sli();
         Map<String, Object> response = GoJson.h("good", events.good(), "total", events.total(), "sli",
@@ -204,6 +212,7 @@ public final class SloController {
     }
 
     public static void breachedCount(Ctx c) {
-        c.json(200, GoJson.h("count", SloRepository.get().countBreachedByProject(Db.tx(c), AuthContext.projectId(c))));
+        c.json(200, GoJson.h("count", Failed.to("count breached SLOs",
+                () -> SloRepository.get().countBreachedByProject(Db.tx(c), AuthContext.projectId(c)))));
     }
 }

@@ -1,12 +1,11 @@
 package com.tracewayapp.traceway.metrics;
 
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.metrics.Tile.Kind;
 import com.tracewayapp.traceway.telemetry.read.EndpointReads;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
-import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
-import com.tracewayapp.traceway.telemetry.read.TelemetryReadException;
 import com.tracewayapp.traceway.telemetry.read.TimePoint;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import java.time.Duration;
@@ -39,33 +38,33 @@ public final class Tiles {
         EndpointReads endpoints = EndpointReads.get();
         ExceptionReads exceptions = ExceptionReads.get();
         return List.of(
-                loading("requests trend", () -> Tile.of(Kind.REQUESTS, endpoints.countOverTime(range, interval),
+                loading("requests trend", "requestsTrend", () -> Tile.of(Kind.REQUESTS, endpoints.countOverTime(range, interval),
                         orZero(() -> endpoints.count(range)), orZero(() -> endpoints.count(before)))),
-                loading("exceptions trend", () -> Tile.of(Kind.EXCEPTIONS, exceptions.countOverTime(range, interval),
+                loading("exceptions trend", "exceptionsTrend", () -> Tile.of(Kind.EXCEPTIONS, exceptions.countOverTime(range, interval),
                         orZero(() -> exceptions.count(range)), orZero(() -> exceptions.count(before)))),
-                lastOf(Kind.RESPONSE_TIME, window -> endpoints.averageDurationOverTime(window, interval)),
-                lastOf(Kind.ERROR_RATE, window -> endpoints.errorRateOverTime(window, interval)));
+                lastOf(Kind.RESPONSE_TIME, "avgDurationTrend", window -> endpoints.averageDurationOverTime(window, interval)),
+                lastOf(Kind.ERROR_RATE, "errorRateTrend", window -> endpoints.errorRateOverTime(window, interval)));
     }
 
-    private Tile lastOf(Kind kind, Function<Window, List<TimePoint>> read) {
-        return loading(kind.what(), () -> {
+    private Tile lastOf(Kind kind, String series, Function<Window, List<TimePoint>> read) {
+        return loading(kind.what(), series, () -> {
             List<TimePoint> trend = read.apply(range);
             return Tile.of(kind, trend, last(trend), orZero(() -> average(read.apply(before))));
         });
     }
 
     public List<Tile> ofHosts() {
-        return List.of(ofServers(Kind.CPU, MetricReads.CPU_USAGE, 1), ofServers(Kind.MEMORY, MetricReads.MEMORY_USAGE, 1),
-                ofServers(Kind.MEMORY_TOTAL, MetricReads.MEMORY_TOTAL, 1));
+        return List.of(ofServers(Kind.CPU, "cpuPerServer", MetricReads.CPU_USAGE, 1), ofServers(Kind.MEMORY, "memPerServer", MetricReads.MEMORY_USAGE, 1),
+                ofServers(Kind.MEMORY_TOTAL, "memTotalPerServer", MetricReads.MEMORY_TOTAL, 1));
     }
 
     public List<Tile> ofGoRuntime() {
-        return List.of(ofServers(Kind.GO_ROUTINES, "go.go_routines", 1), ofServers(Kind.HEAP_OBJECTS, "go.heap_objects", 1),
-                ofServers(Kind.GC_CYCLES, "go.num_gc", 1), ofServers(Kind.GC_PAUSE, "go.gc_pause", NANOS_PER_MILLI));
+        return List.of(ofServers(Kind.GO_ROUTINES, "goRoutinesPerServer", "go.go_routines", 1), ofServers(Kind.HEAP_OBJECTS, "heapObjectsPerServer", "go.heap_objects", 1),
+                ofServers(Kind.GC_CYCLES, "numGCPerServer", "go.num_gc", 1), ofServers(Kind.GC_PAUSE, "gcPausePerServer", "go.gc_pause", NANOS_PER_MILLI));
     }
 
-    private Tile ofServers(Kind kind, String metric, double divisor) {
-        return loading(kind.what(), () -> {
+    private Tile ofServers(Kind kind, String series, String metric, double divisor) {
+        return loading(kind.what(), series, () -> {
             TreeMap<String, List<TimePoint>> perServer =
                     new TreeMap<>(MetricReads.get().averagePerServer(range, metric, interval, only));
             perServer.replaceAll((server, points) -> points.stream()
@@ -74,16 +73,17 @@ public final class Tiles {
         });
     }
 
-    private static Tile loading(String what, Supplier<Tile> read) {
-        return Loading.of("loading " + what, "error loading " + what, read);
+    /** @param series what Go's error calls the read */
+    private static Tile loading(String what, String series, Supplier<Tile> read) {
+        return Failed.within("loading " + what, "error loading " + series, read);
     }
 
     /** The servers that reported in the range, for the filter. */
     public List<String> servers() {
         try {
             return MetricReads.get().servers(range);
-        } catch (TelemetryReadException e) {
-            Log.error("failed to list the servers of project " + range.projectId(), e);
+        } catch (RuntimeException e) {
+            Log.localError("failed to list the servers of project " + range.projectId(), e);
             return List.of();
         }
     }
@@ -92,8 +92,8 @@ public final class Tiles {
     private static double orZero(DoubleSupplier read) {
         try {
             return read.getAsDouble();
-        } catch (TelemetryReadException e) {
-            Log.error("failed to read a comparison of a metrics page", e);
+        } catch (RuntimeException e) {
+            Log.localError("failed to read a comparison of a metrics page", e);
             return 0;
         }
     }

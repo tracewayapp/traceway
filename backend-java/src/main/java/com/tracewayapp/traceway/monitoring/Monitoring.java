@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * The server reporting itself to a Traceway project over OpenTelemetry (Go's {@code app/traceway}). Every call is a
@@ -203,6 +204,10 @@ public final class Monitoring {
     /** Runs {@code work} on another thread as part of the current request or task. */
     public static Runnable inherit(Runnable work) {
         return current == null ? work : Context.current().wrap(work);
+    }
+
+    public static <T> Supplier<T> inherit(Supplier<T> work) {
+        return current == null ? work : Context.current().wrapSupplier(work);
     }
 
     public static <T> Callable<T> inherit(Callable<T> work) {

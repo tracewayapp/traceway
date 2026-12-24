@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.queries;
 
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import java.util.function.Supplier;
 
 /**
@@ -22,7 +23,7 @@ public final class DeepStack {
         if (Thread.currentThread() instanceof DeepThread) {
             return work.get();
         }
-        DeepThread thread = new DeepThread(work);
+        DeepThread thread = new DeepThread(Monitoring.inherit(work));
         thread.start();
         boolean interrupted = false;
         while (true) {

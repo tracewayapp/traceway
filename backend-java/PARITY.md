@@ -145,10 +145,10 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | PostStartupHooks | core | n/a | Module.start |
 | outbox.StartDrain (+ RegisterSender, RegisterTerminalHook) | alerting | done | outbox.Drain, sending through alerting.Dispatch |
 | oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | done | oncall.Escalator, oncall.Pager |
-| notifications.StartEvaluator | alerting | partial | alerting.Evaluator (PolledRules, MetricSeries, HistogramSeries, ReleaseRegression, SloRules), EventAlerts, CheckAlerts; AlertReads has only its SQLite version, DuckDB and ClickHouse are missing |
+| notifications.StartEvaluator | alerting | done | alerting.Evaluator (PolledRules, MetricSeries, HistogramSeries, ReleaseRegression, SloRules), EventAlerts, CheckAlerts; AlertReads on SQLite, DuckDB and ClickHouse |
 | synthetics.Start (+ RegisterTransitionWriter) | monitors | done | monitors.engine.Synthetics; the remote runner is monitors.runner.Runner (bin/traceway-java-runner) |
 | slo.Start | alerting | done | slo/SloWorker, started by DashboardsModule; its PostgreSQL shard leases have not run against PostgreSQL |
-| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover (SQLite; DuckDB and ClickHouse need their own LegacyRepository). METRIC_ROLLUP_REPAIR, a ClickHouse worker, is not ported |
+| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover on SQLite, DuckDB and ClickHouse. METRIC_ROLLUP_REPAIR, a ClickHouse worker, is not ported |
 | recordings.Start (session recording uploader) | ingest | done | ingest.recordings.RecordingUploader |
 | services.StartClientMetrics, metric histogram compaction | ingest | done | ingest.client.ClientMetrics, clientmetrics; MetricHistogramRepository.compact is run by ops.retention |
 | sourcemapbackfill.Start | symbolication.upload | done | SourceMapFlattening; no time limit per object |

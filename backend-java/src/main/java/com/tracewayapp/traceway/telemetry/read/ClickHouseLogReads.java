@@ -64,16 +64,12 @@ public final class ClickHouseLogReads implements LogReads {
             return where;
         }
         return switch (search.searchType()) {
-            case "service" -> where.add(" AND service_name ILIKE ?", like(text));
+            case "service" -> where.add(" AND service_name ILIKE ?", ClickHouseConditions.containing(text));
             case "trace" -> where.add(" AND trace_id = ?", text);
             // Only hasToken reads the token index on the body.
             default -> TOKEN.matcher(text).matches() ? where.add(" AND hasToken(body, ?)", text)
-                    : where.add(" AND body ILIKE ?", like(text));
+                    : where.add(" AND body ILIKE ?", ClickHouseConditions.containing(text));
         };
-    }
-
-    private static String like(String text) {
-        return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
     /** The column of an attribute scope, null for one that does not exist. */

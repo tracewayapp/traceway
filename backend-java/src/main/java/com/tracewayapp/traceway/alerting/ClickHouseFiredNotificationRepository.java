@@ -2,8 +2,8 @@ package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.alerting.AlertModels.FiredNotification;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationHistoryEntry;
-import com.tracewayapp.traceway.db.Like;
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseConditions;
 import com.tracewayapp.traceway.telemetry.read.ClickHouseSql;
 import com.tracewayapp.traceway.telemetry.read.Sql;
 
@@ -28,7 +28,7 @@ final class ClickHouseFiredNotificationRepository implements FiredNotificationRe
 
     @Override
     public History findByProject(UUID projectId, int page, int pageSize, String search, Instant from, Instant to) {
-        String pattern = "%" + Like.escape(search) + "%";
+        String pattern = ClickHouseConditions.containing(search);
         Sql where = Sql.of(" FROM fired_notifications WHERE project_id = ?", projectId)
                 .addIf(!search.isEmpty(), " AND (rule_name ILIKE ? OR channel_name ILIKE ? OR subject ILIKE ?)", pattern, pattern, pattern)
                 .addIf(from != null, " AND fired_at >= ?", from).addIf(to != null, " AND fired_at <= ?", to);

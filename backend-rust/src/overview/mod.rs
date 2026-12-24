@@ -3,37 +3,28 @@
 mod charts;
 mod health;
 mod home;
-mod incidents;
 mod issues;
-mod monitors;
 mod servers;
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
-    Json, Router,
-    extract::{Path, State},
+    Router,
     routing::{get, post},
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use serde_json::{Value, json};
 
 pub use health::{Health, snapshot as health_snapshot};
 
 use crate::{
     Connection,
     app::App,
-    auth::Identity,
-    error::{Error, Result, err, validation},
-    http::{
-        Call,
-        endpoint::{
-            Role::{Member, Project},
-            allow, public,
-        },
+    error::{Error, Result, validation},
+    http::endpoint::{
+        Role::{Member, Project},
+        allow, public,
     },
-    monitor::paging,
     monitoring,
 };
 
@@ -68,43 +59,7 @@ pub fn routes() -> Router<Arc<App>> {
             "/api/organizations/{organizationId}/overview/issues",
             post(allow(Member, issues::list).agents_read()),
         )
-        .route(
-            "/api/organizations/{organizationId}/overview/monitors",
-            get(allow(Member, monitors::list).agents_read()),
-        )
-        .route(
-            "/api/organizations/{organizationId}/overview/incidents",
-            post(allow(Member, incidents::list).agents_read()),
-        )
-        .route(
-            "/api/organizations/{organizationId}/overview/pages",
-            post(allow(Member, pages).agents_read()),
-        )
-        .route(
-            "/api/organizations/{organizationId}/overview/counts",
-            get(allow(Member, counts).agents_read()),
-        )
         .route("/api/health/deep", get(public(health::read)))
-}
-
-fn pages(State(app): State<Arc<App>>, user: Identity, call: Call) -> Result<Json<Value>> {
-    // Only a change of a page can conflict with another.
-    paging::handle(&app, &call, &user)?
-        .map(Json)
-        .map_err(|_| err(409, ""))
-}
-
-fn counts(State(app): State<Arc<App>>, Path(organization): Path<i64>) -> Result<Json<Value>> {
-    let db = app.read()?;
-    let count = |sql| db.query_row(sql, [organization], |row| row.get::<_, i64>(0));
-    let down = count(
-        "SELECT count(*) FROM synthetic_checks c JOIN projects p ON p.id=c.project_id
-        WHERE p.organization_id=? AND c.enabled=true AND c.current_status='down'",
-    )?;
-    let open = count("SELECT count(*) FROM pages WHERE organization_id=? AND status='open'")?;
-    Ok(Json(
-        json!({"downMonitorsCount": down, "openPagesCount": open}),
-    ))
 }
 
 /// The ids and names of the projects of an organization, by name.

@@ -1,322 +1,458 @@
-use super::*;
-#[cfg(feature = "pgch")]
-use crate::remote::params_from_iter;
-#[cfg(not(feature = "pgch"))]
-use rusqlite::params_from_iter;
-use std::collections::BTreeSet;
+//! Pages: the alerts that wait for a person, and who took them.
 
-fn hash<'a>(key: &'a str, kind: &str) -> &'a str {
-    if matches!(kind, "new_error" | "error_regression" | "error_impact") {
-        key.split_once('|').map_or("", |(_, s)| s)
-    } else {
-        ""
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    Connection, Row,
+    account::Project,
+    app::App,
+    auth::Identity,
+    display_date,
+    error::{Error, Result, err, validation},
+    http::{
+        endpoint::{Role, allow},
+        extract::{self, Body, Raw},
+    },
+    monitor::delivery,
+    now, telemetry,
+};
+
+const MAX_BULK: usize = 100;
+/// The kinds of rules whose dedup key ends in the hash of an issue.
+const ABOUT_ISSUES: [&str; 3] = ["new_error", "error_regression", "error_impact"];
+
+pub fn routes() -> Router<Arc<App>> {
+    use Role::Project;
+    Router::new()
+        .route(
+            "/api/pages/open-count",
+            get(allow(Project, open_count).agents_read()),
+        )
+        .route(
+            "/api/pages/for-issues",
+            post(allow(Project, for_issues).agents_read()),
+        )
+        .route(
+            "/api/pages/bulk-acknowledge",
+            post(allow(Project, bulk_acknowledge)),
+        )
+        .route(
+            "/api/pages/bulk-resolve",
+            post(allow(Project, bulk_resolve)),
+        )
+        .route("/api/pages/{id}", get(allow(Project, show).agents_read()))
+        .route(
+            "/api/pages/{id}/acknowledge",
+            post(allow(Project, acknowledge).agents_write()),
+        )
+        .route(
+            "/api/pages/{id}/resolve",
+            post(allow(Project, resolve_page).agents_write()),
+        )
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub id: i64,
+    pub organization_id: i64,
+    pub project_id: String,
+    policy_id: Option<i64>,
+    pub policy_snapshot: Value,
+    rule_id: Option<i64>,
+    pub rule_name: String,
+    pub rule_type: String,
+    pub subject: String,
+    pub body: String,
+    pub url: String,
+    pub severity: String,
+    pub urgency: String,
+    pub status: String,
+    pub event_count: i64,
+    pub last_event_at: Option<String>,
+    /// The step that was notified last, from 0. It is -1 before the first one.
+    pub escalation_level: i64,
+    pub repeat_iteration: i64,
+    next_escalation_at: Option<String>,
+    last_escalated_at: Option<String>,
+    pub acknowledged_by: Option<i64>,
+    acknowledged_via: String,
+    pub acknowledged_at: Option<String>,
+    resolved_by: Option<i64>,
+    resolved_at: Option<String>,
+    pub created_at: Option<String>,
+    updated_at: Option<String>,
+    issue_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    acknowledged_by_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_by_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+}
+
+impl Page {
+    pub fn read(row: &Row) -> rusqlite::Result<Self> {
+        let time = |column: &str| {
+            row.get::<_, Option<String>>(column)
+                .map(|time| time.map(display_date))
+        };
+        let rule_type: String = row.get("rule_type")?;
+        let key: String = row.get("dedup_key")?;
+        let issue_hash = key
+            .split_once('|')
+            .filter(|_| ABOUT_ISSUES.contains(&rule_type.as_str()))
+            .map(|(_, hash)| hash.to_owned());
+        Ok(Self {
+            id: row.get("id")?,
+            organization_id: row.get("organization_id")?,
+            project_id: row.get("project_id")?,
+            policy_id: row.get("policy_id")?,
+            policy_snapshot: row.get("policy_snapshot")?,
+            rule_id: row.get("rule_id")?,
+            rule_name: row.get("rule_name")?,
+            rule_type,
+            subject: row.get("subject")?,
+            body: row.get("body")?,
+            url: row.get("url")?,
+            severity: row.get("severity")?,
+            urgency: row.get("urgency")?,
+            status: row.get("status")?,
+            event_count: row.get("event_count")?,
+            last_event_at: time("last_event_at")?,
+            escalation_level: row.get("escalation_level")?,
+            repeat_iteration: row.get("repeat_iteration")?,
+            next_escalation_at: time("next_escalation_at")?,
+            last_escalated_at: time("last_escalated_at")?,
+            acknowledged_by: row.get("acknowledged_by")?,
+            acknowledged_via: row.get("acknowledged_via")?,
+            acknowledged_at: time("acknowledged_at")?,
+            resolved_by: row.get("resolved_by")?,
+            resolved_at: time("resolved_at")?,
+            created_at: time("created_at")?,
+            updated_at: time("updated_at")?,
+            issue_hash: issue_hash.unwrap_or_default(),
+            ..Self::default()
+        })
+    }
+
+    fn find(db: &Connection, project: &str, id: i64) -> Result<Option<Self>> {
+        Ok(db
+            .query_row(
+                "SELECT * FROM pages WHERE id=? AND project_id=?",
+                params![id, project],
+                Self::read,
+            )
+            .optional()?)
+    }
+
+    /// With the names of the people who acknowledged and resolved it.
+    pub fn named(mut self, users: &Users) -> Self {
+        let name = |user: Option<i64>| {
+            let name = users.get(&user?).filter(|name| !name.is_empty());
+            name.cloned()
+        };
+        self.acknowledged_by_name = name(self.acknowledged_by);
+        self.resolved_by_name = name(self.resolved_by);
+        self
     }
 }
-pub(super) fn page(r: &Row) -> rusqlite::Result<Value> {
-    let s = |k: &str| r.get::<_, String>(k);
-    let n = |k: &str| r.get::<_, i64>(k);
-    let num = |k: &str| r.get::<_, Option<i64>>(k);
-    let time = |k: &str| r.get::<_, Option<String>>(k).map(|s| s.map(display_date));
-    let kind = s("rule_type")?;
-    let key = s("dedup_key")?;
-    Ok(
-        json!({"id":n("id")?,"organizationId":n("organization_id")?,"projectId":s("project_id")?,"policyId":num("policy_id")?,"policySnapshot":r.get::<_, Value>("policy_snapshot")?,
-        "ruleId":num("rule_id")?,"ruleName":s("rule_name")?,"ruleType":kind,"subject":s("subject")?,"body":s("body")?,"url":s("url")?,"severity":s("severity")?,"urgency":s("urgency")?,"status":s("status")?,
-        "eventCount":n("event_count")?,"lastEventAt":time("last_event_at")?,"escalationLevel":n("escalation_level")?,"repeatIteration":n("repeat_iteration")?,"nextEscalationAt":time("next_escalation_at")?,"lastEscalatedAt":time("last_escalated_at")?,
-        "acknowledgedBy":num("acknowledged_by")?,"acknowledgedVia":s("acknowledged_via")?,"acknowledgedAt":time("acknowledged_at")?,"resolvedBy":num("resolved_by")?,"resolvedAt":time("resolved_at")?,"createdAt":time("created_at")?,"updatedAt":time("updated_at")?,"issueHash":hash(&key,&kind)}),
-    )
+
+type Users = BTreeMap<i64, String>;
+
+pub fn users(db: &Connection, org: i64) -> Result<Users> {
+    Ok(db
+        .prepare(
+            "SELECT u.id,u.name FROM users u JOIN organization_users m ON m.user_id=u.id
+            WHERE m.organization_id=?",
+        )?
+        .query_map([org], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
-fn users(db: &Connection, org: i64) -> Result {
-    let mut names = std::collections::BTreeMap::new();
-    let mut stmt=db.prepare("SELECT u.id,u.name FROM users u JOIN organization_users m ON m.user_id=u.id WHERE m.organization_id=?")?;
-    let mut rows = stmt.query([org])?;
-    while let Some(row) = rows.next()? {
-        names.insert(row.get::<_, i64>(0)?.to_string(), row.get::<_, String>(1)?);
-    }
-    Ok(json!(names))
-}
-fn named(mut p: Value, names: &Value) -> Value {
-    for k in ["acknowledgedBy", "resolvedBy"] {
-        if let Some(uid) = p[k].as_i64()
-            && let Some(n) = names.get(uid.to_string()).filter(|n| *n != "")
-        {
-            p[format!("{k}Name")] = n.clone()
-        }
-    }
-    p
-}
-pub(super) fn change(
-    db: &Connection,
-    key: i64,
-    user: Option<i64>,
-    via: &str,
-    resolve: bool,
-) -> Result<bool> {
-    let time = now();
-    let changed = if resolve {
-        db.execute("UPDATE pages SET status='resolved',resolved_by=?,resolved_at=?2,next_escalation_at=NULL,updated_at=?2 WHERE id=?3 AND status<>'resolved'",params![user,time,key])?
-    } else {
-        db.execute("UPDATE pages SET status='acknowledged',acknowledged_by=?,acknowledged_at=?2,next_escalation_at=NULL,updated_at=?2,acknowledged_via=?3 WHERE id=?4 AND status='open'",params![user,time,via,key])?
-    };
+
+/// Returns whether the page was open.
+pub fn acknowledged(db: &Connection, id: i64, user: Option<i64>, via: &str) -> Result<bool> {
+    let changed = db.execute(
+        "UPDATE pages SET status='acknowledged',acknowledged_by=?,acknowledged_at=?2,next_escalation_at=NULL,
+        updated_at=?2,acknowledged_via=?3 WHERE id=?4 AND status='open'",
+        params![user, now(), via, id],
+    )?;
     if changed == 1 {
-        // Acquire locks in the same order as the outbox worker that finalizes a send.
-        let cancel_key = format!("page:{key}");
-        db.execute(
-            "UPDATE notification_outbox SET status='cancelled',sent_at=?
-             WHERE cancel_key=? AND status IN ('pending','sending')",
-            params![time, cancel_key],
-        )?;
-        db.execute(
-            "UPDATE page_notifications SET status='cancelled',sent_at=? WHERE page_id=?
-             AND status='pending' AND id IN (SELECT page_notification_id FROM notification_outbox
-             WHERE cancel_key=? AND status='cancelled')",
-            params![time, key, cancel_key],
-        )?;
+        delivery::cancel_page(db, id)?;
     }
     Ok(changed == 1)
 }
-pub fn ack_link(app: &App, c: &Call, token: &str) -> Result {
-    let missing = || err(404, "Page not found");
-    if !token.starts_with("twk_") || !(40..=64).contains(&token.len()) {
-        return Err(missing());
+
+/// Returns whether the page was unresolved.
+fn resolved(db: &Connection, id: i64, user: Option<i64>) -> Result<bool> {
+    let changed = db.execute(
+        "UPDATE pages SET status='resolved',resolved_by=?,resolved_at=?2,next_escalation_at=NULL,updated_at=?2
+        WHERE id=?3 AND status<>'resolved'",
+        params![user, now(), id],
+    )?;
+    if changed == 1 {
+        delivery::cancel_page(db, id)?;
     }
-    let mut db = app.serve(c)?;
-    let tx = db.transaction()?;
-    let (p,uid,name)=tx.query_row("SELECT p.*,n.user_id AS recipient,pr.name AS project_name FROM pages p JOIN page_notifications n ON n.page_id=p.id JOIN projects pr ON pr.id=p.project_id WHERE n.ack_token_hash=? AND p.status<>'resolved'",[auth::hash(token)],|r|Ok((page(r)?,r.get::<_,Option<i64>>("recipient")?,r.get::<_,String>("project_name")?))).optional()?.ok_or_else(missing)?;
-    if c.method == "POST" {
-        let changed = change(&tx, number(&p, "id"), uid, "link", false)?;
-        tx.commit()?;
-        return Ok(if changed {
-            json!({"acknowledgedBy":uid,"status":"acknowledged"})
-        } else {
-            json!({"status":"acknowledged"})
-        });
-    }
-    let names = users(&tx, number(&p, "organizationId"))?;
-    let field = |k: &str| p[k].clone();
-    let v = json!({"subject":field("subject"),"body":field("body"),"severity":field("severity"),
-        "urgency":field("urgency"),"status":field("status"),"ruleName":field("ruleName"),"projectName":name,
-        "eventCount":field("eventCount"),"lastEventAt":field("lastEventAt"),"createdAt":field("createdAt"),
-        "acknowledgedAt":field("acknowledgedAt"),"acknowledgedByName":names[p["acknowledgedBy"].to_string()]});
-    Ok(v)
+    Ok(changed == 1)
 }
 
-fn list(db: &Connection, org: i64, project: Option<&account::Project>, body: &Body) -> Result {
-    let data = body.get()?;
-    let status = match string(data, "status")? {
-        "" if project.is_none() => "active",
-        status => status,
-    };
-    let (search, from, to) = if project.is_none() {
-        (
-            string(data, "search")?,
-            instant(data, "fromDate")?,
-            instant(data, "toDate")?,
-        )
-    } else {
-        ("", None, None)
-    };
-    let page_request: groups::Page =
-        serde_json::from_value(data["pagination"].clone()).map_err(|_| invalid())?;
-    let offset = page_request.offset()?;
-    if !matches!(status, "" | "active" | "open" | "acknowledged" | "resolved") {
-        return Err(err(400, "Invalid status filter"));
-    }
-    if let (Some(from), Some(to)) = (from, to)
-        && to < from
-    {
-        return Err(validation(
-            "The end of the range must not be before its start",
-        ));
-    }
-    let names = users(db, org)?;
-    let mut conditions = "p.organization_id=?1".to_string();
-    let mut args = vec![org.to_string()];
-    let mut add = |clause: &str, value: String| {
-        conditions += " AND ";
-        conditions += clause;
-        args.push(value);
-    };
-    if let Some(project) = project {
-        add("p.project_id=?", project.id.clone())
-    } else {
-        let search = search.to_lowercase();
-        if !search.is_empty() {
-            add(
-                "(lower(p.subject) LIKE ?2 ESCAPE '\\' OR lower(p.rule_name) LIKE ?2 ESCAPE '\\')",
-                telemetry::like_pattern(&search),
-            )
-        }
-        for (at, cond) in [(from, "p.created_at>=?"), (to, "p.created_at<=?")] {
-            if let Some(at) = at {
-                add(cond, stamp(at))
-            }
-        }
-    }
-    match status {
-        "active" => conditions += " AND p.status<>'resolved'",
-        "" => {}
-        _ => add("p.status=?", status.into()),
-    }
-    let source = format!("FROM pages p JOIN projects pr ON pr.id=p.project_id WHERE {conditions}");
-    let total = db.query_row(
-        &format!("SELECT COUNT(*) {source}"),
-        params_from_iter(args.iter()),
-        |r| r.get::<_, usize>(0),
+/// Resolves a page whose reason is gone, with what is still queued for it.
+pub fn resolve(db: &Connection, id: i64) -> Result<bool> {
+    resolved(db, id, None)
+}
+
+fn open_count(State(app): State<Arc<App>>, project: Project) -> Result<Json<Value>> {
+    let count: i64 = app.read()?.query_row(
+        "SELECT count(*) FROM pages WHERE project_id=? AND status='open'",
+        [&project.id],
+        |row| row.get(0),
     )?;
-    let sql = format!(
-        "SELECT p.*,pr.name AS project_name {source} ORDER BY p.created_at DESC,p.id DESC LIMIT {} OFFSET {offset}",
-        page_request.page_size
-    );
-    let rows = db
-        .prepare(&sql)?
-        .query_map(params_from_iter(args.iter()), |r| {
-            let mut v = named(page(r)?, &names);
-            if project.is_none() {
-                v["projectName"] = json!(r.get::<_, String>("project_name")?)
-            }
-            Ok(v)
+    Ok(Json(json!({"count": count})))
+}
+
+#[derive(Deserialize)]
+struct Issues {
+    hashes: Vec<String>,
+}
+
+fn for_issues(
+    State(app): State<Arc<App>>,
+    project: Project,
+    Body(input): Body<Issues>,
+) -> Result<Json<Value>> {
+    if input.hashes.len() > MAX_BULK {
+        return Err(validation("a maximum of 100 issues can be checked at once"));
+    }
+    let kinds = ABOUT_ISSUES.map(|kind| format!("'{kind}'")).join(",");
+    let db = app.read()?;
+    let mut count = db.prepare(&format!(
+        "SELECT count(*) FROM pages WHERE project_id=? AND status<>'resolved' AND rule_type IN ({kinds})
+        AND dedup_key LIKE ? ESCAPE '\\'"
+    ))?;
+    let mut pages = 0;
+    for hash in BTreeSet::from_iter(&input.hashes) {
+        let pattern = telemetry::like_pattern(&format!("|{hash}"));
+        let pattern = pattern.strip_suffix('%').unwrap_or(&pattern);
+        pages += count.query_row(params![project.id, pattern], |row| row.get::<_, i64>(0))?;
+    }
+    Ok(Json(json!({"count": pages})))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Notification {
+    id: i64,
+    page_id: i64,
+    level: i64,
+    iteration: i64,
+    user_id: Option<i64>,
+    target_desc: String,
+    method_type: String,
+    status: String,
+    error_msg: String,
+    scheduled_for: Option<String>,
+    created_at: String,
+    sent_at: Option<String>,
+}
+
+fn show(State(app): State<Arc<App>>, project: Project, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let db = app.read()?;
+    let page = Page::find(&db, &project.id, id)?.ok_or_else(missing)?;
+    let users = users(&db, project.org)?;
+    let time = |time: Option<String>| time.map(display_date);
+    let notifications = db
+        .prepare("SELECT * FROM page_notifications WHERE page_id=? ORDER BY id")?
+        .query_map([id], |row| {
+            Ok(Notification {
+                id: row.get("id")?,
+                page_id: row.get("page_id")?,
+                level: row.get("level")?,
+                iteration: row.get("iteration")?,
+                user_id: row.get("user_id")?,
+                target_desc: row.get("target_desc")?,
+                method_type: row.get("method_type")?,
+                status: row.get("status")?,
+                error_msg: row.get("error_msg")?,
+                scheduled_for: time(row.get("scheduled_for")?),
+                created_at: display_date(row.get("created_at")?),
+                sent_at: time(row.get("sent_at")?),
+            })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    if project.is_some() {
-        return Ok(json!({"data":rows,"pagination":page_request.response(total)}));
-    }
-    let open = db.query_row(
-        "SELECT count(*) FROM pages WHERE organization_id=? AND status='open'",
-        [org],
-        |r| r.get::<_, usize>(0),
-    )?;
-    Ok(json!({"data":rows,"openPagesCount":open,"pagination":page_request.response(total)}))
+    Ok(Json(json!({
+        "page": page.named(&users),
+        "notifications": notifications,
+        "users": users,
+    })))
 }
-pub fn handle(
-    db: &Connection,
-    app: &App,
-    c: &Call,
-    p: Option<&account::Project>,
-    org: i64,
-    user: i64,
-    body: &Body,
-) -> Result<std::result::Result<Value, Value>> {
-    let parts = c.path.split('/').collect::<Vec<_>>();
-    if parts.len() == 1 || p.is_none() {
-        return list(db, org, p, body).map(Ok);
+
+pub fn missing() -> Error {
+    err(404, "Page not found")
+}
+
+fn conflict(message: &str, status: &str) -> Error {
+    let body = json!({"error": message, "status": status});
+    Error::json(StatusCode::CONFLICT, body)
+}
+
+fn acknowledge(
+    State(app): State<Arc<App>>,
+    project: Project,
+    user: Identity,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let page = Page::find(&tx, &project.id, id)?.ok_or_else(missing)?;
+    if !acknowledged(&tx, id, Some(user.id), "dashboard")? {
+        return Err(conflict("Page is not open", &page.status));
     }
-    let p = p.unwrap();
-    let at = now();
-    if parts[1] == "open-count" {
-        return Ok(Ok(
-            json!({"count":db.query_row("SELECT count(*) FROM pages WHERE project_id=? AND status='open'",[&p.id],|r|r.get::<_,usize>(0))?}),
-        ));
-    }
-    if parts[1] == "for-issues" {
-        let hashes: Vec<String> =
-            serde_json::from_value(body.get()?["hashes"].clone()).map_err(|_| invalid())?;
-        if hashes.len() > 100 {
-            return Err(validation("a maximum of 100 issues can be checked at once"));
-        }
-        let mut count = 0;
-        for h in hashes.into_iter().collect::<BTreeSet<_>>() {
-            count+=db.query_row("SELECT count(*) FROM pages WHERE project_id=? AND status<>'resolved' AND rule_type IN ('new_error','error_regression','error_impact') AND dedup_key LIKE ?",params![p.id,format!("%|{h}")],|r|r.get::<_,i64>(0))?;
-        }
-        return Ok(Ok(json!({"count":count})));
-    }
-    let bulk = parts[1].starts_with("bulk-");
-    let resolve = c.path.ends_with("resolve");
-    let mut archive = false;
-    let keys = if bulk {
-        let required = |_| err(400, "ids array is required");
-        let data = body.get().map_err(required)?;
-        let ids = integers(data, "ids").map_err(required)?.unwrap_or_default();
-        if resolve {
-            archive = flag(data, "archiveIssues")
-                .map_err(required)?
-                .unwrap_or(false);
-        }
-        if ids.is_empty() {
-            return Err(required(invalid()));
-        }
-        if ids.len() > 100 {
-            return Err(validation(&format!(
-                "a maximum of 100 pages can be {} at once",
-                if resolve { "resolved" } else { "acknowledged" }
-            )));
-        }
-        ids
+    tx.commit()?;
+    Ok(Json(json!({"message": "Page acknowledged"})))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Resolve {
+    archive_issue: bool,
+}
+
+/// The body is optional.
+fn resolve_page(
+    State(app): State<Arc<App>>,
+    project: Project,
+    user: Identity,
+    Path(id): Path<i64>,
+    Raw(body): Raw,
+) -> Result<Json<Value>> {
+    let input: Resolve = if body.trim_ascii().is_empty() {
+        Resolve::default()
     } else {
-        archive = resolve && body.0.as_ref().is_some_and(|d| d["archiveIssue"] == true);
-        vec![id(parts[1], "Invalid page ID")?]
+        extract::json(&body)?
     };
-    let mut changed = 0;
-    let mut hashes = BTreeSet::new();
-    for key in keys {
-        let Some(row) = db
-            .query_row(
-                "SELECT * FROM pages WHERE id=? AND project_id=?",
-                params![key, p.id],
-                page,
-            )
-            .optional()?
-        else {
-            if bulk {
-                continue;
-            }
-            return Err(err(404, "Page not found"));
-        };
-        if c.method == "GET" {
-            let names = users(db, org)?;
-            let notifications=db.prepare("SELECT id,level,iteration,user_id,target_desc,method_type,status,error_msg,scheduled_for,created_at,sent_at FROM page_notifications WHERE page_id=? ORDER BY id")?.query_map([key],|r|Ok(json!({
-                "id":r.get::<_,i64>(0)?,"pageId":key,"level":r.get::<_,i64>(1)?,"iteration":r.get::<_,i64>(2)?,"userId":r.get::<_,Option<i64>>(3)?,"targetDesc":r.get::<_,String>(4)?,"methodType":r.get::<_,String>(5)?,"status":r.get::<_,String>(6)?,"errorMsg":r.get::<_,String>(7)?,"scheduledFor":r.get::<_,Option<String>>(8)?.map(display_date),"createdAt":display_date(r.get(9)?),"sentAt":r.get::<_,Option<String>>(10)?.map(display_date)
-            })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            return Ok(Ok(
-                json!({"notifications":notifications,"page":named(row,&names),"users":names}),
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let page = Page::find(&tx, &project.id, id)?.ok_or_else(missing)?;
+    if !resolved(&tx, id, Some(user.id))? {
+        return Err(conflict("Page is already resolved", "resolved"));
+    }
+    if input.archive_issue {
+        if page.issue_hash.is_empty() {
+            return Err(validation("This page is not linked to an issue"));
+        }
+        if project.readonly {
+            return Err(err(
+                403,
+                "Your role in this project is read-only, so archiving the issue is not permitted.",
             ));
         }
-        let h = text(&row, "issueHash");
-        if archive && bulk && !h.is_empty() {
-            hashes.insert(h.to_string());
-        }
-        if !change(db, key, Some(user), "dashboard", resolve)? {
-            if bulk {
-                continue;
-            }
-            return Ok(Err(if resolve {
-                json!({"error":"Page is already resolved","status":"resolved"})
-            } else {
-                json!({"error":"Page is not open","status":row["status"]})
-            }));
-        }
-        changed += 1;
-        if archive && !bulk {
-            if h.is_empty() {
-                return Err(validation("This page is not linked to an issue"));
-            }
-            if p.readonly {
-                return Err(err(
-                    403,
-                    "Your role in this project is read-only, so archiving the issue is not permitted.",
-                ));
-            }
-            hashes.insert(h.to_string());
-        }
+        archive(&app, &project.id, &BTreeSet::from([page.issue_hash]))?;
     }
-    if bulk && !hashes.is_empty() && p.readonly {
-        return Err(err(
-            403,
-            "Your role in this project is read-only, so archiving the issues is not permitted.",
-        ));
-    }
-    if !hashes.is_empty() {
-        let mut store = app.store()?;
-        let tx = store.transaction()?;
-        for h in &hashes {
-            tx.prepare_cached("INSERT OR REPLACE INTO archived_exceptions(project_id,exception_hash,archived_at) VALUES(?,?,?)")?.execute(telemetry::params![p.id,h,at])?;
+    tx.commit()?;
+    Ok(Json(
+        json!({"message": "Page resolved", "archivedIssue": input.archive_issue}),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Bulk {
+    ids: Vec<i64>,
+    #[serde(default)]
+    archive_issues: bool,
+}
+
+impl Bulk {
+    fn check(&self, done: &str) -> Result<()> {
+        if self.ids.is_empty() {
+            return Err(err(400, "ids array is required"));
         }
-        tx.commit()?;
+        if self.ids.len() > MAX_BULK {
+            return Err(validation(&format!(
+                "a maximum of 100 pages can be {done} at once"
+            )));
+        }
+        Ok(())
     }
-    Ok(Ok(match (bulk, resolve) {
-        (true, true) => json!({"archivedIssues":hashes.len(),"resolved":changed}),
-        (true, false) => json!({"acknowledged":changed}),
-        (false, true) => json!({"archivedIssue":archive,"message":"Page resolved"}),
-        (false, false) => json!({"message":"Page acknowledged"}),
-    }))
+}
+
+fn bulk_acknowledge(
+    State(app): State<Arc<App>>,
+    project: Project,
+    user: Identity,
+    Body(input): Body<Bulk>,
+) -> Result<Json<Value>> {
+    input.check("acknowledged")?;
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let mut count = 0;
+    for id in input.ids {
+        let found = Page::find(&tx, &project.id, id)?.is_some();
+        count += usize::from(found && acknowledged(&tx, id, Some(user.id), "dashboard")?);
+    }
+    tx.commit()?;
+    Ok(Json(json!({"acknowledged": count})))
+}
+
+fn bulk_resolve(
+    State(app): State<Arc<App>>,
+    project: Project,
+    user: Identity,
+    Body(input): Body<Bulk>,
+) -> Result<Json<Value>> {
+    input.check("resolved")?;
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let mut count = 0;
+    let mut issues = BTreeSet::new();
+    for id in input.ids {
+        let Some(page) = Page::find(&tx, &project.id, id)? else {
+            continue;
+        };
+        // The issue of a page that somebody else resolved first is archived all the same.
+        if input.archive_issues && !page.issue_hash.is_empty() {
+            issues.insert(page.issue_hash);
+        }
+        count += usize::from(resolved(&tx, id, Some(user.id))?);
+    }
+    if !issues.is_empty() {
+        if project.readonly {
+            return Err(err(
+                403,
+                "Your role in this project is read-only, so archiving the issues is not permitted.",
+            ));
+        }
+        archive(&app, &project.id, &issues)?;
+    }
+    tx.commit()?;
+    Ok(Json(
+        json!({"resolved": count, "archivedIssues": issues.len()}),
+    ))
+}
+
+fn archive(app: &App, project: &str, issues: &BTreeSet<String>) -> Result<()> {
+    let mut store = app.store()?;
+    let tx = store.transaction()?;
+    let at = now();
+    for hash in issues {
+        tx.prepare_cached(
+            "INSERT OR REPLACE INTO archived_exceptions(project_id,exception_hash,archived_at) VALUES(?,?,?)",
+        )?
+        .execute(telemetry::params![project, hash, at])?;
+    }
+    tx.commit()?;
+    Ok(())
 }

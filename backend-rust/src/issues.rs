@@ -1,7 +1,6 @@
 //! Issues: the exceptions and messages of a project, grouped by what they have in common.
 
 mod archive;
-mod legacy;
 mod owner;
 mod source;
 mod stack;
@@ -40,7 +39,7 @@ use crate::{
 };
 use owner::Owner;
 
-pub use legacy::owner;
+pub use owner::find as owner;
 pub use source::{EXCEPTION, Source, client_resource, session_id};
 
 /// The latest stack trace of a group.

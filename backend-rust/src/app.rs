@@ -38,8 +38,7 @@ pub struct App {
     pub secret: String,
     pub url: String,
     pub limits: Limits,
-    /// Never held while the main database is waited for: editing a rule clears its cooldowns.
-    pub issue_cooldowns: Mutex<HashMap<(i64, String), Instant>>,
+    pub rules: monitor::rules::Memory,
     pub late_events: monitor::events::Late,
     pub histograms: Mutex<metrics::histogram::Cache>,
     pub rotations: oauth::Rotations,

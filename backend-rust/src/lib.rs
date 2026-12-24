@@ -4,7 +4,6 @@ compile_error!("choose one telemetry backend");
 pub mod browser;
 pub mod egress;
 #[cfg(not(test))]
-#[cfg(not(test))]
 pub use monitoring::runner as runner_monitoring;
 
 mod account;
@@ -30,7 +29,6 @@ pub mod ext;
 mod filters;
 mod fingerprint;
 mod frontend;
-mod gobind;
 mod groups;
 mod http;
 mod ingest;
@@ -75,12 +73,7 @@ mod unwind;
 #[cfg(not(feature = "pgch"))]
 mod views;
 
-use axum::{
-    Json,
-    extract::Request,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
+use axum::{extract::Request, http::StatusCode, response::Response};
 use chrono::{DateTime, SecondsFormat, Utc};
 #[cfg(feature = "pgch")]
 pub use remote::{Connection, Row};
@@ -108,7 +101,6 @@ use app::App;
 pub use error::{Error, Result};
 use error::{err, internal, invalid, validation};
 pub use ext::Extensions;
-use http::{Call, extract::json as parse};
 pub use server::run;
 
 include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
@@ -117,14 +109,6 @@ type Query = HashMap<String, String>;
 /// Traceway Cloud: many organizations on one instance, and nobody trusted with its network.
 fn cloud_mode() -> bool {
     env::var("CLOUD_MODE").as_deref() == Ok("true")
-}
-/// Go's ClickHouse repositories build their lists with append, so an empty one encodes as null.
-fn go_list(rows: Vec<Value>) -> Value {
-    if cfg!(feature = "pgch") && rows.is_empty() {
-        Value::Null
-    } else {
-        Value::Array(rows)
-    }
 }
 fn stamp(d: DateTime<Utc>) -> String {
     d.to_rfc3339_opts(SecondsFormat::Nanos, true)

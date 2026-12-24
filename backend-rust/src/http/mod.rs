@@ -4,7 +4,6 @@ pub mod body;
 mod connection;
 pub mod endpoint;
 pub mod extract;
-mod legacy;
 pub mod limits;
 mod observe;
 pub mod page;
@@ -29,7 +28,6 @@ use tower_http::{
 };
 
 pub use connection::{listen, reserve, serve};
-pub use legacy::Call;
 
 use crate::{
     account, ai,
@@ -37,8 +35,8 @@ use crate::{
     auth, dashboards, details, device,
     error::{Result, err},
     ext, filters, frontend, groups, ingest, invitations, issues, logs, mcp, members, metrics,
-    monitor, oauth, overview, post_mortems, profiles, query, recovery, sdk, sessions, setup, spans,
-    sso, symbols, tokens,
+    monitor, oauth, overview, post_mortems, profiles, query, recovery, sdk, sessions, setup, slo,
+    spans, sso, symbols, tokens,
 };
 use extract::ClientIp;
 
@@ -48,7 +46,6 @@ pub fn router(app: Arc<App>) -> Router {
         .quality(CompressionLevel::Fastest)
         .compress_when(SizeAbove::new(1024).and(DefaultPredicate::new()));
     Router::new()
-        .merge(legacy::routes())
         .merge(account::routes())
         .merge(ai::routes())
         .merge(auth::routes())
@@ -68,16 +65,17 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(issues::routes())
         .merge(logs::routes())
         .merge(mcp::routes())
-        .merge(monitor::runner::routes())
         .merge(metrics::routes())
+        .merge(monitor::routes())
         .merge(overview::routes())
         .merge(post_mortems::routes())
         .merge(profiles::routes())
         .merge(query::routes())
-        .merge(sessions::routes())
-        .merge(symbols::routes())
         .merge(sdk::routes())
+        .merge(sessions::routes())
+        .merge(slo::routes())
         .merge(spans::routes())
+        .merge(symbols::routes())
         .route("/health", get("OK"))
         .route("/version", get(version))
         .fallback(unrouted)

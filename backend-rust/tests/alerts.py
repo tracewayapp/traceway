@@ -151,13 +151,11 @@ class Alerts(unittest.TestCase):
         self.assertIn('200ms',messages['endpoint_p95_threshold'])
         self.assertIn('100.0%',messages['error_rate_threshold'])
 
-    def test_wrapped_window(self):
-        """lookbackMinutes past what int64 nanoseconds hold wraps around as Go's Duration product
-        does: these two are one day back and one day ahead, so only the first counts the error."""
-        for name, minutes in [('past', 162129586585339296), ('ahead', 162129586585336416)]:
-            body = dict(name=name, ruleType='error_count_threshold', channelId=self.channel['id'],
-                        config=dict(thresholdCount=1, lookbackMinutes=minutes))
-            self.c.call('POST', 'notification-rules', body, scoped=True, status=201)
+    def test_endless_window(self):
+        """A lookbackMinutes past what a time can hold looks at everything there is."""
+        body = dict(name='past', ruleType='error_count_threshold', channelId=self.channel['id'],
+                    config=dict(thresholdCount=1, lookbackMinutes=162129586585336416))
+        self.c.call('POST', 'notification-rules', body, scoped=True, status=201)
         frame = dict(stackTraces=[dict(stackTrace='OrderError: failure', recordedAt=iso(time.time()-3600))])
         self.c.call('POST', 'report', dict(collectionFrames=[frame]), token=self.c.ingest)
         received = []
@@ -168,7 +166,7 @@ class Alerts(unittest.TestCase):
             except queue.Empty:
                 break
         self.assertEqual([m.get('ruleName') for m in received], ['past'], received)
-        self.assertEqual(received[0]['subject'], '[Orders] 1 errors in last 162129586585339296 minutes')
+        self.assertEqual(received[0]['subject'], '[Orders] 1 errors in last 162129586585336416 minutes')
 
 
 if __name__ == '__main__':

@@ -28,9 +28,9 @@ const TABLES: [(&str, &str, &str, &str); 3] = [
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Owner {
-    trace_type: &'static str,
+    pub trace_type: &'static str,
     id: String,
-    name: String,
+    pub name: String,
     status_code: i64,
     duration: i64,
     recorded_at: String,

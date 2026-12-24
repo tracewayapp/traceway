@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{auth, monitoring};
 
-pub type Result<T = Value> = std::result::Result<T, Error>;
+pub type Result<T = Value, E = Error> = std::result::Result<T, E>;
 
 /// A failed request: its status and what the client is told about it.
 #[derive(Debug, Clone)]

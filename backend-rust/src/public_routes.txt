@@ -1,6 +1,0 @@
-GET /api/ack/:token
-GET /api/email-preview
-GET /api/email-preview/:template
-GET /api/status/:slug
-GET /api/status/:slug/logo
-POST /api/ack/:token

@@ -1,248 +1,540 @@
-use super::*;
-use chrono::Duration;
-use std::collections::BTreeMap;
-fn schedule(r: &Row) -> rusqlite::Result<Value> {
-    Ok(
-        json!({"id":r.get::<_,i64>("id")?,"organizationId":r.get::<_,i64>("organization_id")?,"teamId":r.get::<_,i64>("team_id")?,
-        "name":r.get::<_,String>("name")?,"description":r.get::<_,String>("description")?,"timezone":r.get::<_,String>("timezone")?,"definition":r.get::<_, Value>("definition")?,
-        "createdBy":r.get::<_,Option<i64>>("created_by")?,"createdAt":display_date(r.get("created_at")?),"updatedAt":display_date(r.get("updated_at")?)}),
-    )
-}
-fn overrides(db: &Connection, key: i64) -> Result<Vec<Value>> {
-    Ok(db.prepare("SELECT id,user_id,start_at,end_at,created_by,created_at FROM oncall_overrides WHERE schedule_id=? ORDER BY created_at,id")?.query_map([key],|r|Ok(json!({
-        "id":r.get::<_,i64>(0)?,"scheduleId":key,"userId":r.get::<_,i64>(1)?,"startAt":display_date(r.get(2)?),"endAt":display_date(r.get(3)?),
-        "createdBy":r.get::<_,Option<i64>>(4)?,"createdAt":display_date(r.get(5)?)
-    })))?.collect::<rusqlite::Result<_>>()?)
-}
-fn users(db: &Connection, org: i64) -> Result<BTreeMap<i64, Value>> {
-    let mut out = BTreeMap::new();
-    let mut stmt=db.prepare("SELECT u.id,u.name,u.email FROM organization_users m JOIN users u ON u.id=m.user_id WHERE m.organization_id=?")?;
-    let mut rows = stmt.query([org])?;
-    while let Some(r) = rows.next()? {
-        out.insert(
-            r.get::<_, i64>(0)?,
-            json!({"name":r.get::<_,String>(1)?,"email":r.get::<_,String>(2)?}),
-        );
-    }
-    Ok(out)
+//! On-call schedules: the calendar of a team, who is on call now, and who stands in for whom.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{delete, get, post},
+};
+use chrono::{DateTime, TimeDelta, Utc};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{
+    Named, is_member, policies,
+    rotation::{self, Definition, Resolved, StandIn},
+    teams::{Summary, Team},
+};
+use crate::{
+    Connection, Row,
+    account::Project,
+    app::App,
+    auth::Identity,
+    date, display_date,
+    error::{Result, err, internal, validation},
+    http::{
+        endpoint::{Role, allow},
+        extract::{Body, Query},
+    },
+    json::{canonical, object_or_default},
+    members::{self, OrgRole},
+    monitoring, now, stamp,
+};
+
+const MAX_TIMELINE: TimeDelta = TimeDelta::days(62);
+const MAX_OVERRIDE: TimeDelta = TimeDelta::days(30);
+/// How far ahead the overview looks for who is next.
+const AHEAD: TimeDelta = TimeDelta::days(35);
+
+pub fn routes() -> Router<Arc<App>> {
+    use Role::{Admin, Member, Project};
+    const SCHEDULES: &str = "/api/organizations/{organizationId}/schedules";
+    let path = |rest: &str| format!("{SCHEDULES}/{{scheduleId}}{rest}");
+    Router::new()
+        .route(
+            "/api/oncall/current",
+            get(allow(Project, on_call_for_project).agents_read()),
+        )
+        .route(
+            "/api/organizations/{organizationId}/oncall/now",
+            get(allow(Member, on_call_now).agents_read()),
+        )
+        .route(
+            SCHEDULES,
+            get(allow(Member, list).agents_read()).post(allow(Admin, create).agents_write()),
+        )
+        .route(
+            &path(""),
+            get(allow(Member, show).agents_read())
+                .put(allow(Admin, update).agents_write())
+                .delete(allow(Admin, remove).agents_write()),
+        )
+        .route(
+            &path("/timeline"),
+            get(allow(Member, timeline).agents_read()),
+        )
+        .route(
+            &path("/overrides"),
+            post(allow(Member, add_override).agents_write()),
+        )
+        .route(
+            &path("/overrides/{overrideId}"),
+            delete(allow(Member, remove_override).agents_write()),
+        )
 }
 
-pub fn active(db: &Connection, org: i64, key: i64, at: DateTime<Utc>) -> Result<Option<i64>> {
-    let Some(s) = db
-        .query_row(
-            "SELECT * FROM oncall_schedules WHERE organization_id=? AND id=?",
-            [org, key],
-            schedule,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Schedule {
+    id: i64,
+    organization_id: i64,
+    team_id: i64,
+    name: String,
+    description: String,
+    timezone: String,
+    definition: Value,
+    created_by: Option<i64>,
+    created_at: String,
+    updated_at: String,
+}
+
+impl Schedule {
+    fn read(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            organization_id: row.get("organization_id")?,
+            team_id: row.get("team_id")?,
+            name: row.get("name")?,
+            description: row.get("description")?,
+            timezone: row.get("timezone")?,
+            definition: row.get("definition")?,
+            created_by: row.get("created_by")?,
+            created_at: display_date(row.get("created_at")?),
+            updated_at: display_date(row.get("updated_at")?),
+        })
+    }
+
+    fn all(db: &Connection, org: i64, team: Option<i64>) -> Result<Vec<Self>> {
+        Ok(db
+            .prepare(
+                "SELECT * FROM oncall_schedules WHERE organization_id=?1 AND (?2=0 OR team_id=?2)
+                ORDER BY name,id",
+            )?
+            .query_map([org, team.unwrap_or_default()], Self::read)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn find(db: &Connection, org: i64, id: i64) -> Result<Self> {
+        Self::known(db, org, id)?.ok_or_else(|| err(404, "Schedule not found"))
+    }
+
+    fn known(db: &Connection, org: i64, id: i64) -> Result<Option<Self>> {
+        Ok(db
+            .query_row(
+                "SELECT * FROM oncall_schedules WHERE organization_id=? AND id=?",
+                [org, id],
+                Self::read,
+            )
+            .optional()?)
+    }
+
+    fn resolve(&self, db: &Connection, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Resolved> {
+        let definition: Definition = object_or_default(&self.definition).map_err(internal)?;
+        let stand_ins = Override::of(db, self.id)?
+            .iter()
+            .map(Override::stand_in)
+            .collect::<Result<Vec<_>>>()?;
+        rotation::resolve(&definition, &self.timezone, &stand_ins, from, to)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Override {
+    id: i64,
+    schedule_id: i64,
+    user_id: i64,
+    start_at: String,
+    end_at: String,
+    created_by: Option<i64>,
+    created_at: String,
+}
+
+impl Override {
+    fn of(db: &Connection, schedule: i64) -> Result<Vec<Self>> {
+        Ok(db
+            .prepare("SELECT * FROM oncall_overrides WHERE schedule_id=? ORDER BY created_at,id")?
+            .query_map([schedule], Self::read)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn find(db: &Connection, schedule: i64, id: i64) -> Result<Self> {
+        db.query_row(
+            "SELECT * FROM oncall_overrides WHERE schedule_id=? AND id=?",
+            [schedule, id],
+            Self::read,
         )
         .optional()?
-    else {
+        .ok_or_else(|| err(404, "Override not found"))
+    }
+
+    fn read(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            schedule_id: row.get("schedule_id")?,
+            user_id: row.get("user_id")?,
+            start_at: display_date(row.get("start_at")?),
+            end_at: display_date(row.get("end_at")?),
+            created_by: row.get("created_by")?,
+            created_at: display_date(row.get("created_at")?),
+        })
+    }
+
+    fn stand_in(&self) -> Result<StandIn> {
+        Ok(StandIn {
+            user: self.user_id,
+            start: date(&self.start_at)?,
+            end: date(&self.end_at)?,
+        })
+    }
+}
+
+/// Who a page to this schedule goes to.
+pub fn on_call(db: &Connection, org: i64, id: i64, at: DateTime<Utc>) -> Result<Option<i64>> {
+    let Some(schedule) = Schedule::known(db, org, id)? else {
         return Ok(None);
     };
-    // A stored schedule that no longer resolves pages nobody rather than holding up the escalation.
-    match rotation::resolve(&s, &overrides(db, key)?, at, at + Duration::nanoseconds(1)) {
-        Ok((_, shifts)) => Ok(shifts.first().map(|s| s.user_id)),
-        Err(e) => {
+    match schedule.resolve(db, at, at + TimeDelta::nanoseconds(1)) {
+        Ok(resolved) => Ok(resolved.shifts.first().map(|shift| shift.user_id)),
+        // The other targets of the page must not wait for this one to be repaired.
+        Err(error) => {
             monitoring::capture(format!(
-                "schedule {key} definition no longer parses, resolving to nobody on call: {e:?}"
+                "schedule {id} definition no longer parses, resolving to nobody on call: {error:?}"
             ));
             Ok(None)
         }
     }
 }
 
-pub fn overview(db: &Connection, team: &Value, project: bool) -> Result {
-    let org = number(team, "organizationId");
-    let names = users(db, org)?;
-    let mut schedules = vec![];
-    let mut oncall = vec![];
-    let rows = db
-        .prepare(
-            "SELECT * FROM oncall_schedules WHERE organization_id=? AND team_id=? ORDER BY name",
-        )?
-        .query_map([org, number(team, "id")], schedule)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let at = Utc::now();
-    let describe = |uid: i64| {
-        let p = names.get(&uid)?;
-        Some(json!({"userId":uid,"name":p["name"],"email":p["email"]}))
-    };
-    for s in rows {
-        let (_, shifts) = rotation::resolve(
-            &s,
-            &overrides(db, number(&s, "id"))?,
-            at,
-            at + Duration::days(35),
-        )?;
-        let current = shifts.first().filter(|h| h.start == at);
-        let user = current.and_then(|h| describe(h.user_id));
-        if project {
-            if let Some(user) = user
-                && !oncall.contains(&user)
-            {
-                oncall.push(user);
-            }
-            schedules.push(json!({"id":s["id"],"name":s["name"]}));
-            continue;
-        }
-        let next = shifts
-            .iter()
-            .find(|h| h.start > at)
-            .and_then(|h| Some((describe(h.user_id)?, h.start)));
-        schedules.push(json!({"id":s["id"],"name":s["name"],"oncall":user.into_iter().collect::<Vec<_>>(),
-            "until":current.map(|h| h.end),"nextUp":next.as_ref().map(|n| &n.0),"nextAt":next.as_ref().map(|n| n.1)}));
-    }
-    if project {
-        return Ok(json!({"team":team,"schedules":schedules,"oncall":oncall}));
-    }
-    Ok(json!({"team":team,"schedules":schedules}))
+#[derive(Clone, Serialize)]
+struct Person {
+    name: String,
+    email: String,
 }
-pub fn handle(
-    db: &Connection,
-    c: &Call,
-    path: &[&str],
-    org: i64,
-    user: i64,
-    body: &Body,
-) -> Result {
-    let path_key = path
-        .get(1)
-        .map(|s| id(s, "Invalid schedule ID"))
-        .transpose()?;
-    let key = path_key.unwrap_or(0);
-    let load = |key| {
-        db.query_row(
-            "SELECT * FROM oncall_schedules WHERE id=? AND organization_id=?",
-            [key, org],
-            schedule,
-        )
-        .optional()?
-        .ok_or(err(404, "Schedule not found"))
+
+fn people(db: &Connection, org: i64) -> Result<BTreeMap<i64, Person>> {
+    Ok(db
+        .prepare(
+            "SELECT u.id,u.name,u.email FROM organization_users m JOIN users u ON u.id=m.user_id
+            WHERE m.organization_id=?",
+        )?
+        .query_map([org], |row| {
+            let (name, email) = (row.get(1)?, row.get(2)?);
+            Ok((row.get(0)?, Person { name, email }))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OnCall {
+    user_id: i64,
+    #[serde(flatten)]
+    person: Person,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleNow {
+    id: i64,
+    name: String,
+    oncall: Vec<OnCall>,
+    until: Option<DateTime<Utc>>,
+    next_up: Option<OnCall>,
+    next_at: Option<DateTime<Utc>>,
+}
+
+fn schedules_now(db: &Connection, org: i64, team: i64) -> Result<Vec<ScheduleNow>> {
+    let people = people(db, org)?;
+    let describe = |user_id: i64| {
+        let person = people.get(&user_id)?.clone();
+        Some(OnCall { user_id, person })
     };
-    let s = if path_key.is_none() {
-        Value::Null
-    } else {
-        load(key)?
-    };
-    match (c.method.as_str(), path.get(2).copied()) {
-        ("GET", None) if path_key.is_none() => {
-            let rows = db
-                .prepare("SELECT * FROM oncall_schedules WHERE organization_id=? ORDER BY name")?
-                .query_map([org], schedule)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(json!({"schedules":rows}))
-        }
-        ("GET", None) => Ok(json!({"overrides":overrides(db,key)?,"schedule":s})),
-        ("GET", Some("timeline")) => {
-            let from = date(get(&c.query, "from"))?;
-            let to = date(get(&c.query, "to"))?;
-            if to <= from || to - from > Duration::days(62) {
-                return Err(err(400, "The timeline range can span at most 62 days"));
-            }
-            let (layers, shifts) = rotation::resolve(&s, &overrides(db, key)?, from, to)?;
-            let members = users(db, org)?;
-            let ids = layers
-                .iter()
-                .flat_map(|l| l["shifts"].as_array().into_iter().flatten())
-                .map(|h| number(h, "userId"))
-                .chain(shifts.iter().map(|h| h.user_id));
-            let named = ids
-                .map(|u| {
-                    (
-                        u.to_string(),
-                        members.get(&u).cloned().unwrap_or(Value::Null),
-                    )
-                })
-                .collect::<BTreeMap<_, _>>();
-            Ok(
-                json!({"final":shifts,"from":from,"layers":layers,"schedule":{"id":key,"name":s["name"],"teamId":s["teamId"],"timezone":s["timezone"]},"to":to,"users":named}),
-            )
-        }
-        ("POST", Some("overrides")) => {
-            let data = body.get()?;
-            let target = integer(data, "userId")?;
-            let start = instant(data, "startAt")?.unwrap_or_else(zero);
-            let end = instant(data, "endAt")?.unwrap_or_else(zero);
-            if end <= start {
-                return Err(validation("The override must end after it starts."));
-            }
-            if end - start > Duration::days(30) {
-                return Err(validation("An override can last at most 30 days."));
-            }
-            member(db, org, target, false).map_err(|_| {
-                validation("The covering user must be a member of the organization.")
-            })?;
-            let oid:i64=db.query_row("INSERT INTO oncall_overrides(schedule_id,user_id,start_at,end_at,created_by,created_at) VALUES(?,?,?,?,?,?) RETURNING id",params![key,target,stamp(start),stamp(end),user,now()],|r|r.get(0))?;
-            overrides(db, key)?
+    let now = Utc::now();
+    let mut schedules = vec![];
+    for schedule in Schedule::all(db, org, Some(team))? {
+        let shifts = schedule.resolve(db, now, now + AHEAD)?.shifts;
+        let current = shifts.first().filter(|shift| shift.start == now);
+        let next = shifts.iter().find(|shift| shift.start > now);
+        let next = next.and_then(|shift| Some((describe(shift.user_id)?, shift.start)));
+        let (next_up, next_at) = next.unzip();
+        schedules.push(ScheduleNow {
+            id: schedule.id,
+            name: schedule.name,
+            oncall: current
+                .and_then(|shift| describe(shift.user_id))
                 .into_iter()
-                .find(|v| v["id"] == oid)
-                .ok_or_else(invalid)
-        }
-        ("DELETE", Some("overrides")) => {
-            let oid = id(path[3], "Invalid override ID")?;
-            let o = overrides(db, key)?
-                .into_iter()
-                .find(|v| v["id"] == oid)
-                .ok_or(err(404, "Override not found"))?;
-            if o["userId"] != user && o["createdBy"] != user {
-                member(db, org, user, true).map_err(|_| {
-                    err(
-                        403,
-                        "Only the creator, the covering user, or an admin can delete an override",
-                    )
-                })?
-            }
-            db.execute(
-                "DELETE FROM oncall_overrides WHERE id=? AND schedule_id=?",
-                [oid, key],
-            )?;
-            Ok(json!({"message":"Override deleted"}))
-        }
-        ("DELETE", None) => {
-            check_policy_references(db, org, "schedule", &[key], "This schedule is used by")?;
-            db.execute(
-                "DELETE FROM oncall_schedules WHERE id=? AND organization_id=?",
-                [key, org],
-            )?;
-            Ok(json!({"message":"Schedule deleted"}))
-        }
-        ("POST" | "PUT", None) => {
-            let data = body.get()?;
-            let name = string(data, "name")?;
-            let description = string(data, "description")?;
-            let team = integer(data, "teamId")?;
-            let mut tz = string(data, "timezone")?.to_owned();
-            name_length(name, "schedule")?;
-            if !db
-                .prepare("SELECT 1 FROM teams WHERE id=? AND organization_id=?")?
-                .exists([team, org])?
-            {
-                return Err(validation(
-                    "The schedule must belong to a team in this organization.",
-                ));
-            }
-            name_free(db, "oncall_schedules", org, path_key, name, "A schedule")?;
-            if tz.is_empty() {
-                tz = db
-                    .query_row(
-                        "SELECT timezone FROM organizations WHERE id=?",
-                        [org],
-                        |r| r.get::<_, Option<String>>(0),
-                    )
-                    .optional()?
-                    .flatten()
-                    .filter(|tz| !tz.is_empty())
-                    .unwrap_or_else(|| "UTC".into());
-            }
-            rotation::timezone(&tz)?;
-            let definition = rotation::canonical(db, org, &data["definition"])?;
-            let key = if path_key.is_none() {
-                db.query_row("INSERT INTO oncall_schedules(organization_id,team_id,name,description,timezone,definition,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?8) RETURNING id",params![org,team,name,description,tz,definition,user,now()],|r|r.get(0))?
-            } else {
-                db.execute("UPDATE oncall_schedules SET team_id=?,name=?,description=?,timezone=?,definition=?,updated_at=? WHERE id=?",params![team,name,description,tz,definition,now(),key])?;
-                key
-            };
-            load(key)
-        }
-        _ => Err(err(404, "")),
+                .collect(),
+            until: current.map(|shift| shift.end),
+            next_up,
+            next_at,
+        });
     }
+    Ok(schedules)
+}
+
+fn on_call_now(State(app): State<Arc<App>>, Path(org): Path<i64>) -> Result<Json<Value>> {
+    let db = app.read()?;
+    let mut teams = vec![];
+    for team in Summary::all(&db, org)? {
+        let schedules = schedules_now(&db, org, team.team.id)?;
+        teams.push(json!({"team": team, "schedules": schedules}));
+    }
+    Ok(Json(json!({"teams": teams})))
+}
+
+fn on_call_for_project(State(app): State<Arc<App>>, project: Project) -> Result<Json<Value>> {
+    let db = app.read()?;
+    let team = Team::owning(&db, &project.id)?;
+    let schedules = match &team {
+        Some(team) => schedules_now(&db, project.org, team.id)?,
+        None => vec![],
+    };
+    let names: Vec<_> = schedules
+        .iter()
+        .map(|schedule| json!({"id": schedule.id, "name": schedule.name}))
+        .collect();
+    let mut on_call: Vec<OnCall> = vec![];
+    for person in schedules.into_iter().flat_map(|schedule| schedule.oncall) {
+        if !on_call.iter().any(|known| known.user_id == person.user_id) {
+            on_call.push(person);
+        }
+    }
+    Ok(Json(
+        json!({"team": team, "schedules": names, "oncall": on_call}),
+    ))
+}
+
+fn list(State(app): State<Arc<App>>, Path(org): Path<i64>) -> Result<Json<Value>> {
+    let schedules = Schedule::all(&*app.read()?, org, None)?;
+    Ok(Json(json!({"schedules": schedules})))
+}
+
+fn show(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Result<Json<Value>> {
+    let db = app.read()?;
+    let schedule = Schedule::find(&db, org, id)?;
+    let overrides = Override::of(&db, id)?;
+    Ok(Json(json!({"schedule": schedule, "overrides": overrides})))
+}
+
+fn timeline(
+    State(app): State<Arc<App>>,
+    Path((org, id)): Path<(i64, i64)>,
+    query: Query,
+) -> Result<Json<Value>> {
+    let db = app.read()?;
+    let schedule = Schedule::find(&db, org, id)?;
+    let (from, to) = (date(query.text("from"))?, date(query.text("to"))?);
+    if to <= from || to - from > MAX_TIMELINE {
+        return Err(err(400, "The timeline range can span at most 62 days"));
+    }
+    let Resolved { layers, shifts } = schedule.resolve(&db, from, to)?;
+    let people = people(&db, org)?;
+    let shown = layers.iter().flat_map(|layer| &layer.shifts).chain(&shifts);
+    // Somebody who left the organization has no name, but still a shift.
+    let users: BTreeMap<_, _> = shown
+        .map(|shift| (shift.user_id, people.get(&shift.user_id)))
+        .collect();
+    Ok(Json(json!({
+        "schedule": {
+            "id": id,
+            "name": schedule.name,
+            "teamId": schedule.team_id,
+            "timezone": schedule.timezone,
+        },
+        "from": from,
+        "to": to,
+        "layers": layers,
+        "final": shifts,
+        "users": users,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Edit {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    team_id: i64,
+    /// The organization's when it is left out.
+    #[serde(default)]
+    timezone: String,
+    #[serde(default)]
+    definition: Value,
+}
+
+impl Edit {
+    /// Returns the timezone and the document to store.
+    fn checked(&self, db: &Connection, org: i64, id: Option<i64>) -> Result<(String, String)> {
+        Named::Schedule.check(db, org, id, &self.name)?;
+        let team = db
+            .prepare("SELECT 1 FROM teams WHERE id=? AND organization_id=?")?
+            .exists([self.team_id, org])?;
+        if !team {
+            return Err(validation(
+                "The schedule must belong to a team in this organization.",
+            ));
+        }
+        let mut timezone = self.timezone.clone();
+        if timezone.is_empty() {
+            let of_organization: Option<String> = db.query_row(
+                "SELECT timezone FROM organizations WHERE id=?",
+                [org],
+                |row| row.get(0),
+            )?;
+            timezone = of_organization
+                .filter(|timezone| !timezone.is_empty())
+                .unwrap_or_else(|| "UTC".into());
+        }
+        rotation::timezone(&timezone)?;
+        let mut definition: Definition = object_or_default(&self.definition)
+            .map_err(|_| validation("The schedule definition is not valid JSON."))?;
+        definition.check(db, org)?;
+        Ok((timezone, canonical(&definition).map_err(internal)?))
+    }
+}
+
+fn create(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path(org): Path<i64>,
+    Body(input): Body<Edit>,
+) -> Result<(StatusCode, Json<Schedule>)> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let (timezone, definition) = input.checked(&tx, org, None)?;
+    let id = tx.query_row(
+        "INSERT INTO oncall_schedules(organization_id,team_id,name,description,timezone,definition,
+            created_by,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?8) RETURNING id",
+        params![
+            org,
+            input.team_id,
+            input.name,
+            input.description,
+            timezone,
+            definition,
+            user.id,
+            now()
+        ],
+        |row| row.get(0),
+    )?;
+    let schedule = Schedule::find(&tx, org, id)?;
+    tx.commit()?;
+    Ok((StatusCode::CREATED, Json(schedule)))
+}
+
+fn update(
+    State(app): State<Arc<App>>,
+    Path((org, id)): Path<(i64, i64)>,
+    Body(input): Body<Edit>,
+) -> Result<Json<Schedule>> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    Schedule::find(&tx, org, id)?;
+    let (timezone, definition) = input.checked(&tx, org, Some(id))?;
+    tx.execute(
+        "UPDATE oncall_schedules SET team_id=?,name=?,description=?,timezone=?,definition=?,updated_at=?
+        WHERE id=?",
+        params![
+            input.team_id,
+            input.name,
+            input.description,
+            timezone,
+            definition,
+            now(),
+            id
+        ],
+    )?;
+    let schedule = Schedule::find(&tx, org, id)?;
+    tx.commit()?;
+    Ok(Json(schedule))
+}
+
+fn remove(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Result<Json<Value>> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    Schedule::find(&tx, org, id)?;
+    policies::check_unused(&tx, org, "schedule", &[id], "This schedule is used by")?;
+    tx.execute("DELETE FROM oncall_schedules WHERE id=?", [id])?;
+    tx.commit()?;
+    Ok(Json(json!({"message": "Schedule deleted"})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewOverride {
+    #[serde(default)]
+    user_id: i64,
+    start_at: DateTime<Utc>,
+    end_at: DateTime<Utc>,
+}
+
+fn add_override(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path((org, schedule)): Path<(i64, i64)>,
+    Body(input): Body<NewOverride>,
+) -> Result<(StatusCode, Json<Override>)> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    Schedule::find(&tx, org, schedule)?;
+    let (start, end) = (input.start_at, input.end_at);
+    if end <= start {
+        return Err(validation("The override must end after it starts."));
+    }
+    if end - start > MAX_OVERRIDE {
+        return Err(validation("An override can last at most 30 days."));
+    }
+    if !is_member(&tx, org, input.user_id)? {
+        return Err(validation(
+            "The covering user must be a member of the organization.",
+        ));
+    }
+    let id = tx.query_row(
+        "INSERT INTO oncall_overrides(schedule_id,user_id,start_at,end_at,created_by,created_at)
+        VALUES(?,?,?,?,?,?) RETURNING id",
+        params![
+            schedule,
+            input.user_id,
+            stamp(start),
+            stamp(end),
+            user.id,
+            now()
+        ],
+        |row| row.get(0),
+    )?;
+    let created = Override::find(&tx, schedule, id)?;
+    tx.commit()?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+fn remove_override(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path((org, schedule, id)): Path<(i64, i64, i64)>,
+) -> Result<Json<Value>> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    Schedule::find(&tx, org, schedule)?;
+    let found = Override::find(&tx, schedule, id)?;
+    let own = found.user_id == user.id || found.created_by == Some(user.id);
+    if !own {
+        let role = members::role(&tx, org, user.id)?;
+        if !role.is_some_and(OrgRole::manages) {
+            return Err(err(
+                403,
+                "Only the creator, the covering user, or an admin can delete an override",
+            ));
+        }
+    }
+    tx.execute("DELETE FROM oncall_overrides WHERE id=?", [id])?;
+    tx.commit()?;
+    Ok(Json(json!({"message": "Override deleted"})))
 }

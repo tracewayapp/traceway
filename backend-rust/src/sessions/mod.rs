@@ -1,497 +1,287 @@
-use super::*;
-use chrono::Duration as Delta;
-use std::collections::BTreeMap;
-mod list;
-mod timeline;
-pub mod visitor;
+//! Sessions of browsers and apps: what a user did, the recording of it, and the errors on the way.
 
-const MAX: Delta = Delta::minutes(65);
-const IDLE: Delta = Delta::minutes(15);
+mod detail;
+mod list;
+mod playback;
+mod store;
+mod timeline;
+mod visitor;
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use axum::{
+    Router,
+    routing::{get, post},
+};
+use chrono::{DateTime, Duration, Utc};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::{
+    app::App,
+    error::{Result, err, invalid},
+    http::{
+        endpoint::{Role::Project, allow},
+        extract::Query,
+    },
+    stamp, telemetry,
+};
+
+pub use playback::clip;
+pub use store::{Batch, Session, save};
+
 type Time = DateTime<Utc>;
 type Attributes = BTreeMap<String, String>;
-pub struct Session {
-    pub id: String,
-    pub start: Time,
-    pub end: Option<Time>,
-    pub duration: i64,
-    pub attrs: Attributes,
-    pub version: String,
-    pub server: String,
+
+/// The longest a session can last: the SDK's hour and some slack. Older SDKs kept uploading under
+/// the id of a session that had ended.
+const MAX: Duration = Duration::minutes(65);
+/// The SDK ends a session after this long without activity.
+const IDLE: Duration = Duration::minutes(15);
+const DAY: Duration = Duration::days(1);
+/// The merged rows of the sessions table.
+const TABLE: &str = if cfg!(feature = "pgch") {
+    "sessions FINAL"
+} else {
+    "sessions"
+};
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route(
+            "/api/sessions",
+            post(allow(Project, list::read).agents_read()),
+        )
+        .route(
+            "/api/sessions/{sessionId}",
+            post(allow(Project, detail::read).agents_read()),
+        )
+        .route(
+            "/api/sessions/{sessionId}/recording",
+            get(allow(Project, detail::recording)),
+        )
+        .route(
+            "/api/sessions/{sessionId}/timeline",
+            get(allow(Project, timeline::read)),
+        )
+        .route(
+            "/api/sessions/recording-reasons",
+            get(allow(Project, detail::recording_reasons)),
+        )
+        .route("/api/visitor-paths", get(allow(Project, visitor::read)))
 }
-#[derive(Default)]
-pub struct Batch(BTreeMap<String, Session>);
-impl Batch {
-    pub fn record(
-        &mut self,
-        event: &str,
-        ts: u64,
-        fields: &Attributes,
-        res: &Attributes,
-        scope: &str,
-        scope_version: &str,
-    ) {
-        if !matches!(
-            event,
-            "session.start" | "session.end" | "traceway.session.update"
-        ) {
-            return;
-        }
-        let Some(id) = fields
-            .get("session.id")
-            .filter(|s| !s.is_empty())
-            .or_else(|| res.get("session.id").filter(|s| !s.is_empty()))
-            .and_then(|s| Uuid::parse_str(s).ok())
-            .filter(|id| !id.is_nil())
-        else {
-            return;
-        };
-        let id = id.to_string();
-        let at = if ts == 0 || ts > 4_294_967_295_000_000_000 {
-            Utc::now()
-        } else {
-            DateTime::from_timestamp_nanos(ts as i64)
-        };
-        let start = fields
-            .get("traceway.session.started_at")
-            .and_then(|s| {
-                s.parse::<i64>()
-                    .ok()
-                    .and_then(DateTime::from_timestamp_millis)
-                    .or_else(|| date(s).ok())
-            })
-            .filter(|t| *t >= at - Delta::days(1) && *t <= at + Delta::minutes(5));
-        if start.is_none() && event != "session.start" {
-            return;
-        }
-        let start = start.unwrap_or(at);
-        let mut attrs = issues::client_resource(res);
-        attrs.extend(fields.clone());
-        attrs.retain(|k, _| {
-            !k.starts_with("traceway.session.")
-                && !matches!(k.as_str(), "session.id" | "event.name")
-        });
-        if matches!(
-            scope,
-            "@tracewayapp/frontend"
-                | "traceway-flutter"
-                | "traceway-ios"
-                | "traceway-android"
-                | "@tracewayapp/react-native"
-        ) && !scope_version.is_empty()
-        {
-            attrs.insert("traceway.sdk.name".into(), scope.into());
-            attrs.insert("traceway.sdk.version".into(), scope_version.into());
-        }
-        let end = if event == "session.end" {
-            Some(at)
-        } else {
-            self.0.get(&id).and_then(|s| s.end)
-        };
-        let duration = end
-            .and_then(|t| (t - start).num_nanoseconds())
-            .unwrap_or_default()
-            .max(0);
-        self.0.insert(
-            id.clone(),
-            Session {
-                id,
-                start,
-                end,
-                duration,
-                attrs,
-                version: res.get("service.version").cloned().unwrap_or_default(),
-                server: res.get("service.name").cloned().unwrap_or_default(),
-            },
-        );
+
+/// A session as the dashboard shows it. Its stored end is only a hint, since a closing tab may not
+/// get to report it: `settle` corrects it from what was recorded.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Shown {
+    id: String,
+    project_id: String,
+    started_at: Time,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ended_at: Option<Time>,
+    duration: i64,
+    #[serde(rename = "clientIP")]
+    client_ip: String,
+    attributes: Value,
+    app_version: String,
+    server_name: String,
+    has_recording: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    trace_id: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    recording_reasons: Vec<Reason>,
+}
+
+impl Shown {
+    fn read(row: &telemetry::Row) -> Result<Self> {
+        let ended_at: Option<String> = row.get("ended_at")?;
+        Ok(Self {
+            id: row.get("id")?,
+            project_id: row.get("project_id")?,
+            started_at: telemetry::time(row.get("started_at")?)?,
+            ended_at: ended_at.map(telemetry::time).transpose()?,
+            duration: row.get("duration")?,
+            client_ip: row.get("client_ip")?,
+            attributes: row.get("attributes")?,
+            app_version: row.get("app_version")?,
+            server_name: row.get("server_name")?,
+            has_recording: false,
+            trace_id: row.get("trace_id")?,
+            recording_reasons: Vec::new(),
+        })
     }
-    pub fn write(self, db: &telemetry::Connection, p: &str, ip: IpAddr) -> Result<()> {
-        let mut sessions = self.0.into_values().collect::<Vec<_>>();
-        for s in &mut sessions {
-            s.attrs.insert("client.ip".into(), ip.to_string());
-        }
-        save(db, p, sessions, &ip.to_string())
+
+    /// Ends the session where its recording says it ended, and tells until when what was recorded
+    /// belongs to it. `by_duration` in the list computes the same length in SQL.
+    fn settle(&mut self, recorded: &[Activity]) -> Time {
+        let start = self.started_at;
+        let limit = later(start, MAX);
+        let reported = self.ended_at;
+        let Some(last) = recorded.iter().map(|activity| activity.at).max() else {
+            self.ended_at = reported.map(|end| end.min(limit));
+            let max = MAX.num_nanoseconds().unwrap_or(i64::MAX);
+            self.duration = self.duration.min(max);
+            return limit;
+        };
+        self.has_recording = true;
+        let past = last > limit;
+        let last = recorded
+            .iter()
+            .map(|activity| activity.at)
+            .filter(|at| *at <= limit)
+            .max()
+            .unwrap_or(start)
+            .max(start);
+        let end = reported
+            .filter(|end| *end > last && *end < later(last, IDLE))
+            .unwrap_or(last)
+            .min(limit);
+        self.duration = (end - start).num_nanoseconds().unwrap_or_default();
+        let quiet_since = Utc::now() - IDLE;
+        let over = past
+            || reported.is_some_and(|end| end >= last - Duration::seconds(1))
+            || recorded.iter().all(|a| a.received <= quiet_since);
+        self.ended_at = over.then_some(end);
+        if past { end } else { limit }
     }
 }
-// Rows are ranked by version in ClickHouse, and one that records an end ranks above every one that does
-// not: an update that missed an end written at the same moment must not survive it.
-const END_LEAD: Delta = Delta::days(100 * 365);
-/// Stores the sessions. An end that is recorded stays when a later update comes without one.
-pub fn save(db: &telemetry::Connection, p: &str, mut rows: Vec<Session>, ip: &str) -> Result<()> {
-    if cfg!(feature = "pgch") {
-        // ClickHouse keeps both times as DateTime and refuses to compare one with a time it cannot hold.
-        let held = |t: Time| {
-            t.clamp(
-                Time::UNIX_EPOCH,
-                Time::UNIX_EPOCH + Delta::seconds(u32::MAX.into()),
-            )
-        };
-        for s in &mut rows {
-            s.start = held(s.start);
-            s.end = s.end.map(held);
-        }
-    }
-    let mut ends = recorded_ends(db, p, &rows)?;
-    let (column, value) = if cfg!(feature = "pgch") {
-        (",version", ",?")
-    } else {
-        ("", "")
-    };
-    let mut stmt = db.prepare_cached(&format!("INSERT INTO sessions(id,project_id,started_at,ended_at,duration,client_ip,attributes,app_version,server_name,trace_id{column})
-        VALUES(?,?,?,?,?,?,?,?,?,?{value}) ON CONFLICT(id) DO UPDATE SET ended_at=coalesce(excluded.ended_at,sessions.ended_at),
-        duration=CASE WHEN excluded.duration>0 THEN excluded.duration ELSE sessions.duration END,
-        attributes=excluded.attributes,app_version=excluded.app_version,server_name=excluded.server_name,trace_id=''
-        WHERE sessions.project_id=excluded.project_id"))?;
-    for s in rows {
-        let mut end = s.end.map(stamp);
-        let mut duration = s.duration;
-        if end.is_none()
-            && let Some(stored) = ends.remove(&(s.id.clone(), s.start.timestamp()))
-        {
-            (end, duration) = (Some(stored.0), stored.1)
-        }
-        let attrs = json!(s.attrs);
-        let start = stamp(s.start);
-        if cfg!(feature = "pgch") {
-            let lead = end.as_ref().map_or(Delta::zero(), |_| END_LEAD);
-            let version = stamp(Utc::now() + lead);
-            stmt.execute(telemetry::params![
-                s.id, p, start, end, duration, ip, attrs, s.version, s.server, "", version
-            ])?;
-        } else {
-            stmt.execute(telemetry::params![
-                s.id, p, start, end, duration, ip, attrs, s.version, s.server, ""
-            ])?;
-        }
-    }
-    Ok(())
-}
-type Ends = HashMap<(String, i64), (String, i64)>;
-/// ClickHouse has no upsert: the end and duration it holds for each session that arrives without one, by
-/// the id and start (in whole seconds, as stored) that make a row.
-fn recorded_ends(db: &telemetry::Connection, p: &str, rows: &[Session]) -> Result<Ends> {
-    let open = rows.iter().filter(|s| s.end.is_none()).collect::<Vec<_>>();
-    let starts = || open.iter().map(|s| s.start);
-    let (Some(first), Some(last)) = (starts().min(), starts().max()) else {
-        return Ok(Ends::new());
-    };
-    if !cfg!(feature = "pgch") {
-        return Ok(Ends::new());
-    }
-    let sql = format!(
-        "SELECT toString(id),toUnixTimestamp(started_at),argMax(assumeNotNull(ended_at),version),argMax(duration,version) FROM sessions
-         WHERE project_id=? AND started_at BETWEEN ? AND ? AND id IN ({}) AND ended_at IS NOT NULL GROUP BY id,started_at",
-        vec!["?"; open.len()].join(",")
-    );
-    let window = [p.into(), stamp(first - Delta::seconds(1)), stamp(last)];
-    let args = window.into_iter().chain(open.iter().map(|s| s.id.clone()));
-    let mut stmt = db.prepare(&sql)?;
-    let mut rows = stmt.query(telemetry::params_from_iter(args))?;
-    let mut ends = Ends::new();
-    while let Some(r) = rows.next()? {
-        ends.insert((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?));
-    }
-    Ok(ends)
-}
-struct Segment {
-    path: String,
-    activity: Time,
+
+/// A sign of life in a recording: when it happened on the device, and when it arrived.
+#[derive(Clone, Copy)]
+struct Activity {
+    at: Time,
     received: Time,
 }
-/// A session's telemetry is read within a day of its start, which keeps the read to a few partitions.
-fn day_around(at: Time) -> Result<[String; 2]> {
-    let day = Delta::days(1);
-    Ok([
-        stamp(at.checked_sub_signed(day).ok_or_else(invalid)?),
-        stamp(at.checked_add_signed(day).ok_or_else(invalid)?),
-    ])
-}
-fn segments(db: &telemetry::Connection, p: &str, id: &str, start: Time) -> Result<Vec<Segment>> {
-    let [from, to] = day_around(start)?;
-    let mut stmt=db.prepare("SELECT file_path,recorded_at,ended_at FROM session_recordings WHERE project_id=? AND session_id=? AND recorded_at BETWEEN ? AND ? ORDER BY segment_index,recorded_at DESC")?;
-    let mut rows = stmt.query(telemetry::params![p, id, from, to])?;
-    let mut data = vec![];
-    let mut seen = std::collections::HashSet::new();
-    while let Some(r) = rows.next()? {
-        let path: String = r.get(0)?;
-        if !seen.insert(path.clone()) {
-            continue;
-        }
-        let received = date(&display_date(r.get(1)?))?;
-        let activity = r
-            .get::<_, Option<String>>(2)?
-            .map(display_date)
-            .and_then(|s| date(&s).ok())
-            .unwrap_or(received);
-        data.push(Segment {
-            path,
-            activity,
+
+impl Activity {
+    /// Reads the columns `recorded_at` and `ended_at`. The older rows only have the first.
+    fn read(row: &telemetry::Row) -> Result<Self> {
+        let received = telemetry::time(row.get("recorded_at")?)?;
+        let ended: Option<String> = row.get("ended_at")?;
+        let at = ended.and_then(|ended| telemetry::time(ended).ok());
+        Ok(Self {
+            at: at.unwrap_or(received),
             received,
         })
     }
-    Ok(data)
-}
-pub fn clip(app: &App, p: &str, id: &str) -> Result<Option<Value>> {
-    let mut parts = std::collections::BTreeMap::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut legacy = None;
-    {
-        let db = app.view(None)?;
-        let mut stmt=db.prepare("SELECT file_path,session_id,segment_index FROM session_recordings WHERE project_id=? AND exception_id=? ORDER BY recorded_at DESC")?;
-        let mut rows = stmt.query(telemetry::params![p, id])?;
-        while let Some(row) = rows.next()? {
-            let path: String = row.get(0)?;
-            if row.get::<_, Option<String>>(1)?.is_none() {
-                legacy.get_or_insert(path);
-            } else if seen.insert(path.clone()) {
-                parts.insert((row.get::<_, i64>(2)?, path), ());
-            }
-        }
-    }
-    let keys = parts
-        .into_keys()
-        .map(|(_, key)| key)
-        .chain(legacy)
-        .collect::<Vec<_>>();
-    if keys.is_empty() {
-        return Ok(None);
-    }
-    let merge = keys.len() > 1;
-    let v = playback(p, keys, merge);
-    Ok(["events", "logs", "actions"]
-        .iter()
-        .any(|k| v[*k].as_array().is_some_and(|a| !a.is_empty()))
-        .then_some(v))
 }
 
-fn playback(p: &str, keys: Vec<String>, merge: bool) -> Value {
-    let mut result = json!({"events":[]});
-    if keys.len() > 2000 {
-        result["truncated"] = json!(true)
-    }
-    let mut budget = 64usize << 20;
-    for key in keys.into_iter().take(2000) {
-        if !key.starts_with(&format!("recordings/{p}/")) {
-            continue;
-        }
-        let Ok(file) = storage::read(key) else {
-            continue;
-        };
-        if file.len() > budget {
-            result["truncated"] = json!(true);
-            break;
-        }
-        budget -= file.len();
-        let Ok(mut v) = serde_json::from_slice::<Value>(&file) else {
-            continue;
-        };
-        if v.is_array() {
-            v = json!({"events":v})
-        }
-        if !v.is_object() {
-            continue;
-        }
-        let start = v["startedAt"].clone();
-        let end = v["endedAt"].clone();
-        for k in ["events", "logs", "actions"] {
-            if let Some(items) = v[k].as_array_mut() {
-                for mut item in items.drain(..).filter(Value::is_object) {
-                    if merge
-                        && k == "events"
-                        && item["type"] == "flutter_video"
-                        && item.get("startedAt").is_none()
-                        && !start.is_null()
-                    {
-                        item["startedAt"] = start.clone();
-                        if !end.is_null() {
-                            item["endedAt"] = end.clone()
-                        }
-                    }
-                    if result[k].is_null() {
-                        result[k] = json!([])
-                    }
-                    result[k].as_array_mut().unwrap().push(item);
-                }
-            }
-        }
-        for k in ["startedAt", "endedAt"] {
-            let instant = |v: &Value| v.as_str().and_then(|s| date(s).ok());
-            if let Some(t) = instant(&v[k])
-                && instant(&result[k])
-                    .is_none_or(|old| if k == "startedAt" { t < old } else { t > old })
-            {
-                result[k] = json!(t);
-            }
-        }
-    }
-    result
+/// Why a session was recorded: the trigger that fired in it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Reason {
+    trigger_id: String,
+    name: String,
+    sequence: String,
+    revision: String,
+    fired_at: Option<Time>,
 }
-fn resolve(row: &mut Value, segments: &[Segment]) -> Result<Time> {
-    let start = date(row["startedAt"].as_str().ok_or_else(invalid)?)?;
-    let limit = start.checked_add_signed(MAX).ok_or_else(invalid)?;
-    let explicit = row["endedAt"].as_str().and_then(|t| date(t).ok());
-    let Some(last) = segments.iter().map(|s| s.activity).max() else {
-        if explicit.is_some_and(|t| t > limit) {
-            row["endedAt"] = json!(limit)
-        }
-        row["duration"] = json!(
-            row["duration"]
-                .as_i64()
-                .unwrap_or_default()
-                .min(3900000000000)
-        );
-        return Ok(limit);
-    };
-    row["hasRecording"] = json!(true);
-    let past = last > limit;
-    let last = segments
-        .iter()
-        .map(|s| s.activity)
-        .filter(|t| *t <= limit)
-        .max()
-        .unwrap_or(start)
-        .max(start);
-    let end = explicit
-        .filter(|t| *t > last && *t < last + IDLE)
-        .unwrap_or(last)
-        .min(limit);
-    row["duration"] = json!((end - start).num_nanoseconds());
-    if past
-        || explicit.is_some_and(|t| t >= last - Delta::seconds(1))
-        || segments.iter().all(|s| s.received <= Utc::now() - IDLE)
-    {
-        row["endedAt"] = json!(end)
+
+impl Reason {
+    fn read(row: &telemetry::Row) -> Result<Self> {
+        Ok(Self {
+            trigger_id: row.get(0)?,
+            name: row.get(1)?,
+            sequence: row.get(2)?,
+            revision: row.get(3)?,
+            fired_at: DateTime::from_timestamp_millis(row.get(4)?),
+        })
+    }
+}
+
+/// `by` after `time`, or as late as a time can be: these times come from clients.
+fn later(time: Time, by: Duration) -> Time {
+    time.checked_add_signed(by).unwrap_or(Time::MAX_UTC)
+}
+
+/// `from` to `to` with a day on each side, within which everything of a session is looked up: that
+/// keeps the read to a few partitions.
+fn days_around(from: Time, to: Time) -> Result<[String; 2]> {
+    Ok([
+        stamp(from.checked_sub_signed(DAY).ok_or_else(invalid)?),
+        stamp(to.checked_add_signed(DAY).ok_or_else(invalid)?),
+    ])
+}
+
+/// The `from` and `to` of a query string.
+fn window(query: &Query) -> Result<(Time, Time)> {
+    match (query.text("from").parse(), query.text("to").parse()) {
+        (Ok(from), Ok(to)) if from <= to => Ok((from, to)),
+        _ => Err(err(
+            400,
+            "from and to must be RFC 3339 times, from before to",
+        )),
+    }
+}
+
+/// The text a column of attributes holds under `key`.
+fn attribute(column: &str, key: &str) -> String {
+    if cfg!(feature = "pgch") {
+        format!("{column}['{key}']")
+    } else if cfg!(feature = "duckdb") {
+        format!("json_extract_string({column},'$.\"{key}\"')")
     } else {
-        row.as_object_mut().unwrap().shift_remove("endedAt");
+        format!("json_extract({column},'$.\"{key}\"')")
     }
-    Ok(if past { end } else { limit })
 }
-fn reason(r: &telemetry::Row) -> Result {
-    Ok(
-        json!({"triggerId":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"sequence":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?,"firedAt":DateTime::from_timestamp_millis(r.get(4)?)}),
-    )
+
+fn placeholders(count: usize) -> String {
+    vec!["?"; count].join(",")
 }
-fn reasons(db: &telemetry::Connection, p: &str) -> Result<Vec<Value>> {
-    let mut stmt=db.prepare("SELECT trigger_id,name,sequence,revision,MAX(fired_at) FROM session_recording_reasons WHERE project_id=? GROUP BY trigger_id,name,sequence,revision ORDER BY MAX(fired_at) DESC LIMIT 200")?;
-    let mut rows = stmt.query(telemetry::params![p])?;
-    let mut data = vec![];
-    while let Some(r) = rows.next()? {
-        data.push(reason(r)?)
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(minutes: i64) -> Time {
+        DateTime::UNIX_EPOCH + Duration::minutes(minutes)
     }
-    Ok(data)
-}
-fn session_row(r: &telemetry::Row) -> telemetry::Result<Value> {
-    let s = |k: &str| r.get::<_, String>(k);
-    let mut v = json!({"id":s("id")?,"projectId":s("project_id")?,"startedAt":display_date(s("started_at")?),"duration":r.get::<_,i64>("duration")?,"clientIP":s("client_ip")?,"attributes":r.get::<_, Value>("attributes")?,"appVersion":s("app_version")?,"serverName":s("server_name")?,"hasRecording":false});
-    if let Some(end) = r.get::<_, Option<String>>("ended_at")? {
-        v["endedAt"] = json!(display_date(end))
-    }
-    let trace = s("trace_id")?;
-    if !trace.is_empty() {
-        v["traceId"] = json!(trace)
-    }
-    if v["attributes"] == json!({}) {
-        v["attributes"] = Value::Null
-    }
-    Ok(v)
-}
-pub fn handle(app: &App, c: &Call, p: &str) -> Result {
-    let parts = c.path.split('/').collect::<Vec<_>>();
-    let table = if cfg!(feature = "pgch") {
-        "sessions FINAL"
-    } else {
-        "sessions"
-    };
-    if c.method == "POST" && parts.len() == 1 {
-        return list::read(app, c, p, table);
-    }
-    let db = app.view(None)?;
-    let (raw, action) = match (c.method.as_str(), parts.as_slice()) {
-        ("GET", [_, "recording-reasons"]) => return Ok(json!({"reasons":reasons(&db,p)?})),
-        ("POST", [_, id]) => (*id, "detail"),
-        ("GET", [_, id, act @ ("timeline" | "recording")]) => (*id, *act),
-        _ => return Err(err(404, "")),
-    };
-    let id = Uuid::parse_str(&gobind::unescape(raw))
-        .map_err(|_| {
-            err(
-                400,
-                if action == "timeline" {
-                    "Invalid session id"
-                } else {
-                    "Invalid sessionId"
-                },
-            )
-        })?
-        .to_string();
-    if action == "timeline" {
-        return timeline::load(&db, p, &id, &c.query);
-    }
-    let loading = monitoring::span("loading session");
-    let failing = monitoring::error_context("error loading session");
-    let find = |around: Option<Time>| -> Result<Option<Value>> {
-        let mut args = vec![p.to_string(), id.clone()];
-        let mut bounds = "";
-        if let Some(at) = around {
-            args.extend(day_around(at)?);
-            bounds = " AND started_at BETWEEN ? AND ?";
+
+    fn session(ended_at: Option<Time>) -> Shown {
+        Shown {
+            id: String::new(),
+            project_id: String::new(),
+            started_at: at(0),
+            ended_at,
+            duration: ended_at.map_or(0, |end| (end - at(0)).num_nanoseconds().unwrap()),
+            client_ip: String::new(),
+            attributes: Value::Null,
+            app_version: String::new(),
+            server_name: String::new(),
+            has_recording: false,
+            trace_id: String::new(),
+            recording_reasons: Vec::new(),
         }
-        let mut stmt = db.prepare(&format!(
-            "SELECT * FROM {table} WHERE project_id=? AND id=?{bounds} ORDER BY started_at DESC LIMIT 1"
-        ))?;
-        let mut rows = stmt.query(telemetry::params_from_iter(args))?;
-        Ok(rows.next()?.map(session_row).transpose()?)
-    };
-    let hint = if action == "recording" {
-        get(&c.query, "startedAt").to_string()
-    } else {
-        serde_json::from_slice::<Value>(&c.body)
-            .ok()
-            .and_then(|b| b["startedAt"].as_str().map(String::from))
-            .unwrap_or_default()
-    };
-    let found = match gobind::time(&hint).ok().map(|at| find(Some(at))) {
-        Some(Ok(Some(row))) => Some(row),
-        _ => find(None)?,
-    };
-    let (mut row, segs) = match found {
-        Some(row) => {
-            let segs = segments(
-                &db,
-                p,
-                &id,
-                date(row["startedAt"].as_str().unwrap_or_default())?,
-            )?;
-            (row, segs)
-        }
-        None => {
-            drop(loading);
-            return Err(err(404, "Session not found"));
-        }
-    };
-    let cutoff = resolve(&mut row, &segs)?;
-    drop(failing);
-    drop(loading);
-    if action == "recording" {
-        drop(db);
-        let keys = monitoring::spanned("loading session segments", &[], || {
-            segs.into_iter()
-                .filter(|s| s.activity <= cutoff)
-                .map(|s| s.path)
-                .collect()
+    }
+
+    fn settled(ended_at: Option<i64>, recorded: &[i64]) -> (Option<Time>, i64, Time) {
+        let recorded = recorded.iter().map(|minute| Activity {
+            at: at(*minute),
+            received: at(*minute),
         });
-        return Ok(monitoring::spanned("reading session segments", &[], || {
-            playback(p, keys, true)
-        }));
+        let mut session = session(ended_at.map(at));
+        let cutoff = session.settle(&recorded.collect::<Vec<_>>());
+        (session.ended_at, session.duration / 60_000_000_000, cutoff)
     }
-    let _loading = monitoring::span("loading session exceptions");
-    let _failing = monitoring::error_context("error loading session exceptions");
-    list::attach_reasons(&db, p, std::slice::from_mut(&mut row))?;
-    let mut stmt=db.prepare("SELECT id,exception_hash,stack_trace,recorded_at,is_message FROM exceptions_v2 WHERE project_id=? AND session_id=? AND recorded_at BETWEEN ? AND ? AND recorded_at<=? ORDER BY recorded_at")?;
-    let [from, to] = day_around(date(row["startedAt"].as_str().unwrap_or_default())?)?;
-    let mut rows = stmt.query(telemetry::params![p, id, from, to, stamp(cutoff)])?;
-    let mut exceptions = vec![];
-    while let Some(r) = rows.next()? {
-        exceptions.push(json!({"id":r.get::<_,String>(0)?,"exceptionHash":r.get::<_,String>(1)?,"stackTrace":r.get::<_,String>(2)?,"recordedAt":display_date(r.get(3)?),"isMessage":r.get::<_,bool>(4)?}))
+
+    #[test]
+    fn a_session_ends_where_its_recording_says() {
+        assert_eq!(settled(None, &[]), (None, 0, at(65)));
+        assert_eq!(settled(Some(90), &[]), (Some(at(65)), 65, at(65)));
+        assert_eq!(settled(None, &[3, 9]), (Some(at(9)), 9, at(65)));
+        assert_eq!(settled(Some(12), &[9]), (Some(at(12)), 12, at(65)));
+        assert_eq!(settled(Some(40), &[9]), (Some(at(9)), 9, at(65)));
+        assert_eq!(settled(None, &[9, 600]), (Some(at(9)), 9, at(9)));
     }
-    Ok(json!({"session":row,"exceptions":exceptions}))
+
+    #[test]
+    fn a_session_whose_recording_goes_on_has_no_end() {
+        let mut session = session(None);
+        session.started_at = Utc::now() - Duration::minutes(20);
+        let at = Utc::now() - Duration::minutes(1);
+        session.settle(&[Activity { at, received: at }]);
+        assert!(session.has_recording && session.ended_at.is_none());
+    }
 }

@@ -3,7 +3,7 @@ import time
 import unittest
 from uuid import UUID
 
-from server import AT, CLICKHOUSE, EMPTY, PAGE, WINDOW, clickhouse, fresh, iso
+from server import AT, CLICKHOUSE, PAGE, WINDOW, clickhouse, fresh, iso
 
 
 def session(n):
@@ -80,7 +80,7 @@ class Sessions(unittest.TestCase):
         self.assertEqual(durations(), want)
         self.assertEqual(durations(sortDirection="asc"), want[::-1])
         self.assertEqual(durations(pagination=dict(page=2, pageSize=4)), want[4:])
-        self.assertEqual(self.list(orderBy="duration", search="nobody")["data"], EMPTY)
+        self.assertEqual(self.list(orderBy="duration", search="nobody")["data"], [])
 
     def test_reads_stay_within_a_day(self):
         """What arrived more than a day from the session's start belongs to no read of it, whatever the page asks for."""

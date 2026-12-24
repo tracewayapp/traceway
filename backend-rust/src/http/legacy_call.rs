@@ -27,7 +27,6 @@ pub struct Call {
     pub query: Query,
     pub raw: String,
     pub tags: Vec<String>,
-    pub visitor_filters: Vec<String>,
     pub timeframes: usize,
     pub token: String,
     pub body: Vec<u8>,
@@ -305,9 +304,6 @@ impl Call {
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
                             }
-                            ("GET", "visitor-paths") => {
-                                sessions::visitor::query(app, self, &project.id)?
-                            }
                             ("GET", "dashboard/overview") => overview::home(app, &project.id)?,
                             (
                                 "GET",
@@ -325,10 +321,7 @@ impl Call {
                             _ if resource == "sdk-config" => {
                                 sdk::handle(app, self, &project, user)?
                             }
-                            _ if resource == "sessions" => {
-                                sessions::handle(app, self, &project.id)?
-                            }
-                            _ if details::read(self) && resource != "sessions" => {
+                            _ if details::read(self) => {
                                 details::handle(app, self, &project.id)?
                             }
                             ("POST", "spans/search" | "spans/distribution" | "spans/series") => {

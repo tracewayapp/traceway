@@ -98,9 +98,6 @@ Read/Project GET /api/prometheus/:projectId/api/v1/series
 Read/Project GET /api/prometheus/:projectId/api/v1/status/buildinfo
 Dashboard/Project GET /api/sdk-config/captures
 Read/Project GET /api/sdk-config/rules
-Dashboard/Project GET /api/sessions/:sessionId/recording
-Dashboard/Project GET /api/sessions/:sessionId/timeline
-Dashboard/Project GET /api/sessions/recording-reasons
 Dashboard/User GET /api/setup/drafts
 Read/Project GET /api/slos
 Read/Project GET /api/slos/:id
@@ -113,7 +110,6 @@ Read/Project GET /api/synthetics/open-count
 Dashboard/Project GET /api/synthetics/output
 Dashboard/Project GET /api/synthetics/screenshot
 Read/User GET /api/user-notification-rules
-Dashboard/Project GET /api/visitor-paths
 Read/Project POST /api/ai-conversations/conversation
 Read/Project POST /api/ai-conversations/grouped
 Read/Project POST /api/ai-traces/:traceId
@@ -209,8 +205,6 @@ Read/Project POST /api/prometheus/:projectId/api/v1/series
 Dashboard/Write POST /api/sdk-config/captures
 Read/Project POST /api/sdk-config/preview
 Write/Write POST /api/sdk-config/rules
-Read/Project POST /api/sessions
-Read/Project POST /api/sessions/:sessionId
 Dashboard/User POST /api/setup-tokens
 Dashboard/User POST /api/setup/drafts/:id/approve
 Dashboard/User POST /api/setup/drafts/:id/reject

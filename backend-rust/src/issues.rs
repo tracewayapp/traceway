@@ -797,7 +797,7 @@ fn attach(app: &App, p: &str, item: &Value, response: &mut Value) {
     if let Some(id) = item["id"].as_str()
         && let Ok(Some(clip)) = sessions::clip(app, p, id)
     {
-        response["sessionRecording"] = clip;
+        response["sessionRecording"] = json!(clip);
     }
 }
 

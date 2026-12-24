@@ -60,7 +60,6 @@ impl FromRequest<Arc<App>> for Call {
                 .into_owned(),
             timeframes: all("timeframe").len(),
             tags: all("tag"),
-            visitor_filters: all("filter"),
             query: query.iter().rev().cloned().collect(),
             raw,
             token: bearer(&parts.headers).to_owned(),

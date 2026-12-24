@@ -145,6 +145,11 @@ public final class ClickHouse {
         return tls.equals("false") ? "http://" + host + ":8123" : "https://" + host + ":8443";
     }
 
+    /** How many requests hold a connection right now. */
+    public int requestsInFlight() {
+        return MAX_REQUESTS - requests.availablePermits();
+    }
+
     public String database() {
         return database;
     }

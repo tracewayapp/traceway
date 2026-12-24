@@ -2,12 +2,8 @@
 
 use std::{collections::BTreeSet, time::Instant};
 
-use axum::{
-    Json,
-    response::{IntoResponse, Response},
-};
+use axum::response::Response;
 use chrono::Utc;
-use serde_json::json;
 use uuid::Uuid;
 
 use super::{Labels, archives, batch::Batch, otlp, parse, project};
@@ -76,13 +72,7 @@ pub fn ingest(app: &App, upload: &Received, id: &str, data: &[u8]) -> Result<Res
         samples,
         data.len(),
     );
-    Ok(if native {
-        Json(json!({})).into_response()
-    } else if upload.protobuf {
-        ([("content-type", "application/x-protobuf")], "").into_response()
-    } else {
-        accepted()
-    })
+    Ok(accepted(upload.protobuf && !native))
 }
 
 fn pprof(data: &[u8], mut batch: Batch, allowed: &BTreeSet<String>, limit: usize) -> Result<Batch> {

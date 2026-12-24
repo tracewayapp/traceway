@@ -183,7 +183,7 @@ pub fn report(app: &App, project: &Project, ip: IpAddr, data: &[u8]) -> Result<R
                 ..
             } = &exception;
             let over_quota =
-                client && *is_message && !quota.keep(ip, session_id.as_deref(), Some(attributes));
+                client && *is_message && !quota.keep(ip, session_id.as_deref(), attributes);
             if over_quota || !allowed.exceptions {
                 continue;
             }

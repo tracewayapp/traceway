@@ -20,7 +20,7 @@ use crate::{
 };
 
 pub use classify::has_exception;
-pub use ingest::{export, storable_time};
+pub use ingest::{export, spans, storable_time};
 pub use row::{START, SpanRow, started, winning};
 
 pub fn routes() -> Router<Arc<App>> {

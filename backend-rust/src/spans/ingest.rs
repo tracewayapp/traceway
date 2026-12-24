@@ -35,7 +35,7 @@ use crate::{
     app::App,
     error::{Result, internal},
     ext::Upload,
-    ingest::{attrs, otel_id, otel_time, stored_attrs, string_attr},
+    ingest::{Project, accepted, attrs, otel_id, otel_time, stored_attrs, string_attr},
     issues,
     monitor::{self, Events},
     monitoring, now,
@@ -54,27 +54,22 @@ const SPAN_COLUMNS: &str = "span_id,parent_span_id,name,span_kind,status_code,st
 
 pub fn export(
     app: &App,
-    id: &str,
+    project: &Project,
     batch: ExportTraceServiceRequest,
     protobuf: bool,
-    symbols_enabled: bool,
-    client: bool,
     upload: &Upload,
 ) -> Result<Response> {
     let started = Instant::now();
     let kept = upload.allowed.data;
-    let spans = batch
-        .resource_spans
-        .iter()
-        .flat_map(|resource| &resource.scope_spans)
-        .flat_map(|group| &group.spans);
-    let calls_models = !client && kept && spans.clone().any(is_model);
-    let days = Days::of(spans);
+    let Project { id, client, .. } = project;
+    let client = *client;
+    let calls_models = !client && kept && spans(&batch).any(is_model);
+    let days = Days::of(spans(&batch));
     let mut export = Export {
         app,
         project: id,
         namespace: Uuid::parse_str(id).map_err(internal)?,
-        symbols_enabled,
+        symbols_enabled: project.symbols,
         client,
         kept,
         upload,
@@ -165,8 +160,15 @@ fn answer(rejected: i64, refused: i64, protobuf: bool) -> Response {
         let partial = json!({"rejectedSpans": rejected.to_string(), "errorMessage": message});
         Json(json!({"partialSuccess": partial})).into_response()
     } else {
-        Json(json!({})).into_response()
+        accepted(false)
     }
+}
+
+pub fn spans(batch: &ExportTraceServiceRequest) -> impl Iterator<Item = &Span> {
+    let resources = batch.resource_spans.iter();
+    resources
+        .flat_map(|resource| &resource.scope_spans)
+        .flat_map(|group| &group.spans)
 }
 
 /// The spans of `batch` that a project which drops its healthy healthchecks does not store.

@@ -31,7 +31,7 @@ use uuid::Uuid;
 pub(crate) use catalog::{catalog, distribution, good};
 pub use country::country;
 pub use flush::flush;
-pub use vitals::{observe, vitals};
+pub use vitals::{Vital, observe, vitals};
 
 use crate::{app::App, ingest, metrics::histogram::Histogram, monitoring, slo, unwind};
 use dims::Guard;

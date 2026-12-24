@@ -121,32 +121,27 @@ fn store(app: &App, cells: HashMap<Key, Cell>, examples: Vec<Example>) -> Result
 }
 
 fn register(app: &App, metrics: Registrations) -> Result<()> {
-    let metrics = metrics.into_iter().map(|((project, name), (kind, unit))| {
-        let known = (project.clone(), format!("{name}\0{kind}"));
-        (known, project, name, kind, unit)
-    });
-    let new: Vec<_> = {
-        let registered = app.registered.names.guard();
-        metrics
-            .filter(|(known, ..)| !registered.contains(known))
-            .collect()
-    };
+    let registry = &app.registered;
+    let metrics = metrics.into_iter();
+    let new: Vec<_> = metrics
+        .map(|((project, name), (kind, unit))| ((project, name, kind), unit))
+        .filter(|(metric, _)| !registry.knows(metric))
+        .collect();
     if new.is_empty() {
         return Ok(());
     }
     let mut db = app.db()?;
-    let tx = db.transaction()?;
-    for (_, project, name, kind, unit) in &new {
-        tx.execute(
+    let transaction = db.transaction()?;
+    for ((project, name, kind), unit) in &new {
+        transaction.execute(
             "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?)
             ON CONFLICT(project_id,name) DO UPDATE SET metric_type=excluded.metric_type
             WHERE metric_registry.metric_type='gauge' AND excluded.metric_type='histogram'",
             params![project, name, kind, unit, now()],
         )?;
     }
-    tx.commit()?;
+    transaction.commit()?;
     drop(db);
-    let mut registered = app.registered.names.guard();
-    registered.extend(new.into_iter().map(|(known, ..)| known));
+    registry.remember(new.into_iter().map(|(metric, _)| metric));
     Ok(())
 }

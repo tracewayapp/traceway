@@ -155,7 +155,7 @@ async fn receive(app: Arc<App>, signal: Signal, ip: IpAddr, request: Request) ->
     // The slot goes with the work, which goes on when the client hangs up.
     blocking(move || {
         let _held = (slot, prefetched, serving);
-        let result = super::export(&app, &upload);
+        let result = super::import(&app, &upload);
         if result.as_ref().is_err_and(|error| error.status() == 500) {
             app.health.failures.fetch_add(1, Ordering::Relaxed);
         }

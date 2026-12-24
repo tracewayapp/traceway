@@ -1,26 +1,82 @@
-use super::*;
+//! How many log records a browser or an app may send. The upload token is public, so an address
+//! that sends more than its share is cut off, and an issue names the device.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    env, mem,
+    net::IpAddr,
+    time::{Duration, Instant},
+};
+
+use axum::{
+    Json,
+    http::header,
+    response::{IntoResponse, Response},
+};
 use opentelemetry_proto::tonic::{
     collector::logs::v1::{
         ExportLogsPartialSuccess, ExportLogsServiceRequest, ExportLogsServiceResponse,
     },
-    common::v1::any_value::Value as Field,
     logs::v1::LogRecord,
 };
 use prost::Message;
-use std::collections::BTreeMap;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{
+    app::App,
+    error::Result,
+    fingerprint, ingest, issues,
+    monitor::Events,
+    now,
+    telemetry::{Inserts, params},
+    unwind::Lock,
+};
 
 const WINDOW: Duration = Duration::from_secs(30);
-const MAX_KEYS: usize = 65536;
+const MAX_ADDRESSES: usize = 65_536;
+const DEFAULT_LIMIT: usize = 1000;
 const REVIEW: &str = "Client log volume exceeded: review this device or shared network";
 const REJECTED: &str = "Client log rate limit exceeded; excess records discarded";
 
-struct Bucket {
+type Attributes = BTreeMap<String, String>;
+
+/// How many records of each `Class`.
+type Counts = [usize; 3];
+
+/// What a record is worth. Sessions and exceptions have an allowance of their own, sessions first,
+/// so that chatty logging does not cost them.
+#[derive(Clone, Copy)]
+enum Class {
+    Session,
+    Exception,
+    Other,
+}
+
+impl Class {
+    fn of(record: &LogRecord) -> Self {
+        let event = match record.event_name.as_str() {
+            "" => ingest::string_attr(&record.attributes, "event.name"),
+            event => event,
+        };
+        match event {
+            "session.start" | "session.end" | "traceway.session.update" => Self::Session,
+            "exception" => Self::Exception,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// What an address sent since `start`.
+struct Usage {
     start: Instant,
     ordinary: usize,
     priority: usize,
+    /// Its issue was already made.
     flagged: bool,
 }
-impl Bucket {
+
+impl Usage {
     fn new(start: Instant) -> Self {
         Self {
             start,
@@ -34,283 +90,274 @@ impl Bucket {
 pub struct Limiter {
     limit: usize,
     swept: Instant,
-    buckets: HashMap<(String, IpAddr), Bucket>,
+    usage: HashMap<(String, IpAddr), Usage>,
 }
 
 impl Default for Limiter {
     fn default() -> Self {
+        let limit = env::var("CLIENT_LOG_LIMIT_30S").ok();
+        let limit = limit.and_then(|limit| limit.parse().ok());
         Self {
-            limit: env::var("CLIENT_LOG_LIMIT_30S")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|n| *n > 0)
-                .unwrap_or(1000),
+            limit: limit.filter(|limit| *limit > 0).unwrap_or(DEFAULT_LIMIT),
             swept: Instant::now(),
-            buckets: HashMap::new(),
+            usage: HashMap::new(),
         }
     }
 }
+
+#[derive(Default, Debug, PartialEq)]
+struct Admitted {
+    counts: Counts,
+    /// This is the first the window cuts off, which an issue should tell about.
+    review: bool,
+    /// Too many addresses send at once to follow one more.
+    saturated: bool,
+}
+
 impl Limiter {
-    fn admit(
-        &mut self,
-        project: &str,
-        ip: IpAddr,
-        counts: [usize; 3],
-        now: Instant,
-    ) -> ([usize; 3], bool, bool) {
+    fn admit(&mut self, project: &str, ip: IpAddr, counts: Counts, now: Instant) -> Admitted {
+        let over = |usage: &Usage| now.duration_since(usage.start) >= WINDOW;
         if now.duration_since(self.swept) >= WINDOW {
-            self.buckets
-                .retain(|_, b| now.duration_since(b.start) < WINDOW);
+            self.usage.retain(|_, usage| !over(usage));
             self.swept = now;
         }
         let key = (project.to_owned(), ip.to_canonical());
-        if self.buckets.len() >= MAX_KEYS && !self.buckets.contains_key(&key) {
-            return ([0; 3], false, true);
+        if self.usage.len() >= MAX_ADDRESSES && !self.usage.contains_key(&key) {
+            return Admitted {
+                saturated: true,
+                ..Default::default()
+            };
         }
-        let b = self.buckets.entry(key).or_insert_with(|| Bucket::new(now));
-        if now.duration_since(b.start) >= WINDOW {
-            *b = Bucket::new(now);
+        let usage = self.usage.entry(key).or_insert_with(|| Usage::new(now));
+        if over(usage) {
+            *usage = Usage::new(now);
         }
-        let lifecycle = counts[0].min(self.limit - b.priority);
-        let exceptions = counts[1].min(self.limit - b.priority - lifecycle);
-        let ordinary = counts[2].min(self.limit - b.ordinary);
-        b.priority += lifecycle + exceptions;
-        b.ordinary += ordinary;
-        let allowed = [lifecycle, exceptions, ordinary];
-        let flag = allowed != counts && !b.flagged;
-        b.flagged |= flag;
-        (allowed, flag, false)
+        let [sessions, exceptions, ordinary] = counts;
+        let sessions = sessions.min(self.limit - usage.priority);
+        let exceptions = exceptions.min(self.limit - usage.priority - sessions);
+        let ordinary = ordinary.min(self.limit - usage.ordinary);
+        usage.priority += sessions + exceptions;
+        usage.ordinary += ordinary;
+        let admitted = [sessions, exceptions, ordinary];
+        let review = admitted != counts && !usage.flagged;
+        usage.flagged |= review;
+        Admitted {
+            counts: admitted,
+            review,
+            saturated: false,
+        }
     }
 }
 
-fn category(record: &LogRecord) -> usize {
-    let name = if record.event_name.is_empty() {
-        record
-            .attributes
-            .iter()
-            .find(|kv| kv.key == "event.name")
-            .and_then(|kv| kv.value.as_ref()?.value.as_ref())
-            .and_then(|v| {
-                if let Field::StringValue(s) = v {
-                    Some(s.as_str())
-                } else {
-                    None
-                }
-            })
-            .unwrap_or_default()
-    } else {
-        &record.event_name
-    };
-    match name {
-        "session.start" | "session.end" | "traceway.session.update" => 0,
-        "exception" => 1,
-        _ => 2,
-    }
-}
-
-fn review(
-    about: &BTreeMap<String, String>,
-    ip: IpAddr,
-    dropped: usize,
-    limit: usize,
-) -> BTreeMap<String, String> {
-    let mut fields: BTreeMap<_, _> = [
+/// What tells the device apart that sent too much.
+fn review(about: &Attributes, ip: IpAddr, dropped: usize, limit: usize) -> Attributes {
+    let known = [
         "device.id",
         "device.model.name",
         "service.instance.id",
         "user.id",
         "user_agent.original",
-    ]
-    .into_iter()
-    .filter_map(|k| Some((k, about.get(k).filter(|v| !v.is_empty())?.clone())))
-    .collect();
-    fields.insert("client.ip", ip.to_canonical().to_string());
-    fields.insert("traceway.review.reason", "client_log_rate_limit".into());
-    fields.insert("traceway.logs.dropped", dropped.to_string());
-    fields.insert("traceway.logs.limit_30s", limit.to_string());
-    fields.into_iter().map(|(k, v)| (k.into(), v)).collect()
+    ];
+    let known = known.into_iter().filter_map(|key| {
+        let value = about.get(key).filter(|value| !value.is_empty())?;
+        Some((key, value.clone()))
+    });
+    let fields = known.chain([
+        ("client.ip", ip.to_canonical().to_string()),
+        ("traceway.review.reason", "client_log_rate_limit".into()),
+        ("traceway.logs.dropped", dropped.to_string()),
+        ("traceway.logs.limit_30s", limit.to_string()),
+    ]);
+    fields.map(|(key, value)| (key.into(), value)).collect()
 }
 
-/// The messages of one native report. An older SDK's `captureMessage` rows share the allowance of
-/// the ordinary log records an OpenTelemetry SDK sends from the same address.
+/// The messages of one native report. An older SDK's messages share the allowance of the ordinary
+/// log records an OpenTelemetry SDK sends from the same address.
 #[derive(Default)]
 pub struct Messages {
     left: usize,
     limit: usize,
-    flag: bool,
+    review: bool,
     pub outcome: Outcome,
 }
+
 impl Messages {
     pub fn admit(app: &App, project: &str, ip: IpAddr, count: usize) -> Self {
         if count == 0 {
             return Self::default();
         }
-        let mut guard = app.client_logs.guard();
-        let ([_, _, left], flag, saturated) =
-            guard.admit(project, ip, [0, 0, count], Instant::now());
+        let mut limiter = app.client_logs.guard();
+        let admitted = limiter.admit(project, ip, [0, 0, count], Instant::now());
+        let left = admitted.counts[Class::Other as usize];
         Self {
             left,
-            limit: guard.limit,
-            flag,
+            limit: limiter.limit,
+            review: admitted.review,
             outcome: Outcome {
                 dropped: count - left,
-                saturated,
+                saturated: admitted.saturated,
                 ..Default::default()
             },
         }
     }
+
     /// Whether the next message is stored. The first one that is not names the device to review.
-    pub fn keep(
-        &mut self,
-        ip: IpAddr,
-        session: Option<&str>,
-        about: Option<&BTreeMap<String, String>>,
-    ) -> bool {
+    pub fn keep(&mut self, ip: IpAddr, session: Option<&str>, about: &Attributes) -> bool {
         if self.left > 0 {
             self.left -= 1;
             return true;
         }
-        if std::mem::take(&mut self.flag) {
-            let none = BTreeMap::new();
-            let fields = review(about.unwrap_or(&none), ip, self.outcome.dropped, self.limit);
-            self.outcome.review = Some(fields);
-            self.outcome.session = session
-                .and_then(|s| Uuid::parse_str(s).ok())
-                .map(|id| id.to_string());
+        if mem::take(&mut self.review) {
+            let session = session.and_then(|id| Uuid::parse_str(id).ok());
+            self.outcome.session = session.map(|id| id.to_string());
+            self.outcome.review = Some(review(about, ip, self.outcome.dropped, self.limit));
         }
         false
     }
 }
 
+/// What became of the records of an upload.
 #[derive(Default)]
 pub struct Outcome {
     pub dropped: usize,
     pub saturated: bool,
-    review: Option<BTreeMap<String, String>>,
+    /// The attributes of the issue to make, and the session it is linked to.
+    review: Option<Attributes>,
     session: Option<String>,
 }
+
+pub fn records(batch: &ExportLogsServiceRequest) -> impl Iterator<Item = &LogRecord> {
+    let resources = batch.resource_logs.iter();
+    resources
+        .flat_map(|resource| &resource.scope_logs)
+        .flat_map(|scope| &scope.log_records)
+}
+
+/// Takes out of `batch` what is over the limit of its sender.
 pub fn throttle(
     app: &App,
     project: &str,
     ip: IpAddr,
     batch: &mut ExportLogsServiceRequest,
-) -> Result<Outcome> {
-    let mut counts = [0usize; 3];
-    for r in batch
-        .resource_logs
-        .iter()
-        .flat_map(|r| &r.scope_logs)
-        .flat_map(|s| &s.log_records)
-    {
-        counts[category(r)] += 1;
+) -> Outcome {
+    let mut counts = Counts::default();
+    for record in records(batch) {
+        counts[Class::of(record) as usize] += 1;
     }
-    if counts == [0; 3] {
-        return Ok(Outcome::default());
+    let total: usize = counts.iter().sum();
+    if total == 0 {
+        return Outcome::default();
     }
-    let mut guard = app.client_logs.guard();
-    let limit = guard.limit;
-    let (mut allowed, flag, saturated) = guard.admit(project, ip, counts, Instant::now());
-    drop(guard);
-    let mut result = Outcome {
-        dropped: counts.iter().sum::<usize>() - allowed.iter().sum::<usize>(),
-        saturated,
+    let (mut admitted, limit) = {
+        let mut limiter = app.client_logs.guard();
+        let admitted = limiter.admit(project, ip, counts, Instant::now());
+        (admitted, limiter.limit)
+    };
+    let mut outcome = Outcome {
+        dropped: total - admitted.counts.iter().sum::<usize>(),
+        saturated: admitted.saturated,
         ..Default::default()
     };
-    if result.dropped == 0 {
-        return Ok(result);
+    if outcome.dropped == 0 {
+        return outcome;
     }
     for resource in &mut batch.resource_logs {
+        let about = resource.resource.as_ref();
+        let about = about.map_or(&[][..], |resource| &resource.attributes);
         for scope in &mut resource.scope_logs {
-            scope.log_records.retain(|r| {
-                let budget = &mut allowed[category(r)];
-                if *budget > 0 {
-                    *budget -= 1;
+            scope.log_records.retain(|record| {
+                let left = &mut admitted.counts[Class::of(record) as usize];
+                if *left > 0 {
+                    *left -= 1;
                     return true;
                 }
-                if flag && result.review.is_none() {
-                    let about = resource
-                        .resource
-                        .as_ref()
-                        .map_or(&[][..], |r| &r.attributes);
+                if mem::take(&mut admitted.review) {
                     let mut fields = ingest::attrs(about);
-                    fields.extend(ingest::attrs(&r.attributes));
-                    result.session = issues::session_id(&[&r.attributes, about]);
-                    result.review = Some(review(&fields, ip, result.dropped, limit));
+                    fields.extend(ingest::attrs(&record.attributes));
+                    outcome.session = issues::session_id(&[&record.attributes, about]);
+                    outcome.review = Some(review(&fields, ip, outcome.dropped, limit));
                 }
                 false
             });
         }
     }
-    Ok(result)
+    outcome
 }
+
 impl Outcome {
-    pub fn record(
-        &self,
-        rows: &telemetry::Inserts<'_>,
-        project: &str,
-        events: &monitor::Events<'_>,
-    ) -> Result<()> {
-        if let Some(fields) = self.review.as_ref().filter(|_| events.allowed()) {
-            let hash = fingerprint::hash(REVIEW, true);
-            rows.add(
-                "exceptions_v2",
-                issues::EXCEPTION,
-                telemetry::params![
-                    Uuid::new_v4().to_string(),
-                    project,
-                    "",
-                    "",
-                    "",
-                    hash,
-                    REVIEW,
-                    now(),
-                    json!(fields),
-                    "",
-                    "",
-                    true,
-                    self.session
-                ],
-            )?;
-            events.add(hash, REVIEW, "", true);
-        }
+    /// Stores the issue that names the device, if there is one to make.
+    pub fn record(&self, rows: &Inserts, project: &str, events: &Events) -> Result<()> {
+        let Some(fields) = self.review.as_ref().filter(|_| events.allowed()) else {
+            return Ok(());
+        };
+        let hash = fingerprint::hash(REVIEW, true);
+        rows.add(
+            "exceptions_v2",
+            issues::EXCEPTION,
+            params![
+                Uuid::new_v4().to_string(),
+                project,
+                "",
+                "",
+                "",
+                hash,
+                REVIEW,
+                now(),
+                json!(fields),
+                "",
+                "",
+                true,
+                self.session
+            ],
+        )?;
+        events.add(hash, REVIEW, "", true);
         Ok(())
     }
-    pub fn response(&self, protobuf: bool) -> Response {
-        if protobuf {
-            let partial_success = (self.dropped > 0).then(|| ExportLogsPartialSuccess {
-                rejected_log_records: self.dropped as i64,
-                error_message: REJECTED.into(),
-            });
-            return (
-                [("content-type", "application/x-protobuf")],
-                ExportLogsServiceResponse { partial_success }.encode_to_vec(),
-            )
-                .into_response();
+
+    /// The answer to an OpenTelemetry upload, which says how much of it was not stored.
+    pub fn answer(&self, protobuf: bool) -> Response {
+        if self.dropped == 0 {
+            return ingest::accepted(protobuf);
         }
-        Json(if self.dropped>0 {json!({"partialSuccess":{"rejectedLogRecords":self.dropped.to_string(),"errorMessage":REJECTED}})} else {json!({})}).into_response()
+        if protobuf {
+            let answer = ExportLogsServiceResponse {
+                partial_success: Some(ExportLogsPartialSuccess {
+                    rejected_log_records: self.dropped as i64,
+                    error_message: REJECTED.into(),
+                }),
+            };
+            let content = [(header::CONTENT_TYPE, "application/x-protobuf")];
+            return (content, answer.encode_to_vec()).into_response();
+        }
+        Json(json!({"partialSuccess": {
+            "rejectedLogRecords": self.dropped.to_string(),
+            "errorMessage": REJECTED,
+        }}))
+        .into_response()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn separate_windows_and_single_review() {
-        let mut l = Limiter {
+    fn an_address_has_one_allowance_per_window() {
+        let mut limiter = Limiter {
             limit: 2,
             ..Default::default()
         };
-        let t = Instant::now();
-        let ip = "127.0.0.1".parse().unwrap();
-        assert_eq!(l.admit("a", ip, [1, 2, 4], t), ([1, 1, 2], true, false));
-        assert_eq!(
-            l.admit("a", "::ffff:127.0.0.1".parse().unwrap(), [1, 0, 2], t),
-            ([0; 3], false, false)
-        );
-        assert_eq!(l.admit("b", ip, [0, 1, 1], t), ([0, 1, 1], false, false));
-        assert_eq!(
-            l.admit("a", ip, [3, 0, 0], t + WINDOW),
-            ([2, 0, 0], true, false)
-        );
+        let start = Instant::now();
+        let mut admit = |project: &str, ip: &str, counts, at| {
+            let admitted = limiter.admit(project, ip.parse().unwrap(), counts, at);
+            assert!(!admitted.saturated);
+            (admitted.counts, admitted.review)
+        };
+        let ip = "127.0.0.1";
+        assert_eq!(admit("a", ip, [1, 2, 4], start), ([1, 1, 2], true));
+        let mapped = "::ffff:127.0.0.1";
+        assert_eq!(admit("a", mapped, [1, 0, 2], start), ([0; 3], false));
+        assert_eq!(admit("b", ip, [0, 1, 1], start), ([0, 1, 1], false));
+        assert_eq!(admit("a", ip, [3, 0, 0], start + WINDOW), ([2, 0, 0], true));
     }
 }

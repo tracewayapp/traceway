@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 var e164Pattern = regexp.MustCompile(`^\+[1-9]\d{1,14}$`)
@@ -73,11 +74,32 @@ func (a *SmsAdapter) Send(ctx context.Context, msg Message) error {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
-	if json.Unmarshal(payload, &twilioError) == nil && twilioError.Message != "" {
+	parsed := json.Unmarshal(payload, &twilioError) == nil
+	err = fmt.Errorf("twilio returned %d", resp.StatusCode)
+	if parsed && twilioError.Message != "" {
 		message := strings.ReplaceAll(twilioError.Message, a.PhoneNumber, MaskPhoneNumber(a.PhoneNumber))
-		return fmt.Errorf("twilio returned %d (code %d): %s", resp.StatusCode, twilioError.Code, message)
+		err = fmt.Errorf("twilio returned %d (code %d): %s", resp.StatusCode, twilioError.Code, message)
 	}
-	return fmt.Errorf("twilio returned %d", resp.StatusCode)
+	// Only known recipient refusals are permanent: the delivery carries a
+	// snapshot of the contact method, so an invalid, landline, or unsubscribed
+	// number fails the same way on every retry. Other 400s (sender config,
+	// region permissions, throttling, or a non-Twilio proxy response) and
+	// 401/404 stay retryable so a server fix or transient recovery lets queued
+	// rows go out.
+	if resp.StatusCode == http.StatusBadRequest && parsed && isTwilioRecipientRefusal(twilioError.Code) {
+		return &outbox.PermanentError{Err: err}
+	}
+	return err
+}
+
+func isTwilioRecipientRefusal(code int) bool {
+	switch code {
+	case 21211, // Invalid 'To' Phone Number
+		21610, // Attempt to send to unsubscribed recipient (replied STOP)
+		21614: // 'To' number is not a valid mobile number (e.g. landline)
+		return true
+	}
+	return false
 }
 
 // MaskPhoneNumber keeps only the last 4 digits, so a number can be shown in

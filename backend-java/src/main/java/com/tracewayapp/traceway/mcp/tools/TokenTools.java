@@ -6,8 +6,9 @@ import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoFormat;
+import com.tracewayapp.traceway.util.GoStrings;
 import java.util.List;
 import java.util.Map;
 
@@ -49,11 +50,11 @@ final class TokenTools {
 
     private static Map<String, Object> create(ToolCall call, CreateReadToken in) throws ToolException, ApiException {
         String path = in.project.path(PATH);
-        String name = GoText.trimSpace(in.name);
+        String name = GoStrings.trimSpace(in.name);
         if (name.isEmpty()) {
             throw ToolException.usage("a token name is required");
         }
-        if (GoText.runes(name) > MAX_NAME) {
+        if (GoFormat.runeCount(name) > MAX_NAME) {
             throw ToolException.usage("the token name must be " + MAX_NAME + " characters or fewer");
         }
         if (in.expiresInDays < 0 || in.expiresInDays > MAX_DAYS) {

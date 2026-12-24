@@ -9,11 +9,6 @@ public final class SdkFrameworks {
 
     private SdkFrameworks() {}
 
-    /** Projects instrumented by the OpenTelemetry browser SDK. */
-    public static boolean isBrowser(String framework) {
-        return BROWSER.contains(framework);
-    }
-
     public static boolean supportsRemoteConfig(String framework) {
         return BROWSER.contains(framework) || APP.contains(framework);
     }

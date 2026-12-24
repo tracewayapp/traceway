@@ -8,6 +8,9 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
+import com.tracewayapp.traceway.telemetry.histogram.HistogramPoint;
+import com.tracewayapp.traceway.telemetry.read.HistogramReads;
+import com.tracewayapp.traceway.telemetry.read.Window;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -75,7 +78,7 @@ final class ReleaseRegression {
         }
 
         boolean enough(Config cfg) {
-            return HistogramSeries.merge(segments.values()).effectiveCount() >= cfg.minCount;
+            return Distributions.merge(segments.values()).effectiveCount() >= cfg.minCount;
         }
     }
 
@@ -121,26 +124,28 @@ final class ReleaseRegression {
      * hundred users of a rollout decide, not the first three.
      */
     static Comparison compare(Config cfg, UUID projectId, Instant now) {
-        Instant to = now.minus(HistogramSeries.LAG);
+        Instant to = now.minus(Distributions.LAG);
         Instant recentFrom = to.minus(Minutes.of(cfg.lookbackMinutes)).truncatedTo(ChronoUnit.HOURS);
         List<String> groupBy = Stream.concat(Stream.of("service.version"),
                 (cfg.groupBy.isEmpty() ? MIX_STRATA : cfg.groupBy).stream()).toList();
         Map<String, Release> releases = new HashMap<>();
-        AlertReads.get().histograms(new AlertReads.Window(projectId, to.minus(HISTORY), to), cfg.metricName, 60, cfg.tags,
-                groupBy).groups().forEach((key, group) -> {
+        HistogramReads.get().query(new Window(projectId, to.minus(HISTORY), to), cfg.metricName, 60, cfg.tags, groupBy,
+                MetricSeries.MAX_SCANNED).groups().forEach((key, points) -> {
                     String[] parts = key.split(MetricSeries.KEY_SEPARATOR, -1);
                     if (parts.length != groupBy.size() || parts[0].isEmpty() || parts[0].equals(OTHER)) {
                         return;
                     }
-                    Instant first = group.buckets.firstKey();
+                    Instant first = points.getFirst().timestamp();
                     Release r = releases.computeIfAbsent(parts[0], name -> new Release(name, first));
                     if (first.isBefore(r.firstSeen)) {
                         r.firstSeen = first;
                     }
                     String segment = String.join(MetricSeries.KEY_SEPARATOR, Arrays.asList(parts).subList(1, parts.length));
-                    for (Histogram h : group.buckets.tailMap(recentFrom, true).values()) {
-                        r.segments.computeIfAbsent(segment, s -> new Histogram()).merge(h);
-                        r.count += h.count();
+                    for (HistogramPoint point : points) {
+                        if (!point.timestamp().isBefore(recentFrom)) {
+                            r.segments.computeIfAbsent(segment, s -> new Histogram()).merge(point.histogram());
+                            r.count += point.histogram().count();
+                        }
                     }
                 });
         // First appearances are read by the hour. Two releases of the same hour, a hotfix right after its release, are told
@@ -215,8 +220,8 @@ final class ReleaseRegression {
         if (total > 0 && newest.count() >= MIN_MIX_COVERAGE * total && c.segments.size() > 1) {
             return new Mix(newest, previous, true);
         }
-        return new Mix(HistogramSeries.merge(c.segments.values().stream().map(Pair::newest).toList()),
-                HistogramSeries.merge(c.segments.values().stream().map(Pair::previous).filter(h -> h != null).toList()), false);
+        return new Mix(Distributions.merge(c.segments.values().stream().map(Pair::newest).toList()),
+                Distributions.merge(c.segments.values().stream().map(Pair::previous).filter(h -> h != null).toList()), false);
     }
 
     /** A finding when the new release is worse by more than allowed and, for a percentile, by more than chance explains. */
@@ -224,12 +229,12 @@ final class ReleaseRegression {
         if (previous == null || newest.effectiveCount() < cfg.minCount || previous.effectiveCount() < cfg.minCount) {
             return null;
         }
-        double current = HistogramSeries.aggregate(newest, cfg.aggregation);
-        double baseline = HistogramSeries.aggregate(previous, cfg.aggregation);
+        double current = Distributions.aggregate(newest, cfg.aggregation);
+        double baseline = Distributions.aggregate(previous, cfg.aggregation);
         if (baseline <= 0 || current <= baseline * (1 + cfg.thresholdPercent / 100)) {
             return null;
         }
-        Double q = HistogramSeries.QUANTILES.get(cfg.aggregation);
+        Double q = Distributions.QUANTILES.get(cfg.aggregation);
         if (q != null && newest.quantile(Math.max(0, q - spread(newest, q))) <= previous.quantile(Math.min(1, q + spread(previous, q)))) {
             return null;
         }

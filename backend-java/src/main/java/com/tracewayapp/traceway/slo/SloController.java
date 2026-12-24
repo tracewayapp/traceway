@@ -15,10 +15,14 @@ import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.Pager;
+import com.tracewayapp.traceway.queries.api.ClientWatch;
+import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
+import com.tracewayapp.traceway.telemetry.read.SliBucket;
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoStrings;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -196,19 +200,27 @@ public final class SloController {
         Instant from = to.minus(PREVIEW_WINDOW);
         Events events;
         try {
-            events = SliceReader.read(Slo.draft(projectId, sli, to), from, to).stream()
+            events = ClientWatch.reads(c, Interruption.untilCanceled(), () -> slices(Slo.draft(projectId, sli, to), from, to)).stream()
                     .map(slice -> new Events(slice.good(), slice.total())).reduce(new Events(0, 0), Events::plus);
         } catch (SliQuery.ProblemException e) {
             throw new Refusal(422, e.getMessage());
         } catch (DeadlineExceededException e) {
             throw new Refusal(504, "SLO preview timed out.");
-        } catch (IOException | RuntimeException e) {
+        } catch (RuntimeException e) {
             throw Failed.at("failed to preview SLO", e);
         }
         Double share = events.sli();
         Map<String, Object> response = GoJson.h("good", events.good(), "total", events.total(), "sli",
                 share == null ? null : (Double) (share * 100), "from", from, "to", to);
         c.json(200, response);
+    }
+
+    private static List<SliBucket> slices(Slo slo, Instant from, Instant to) {
+        try {
+            return SliceReader.read(slo, from, to);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e.getMessage(), e);
+        }
     }
 
     public static void breachedCount(Ctx c) {

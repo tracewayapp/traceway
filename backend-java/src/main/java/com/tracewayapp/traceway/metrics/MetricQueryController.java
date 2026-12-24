@@ -9,6 +9,8 @@ import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
+import com.tracewayapp.traceway.queries.api.ClientWatch;
+import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import java.time.Instant;
@@ -30,7 +32,7 @@ public final class MetricQueryController {
         c.limitBody(MAX_BODY_BYTES);
         MetricQueryRequest request = Bodies.bind(c, MetricQueryRequest.class, "Invalid request body");
         if (request != null) {
-            c.json(200, MetricQueries.run(AuthContext.projectId(c), request, false));
+            c.json(200, MetricQueries.run(c, AuthContext.projectId(c), request, false));
         }
     }
 
@@ -44,8 +46,9 @@ public final class MetricQueryController {
         MetricQueryRequest.requireRange(req.from, req.to);
         MetricQueryRequest.requireFewFilters(req.tagFilters);
         Window window = new Window(AuthContext.projectId(c), req.from, req.to);
-        c.json(200, GoJson.h("exemplars", Failed.to("load exemplars of " + req.name, () -> HistogramReads.get()
-                .exemplars(window, req.name, req.tagFilters == null ? Map.of() : req.tagFilters, EXEMPLARS))));
+        c.json(200, GoJson.h("exemplars", Failed.to("load exemplars of " + req.name, () -> ClientWatch.reads(c,
+                Interruption.untilCanceled(), () -> HistogramReads.get().exemplars(window, req.name,
+                        req.tagFilters == null ? Map.of() : req.tagFilters, EXEMPLARS)))));
     }
 
     public static void updateRegistry(Ctx c) {

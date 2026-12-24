@@ -19,7 +19,8 @@ import com.tracewayapp.traceway.projects.ProjectController;
 import com.tracewayapp.traceway.projects.ProjectController.BatchProjectInput;
 import com.tracewayapp.traceway.projects.ProjectController.BatchProjectResponseItem;
 import com.tracewayapp.traceway.projects.ProjectRepository;
-import com.tracewayapp.traceway.util.GoText;
+import com.tracewayapp.traceway.util.GoFormat;
+import com.tracewayapp.traceway.util.GoStrings;
 import org.jdbi.v3.core.Handle;
 
 import java.io.IOException;
@@ -101,7 +102,7 @@ final class SetupController {
     }
 
     static void listDraft(Ctx c) throws IOException {
-        Integer organizationId = GoText.atoi(c.query("organizationId"));
+        Integer organizationId = GoFormat.atoi(c.query("organizationId"));
         if (organizationId == null) {
             c.json(400, GoJson.error("organizationId is required"));
             return;
@@ -147,8 +148,8 @@ final class SetupController {
         if (plan == null) {
             return;
         }
-        String reason = GoText.trimSpace(rejectReason(c.body()));
-        if (GoText.runes(reason) > 500) {
+        String reason = GoStrings.trimSpace(rejectReason(c.body()));
+        if (GoFormat.runeCount(reason) > 500) {
             c.json(422, GoJson.error("Reason must be 500 characters or fewer"));
             return;
         }

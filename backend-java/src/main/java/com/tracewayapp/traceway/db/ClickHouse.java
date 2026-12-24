@@ -68,8 +68,12 @@ public final class ClickHouse {
     private static final Map<String, String> READ_SETTINGS =
             Map.of("readonly", "2", "cancel_http_readonly_queries_on_client_close", "1");
 
+    private static volatile boolean asyncInsertsByDefault;
+    private static volatile int asyncInsertConnections;
+
     private final HttpClient client;
-    private final Semaphore requests = new Semaphore(MAX_REQUESTS);
+    private final int maxRequests;
+    private final Semaphore requests;
     private final String url;
     private final String authorization;
     private final String database;
@@ -108,6 +112,15 @@ public final class ClickHouse {
         T read(ResultRows rows) throws IOException;
     }
 
+    /**
+     * Turns async inserts on for an application that extends the server, unless {@code CH_ASYNC_INSERT} says otherwise. An
+     * insert then waits for a flush it shares, so more of them at once cost no parts.
+     */
+    public static void useAsyncInserts(int connections) {
+        asyncInsertsByDefault = true;
+        asyncInsertConnections = connections;
+    }
+
     public ClickHouse(String url, String user, String password, String database) {
         this.client = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -118,7 +131,9 @@ public final class ClickHouse {
         this.authorization = "Basic " + Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
         this.database = database;
         this.statements = new StatementSpans.Target("clickhouse", database);
-        this.insertSettings = InsertStatement.settings(Env.get("CH_ASYNC_INSERT"));
+        this.insertSettings = InsertStatement.settings(Env.get("CH_ASYNC_INSERT"), asyncInsertsByDefault);
+        this.maxRequests = insertSettings.isEmpty() ? MAX_REQUESTS : Math.max(MAX_REQUESTS, asyncInsertConnections);
+        this.requests = new Semaphore(maxRequests);
     }
 
     public static ClickHouse fromConfig(Config cfg) {
@@ -147,7 +162,7 @@ public final class ClickHouse {
 
     /** How many requests hold a connection right now. */
     public int requestsInFlight() {
-        return MAX_REQUESTS - requests.availablePermits();
+        return maxRequests - requests.availablePermits();
     }
 
     public String database() {

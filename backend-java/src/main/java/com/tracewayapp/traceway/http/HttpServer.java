@@ -283,6 +283,14 @@ public final class HttpServer {
         response.setStatus(c.responseStatus());
         HttpFields.Mutable headers = response.getHeaders();
         copyHeaders(c.responseHeaders(), headers);
+        if (!headers.contains(HttpHeader.CONTENT_LENGTH) && !c.method().equals("HEAD") && Ctx.bodyAllowed(c.responseStatus())) {
+            chunk(headers);
+        }
+    }
+
+    /** Also for a connection that ends with the answer, where Jetty would let the end tell. It ignores this for HTTP/1.0. */
+    private static void chunk(HttpFields.Mutable headers) {
+        headers.put(HttpHeader.TRANSFER_ENCODING, "chunked");
     }
 
     private void finish(Ctx c, Callback callback) throws IOException {
@@ -315,7 +323,8 @@ public final class HttpServer {
                 h.del("Accept-Ranges");
             }
         }
-        if (!c.requestBody().drain(MAX_POST_HANDLER_READ_BYTES) || c.shouldClose()) {
+        GoConnection connection = GoConnection.of(c.jettyRequest());
+        if (connection.persistent() && !c.requestBody().drain(MAX_POST_HANDLER_READ_BYTES) || c.shouldClose()) {
             h.set("Connection", "close");
         }
         response.setStatus(status);
@@ -324,11 +333,14 @@ public final class HttpServer {
         boolean declared = h.has("Content-Length");
         boolean large = !declared && body.length > MAX_BYTES_BEFORE_CHUNKING;
         if (declared) {
-            GoConnection.of(c.jettyRequest()).place(GoConnection.Length.SORTED);
+            connection.place(GoConnection.Length.SORTED);
         } else if (head && (large || body.length == 0)) {
-            GoConnection.of(c.jettyRequest()).place(GoConnection.Length.OMITTED);
+            connection.place(GoConnection.Length.OMITTED);
         } else if (Ctx.bodyAllowed(status) && !large) {
             headers.put(HttpHeader.CONTENT_LENGTH, body.length);
+        }
+        if (large && !head) {
+            chunk(headers);
         }
         if (head) {
             response.write(true, null, callback);
@@ -340,8 +352,8 @@ public final class HttpServer {
     }
 
     /**
-     * Go sorts the headers, adds the date, and writes values byte for byte, turning only line breaks into spaces; Jetty would replace every control
-     * character, so a value that holds one is encoded beforehand.
+     * Go sorts the headers, adds the date, and writes values byte for byte, turning only line breaks into spaces; Jetty
+     * would replace every control character, so a value that holds one is encoded beforehand.
      */
     private void copyHeaders(Headers from, HttpFields.Mutable to) {
         for (var e : new TreeMap<>(from.asMap()).entrySet()) {

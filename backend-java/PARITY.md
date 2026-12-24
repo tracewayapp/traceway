@@ -38,7 +38,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `incident.controller.go` | monitors | done | monitors.api.IncidentController |
 | `instance_url.go` | projects | done | InstanceUrl |
 | `invitation.controller.go` | accounts | done | InvitationController |
-| `limits.go` | projects | done | ProjectHooks.Limit, AccountHooks.memberLimit / organizationLimit (cloud only; none registered) |
+| `limits.go` | projects | done | ProjectHooks.Limit, AccountHooks.memberLimit / organizationLimit; registered through ext.Extensions |
 | `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `loki_api.controller.go` | queries | done | queries.api.LokiApi; the engine is queries.logquery, its stores SqliteLogStore, DuckDbLogStore, ClickHouseLogStore |
 | `member.controller.go` | accounts | done | OrganizationController (members); schedule cleanup on removal is an AccountHooks.MEMBER_REMOVED hook the oncall domain registers |
@@ -134,7 +134,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | cmd/run.go: storage.Init (local disk / S3) | ingest | done | storage.LocalStore, storage.S3Store |
 | backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | done | dashboards/backfill, from DashboardsModule.migrated |
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |
-| cmd/seed.go: embedded Run(opts...) | core | n/a | the Java server has no embedding API |
+| cmd/seed.go: embedded Run(opts...) | core | done | ext.Traceway.embedded, app.Seed |
 | cache.ProjectCache (+ Postgres LISTEN project_cache_changed) | projects | done | projects.ProjectCache; PgNotify sends the NOTIFY in the write transaction, db.PgListener reloads the announced project and refreshes everything after a reconnect |
 | cache.SdkConfigCache (+ LISTEN sdk_config_changed) | sdkconfig | done | SdkConfigCache |
 | services.InitSourceMapCache, EnableSymbolicatorDiskCache, scopes.SetParser | symbols | done | SymbolicationModule; the `.tw` artifacts are read and written byte for byte as Go does |
@@ -142,7 +142,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | services.InitEmail, SendEmail, RenderEmail | core | done | email.EmailService, email.GoTemplate (the html/template subset the templates use), SMTP with STARTTLS/AUTH PLAIN |
 | services.InitTurnstile | accounts | done | accounts.Turnstile |
 | services.InitOAuth (SSO providers) | agentauth | done | agentauth.sso.SsoService |
-| PostStartupHooks | core | n/a | Module.start |
+| PostStartupHooks | core | done | ext.Extensions.afterStartup |
 | outbox.StartDrain (+ RegisterSender, RegisterTerminalHook) | alerting | done | outbox.Drain, sending through alerting.Dispatch |
 | oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | done | oncall.Escalator, oncall.Pager |
 | notifications.StartEvaluator | alerting | done | alerting.Evaluator (PolledRules, MetricSeries, HistogramSeries, ReleaseRegression, SloRules), EventAlerts, CheckAlerts; AlertReads on SQLite, DuckDB and ClickHouse |
@@ -151,7 +151,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | done | ops.retention, ops.moveover (every telemetry store), ops.rollup (METRIC_ROLLUP_REPAIR, ClickHouse only) |
 | recordings.Start (session recording uploader) | ingest | done | ingest.recordings.RecordingUploader |
 | services.StartClientMetrics, metric histogram compaction | ingest | done | ingest.client.ClientMetrics, clientmetrics; MetricHistogramRepository.compact is run by ops.retention |
-| sourcemapbackfill.Start | symbolication.upload | done | SourceMapFlattening; no time limit per object |
+| sourcemapbackfill.Start | symbolication.upload | done | SourceMapFlattening |
 | GuardBodyReads, ReadHeaderTimeout, MaxBytesReader, head limits (431) | core | done | http.RequestBody, http.HttpServer |
 | configureClientIP, warnOnUntrustedForwardedFor, SecurityHeaders | core | done | http.ClientIp, middleware.ForwardedForWarning, middleware.SecurityHeaders |
 | compressResponses (gzhttp) | core | done | http.Compression: gzip and zstd as gzhttp chooses them, Vary, the uncompressed prefixes |

@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.slo;
 
+import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.queries.widget.WidgetQueries;
@@ -16,7 +17,7 @@ sealed interface SliConfig {
 
     record Attribute(String key, String value) {}
 
-    record Span(String serviceName, String name, Integer kind, List<Attribute> attributes, String good,
+    record Span(String serviceName, String name, @IntSize(IntSize.Type.INT32) Integer kind, List<Attribute> attributes, String good,
                 double latencyThresholdMs) implements SliConfig {}
 
     record Task(String taskName) implements SliConfig {}

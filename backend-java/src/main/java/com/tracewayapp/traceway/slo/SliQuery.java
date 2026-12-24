@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.slo;
 
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
@@ -22,6 +23,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
@@ -94,17 +96,26 @@ final class SliQuery {
 
     private static QueryValue evaluate(Slo slo, SliConfig.Metric config, Instant start, Instant end) {
         Duration slice = slo.slice();
-        Interruption timeout = Interruption.after(PromQuery.TIMEOUT);
+        Interruption timeout = ReadDeadline.interruption(PromQuery.TIMEOUT);
         if (config.type().equals(WidgetQueries.LOGQL)) {
             return LogQuery.runMetric(new MetricRequest(slo.projectId(), LogQuery.parseDashboard(config.query(), slice, slice),
                     config.query(), start, end, slice, Map.of(), timeout)).value();
         }
-        Set<String> counters = Db.transaction(tx -> MetricRegistryRepository.get().findByProject(tx, slo.projectId())).stream()
-                .filter(metric -> metric.metricType().equals("counter")).map(RegisteredMetric::name).collect(Collectors.toSet());
+        Set<String> counters = counters(slo.projectId());
         // The total of counters that share a label set depends on where the read starts, and these values are stored.
         return PromQuery.run(new PromRequest(slo.projectId(), PromQuery.expandVariables(config.query(), slice, slice),
                 PromQuery.parseDashboard(config.query(), slice, slice), start, end, slice, Map.of(), counters, true, null,
                 timeout)).value();
+    }
+
+    private static Set<String> counters(UUID projectId) {
+        try {
+            return Db.transaction(tx -> MetricRegistryRepository.get().findByProject(tx, projectId)).stream()
+                    .filter(metric -> metric.metricType().equals("counter")).map(RegisteredMetric::name)
+                    .collect(Collectors.toSet());
+        } catch (RuntimeException e) {
+            throw Failed.at("load SLO metric registry", e);
+        }
     }
 
     /** The engines evaluate at the end of a slice. */

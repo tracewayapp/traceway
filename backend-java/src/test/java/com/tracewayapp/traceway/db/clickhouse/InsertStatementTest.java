@@ -47,9 +47,10 @@ class InsertStatementTest {
 
     @Test
     void onlyATrueValueTurnsAsyncInsertsOn() {
-        assertEquals(Map.of(), InsertStatement.settings(""));
-        assertEquals(Map.of(), InsertStatement.settings("0"));
-        assertEquals("1", InsertStatement.settings("true").get("wait_for_async_insert"));
-        assertEquals("0", InsertStatement.settings("1").get("throw_on_max_partitions_per_insert_block"));
+        assertEquals(Map.of(), InsertStatement.settings("", false));
+        assertEquals(Map.of(), InsertStatement.settings("0", true));
+        assertEquals("1", InsertStatement.settings("", true).get("async_insert"));
+        assertEquals("1", InsertStatement.settings("true", false).get("wait_for_async_insert"));
+        assertEquals("0", InsertStatement.settings("1", false).get("throw_on_max_partitions_per_insert_block"));
     }
 }

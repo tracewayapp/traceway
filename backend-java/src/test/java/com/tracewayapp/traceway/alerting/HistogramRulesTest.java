@@ -168,7 +168,7 @@ class HistogramRulesTest {
     void samplingDoesNotBypassTheMinimumCount() throws Exception {
         Histogram h = new Histogram();
         h.observe(5000, 1000);
-        assertNull(HistogramSeries.value(h, MetricSeries.Config.parse(
+        assertNull(Distributions.value(h, MetricSeries.Config.parse(
                 new RawJson("{\"metricName\":\"" + LCP + "\",\"aggregation\":\"p75\",\"minCount\":10}"))));
         assertNull(ReleaseRegression.regressed(new ReleaseRegression.Config(LCP, "p75", 20, 10, 180, null, null), "", h, h));
     }

@@ -32,7 +32,7 @@ public final class App {
         return http;
     }
 
-    /** Called by {@code Main} before the server starts. */
+    /** Called before the server starts. */
     public void servedBy(HttpServer server) {
         http = server;
     }
@@ -48,7 +48,8 @@ public final class App {
         return deadline == null ? shutdownTimeout() : Duration.ofNanos(Math.max(0, deadline - System.nanoTime()));
     }
 
-    private static Duration shutdownTimeout() {
+    /** {@code SHUTDOWN_TIMEOUT_SECONDS}. */
+    public static Duration shutdownTimeout() {
         String value = System.getenv("SHUTDOWN_TIMEOUT_SECONDS");
         try {
             int seconds = Integer.parseInt(value == null ? "" : value);
@@ -61,8 +62,8 @@ public final class App {
         return Duration.ofSeconds(25);
     }
 
-    /** Called by {@code Main} before the server stops. */
-    public void markShuttingDown() {
-        shutdownDeadline = System.nanoTime() + shutdownTimeout().toNanos();
+    /** Called before the server stops. */
+    public void markShuttingDown(Duration limit) {
+        shutdownDeadline = System.nanoTime() + limit.toNanos();
     }
 }

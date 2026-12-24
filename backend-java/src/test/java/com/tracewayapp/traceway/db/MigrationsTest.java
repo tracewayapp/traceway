@@ -49,6 +49,6 @@ class MigrationsTest {
     @Test
     void golangMigrateLockId() {
         // golang-migrate's GenerateAdvisoryLockId("postgres", "public", "schema_migrations").
-        assertEquals(143310882L, Migrations.advisoryLockId("postgres", "public", "schema_migrations"));
+        assertEquals(143310882L, PostgresMigrations.advisoryLockId("postgres", "public", "schema_migrations"));
     }
 }

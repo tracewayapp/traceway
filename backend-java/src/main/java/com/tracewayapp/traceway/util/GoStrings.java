@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.util;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 /** The parts of Go's {@code strings} package whose rules differ from {@link String}. */
 public final class GoStrings {
@@ -37,11 +39,36 @@ public final class GoStrings {
 
     /** {@code strings.TrimRight(s, cutset)} for one character. */
     public static String trimRight(String s, char c) {
+        return trimRight(s, String.valueOf(c));
+    }
+
+    /** {@code strings.TrimRight}. */
+    public static String trimRight(String s, String cutset) {
         int end = s.length();
-        while (end > 0 && s.charAt(end - 1) == c) {
+        while (end > 0 && cutset.indexOf(s.charAt(end - 1)) >= 0) {
             end--;
         }
         return s.substring(0, end);
+    }
+
+    /** {@code strings.Fields}. */
+    public static List<String> fields(String s) {
+        List<String> out = new ArrayList<>();
+        int start = -1;
+        for (int i = 0; i < s.length(); i++) {
+            if (isSpace(s.charAt(i))) {
+                if (start >= 0) {
+                    out.add(s.substring(start, i));
+                    start = -1;
+                }
+            } else if (start < 0) {
+                start = i;
+            }
+        }
+        if (start >= 0) {
+            out.add(s.substring(start));
+        }
+        return out;
     }
 
     /** The UTF-8 length, which is what Go's {@code len(s)} counts. */
@@ -86,6 +113,14 @@ public final class GoStrings {
         return switch (s) {
             case "1", "t", "T", "true", "TRUE", "True" -> true;
             default -> false;
+        };
+    }
+
+    /** {@code strconv.ParseBool}, with an answer for anything that is not a boolean. */
+    public static boolean parseBool(String s, boolean otherwise) {
+        return switch (s) {
+            case "0", "f", "F", "false", "FALSE", "False" -> false;
+            default -> otherwise || parseBool(s);
         };
     }
 

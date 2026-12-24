@@ -19,6 +19,9 @@ backend/vendor
 backend-rust/target
 backend-rust/tests
 
+# Java
+backend-java/target
+
 # Build artifacts (will be rebuilt in Docker)
 frontend/build
 

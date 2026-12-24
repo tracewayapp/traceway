@@ -54,10 +54,10 @@ public final class ClickHouseSql {
     public static <T> T read(Sql sql, ClickHouse.Reader<T> reader) {
         ReadDeadline.check();
         Duration limit = ReadDeadline.left();
-        try {
+        try (ReadDeadline.Watch watch = ReadDeadline.watchThread()) {
             return Db.clickhouse().read(sql.text(), sql.args(), limit, reader);
         } catch (IOException e) {
-            throw ReadDeadline.passed() ? new DeadlineExceededException(e) : new TelemetryReadException(e);
+            throw ReadDeadline.failure(e);
         }
     }
 

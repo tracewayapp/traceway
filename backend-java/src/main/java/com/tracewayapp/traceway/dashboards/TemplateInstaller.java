@@ -86,16 +86,34 @@ public final class TemplateInstaller {
 
     /** Gives a browser project its Web Performance dashboard, whichever way the project was created. */
     public static void ensureBrowserDefault(Handle tx, Project project) throws InvalidTemplateException {
-        if (project.organizationId() == null || !BROWSER_TEMPLATE.equals(defaultTemplate(project.framework()))) {
+        if (BROWSER_TEMPLATE.equals(defaultTemplate(project.framework()))) {
+            ensureDefault(tx, project, BROWSER_TEMPLATE);
+        }
+    }
+
+    /** The same for a mobile project too: {@code Seed} creates projects without a person. */
+    public static void ensureClientDefault(Handle tx, Project project) {
+        try {
+            switch (project.framework()) {
+                case "flutter", "react-native", "android", "ios" -> ensureDefault(tx, project, defaultTemplate(project.framework()));
+                default -> ensureBrowserDefault(tx, project);
+            }
+        } catch (InvalidTemplateException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void ensureDefault(Handle tx, Project project, String key) throws InvalidTemplateException {
+        if (project.organizationId() == null) {
             return;
         }
         lockNames(tx, project.organizationId());
         DashboardRepository dashboards = DashboardRepository.get();
-        if (dashboards.findByProject(tx, project.id()).stream().anyMatch(d -> BROWSER_TEMPLATE.equals(d.templateKey()))) {
+        if (dashboards.findByProject(tx, project.id()).stream().anyMatch(d -> key.equals(d.templateKey()))) {
             return;
         }
-        DashboardTemplate template = DashboardTemplateRepository.get().findByKey(tx, BROWSER_TEMPLATE)
-                .orElseThrow(() -> new IllegalStateException(BROWSER_TEMPLATE + " dashboard template is not seeded"));
+        DashboardTemplate template = DashboardTemplateRepository.get().findByKey(tx, key)
+                .orElseThrow(() -> new IllegalStateException(key + " dashboard template is not seeded"));
         Dashboard dashboard = install(tx, template, project.organizationId(), null, project.name());
         int next = dashboards.findAssignmentsByProject(tx, project.id()).stream()
                 .mapToInt(ProjectDashboard::position).max().orElse(-1) + 1;

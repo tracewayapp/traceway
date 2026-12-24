@@ -3,8 +3,8 @@ package com.tracewayapp.traceway.mcp.protocol;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.RawJson;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoQuote;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -152,7 +152,7 @@ enum Method {
             return switch (type) {
                 case "ref/prompt" -> uri.isEmpty() ? null : "reference of type \"ref/prompt\" must not have a URI set";
                 case "ref/resource" -> name.isEmpty() ? null : "reference of type \"ref/resource\" must not have a Name set";
-                default -> "unrecognized content type " + GoText.quote(type);
+                default -> "unrecognized content type " + GoQuote.quote(type);
             };
         }
     }

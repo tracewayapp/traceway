@@ -9,10 +9,6 @@ import java.util.List;
  * @param unwrap only inside a range aggregation, else null; {@code afterUnwrap} are the filters behind it
  */
 public record LogExpr(List<Matcher> matchers, List<Stage> stages, Unwrap unwrap, List<LabelFilter> afterUnwrap) {
-    static LogExpr selecting(List<Matcher> matchers) {
-        return new LogExpr(matchers, List.of(), null, List.of());
-    }
-
     /** The line as the pipeline leaves it, null when a filter drops it. */
     String process(LogLine line, LineLabels labels) {
         String text = line.body();

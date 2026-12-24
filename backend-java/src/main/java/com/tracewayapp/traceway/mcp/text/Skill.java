@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.mcp.text;
 
 import com.tracewayapp.traceway.db.ResourceFiles;
-import com.tracewayapp.traceway.util.GoText;
 
+import com.tracewayapp.traceway.util.GoStrings;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -35,7 +35,7 @@ public record Skill(String name, boolean write, List<File> files) {
     private static Skill fromTemplate(String name, boolean write) {
         String template = Flavor.MCP.select(Knowledge.source("mcp/skills/templates/" + name + ".tmpl.md"));
         String text = INCLUDE.matcher(template)
-                .replaceAll(include -> Matcher.quoteReplacement(GoText.trimRight(Knowledge.chunk(include.group(1)), "\n")));
+                .replaceAll(include -> Matcher.quoteReplacement(GoStrings.trimRight(Knowledge.chunk(include.group(1)), "\n")));
         if (text.contains("{{include")) {
             throw new IllegalStateException("skill template " + name + " has an include this renderer does not read");
         }

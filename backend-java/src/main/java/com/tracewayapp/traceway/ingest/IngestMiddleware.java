@@ -18,11 +18,12 @@ public final class IngestMiddleware {
     private static final int DEFAULT_REPORT_MB = 64;
     private static final int CPUS = Runtime.getRuntime().availableProcessors();
 
+    private static volatile int slotsPerCpu = 4;
     private static volatile long reportMaxBytes = (long) DEFAULT_REPORT_MB << 20;
 
     /** Client metrics have a gate of their own, so a flood of phones cannot take slots from backend ingest, or the reverse. */
     private static final class Gates {
-        static final Handler INGEST = gate("ingest", EnvNumber.positive("INGEST_MAX_CONCURRENT", Math.max(CPUS * 4, 4)),
+        static final Handler INGEST = gate("ingest", EnvNumber.positive("INGEST_MAX_CONCURRENT", Math.max(CPUS * slotsPerCpu, 4)),
                 Duration.ofSeconds(EnvNumber.notNegative("INGEST_ADMISSION_WAIT_SECONDS", 5)),
                 new AdmissionGate.Rejection("ingest saturated, retry later", "2", IngestCounters::ingestRejected));
         /** A slot costs 64 KB at most and only touches memory, so there are many and none is waited for. */
@@ -60,6 +61,11 @@ public final class IngestMiddleware {
     public static final Handler USE_GZIP = IngestBody.limitedTo(() -> reportMaxBytes);
 
     private IngestMiddleware() {}
+
+    /** How many uploads are processed at once when {@code INGEST_MAX_CONCURRENT} is not set. Call it before the server starts. */
+    public static void slotsPerCpu(int slots) {
+        slotsPerCpu = slots;
+    }
 
     static void configure(Config config) {
         reportMaxBytes = Config.sizeMB(config.reportMaxBodyMB, DEFAULT_REPORT_MB);

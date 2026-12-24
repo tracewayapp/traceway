@@ -31,19 +31,22 @@ public final class UploadedSymbols implements Symbolicator, UploadListener {
     private final ArtifactCache cache;
     private final SymbolFiles files;
     private final SourceMapWarmup warmup;
+    /** Whether built R8 artifacts are kept in the object store, which only instances with a disk cache do. */
+    private final boolean storesMappings;
 
-    private UploadedSymbols(ArtifactCache cache, Supplier<ObjectStore> store) {
+    private UploadedSymbols(ArtifactCache cache, boolean storesMappings, Supplier<ObjectStore> store) {
         this.cache = cache;
+        this.storesMappings = storesMappings;
         files = new SymbolFiles(store);
         warmup = new SourceMapWarmup(cache, files);
     }
 
     public static UploadedSymbols cachedInMemory(int maxEntries, long maxBytes, Supplier<ObjectStore> store) {
-        return new UploadedSymbols(ArtifactCache.inMemory(maxEntries, maxBytes, ArtifactKind::isAny), store);
+        return new UploadedSymbols(ArtifactCache.inMemory(maxEntries, maxBytes, ArtifactKind::isAny), false, store);
     }
 
     public static UploadedSymbols cachedOnDisk(Path directory, long maxBytes, Supplier<ObjectStore> store) throws IOException {
-        return new UploadedSymbols(ArtifactCache.onDisk(directory, maxBytes, ArtifactKind::isAny), store);
+        return new UploadedSymbols(ArtifactCache.onDisk(directory, maxBytes, ArtifactKind::isAny), true, store);
     }
 
     /** Finishes nothing: what was not built ahead is built on the first lookup. */
@@ -116,8 +119,10 @@ public final class UploadedSymbols implements Symbolicator, UploadListener {
             return stackTrace;
         }
         String key = SymbolKeys.androidMapping(project.id(), proguardUuid);
+        SymbolFiles.Builder builder = () -> R8Artifact.build(files.read(key));
         return resolve(stackTrace, artifacts ->
-                find(ArtifactKind.ANDROID, key, artifacts, () -> R8Artifact.build(files.read(key)))
+                (storesMappings ? find(ArtifactKind.ANDROID, key, artifacts, builder)
+                        : artifacts.find(SymbolKeys.artifact(key), builder::build))
                         .map(mapping -> GoStrings.trimRight(AndroidTrace.retrace(mapping, stackTrace), '\n'))
                         .filter(resolved -> !resolved.equals(GoStrings.trimRight(stackTrace, '\n')))
                         .orElse(stackTrace));

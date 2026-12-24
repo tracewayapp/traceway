@@ -2,8 +2,6 @@ package com.tracewayapp.traceway.projects;
 
 import com.tracewayapp.traceway.db.Db;
 
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,18 +68,6 @@ public final class ProjectCache {
         LOCK.readLock().lock();
         try {
             return bySourceMapToken.get(token);
-        } finally {
-            LOCK.readLock().unlock();
-        }
-    }
-
-    /** Every project, oldest first. */
-    public static List<Project> getAll() {
-        LOCK.readLock().lock();
-        try {
-            List<Project> all = new ArrayList<>(byId.values());
-            all.sort(Comparator.comparing(Project::createdAt));
-            return all;
         } finally {
             LOCK.readLock().unlock();
         }

@@ -1,10 +1,6 @@
 package com.tracewayapp.traceway.ops.lifecycle;
 
-import com.tracewayapp.traceway.app.App;
-import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.config.Log;
-import com.tracewayapp.traceway.ingest.client.ClientMetrics;
-import com.tracewayapp.traceway.monitoring.Monitoring;
 import sun.misc.Signal;
 import sun.misc.SignalHandler;
 
@@ -12,7 +8,6 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -22,13 +17,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class Termination {
     private Termination() {}
 
-    public static void install(App app, List<Module> modules) {
+    /** @param shutdown saves what the server holds, within a time limit of its own */
+    public static void install(Runnable shutdown) {
         AtomicBoolean begun = new AtomicBoolean();
         SignalHandler handler = signal -> {
             // Another signal does not cut the shutdown short; it has its own time limit.
             if (begun.compareAndSet(false, true)) {
                 try {
-                    shutdown(app, modules);
+                    shutdown.run();
                 } finally {
                     end(signal);
                 }
@@ -36,13 +32,6 @@ public final class Termination {
         };
         Signal.handle(new Signal("TERM"), handler);
         Signal.handle(new Signal("INT"), handler);
-    }
-
-    private static void shutdown(App app, List<Module> modules) {
-        app.markShuttingDown();
-        List<Runnable> parts = modules.stream().map(module -> (Runnable) () -> module.stop(app)).toList();
-        new Shutdown(app::shutdownTimeLeft, parts, () -> ClientMetrics.pipeline().flush(),
-                () -> Monitoring.flush(app.shutdownTimeLeft()), Monitoring::shutdown).run();
     }
 
     private static void end(Signal signal) {

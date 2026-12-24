@@ -4,7 +4,8 @@ import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.mcp.api.ApiClient;
 import com.tracewayapp.traceway.mcp.api.ApiException;
-import com.tracewayapp.traceway.util.GoText;
+import com.tracewayapp.traceway.util.GoQuote;
+import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Uuids;
 
 import java.time.OffsetDateTime;
@@ -67,20 +68,20 @@ public record ToolCall(ApiClient api, String instanceUrl) {
 
     static void uuid(String parameter, String value) throws ToolException {
         if (Uuids.parse(value) == null) {
-            throw ToolException.usage("invalid " + parameter + " " + GoText.quote(value) + ": must be a UUID");
+            throw ToolException.usage("invalid " + parameter + " " + GoQuote.quote(value) + ": must be a UUID");
         }
     }
 
     static void traceId(String parameter, String value) throws ToolException {
         if (!TRACE_ID.matcher(value.replace("-", "")).matches()) {
-            throw ToolException.usage("invalid " + parameter + " " + GoText.quote(value)
+            throw ToolException.usage("invalid " + parameter + " " + GoQuote.quote(value)
                     + ": must be 32 hex characters or a UUID");
         }
     }
 
     /** The timestamp every lookup by id needs: without one the store would have to read every day it holds. */
     static OffsetDateTime timestamp(String parameter, String value) throws ToolException {
-        String text = GoText.trimSpace(value);
+        String text = GoStrings.trimSpace(value);
         if (text.isEmpty()) {
             throw ToolException.usage(parameter + " is required: pass the record's timestamp (RFC3339, approximate within a day"
                     + " is fine). Recover it from the dashboard URL's ?t= param, an occurrence's recordedAt, or a"

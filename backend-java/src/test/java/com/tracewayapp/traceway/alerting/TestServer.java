@@ -17,6 +17,9 @@ import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.oncall.OncallModule;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.projects.ProjectsModule;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
+import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.store.EmbeddedRepositories;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -43,6 +46,7 @@ public final class TestServer {
         Db.init(config);
         Db.migrate();
         EmbeddedRepositories.register(storage);
+        Repositories.register(HistogramReads.class, new EmbeddedHistogramReads(EmbeddedDialect.of(storage)));
         App app = new App(config, new Router());
         new AccountsModule().init(app);
         new ProjectsModule().init(app);

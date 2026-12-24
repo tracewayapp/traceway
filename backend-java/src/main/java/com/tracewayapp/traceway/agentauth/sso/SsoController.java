@@ -28,7 +28,7 @@ import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.projects.ProjectValidation;
 import com.tracewayapp.traceway.projects.ProjectView;
-import com.tracewayapp.traceway.util.GoText;
+import com.tracewayapp.traceway.util.GoStrings;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -124,7 +124,7 @@ public final class SsoController {
     }
 
     private String appUrl() {
-        return GoText.trimRight(config.appBaseURL, "/");
+        return GoStrings.trimRight(config.appBaseURL, "/");
     }
 
     private void redirectToLogin(Ctx c, String error) {

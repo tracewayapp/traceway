@@ -14,7 +14,6 @@ import com.tracewayapp.traceway.mcp.tools.Effect;
 import com.tracewayapp.traceway.mcp.tools.Tool;
 import com.tracewayapp.traceway.mcp.tools.ToolCall;
 import com.tracewayapp.traceway.util.GoQuote;
-import com.tracewayapp.traceway.util.GoText;
 
 import java.util.Collection;
 import java.util.List;
@@ -178,10 +177,10 @@ record McpServer(Catalog catalog, String instanceUrl) {
                     new RpcException.VersionData(Versions.KNOWN, version));
         }
         if (meta.containsKey(CLIENT_INFO) && !readable(meta.get(CLIENT_INFO), Method.Implementation.class)) {
-            throw invalid("invalid _meta field " + GoText.quote(CLIENT_INFO));
+            throw invalid("invalid _meta field " + GoQuote.quote(CLIENT_INFO));
         }
         if (!readable(meta.get(CLIENT_CAPABILITIES), Method.Capabilities.class)) {
-            throw invalid("missing or invalid _meta field " + GoText.quote(CLIENT_CAPABILITIES));
+            throw invalid("missing or invalid _meta field " + GoQuote.quote(CLIENT_CAPABILITIES));
         }
         return new Discovered("complete", Map.of("io.modelcontextprotocol/serverInfo", SELF), 0, "public", Versions.SERVED,
                 CAPABILITIES, catalog.instructions(instanceUrl));
@@ -240,12 +239,12 @@ record McpServer(Catalog catalog, String instanceUrl) {
     private RawJson prompt(Method.GetPrompt in) throws RpcException {
         Prompt prompt = catalog.prompt(in.name());
         if (prompt == null) {
-            throw invalid("unknown prompt " + GoText.quote(in.name()));
+            throw invalid("unknown prompt " + GoQuote.quote(in.name()));
         }
         String argument = in.arguments() == null ? null : in.arguments().get(prompt.argument().name());
         if (argument == null && prompt.argument().required()) {
-            throw invalid("invalid params: missing required argument " + GoText.quote(prompt.argument().name())
-                    + " for prompt " + GoText.quote(in.name()));
+            throw invalid("invalid params: missing required argument " + GoQuote.quote(prompt.argument().name())
+                    + " for prompt " + GoQuote.quote(in.name()));
         }
         String text = prompt.text().apply(argument == null ? "" : argument);
         return escaped(new PromptAnswer(List.of(new PromptMessage(new Text(text), "user"))));
@@ -254,7 +253,7 @@ record McpServer(Catalog catalog, String instanceUrl) {
     private RawJson tool(Method.CallTool in, ToolCall call) throws RpcException {
         Tool tool = catalog.tool(in.name());
         if (tool == null) {
-            throw invalid("unknown tool " + GoText.quote(in.name()));
+            throw invalid("unknown tool " + GoQuote.quote(in.name()));
         }
         try {
             byte[] answer = tool.answer(call, arguments(in.arguments()));

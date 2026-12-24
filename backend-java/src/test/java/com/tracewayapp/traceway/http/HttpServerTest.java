@@ -88,7 +88,7 @@ class HttpServerTest {
     @Test
     void whatFollowsAJsonValueMayPassTheLimit() throws IOException {
         assertEquals("a", json("{\"name\":\"a\"} and much more than twenty bytes"));
-        assertEquals("invalid character 'n' looking for beginning of value", json("name=a and much more than twenty bytes"));
+        assertEquals("invalid character 'a' in literal null (expecting 'u')", json("name=a and much more than twenty bytes"));
         assertEquals("http: request body too large", json("{\"name\":\"longer than twenty bytes\"}"));
     }
 

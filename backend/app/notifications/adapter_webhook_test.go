@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 type webhookHit struct {
@@ -173,4 +175,197 @@ func TestWebhookFailedRequestKeepsTheURLOutOfTheError(t *testing.T) {
 	if want := "webhook request failed: dial tcp: i/o timeout"; err.Error() != want {
 		t.Errorf("error = %q, want %q", err, want)
 	}
+}
+
+func TestWebhookPermanent4xxIsNotRetried(t *testing.T) {
+	respond := func(status int) error {
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+		defer receiver.Close()
+		return testWebhook(receiver.URL+"/hook").Send(context.Background(), Message{Subject: "s", Body: "b"})
+	}
+
+	var permanent *outbox.PermanentError
+	for _, status := range []int{
+		http.StatusBadRequest,
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusGone,
+		http.StatusUnprocessableEntity,
+	} {
+		if err := respond(status); !errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a permanent error", status, err)
+		}
+	}
+
+	for _, status := range []int{
+		http.StatusRequestTimeout,
+		http.StatusTooEarly,
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+	} {
+		err := respond(status)
+		if err == nil || errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a retryable error", status, err)
+		}
+	}
+}
+
+func TestWebhookSendsConfiguredHostHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header string
+		value  string
+		want   string
+	}{
+		{"custom_header", "Host", "hooks.example.com", "hooks.example.com"},
+		{"lowercase", "host", "hooks.example.com", "hooks.example.com"},
+		{"trimmed_with_port", "Host", " \thooks.example.com:8443 \t", "hooks.example.com:8443"},
+		{"ipv6_with_port", "Host", "[::1]:8443", "[::1]:8443"},
+		{"idna", "Host", "münchen.example", "xn--mnchen-3ya.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotHost string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotHost = r.Host
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			adapter := &WebhookAdapter{
+				URL:     srv.URL + "/hook",
+				Headers: map[string]string{tc.header: tc.value},
+			}
+			if err := adapter.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			if err := adapter.Send(context.Background(), Message{Subject: "alert"}); err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if gotHost != tc.want {
+				t.Errorf("Host = %q, want %q", gotHost, tc.want)
+			}
+		})
+	}
+
+	t.Run("whitespace_only_falls_back_to_url_host", func(t *testing.T) {
+		var gotHost string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotHost = r.Host
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		adapter := &WebhookAdapter{
+			URL:     srv.URL + "/hook",
+			Headers: map[string]string{"Host": " \t "},
+		}
+		if err := adapter.Validate(); err != nil {
+			t.Fatalf("Validate: %v", err)
+		}
+		if err := adapter.Send(context.Background(), Message{Subject: "alert"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		wantHost := strings.TrimPrefix(srv.URL, "http://")
+		if gotHost != wantHost {
+			t.Errorf("Host = %q, want %q", gotHost, wantHost)
+		}
+	})
+
+	t.Run("not_sent_on_cross_site_redirect", func(t *testing.T) {
+		var called atomic.Int32
+		var gotHost string
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			called.Add(1)
+			gotHost = r.Host
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer receiver.Close()
+		elsewhere := strings.Replace(receiver.URL, "127.0.0.1", "localhost", 1)
+		moved := httptest.NewServer(redirectTo(http.StatusTemporaryRedirect, elsewhere+"/hook"))
+		defer moved.Close()
+
+		adapter := &WebhookAdapter{
+			URL:     moved.URL + "/hook",
+			Headers: map[string]string{"Host": "hooks.example.com"},
+		}
+		if err := adapter.Send(context.Background(), Message{Subject: "moved"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		if called.Load() != 1 {
+			t.Fatalf("redirect receiver called %d times, want 1", called.Load())
+		}
+		wantHost := strings.TrimPrefix(elsewhere, "http://")
+		if gotHost == "hooks.example.com" || gotHost != wantHost {
+			t.Errorf("Host = %q, want redirect target host %q", gotHost, wantHost)
+		}
+	})
+
+	t.Run("rejects_duplicate_case_insensitive_host_headers", func(t *testing.T) {
+		var called atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			called.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		adapter := &WebhookAdapter{
+			URL: srv.URL + "/hook",
+			Headers: map[string]string{
+				"Host": "one.example",
+				"host": "two.example",
+			},
+		}
+		if err := adapter.Validate(); err == nil {
+			t.Error("Validate succeeded, want duplicate Host error")
+		}
+		var permanent *outbox.PermanentError
+		if err := adapter.Send(context.Background(), Message{Subject: "alert"}); !errors.As(err, &permanent) {
+			t.Errorf("Send = %v, want a permanent error", err)
+		}
+		if called.Load() != 0 {
+			t.Errorf("receiver called %d times, want 0", called.Load())
+		}
+	})
+
+	t.Run("rejects_invalid_host_header", func(t *testing.T) {
+		var called atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			called.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		for _, bad := range []string{
+			"not a host",
+			"hooks.example.com/path",
+			"user@hooks.example.com",
+			`bad"host`,
+			"<bad>",
+			":8080",
+			"hooks.example.com:abc",
+			"hooks.example.com\r\nX-Injected: 1",
+			"\r\n",
+		} {
+			adapter := &WebhookAdapter{
+				URL:     srv.URL + "/hook",
+				Headers: map[string]string{"Host": bad},
+			}
+			if err := adapter.Validate(); err == nil {
+				t.Errorf("Validate(%q) succeeded, want error", bad)
+			}
+			var permanent *outbox.PermanentError
+			if err := adapter.Send(context.Background(), Message{Subject: "alert"}); !errors.As(err, &permanent) {
+				t.Errorf("Send(%q) = %v, want a permanent error", bad, err)
+			}
+		}
+		if called.Load() != 0 {
+			t.Errorf("receiver called %d times, want 0", called.Load())
+		}
+	})
 }

@@ -3,6 +3,7 @@
 package db
 
 import (
+	"database/sql"
 	"strings"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
@@ -28,6 +29,24 @@ func initTelemetryDB() error {
 	}
 	TelemetryDB = telDB
 	config.Logf("SQLite telemetry database opened at %s (page cache: %d MB per connection, up to %d connections)", telemetryPath, telemetryCacheMB(), telemetryMaxOpenConns)
+	warnWithoutAutoVacuum(telDB, telemetryPath)
 
 	return nil
+}
+
+// Files created before createWithAutoVacuum existed have auto-vacuum off, and only
+// a full VACUUM can turn it on. That rewrites the file, so it is left to the operator.
+func warnWithoutAutoVacuum(d *sql.DB, path string) {
+	if path == ":memory:" {
+		return
+	}
+	var autoVacuum, freeBytes int64
+	err := d.QueryRow("SELECT auto_vacuum, freelist_count * page_size FROM pragma_auto_vacuum, pragma_freelist_count, pragma_page_size").Scan(&autoVacuum, &freeBytes)
+	if err != nil {
+		config.Logf("WARNING: could not read the free space of %s: %v", path, err)
+		return
+	}
+	if autoVacuum == 0 {
+		config.Logf("WARNING: %s was created without auto-vacuum, so the file does not shrink when retention deletes rows (%d MB unused now). Convert it once: https://docs.tracewayapp.com/server/sqlite#reclaiming-disk-space", path, freeBytes/(1024*1024))
+	}
 }

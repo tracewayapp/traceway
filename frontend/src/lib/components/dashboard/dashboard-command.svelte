@@ -16,7 +16,7 @@
 		Store,
 		ChartLine,
 		Check,
-		Building2
+		Boxes
 	} from '@lucide/svelte';
 
 	type LibraryDashboard = {
@@ -270,7 +270,7 @@
 							</div>
 							{#if currentOrgId !== null && org.id !== currentOrgId}
 								<span class="flex items-center gap-1 text-xs text-muted-foreground">
-									<Building2 class="h-3 w-3" />
+									<Boxes class="h-3 w-3" />
 									{m.dashboards_cmd_will_copy()}
 								</span>
 							{:else if applied}

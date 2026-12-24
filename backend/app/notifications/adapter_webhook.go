@@ -14,6 +14,11 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
+	"golang.org/x/net/http/httpguts"
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -42,7 +47,55 @@ func (a *WebhookAdapter) Validate() error {
 	if a.Method == "" {
 		a.Method = "POST"
 	}
+	if _, err := a.hostOverride(); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (a *WebhookAdapter) hostOverride() (string, error) {
+	var raw string
+	var found bool
+	for k, v := range a.Headers {
+		if !strings.EqualFold(k, "Host") {
+			continue
+		}
+		if found {
+			return "", fmt.Errorf("specify Host only once in webhook headers")
+		}
+		raw, found = v, true
+	}
+	if !found {
+		return "", nil
+	}
+
+	host := strings.Trim(raw, " \t")
+	if host == "" {
+		return "", nil
+	}
+
+	u, err := url.Parse("http://" + host)
+	if err != nil || u.Host != host || u.Hostname() == "" || strings.ContainsAny(u.Hostname(), `<>"]`) {
+		return "", fmt.Errorf("invalid webhook Host header")
+	}
+	if name := u.Hostname(); utf8.RuneCountInString(name) != len(name) {
+		if strings.HasPrefix(host, "[") {
+			return "", fmt.Errorf("invalid webhook Host header")
+		}
+		ascii, err := idna.Lookup.ToASCII(name)
+		if err != nil || ascii == "" {
+			return "", fmt.Errorf("invalid webhook Host header")
+		}
+		if port := u.Port(); port != "" {
+			host = ascii + ":" + port
+		} else {
+			host = ascii
+		}
+	}
+	if !httpguts.ValidHostHeader(host) {
+		return "", fmt.Errorf("invalid webhook Host header")
+	}
+	return host, nil
 }
 
 func (a *WebhookAdapter) Send(ctx context.Context, msg Message) error {
@@ -66,17 +119,36 @@ func (a *WebhookAdapter) Send(ctx context.Context, msg Message) error {
 		method = "POST"
 	}
 
+	hostOverride, err := a.hostOverride()
+	if err != nil {
+		return &outbox.PermanentError{Err: err}
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, webhookTimeout)
 	defer cancel()
 
 	target := a.URL
 	for redirects := 0; ; redirects++ {
-		resp, err := a.deliver(ctx, method, target, body)
+		resp, err := a.deliver(ctx, method, target, body, hostOverride)
 		if err != nil {
 			return err
 		}
 		if resp.StatusCode >= 400 {
-			return fmt.Errorf("webhook returned status %d", resp.StatusCode)
+			err := fmt.Errorf("webhook returned status %d", resp.StatusCode)
+			switch resp.StatusCode {
+			// The delivery carries a snapshot of the channel, so permanent 4xx
+			// rejections fail the same way on every retry. 408, 425, 429 and 5xx
+			// stay retryable.
+			case http.StatusBadRequest,
+				http.StatusUnauthorized,
+				http.StatusForbidden,
+				http.StatusNotFound,
+				http.StatusMethodNotAllowed,
+				http.StatusGone,
+				http.StatusUnprocessableEntity:
+				return &outbox.PermanentError{Err: err}
+			}
+			return err
 		}
 		next := resendTarget(resp)
 		if next == nil {
@@ -89,7 +161,7 @@ func (a *WebhookAdapter) Send(ctx context.Context, msg Message) error {
 	}
 }
 
-func (a *WebhookAdapter) deliver(ctx context.Context, method, target string, body []byte) (*http.Response, error) {
+func (a *WebhookAdapter) deliver(ctx context.Context, method, target string, body []byte, hostOverride string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create webhook request: %w", err)
@@ -98,7 +170,13 @@ func (a *WebhookAdapter) deliver(ctx context.Context, method, target string, bod
 	req.Header.Set("Content-Type", "application/json")
 
 	if origin, err := url.Parse(a.URL); err == nil && sameSite(req.URL.Hostname(), origin.Hostname()) {
+		if hostOverride != "" {
+			req.Host = hostOverride
+		}
 		for k, v := range a.Headers {
+			if strings.EqualFold(k, "Host") {
+				continue
+			}
 			req.Header.Set(k, v)
 		}
 

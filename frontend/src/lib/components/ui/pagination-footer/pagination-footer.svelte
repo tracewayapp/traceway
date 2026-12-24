@@ -2,6 +2,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Select from '$lib/components/ui/select';
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
+	import { getShellContext } from '$lib/shell-context';
 	import * as m from '$lib/paraglide/messages';
 
 	let {
@@ -52,10 +53,17 @@
 	}
 
 	const displayedPages = $derived(totalPages || 1);
+	const shell = getShellContext();
 </script>
 
 {#if totalItems > 0}
-	<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-2">
+	<div
+		data-pagination-footer
+		class={[
+			'flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pl-2',
+			shell?.floatingHelp ? 'pr-16' : 'pr-2'
+		]}
+	>
 		<div class="text-sm whitespace-nowrap text-muted-foreground">
 			{totalItems === 1
 				? m.shell_pagination_total_one({ count: totalItems, label: itemLabel })

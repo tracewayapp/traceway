@@ -21,7 +21,6 @@
 	import TableContainer from '$lib/components/traceway/table-container.svelte';
 	import { FilterBar, type FilterApply } from '$lib/components/traceway/filter-bar';
 	import { formatCost, formatCount } from '$lib/utils/ai-format';
-	import AiNavTabs from '$lib/components/ai/ai-nav-tabs.svelte';
 	import { TriangleAlert } from '@lucide/svelte';
 	import {
 		getTimeRangeFromPreset,
@@ -262,8 +261,6 @@
 			/>
 		{/snippet}
 	</PageHeader>
-
-	<AiNavTabs active="users" />
 
 	<FilterBar
 		search={searchQuery}

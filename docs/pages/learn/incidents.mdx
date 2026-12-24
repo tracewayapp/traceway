@@ -19,10 +19,10 @@ You need a monitor and a status page that includes it. [Monitors](/learn/monitor
 
 Incidents are managed per status page. The incident history of a status page lists every incident of the monitors on that page, and the incidents recorded on it by hand.
 
-1. Open **Monitors** in the sidebar and switch to the **Status Pages** tab. Only owners and admins see this tab.
+1. Open **Monitors > Status Pages** in the sidebar. Only owners and admins see it.
 2. In the row of your status page, click the **Incidents** icon. It is the first of the three icons at the end of the row.
 
-<img src="/incidents/status-pages-incidents-icon.png" alt="The Status Pages tab of the Monitors page with two status pages, Acme Payments and Acme Status. Each row ends with three icons: Incidents, Edit and Delete" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1848} height={728} decoding="async" fetchPriority="high" />
+<img src="/incidents/status-pages-incidents-icon.png" alt="The Status Pages page with two status pages, Acme Payments and Acme Status. Each row ends with three icons: Incidents, Edit and Delete" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2600} height={1280} decoding="async" fetchPriority="high" />
 
 The page **Incidents · &lt;status page name&gt;** opens with the newest incident first. An incident that a monitor opened shows the monitor's name under its title, and one that was recorded by hand shows **manual**. Each is marked **Ongoing** or **Resolved**.
 
@@ -64,11 +64,11 @@ A post-mortem is the internal write-up: what happened, why, and what you change.
 4. Click **Add tags**, type a tag such as `payments`, press Enter, and repeat for each tag. Then click **Apply Tags**.
 5. Click **Update Post-Mortem**. Nothing is saved before that, including the tags.
 
-<img src="/incidents/post-mortem-editor.png" alt="The post-mortem editor: the title Card payments failed after a provider certificate rotation, a row of pills with the linked incident and the tags payments, tls and provider, and the document with Summary, Impact and Timeline sections. Activity, Delete and Update Post-Mortem buttons are at the top right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1828} height={1254} decoding="async" loading="lazy" />
+<img src="/incidents/post-mortem-editor.png" alt="The post-mortem editor: the title Card payments failed after a provider certificate rotation, a row of pills with the linked incident and the tags payments, tls and provider, and the document with Summary, Impact and Timeline sections. Activity, Delete and Update Post-Mortem buttons are at the top right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2600} height={1600} decoding="async" loading="lazy" />
 
 The incident now shows **View post-mortem** in the incident history, and a **Post-mortem** link on the monitor's page.
 
-There are two other places to start one. Members who are not owners or admins do not see the Status Pages tab: they open the monitor and use **Write post-mortem** in its **Incidents** card. For a write-up that belongs to no incident, click **New Post-Mortem** on the **Post-Mortems** tab.
+There are two other places to start one. Members who are not owners or admins do not see **Status Pages**: they open the monitor and use **Write post-mortem** in its **Incidents** card. For a write-up that belongs to no incident, click **New Post-Mortem** under **Monitors > Post-Mortems**.
 
 ## Alternative: record an incident by hand
 
@@ -93,9 +93,9 @@ Only an incident recorded by hand has a **Delete** button. Deleting it removes t
 
 ### Find one again
 
-The **Post-Mortems** tab lists the documents of the current project. The search box matches titles, content and tags, so "certificate" finds the write-up even when the title never mentions it. Click a tag in the list to filter by it. Several tags narrow the list to the documents that carry all of them.
+**Monitors > Post-Mortems** lists the documents of the current project. The search box matches titles, content and tags, so "certificate" finds the write-up even when the title never mentions it. Click a tag in the list to filter by it. Several tags narrow the list to the documents that carry all of them.
 
-<img src="/incidents/post-mortems-tab.png" alt="The Post-Mortems tab of the Monitors page: a search box, and a table of two post-mortems with their tags, a Linked marker in the Incident column, and who updated them when" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1828} height={1028} decoding="async" loading="lazy" />
+<img src="/incidents/post-mortems-tab.png" alt="The Post-Mortems page: a search box, and a table of two post-mortems with their tags, a Linked marker in the Incident column, and who updated them when" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2600} height={1280} decoding="async" loading="lazy" />
 
 A post-mortem is only found in the project it was written in. Opened under another project, it answers "Post-mortem not found".
 
@@ -139,7 +139,7 @@ The probe's error message stays internal. You see it on the monitor's page, next
 
 | Place | What it shows |
 |---|---|
-| **Status Pages** tab, **Incidents** icon | The full history of one status page, with paging. The only place to rename incidents, post updates and record incidents by hand |
+| **Status Pages**, **Incidents** icon | The full history of one status page, with paging. The only place to rename incidents, post updates and record incidents by hand |
 | A monitor's page | The incidents of that monitor, with the error message and the post-mortem link |
 | [Organization Overview](/learn/organization-overview#monitors) | The incidents of every project in the organization |
 | The public status page | **Past Incidents**: titles and timelines only |
@@ -200,7 +200,7 @@ Incident titles, public updates and incidents recorded by hand are not open to t
 
 | What you see | Cause | Fix |
 |---|---|---|
-| No **Status Pages** tab | You are not an owner or admin of the organization | Ask one, or read the incidents on the monitor's page |
+| No **Status Pages** in the sidebar | You are not an owner or admin of the organization | Ask one, or read the incidents on the monitor's page |
 | No **Resolved** in the status dropdown | The incident is automatic and its monitor is still down | It resolves when the monitor recovers |
 | `Title is required.` | The title is empty. An incident recorded by hand and a post-mortem cannot be without one | Enter a title |
 | `Resolved at must not be before started at.` | The end time in **Record Incident** is earlier than the start | Correct one of the two times |

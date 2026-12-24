@@ -94,7 +94,7 @@ The modes, triggers and captures are set from the **Data Collection** page in th
 
 Create a React, Vue, Svelte or jQuery project. Traceway assigns **Web Performance** immediately, before the first upload. Connect your [browser SDK](/client/js-sdk) and let it collect traffic; an empty chart on a new project means there is no matching data yet. The aggregated metrics need browser SDK 2.0 or later (`@tracewayapp/frontend`, or the React, Vue, Svelte or jQuery wrapper of the same version); an app on the legacy 1.x SDK sends none, see the [migration guide](/client/js-sdk/migration).
 
-![Web Performance with real browser telemetry from a controlled storefront demo](/rum/dashboard.png)
+![The Web Performance dashboard of a demo storefront](/rum/dashboard.png)
 
 The dashboard brings together:
 
@@ -133,7 +133,7 @@ A page with no interaction has no INP sample, not a zero-millisecond interaction
 
 Open **Slow sessions** on a distribution widget. When an exemplar was retained, it links a poor observation to its session and may name the responsible element. Inspect the session's timeline, errors and network activity, then watch replay if a recording was captured.
 
-![A slow interaction opened in its session investigation](/rum/slow-session.png)
+![The session behind a slow interaction, with its attributes and replay](/rum/slow-session.png)
 
 Browser SDK 2.0.3 and later also say why an interaction was slow. An interaction has three parts: the **input delay**, while the click waited for other work on the main thread; the **processing**, while your event handlers ran; and the **presentation**, while the browser drew the result. The largest of the three is the `phase` of `browser.web_vital.attribution`, so a breakdown of poor INP by `phase` and `target` tells you whether to look at other scripts, at a handler, or at rendering. The INP event in a session's history adds the three durations and the file and function of the longest script that ran. A very long interaction is reported as it was: a paused debugger and a frozen page look the same to the browser, and the phases show which part held it.
 

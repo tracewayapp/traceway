@@ -125,10 +125,10 @@ try {
     await page.waitForURL((url) => !url.pathname.startsWith('/login'))
   })
 
-  await check('a browser project has Data Collection and Dashboards in the sidebar', async () => {
+  await check('a browser project has Data Collection and Metrics in the sidebar', async () => {
     await open('/issues')
     await sidebarLink('Data Collection').waitFor()
-    await sidebarLink('Dashboards').waitFor()
+    await sidebarLink('Metrics').waitFor()
     assert.equal(await sidebarLink('Data Collection').locator('svg.lucide-upload').count(), 1, 'the upload icon')
     await shot(page, 'sidebar-browser-project')
   })
@@ -203,7 +203,7 @@ try {
 
   await check('a backend project has no Data Collection entry', async () => {
     await open('/issues', backendProject.id)
-    await sidebarLink('Dashboards').waitFor()
+    await sidebarLink('Metrics').waitFor()
     assert.equal(await sidebarLink('Data Collection').count(), 0)
     await open('/data-collection', backendProject.id)
     await page.getByText('Remote collection settings are available for browser, Flutter, iOS and Android projects').waitFor()
@@ -310,7 +310,7 @@ try {
   await check('the Web Performance dashboard is one click away and charts the data', async () => {
     await open('/dashboards', project.id, '&preset=30m')
     const install = page.getByRole('button', { name: 'Add Web Performance Dashboard' })
-    const tab = page.getByRole('tab', { name: /Web Performance/ })
+    const tab = page.getByRole('heading', { name: /Web Performance/, level: 1 })
     await install.or(tab).first().waitFor()
     if (await install.isVisible()) {
       await shot(page, 'dashboards-empty')

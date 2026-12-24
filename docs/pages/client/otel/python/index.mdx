@@ -174,7 +174,7 @@ logger.info("order received", extra={"order.id": "ord_123"})
 
 ## Background Tasks
 
-For a cron job or queue worker, use `SpanKind.CONSUMER` to list the run in **Tasks**. A plain `start_as_current_span("my-job")` still appears in **Spans**.
+For a cron job or queue worker, use `SpanKind.CONSUMER` to list the run in **Tasks**. A plain `start_as_current_span("my-job")` still appears in **Traces**.
 
 In Python the kind is a keyword argument, not an options object:
 

@@ -215,6 +215,7 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.POST("/spans/series", middleware.UseAppAuth, middleware.RequireProjectAccess, SpanExplorerController.Series)
 	router.POST("/spans/distribution", middleware.UseAppAuth, middleware.RequireProjectAccess, SpanExplorerController.Distribution)
 	router.GET("/spans/traces/:traceId", middleware.UseAppAuth, middleware.RequireProjectAccess, SpanExplorerController.GetTrace)
+	router.GET("/spans/traces/:traceId/service-map", middleware.UseAppAuth, middleware.RequireProjectAccess, SpanExplorerController.GetTraceServiceMap)
 	router.GET("/spans/traces/:traceId/spans/:spanId/attributes", middleware.UseAppAuth, middleware.RequireProjectAccess, SpanExplorerController.GetSpanAttributes)
 
 	router.POST("/logs", middleware.UseAppAuth, middleware.RequireProjectAccess, LogController.List)
@@ -369,6 +370,10 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.GET("/organizations/:organizationId/overview/counts", middleware.UseAppAuth, middleware.RequireOrganizationAccess, middleware.Transactional, OrganizationOverviewController.Counts)
 	router.POST("/organizations/:organizationId/overview/incidents", middleware.UseAppAuth, middleware.RequireOrganizationAccess, middleware.Transactional, OrganizationOverviewController.Incidents)
 	router.GET("/organizations/:organizationId/overview/monitors", middleware.UseAppAuth, middleware.RequireOrganizationAccess, OrganizationOverviewController.Monitors)
+	router.POST("/organizations/:organizationId/overview/logs", middleware.UseAppAuth, middleware.RequireOrganizationAccess, OrganizationExploreController.Logs)
+	router.POST("/organizations/:organizationId/overview/logs/histogram", middleware.UseAppAuth, middleware.RequireOrganizationAccess, OrganizationExploreController.LogsHistogram)
+	router.POST("/organizations/:organizationId/overview/traces", middleware.UseAppAuth, middleware.RequireOrganizationAccess, OrganizationExploreController.Traces)
+	router.POST("/organizations/:organizationId/overview/service-map", middleware.UseAppAuth, middleware.RequireOrganizationAccess, OrganizationExploreController.ServiceMap)
 
 	router.GET("/organizations/:organizationId/incidents", middleware.UseAppAuth, middleware.RequireOrganizationAccess, middleware.Transactional, IncidentController.List)
 	router.GET("/organizations/:organizationId/incidents/:incidentId/updates", middleware.UseAppAuth, middleware.RequireOrganizationAccess, middleware.Transactional, IncidentController.ListUpdates)

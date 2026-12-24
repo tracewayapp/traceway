@@ -22,11 +22,11 @@ After that you ask your agent in plain language. The [example prompts](#example-
 
 Agent writes are refused for the whole organization until an owner or admin allows them.
 
-1. Open **Settings** at the bottom of the sidebar. Only owners and admins see it.
+1. Open the project picker at the top of the sidebar and click the gear next to your organization. Only owners and admins see it.
 2. Scroll to the **Agent Access** card.
 3. Switch on **Allow agent writes**.
 
-<img src="/agent-write-access/agent-access-off.png" alt="The Settings page scrolled to the Agent Access card. The Allow agent writes switch is off, and the Agent activity table below it lists writes from the Write CLI that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2720} height={1720} decoding="async" loading="lazy" />
+<img src="/agent-write-access/agent-access-off.png" alt="The organization settings scrolled to the Agent Access card. The Allow agent writes switch is off, and the Agent activity table below it lists writes from the Write CLI that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2720} height={1720} decoding="async" loading="lazy" />
 
 The change applies at once, and switching it off again stops every agent write immediately. Reading is not affected either way.
 
@@ -177,7 +177,7 @@ Ask for something small and harmless, such as marking an endpoint as expected-sl
 by design. Mark it as expected-slow at 1500 ms.
 ```
 
-Over MCP you can also type the request without the slash command. The agent tells you what it is about to change, makes the change, and reads it back. Then open **Settings > Agent Access**: the write is the first row of **Agent activity**.
+Over MCP you can also type the request without the slash command. The agent tells you what it is about to change, makes the change, and reads it back. Then open **Organization Settings > Agent Access**: the write is the first row of **Agent activity**.
 
 If the agent reports that the write was refused, the message says which of the layers stopped it. See [When a write is refused](#when-a-write-is-refused).
 
@@ -420,7 +420,7 @@ Three things have to agree before a write goes through. The server checks all th
 | Check | What it means | Who decides |
 |---|---|---|
 | **The credential can write** | A `traceway-write` login, a connection to `/mcp/write`, or a `tww_` token. A `traceway` login, the `/mcp` server and `twp_` tokens are read only, whatever your role. | The person logging in |
-| **The organization allows it** | **Allow agent writes** is on in Settings > Agent Access. | Organization owners and admins |
+| **The organization allows it** | **Allow agent writes** is on in Organization Settings > Agent Access. | Organization owners and admins |
 | **Your role allows it** | The agent acts as you. What the dashboard would refuse you, it refuses your agent. | Your role and per-project overrides |
 
 What each role's agent can do:
@@ -437,7 +437,7 @@ A per-project role override counts the same way as in the dashboard: a member wh
 
 A script, a CI job or an agent running without a browser logs in with a token instead. In **Account > Personal Access Tokens**, click **New Token** and set **Access** to **Read and write**:
 
-<img src="/agent-write-access/write-token-dialog.png" alt="The New Token dialog on the Account page with Access set to Read and write, a 'Write tokens change shared data' warning, and Expiration set to 30 days" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2200} height={1600} decoding="async" loading="lazy" />
+<img src="/agent-write-access/write-token-dialog.png" alt="The New Token dialog on the Personal Access Tokens page with Access set to Read and write, a 'Write tokens change shared data' warning, and Expiration set to 30 days" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2200} height={1600} decoding="async" loading="lazy" />
 
 Write tokens start with `tww_`, so they stand out in logs and secret scanners, and they must expire within 90 days. Read tokens start with `twp_` and are the default. The token is shown once.
 
@@ -473,7 +473,7 @@ A refusal is a decision, not an error to work around. The agent reports the mess
 |---|---|---|
 | `Agent write access is turned off for this organization` | Step 1 is not done for the organization that owns the project | An owner or admin switches on **Allow agent writes** |
 | `This credential is read-only` | The agent is using a `traceway` login, a `twp_` token, or a read login stored in `traceway-write` | Log in with `traceway-write login`, or create a **Read and write** token |
-| `Your role in this project is read-only` | Your own role cannot make this change | An owner or admin changes your role in **Settings > Team Members** |
+| `Your role in this project is read-only` | Your own role cannot make this change | An owner or admin changes your role in **Organization Settings > Team Members** |
 | `This endpoint is not available to personal access tokens, the CLI, or MCP clients` | The action is [not open to agents](#what-an-agent-cannot-change) | Do it in the dashboard |
 | `write_required` | A write command was run in the read-only `traceway` CLI | Use `traceway-write` |
 | `refusing to perform mutation without confirmation` | A write ran outside a terminal without consent | Pass `--yes` |

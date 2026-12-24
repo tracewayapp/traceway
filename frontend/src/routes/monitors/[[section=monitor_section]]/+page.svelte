@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { getErrorMessage } from '$lib/utils/errors';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { api } from '$lib/api';
 	import { formatDurationMs } from '$lib/utils/formatters';
 	import * as Table from '$lib/components/ui/table';
@@ -8,7 +8,6 @@
 	import { TracewayTableHeader } from '$lib/components/ui/traceway-table-header';
 	import { TableEmptyState } from '$lib/components/ui/table-empty-state';
 	import InfoCallout from '$lib/components/traceway/info-callout.svelte';
-	import PageTabs from '$lib/components/traceway/page-tabs.svelte';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
 	import TableContainer from '$lib/components/traceway/table-container.svelte';
 	import {
@@ -19,9 +18,9 @@
 	} from '$lib/components/traceway/filter-bar';
 	import CheckStatusBadge from '$lib/components/synthetics/check-status-badge.svelte';
 	import MonitorTypeBadge from '$lib/components/synthetics/monitor-type-badge.svelte';
-	import MonitorSheet from './monitor-sheet.svelte';
-	import StatusPagesTab from './status-pages-tab.svelte';
-	import PostMortemsTab from './post-mortems-tab.svelte';
+	import MonitorSheet from '../monitor-sheet.svelte';
+	import StatusPagesTab from '../status-pages-tab.svelte';
+	import PostMortemsTab from '../post-mortems-tab.svelte';
 	import { browser } from '$app/environment';
 	import { page } from '$app/state';
 	import { projectsState } from '$lib/state/projects.svelte';
@@ -29,8 +28,10 @@
 	import { monitorsState, type CheckOverview } from '$lib/state/monitors.svelte';
 	import { createRowClickHandler } from '$lib/utils/navigation';
 	import { resolve } from '$app/paths';
+	import { Button } from '$lib/components/ui/button';
+	import { Plus } from '@lucide/svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
-	import { updateUrl, setTabParam } from '$lib/utils/url-params';
+	import { updateUrl } from '$lib/utils/url-params';
 	import { uptimeClass } from '$lib/utils/uptime';
 	import {
 		getSortState,
@@ -56,7 +57,7 @@
 	let statusPagesTab = $state<{ openCreate: () => void } | null>(null);
 	let postMortemsTab = $state<{ openCreate: () => void } | null>(null);
 
-	const TABS = $derived([
+	const SECTIONS = $derived([
 		{ value: 'monitors', label: m.monitors_tab_monitors() },
 		...(projectsState.canManageCurrentProject
 			? [{ value: 'status-pages', label: m.monitors_tab_status_pages() }]
@@ -77,16 +78,20 @@
 	});
 
 	const activeTab = $derived.by(() => {
-		const tab = page.url.searchParams.get('tab') || 'monitors';
-		return TABS.some((t) => t.value === tab) ? tab : 'monitors';
+		const section = page.params.section ?? 'monitors';
+		return SECTIONS.some((t) => t.value === section) ? section : 'monitors';
 	});
 
-	function setTab(tab: string) {
-		setTabParam(tab, { clear: tab === 'monitors' ? [] : ['search'] });
-		if (tab === 'monitors') {
-			loadData(false);
-		}
-	}
+	// The sections share this component, so moving between them does not mount it again.
+	let loadedTab = untrack(() => activeTab);
+	$effect(() => {
+		const tab = activeTab;
+		untrack(() => {
+			if (tab === loadedTab) return;
+			loadedTab = tab;
+			if (tab === 'monitors') loadData(false);
+		});
+	});
 
 	const newAction = $derived.by(() => {
 		if (activeTab === 'monitors') {
@@ -249,15 +254,16 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title={m.monitors_page_title()} />
-
-	<PageTabs
-		tabs={TABS}
-		{activeTab}
-		onTabChange={setTab}
-		actionLabel={newAction?.label}
-		onAction={newAction?.onclick}
-	/>
+	<PageHeader title={SECTIONS.find((s) => s.value === activeTab)?.label ?? ''}>
+		{#snippet actions()}
+			{#if newAction}
+				<Button size="sm" variant="success" onclick={newAction.onclick}>
+					<Plus class="mr-2 h-4 w-4" />
+					{newAction.label}
+				</Button>
+			{/if}
+		{/snippet}
+	</PageHeader>
 
 	<InfoCallout>{tabDescriptions[activeTab]}</InfoCallout>
 

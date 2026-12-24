@@ -25,7 +25,7 @@ Spans are classified by **kind and attributes**, not by whether they're a root s
 
 Order matters most for `gen_ai.*`, which is checked last. A `CONSUMER` span carrying `gen_ai.*` becomes a Task, and a request span carrying `gen_ai.*` becomes an Endpoint. Neither shows up on AI Traces. Put every model call on its own child span so rule 5 is the one that matches it.
 
-> A job started with the default `INTERNAL` kind appears in **Spans**. Use `SpanKind.CONSUMER` for a queue worker or set `console.command` on a root INTERNAL command span to also list it under **Tasks**.
+> A job started with the default `INTERNAL` kind appears in **Traces**. Use `SpanKind.CONSUMER` for a queue worker or set `console.command` on a root INTERNAL command span to also list it under **Tasks**.
 
 "HTTP attributes" means at least one of `http.request.method`, `http.method`, `http.route` or `url.path`. Nothing else counts, so a span carrying only `url.full`, `http.target` or `server.address` is not treated as an HTTP entry point.
 

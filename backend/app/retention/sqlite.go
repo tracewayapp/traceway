@@ -138,8 +138,8 @@ func reclaimTelemetryDisk(ctx context.Context) {
 		}
 		return
 	}
+	freeTelemetryPages(ctx)
 	for _, stmt := range []string{
-		"PRAGMA incremental_vacuum",
 		"PRAGMA optimize",
 		"PRAGMA wal_checkpoint(TRUNCATE)",
 	} {
@@ -150,6 +150,57 @@ func reclaimTelemetryDisk(ctx context.Context) {
 			traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: telemetry maintenance %q failed: %w", stmt, err))
 		}
 	}
+}
+
+const (
+	vacuumPagesPerWrite = 1000
+	// A writer waiting for the lock sleeps up to 100ms between tries, so a
+	// shorter pause could keep ingest out until its busy timeout.
+	vacuumPause = 150 * time.Millisecond
+)
+
+// freeTelemetryPages moves the pages that deletes left unused out of the SQLite
+// file, a few megabytes per write transaction so ingest can write in between. The
+// file itself shrinks at the next checkpoint. It frees nothing in a file that was
+// created without auto-vacuum.
+func freeTelemetryPages(ctx context.Context) {
+	ctx, span := traceway.StartSpan(ctx, "incremental_vacuum")
+	defer span.End()
+	ctx = traceway.WithoutStatementSpans(ctx)
+
+	for {
+		freed, err := vacuumPages(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: telemetry incremental_vacuum failed: %w", err))
+			}
+			return
+		}
+		if freed < vacuumPagesPerWrite {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(vacuumPause):
+		}
+	}
+}
+
+// vacuumPages frees up to vacuumPagesPerWrite pages and returns how many it freed.
+// The pragma frees one page per result row, so it has to be read to the end; Exec
+// would stop after the first.
+func vacuumPages(ctx context.Context) (int, error) {
+	rows, err := db.TelemetryDB.QueryContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", vacuumPagesPerWrite))
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	freed := 0
+	for rows.Next() {
+		freed++
+	}
+	return freed, rows.Err()
 }
 
 // histogramMinuteWindow is how long histogram rows stay at minute grain before the

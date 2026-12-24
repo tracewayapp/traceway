@@ -1,11 +1,9 @@
+//! Crashes of iOS and Dart apps, symbolicated with the debug files uploaded for their build.
+
 use super::*;
-use addr2line::gimli::{DwarfSections, EndianSlice, RunTimeEndian, SectionId};
+use addr2line::gimli::EndianSlice;
 use cache::{Artifact, Fail};
-use object::{
-    Object, ObjectSection, ObjectSegment, ObjectSymbol,
-    read::macho::{FatArch, MachOFatFile32},
-};
-use std::borrow::Cow;
+use object::{Object, ObjectSegment, ObjectSymbol};
 
 #[derive(Default)]
 pub struct Upload {
@@ -48,39 +46,10 @@ fn ios_key(project: &str, id: &str) -> String {
 fn dart_key(project: &str, id: &str, arch: &str) -> String {
     format!("dartsymbols/{project}/{id}-{arch}.symbols")
 }
-fn slices(data: &[u8]) -> object::Result<Vec<&[u8]>> {
-    if data.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) {
-        MachOFatFile32::parse(data)?
-            .arches()
-            .iter()
-            .map(|a| a.data(data))
-            .collect()
-    } else {
-        Ok(vec![data])
-    }
-}
-fn uuid(slice: &[u8]) -> Option<String> {
-    object::File::parse(slice)
-        .ok()?
-        .mach_uuid()
-        .ok()?
-        .map(hex::encode)
-}
-pub fn macho(data: &[u8]) -> bool {
-    matches!(
-        data.get(..4),
-        Some(
-            [0xfe, 0xed, 0xfa, 0xce | 0xcf]
-                | [0xce | 0xcf, 0xfa, 0xed, 0xfe]
-                | [0xca, 0xfe, 0xba, 0xbe]
-                | [0xbe, 0xba, 0xfe, 0xca]
-        )
-    )
-}
 pub fn ios(project: &str, file: &str, data: &[u8]) -> Result<()> {
-    let ids = super::macho::uuids(data)
-        .map_err(|e| validation(&format!("{file} is not a valid dSYM: {e}")))?;
-    for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
+    let ids =
+        binary::uuids(data).map_err(|e| validation(&format!("{file} is not a valid dSYM: {e}")))?;
+    for id in ids {
         write(&ios_key(project, &id), data)?
     }
     Ok(())
@@ -101,7 +70,8 @@ impl Upload {
             ));
         }
         let arch=architecture(token).ok_or_else(||err(400,&format!("invalid arch {token:?} for {file}; expected an architecture token like arm64, x64, arm, or ia32")))?;
-        let note = super::elf::read_build_id(data)
+        let note = binary::elf(data)
+            .and_then(|elf| binary::check(&elf).map(|()| binary::build_id(&elf)))
             .map_err(|e| validation(&format!("{file} is not a valid Dart symbols file: {e}")))?;
         let mut id = normalize(&self.debug_id);
         let note = normalize(&note);
@@ -169,27 +139,14 @@ fn dart_path(path: &str) -> String {
 }
 
 fn compile(file: &object::File, image: debug::Image) -> std::result::Result<Vec<u8>, String> {
-    let endian = if file.is_little_endian() {
-        RunTimeEndian::Little
-    } else {
-        RunTimeEndian::Big
-    };
-    let sections = DwarfSections::load(|section: SectionId| {
-        file.section_by_name(section.name())
-            .map_or(Ok(Cow::Borrowed(&[][..])), |s| s.uncompressed_data())
-    })
-    .map_err(|e: object::Error| format!("reading DWARF: {e}"))?;
-    let mut dwarf = sections.borrow(|s| EndianSlice::new(s, endian));
+    let sections = binary::dwarf(file)?;
+    let endian = binary::endian(file);
+    let mut dwarf = sections.borrow(|section| EndianSlice::new(section, endian));
     debug::build(&mut dwarf, image)
 }
 /// The index of one dSYM slice, that of the build `id` names.
 pub fn ios_index(data: &[u8], id: &str) -> std::result::Result<Vec<u8>, String> {
-    let slices = slices(data).map_err(|e| format!("reading Mach-O: {e}"))?;
-    let slice = slices
-        .into_iter()
-        .find(|slice| uuid(slice).as_deref() == Some(id))
-        .ok_or("no slice of this build in the dSYM")?;
-    let file = object::File::parse(slice).map_err(|e| format!("not a Mach-O file: {e}"))?;
+    let file = binary::slice(data, id)?;
     let text = file
         .segments()
         .find(|s| s.name().ok().flatten() == Some("__TEXT"))
@@ -205,7 +162,7 @@ pub fn ios_index(data: &[u8], id: &str) -> std::result::Result<Vec<u8>, String> 
     )
 }
 pub fn dart_index(data: &[u8]) -> std::result::Result<Vec<u8>, String> {
-    let file = object::File::parse(data).map_err(|e| format!("not an ELF file: {e}"))?;
+    let file = binary::elf(data)?;
     let mut bases = [0; 2];
     for symbol in file.symbols() {
         match symbol.name() {
@@ -214,7 +171,7 @@ pub fn dart_index(data: &[u8]) -> std::result::Result<Vec<u8>, String> {
             _ => {}
         }
     }
-    let id = super::elf::read_build_id(data)?;
+    let id = binary::build_id(&file);
     compile(
         &file,
         debug::Image {

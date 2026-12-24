@@ -5,15 +5,13 @@ use crate::http::{
     scope::blocking,
 };
 use axum::{extract::State, routing::post};
+mod binary;
 mod cache;
 mod debug;
 pub mod dwarf;
-mod dwarf_check;
-mod elf;
 mod flat;
 mod form;
 mod jsstack;
-mod macho;
 mod mapfile;
 mod r8;
 mod scopes;
@@ -299,7 +297,7 @@ impl dwarf::Upload {
         if bytes.len() > 200 << 20 {
             return Err(err(400, &format!("File {file} exceeds 200MB limit")));
         }
-        if dwarf::macho(bytes) {
+        if binary::is_macho(bytes) {
             dwarf::ios(project, file, bytes)?;
             return Ok(true);
         }

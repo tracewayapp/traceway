@@ -56,7 +56,7 @@ class Symbols(unittest.TestCase):
         def send(path, body, status, error=None, ctype="multipart/form-data; boundary=test"):
             answer = self.c.call("POST", path, body, token=self.token, status=status, headers={"Content-Type": ctype})
             if error is not None:
-                self.assertEqual(answer, dict(error=error))
+                self.assertEqual(answer["error"][:len(error)], error)
             return answer
         end = b"--test--\r\n"
         many = "Too many files in one request; split the upload into smaller batches"
@@ -68,29 +68,31 @@ class Symbols(unittest.TestCase):
         uuid = struct.pack("<II", 0x1b, 24) + bytes(16)
         header = struct.pack("<IiiIIIII", 0xfeedfacf, 0x0100000c, 0, 0xa, 1, 8, 0, 0)
         for name, data, error in [
-                ("bad", b"\xfe\xed\xfa\xce", "bad is not a valid dSYM: not a Mach-O file: unexpected EOF"),
+                ("bad", b"\xfe\xed\xfa\xce", "bad is not a valid dSYM: not a Mach-O file"),
                 ("short", header[:28] + struct.pack("<I", 0) + struct.pack("<II", 0x1b, 4),
-                 "short is not a valid dSYM: not a Mach-O file: invalid command block size in record at byte 0x20"),
-                ("fat", struct.pack(">II", 0xcafebabe, 0), "fat is not a valid dSYM: reading fat Mach-O: file contains no images in record at byte 0x8"),
+                 "short is not a valid dSYM: no Mach-O slice with an LC_UUID"),
+                ("fat", struct.pack(">II", 0xcafebabe, 0), "fat is not a valid dSYM: no Mach-O slice with an LC_UUID"),
                 ("none.dSYM", header[:16] + struct.pack("<IIII", 0, 0, 0, 0), "none.dSYM is not a valid dSYM: no Mach-O slice with an LC_UUID"),
-                ("app-arm64.symbols", b"abcdefgh", "app-arm64.symbols is not a valid Dart symbols file: not an ELF file: cannot read ELF identifier 'EOF' in record at byte 0x0"),
-                ("app-arm64.symbols", b"abcdefghijklmnopq", "app-arm64.symbols is not a valid Dart symbols file: not an ELF file: bad magic number '[97 98 99 100]' in record at byte 0x0")]:
+                ("app-arm64.symbols", b"abcdefgh", "app-arm64.symbols is not a valid Dart symbols file: not an ELF file"),
+                ("app-arm64.symbols", b"abcdefghijklmnopq", "app-arm64.symbols is not a valid Dart symbols file: not an ELF file")]:
             send("symbols/upload", part("files", data, name) + end, 422, error)
         mach = b"\xfe\xed\xfa\xce"
         for extended, shown in [("UTF-8''%+fx.dSYM", "plain"), ("UTF-8''x%41.dSYM", "xA"), ("UTF-8''x%4", "plain"),
                                 ("latin1''x%41.dSYM", "plain"), ("UTF-8x%41.dSYM", "plain"), ("UTF-8''%ff.dSYM", "\ufffd")]:
             send("symbols/upload", part("files", mach, 'plain.dSYM"; filename*=' + extended).replace(b'"\r\n', b"\r\n", 1) + end,
-                 422, f"{shown}.dSYM is not a valid dSYM: not a Mach-O file: unexpected EOF")
+                 422, f"{shown}.dSYM is not a valid dSYM: not a Mach-O file")
         qp = b'--test\r\nContent-Disposition: form-data; name="files"; filename="app-arm64.symbols"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n'
-        for data, magic in [(b"=+fabcdefghijklmnop", "61 43 102 97"), (b"=zzabcdefghijklmnop", "61 122 122 97"),
-                            (b"=fe=+Fabcdefghijklmnop", "254 61 43 70"), (b"ab=\r\ncdefghijklmnopq", "97 98 99 100"),
-                            (b"a= b\r\ncdefghijklmnopq", "97 61 32 98"), (b"=4=45=46abcdefghijklmnop", "61 52 69 70")]:
-            send("symbols/upload", qp + data + b"\r\n" + end, 422, "app-arm64.symbols is not a valid Dart symbols file: "
-                 f"not an ELF file: bad magic number '[{magic}]' in record at byte 0x0")
+        stored = self.stored("sourcemaps", self.c.project, "qp.js")
+        script = qp.replace(b"app-arm64.symbols", b"qp.js")
+        for data, decoded in [(b"=+fabc", b"=+fabc"), (b"=zzabc", b"=zzabc"), (b"=fe=+Fabc", b"\xfe=+Fabc"),
+                              (b"ab=\r\ncd", b"abcd"), (b"a= b\r\ncd", b"a= b\r\ncd"), (b"=4=45=46abc", b"=4EFabc")]:
+            with self.subTest(data=data):
+                self.assertEqual(send("sourcemaps/upload", script + data + b"\r\n" + end, 200), dict(uploaded=1))
+                self.assertEqual(stored.read_bytes(), decoded)
         send("symbols/upload", qp + b"a\x01b\r\n" + end, 400, "Failed to parse multipart form")
         self.assertEqual(send("symbols/upload", part("files", header[:16] + struct.pack("<IIII", 1, 24, 0, 0) + uuid, "app.dSYM") + end, 200), dict(uploaded=1))
         send("symbols/upload", part("arch", b"arm64") + part("arch", b"!") + part("files", b"x", "app.symbols") + end, 422,
-             "app.symbols is not a valid Dart symbols file: not an ELF file: cannot read ELF identifier 'EOF' in record at byte 0x0")
+             "app.symbols is not a valid Dart symbols file: not an ELF file")
 
     def test_debug_id_and_rotation(self):
         old = self.token

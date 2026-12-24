@@ -16,7 +16,7 @@ import com.tracewayapp.traceway.middleware.Transactional;
 
 /**
  * The projects domain. Routes are registered exactly as {@code controllers/routes.go} registers them (same paths, same
- * middleware chains); {@code Stub.todo} marks a handler not ported yet.
+ * middleware chains).
  */
 public final class ProjectsModule implements Module {
     @Override

@@ -42,9 +42,9 @@ class EmbeddedMetricStoreTest {
     @TempDir
     Path directory;
     private final Storage storage;
+    private final UUID project = UUID.randomUUID();
     private TelemetryDatabase databases;
     private MetricStore store;
-    private final UUID project = UUID.randomUUID();
 
     EmbeddedMetricStoreTest(Storage storage) {
         this.storage = storage;

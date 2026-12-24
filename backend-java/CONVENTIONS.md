@@ -24,7 +24,7 @@ same suite with `SERVER=<scratch>/traceway`. Run one suite at a time (memory is 
 com.tracewayapp.traceway
   Main                 startup order of cmd/run.go
   app/                 Module, Modules (the one list of modules), CoreModule (static files, /health, /version),
-                       Bootstrap (BOOTSTRAP_FILE), StatusDomains, Stub
+                       Bootstrap (BOOTSTRAP_FILE), StatusDomains
   http/                Jetty server, Router (gin semantics), Ctx (gin.Context), RequestBody, binding/
   json/                GoJson (encoding/json + gin), @OmitEmpty, @Nullable
   monitoring/          self-monitoring: Monitoring (the API every domain calls), request and statement spans, reporters
@@ -45,9 +45,8 @@ file, middleware and worker with its owning domain and status: update your rows 
 
 ## Routes
 
-`routes.go` is already ported: every route is registered in its domain's `*Module.routes` with the exact Go middleware
-chain, and `Stub.todo("Controller.Method")` stands in for each handler not ported yet. Porting a handler means
-replacing the stub with a method reference; never change the path or the chain unless Go changes it.
+Every route of `routes.go` is registered in its domain's `*Module.routes` with the exact Go middleware chain. Never
+change a path or a chain unless Go changes it.
 
 ```java
 // telemetry/TelemetryModule.java
@@ -157,11 +156,11 @@ public interface SavedFilterRepository {
 - **Main database (SQLite and PostgreSQL)**: one `Sql*` implementation, as Go keeps its pg and sqlite copies
   byte-identical. Use JDBI named parameters (`:name`, same as lit); branch on `Db.mainDialect()` only where the SQL
   really differs (`pg_advisory_xact_lock`, `FOR UPDATE`). `Optional` for single rows (lit's nil), lists never null.
-- **Telemetry**: one implementation per store, registered by `Db.storage()`:
-  `SqliteXxxRepository` (`Db.telemetry()`), `DuckDbXxxRepository` (`Db.telemetry()`, bulk writes with an Appender from
-  `Db.duckDb().connect()`), `ClickHouseXxxRepository` (`Db.clickhouse()`: `query(sql, params)` with `{name:Type}`
-  placeholders returns JSONEachRow nodes, `insertJsonRows(table, rows, settings)`; transient errors are
-  `ClickHouseException.transient_()` → 503 at ingest).
+- **Telemetry**: `EmbeddedXxx` serves SQLite and DuckDB (`Db.telemetry()`), `ClickHouseXxx` serves ClickHouse
+  (`Db.clickhouse()`); a module registers both by `Db.storage()`, and `RepositoryRegistrationTest` fails when a store has
+  none. What the embedded stores spell differently belongs in `EmbeddedDialect`; rows are written through `RowWriter`
+  (statements on SQLite, an Appender that skips and counts refused rows on DuckDB), upserts through
+  `EmbeddedInserts.run`. Annotate a test with `@OnEmbeddedStores` to run it on both.
 - Rows map to records by constructor (`created_at` fills `createdAt`); every component needs a column. Columns typed
   `Instant`, `UUID`, `List<String>` (JSON text, Go `StringSlice`) and `Map<String,String>` map automatically.
 - Stored formats must stay readable by the Go server: an `Instant` argument is written as Go's `time.Time.String()`

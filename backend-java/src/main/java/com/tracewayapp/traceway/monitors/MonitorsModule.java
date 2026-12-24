@@ -3,7 +3,6 @@ package com.tracewayapp.traceway.monitors;
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.app.StatusDomains;
-import com.tracewayapp.traceway.app.Stub;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
 import com.tracewayapp.traceway.config.Storage;
@@ -29,7 +28,7 @@ import static com.tracewayapp.traceway.monitors.api.Refusal.answered;
 
 /**
  * The monitors domain. Routes are registered exactly as {@code controllers/routes.go} registers them (same paths, same
- * middleware chains); {@code Stub.todo} marks a handler not ported yet.
+ * middleware chains).
  */
 public final class MonitorsModule implements Module {
     private Synthetics synthetics;

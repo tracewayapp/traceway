@@ -108,7 +108,21 @@ class HttpServerTest {
         }
         assertEquals("HTTP/1.1 501 Not Implemented" + REFUSAL + "Unsupported transfer encoding",
                 exchange("POST /body HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n"));
-        assertEquals("HTTP/1.1 400 Bad Request" + REFUSAL + "400 Bad Request", exchange(get("/%zz")));
+        for (String line : List.of("GET /%zz HTTP/1.1", "GET  / HTTP/1.1", "GET /  HTTP/1.1", "GET / http/1.1", "\r\nGET / HTTP/1.1")) {
+            assertEquals("HTTP/1.1 400 Bad Request" + REFUSAL + "400 Bad Request", exchange(line + "\r\nHost: x\r\n\r\n"), line);
+        }
+        assertTrue(exchange("GET / HTTP/3.0\r\nHost: x\r\n\r\n").startsWith("HTTP/1.1 505 "));
+    }
+
+    @Test
+    void judgesTheWholeHead() {
+        String line = "GET / HTTP/1.1\r\n";
+        assertEquals(RequestHead.MISSING_HOST, RequestHead.refused(line + "Host : x\r\n\r\n"));
+        assertEquals(RequestHead.MALFORMED_HOST, RequestHead.refused(line + "Bad Header: 1\r\nHost: a b\r\n\r\n"));
+        assertEquals(RequestHead.BAD_REQUEST, RequestHead.refused(line + "Host: x\r\n: 1\r\n\r\n"));
+        assertEquals(RequestHead.BAD_REQUEST, RequestHead.refused(line + "Host: x\r\nno colon\r\n\r\n"));
+        assertEquals(RequestHead.BAD_REQUEST, RequestHead.refused(line + " short\r\n\r\n"));
+        assertEquals(RequestHead.TOO_LARGE, RequestHead.refused(line + " " + "x".repeat(90) + "\r\n\r\n"));
     }
 
     @Test
@@ -121,12 +135,21 @@ class HttpServerTest {
     }
 
     @Test
+    void anExpectationWithoutABodyKeepsTheConnection() throws IOException {
+        String expecting = "GET /path/a HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n\r\n";
+        String answers = exchange(expecting + expecting);
+        assertEquals(3, answers.split("HTTP/1.1 200 OK", -1).length, answers);
+        assertFalse(answers.contains("Connection: close"), answers);
+    }
+
+    @Test
     void framesLikeGo() throws IOException {
         assertTrue(exchange("GET /path/a HTTP/1.0\r\n\r\n").startsWith("HTTP/1.0 200 OK\r\n"));
         assertTrue(exchange(get("/path/" + "a".repeat(2047))).contains("\r\nContent-Length: 2048\r\n"));
         String large = exchange(get("/path/" + "a".repeat(2048)));
         assertTrue(large.contains("\r\nTransfer-Encoding: chunked\r\n"), large);
         assertFalse(large.contains("Content-Length"), large);
+        assertTrue(large.contains("\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n"), large);
         String cutShort = exchange("POST /body HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{");
         assertFalse(cutShort.contains("Connection: close"), cutShort);
     }

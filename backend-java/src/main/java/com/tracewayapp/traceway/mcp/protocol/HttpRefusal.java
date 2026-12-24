@@ -31,6 +31,7 @@ final class HttpRefusal extends Exception {
         if (contentType.startsWith("text/")) {
             c.header("X-Content-Type-Options", "nosniff");
         }
-        c.data(status, contentType, body);
+        c.status(status);
+        c.write(body);
     }
 }

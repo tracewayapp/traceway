@@ -378,8 +378,11 @@ public final class Ctx {
         render(code, "text/plain; charset=utf-8", text.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** {@code c.Data}. */
+    /** {@code c.Data}, which declares its length. */
     public void data(int code, String contentType, byte[] data) {
+        if (bodyAllowed(code) && data.length > 0) {
+            responseHeaders.set("Content-Length", Integer.toString(data.length));
+        }
         render(code, contentType, data);
     }
 

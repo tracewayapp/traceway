@@ -5,7 +5,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Pattern;
 import org.eclipse.jetty.http.HttpCompliance;
 import org.eclipse.jetty.http.HttpException;
 import org.eclipse.jetty.http.HttpField;
@@ -31,10 +30,10 @@ import org.eclipse.jetty.util.BufferUtil;
  * initializer: it would undo what they stored.
  */
 final class GoConnection extends HttpConnection {
-    private static final Pattern HOST = Pattern.compile("[0-9A-Za-z!$%&()*+,\\-.:;=\\['\\]_~]*");
-    private static final String BAD_HOST = "malformed Host header";
+    private static final String BARE_LF = HttpCompliance.Violation.LF_CHUNK_TERMINATION.getDescription();
     private static final Set<String> BAD_TRAILERS = Set.of("content-length", "trailer", "transfer-encoding");
     private static final String REFUSAL_HEADERS = "\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n";
+    private static final String CLOSED_AND_CHUNKED = "\r\nConnection: close\r\nTransfer-Encoding: chunked";
     private static final String LENGTH_LINE = "\r\nContent-Length: ";
 
     /** An answer whose head is written as it stands here. */
@@ -58,6 +57,12 @@ final class GoConnection extends HttpConnection {
     private int encodings;
     private boolean badTrailer;
     private String bodyError;
+    private HttpField expectation;
+    private boolean hasBody;
+    /** Old clients send a line break after the body of a POST, which Go skips and Jetty does too. */
+    private boolean afterPost;
+    /** The buffer that starts with the head of the request being read; null when the head came in pieces. */
+    private ByteBuffer head;
     private Verbatim verbatim;
     private Length length;
 
@@ -95,6 +100,11 @@ final class GoConnection extends HttpConnection {
         return bodyError == null ? "unexpected EOF" : bodyError;
     }
 
+    /** Whether the client lets the connection be used again. */
+    boolean persistent() {
+        return getGenerator().isPersistent();
+    }
+
     /** The answer the server gives by itself to the current request, or null. */
     Verbatim verbatim() {
         return verbatim;
@@ -111,6 +121,7 @@ final class GoConnection extends HttpConnection {
     @Override
     protected HttpStreamOverHTTP1 newHttpStream(String method, String uri, HttpVersion version) {
         target = uri;
+        afterPost = method.equals("POST");
         return super.newHttpStream(method, "/", version);
     }
 
@@ -139,17 +150,12 @@ final class GoConnection extends HttpConnection {
             return Verbatim.refusal(501, "501 Not Implemented", "Unsupported transfer encoding");
         }
         return switch (failure.getCode()) {
-            case 414, 431 -> Verbatim.refusal(431, "431 Request Header Fields Too Large");
+            case 414, 431 -> RequestHead.TOO_LARGE;
             case 417 -> new Verbatim(417, "HTTP/1.1 417 Expectation Failed\r\nConnection: close\r\nDate: "
                     + getServer().getDateField().getValue() + "\r\nContent-Length: 0\r\n\r\n", "");
-            case 426 -> Verbatim.refusal(505, "505 HTTP Version Not Supported: unsupported protocol version");
-            default -> Verbatim.refusal(400, "400 Bad Request" + switch (reason) {
-                case "No Host" -> ": missing required Host header";
-                case BAD_HOST -> ": malformed Host header";
-                case "Whitespace not allowed after field name" ->
-                        host == null ? ": missing required Host header" : ": invalid header name";
-                default -> "";
-            });
+            case 426, 505 -> RequestHead.UNSUPPORTED_VERSION;
+            default -> head != null ? RequestHead.refused(StandardCharsets.ISO_8859_1.decode(head).toString())
+                    : reason.equals("No Host") ? RequestHead.MISSING_HOST : RequestHead.BAD_REQUEST;
         };
     }
 
@@ -162,6 +168,8 @@ final class GoConnection extends HttpConnection {
             encodings = 0;
             badTrailer = false;
             bodyError = null;
+            expectation = null;
+            hasBody = false;
             verbatim = null;
             length = Length.LAST;
             super.messageBegin();
@@ -174,12 +182,17 @@ final class GoConnection extends HttpConnection {
                 encodings++;
                 chunked = encodings == 1 && value.equalsIgnoreCase("chunked");
             } else if (field.getHeader() == HttpHeader.TRAILER) {
-                badTrailer |= field.getValueList().stream().anyMatch(name -> BAD_TRAILERS.contains(name.toLowerCase(Locale.ROOT)));
+                badTrailer |= field.getValueList().stream().map(name -> name.toLowerCase(Locale.ROOT)).anyMatch(BAD_TRAILERS::contains);
             } else if (field.getHeader() == HttpHeader.HOST) {
                 host = value;
                 if (value.isBlank()) {
                     return;
                 }
+            } else if (field.getHeader() == HttpHeader.CONTENT_LENGTH) {
+                hasBody |= !value.equals("0");
+            } else if (field.getHeader() == HttpHeader.EXPECT && value.equalsIgnoreCase("100-continue")) {
+                expectation = field;
+                return;
             }
             super.parsedHeader(field);
         }
@@ -192,8 +205,12 @@ final class GoConnection extends HttpConnection {
             if (chunked && badTrailer) {
                 throw new HttpException.RuntimeException(400);
             }
-            if (host != null && !HOST.matcher(host).matches()) {
-                throw new HttpException.RuntimeException(400, BAD_HOST);
+            if (host != null && !RequestHead.isHost(host)) {
+                throw new HttpException.RuntimeException(400);
+            }
+            // Without a body nobody waits for the 100, but Jetty would close the connection of whoever did not get it.
+            if (expectation != null && (hasBody || chunked)) {
+                super.parsedHeader(expectation);
             }
             return super.headerComplete();
         }
@@ -220,9 +237,43 @@ final class GoConnection extends HttpConnection {
         }
 
         @Override
+        public boolean parseNext(ByteBuffer buffer) {
+            if (!isState(State.START)) {
+                return super.parseNext(buffer);
+            }
+            Verbatim refusal = refusedLine(buffer);
+            if (refusal != null) {
+                BufferUtil.clear(buffer);
+                handler.messageBegin();
+                badMessage(new HttpException.RuntimeException(refusal.status()));
+                return false;
+            }
+            head = buffer.duplicate();
+            try {
+                return super.parseNext(buffer);
+            } finally {
+                head = null;
+            }
+        }
+
+        /** Null for a line that Go takes, and for one that arrives in pieces, which is left to Jetty. */
+        private Verbatim refusedLine(ByteBuffer buffer) {
+            int start = buffer.position();
+            if (afterPost && start < buffer.limit() && buffer.get(start) < ' ') {
+                return null;
+            }
+            int end = start;
+            while (end < buffer.limit() && buffer.get(end) != '\n') {
+                end++;
+            }
+            return end == buffer.limit() ? null
+                    : RequestHead.refusedLine(StandardCharsets.ISO_8859_1.decode(buffer.slice(start, end - start)).toString());
+        }
+
+        @Override
         protected void badMessage(HttpException failure) {
             bodyError = switch (getState()) {
-                case CHUNKED_CONTENT, CHUNK_SIZE -> HttpCompliance.Violation.LF_CHUNK_TERMINATION.getDescription().equals(failure.getReason())
+                case CHUNKED_CONTENT, CHUNK_SIZE -> BARE_LF.equals(failure.getReason())
                         ? "chunked line ends with bare LF" : "invalid byte in chunk length";
                 case CHUNK_END -> "malformed chunked encoding";
                 default -> null;
@@ -248,8 +299,9 @@ final class GoConnection extends HttpConnection {
                 write(header, verbatim.head);
                 return;
             }
-            if (length != Length.LAST) {
-                write(header, placed(StandardCharsets.ISO_8859_1.decode(header.duplicate()).toString()));
+            if (length != Length.LAST || !isPersistent()) {
+                String head = StandardCharsets.ISO_8859_1.decode(header.duplicate()).toString();
+                write(header, placed(head).replace("\r\nTransfer-Encoding: chunked\r\nConnection: close", CLOSED_AND_CHUNKED));
             }
             if (version == HttpVersion.HTTP_1_0) {
                 header.put(header.position() + "HTTP/1.".length(), (byte) '0');
@@ -265,7 +317,7 @@ final class GoConnection extends HttpConnection {
 
     private String placed(String head) {
         int at = head.indexOf(LENGTH_LINE);
-        if (at < 0) {
+        if (at < 0 || length == Length.LAST) {
             return head;
         }
         int end = head.indexOf("\r\n", at + 2);

@@ -4,6 +4,7 @@ import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Message;
 import com.tracewayapp.traceway.http.BodyErrors;
+import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.RequestBody;
 import com.tracewayapp.traceway.ingest.IngestBody;
@@ -58,7 +59,7 @@ public final class OtlpHttp {
     private static GzipReader openGzip(RequestBody body) throws IOException {
         try {
             return new GzipReader(body.stream());
-        } catch (GzipReader.GzipException e) {
+        } catch (GzipReader.GzipException | BodyErrors.BodyCutOffException e) {
             throw new UnreadableException("failed to create gzip reader: " + e.getMessage(), e);
         }
     }

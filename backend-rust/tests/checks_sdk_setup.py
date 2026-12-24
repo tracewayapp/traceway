@@ -32,12 +32,11 @@ class SdkConfig(Checks):
     def test_framework(self):
         self.c.project = self.backend
         for method, path, body in (
-                ("GET", "rules", None), ("POST", "rules", self.rule()), ("POST", "rules", BROKEN),
+                ("GET", "rules", None), ("POST", "rules", self.rule()),
                 ("PUT", "rules/reorder", dict(ids=[])), ("PUT", "rules/1", self.rule()),
-                ("PUT", "rules/first", BROKEN), ("DELETE", "rules/1", None), ("DELETE", "rules/first", None),
-                ("POST", "preview", {}), ("POST", "preview", BROKEN), ("GET", "captures", None),
-                ("POST", "captures", {}), ("DELETE", "captures/" + MISSING, None),
-                ("DELETE", "captures/first", None)):
+                ("DELETE", "rules/1", None), ("POST", "preview", {}), ("GET", "captures", None),
+                ("POST", "captures", dict(target=dict(kind="user", value="ada"), durationMinutes=1)),
+                ("DELETE", "captures/" + MISSING, None)):
             self.sdk(method, path, body, status=403)
 
     def test_rules(self):

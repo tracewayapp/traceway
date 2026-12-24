@@ -52,7 +52,7 @@ impl Call {
         self.method == "GET"
             || matches!(
                 self.path.as_str(),
-                "pages" | "pages/for-issues" | "sdk-config/preview"
+                "pages" | "pages/for-issues"
             )
             || self.path.starts_with("organizations/")
                 && (self.path.ends_with("/overview/pages")
@@ -79,8 +79,7 @@ impl Call {
             )
         );
         let resource = self.path.split('/').next().unwrap_or_default();
-        let created = matches!(route, ("POST", "sdk-config/rules" | "sdk-config/captures"))
-            || (route.0 == "POST"
+        let created = (route.0 == "POST"
                 && monitor::paging::agent(self).is_some_and(|(path, _)| {
                     matches!(
                         path,
@@ -322,9 +321,6 @@ impl Call {
                             }
                             _ if ai::read(self) => ai::handle(app, self, &project.id)?,
                             _ if resource == "slos" => slo::handle(app, self, &project, user)?,
-                            _ if resource == "sdk-config" => {
-                                sdk::handle(app, self, &project, user)?
-                            }
                             _ if resource == "sessions" => {
                                 sessions::handle(app, self, &project.id)?
                             }

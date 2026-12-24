@@ -37,7 +37,7 @@ fn target(c: &Call, resource: &str) -> Result<()> {
     Ok(())
 }
 fn redirect_error(raw: &str) -> Option<String> {
-    let q = sdk::doc::go_quote(raw);
+    let q = format!("{raw:?}");
     if raw.is_empty() || raw.len() > 2048 {
         return Some("redirect_uri must be a non-empty URL of at most 2048 characters".into());
     }
@@ -64,8 +64,7 @@ fn redirect_error(raw: &str) -> Option<String> {
             "redirect_uri {q}: http is only allowed for loopback addresses"
         )),
         "javascript" | "data" | "vbscript" | "file" | "blob" | "about" => Some(format!(
-            "redirect_uri {q}: scheme {} is not allowed",
-            sdk::doc::go_quote(&scheme)
+            "redirect_uri {q}: scheme {scheme:?} is not allowed"
         )),
         _ => None,
     }

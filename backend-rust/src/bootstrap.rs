@@ -241,15 +241,12 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
     tx.commit()?;
     for (name, token) in generated {
         monitoring::log_local(&format!(
-            "Bootstrap: project {} was given the token {token}",
-            sdk::doc::go_quote(&name)
+            "Bootstrap: project {name:?} was given the token {token}"
         ));
     }
     monitoring::log(&format!(
-        "Bootstrap: created organization {} with {} users and {} projects from {path}",
-        sdk::doc::go_quote(&file.organization.name),
-        users,
-        projects
+        "Bootstrap: created organization {:?} with {} users and {} projects from {path}",
+        file.organization.name, users, projects
     ));
     Ok(())
 }

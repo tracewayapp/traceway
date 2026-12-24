@@ -229,14 +229,12 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
             }
             let (state, reason, ids) = match action {
                 "reject" => {
-                    rejected = sdk::doc::members(&c.body)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|(k, ..)| k.eq_ignore_ascii_case("reason"))
-                        .fold(String::new(), |reason, (_, v, _)| match v {
-                            sdk::doc::J::Str(s) => s,
-                            _ => reason,
-                        });
+                    #[derive(Default, Deserialize)]
+                    struct Rejection {
+                        #[serde(default)]
+                        reason: String,
+                    }
+                    rejected = parse::<Rejection>(&c.body).unwrap_or_default().reason;
                     let reason = rejected.trim();
                     if reason.chars().count() > 500 {
                         return Err(validation("Reason must be 500 characters or fewer"));

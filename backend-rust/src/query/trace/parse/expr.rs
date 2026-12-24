@@ -60,12 +60,7 @@ impl Parser<'_> {
                 ),
             ));
         };
-        let regex = re2::matcher(pattern).map_err(|reason| {
-            refused(
-                sign.start,
-                format!("invalid regular expression {pattern:?}: {reason}"),
-            )
-        })?;
+        let regex = re2::matcher(pattern).map_err(|reason| refused(sign.start, reason))?;
         Ok(Expr::Match {
             value: value.into(),
             pattern: regex,

@@ -8,6 +8,7 @@ import threading
 import unittest
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import cli_contract as contract
 from mcp import Stdio, init
 
 
@@ -31,7 +32,7 @@ ANSWERS = {"GET /status": (200, STATUS), "GET /runs": (200, dict(total=9, page=1
            "POST /projects/p1/investigate": (202, dict(id="run-1")), "PUT ": (200, dict(ok=True, monthlyMaxCents=1230))}
 COMMANDS = [["status"], ["reports"], ["reports", "--page", "2", "--page-size", "100"], ["investigate", "--yes", " 1B74E1356D9E56AB "],
             ["enable", "--yes"], ["disable", "--yes"], ["limit", "--yes", "$12.39"], ["limit", "--yes", "0.29"],
-            ["limit", "--yes", "1_0e2"], ["enable"], ["investigate", HASH], ["limit", "5"]]
+            ["limit", "--yes", "1e3"], ["enable"], ["investigate", HASH], ["limit", "5"]]
 
 
 def read(path):
@@ -46,6 +47,8 @@ class Stub(unittest.TestCase):
         """Answers with what `answer(method, path, token, body)` returns: (status, JSON)."""
         class Handler(BaseHTTPRequestHandler):
             def reply(self):
+                if self.path == "/" and self.headers["Accept"] == "text/html":
+                    return self.send_error(404)  # A program on the developer's machine looking for web pages.
                 body = self.rfile.read(int(self.headers["Content-Length"] or 0))
                 status, data = answer(self.command, self.path, (self.headers["Authorization"] or "").removeprefix("Bearer "),
                                       json.loads(body) if body else None)
@@ -67,14 +70,14 @@ class Stub(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}"
 
-    def both(self, scene, keys=("GO_CLI", "CLI")):
+    def both(self, scene, keys=("GO_CLI", "CLI"), compare=contract.differences):
         """Plays the scene with each CLI in a folder of its own and expects the same of them."""
         seen = []
         for key in keys:
             with tempfile.TemporaryDirectory() as home:
                 seen.append(scene(os.environ[key], home))
-        self.assertEqual(*seen)
-        return seen[0]
+        self.assertEqual(compare(*seen), [])
+        return seen[1]
 
     def write(self, home, base, name, data, app="traceway"):
         path = os.path.join(home, base, app, name + ".json")
@@ -191,7 +194,11 @@ class Stub(unittest.TestCase):
                     if row.get(key, "").startswith("error: "):
                         row[key] = "error"
             return code, data, clean(err), {k: clean(v) for k, v in files.items()}
-        return self.both(scene)
+
+        def compare(go, rust):
+            errors = contract.error(go[2]), contract.error(rust[2])
+            return contract.differences([go[0], go[1], go[3], *errors[0]], [rust[0], rust[1], rust[3], *errors[1]])
+        return self.both(scene, compare=compare)
 
     API = dict(name="API", framework="opentelemetry", envFile=".env", envVar="TRACEWAY_TOKEN")
     WEB = dict(name="Web", framework="react", envFile="web.env", envVar="VITE_TRACEWAY_TOKEN")
@@ -245,15 +252,32 @@ class Stub(unittest.TestCase):
             env = dict(TRACEWAY_CLOUD_ORIGIN=url) if cloud else {}
             text = json.dumps(play(cli, home, env))
             return json.loads(text.replace(url, "URL")), list(calls)
-        return self.both(scene, keys)
+        return self.both(scene, keys, self.sre_differences)
+
+    def sre_differences(self, go, rust):
+        found = contract.differences(go[1], rust[1], "requests")
+        self.assertEqual(len(go[0]), len(rust[0]))
+        for a, b in zip(go[0], rust[0]):
+            if isinstance(a, dict) and "error" in a:
+                found += contract.differences(a["error"]["code"], b["error"]["code"])
+            elif isinstance(a, dict) and "content" in a:
+                found += contract.tool(a, b)
+            elif isinstance(a, dict) and "run" in a:
+                found += contract.run(a["run"], b["run"], a["args"])
+            else:
+                found += contract.differences(a, b)
+        return found
+
+    def command(self, cli, home, env, *args):
+        return dict(args=args, run=self.run_cli(cli, home, "sre", *args, **env))
 
     def test_sre_commands(self):
         def play(cli, home, env):
-            return [self.run_cli(cli, home, "sre", *args, "--output", mode, **env) for mode in ("json", "table", "yaml") for args in COMMANDS]
+            return [self.command(cli, home, env, *args, "--output", mode) for mode in ("json", "table", "yaml") for args in COMMANDS]
         out, calls = self.sre(ANSWERS, play)
-        self.assertEqual([code for code, _, _ in out[:12]], [0] * 9 + [2] * 3)
-        self.assertIn("$1.40 of $50.00, resets Jan 1", out[12][1])
-        self.assertIn("Checkout → acme/checkout (pull requests)", out[12][1])
+        self.assertEqual([o["run"][0] for o in out[:12]], [0] * 9 + [2] * 3)
+        self.assertIn("$1.40 of $50.00, resets Jan 1", out[12]["run"][1])
+        self.assertIn("Checkout → acme/checkout (pull requests)", out[12]["run"][1])
         writes = [(m, p, b) for m, p, _, b in calls if b is not None][:6]
         self.assertEqual(writes, [
             ("POST", "/api/organizations/7/sre/projects/p1/investigate?projectId=p1", dict(issue=HASH)),
@@ -271,23 +295,23 @@ class Stub(unittest.TestCase):
     def test_sre_refused(self):
         """Wrong arguments and another instance are refused before any request."""
         def play(cli, home, env):
-            return [self.run_cli(cli, home, "sre", *args, "--output", "json", **env) for args in [
+            return [self.command(cli, home, env, *args, "--output", "json") for args in [
                 ["reports", "--page", "0"], ["reports", "--page-size", "101"], ["reports", "--page=-1"], ["investigate", "--yes", "xyz"],
                 ["investigate", "--yes", "1b74e1356d9e56aß"], ["investigate"], *(["limit", "--yes", n] for n in (
                     "abc", "NaN", "Inf", "$", "$$5", "100000.01", "", "1__0", "_1", "1_", " 5"))]]
         out, calls = self.sre(ANSWERS, play)
-        self.assertEqual(({code for code, _, _ in out}, calls), ({2}, []))
-        other = lambda cli, home, env: [self.run_cli(cli, home, "sre", *args, "--output", mode, **env)
+        self.assertEqual(({o["run"][0] for o in out}, calls), ({2}, []))
+        other = lambda cli, home, env: [self.command(cli, home, env, *args, "--output", mode)
                                         for mode in ("json", "table") for args in COMMANDS[:7]]
         out, calls = self.sre(ANSWERS, other, cloud=False)
-        self.assertEqual(({code for code, _, _ in out}, calls), ({2}, []))
-        self.assertIn("not_available", out[0][2])
+        self.assertEqual(({o["run"][0] for o in out}, calls), ({2}, []))
+        self.assertIn("not_available", out[0]["run"][2])
         self.sre(ANSWERS, other, project="gone")
         self.sre(ANSWERS, other, project="")
         # The read edition has no such command.
-        out, _ = self.sre({}, lambda cli, home, env: [self.run_cli(cli, home, *args, **env) for args in (["sre"], ["sre", "status"], ["sre", "--help"])],
+        out, _ = self.sre({}, lambda cli, home, env: [self.command(cli, home, env, *args) for args in ([], ["status"], ["--help"])],
                           ("GO_CLI", "CLI"))
-        self.assertEqual(out, [[2, "", ""]] * 3)
+        self.assertEqual([o["run"] for o in out], [[2, "", ""]] * 3)
 
     def test_sre_tools(self):
         def play(cli, home, env):

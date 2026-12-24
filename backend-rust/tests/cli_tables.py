@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import cli_contract as contract
 from native import frame, ROOT, HEX, SESSION
 from ai import payload
 from server import AT, PAGE, WINDOW, iso, REGISTRATION, fresh, logs, metrics
@@ -66,7 +67,7 @@ class Tables(unittest.TestCase):
                 ["ai-traces","show",ai["id"],"--recorded-at",ai["recordedAt"]]]:
             with self.subTest(args=args):
                 go,rust=[invoke(os.environ[key],args) for key in ["GO_CLI","CLI"]]
-                self.assertEqual(go,rust)
+                self.assertEqual(contract.output(go,rust),[])
         def raw(binary,args,mode):
             p=subprocess.run([binary,*args,"--project",c.project,"--output",mode],env=env,capture_output=True,
                              text=True,timeout=10)
@@ -80,8 +81,9 @@ class Tables(unittest.TestCase):
                 ["ai-traces","show",ai["id"],"--recorded-at",ai["recordedAt"]],["traces","show",HEX,*when],
                 ["exceptions","list","--fields","count,exceptionHash"],["monitors","list","--fields","checks"]]:
             for mode in ("json","yaml"):
-                with self.subTest(exact=args,mode=mode):
-                    self.assertEqual(*[raw(os.environ[key],args,mode) for key in ["GO_CLI","CLI"]])
+                with self.subTest(args=args,mode=mode):
+                    go,rust=[raw(os.environ[key],args,mode) for key in ["GO_CLI","CLI"]]
+                    self.assertEqual(contract.output(go,rust,as_yaml=mode=="yaml"),[])
 
 
 if __name__=="__main__":

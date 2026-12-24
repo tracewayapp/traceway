@@ -60,20 +60,18 @@ The **Traces** page, under **Explore** in the sidebar, searches every span of th
 
 ### Attribute filters
 
-**Add attribute filter** takes an OpenTelemetry attribute key, such as `http.request.method` or `db.system.name`, and an operator:
+Type an OpenTelemetry attribute key, such as `http.request.method` or `db.system.name`, in the filter bar and choose a comparison:
 
 | Operator | Matches |
 | --- | --- |
-| **Equals** | Spans whose attribute has exactly this value |
-| **Not equals** | Spans whose attribute has another value, and spans without the attribute |
-| **Contains** | Spans whose attribute contains the text, ignoring case |
-| **Not contains** | Spans whose attribute does not contain the text, and spans without the attribute |
-| **Key exists** | Spans that carry the attribute, whatever its value |
-| **Key does not exist** | Spans without the attribute |
+| **is** | Spans whose attribute has exactly this value |
+| **is not** | Spans whose attribute has another value, and spans without the attribute |
+| **contains** | Spans whose attribute contains the text, ignoring case |
+| **doesn't contain** | Spans whose attribute does not contain the text, and spans without the attribute |
+| **exists** | Spans that carry the attribute, whatever its value |
+| **doesn't exist** | Spans without the attribute |
 
-Each filter is a pill under the search bar, with exclusions in red. Click a pill's operator to switch it in place, its key or value to edit it, or its X to remove it. A search takes up to 10 attribute filters.
-
-<img src="/spans/spans-operators.png" alt="The operator menu of a filter pill: equals, not equals, contains, not contains, key exists and key does not exist" style={{ maxWidth: '340px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={656} height={530} decoding="async" loading="lazy" />
+Use the [filter bar](/learn/logs#searching-logs) to add a service, status, duration or attribute. For example, enter `duration:200..500` for 200–500 ms or `duration:200..` for a lower bound. Type `service!=payments` to exclude a service. Service also accepts `~=` and `!~=` for substring comparisons. Kind, status and trace ID support `=` and `!=`. Each of them can be used more than once, for example to exclude two services. Suggested values take the other filters into account. A search takes up to 10 attribute filters.
 
 ### Charting durations
 
@@ -101,9 +99,9 @@ In any span waterfall, on the trace page, an endpoint request or a task run, cli
 
 ### Saved filters
 
-**Saved filters**, at the right of the filter pills, store the search, its filters and the chart under a name, with or without the time range, exactly as on the [Logs page](/learn/logs#saved-filters). They belong to the project and are shared with everyone who can open it, and each page keeps its own list.
+**Saved filters**, at the right of the filter pills, store the search, its filters and the chart under a name, with or without the time range, exactly as on the [Logs page](/learn/logs#saved-filters). Choose **Personal** to keep the query for yourself or **Shared** to let everyone in the project use it. Sharing requires project write access. Logs and Spans keep separate lists.
 
-<img src="/spans/spans-saved-filters.png" alt="The saved filters menu of the Traces page, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={832} height={598} decoding="async" loading="lazy" />
+<img src="/spans/spans-saved-filters.png" alt="The saved filters menu of the Traces page, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={816} height={674} decoding="async" loading="lazy" />
 
 ## Reading a waterfall
 

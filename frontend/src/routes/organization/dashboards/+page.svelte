@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Check, Plus, Search } from '@lucide/svelte';
+	import { Check, Plus } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api';
 	import { authState } from '$lib/state/auth.svelte';
@@ -13,6 +13,7 @@
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
 	import ErrorRetryBox from '$lib/components/traceway/error-retry-box.svelte';
+	import { FilterBar, type FilterField } from '$lib/components/traceway/filter-bar';
 	import FormField from '$lib/components/traceway/form-field.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
@@ -37,6 +38,7 @@
 	let loading = $state(true);
 	let error = $state('');
 	let search = $state('');
+	let projectId = $state('');
 	let generation = 0;
 
 	async function load() {
@@ -69,12 +71,25 @@
 
 	const shown = $derived(
 		dashboards
-			.filter((dashboard) => dashboard.name.toLowerCase().includes(search.trim().toLowerCase()))
+			.filter(
+				(dashboard) =>
+					dashboard.name.toLowerCase().includes(search.trim().toLowerCase()) &&
+					(!projectId || dashboard.appliedProjectIds.includes(projectId))
+			)
 			.sort(
 				(a, b) =>
 					b.appliedProjectIds.length - a.appliedProjectIds.length || a.name.localeCompare(b.name)
 			)
 	);
+
+	const filterFields = $derived<FilterField[]>([
+		{
+			kind: 'select',
+			key: 'project',
+			label: m.org_explore_col_project(),
+			options: organizationContext.projects.map(({ id, name }) => ({ value: id, label: name }))
+		}
+	]);
 
 	const writable = $derived(
 		organizationContext.projects.filter((project) => !isProjectReadonly(project))
@@ -162,17 +177,17 @@
 			onAction={() => openDialog(null)}
 		/>
 	{:else}
-		<div class="relative max-w-sm">
-			<Search
-				class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-			/>
-			<Input
-				class="pl-9"
-				placeholder={m.org_dashboards_search()}
-				aria-label={m.org_dashboards_search()}
-				bind:value={search}
-			/>
-		</div>
+		<FilterBar
+			{search}
+			searchPlaceholder={m.org_dashboards_search()}
+			fields={filterFields}
+			values={{ project: projectId }}
+			onApply={(next) => {
+				search = next.search;
+				projectId = next.values.project ?? '';
+			}}
+			noun={m.dashboards_filter_noun()}
+		/>
 		{#if shown.length === 0}
 			<EmptyState message={m.org_dashboards_no_match()} />
 		{:else}

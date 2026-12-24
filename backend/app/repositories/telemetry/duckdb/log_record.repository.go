@@ -377,7 +377,7 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 		args["min_severity"] = params.MinSeverity
 	}
 	if params.ServiceName != "" {
-		clauses = append(clauses, "service_name = :service_name")
+		clauses = append(clauses, params.ServiceOp.LogText("service_name", ":service_name"))
 		args["service_name"] = params.ServiceName
 	}
 	if len(params.TraceIds) > 0 {
@@ -389,20 +389,27 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 		}
 		clauses = append(clauses, "trace_id IN ("+strings.Join(placeholders, ", ")+")")
 	} else if params.TraceId != "" {
-		clauses = append(clauses, "trace_id = :trace_id")
+		clauses = append(clauses, params.TraceIdOp.Compare("trace_id = :trace_id", ""))
 		args["trace_id"] = params.TraceId
 	}
 	if params.SpanId != "" {
-		clauses = append(clauses, "span_id = :span_id")
+		clauses = append(clauses, params.SpanIdOp.Compare("span_id = :span_id", ""))
 		args["span_id"] = params.SpanId
 	}
 	if params.ScopeName != "" {
-		clauses = append(clauses, "scope_name = :scope_name")
+		clauses = append(clauses, params.ScopeOp.LogText("scope_name", ":scope_name"))
 		args["scope_name"] = params.ScopeName
 	}
 	if params.Body != "" {
-		clauses = append(clauses, "body = :body")
+		clauses = append(clauses, params.BodyOp.Compare("body = :body", ""))
 		args["body"] = params.Body
+	}
+	for i, f := range params.FieldFilters {
+		key := fmt.Sprintf("field%d", i)
+		if condition := f.LogCondition(":" + key); condition != "" {
+			clauses = append(clauses, condition)
+			args[key] = f.Value
+		}
 	}
 
 	for i, f := range params.AttributeFilters {
@@ -450,7 +457,7 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 			clauses = append(clauses, "INSTR(LOWER(service_name), LOWER(:search)) > 0")
 			args["search"] = params.Search
 		case "trace":
-			if _, exists := args["trace_id"]; !exists {
+			if _, exists := args["trace_id"]; !exists || params.TraceIdOp == "!=" {
 				clauses = append(clauses, "trace_id = :search")
 				args["search"] = params.Search
 			}

@@ -337,6 +337,7 @@
 	</PageHeader>
 
 	<FilterBar
+		saved="issues"
 		search={searchQuery}
 		searchPlaceholder={m.issues_search_placeholder()}
 		fields={filterFields}

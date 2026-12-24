@@ -34,6 +34,10 @@ describe('span search filters', () => {
 			minMs: '12.5',
 			maxMs: '900',
 			traceId: '0af7651916cd43dd8448eb211c80319c',
+			fieldFilters: [
+				{ key: 'service', op: '!~=' as const, value: 'a=b' },
+				{ key: 'kind', value: '3' }
+			],
 			attributes: [
 				{
 					key: 'http.request.method',
@@ -49,6 +53,35 @@ describe('span search filters', () => {
 			]
 		};
 		expect(readSpanSearchFilters(urlOf(spanSearchUrlParams(filters)))).toEqual(filters);
+	});
+
+	it('keeps field operators in links and sends them to searches and charts', () => {
+		const filters = readSpanSearchFilters(
+			'?service=api&serviceOp=!~%3D&kind=2&kindOp=!%3D&status=0&statusOp=!%3D'
+		);
+		expect(readSpanSearchFilters(urlOf(spanSearchUrlParams(filters)))).toEqual(filters);
+		expect(spanSearchBody(filters)).toMatchObject({
+			serviceName: 'api',
+			serviceOp: '!~=',
+			kindOp: '!=',
+			status: 0,
+			statusOp: '!='
+		});
+		expect(readSpanSearchFilters('?serviceOp=!%3D').serviceOp).toBeUndefined();
+	});
+
+	it('sends repeated fields under their request names and drops what a link got wrong', () => {
+		const filters = readSpanSearchFilters(
+			'?service=api&field=service!%3Dweb&field=kind~%3D2&field=name%3Dx&field=status%3D&field=status!%3D0'
+		);
+		expect(filters.fieldFilters).toEqual([
+			{ key: 'service', op: '!=', value: 'web' },
+			{ key: 'status', op: '!=', value: '0' }
+		]);
+		expect(spanSearchBody(filters).fieldFilters).toEqual([
+			{ field: 'serviceName', op: '!=', value: 'web' },
+			{ field: 'status', op: '!=', value: '0' }
+		]);
 	});
 
 	it('read links made before the operators', () => {

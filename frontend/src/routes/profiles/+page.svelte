@@ -253,6 +253,7 @@
 	<ExperimentalBanner />
 
 	<FilterBar
+		saved="profiles"
 		{search}
 		searchPlaceholder={m.profiles_search_placeholder()}
 		onApply={handleFilterApply}

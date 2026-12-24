@@ -1,0 +1,1 @@
+DROP INDEX saved_filters_project_page_name_idx;

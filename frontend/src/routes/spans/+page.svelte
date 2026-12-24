@@ -1,4 +1,10 @@
 <script lang="ts">
+	import { fetchSuggestions } from '$lib/components/traceway/filter-bar/requests';
+	import { ordered, type Chip, type Suggestions } from '$lib/components/traceway/filter-bar/query';
+	import {
+		readFilterOrder,
+		resolveFilterOrder
+	} from '$lib/components/traceway/filter-bar/saved-chips';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { onMount, onDestroy } from 'svelte';
 	import { browser } from '$app/environment';
@@ -18,6 +24,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import {
 		FilterBar,
+		comparison,
 		type FilterApply,
 		type FilterField,
 		describeTimeRange,
@@ -34,7 +41,6 @@
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import TableContainer from '$lib/components/traceway/table-container.svelte';
 	import FormField from '$lib/components/traceway/form-field.svelte';
-	import SavedFiltersMenu from '$lib/components/traceway/saved-filters-menu.svelte';
 	import ChartPanel, { type ChartSelection } from '$lib/components/value-chart/chart-panel.svelte';
 	import { Check, ChartLine, ChevronDown, CircleAlert, Plus, Timer } from '@lucide/svelte';
 	import { CalendarDate } from '@internationalized/date';
@@ -69,6 +75,7 @@
 		SPAN_ATTRIBUTE_RULES,
 		readSpanChart,
 		readSpanSearchFilters,
+		spanFilterState,
 		spanChartBody,
 		spanChartDefaults,
 		spanChartLabel,
@@ -133,6 +140,9 @@
 		{
 			kind: 'select',
 			key: 'service',
+			comparison: comparison('serviceOp', true),
+			remote: true,
+			suggestInSearch: true,
 			label: m.spans_filter_service(),
 			options: valueOptions(services),
 			searchable: true
@@ -140,12 +150,14 @@
 		{
 			kind: 'select',
 			key: 'kind',
+			comparison: comparison('kindOp'),
 			label: m.spans_filter_kind(),
 			options: SPAN_KIND_OPTIONS
 		},
 		{
 			kind: 'select',
 			key: 'status',
+			comparison: comparison('statusOp'),
 			label: m.spans_filter_status(),
 			options: SPAN_STATUS_OPTIONS
 		},
@@ -157,28 +169,46 @@
 			maxKey: 'maxMs',
 			unit: 'ms'
 		},
-		traceIdField('traceId', m.spans_filter_trace_id_hint())
+		{
+			...traceIdField('traceId', m.spans_filter_trace_id_hint()),
+			comparison: comparison('traceIdOp'),
+			remote: true
+		}
 	]);
-	const filterValues = $derived({
-		service: filters.service,
-		kind: filters.kind,
-		status: filters.status,
-		minMs: filters.minMs,
-		maxMs: filters.maxMs,
-		traceId: filters.traceId
-	});
+	const filterState = $derived(spanFilterState(filters));
+	const defaultChips = $derived(ordered(filterState, filterFields));
+	let order = $state.raw<Chip[]>([]);
 
-	function handleFilterApply(next: FilterApply) {
-		filters = {
+	function spanFilters(next: FilterApply): SpanSearchFilters {
+		return {
 			name: next.search,
+			serviceOp: next.values.service ? next.values.serviceOp || undefined : undefined,
+			kindOp: next.values.kind ? next.values.kindOp || undefined : undefined,
+			statusOp: next.values.status ? next.values.statusOp || undefined : undefined,
+			traceIdOp: next.values.traceId ? next.values.traceIdOp || undefined : undefined,
 			service: next.values.service ?? '',
 			kind: next.values.kind ?? '',
 			status: next.values.status ?? '',
 			minMs: next.values.minMs ?? '',
 			maxMs: next.values.maxMs ?? '',
 			traceId: next.values.traceId ?? '',
+			fieldFilters: next.fieldFilters ?? [],
 			attributes: next.attributes
 		};
+	}
+	const suggest: Suggestions = (next, target, signal) =>
+		fetchSuggestions(
+			'/spans/search',
+			{
+				fromDate: getFromDateTimeUTC(),
+				toDate: getToDateTimeUTC(),
+				...spanSearchBody(spanFilters(next))
+			},
+			target,
+			signal
+		);
+	function handleFilterApply(next: FilterApply) {
+		filters = spanFilters(next);
 		applyFilters();
 	}
 
@@ -206,7 +236,14 @@
 		const range: Record<string, string | string[] | undefined> = selectedPreset
 			? { preset: selectedPreset }
 			: { from: getFromDateTimeUTC(), to: getToDateTimeUTC() };
-		const params = { ...range, ...spanSearchUrlParams(filters), ...spanChartUrlParams(chart) };
+		const { chips, filterOrder } = resolveFilterOrder(defaultChips, order);
+		order = chips;
+		const params = {
+			...range,
+			...spanSearchUrlParams(filters),
+			...spanChartUrlParams(chart),
+			filterOrder
+		};
 		appliedQuery = toQueryString(params);
 		updateUrl(params, { pushToHistory });
 	}
@@ -219,7 +256,8 @@
 		fromTime = dateToTimeString(range.from, timezone);
 		toDate = dateToCalendarDate(range.to, timezone);
 		toTime = dateToTimeString(range.to, timezone);
-		filters = readSpanSearchFilters(params.toString());
+		filters = readSpanSearchFilters(params);
+		order = readFilterOrder(defaultChips, params.get('filterOrder'));
 		chart = readSpanChart(params);
 		page = 1;
 	}
@@ -394,6 +432,10 @@
 	}
 
 	onMount(() => {
+		order = readFilterOrder(
+			defaultChips,
+			new URLSearchParams(window.location.search).get('filterOrder')
+		);
 		window.addEventListener('popstate', handlePopState);
 		loadData(false);
 	});
@@ -420,10 +462,20 @@
 	</PageHeader>
 
 	<FilterBar
+		bind:order
+		saved={{
+			page: 'spans',
+			currentQuery: appliedQuery,
+			namePlaceholder: m.spans_saved_filter_placeholder(),
+			onApply: applySavedFilter
+		}}
+		{suggest}
 		search={filters.name}
 		searchPlaceholder={m.spans_search_placeholder()}
+		searchLabel={m.shell_name()}
 		fields={filterFields}
-		values={filterValues}
+		values={filterState.values}
+		fieldFilters={filters.fieldFilters}
 		attributes={attributeConfig(filters.attributes, SPAN_ATTRIBUTE_RULES)}
 		onApply={handleFilterApply}
 		disabled={loading}
@@ -442,14 +494,6 @@
 					{m.spans_chart_button()}
 				</Button>
 			{/if}
-			<SavedFiltersMenu
-				page="spans"
-				currentQuery={appliedQuery}
-				{timeRangeLabel}
-				namePlaceholder={m.spans_saved_filter_placeholder()}
-				onApply={applySavedFilter}
-				disabled={loading}
-			/>
 		{/snippet}
 
 		<!-- An empty search draws no chart: a flat line over empty buckets says nothing. -->

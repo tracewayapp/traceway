@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { fetchSuggestions } from '$lib/components/traceway/filter-bar/requests';
+	import type { Suggestions } from '$lib/components/traceway/filter-bar/query';
 	import SessionRecordingReasons from '$lib/components/issues/session-recording-reasons.svelte';
 	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage } from '$lib/utils/errors';
@@ -161,7 +163,7 @@
 	let filterBar = $state<ReturnType<typeof FilterBar>>();
 	const attributeRules = $derived(storedValueRules('userId', 'u_42', m.sessions_noun()));
 
-	// Clicking an attribute in a row opens the drawer with that filter filled in.
+	// Let the user change the operator before applying an attribute picked from a table row.
 	function filterByAttribute(key: string, value: string) {
 		filterBar?.openAttribute({ key, value, ...operatorFlags('=') });
 	}
@@ -202,6 +204,20 @@
 	});
 	const filterValues = $derived({ ruleId, triggerId });
 
+	const suggest: Suggestions = (next, target, signal) =>
+		fetchSuggestions(
+			'/sessions',
+			{
+				fromDate: getFromDateTimeUTC(),
+				toDate: getToDateTimeUTC(),
+				search: next.search,
+				attributeFilters: next.attributes,
+				triggerId: next.values.triggerId,
+				ruleId: Number(next.values.ruleId) || undefined
+			},
+			target,
+			signal
+		);
 	function handleFilterApply(next: FilterApply) {
 		searchQuery = next.search;
 		ruleId = next.values.ruleId ?? '';
@@ -399,6 +415,8 @@
 	</PageHeader>
 
 	<FilterBar
+		saved="sessions"
+		{suggest}
 		search={searchQuery}
 		searchPlaceholder={m.sessions_search_placeholder()}
 		fields={filterFields}

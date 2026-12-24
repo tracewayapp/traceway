@@ -27,8 +27,8 @@ Step 4 uses a ready-made workflow that runs Claude Code. The examples use `https
 
 The agent reads the error, its traces and its logs through the `traceway` CLI, and the CLI logs in with this token. A read-only token cannot change anything in Traceway, whatever the agent is talked into.
 
-1. Invite a member for the job, for example `autofix-reader@acme.dev`, with the role **Read Only** (**Settings > Team Members**). A token belongs to the account that creates it, so a dedicated account keeps the loop working when a person leaves. To try auto-fix out, your own account works too.
-2. Log in as that member and open **Account** at the bottom of the sidebar. It opens on the **Personal Access Tokens** tab.
+1. Invite a member for the job, for example `autofix-reader@acme.dev`, with the role **Read Only** (**Organization Settings > Team Members**). A token belongs to the account that creates it, so a dedicated account keeps the loop working when a person leaves. To try auto-fix out, your own account works too.
+2. Log in as that member, click your name at the bottom of the sidebar and choose **Personal Access Tokens**.
 3. Click **New Token**, enter a **Name**, leave **Access** on **Read only**, and pick an **Expiration**. The runs stop when the token expires, so note the date or pick **No expiration**.
 
 <img src="/auto-fix/read-token-dialog.png" alt="The New Token dialog with the name auto-fix (GitHub Actions), Access set to Read only and Expiration set to 90 days" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={896} height={800} decoding="async" loading="lazy" />
@@ -140,14 +140,14 @@ For anything else, `setup_command` installs the toolchain and `extra_allowed_too
 
 A GitHub channel opens the issue and a rule decides which errors get one. This step comes last because every new error starts a run from here on.
 
-1. In Traceway, open the project and click **Alerts** in the sidebar. On the **Channels** tab, click **New Channel**.
+1. In Traceway, open the project and open **Alerts > Channels** in the sidebar. Click **New Channel**.
 2. Enter a **Name**, set **Type** to **GitHub**, and fill in the channel token from step 2, the **Repository Owner** and the **Repository Name**.
 3. Enter `traceway` under **Labels**. This is the label the workflow in step 4 waits for.
 4. Click **New Channel**.
 
 <img src="/auto-fix/github-channel-dialog.png" alt="The New Channel dialog: Name is GitHub issues (auto-fix), Type is GitHub, the Personal Access Token is filled in, Repository Owner is acme, Repository Name is checkout-api and Labels is traceway" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={896} height={1204} decoding="async" loading="lazy" />
 
-5. Switch to the **Rules** tab and click **New Rule**.
+5. Open **Alerts > Rules** and click **New Rule**.
 6. Enter a **Name**, pick the channel you just created under **Channel**, and set **Rule Type** to **New Issue**. Click **New Rule**.
 
 <img src="/auto-fix/new-issue-rule-dialog.png" alt="The New Rule dialog: Name is New issue to GitHub, Channel is GitHub issues (auto-fix) and Rule Type is New Issue, which fires when a completely new error type is detected for the first time in the project" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={1484} decoding="async" loading="lazy" />
@@ -217,7 +217,7 @@ Claude Code is the agent the reusable workflow has been run with. Other agents f
 
 A test notification exercises everything except the agent, and costs no model call.
 
-1. In Traceway, on the **Channels** tab of **Alerts**, click the **Test** icon (the paper plane) on the GitHub channel's row, then **Send Test**.
+1. In Traceway, open **Alerts > Channels** and click the **Test** icon (the paper plane) on the GitHub channel's row, then **Send Test**.
 2. In the repository, a new issue titled "Traceway Test Notification" appears with the `traceway` label.
 3. Open the **Actions** tab. A **Traceway auto-fix** run has started for the issue.
 
@@ -314,7 +314,7 @@ This needs a second Traceway credential, kept apart from the agent's:
 | Secret | What it is |
 |---|---|
 | `TRACEWAY_TOKEN` | The **Read only** token from step 1. Its account has the organization role **Read Only**. Used by the prepare step and the agent |
-| `TRACEWAY_PUBLISH_TOKEN` | A **Read and write** token, which starts with `tww_` and expires within 90 days. Its account has the organization role **Read Only**, raised to **User** on this one project under **Settings > Team Members**. Used only by the archive step |
+| `TRACEWAY_PUBLISH_TOKEN` | A **Read and write** token, which starts with `tww_` and expires within 90 days. Its account has the organization role **Read Only**, raised to **User** on this one project under **Organization Settings > Team Members**. Used only by the archive step |
 
 Neither account needs an admin role. The organization also has to allow agent writes: see [Agent Write Access](/learn/agent-write-access).
 

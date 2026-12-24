@@ -80,7 +80,7 @@ Click a specific call to see the full detail: token breakdown (including cached 
 
 ## Conversations and Users
 
-Beyond per-call traces, Traceway rolls calls up into conversations and per-user analytics. The AI Traces page has three tabs: **Traces**, **Conversations**, and **Users**.
+Beyond per-call traces, Traceway rolls calls up into conversations and per-user analytics. **AI Traces** in the sidebar opens into three pages: **Traces**, **Conversations**, and **Users**.
 
 ### How conversations are identified
 
@@ -104,7 +104,7 @@ Filter by user, model, specific tool, or flagged content. Active filters show as
 
 Drill into a conversation to read the full chat timeline with tool calls rendered inline (function name, arguments, and paired results), per-turn cost and tokens, and links to each underlying call.
 
-<img src="/ai-conversation-detail.png" alt="Conversation detail with the chat timeline and expanded tool call" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1720} decoding="async" loading="lazy" />
+<img src="/ai-conversation-detail.png" alt="Conversation detail with the chat timeline and a tool call" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1720} decoding="async" loading="lazy" />
 
 ### Users view
 
@@ -173,7 +173,7 @@ from openinference.instrumentation.openai import OpenAIInstrumentor
 OpenAIInstrumentor().instrument(tracer_provider=provider)
 ```
 
-Make one model call, open **AI Traces**, and select the call to inspect its usage. Open the same trace in **Spans** to see the surrounding steps. Set OpenInference's `session.id` across turns to group them in **Conversations** and `user.id` to group them in **Users**.
+Make one model call, open **AI Traces**, and select the call to inspect its usage. Open the same trace in **Traces**, under **Explore**, to see the surrounding steps. Set OpenInference's `session.id` across turns to group them in **Conversations** and `user.id` to group them in **Users**.
 
 ## Getting Started
 

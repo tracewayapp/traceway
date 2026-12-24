@@ -26,7 +26,7 @@ Ready-to-apply manifests live in the repository at [`examples/kubernetes`](https
 
 The applications keep their own instrumentation. The collectors describe the cluster the applications run on; they do not replace [OpenTelemetry in the app](/client/otel).
 
-<img src="/organization-overview.png" alt="The organization Servers page with servers grouped by Kubernetes cluster, plus plain hosts under Not in a Kubernetes cluster" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2868} decoding="async" loading="lazy" />
+<img src="/organization-overview.png" alt="The organization Overview with a card per project and the servers grouped by Kubernetes cluster, plus plain hosts under Not in a Kubernetes cluster" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={3584} decoding="async" loading="lazy" />
 
 Nodes from every cluster and every plain host land in the same table, grouped by cluster. Machines with no `k8s.cluster.name` collect under **Not in a Kubernetes cluster**, so a half-migrated fleet still reads as one fleet.
 
@@ -36,7 +36,7 @@ Nodes from every cluster and every plain host land in the same table, grouped by
 
 ### Pick the project
 
-Cluster telemetry belongs in the same Traceway project as the backend running on it, exactly like host metrics on a plain server. See [Project Structure](/learn/projects) for when to split. Copy the project token from **Settings**.
+Cluster telemetry belongs in the same Traceway project as the backend running on it, exactly like host metrics on a plain server. See [Project Structure](/learn/projects) for when to split. Copy the project token from **Connection**.
 
 <Callout type="info">
   One project can hold several clusters. `k8s.cluster.name` keeps them apart in
@@ -69,7 +69,7 @@ data:
   TRACEWAY_ENDPOINT: https://traceway.mycompany.com/api/otel
 ```
 
-`TRACEWAY_CLUSTER_NAME` becomes `k8s.cluster.name` on everything the cluster reports, and it is the string the organization's Servers page groups servers by. Give every cluster a distinct one.
+`TRACEWAY_CLUSTER_NAME` becomes `k8s.cluster.name` on everything the cluster reports, and it is the string the organization's Overview groups servers by. Give every cluster a distinct one.
 
 `TRACEWAY_ENDPOINT` is the OTLP/HTTP base URL of your instance, ending in `/api/otel`. On Traceway Cloud that is `https://cloud.tracewayapp.com/api/otel`. The collector appends `/v1/metrics`, `/v1/logs` and `/v1/traces` itself.
 
@@ -88,7 +88,7 @@ kubectl -n traceway rollout status daemonset/traceway-node-agent
 kubectl -n traceway logs -l app.kubernetes.io/name=traceway-node-agent --tail=50
 ```
 
-Metrics arrive within about 30 seconds. Open the organization's Servers page: every node appears as its own server, grouped under your cluster name.
+Metrics arrive within about 30 seconds. Open the organization's Overview: under **Servers**, every node appears as its own server, grouped under your cluster name.
 
 </Steps>
 
@@ -117,7 +117,7 @@ The same `traceway-token` Secret and `traceway-settings` ConfigMap are expected.
   The chart's `hostMetrics` preset wires up the scrapers but leaves
   `system.cpu.utilization`, `system.memory.utilization` and
   `system.filesystem.utilization` **disabled**, because that is the receiver's
-  default. Those three are exactly what the organization's Servers page reads. Both
+  default. Those three are exactly what the organization's server list reads. Both
   values files turn them on; if you write your own, do the same or the instance
   rings stay empty.
 </Callout>
@@ -278,7 +278,7 @@ kubectl -n traceway exec ds/traceway-node-agent -- printenv K8S_NODE_NAME
 
 **No pod logs.** Confirm `/var/log/pods` is mounted and readable. On a node with a read-only root filesystem the checkpoint hostPath may also fail to create; the collector logs that at startup.
 
-**Exporter looks healthy but nothing appears.** Check the project, not the collector. Open **Dashboards**, add a widget, and search the metric dropdown for `system.cpu.utilization`: if the name is not there, the points are landing in a different project than the one you are looking at.
+**Exporter looks healthy but nothing appears.** Check the project, not the collector. Open **Metrics**, add a widget, and search the metric dropdown for `system.cpu.utilization`: if the name is not there, the points are landing in a different project than the one you are looking at.
 
 ## Running Traceway itself on Kubernetes
 
@@ -286,7 +286,7 @@ Separate from monitoring a cluster, Traceway can run in one. The repository ship
 
 ## Next steps
 
-- [Organization Overview](/learn/organization-overview) for what the Servers page does with all this
+- [Organization Overview](/learn/organization-overview) for what the Overview does with all this
 - [OpenTelemetry](/client/otel) for instrumenting the applications
 - [Resource Attributes](/client/otel/metrics#resource-attributes) for the full allowlist
 - [Dashboards](/learn/dashboards) for building pod and namespace views

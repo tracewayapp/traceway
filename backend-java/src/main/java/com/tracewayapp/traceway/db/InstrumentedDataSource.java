@@ -16,36 +16,21 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Supplier;
-import javax.sql.DataSource;
 
 /**
  * A connection pool whose connections trace their statements ({@link StatementSpans}) and reword driver errors
  * ({@link DriverErrors}).
  */
 public final class InstrumentedDataSource extends DelegatingDataSource implements AutoCloseable, java.io.Closeable {
-    /** Connections of a pool right now. */
-    record Usage(int inUse, int idle, int maxOpen) {}
-
-    private final Supplier<Usage> usage;
-    private final Runnable close;
+    private final HikariDataSource pool;
     private final StatementSpans.Target target;
     private final Dialect dialect;
     private final AtomicLong waits = new AtomicLong();
     private final AtomicLong waitedNanos = new AtomicLong();
 
     InstrumentedDataSource(HikariDataSource pool, Dialect dialect, String namespace) {
-        this(pool, () -> usage(pool), pool::close, dialect, namespace);
-    }
-
-    InstrumentedDataSource(PostgresPool pool, String namespace) {
-        this(pool, pool::usage, pool::close, Dialect.POSTGRES, namespace);
-    }
-
-    private InstrumentedDataSource(DataSource pool, Supplier<Usage> usage, Runnable close, Dialect dialect, String namespace) {
         super(pool);
-        this.usage = usage;
-        this.close = close;
+        this.pool = pool;
         this.dialect = dialect;
         this.target = new StatementSpans.Target(switch (dialect) {
             case SQLITE -> "sqlite";
@@ -59,23 +44,19 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
     public record PoolStats(int open, int inUse, int idle, int maxOpen, long waits, long waitedNanos) {}
 
     public PoolStats stats() {
-        Usage now = usage.get();
-        return new PoolStats(now.inUse() + now.idle(), now.inUse(), now.idle(), now.maxOpen(), waits.get(), waitedNanos.get());
-    }
-
-    /** The bean is missing until the pool has opened its first connection. */
-    private static Usage usage(HikariDataSource pool) {
         HikariPoolMXBean now = pool.getHikariPoolMXBean();
-        return new Usage(now == null ? 0 : now.getActiveConnections(), now == null ? 0 : now.getIdleConnections(), pool.getMaximumPoolSize());
+        return now == null ? new PoolStats(0, 0, 0, pool.getMaximumPoolSize(), 0, 0)
+                : new PoolStats(now.getTotalConnections(), now.getActiveConnections(), now.getIdleConnections(),
+                        pool.getMaximumPoolSize(), waits.get(), waitedNanos.get());
     }
 
     @Override
     public Connection getConnection() throws SQLException {
-        Usage now = usage.get();
-        boolean waits = now.inUse() >= now.maxOpen();
+        HikariPoolMXBean now = pool.getHikariPoolMXBean();
+        boolean waits = now != null && now.getActiveConnections() >= pool.getMaximumPoolSize();
         long start = System.nanoTime();
         try {
-            return proxy(Connection.class, new ConnectionHandler(inner.getConnection()));
+            return proxy(Connection.class, new ConnectionHandler(pool.getConnection()));
         } catch (SQLException e) {
             throw DriverErrors.translate(e);
         } finally {
@@ -88,7 +69,7 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
 
     @Override
     public void close() {
-        close.run();
+        pool.close();
     }
 
     private static <T> T proxy(Class<T> type, InvocationHandler handler) {

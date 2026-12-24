@@ -3,7 +3,6 @@ package com.tracewayapp.traceway.db;
 import com.tracewayapp.traceway.config.Log;
 import org.postgresql.PGConnection;
 import org.postgresql.PGNotification;
-import org.postgresql.ds.PGSimpleDataSource;
 
 import java.sql.Connection;
 import java.sql.Statement;
@@ -20,7 +19,8 @@ public final class PgListener {
         return Thread.ofVirtual().name("pg-listen-" + channel).start(() -> {
             boolean first = true;
             while (!Thread.currentThread().isInterrupted()) {
-                try (Connection conn = Db.main().dataSource().unwrap(PGSimpleDataSource.class).getConnection()) {
+                try (Connection conn = Db.main().dataSource().getConnection()) {
+                    conn.setAutoCommit(true);
                     try (Statement st = conn.createStatement()) {
                         st.execute("LISTEN " + channel);
                     }

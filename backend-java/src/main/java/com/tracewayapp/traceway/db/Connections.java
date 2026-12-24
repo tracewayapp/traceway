@@ -5,7 +5,6 @@ import com.tracewayapp.traceway.config.Log;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.duckdb.DuckDBConnection;
-import org.postgresql.ds.PGSimpleDataSource;
 import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
 
@@ -31,7 +30,6 @@ public final class Connections {
     static final int TELEMETRY_MAX_OPEN_CONNS = 4;
     static final int DEFAULT_TELEMETRY_CACHE_MB = 512;
     static final int DUCKDB_MAX_READ_CONNS = 4;
-    static final int POSTGRES_MAX_CONNS = 25;
 
     /** The SQLite path of SQLITE_PATH, defaulting to ./traceway.db. */
     public static String sqlitePath(Config cfg) {
@@ -94,14 +92,18 @@ public final class Connections {
     public static Database openPostgres(Config cfg) {
         String port = cfg.postgresPort.isEmpty() ? "5432" : cfg.postgresPort;
         String ssl = cfg.postgresSSLMode.isEmpty() ? "disable" : cfg.postgresSSLMode;
-        PGSimpleDataSource server = new PGSimpleDataSource();
-        server.setUrl("jdbc:postgresql://" + cfg.postgresHost + ":" + port + "/" + cfg.postgresDatabase);
-        server.setUser(cfg.postgresUsername);
-        server.setPassword(cfg.postgresPassword);
-        server.setSslMode(ssl);
-        server.setApplicationName("traceway");
-        server.setStringType("unspecified");
-        return new Database("main", Dialect.POSTGRES, new InstrumentedDataSource(new PostgresPool(server, POSTGRES_MAX_CONNS), "main"),
+        HikariConfig hc = new HikariConfig();
+        hc.setJdbcUrl("jdbc:postgresql://" + cfg.postgresHost + ":" + port + "/" + cfg.postgresDatabase);
+        hc.setUsername(cfg.postgresUsername);
+        hc.setPassword(cfg.postgresPassword);
+        hc.addDataSourceProperty("sslmode", ssl);
+        hc.addDataSourceProperty("ApplicationName", "traceway");
+        hc.addDataSourceProperty("stringtype", "unspecified");
+        hc.setConnectionInitSql("SET TIME ZONE 'UTC'");
+        hc.setPoolName("postgres");
+        hc.setMaximumPoolSize(25);
+        hc.setConnectionTimeout(TimeUnit.MINUTES.toMillis(10));
+        return new Database("main", Dialect.POSTGRES, new InstrumentedDataSource(new HikariDataSource(hc), Dialect.POSTGRES, "main"),
                 Database.TimeText.NATIVE);
     }
 

@@ -10,9 +10,9 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 |---|---|---|---|
 | `ack.controller.go` | oncall | done | oncall.AckController |
 | `agent_connection.controller.go` | agentauth | done | agentauth.AgentConnectionController |
-| `ai_trace.controller.go` | telemetry | done | AiTraceController; reads in read.AiReads, AiConversations |
+| `ai_trace.controller.go` | telemetry | done | AiTraceController; reads in read.AiReads, AiConversations; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `auth.controller.go` | accounts | done | AuthController (login, scoped login, register, login bundle, has-organizations) |
-| `chart.go` | telemetry | done | read.Charts, ChartBinning, SqliteCharts |
+| `chart.go` | telemetry | done | read.Charts, ChartBinning, SqliteCharts; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `clientcontrollers/app_issue_fingerprint.go` | ingest | done | ingest.hash.ExceptionHash |
 | `clientcontrollers/client.controller.go` | ingest | done | ingest.report (ReportHandler, ReportConverter) |
 | `clientcontrollers/log_throttle.go` | ingest | done | ingest.report.MessageThrottle, ingest.ClientLogLimiter |
@@ -31,7 +31,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `endpoint.controller.go` | telemetry | done | EndpointController; read.EndpointReads |
 | `endpoint_detail.controller.go` | telemetry | done | EndpointController.detail, OccurrenceErrors |
 | `escalation_policy.controller.go` | oncall | done | oncall.EscalationPolicyController |
-| `exception_stack_trace.controller.go` | telemetry | done | IssueController, Recordings; read.ExceptionReads, ExceptionRecording |
+| `exception_stack_trace.controller.go` | telemetry | done | IssueController, Recordings; read.ExceptionReads, ExceptionRecording; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `health_deep.go` | ops | done | ops.health.HealthDeepController |
 | `health_deep_ch.go` | ops | done | ops.health.ClickHouseHealth (over HTTP) |
 | `health_deep_stub.go` | ops | done | the same controller: chReachable is false without ClickHouse |
@@ -39,7 +39,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `instance_url.go` | projects | done | InstanceUrl |
 | `invitation.controller.go` | accounts | done | InvitationController |
 | `limits.go` | projects | done | ProjectHooks.Limit, AccountHooks.memberLimit / organizationLimit (cloud only; none registered) |
-| `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram |
+| `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `loki_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
 | `member.controller.go` | accounts | done | OrganizationController (members); schedule cleanup on removal is an AccountHooks.MEMBER_REMOVED hook the oncall domain registers |
 | `metric_logql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
@@ -50,14 +50,14 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `metrics.controller.go` | queries | done | metrics/MetricsController |
 | `multipart_upload.go` | symbolication.upload | done | UploadForm on http.multipart; a boundary in RFC 2231 continuations is not read |
 | `notification_channel.controller.go` | alerting | done | alerting.NotificationChannelController, one *Adapter per channel type |
-| `notification_history.controller.go` | alerting | partial | alerting.NotificationHistoryController |
+| `notification_history.controller.go` | alerting | partial | alerting.NotificationHistoryController; FiredNotificationRepository has only its SQLite version, DuckDB and ClickHouse are missing |
 | `notification_rule.controller.go` | alerting | done | alerting.NotificationRuleController |
 | `oauth.controller.go` | agentauth | done | agentauth.sso.SsoController; the login session is sealed with AES-GCM instead of gorilla/securecookie, so a login under way does not survive a switch between the servers |
 | `oauth_authorize.controller.go` | agentauth | done | agentauth.OauthAuthorizeController |
 | `oncall.controller.go` | oncall | done | oncall.OncallController, ScheduleResolver |
 | `opampcontrollers/opamp.controller.go` | sdkconfig.opamp | done | OpampController, with the capture progress stages in CaptureProgressRecorder |
 | `organization.controller.go` | accounts | done | OrganizationController |
-| `organization_overview.controller.go` | monitors | done | telemetry.overview: OrganizationOverviewController, Servers, Issues |
+| `organization_overview.controller.go` | monitors | done | telemetry.overview: OrganizationOverviewController, Servers, Issues; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `otel_span.controller.go` | telemetry | done | SpanController.otlp |
 | `otelcontrollers/ai_attributes.go` | ingest | done | ingest.otlp.AiSpan, AiMessages, ToolCalls; contentflag.FlagMatcher |
 | `otelcontrollers/browser_metrics.go` | ingest | done | ingest.otlp.BrowserEvents |
@@ -82,17 +82,17 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `routes.go` | core | done | every route registered in the *Module classes with its Go middleware chain |
 | `saved_filter.controller.go` | queries | done | metrics/SavedFilterController |
 | `sdk_config.controller.go` | sdkconfig | done | SdkConfigController; the document, hash and targeting are in sdkconfig.document |
-| `session.controller.go` | telemetry | done | SessionController; read.SessionReads, SessionEnd |
+| `session.controller.go` | telemetry | done | SessionController; read.SessionReads, SessionEnd; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `session_detail.controller.go` | telemetry | done | SessionController.detail and recording, Recordings |
-| `session_timeline.controller.go` | telemetry | done | SessionTimelineController, SessionTimeline; read.Breadcrumbs |
+| `session_timeline.controller.go` | telemetry | done | SessionTimelineController, SessionTimeline; read.Breadcrumbs; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `setup.controller.go` | agentauth | done | agentauth.SetupController, agentauth.SetupPlan |
 | `setup_token.controller.go` | agentauth | done | agentauth.SetupTokenController |
 | `slo.controller.go` | alerting | partial | slo/SloController; LogQL definitions need LogQuery, PromQL ones a registered MetricStore (java/engines) |
 | `sourcemap.controller.go` | symbolication.upload | done | SourceMapController, SourceMapUpload |
-| `span_explorer.controller.go` | telemetry | done | SpanController; read.SpanReads, SpanSearch, SpanGraphs |
+| `span_explorer.controller.go` | telemetry | done | SpanController; read.SpanReads, SpanSearch, SpanGraphs; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `status_page.controller.go` | monitors | done | monitors.api.StatusPageController, PublicStatusPages (custom domains through app.StatusDomains) |
 | `symbols.controller.go` | symbolication.upload | done | SymbolsController |
-| `synthetic_check.controller.go` | monitors | done | monitors.api.SyntheticCheckController |
+| `synthetic_check.controller.go` | monitors | done | monitors.api.SyntheticCheckController; check_results on SQLite only, DuckDB and ClickHouse missing |
 | `synthetic_runner.controller.go` | monitors | done | monitors.api.SyntheticRunnerController |
 | `task.controller.go` | telemetry | done | TaskController; read.TaskReads |
 | `task_detail.controller.go` | telemetry | done | TaskController.detail, OccurrenceErrors |
@@ -100,7 +100,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `trace_exceptions.go` | telemetry | done | OccurrenceErrors |
 | `user_notification_rule.controller.go` | oncall | done | oncall.UserNotificationRuleController |
 | `user_preference.controller.go` | accounts | done | PreferencesController |
-| `visitor_paths.controller.go` | telemetry | done | VisitorPathsController; read.VisitorPaths, VisitorPathReader |
+| `visitor_paths.controller.go` | telemetry | done | VisitorPathsController; read.VisitorPaths, VisitorPathReader; telemetry reads on SQLite only, DuckDB and ClickHouse missing |
 | `wellknown.controller.go` | agentauth | done | agentauth.WellKnown, agentauth.Issuer |
 
 ## Middleware (`backend/app/middleware`)
@@ -130,7 +130,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 |---|---|---|---|
 | cmd/run.go: services.InitJWT, TRUSTED_PROXIES check, exitOnMisconfiguration | core | done | Main, auth.Jwt, http.IpAddresses |
 | cmd/run.go: db.Init, chdb.Init, migrations.Run | core | done | db.Db, db.Connections, db.Migrations (sqlite, sqlite_telemetry, duckdb_telemetry; golang-migrate ledgers for pg and ch); ClickHouse over HTTP (db.ClickHouse) |
-| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. traceway.ch.pool.open counts requests in flight; traceway.ch.pool.idle is missing, since the JDK's HTTP client does not tell |
+| cmd/run.go: startSelfMonitoring, middleware.SelfMonitoring, monitoring.Start*Reporter | ops | done | Main, monitoring.Monitoring, ops.report.Reporters. Go's ClickHouse native pool gauges have no counterpart over HTTP |
 | cmd/run.go: storage.Init (local disk / S3) | ingest | done | storage.LocalStore, storage.S3Store |
 | backfill.RunDashboards, RunOtelAgentDashboardSources, RunBrowserDefaults, RunBrowserPerformanceDashboards | dashboards | done | dashboards/backfill, from DashboardsModule.migrated |
 | cmd/bootstrap.go: BOOTSTRAP_FILE | core | done | app.Bootstrap (dashboards get populated through ProjectHooks once the dashboards domain registers) |
@@ -145,10 +145,10 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | PostStartupHooks | core | n/a | Module.start |
 | outbox.StartDrain (+ RegisterSender, RegisterTerminalHook) | alerting | done | outbox.Drain, sending through alerting.Dispatch |
 | oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | done | oncall.Escalator, oncall.Pager |
-| notifications.StartEvaluator | alerting | partial | alerting.Evaluator (PolledRules, MetricSeries, HistogramSeries, ReleaseRegression, SloRules), EventAlerts, CheckAlerts |
+| notifications.StartEvaluator | alerting | partial | alerting.Evaluator (PolledRules, MetricSeries, HistogramSeries, ReleaseRegression, SloRules), EventAlerts, CheckAlerts; AlertReads has only its SQLite version, DuckDB and ClickHouse are missing |
 | synthetics.Start (+ RegisterTransitionWriter) | monitors | done | monitors.engine.Synthetics; the remote runner is monitors.runner.Runner (bin/traceway-java-runner) |
-| slo.Start | alerting | done | slo/SloWorker, started by DashboardsModule; its shard leases run against PostgreSQL in ShardsPostgresTest |
-| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover, ops.rollup (METRIC_ROLLUP_REPAIR, ClickHouse only) |
+| slo.Start | alerting | done | slo/SloWorker, started by DashboardsModule; its PostgreSQL shard leases have not run against PostgreSQL |
+| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover (SQLite; DuckDB and ClickHouse need their own LegacyRepository). METRIC_ROLLUP_REPAIR, a ClickHouse worker, is not ported |
 | recordings.Start (session recording uploader) | ingest | done | ingest.recordings.RecordingUploader |
 | services.StartClientMetrics, metric histogram compaction | ingest | done | ingest.client.ClientMetrics, clientmetrics; MetricHistogramRepository.compact is run by ops.retention |
 | sourcemapbackfill.Start | symbolication.upload | done | SourceMapFlattening; no time limit per object |

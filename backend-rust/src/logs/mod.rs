@@ -13,6 +13,7 @@ use crate::{
     account::Project,
     app::App,
     error::Result,
+    filters::{Listing, Source, Suggest, Suggestions},
     http::{
         endpoint::{Role, allow},
         extract::Body,
@@ -58,6 +59,7 @@ pub struct ListRequest {
     #[serde(default)]
     sort_direction: String,
     pub pagination: Page,
+    pub suggest: Option<Suggest>,
 }
 
 #[derive(Serialize)]
@@ -110,10 +112,14 @@ fn list(
     State(app): State<Arc<App>>,
     project: Project,
     Body(request): Body<ListRequest>,
-) -> Result<Json<Paginated<Record>>> {
+) -> Result<Json<Listing<Paginated<Record>>>> {
     let selection = &request.selection;
     let page = request.pagination.check_up_to(MAX_PAGE_SIZE)?;
     let (sql, args) = selection.records(&app, &project)?;
+    if let Some(suggest) = &request.suggest {
+        let suggestions = request.suggestions(&app, suggest, &sql, args)?;
+        return Ok(Json(Listing::Suggestions(suggestions)));
+    }
     let db = app.view(None)?;
     let _loading = monitoring::span("loading logs");
     for (key, value) in [
@@ -127,13 +133,40 @@ fn list(
         monitoring::attr(key, &value);
     }
     let (data, count) = request.read(&db, &sql, args)?;
-    Ok(Json(Paginated {
+    Ok(Json(Listing::Rows(Paginated {
         data,
         pagination: page.of(count),
-    }))
+    })))
 }
 
 impl ListRequest {
+    /// What `suggest` finds in the records that pass the test `sql`.
+    pub fn suggestions(
+        &self,
+        app: &App,
+        suggest: &Suggest,
+        sql: &str,
+        args: Vec<String>,
+    ) -> Result<Suggestions> {
+        let source = Source {
+            from: &format!("FROM log_records WHERE {sql}"),
+            args,
+            fields: &[
+                ("serviceName", "service_name"),
+                ("scopeName", "scope_name"),
+                ("traceId", "trace_id"),
+                ("spanId", "span_id"),
+            ],
+            attributes: &[
+                ("log_attributes", "log."),
+                ("resource_attributes", "resource."),
+                ("scope_attributes", "scope."),
+            ],
+        };
+        let range = (self.selection.from_date, self.selection.to_date);
+        suggest.read(app, range, source)
+    }
+
     /// The page of the records that pass the test `sql`, and how many do in all.
     pub fn read(
         &self,

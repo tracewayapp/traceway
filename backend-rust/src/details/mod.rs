@@ -24,6 +24,7 @@ use crate::{
     ai,
     app::App,
     error::{Result, err, validation},
+    filters::{Listing, Source, Suggest},
     groups::{Kind, Scope},
     http::{
         endpoint::{Role, allow},
@@ -42,6 +43,13 @@ pub use filter::{Filter, any_value};
 const METHODS: [&str; 9] = [
     "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH",
 ];
+
+/// The attributes of a run `e` as a map.
+const ATTRIBUTES: &str = if cfg!(feature = "pgch") {
+    "JSONExtract(e.attributes,'Map(String, String)')"
+} else {
+    "e.attributes"
+};
 
 pub fn routes() -> Router<Arc<App>> {
     use Role::{Project, User};
@@ -104,6 +112,8 @@ struct List {
     #[serde(default)]
     attribute_filters: Vec<Filter>,
     pagination: Page,
+    /// Only for the requests of one endpoint.
+    suggest: Option<Suggest>,
 }
 
 /// The runs of one name, with statistics of all of them, whatever the list is filtered by.
@@ -253,15 +263,27 @@ fn endpoint_requests(
     project: Project,
     query: Query,
     Body(list): Body<List>,
-) -> Result<Json<Runs>> {
+) -> Result<Json<Listing<Runs>>> {
     let name = name(&query, "endpoint")?;
+    if let Some(suggest) = &list.suggest {
+        list.pagination.check()?;
+        let scope = list.named_scope(&project, Kind::Endpoint, &name);
+        let source = Source {
+            from: &scope.from,
+            args: scope.args,
+            fields: &[],
+            attributes: &[(ATTRIBUTES, "")],
+        };
+        let suggestions = suggest.read(&app, (list.from_date, list.to_date), source)?;
+        return Ok(Json(Listing::Suggestions(suggestions)));
+    }
     let loading = monitoring::span("loading endpoint instances");
     let page = list.named(&app, &project, Kind::Endpoint, &name)?;
     drop(loading);
     let stats = monitoring::spanned("loading endpoint stats", &[], || {
         list.stats(&app, &project, Kind::Endpoint, &name)
     })?;
-    Ok(Json(Runs { page, stats }))
+    Ok(Json(Listing::Rows(Runs { page, stats })))
 }
 
 fn task_runs(
@@ -308,24 +330,24 @@ impl List {
         kind: Kind,
         name: &str,
     ) -> Result<Paginated<Run>> {
-        let attributes = if cfg!(feature = "pgch") {
-            "JSONExtract(e.attributes,'Map(String, String)')"
-        } else {
-            "e.attributes"
-        };
+        self.read(app, &self.named_scope(project, kind, name), kind)
+    }
+
+    /// The runs of one name that pass the filters.
+    fn named_scope(&self, project: &Project, kind: Kind, name: &str) -> Scope {
         let mut scope = self.scope(project, kind);
         scope.and(&format!("{}=?", kind.column()), [name.into()]);
         let search = self.search.trim();
         if !search.is_empty() {
-            scope.and(&any_value(attributes), [search.into()]);
+            scope.and(&any_value(ATTRIBUTES), [search.into()]);
         }
         for filter in &self.attribute_filters {
             if !filter.key.is_empty() {
-                let (test, args) = filter.test(attributes);
+                let (test, args) = filter.test(ATTRIBUTES);
                 scope.and(&test, args);
             }
         }
-        self.read(app, &scope, kind)
+        scope
     }
 
     fn stats(&self, app: &App, project: &Project, kind: Kind, name: &str) -> Result<Stats> {

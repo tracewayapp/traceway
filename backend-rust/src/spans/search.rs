@@ -14,7 +14,7 @@ use serde_json::json;
 use super::{
     SETTINGS,
     row::{START, SpanRow, winning},
-    unread, valid_trace,
+    stored_trace, unread, valid_trace,
 };
 use crate::{
     account::Project,
@@ -22,6 +22,7 @@ use crate::{
     charts::{self, Chart, Distribution, Measure, Series},
     details::graph::over_limit,
     error::{Result, validation},
+    filters::{FieldFilter, Listing, Operator, Source, Suggest, check_count},
     http::{
         extract::Body,
         page::{Page, Paginated},
@@ -47,6 +48,7 @@ pub struct ListRequest {
     #[serde(default)]
     order_by: String,
     pagination: Page,
+    suggest: Option<Suggest>,
 }
 
 #[derive(Deserialize)]
@@ -77,12 +79,17 @@ struct Selection {
     from_date: Option<DateTime<Utc>>,
     to_date: Option<DateTime<Utc>>,
     service_name: String,
+    service_op: Operator,
     name: String,
     trace_id: String,
+    trace_id_op: Operator,
     kind: Option<i32>,
+    kind_op: Operator,
     status: Option<i32>,
+    status_op: Operator,
     min_duration_ms: f64,
     max_duration_ms: f64,
+    field_filters: Vec<FieldFilter>,
     attribute_filters: Vec<Filter>,
 }
 
@@ -94,6 +101,13 @@ struct Filter {
     exclude: bool,
     contains: bool,
     exists: bool,
+}
+
+/// What a column of `spans_v2` has to be.
+struct Condition {
+    column: &'static str,
+    operator: Operator,
+    value: String,
 }
 
 #[derive(Serialize)]
@@ -117,9 +131,24 @@ pub fn list(
     State(app): State<Arc<App>>,
     project: Project,
     Body(request): Body<ListRequest>,
-) -> Result<Json<Found>> {
+) -> Result<Json<Listing<Found>>> {
     let page = request.pagination.check()?;
-    let Spans { sql, args, .. } = request.selection.spans(&project)?;
+    let Spans {
+        from,
+        to,
+        sql,
+        args,
+    } = request.selection.spans(&project)?;
+    if let Some(suggest) = &request.suggest {
+        let source = Source {
+            from: &format!("FROM {sql}"),
+            args,
+            fields: &[("service", "service_name"), ("traceId", "trace_id")],
+            attributes: &[("span_attributes", "")],
+        };
+        let suggestions = suggest.read(&app, (from, to), source)?;
+        return Ok(Json(Listing::Suggestions(suggestions)));
+    }
     let order = match request.order_by.as_str() {
         "duration desc" => format!("duration DESC,{START} DESC"),
         "duration asc" => format!("duration,{START} DESC"),
@@ -160,13 +189,13 @@ pub fn list(
         }
         vec![]
     });
-    Ok(Json(Found {
+    Ok(Json(Listing::Rows(Found {
         page: Paginated {
             data,
             pagination: page.of(count),
         },
         services,
-    }))
+    })))
 }
 
 fn services(db: &telemetry::Connection, range: &[String]) -> telemetry::Result<Vec<String>> {
@@ -250,15 +279,7 @@ fn check_key(key: &str) -> Result<()> {
 impl Selection {
     fn spans(&self, project: &Project) -> Result<Spans> {
         let (from, to) = self.range()?;
-        let trace = self.trace_id.trim().replace('-', "").to_lowercase();
-        if !trace.is_empty() && !valid_trace(&trace) {
-            return Err(validation("A trace ID is 32 hexadecimal characters."));
-        }
-        let known_kind = self.kind.is_none_or(|kind| (0..=5).contains(&kind));
-        let known_status = self.status.is_none_or(|status| (0..=2).contains(&status));
-        if !known_kind || !known_status {
-            return Err(validation("Unknown span kind or status."));
-        }
+        let conditions = self.conditions()?;
         if self.attribute_filters.len() > MAX_FILTERS {
             return Err(validation("Too many attribute filters."));
         }
@@ -277,20 +298,16 @@ impl Selection {
 
         let mut scope = "project_id=? AND recorded_at BETWEEN ? AND ?".to_owned();
         let mut args = vec![project.id.clone(), stamp(from), stamp(to)];
-        if !trace.is_empty() {
-            scope += " AND trace_id=?";
-            args.push(trace);
+        // All rows of a span have its trace, so the ones of others need no comparing.
+        let (traces, others): (Vec<_>, Vec<_>) = conditions
+            .into_iter()
+            .partition(|condition| condition.column == "trace_id");
+        for condition in traces {
+            condition.add_to(&mut scope, &mut args);
         }
         let mut sql = winning(&scope);
-        for (column, wanted) in [("span_kind", self.kind), ("status_code", self.status)] {
-            if let Some(wanted) = wanted {
-                sql += &format!(" AND {column}=?");
-                args.push(wanted.to_string());
-            }
-        }
-        if !self.service_name.is_empty() {
-            sql += " AND service_name=?";
-            args.push(self.service_name.clone());
+        for condition in others {
+            condition.add_to(&mut sql, &mut args);
         }
         if !self.name.is_empty() {
             sql += " AND instr(lower(name),lower(?))>0";
@@ -311,6 +328,34 @@ impl Selection {
             sql,
             args,
         })
+    }
+
+    /// What the request asks of the built-in fields.
+    fn conditions(&self) -> Result<Vec<Condition>> {
+        let number = |wanted: Option<i32>| wanted.map(|wanted| wanted.to_string());
+        let mut conditions = Vec::new();
+        for (field, operator, value) in [
+            ("traceId", self.trace_id_op, self.trace_id.trim().to_owned()),
+            ("kind", self.kind_op, number(self.kind).unwrap_or_default()),
+            (
+                "status",
+                self.status_op,
+                number(self.status).unwrap_or_default(),
+            ),
+            ("serviceName", self.service_op, self.service_name.clone()),
+        ] {
+            if !value.is_empty() || operator != Operator::Unset {
+                let condition = Condition::new(field, operator, &value)?;
+                conditions
+                    .push(condition.ok_or_else(|| validation("Invalid span field operator."))?);
+            }
+        }
+        check_count(&self.field_filters)?;
+        for filter in &self.field_filters {
+            let condition = Condition::new(&filter.field, filter.op, &filter.value)?;
+            conditions.push(condition.ok_or_else(|| validation("Invalid span field filter."))?);
+        }
+        Ok(conditions)
     }
 
     fn range(&self) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
@@ -353,8 +398,53 @@ impl Selection {
         ] {
             monitoring::attr(name, &used.to_string());
         }
-        let filters = self.filters().count();
-        monitoring::attr("spans.attribute_filter_count", &filters.to_string());
+        for (name, count) in [
+            ("spans.field_filter_count", self.field_filters.len()),
+            ("spans.attribute_filter_count", self.filters().count()),
+        ] {
+            monitoring::attr(name, &count.to_string());
+        }
+    }
+}
+
+impl Condition {
+    /// The condition on `field`, unless spans have no such field or it cannot be compared so.
+    fn new(field: &str, operator: Operator, value: &str) -> Result<Option<Self>> {
+        let (column, searchable) = match field {
+            "serviceName" => ("service_name", true),
+            "traceId" => ("trace_id", false),
+            "kind" => ("span_kind", false),
+            "status" => ("status_code", false),
+            _ => return Ok(None),
+        };
+        if value.is_empty() || !operator.takes(value, searchable) {
+            return Ok(None);
+        }
+        let number = |highest| {
+            let number = value.parse().ok();
+            number
+                .filter(|number| (0..=highest).contains(number))
+                .map(|number: i32| number.to_string())
+                .ok_or_else(|| validation("Unknown span kind or status."))
+        };
+        let value = match column {
+            "trace_id" => Some(stored_trace(value))
+                .filter(|trace| valid_trace(trace))
+                .ok_or_else(|| validation("A trace ID is 32 hexadecimal characters."))?,
+            "span_kind" => number(5)?,
+            "status_code" => number(2)?,
+            _ => value.to_owned(),
+        };
+        Ok(Some(Self {
+            column,
+            operator,
+            value,
+        }))
+    }
+
+    fn add_to(self, sql: &mut String, args: &mut Vec<String>) {
+        *sql += &format!(" AND {}", self.operator.test(self.column));
+        args.push(self.value);
     }
 }
 

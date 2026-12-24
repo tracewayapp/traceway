@@ -19,6 +19,7 @@ use super::{check_range, projects};
 use crate::{
     app::App,
     error::{Result, validation},
+    filters::{Listing, Suggestions},
     http::{
         extract::Body,
         page::{Page, Paginated},
@@ -112,19 +113,26 @@ pub(super) fn logs(
     State(app): State<Arc<App>>,
     Path(organization): Path<i64>,
     Body(request): Body<LogsRequest>,
-) -> Result<Json<Paginated<logs::Record>>> {
+) -> Result<Json<Listing<Paginated<logs::Record>>>> {
     let page = check_page(request.list.pagination)?;
     let selection = &request.list.selection;
     check_log_range(selection.from_date, selection.to_date)?;
     let projects = request.projects.read(&app, organization)?;
     if projects.is_empty() {
-        return Ok(Json(paginated(vec![], page, 0)));
+        return Ok(Json(match request.list.suggest {
+            Some(_) => Listing::Suggestions(Suggestions::default()),
+            None => Listing::Rows(paginated(vec![], page, 0)),
+        }));
     }
     let (sql, args) = selection.records_of(projects)?;
+    if let Some(suggest) = &request.list.suggest {
+        let suggestions = request.list.suggestions(&app, suggest, &sql, args)?;
+        return Ok(Json(Listing::Suggestions(suggestions)));
+    }
     let (records, total) = read(&app, "searching organization logs", |db| {
         request.list.read(db, &sql, args)
     })?;
-    Ok(Json(paginated(records, page, total)))
+    Ok(Json(Listing::Rows(paginated(records, page, total))))
 }
 
 /// Logs have no start when a request leaves it out, which is too much to read of every project.

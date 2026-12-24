@@ -200,15 +200,15 @@
  ],
  "POST /api/spans/distribution": [
   "@ ",
-  "charting span distribution ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.duration_filter', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
+  "charting span distribution ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.duration_filter', 'spans.field_filter_count', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
  ],
  "POST /api/spans/search": [
   "@ ",
-  "searching spans ['spans.attribute_filter_count', 'spans.duration_filter', 'spans.kind_filter', 'spans.name_filter', 'spans.order_by', 'spans.page', 'spans.page_size', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.total', 'spans.trace_filter']"
+  "searching spans ['spans.attribute_filter_count', 'spans.duration_filter', 'spans.field_filter_count', 'spans.kind_filter', 'spans.name_filter', 'spans.order_by', 'spans.page', 'spans.page_size', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.total', 'spans.trace_filter']"
  ],
  "POST /api/spans/series": [
   "@ ",
-  "charting spans ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.chart_step_seconds', 'spans.duration_filter', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
+  "charting spans ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.chart_step_seconds', 'spans.duration_filter', 'spans.field_filter_count', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
  ],
  "POST /api/stats": [
   "@ ",

@@ -27,6 +27,12 @@ done
 for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/explore.py); do
     case_test "explore.Explore.$test"
 done
+for test in $(sed -n 's/^class \([A-Z][A-Za-z]*\)(Filtered).*/\1/p; s/^ *def \(test_[a-z_]*\).*/.\1/p' tests/filters.py); do
+    case $test in
+        .*) case_test "filters.$class$test" ;;
+        *) class=$test ;;
+    esac
+done
 case_test parity_ops_moveover
 case_test parity_follow.ParityFollow.test_clickhouse_outage_answers_503
 for test in outage.Outage.test_{a_moment_without_clickhouse_loses_no_insert,a_slow_insert_holds_up_nobody,sessions_come_back,a_deleted_rule_and_a_new_error,a_session_that_dies_under_a_statement,a_refused_connection_does_not_keep_others_out,a_page_that_reads_clickhouse_twice,an_upload_without_a_thread_to_spare,a_slow_service_holds_up_no_write,uploads_outlive_a_stuck_database,pages_answer_while_clickhouse_does_not,an_exception_after_the_status_is_no_success}; do

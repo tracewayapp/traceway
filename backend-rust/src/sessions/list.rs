@@ -13,6 +13,7 @@ use crate::{
     app::App,
     details::{Filter, any_value},
     error::{Result, validation},
+    filters::{Listing, Source, Suggest, Suggestions},
     http::{
         extract::Body,
         page::{Page, Paginated},
@@ -43,13 +44,14 @@ pub(super) struct Search {
     /// Only sessions a trigger of this SDK config rule recorded.
     #[serde(default)]
     rule_id: i64,
+    suggest: Option<Suggest>,
 }
 
 pub(super) fn read(
     State(app): State<Arc<App>>,
     project: Project,
     Body(search): Body<Search>,
-) -> Result<Json<Paginated<Shown>>> {
+) -> Result<Json<Listing<Paginated<Shown>>>> {
     let page = search.pagination.check()?;
     if search.trigger_id.len() > 64 {
         return Err(validation("Invalid trigger ID"));
@@ -61,17 +63,30 @@ pub(super) fn read(
     if search.rule_id != 0 {
         let of_rule = triggers_of(&app, &project, search.rule_id)?;
         if of_rule.is_empty() {
-            return Ok(Json(Paginated {
-                data: Vec::new(),
-                pagination: page.of(0),
+            return Ok(Json(match search.suggest {
+                Some(_) => Listing::Suggestions(Suggestions::default()),
+                None => Listing::Rows(Paginated {
+                    data: Vec::new(),
+                    pagination: page.of(0),
+                }),
             }));
         }
         triggers.push(of_rule);
     }
 
+    let mut query = search.query(&project.id, &triggers);
+    if let Some(suggest) = &search.suggest {
+        let source = Source {
+            from: &query.sql,
+            args: query.args,
+            fields: &[],
+            attributes: &[("sessions.attributes", "")],
+        };
+        let suggestions = suggest.read(&app, (search.from_date, search.to_date), source)?;
+        return Ok(Json(Listing::Suggestions(suggestions)));
+    }
     let db = app.view(None)?;
     let _loading = monitoring::span("loading sessions");
-    let mut query = search.query(&project.id, &triggers);
     let count = db
         .prepare(&format!("SELECT count(*) {}", query.sql))?
         .query_row(telemetry::params_from_iter(&query.args), |row| row.get(0))?;
@@ -99,10 +114,10 @@ pub(super) fn read(
     let mut sessions = telemetry::collect(&db, &sql, &query.args, Shown::read)?;
     search.settle(&db, &project.id, &mut sessions)?;
     attach_reasons(&db, &project.id, &mut sessions)?;
-    Ok(Json(Paginated {
+    Ok(Json(Listing::Rows(Paginated {
         data: sessions,
         pagination: page.of(count),
-    }))
+    })))
 }
 
 /// The triggers of an SDK config rule that can have recorded a session.

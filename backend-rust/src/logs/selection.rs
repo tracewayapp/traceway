@@ -8,7 +8,8 @@ use crate::{
     account::Project,
     app::App,
     error::{Result, err, validation},
-    spans::valid_trace,
+    filters::{FieldFilter, Operator, check_count},
+    spans::{stored_trace, valid_trace},
     telemetry,
     time::stamp,
 };
@@ -16,6 +17,8 @@ use crate::{
 /// The longest range whose bodies are searched without another filter: a day, and what a dashboard
 /// that rounds its range adds.
 const UNFILTERED_SEARCH: TimeDelta = TimeDelta::minutes(24 * 60 + 5);
+
+const INVALID_OPERATOR: &str = "invalid log field operator";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,11 +30,19 @@ pub struct Selection {
     #[serde(default)]
     service_name: String,
     #[serde(default)]
+    service_op: Operator,
+    #[serde(default)]
     scope_name: String,
+    #[serde(default)]
+    scope_op: Operator,
     #[serde(default)]
     trace_id: String,
     #[serde(default)]
+    trace_id_op: Operator,
+    #[serde(default)]
     span_id: String,
+    #[serde(default)]
+    span_id_op: Operator,
     /// Whether to read the trace in every project of the organization.
     #[serde(default)]
     whole_trace: bool,
@@ -40,6 +51,10 @@ pub struct Selection {
     /// The whole body of a record.
     #[serde(default)]
     body: String,
+    #[serde(default)]
+    body_op: Operator,
+    #[serde(default)]
+    field_filters: Vec<FieldFilter>,
     #[serde(default)]
     attribute_filters: Vec<Filter>,
     #[serde(default)]
@@ -61,6 +76,13 @@ struct Filter {
     exclude: bool,
     contains: bool,
     exists: bool,
+}
+
+/// What a column of `log_records` has to be.
+struct Condition {
+    column: &'static str,
+    operator: Operator,
+    value: String,
 }
 
 /// The column with the attributes of `scope`, unless there is no such scope.
@@ -104,10 +126,12 @@ impl Selection {
         if !self.whole_trace {
             return self.records_of(vec![project.id.clone()]);
         }
-        let trace = self.trace()?;
-        self.check_search()?;
-        if trace.is_empty() {
+        self.check_search(&self.conditions()?)?;
+        if !self.has_trace() {
             return Err(err(400, "wholeTrace requires a traceId"));
+        }
+        if !self.trace_id_op.is_exact() {
+            return Err(err(400, INVALID_OPERATOR));
         }
         let projects = app
             .read()?
@@ -119,8 +143,8 @@ impl Selection {
 
     /// `records` of these projects, whichever the request is about.
     pub fn records_of(&self, projects: Vec<String>) -> Result<(String, Vec<String>)> {
-        let trace = self.trace()?;
-        self.check_search()?;
+        let conditions = self.conditions()?;
+        self.check_search(&conditions)?;
         let marks = vec!["?"; projects.len()].join(",");
         let mut args = projects;
         let mut sql = format!("project_id IN ({marks}) AND timestamp>=? AND timestamp<=?");
@@ -129,23 +153,15 @@ impl Selection {
             sql += " AND severity_number>=?";
             args.push(self.min_severity.to_string());
         }
-        for (column, wanted) in [
-            ("service_name", &self.service_name),
-            ("scope_name", &self.scope_name),
-            ("trace_id", &trace),
-            ("span_id", &self.span_id),
-            ("body", &self.body),
-        ] {
-            if !wanted.is_empty() {
-                sql += &format!(" AND {column}=?");
-                args.push(wanted.clone());
-            }
+        for condition in conditions {
+            sql += &format!(" AND {}", condition.operator.test(condition.column));
+            args.push(condition.value);
         }
         for filter in &self.attribute_filters {
             filter.add_to(&mut sql, &mut args);
         }
-        // A trace is already selected exactly.
-        if !self.search.is_empty() && !(self.search_type == "trace" && !trace.is_empty()) {
+        let one_trace = self.has_trace() && self.trace_id_op.is_exact();
+        if !self.search.is_empty() && !(self.search_type == "trace" && one_trace) {
             let (test, search) = self.search();
             sql += &test;
             args.push(search);
@@ -153,8 +169,38 @@ impl Selection {
         Ok((sql, args))
     }
 
-    /// The trace asked for, in the spelling it is stored in.
-    fn trace(&self) -> Result<String> {
+    /// What the request asks of the built-in fields.
+    fn conditions(&self) -> Result<Vec<Condition>> {
+        self.check_retired()?;
+        let mut conditions = Vec::new();
+        for (field, operator, value) in [
+            ("serviceName", self.service_op, &self.service_name),
+            ("scopeName", self.scope_op, &self.scope_name),
+            ("traceId", self.trace_id_op, &self.trace_id),
+            ("spanId", self.span_id_op, &self.span_id),
+            ("body", self.body_op, &self.body),
+        ] {
+            if value.is_empty() && operator == Operator::Unset {
+                continue;
+            }
+            let condition =
+                Condition::new(field, operator, value).ok_or_else(|| err(400, INVALID_OPERATOR))?;
+            if condition.names_no_trace() {
+                return Err(err(400, "invalid traceId"));
+            }
+            conditions.push(condition);
+        }
+        check_count(&self.field_filters)?;
+        for filter in &self.field_filters {
+            let condition = Condition::new(&filter.field, filter.op, &filter.value)
+                .filter(|condition| !condition.names_no_trace())
+                .ok_or_else(|| err(400, "invalid log field filter"))?;
+            conditions.push(condition);
+        }
+        Ok(conditions)
+    }
+
+    fn check_retired(&self) -> Result<()> {
         for (key, used) in [
             ("distributedTraceId", &self.distributed_trace_id),
             ("excludeTraceId", &self.exclude_trace_id),
@@ -165,25 +211,16 @@ impl Selection {
                 return Err(err(400, &message));
             }
         }
-        let trace = self.trace_id.trim().replace('-', "").to_lowercase();
-        if self.has_trace() && !valid_trace(&trace) {
-            return Err(err(400, "invalid traceId"));
-        }
-        Ok(trace)
+        Ok(())
     }
 
     /// No index helps to search bodies, so a long range has to be narrowed by something else.
-    fn check_search(&self) -> Result<()> {
-        let texts = [
-            &self.service_name,
-            &self.trace_id,
-            &self.span_id,
-            &self.scope_name,
-            &self.body,
-        ];
+    fn check_search(&self, conditions: &[Condition]) -> Result<()> {
         let filtered = self.min_severity > 0
             || !self.attribute_filters.is_empty()
-            || texts.iter().any(|text| !text.is_empty());
+            || conditions
+                .iter()
+                .any(|condition| condition.operator.is_exact());
         let range = self.to_date - self.from_date;
         if self.searches_body() && !filtered && range > UNFILTERED_SEARCH {
             return Err(validation(
@@ -212,6 +249,37 @@ impl Selection {
             let test = format!(" AND {column} ILIKE ?");
             (test, telemetry::like_pattern(&search))
         }
+    }
+}
+
+impl Condition {
+    /// The condition on `field`, unless records have no such field or it cannot be compared so.
+    fn new(field: &str, operator: Operator, value: &str) -> Option<Self> {
+        let (column, searchable) = match field {
+            "serviceName" => ("service_name", true),
+            "scopeName" => ("scope_name", true),
+            "traceId" => ("trace_id", false),
+            "spanId" => ("span_id", false),
+            "body" => ("body", false),
+            _ => return None,
+        };
+        if value.is_empty() || !operator.takes(value, searchable) {
+            return None;
+        }
+        let value = if column == "trace_id" {
+            stored_trace(value)
+        } else {
+            value.to_owned()
+        };
+        Some(Self {
+            column,
+            operator,
+            value,
+        })
+    }
+
+    fn names_no_trace(&self) -> bool {
+        self.column == "trace_id" && !valid_trace(&self.value)
     }
 }
 

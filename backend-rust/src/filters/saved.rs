@@ -1,4 +1,4 @@
-//! Saved filters: named searches of the logs and spans pages, shared by a project's members.
+//! Saved filters: named sets of filters of a page, which its project shares or one member keeps.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -9,9 +9,10 @@ use axum::{
     routing::{get, put},
 };
 use rusqlite::{OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 
+use super::chips;
 use crate::{
     Connection, Row,
     account::Project,
@@ -29,16 +30,18 @@ use crate::{
 const MAX_PER_PAGE: usize = 100;
 const MAX_QUERY: usize = 8192;
 
+const UNKNOWN_PAGE: &str = "Unsupported saved filter page";
+
 pub fn routes() -> Router<Arc<App>> {
-    use Role::{Project, ProjectWriter};
+    use Role::Project;
     Router::new()
         .route(
             "/api/saved-filters",
-            get(allow(Project, list)).post(allow(ProjectWriter, create)),
+            get(allow(Project, list)).post(allow(Project, create)),
         )
         .route(
             "/api/saved-filters/{id}",
-            put(allow(ProjectWriter, update)).delete(allow(ProjectWriter, delete)),
+            put(allow(Project, update)).delete(allow(Project, delete)),
         )
 }
 
@@ -47,6 +50,8 @@ pub fn routes() -> Router<Arc<App>> {
 struct SavedFilter {
     id: i64,
     project_id: String,
+    /// Who keeps it for themselves, or nobody when the project shares it.
+    owner_id: Option<i64>,
     page: String,
     name: String,
     query: String,
@@ -60,6 +65,7 @@ impl SavedFilter {
         Ok(Self {
             id: row.get("id")?,
             project_id: row.get("project_id")?,
+            owner_id: row.get("owner_id")?,
             page: row.get("page")?,
             name: row.get("name")?,
             query: row.get("query")?,
@@ -69,15 +75,35 @@ impl SavedFilter {
         })
     }
 
-    fn find(db: &Connection, project: &Project, id: i64) -> Result<Self> {
+    /// A filter `user` sees: to anyone else one that is kept private does not exist.
+    fn find(db: &Connection, project: &Project, user: &Identity, id: i64) -> Result<Self> {
         db.query_row(
-            "SELECT * FROM saved_filters WHERE project_id=? AND id=?",
-            params![project.id, id],
+            "SELECT * FROM saved_filters
+            WHERE project_id=? AND id=? AND (owner_id IS NULL OR owner_id=?)",
+            params![project.id, id, user.id],
             Self::read,
         )
         .optional()?
         .ok_or_else(|| err(404, "Saved filter not found"))
     }
+
+    /// `find` of a filter that is about to be changed.
+    fn find_writable(db: &Connection, project: &Project, user: &Identity, id: i64) -> Result<Self> {
+        let filter = Self::find(db, project, user, id)?;
+        check_write(project, filter.owner_id)?;
+        Ok(filter)
+    }
+}
+
+/// Anyone may keep filters for themselves, whatever they may change in the project.
+fn check_write(project: &Project, owner: Option<i64>) -> Result<()> {
+    if owner.is_none() && project.readonly {
+        return Err(err(
+            403,
+            "Project write access is required for shared filters",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -88,19 +114,24 @@ struct Listed {
     created_by_name: Option<String>,
 }
 
-fn list(State(app): State<Arc<App>>, project: Project, query: Query) -> Result<Json<Value>> {
+fn list(
+    State(app): State<Arc<App>>,
+    project: Project,
+    user: Identity,
+    query: Query,
+) -> Result<Json<Value>> {
     let page = query.text("page");
     if !has_filters(page) {
-        return Err(err(400, "page must be logs or spans"));
+        return Err(err(400, UNKNOWN_PAGE));
     }
     let _loading = monitoring::span("listing saved filters");
     let filters = app
         .read()?
         .prepare(
             "SELECT f.*,u.name AS creator FROM saved_filters f LEFT JOIN users u ON u.id=f.created_by
-            WHERE project_id=? AND page=? ORDER BY f.name,f.id",
+            WHERE project_id=? AND page=? AND (owner_id IS NULL OR owner_id=?) ORDER BY f.name,f.id",
         )?
-        .query_map([&project.id, page], |row| {
+        .query_map(params![project.id, page, user.id], |row| {
             Ok(Listed {
                 filter: SavedFilter::read(row)?,
                 created_by_name: row.get("creator")?,
@@ -113,6 +144,8 @@ fn list(State(app): State<Arc<App>>, project: Project, query: Query) -> Result<J
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Create {
+    /// `personal` or `shared`, which clients that know no other leave out.
+    visibility: String,
     page: String,
     name: String,
     query: String,
@@ -125,26 +158,32 @@ fn create(
     Body(input): Body<Create>,
 ) -> Result<(StatusCode, Json<SavedFilter>)> {
     if !has_filters(&input.page) {
-        return Err(validation("page must be logs or spans"));
+        return Err(validation(UNKNOWN_PAGE));
     }
+    let owner = match input.visibility.as_str() {
+        "personal" => Some(user.id),
+        "" | "shared" => None,
+        _ => return Err(validation("Visibility must be personal or shared")),
+    };
+    check_write(&project, owner)?;
     let name = checked_name(&input.name)?;
     let query = canonical_query(&input.page, &input.query)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let others = names(&tx, &project, &input.page, None)?;
+    let others = names(&tx, &project, &input.page, owner, None)?;
     if others.len() >= MAX_PER_PAGE {
         return Err(validation(
-            "A project can have at most 100 saved filters per page",
+            "A page can have at most 100 filters in this group",
         ));
     }
     refuse_taken(name, &others)?;
     let at = now();
     tx.execute(
-        "INSERT INTO saved_filters(project_id,page,name,query,created_by,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?)",
-        params![project.id, input.page, name, query, user.id, at, at],
+        "INSERT INTO saved_filters(project_id,owner_id,page,name,query,created_by,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?)",
+        params![project.id, owner, input.page, name, query, user.id, at, at],
     )?;
-    let created = SavedFilter::find(&tx, &project, tx.last_insert_rowid())?;
+    let created = SavedFilter::find(&tx, &project, &user, tx.last_insert_rowid())?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -152,6 +191,7 @@ fn create(
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Update {
+    visibility: Option<IgnoredAny>,
     name: Option<String>,
     query: Option<String>,
 }
@@ -159,16 +199,23 @@ struct Update {
 fn update(
     State(app): State<Arc<App>>,
     project: Project,
+    user: Identity,
     Path(id): Path<i64>,
     Body(input): Body<Update>,
 ) -> Result<Json<SavedFilter>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let old = SavedFilter::find(&tx, &project, id)?;
+    let old = SavedFilter::find_writable(&tx, &project, &user, id)?;
+    if input.visibility.is_some() {
+        return Err(validation("Save a new filter to change visibility"));
+    }
     let name = match &input.name {
         Some(name) => {
             let name = checked_name(name)?;
-            refuse_taken(name, &names(&tx, &project, &old.page, Some(id))?)?;
+            refuse_taken(
+                name,
+                &names(&tx, &project, &old.page, old.owner_id, Some(id))?,
+            )?;
             name
         }
         None => &old.name,
@@ -181,7 +228,7 @@ fn update(
         "UPDATE saved_filters SET name=?,query=?,updated_at=? WHERE project_id=? AND id=?",
         params![name, query, now(), project.id, id],
     )?;
-    let updated = SavedFilter::find(&tx, &project, id)?;
+    let updated = SavedFilter::find(&tx, &project, &user, id)?;
     tx.commit()?;
     Ok(Json(updated))
 }
@@ -189,20 +236,22 @@ fn update(
 fn delete(
     State(app): State<Arc<App>>,
     project: Project,
+    user: Identity,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
-    let deleted = app.db()?.execute(
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    SavedFilter::find_writable(&tx, &project, &user, id)?;
+    tx.execute(
         "DELETE FROM saved_filters WHERE project_id=? AND id=?",
         params![project.id, id],
     )?;
-    if deleted == 0 {
-        return Err(err(404, "Saved filter not found"));
-    }
+    tx.commit()?;
     Ok(Json(json!({})))
 }
 
 fn has_filters(page: &str) -> bool {
-    matches!(page, "logs" | "spans")
+    matches!(page, "logs" | "spans") || chips::fields(page).is_some()
 }
 
 fn checked_name(name: &str) -> Result<&str> {
@@ -216,18 +265,25 @@ fn checked_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-/// The names in use on `page`, other than that of the filter `except`.
+/// The names in use on `page` among those of `owner` or the shared ones, other than that of the
+/// filter `except`.
 fn names(
     db: &Connection,
     project: &Project,
     page: &str,
+    owner: Option<i64>,
     except: Option<i64>,
 ) -> Result<Vec<String>> {
+    // No user has the number 0, which stands for the shared ones.
     let names = db
-        .prepare("SELECT name FROM saved_filters WHERE project_id=? AND page=? AND id<>?")?
-        .query_map(params![project.id, page, except.unwrap_or(0)], |row| {
-            row.get(0)
-        })?
+        .prepare(
+            "SELECT name FROM saved_filters
+            WHERE project_id=? AND page=? AND coalesce(owner_id,0)=? AND id<>?",
+        )?
+        .query_map(
+            params![project.id, page, owner.unwrap_or(0), except.unwrap_or(0)],
+            |row| row.get(0),
+        )?
         .collect::<rusqlite::Result<_>>()?;
     Ok(names)
 }
@@ -259,28 +315,23 @@ fn canonical_query(page: &str, query: &str) -> Result<String> {
     {
         return Err(validation("Query is not a valid URL query string"));
     }
-    let mut keys = BTreeMap::<_, Vec<_>>::new();
+    let mut kept = BTreeMap::<_, Vec<_>>::new();
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-        let allowed = match key.as_ref() {
-            "preset" | "from" | "to" | "service" | "attr" | "chart" | "chartView" | "chartAgg" => {
-                true
-            }
-            "search" | "searchType" | "minSeverity" | "traceId" | "spanId" | "scopeName"
-            | "body" => page == "logs",
-            "name" | "kind" | "status" | "minMs" | "maxMs" | "trace" => page == "spans",
-            _ => false,
-        };
-        if allowed && !value.is_empty() {
-            keys.entry(key).or_default().push(value)
+        if keeps(page, &key) && !value.is_empty() {
+            kept.entry(key).or_default().push(value)
         }
     }
-    if keys.is_empty() {
+    if let Some(chips) = kept.get_mut("chip") {
+        chips::check(page, chips)?;
+    }
+    // An order is one of filters.
+    if kept.keys().all(|key| key == "filterOrder") {
         return Err(validation(
             "There is nothing to save: add a filter, a search or a chart first",
         ));
     }
     let mut out = url::form_urlencoded::Serializer::new(String::new());
-    for (key, values) in keys {
+    for (key, values) in kept {
         for v in values {
             out.append_pair(&key, &v);
         }
@@ -292,4 +343,57 @@ fn canonical_query(page: &str, query: &str) -> Result<String> {
         ));
     }
     Ok(encoded)
+}
+
+/// Whether `key` is one of the parameters that make up the filters of `page`. The project is not:
+/// a filter never leads to another one.
+fn keeps(page: &str, key: &str) -> bool {
+    let on_both = matches!(
+        key,
+        "preset"
+            | "from"
+            | "to"
+            | "service"
+            | "serviceOp"
+            | "traceIdOp"
+            | "field"
+            | "attr"
+            | "filterOrder"
+            | "chart"
+            | "chartView"
+            | "chartAgg"
+    );
+    match page {
+        "logs" => {
+            on_both
+                || matches!(
+                    key,
+                    "search"
+                        | "searchType"
+                        | "minSeverity"
+                        | "traceId"
+                        | "spanId"
+                        | "spanIdOp"
+                        | "scopeName"
+                        | "scopeOp"
+                        | "body"
+                        | "bodyOp"
+                )
+        }
+        "spans" => {
+            on_both
+                || matches!(
+                    key,
+                    "name"
+                        | "kind"
+                        | "kindOp"
+                        | "status"
+                        | "statusOp"
+                        | "minMs"
+                        | "maxMs"
+                        | "trace"
+                )
+        }
+        _ => key == "chip",
+    }
 }

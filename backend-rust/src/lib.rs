@@ -106,7 +106,7 @@ const VERSION: &str = "0.0.1";
 
 use app::App;
 pub use error::{Error, Result};
-use error::{err, internal, interrupted, invalid, validation};
+use error::{err, internal, invalid, validation};
 pub use ext::Extensions;
 use http::{Call, extract::json as parse};
 pub use server::run;

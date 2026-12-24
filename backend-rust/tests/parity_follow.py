@@ -192,10 +192,11 @@ class ParityFollow(unittest.TestCase):
 
         def post(path, page=1, size=50, **extra):
             return c.call("POST", path, dict(WINDOW, pagination=dict(page=page, pageSize=size), **extra), scoped=True)
-        for path in ("endpoints/grouped", "tasks/grouped", "ai-traces/grouped"):
-            self.assertIsNone(post(path)["data"], path)
+        for path in ("endpoints/grouped", "tasks/grouped"):
+            self.assertEqual(post(path)["data"], [], path)
+        self.assertIsNone(post("ai-traces/grouped")["data"])
         overview = c.call("GET", "dashboard/overview", scoped=True)
-        self.assertEqual((overview["worstEndpoints"], overview["recentIssues"]), (None, []))
+        self.assertEqual((overview["worstEndpoints"], overview["recentIssues"]), ([], []))
         self.assertEqual(post("ai-conversations/grouped")["facets"], dict(models=[], tools=None))
         self.assertEqual(post("ai-users/grouped")["data"], [])
         self.assertEqual(post("endpoints")["data"], [])
@@ -203,12 +204,12 @@ class ParityFollow(unittest.TestCase):
         c.call("POST", "report", frame(), token=c.ingest)
         c.call("POST", "otel/v1/traces", ai_payload(), token=c.ingest)
         self.assertEqual(len(post("endpoints/grouped")["data"]), 2)
-        self.assertIsNone(post("endpoints/grouped", search="nothing")["data"])
+        self.assertEqual(post("endpoints/grouped", search="nothing")["data"], [])
         self.assertEqual(post("endpoints/grouped", page=9)["data"], [])
         self.assertEqual(len(post("tasks/grouped")["data"]), 1)
-        self.assertIsNone(post("tasks/grouped", page=2, size=1)["data"])
+        self.assertEqual(post("tasks/grouped", page=2, size=1)["data"], [])
         self.assertEqual(post("tasks/grouped", page=2, size=1, orderBy="p50_duration")["data"], [])
-        self.assertIsNone(post("tasks/grouped", page=3, size=1, orderBy="p95_duration")["data"])
+        self.assertEqual(post("tasks/grouped", page=3, size=1, orderBy="p95_duration")["data"], [])
         self.assertEqual(len(post("ai-traces/grouped")["data"]), 1)
         self.assertEqual(post("ai-traces/grouped", page=2, size=1)["data"], [])
         self.assertIsNone(post("ai-traces/grouped", page=3, size=1)["data"])

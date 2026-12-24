@@ -41,6 +41,10 @@ impl Page {
         Ok(self)
     }
 
+    pub fn number(self) -> u32 {
+        self.page
+    }
+
     pub fn size(self) -> usize {
         self.page_size as usize
     }

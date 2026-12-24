@@ -34,10 +34,10 @@ pub use legacy::Call;
 use crate::{
     account,
     app::App,
-    auth, device,
+    auth, details, device,
     error::{Result, err},
-    ext, filters, frontend, groups, ingest, invitations, mcp, members, monitor, oauth, query,
-    recovery, sdk, setup, sso, symbols, tokens,
+    ext, filters, frontend, groups, ingest, invitations, issues, logs, mcp, members, monitor,
+    oauth, query, recovery, sdk, setup, spans, sso, symbols, tokens,
 };
 use extract::ClientIp;
 
@@ -50,6 +50,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(legacy::routes())
         .merge(account::routes())
         .merge(auth::routes())
+        .merge(details::routes())
         .merge(device::routes())
         .merge(invitations::routes())
         .merge(members::routes())
@@ -61,11 +62,14 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(filters::routes())
         .merge(groups::routes())
         .merge(ingest::routes())
+        .merge(issues::routes())
+        .merge(logs::routes())
         .merge(mcp::routes())
         .merge(monitor::runner::routes())
         .merge(query::routes())
         .merge(symbols::routes())
         .merge(sdk::routes())
+        .merge(spans::routes())
         .route("/health", get("OK"))
         .route("/version", get(version))
         .fallback(unrouted)

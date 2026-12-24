@@ -22,7 +22,7 @@ class Details(unittest.TestCase):
         self.assertEqual(result["stats"]["errorRate"],100)
         self.assertEqual(result["stats"]["medianDuration"],50)
         south = self.post(route,search="South")
-        self.assertEqual(south["data"],EMPTY)
+        self.assertEqual(south["data"],[])
         self.assertEqual(south["stats"]["count"],1)
         points = self.post("endpoints/chart",metricType="p95",intervalMinutes=1)["series"]
         self.assertEqual(next(p["value"] for p in points if p["endpoint"]=="GET /orders"),50)
@@ -59,7 +59,7 @@ class Details(unittest.TestCase):
                          [dict(name="orders", tagKeys=["server_name"], metricType="gauge")])
         self.c.call("POST", "otel/v1/logs", logs(1), token=self.c.ingest)
         row, = self.post("logs")["data"]
-        self.assertEqual(row["scopeAttributes"], {} if CLICKHOUSE else None)
+        self.assertEqual(row["scopeAttributes"], {})
         bucket, = self.c.call("POST", "spans/series", dict(WINDOW, intervalMinutes=1440), scoped=True)["buckets"]
         # ClickHouse and DuckDB weigh both neighbours of a quantile, Go's SQLite path steps from the lower.
         self.assertEqual((bucket["p50"], bucket["p95"]), (10, 43.99999999999999 if SQLITE_TELEMETRY else 44))

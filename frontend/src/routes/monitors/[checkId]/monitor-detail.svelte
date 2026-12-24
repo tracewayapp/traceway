@@ -612,7 +612,7 @@
 					>
 				</Card.Title>
 				<!-- The filter narrows this card only, so it lives in the card's header. -->
-				<div class="flex min-w-0 flex-wrap items-center gap-2">
+				<div class="w-full min-w-0 @3xl/card-header:w-1/2">
 					<FilterBar
 						saved="monitor-results"
 						showSearch={false}

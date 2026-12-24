@@ -26,7 +26,7 @@ const auth = await fetch(`${backend}/api/login`, {
   body: JSON.stringify({ email, password }),
 });
 assert(auth.ok, "login failed");
-const { projects, organizations } = await auth.json();
+const { projects, organizations, token } = await auth.json();
 const project = projects.find((p) => p.name === projectName);
 assert(project, `the ${projectName} project is missing`);
 const organizationId = organizations[0].id;
@@ -104,6 +104,28 @@ for (const service of services) {
   });
 }
 
+const created = await fetch(
+  `${backend}/api/synthetics/checks?projectId=${project.id}`,
+  {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      name: `monitor-${run}`,
+      checkType: "http",
+      config: { url: `${backend}/api/has-organizations`, method: "GET" },
+      intervalSeconds: 300,
+      timeoutSeconds: 5,
+      failureThreshold: 2,
+      enabled: false,
+    }),
+  },
+);
+assert(created.ok, `monitor: ${created.status}`);
+const monitor = await created.json();
+
 const projectPages = [
   "/issues",
   "/endpoints",
@@ -120,6 +142,7 @@ const projectPages = [
   "/ai-traces",
   "/ai-traces/conversations",
   "/ai-traces/users",
+  `/monitors/${monitor.id}`,
 ];
 const organizationPages = [
   "",
@@ -194,6 +217,7 @@ async function check(name, options) {
   };
 
   await page.goto(`${dashboard}/login`);
+  await settle();
   await page.fill("input[type=email]", email);
   await page.fill("input[type=password]", password);
   await page.keyboard.press("Enter");
@@ -397,6 +421,8 @@ async function check(name, options) {
         overflow:
           document.documentElement.scrollWidth -
           document.documentElement.clientWidth,
+        bar: box.closest(".bar").getBoundingClientRect().toJSON(),
+        width: innerWidth,
         font: parseFloat(getComputedStyle(box).fontSize),
         tool: Math.min(
           ...tools.map((el) => {
@@ -407,6 +433,10 @@ async function check(name, options) {
       };
     });
     assert(measured.overflow <= 0, `${name} ${path} scrolls sideways`);
+    assert(
+      measured.bar.width >= 280 && measured.bar.right <= measured.width,
+      `${name} ${path}: the bar does not fit (${measured.bar.width}px)`,
+    );
     if (phone) {
       assert(measured.font >= 16, `${path}: iOS zooms into ${measured.font}px`);
       assert(measured.tool >= 44, `${path}: a ${measured.tool}px button`);

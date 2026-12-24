@@ -59,7 +59,7 @@ pub(super) fn grouped(
     Body(search): Body<Search>,
 ) -> Result<Json<Paginated<User>>> {
     let page = search.pagination.check()?;
-    let _failing = monitoring::error_context("error loading ai user stats");
+    let _loading = monitoring::span("loading ai user stats");
     let mut scope = search.scope(&project.id);
     scope.and("e.user_id!='' AND e.conversation_id!=''", []);
     scope.filter("e.user_id", &search.search, "", "");

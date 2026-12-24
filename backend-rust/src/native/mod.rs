@@ -91,7 +91,7 @@ impl Healthchecks {
 /// Stores a report, all of it or nothing.
 pub fn report(app: &App, project: &Project, ip: IpAddr, data: &[u8]) -> Result<Response> {
     let started = Instant::now();
-    let report: Report = monitoring::spanned("report.decode", &[], || decode(data))?;
+    let report: Report = monitoring::spanned("decoding the report", &[], || decode(data))?;
     let decoded = started.elapsed();
     let (drop_healthchecks, patterns, framework) = settings(app, &project.id)?;
     let client = sdk::is_client(&framework);
@@ -123,7 +123,7 @@ pub fn report(app: &App, project: &Project, ip: IpAddr, data: &[u8]) -> Result<R
         upload.limited();
     }
 
-    let storing = monitoring::span("report.store");
+    let storing = monitoring::span("storing the report");
     let events = monitor::Events::new(&upload);
     let mut db = app.store()?;
     let transaction = db.transaction()?;
@@ -168,11 +168,9 @@ pub fn report(app: &App, project: &Project, ip: IpAddr, data: &[u8]) -> Result<R
                 upload.endpoint();
             }
             stored += 2 + run.spans.len();
-            let _failing = monitoring::error_context("storing a trace");
             rows.run(run, trace)?;
         }
         if !frame.sessions.is_empty() {
-            let _failing = monitoring::error_context("storing sessions");
             rows.sessions(frame.sessions, client)?;
         }
         for exception in frame.stack_traces {
@@ -189,12 +187,10 @@ pub fn report(app: &App, project: &Project, ip: IpAddr, data: &[u8]) -> Result<R
             }
             stored += 1;
             let clip = exception.session_recording_id.clone();
-            let _failing = monitoring::error_context("storing an exception");
             let key = rows.exception(exception)?;
             clips.extend(clip.map(|clip| (clip, key)));
         }
         if allowed.data {
-            let _failing = monitoring::error_context("storing metrics");
             for metric in frame.metrics {
                 stored += 1;
                 rows.metric(&metric)?;

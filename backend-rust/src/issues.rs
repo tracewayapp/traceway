@@ -191,12 +191,10 @@ fn groups(
     let db = app.view(None)?;
     let (mut groups, total) = {
         let _loading = monitoring::span("loading grouped exceptions");
-        let _failing = monitoring::error_context("error loading exceptions");
         list.read(&db, &project.id, page.size(), page.offset())?
     };
     if !groups.is_empty() {
         let _loading = monitoring::span("loading hourly trends");
-        let _failing = monitoring::error_context("error loading trends");
         add_trends(&db, &project.id, groups.iter_mut().collect())?;
     }
     Ok(Json(Paginated {
@@ -328,7 +326,6 @@ fn group(
     let (group, occurrences) = {
         let db = app.view(None)?;
         let _loading = monitoring::span("loading exception by hash");
-        let _failing = monitoring::error_context("error loading the group");
         let group = db
             .query_row(
                 &format!(
@@ -380,7 +377,6 @@ fn occurrence(
     let exception = {
         let db = app.view(None)?;
         let _loading = monitoring::span("loading exception by id");
-        let _failing = monitoring::error_context("error loading the exception");
         db.query_row(
             "SELECT * FROM exceptions_v2 WHERE project_id=? AND id=? ORDER BY recorded_at=? DESC LIMIT 1",
             params![project.id, id.to_string(), at],

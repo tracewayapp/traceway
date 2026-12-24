@@ -63,7 +63,6 @@ pub fn read(
         ..1 => DEFAULT_STEP,
         minutes => minutes.checked_mul(60).ok_or_else(invalid)?,
     };
-    let _failing = monitoring::error_context("error loading stacked chart data");
     let _loading = monitoring::span("loading stacked chart");
     let kind = Kind::Endpoint;
     let mut scope = Scope::new(

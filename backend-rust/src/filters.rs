@@ -93,7 +93,7 @@ fn list(State(app): State<Arc<App>>, project: Project, query: Query) -> Result<J
     if !has_filters(page) {
         return Err(err(400, "page must be logs or spans"));
     }
-    let _failing = monitoring::error_context("failed to list saved filters");
+    let _loading = monitoring::span("listing saved filters");
     let filters = app
         .read()?
         .prepare(

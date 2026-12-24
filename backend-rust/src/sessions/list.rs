@@ -70,7 +70,6 @@ pub(super) fn read(
 
     let db = app.view(None)?;
     let _loading = monitoring::span("loading sessions");
-    let _failing = monitoring::error_context("error loading sessions");
     let mut query = search.query(&project.id, &triggers);
     let count = db
         .prepare(&format!("SELECT count(*) {}", query.sql))?

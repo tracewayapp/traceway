@@ -81,7 +81,7 @@ pub(super) fn grouped(
     Body(GroupedSearch { base, root_filter }): Body<GroupedSearch>,
 ) -> Result<Json<Paginated<Group>>> {
     let page = base.pagination.check()?;
-    let _failing = monitoring::error_context("error loading ai trace stats");
+    let _loading = monitoring::span("loading ai trace stats");
     let mut scope = base.scope(&project.id);
     scope.filter("e.trace_name", &base.search, &root_filter, "");
     let groups = Grouped {
@@ -174,7 +174,7 @@ pub(super) fn list(
         return Err(err(400, "traceName is required"));
     }
     let page = search.pagination.check()?;
-    let _failing = monitoring::error_context("error loading ai traces");
+    let _loading = monitoring::span("loading ai traces");
     let mut scope = search.scope(&project.id);
     scope.and("e.trace_name=?", [name.to_owned()]);
     let order = match search.order_by.as_str() {

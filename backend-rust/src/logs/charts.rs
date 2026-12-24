@@ -109,7 +109,6 @@ pub fn histogram(
     let (sql, args) = selection.records(&app, &project)?;
     let (from, to) = (selection.from_date, selection.to_date);
     let step = interval(from, to, request.max_buckets);
-    let _failing = monitoring::error_context("error loading log histogram");
     let _loading = monitoring::span("loading log histogram");
     note(selection, Some(("logs.histogram_step_seconds", step)));
     let first = from.timestamp().div_euclid(step);
@@ -200,7 +199,6 @@ fn chart<T>(
             "Charting this attribute took too long. Narrow the time range or add a filter.",
         )
     };
-    let _failing = monitoring::error_context("error charting log attribute");
     read(Chart {
         db: &*app.view(Some(until))?,
         source: format!("log_records WHERE {sql}"),

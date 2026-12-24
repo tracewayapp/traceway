@@ -37,7 +37,6 @@ pub(super) fn read(State(app): State<Arc<App>>, project: Project) -> Result<Json
     monitoring::request_attr("project_id", &project.id);
     let now = Utc::now();
     let recent_issues = recent_issues(&app, &project.id, now)?;
-    let _failing = monitoring::error_context("error loading worst endpoints");
     let worst_endpoints = monitoring::spanned("loading worst endpoints", &[], || {
         groups::worst(&app, &project.id, now - TimeDelta::days(1), now)
     })?;
@@ -51,7 +50,6 @@ pub(super) fn read(State(app): State<Arc<App>>, project: Project) -> Result<Json
 }
 
 fn recent_issues(app: &App, project: &str, now: DateTime<Utc>) -> Result<Vec<Group>> {
-    let _failing = monitoring::error_context("error loading recent issues");
     let list = List {
         from_date: now - TimeDelta::days(1),
         to_date: now,

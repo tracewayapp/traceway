@@ -18,7 +18,7 @@ use opentelemetry_proto::tonic::{
 use tokio::task::JoinHandle;
 
 use super::{
-    exception::{self, Exception},
+    exception::{self, Exception, Step, step},
     export::{self, deliver, enabled},
     sql,
     wire::{boolean, double, int, now, span_id, string, trace_id},
@@ -346,16 +346,23 @@ pub fn start_span(name: &str) -> Option<Ctx> {
     current().map(|parent| Ctx::child(Some(&parent), name, SpanKind::Internal))
 }
 
-/// A step under the current span, and the current one until it is dropped.
-pub struct SpanGuard(Option<(Ctx, Entered)>);
+/// A step under the current span, and the current one until it is dropped. An internal error made
+/// meanwhile reads `<name>: <cause>`.
+pub struct SpanGuard {
+    span: Option<(Ctx, Entered)>,
+    _step: Step,
+}
 
 pub fn span(name: &str) -> SpanGuard {
-    SpanGuard(start_span(name).map(|ctx| (ctx.clone(), enter(ctx))))
+    SpanGuard {
+        span: start_span(name).map(|ctx| (ctx.clone(), enter(ctx))),
+        _step: step(name),
+    }
 }
 
 impl Drop for SpanGuard {
     fn drop(&mut self) {
-        if let Some((ctx, entered)) = self.0.take() {
+        if let Some((ctx, entered)) = self.span.take() {
             drop(entered);
             ctx.end();
         }

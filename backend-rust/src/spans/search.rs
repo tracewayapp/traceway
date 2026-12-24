@@ -131,7 +131,6 @@ pub fn list(
     };
     let until = Instant::now() + PATIENCE;
     let db = app.view(Some(until))?;
-    let _failing = monitoring::error_context("error searching spans");
     let searching = monitoring::span("searching spans");
     request.selection.trace();
     monitoring::attr("spans.order_by", &request.order_by);
@@ -190,7 +189,6 @@ pub fn series(
     let spans = request.selection.spans(&project)?;
     let (from, to, max) = (spans.from, spans.to, request.max_buckets);
     let step = charts::interval(from, to, max).to_string();
-    let _failing = monitoring::error_context("error charting spans");
     let _charting = monitoring::span("charting spans");
     request.selection.trace();
     monitoring::attr("spans.chart_step_seconds", &step);
@@ -206,7 +204,6 @@ pub fn distribution(
     Body(request): Body<DistributionRequest>,
 ) -> Result<Json<Distribution>> {
     let spans = request.selection.spans(&project)?;
-    let _failing = monitoring::error_context("error charting spans");
     let _charting = monitoring::span("charting span distribution");
     request.selection.trace();
     chart(&app, spans, request.attribute, |chart| {

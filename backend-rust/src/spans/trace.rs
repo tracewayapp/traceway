@@ -107,7 +107,6 @@ pub fn whole(
         let db = app.view(None)?;
         let _clock = clock(&db);
         let _loading = monitoring::span("loading trace spans");
-        let _failing = monitoring::error_context("error loading trace spans");
         match most_important(&db, &projects, &lookup) {
             Err(error) if limited(&error) => None,
             read => Some(read?),

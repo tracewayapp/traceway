@@ -144,7 +144,7 @@ fn traces(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     let project = &upload.project;
     let meter = ext::Upload::new(project.org, &project.id);
     let answer = {
-        let _failing = monitoring::error_context("storing spans");
+        let _storing = monitoring::span("storing spans");
         spans::export(app, project, batch, upload.protobuf, &meter).map_err(retryable)?
     };
     let stored = started.elapsed() - decoded;
@@ -170,7 +170,7 @@ fn logs(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
         Default::default()
     };
     {
-        let _failing = monitoring::error_context("storing log records");
+        let _storing = monitoring::span("storing log records");
         logs::store(app, upload, batch, &outcome, &meter).map_err(retryable)?;
     }
     let kept = match meter.allowed.data {
@@ -198,7 +198,7 @@ fn metrics(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     if meter.allowed.data {
         let points = metrics::points(&batch);
         let decoded = started.elapsed();
-        let _failing = monitoring::error_context("storing metrics");
+        let _storing = monitoring::span("storing metrics");
         metrics::store(app, &project.id, batch).map_err(retryable)?;
         let stored = started.elapsed() - decoded;
         monitoring::ingest_batch(

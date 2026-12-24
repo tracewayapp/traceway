@@ -133,7 +133,7 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         event = events[0]
         self.assertEqual(event["exception.type"], "Error")
         self.assertEqual(event["exception.message"],
-                         "failed to list saved filters: no such table: saved_filters")
+                         "listing saved filters: no such table: saved_filters")
         self.assertEqual(status["message"], event["exception.message"])
         self.assertTrue(FRAMES.fullmatch(event["exception.stacktrace"]), event["exception.stacktrace"])
 
@@ -411,10 +411,10 @@ class StoreErrors(unittest.TestCase):
 
 
 STORE_ERRORS = {
-    "sqlite": ["failed to list saved filters: no such table: saved_filters",
-               "error loading logs: no such table: log_records"],
-    "postgres": ['failed to list saved filters: pq: relation "saved_filters" does not exist',
-                 "error loading logs: code: 60, message: Unknown table expression identifier 'log_records' in scope SELECT "],
+    "sqlite": ["listing saved filters: no such table: saved_filters",
+               "counting logs: no such table: log_records"],
+    "postgres": ['listing saved filters: pq: relation "saved_filters" does not exist',
+                 "counting logs: code: 60, message: Unknown table expression identifier 'log_records' in scope SELECT "],
 }
 
 

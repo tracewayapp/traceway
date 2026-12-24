@@ -242,7 +242,6 @@ fn endpoints(
     project: Project,
     Body(list): Body<List>,
 ) -> Result<Json<Paginated<Run>>> {
-    let _failing = monitoring::error_context("error loading endpoints");
     let _loading = monitoring::span("loading endpoints");
     list.every(&app, &project, Kind::Endpoint)
 }
@@ -252,7 +251,6 @@ fn tasks(
     project: Project,
     Body(list): Body<List>,
 ) -> Result<Json<Paginated<Run>>> {
-    let _failing = monitoring::error_context("error loading tasks");
     let _loading = monitoring::span("loading tasks");
     list.every(&app, &project, Kind::Task)
 }
@@ -264,7 +262,6 @@ fn endpoint_requests(
     Body(list): Body<List>,
 ) -> Result<Json<Runs>> {
     let name = name(&query, "endpoint")?;
-    let _failing = monitoring::error_context("error loading endpoints");
     let loading = monitoring::span("loading endpoint instances");
     let page = list.named(&app, &project, Kind::Endpoint, &name)?;
     drop(loading);
@@ -283,7 +280,6 @@ fn task_runs(
     let name = name(&query, "task")?;
     list.search.clear();
     list.attribute_filters.clear();
-    let _failing = monitoring::error_context("error loading tasks by name");
     let loading = monitoring::span("loading task instances");
     let page = list.named(&app, &project, Kind::Task, &name)?;
     drop(loading);
@@ -388,12 +384,11 @@ fn endpoint(
     let db = app.view(None)?;
     let run = {
         let _loading = monitoring::span("loading endpoint");
-        let _failing = monitoring::error_context("error loading endpoint");
         let read = |row: &telemetry::Row| Run::read(row, Kind::Endpoint);
         find(&db, "endpoints_v2", &project.id, id, &body, read)?
             .ok_or_else(|| err(404, "Endpoint not found"))?
     };
-    Detail::read(&db, run, Entity::Endpoint, "error loading all exceptions").map(Json)
+    Detail::read(&db, run, Entity::Endpoint).map(Json)
 }
 
 fn task(
@@ -405,12 +400,11 @@ fn task(
     let db = app.view(None)?;
     let run = {
         let _loading = monitoring::span("loading task");
-        let _failing = monitoring::error_context("error loading task");
         let read = |row: &telemetry::Row| Run::read(row, Kind::Task);
         find(&db, "tasks_v2", &project.id, id, &body, read)?
             .ok_or_else(|| err(404, "Task not found"))?
     };
-    Detail::read(&db, run, Entity::Task, "error loading allExceptions").map(Json)
+    Detail::read(&db, run, Entity::Task).map(Json)
 }
 
 /// The record `id` of `table`. The body may name the time the record was made, which spares a look
@@ -455,21 +449,12 @@ fn near(at: DateTime<Utc>) -> Option<[String; 2]> {
 }
 
 impl Detail {
-    fn read(
-        db: &telemetry::Connection,
-        run: Run,
-        entity: fn(Run) -> Entity,
-        failing: &'static str,
-    ) -> Result<Self> {
+    fn read(db: &telemetry::Connection, run: Run, entity: fn(Run) -> Entity) -> Result<Self> {
         let at = date(&run.recorded_at)?;
-        let graph = {
-            let _failing = monitoring::error_context("error loading spans");
-            monitoring::spanned("loading spans", &[], || {
-                Graphs::new(db).read(&run.project_id, &run.trace_id, &run.span_id, at)
-            })?
-        };
+        let graph = monitoring::spanned("loading spans", &[], || {
+            Graphs::new(db).read(&run.project_id, &run.trace_id, &run.span_id, at)
+        })?;
         let _loading = monitoring::span("loading exceptions");
-        let _failing = monitoring::error_context(failing);
         let mut subtree = HashSet::from([run.span_id.as_str()]);
         subtree.extend(graph.spans.iter().map(|span| span.span_id.as_str()));
         let mut messages = vec![];

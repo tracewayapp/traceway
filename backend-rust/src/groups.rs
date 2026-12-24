@@ -66,7 +66,6 @@ fn endpoints(
     Body(mut list): Body<List>,
 ) -> Result<Json<Paginated<Value>>> {
     list.method_filter = method(&list.method_filter)?;
-    let _failing = monitoring::error_context("error loading stats");
     let _loading = monitoring::span("loading grouped endpoints");
     list.read(&app, &project.id, Kind::Endpoint)
 }
@@ -77,7 +76,6 @@ fn tasks(
     Body(mut list): Body<List>,
 ) -> Result<Json<Paginated<Value>>> {
     list.method_filter.clear();
-    let _failing = monitoring::error_context("error loading stats by name");
     let _loading = monitoring::span("loading grouped tasks");
     list.read(&app, &project.id, Kind::Task)
 }

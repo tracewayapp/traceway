@@ -115,7 +115,6 @@ fn list(
     let (sql, args) = selection.records(&app, &project)?;
     let db = app.view(None)?;
     let _loading = monitoring::span("loading logs");
-    let _failing = monitoring::error_context("error loading logs");
     for (key, value) in [
         ("logs.range_seconds", selection.range_seconds()),
         ("logs.trace_filter", selection.has_trace().to_string()),
@@ -126,10 +125,7 @@ fn list(
     ] {
         monitoring::attr(key, &value);
     }
-    // The names of the reads on a store say how it does them; DuckDB's share one.
-    let own_span = |name| (!cfg!(feature = "duckdb")).then(|| monitoring::span(name));
-    let both = cfg!(feature = "duckdb").then(|| monitoring::span("logs.fetch_and_count"));
-    let counting = own_span("logs.count");
+    let counting = monitoring::span("counting logs");
     let count: usize = db.query_row(
         &format!("SELECT count(*) FROM log_records WHERE {sql}"),
         params_from_iter(&args),
@@ -148,7 +144,7 @@ fn list(
     };
     let mut data = vec![];
     if count > 0 {
-        let _fetching = own_span("logs.fetch");
+        let _fetching = monitoring::span("fetching logs");
         data = db
             .prepare_cached(&format!(
                 "SELECT * FROM log_records WHERE {sql} ORDER BY {order} {direction},id LIMIT ? OFFSET ?"
@@ -161,12 +157,6 @@ fn list(
                 Record::read,
             )?
             .collect::<telemetry::Result<_>>()?;
-    }
-    drop(both);
-    // The embedded stores decode rows while they fetch them, so this says that they did, not how
-    // long it took.
-    if !cfg!(feature = "pgch") && (count > 0 || cfg!(feature = "duckdb")) {
-        drop(monitoring::span("logs.decode_rows"));
     }
     Ok(Json(Paginated {
         data,

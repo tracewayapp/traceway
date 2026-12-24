@@ -42,11 +42,12 @@ impl Exception {
 
     /// An error with the frames that called this.
     pub fn here(message: &str) -> Self {
-        let step = CONTEXTS.with(|contexts| contexts.borrow().last().copied());
         let mut exception = Self::without_frames(ERROR, message);
-        if let Some(step) = step {
-            exception.context(step);
-        }
+        STEPS.with_borrow(|steps| {
+            if let Some(step) = steps.last() {
+                exception.context(step);
+            }
+        });
         if enabled() {
             exception.frames = frames(&Backtrace::force_capture());
         }
@@ -121,20 +122,21 @@ impl From<Error> for Exception {
 }
 
 thread_local! {
-    static CONTEXTS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    static STEPS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Names the step that internal errors are made in while it lives: they read `<step>: <cause>`.
-pub struct ErrorContext(());
+/// Names the step this thread is at until it is dropped: the errors made meanwhile read
+/// `<step>: <cause>`.
+pub struct Step(());
 
-pub fn error_context(step: &'static str) -> ErrorContext {
-    CONTEXTS.with(|contexts| contexts.borrow_mut().push(step));
-    ErrorContext(())
+pub fn step(name: &str) -> Step {
+    STEPS.with_borrow_mut(|steps| steps.push(name.into()));
+    Step(())
 }
 
-impl Drop for ErrorContext {
+impl Drop for Step {
     fn drop(&mut self) {
-        CONTEXTS.with(|contexts| contexts.borrow_mut().pop());
+        STEPS.with_borrow_mut(Vec::pop);
     }
 }
 

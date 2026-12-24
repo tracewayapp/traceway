@@ -67,7 +67,6 @@ pub(super) fn read(
         ..
     } = find(&db, &project.id, &id, &hint.started_at)?;
     let _loading = monitoring::span("loading session exceptions");
-    let _failing = monitoring::error_context("error loading session exceptions");
     list::attach_reasons(&db, &project.id, std::slice::from_mut(&mut session))?;
     let [from, to] = days_around(session.started_at, session.started_at)?;
     let exceptions = telemetry::collect(
@@ -132,7 +131,6 @@ pub(super) fn recording_reasons(
 
 fn find(db: &telemetry::Connection, project: &str, id: &str, started_at: &str) -> Result<Found> {
     let _loading = monitoring::span("loading session");
-    let _failing = monitoring::error_context("error loading session");
     let hinted = match started_at.parse() {
         Ok(at) => newest(db, project, id, Some(at))?,
         Err(_) => None,

@@ -138,7 +138,6 @@ pub(super) fn metrics(
     let range = range(&query)?;
     let mut registry = registry(&app, &project.id)?;
     let db = app.view(None)?;
-    let _failing = monitoring::error_context("failed to discover metrics");
     let _discovering = monitoring::span("discover metrics");
     let points = points(&db, &project.id, range)?;
     let distributions = distributions(&db, &project.id, range)?;
@@ -170,7 +169,6 @@ pub(super) fn instances(
 ) -> Result<Json<Value>> {
     let range = range(&query)?;
     let db = app.view(None)?;
-    let _failing = monitoring::error_context("failed to discover instances");
     let _discovering = monitoring::span("discover instances");
     let instances = values(&db, &project.id, None, "server_name", range)?;
     Ok(Json(json!({"instances": instances})))
@@ -186,7 +184,6 @@ pub(super) fn tags(
         return Err(err(400, "name and key query params are required"));
     }
     let db = app.view(None)?;
-    let _failing = monitoring::error_context("failed to discover tag values");
     let _discovering = monitoring::span(&format!("discover tag values: {name}.{key}"));
     let values = values(&db, &project.id, Some(name), key, last_week())?;
     Ok(Json(json!({"values": values})))

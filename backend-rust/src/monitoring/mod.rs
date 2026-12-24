@@ -21,7 +21,7 @@ pub mod sql;
 mod task;
 mod wire;
 
-pub use exception::{Exception, capture, capture_error, error_context};
+pub use exception::{Exception, capture, capture_error};
 pub use export::{enabled, flush, stop};
 pub use gauges::start;
 pub use ingest::{

@@ -37,11 +37,7 @@ pub fn ingest(app: &App, upload: &Received, id: &str, data: &[u8]) -> Result<Res
     let samples = batches.iter().flat_map(|batch| batch.series.values());
     let samples = samples.map(|series| series.samples.len()).sum();
     let converted = started.elapsed();
-    let _failing = monitoring::error_context(if native {
-        "error inserting profiling samples"
-    } else {
-        "error inserting OTEL profiling samples"
-    });
+    let _storing = monitoring::span("storing profiles");
     let mut db = app.store()?;
     let tx = db.transaction()?;
     for batch in batches {

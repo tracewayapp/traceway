@@ -108,7 +108,7 @@ pub(super) fn grouped(
     Body(search): Body<GroupedSearch>,
 ) -> Result<Json<Conversations>> {
     let page = search.base.pagination.check()?;
-    let _failing = monitoring::error_context("error loading ai conversations");
+    let _loading = monitoring::span("loading ai conversations");
     let db = app.view(None)?;
     let facets = Facets::read(&db, &search.base.scope(&project.id))?;
     let conversations = search.groups(&project.id);
@@ -343,7 +343,7 @@ pub(super) fn read(
     if lookup.conversation_id.is_empty() {
         return Err(err(400, "conversationId is required"));
     }
-    let _failing = monitoring::error_context("error loading ai conversation");
+    let _loading = monitoring::span("loading ai conversation");
     let mut sql = "SELECT * FROM ai_traces_v2 WHERE project_id=? AND conversation_id=?".to_owned();
     let mut args = vec![project.id, lookup.conversation_id];
     for (bound, test) in [

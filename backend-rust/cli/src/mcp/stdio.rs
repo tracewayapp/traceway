@@ -1,60 +1,22 @@
 //! The transport of `traceway mcp`: one JSON-RPC message a line, on stdin and stdout.
-use super::*;
+use super::Server;
+use crate::{
+    VERSION,
+    args::Args,
+    commands::Context,
+    edition::Edition,
+    error::{Failure, Kind, Result, io_error},
+    session::Session,
+};
+use std::{
+    env,
+    io::{self, BufRead, Write},
+};
 
-pub fn run(write: bool, args: &Args) -> Result<()> {
-    let bin = if write { "traceway-write" } else { "traceway" };
-    let refused = |e: &str| fail(4, "not_authenticated", format!("{bin} mcp: {e}"));
-    let env = |k| std::env::var(k).unwrap_or_default();
-    let (url, token) = (env("TRACEWAY_URL"), env("TRACEWAY_TOKEN"));
-    let profile = args.profile.as_deref().filter(|p| !p.is_empty());
-    let from_env = !(url.is_empty() && token.is_empty());
-    if from_env && profile.is_some() {
-        eprintln!("{bin} mcp: ignoring TRACEWAY_URL/TRACEWAY_TOKEN because --profile was given");
-    }
-    let mut server = if from_env && profile.is_none() {
-        if url.is_empty() || token.is_empty() {
-            return Err(refused(
-                "TRACEWAY_URL and TRACEWAY_TOKEN must be set together",
-            ));
-        }
-        if !write && token.starts_with("tww_") {
-            return Err(refused(
-                "TRACEWAY_TOKEN is a write token (tww_): run 'traceway-write mcp' for write access, or use a Read only token (twp_) here",
-            ));
-        }
-        let url = url.trim_end_matches('/').to_string();
-        let project = args
-            .project
-            .clone()
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| env("TRACEWAY_PROJECT"));
-        let mut server =
-            Server::bearer(url.clone(), url, token, project, write).map_err(io_error)?;
-        server.auth_hint = "the TRACEWAY_TOKEN this server was started with is expired or revoked; rotate it and restart the MCP server".into();
-        server
-    } else {
-        let profile = Session::load(write, profile)?;
-        if let Some(e) = profile
-            .broken()
-            .map(str::to_owned)
-            .or_else(|| profile.require_profile().err().map(|e| e.message))
-        {
-            return Err(refused(&format!(
-                "not logged in ({e}): run '{bin} login --url https://<instance>' in a terminal, then reconnect this MCP server"
-            )));
-        }
-        Server {
-            base: profile.url().to_string(),
-            project: project(&profile, args).unwrap_or_default(),
-            access: Access::Profile(Box::new(profile)),
-            write,
-            auth_hint: format!(
-                "run '{} login' in a terminal on the host, then reconnect this MCP server",
-                if write { "traceway-write" } else { "traceway" }
-            ),
-            version: VERSION,
-            protocol: None,
-        }
+pub fn run(edition: Edition, args: &Args) -> Result<()> {
+    let mut server = match from_environment(edition, args)? {
+        Some(server) => server,
+        None => from_profile(edition, args)?,
     };
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
@@ -69,4 +31,68 @@ pub fn run(write: bool, args: &Args) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn refusal(edition: Edition, reason: &str) -> Failure {
+    let message = format!("{} mcp: {reason}", edition.binary());
+    Failure::new(Kind::NotAuthenticated, message)
+}
+
+/// Takes the login from `TRACEWAY_URL` and `TRACEWAY_TOKEN`, unless a profile was asked for.
+fn from_environment(edition: Edition, args: &Args) -> Result<Option<Server>> {
+    let variable = |name| env::var(name).unwrap_or_default();
+    let (url, token) = (variable("TRACEWAY_URL"), variable("TRACEWAY_TOKEN"));
+    if url.is_empty() && token.is_empty() {
+        return Ok(None);
+    }
+    if args.profile.as_ref().is_some_and(|name| !name.is_empty()) {
+        eprintln!(
+            "{} mcp: ignoring TRACEWAY_URL/TRACEWAY_TOKEN because --profile was given",
+            edition.binary()
+        );
+        return Ok(None);
+    }
+    if url.is_empty() || token.is_empty() {
+        let reason = "TRACEWAY_URL and TRACEWAY_TOKEN must be set together";
+        return Err(refusal(edition, reason));
+    }
+    if !edition.can_write() && token.starts_with("tww_") {
+        return Err(refusal(
+            edition,
+            "TRACEWAY_TOKEN is a write token (tww_): run 'traceway-write mcp' for write access, or use a Read only token (twp_) here",
+        ));
+    }
+    let url = url.trim_end_matches('/').to_owned();
+    let project = match args.project.as_deref().unwrap_or_default() {
+        "" => variable("TRACEWAY_PROJECT"),
+        id => id.to_owned(),
+    };
+    let server = Server::bearer(url.clone(), url, token, project, edition.can_write());
+    Ok(Some(Server {
+        auth_hint: "the TRACEWAY_TOKEN this server was started with is expired or revoked; rotate it and restart the MCP server".into(),
+        ..server.map_err(io_error)?
+    }))
+}
+
+fn from_profile(edition: Edition, args: &Args) -> Result<Server> {
+    let binary = edition.binary();
+    let session = Session::open(edition, args.profile.as_deref()).map_err(|e| {
+        let reason = format!(
+            "not logged in ({}): run '{binary} login --url https://<instance>' in a terminal, then reconnect this MCP server",
+            e.message
+        );
+        refusal(edition, &reason)
+    })?;
+    let context = Context { edition, args };
+    Ok(Server {
+        base: session.url().to_owned(),
+        project: context.project_id(&session),
+        api: Box::new(session),
+        edition,
+        auth_hint: format!(
+            "run '{binary} login' in a terminal on the host, then reconnect this MCP server"
+        ),
+        version: VERSION,
+        protocol: None,
+    })
 }

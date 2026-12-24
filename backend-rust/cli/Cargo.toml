@@ -9,9 +9,10 @@ flate2 = "1"
 clap = {version = "4", features = ["derive"]}
 reqwest = {version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls"]}
 tempfile = "3"
-humantime = "2"
+rpassword = "7"
 chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order", "raw_value", "unbounded_depth"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+serde-saphyr = { version = "3", default-features = false, features = ["serialize"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }

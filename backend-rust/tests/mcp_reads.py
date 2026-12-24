@@ -3,6 +3,7 @@ from datetime import datetime
 import os
 import unittest
 from ai import payload
+import cli_contract as contract
 from mcp import Stdio, init
 from native import frame, ROOT, HEX, SESSION
 from server import AT, PAGE, WINDOW, fresh, iso, metrics, logs
@@ -76,7 +77,7 @@ class Reads(unittest.TestCase):
         args={"name":"temp","key":"room","from":WINDOW["fromDate"],"to":WINDOW["toDate"]}
         a,b=[rpc.call("tools/call",name="discover_metrics",arguments=args) for rpc in self.clients]
         self.assertFalse(a.get("isError"),a)
-        self.assertEqual(a["structuredContent"],b["structuredContent"])
+        self.assertEqual(contract.tool(a,b),[])
 
     def test_reads(self):
         self.assertEqual(len(self.tools),46)
@@ -92,7 +93,7 @@ class Reads(unittest.TestCase):
                     # With a single user, the answer extends to the moving end of the search window.
                     a,b=[d["teams"][0]["schedules"][0].pop("until") for d in data]
                     self.assertLess(abs((datetime.fromisoformat(a)-datetime.fromisoformat(b)).total_seconds()),2)
-                self.assertEqual(data[0],data[1])
+                self.assertEqual(contract.differences(*data),[])
 
 
 if __name__=="__main__":

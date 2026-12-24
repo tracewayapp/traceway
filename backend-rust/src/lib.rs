@@ -49,7 +49,6 @@ mod native;
 mod oauth;
 mod origin;
 mod overview;
-mod plan;
 mod pool;
 mod post_mortems;
 mod profiles;
@@ -98,6 +97,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use traceway_cli::plan;
 use unwind::Lock;
 use uuid::Uuid;
 

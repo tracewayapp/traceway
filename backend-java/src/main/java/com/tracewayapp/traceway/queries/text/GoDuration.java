@@ -114,9 +114,11 @@ public final class GoDuration {
             if (unit == 0) {
                 return null;
             }
-            total = total.add(new BigInteger(whole.isEmpty() ? "0" : whole).multiply(BigInteger.valueOf(unit)))
+            BigInteger part = new BigInteger(whole.isEmpty() ? "0" : whole).multiply(BigInteger.valueOf(unit))
                 .add(BigInteger.valueOf(fractionOf(fraction, unit)));
-            if (total.compareTo(limit) > 0) {
+            // Go adds in 64 bits, so two halves of its range make nothing.
+            total = total.add(part).clearBit(Long.SIZE);
+            if (part.compareTo(limit) > 0 || total.compareTo(limit) > 0) {
                 return null;
             }
         }

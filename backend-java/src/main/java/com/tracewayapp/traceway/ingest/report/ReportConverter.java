@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.ingest.report;
 import com.tracewayapp.traceway.ingest.SourceMapped;
 import com.tracewayapp.traceway.ingest.hash.ExceptionHash;
 import com.tracewayapp.traceway.ingest.recordings.RecordingJob;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.sdkconfig.SdkFrameworks;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
@@ -54,7 +56,9 @@ final class ReportConverter {
                 add(run);
             }
         }
-        frame.stackTraces().forEach(this::add);
+        try (TracedSpan _ = Monitoring.startSpan("report.resolve_stack_traces")) {
+            frame.stackTraces().forEach(this::add);
+        }
         frame.metrics().forEach(metric -> rows.points().add(point(metric)));
         for (var segment : frame.sessionRecordings()) {
             if (segment != null) {

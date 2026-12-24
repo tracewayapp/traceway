@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.http;
 
+import com.tracewayapp.traceway.json.JsonSyntax;
 import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.server.Request;
 
@@ -8,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -41,6 +43,7 @@ public final class RequestBody {
     private long limit = Long.MAX_VALUE;
     private long consumed;
     private byte[] buffered;
+    private byte[] beforeFailure;
     private int bufferedPos;
     private ByteBuffer pending;
     private Content.Chunk pendingChunk;
@@ -117,6 +120,7 @@ public final class RequestBody {
         if (buffered != null) {
             if (buffered.length > limit) {
                 tooLarge = true;
+                beforeFailure = Arrays.copyOf(buffered, (int) limit);
                 throw new BodyErrors.MaxBytesException(limit);
             }
             return buffered;
@@ -124,12 +128,34 @@ public final class RequestBody {
         ByteArrayOutputStream out = new ByteArrayOutputStream(declared > 0 && declared < (8 << 20) ? (int) declared : 1024);
         byte[] chunk = new byte[16 * 1024];
         int n;
-        while ((n = read(chunk, 0, chunk.length)) >= 0) {
-            out.write(chunk, 0, n);
+        try {
+            while ((n = read(chunk, 0, chunk.length)) >= 0) {
+                out.write(chunk, 0, n);
+            }
+        } catch (IOException e) {
+            if (beforeFailure == null) {
+                beforeFailure = out.toByteArray();
+            }
+            throw e;
         }
         buffered = out.toByteArray();
         bufferedPos = buffered.length;
         return buffered;
+    }
+
+    /**
+     * As {@link #buffer}, for a body that is one JSON value. Go decodes while it reads, so it stops at the end of the value
+     * or at the first mistake and never learns that the rest is too large or cannot be read.
+     */
+    public byte[] bufferJson() throws IOException {
+        try {
+            return buffer();
+        } catch (IOException e) {
+            if (JsonSyntax.isDecided(beforeFailure)) {
+                return beforeFailure;
+            }
+            throw e;
+        }
     }
 
     /** Replaces the body, like {@code c.Request.Body = io.NopCloser(bytes.NewReader(data))}. */

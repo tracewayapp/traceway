@@ -70,7 +70,8 @@ public final class OrganizationOverviewController {
         Instant now = Instant.now();
         Partial partial = new Partial();
         List<Servers.Row> servers = projects.stream()
-                .flatMap(project -> partial.read("server metrics of project " + project.id(), List.<Servers.Row>of(),
+                .flatMap(project -> partial.read("org overview servers: project " + project.id(),
+                        "server metrics of project " + project.id(), List.<Servers.Row>of(),
                         () -> Servers.of(project, dashboards.get(project.id()), now)).stream())
                 .sorted(Comparator.comparing(Servers.Row::lastReportedAt).reversed()).toList();
         c.json(200, GoJson.h("servers", servers, "refreshedAt", now, "partial", partial.isPartial()));
@@ -180,7 +181,7 @@ public final class OrganizationOverviewController {
         Partial partial = new Partial();
         Map<Integer, CheckResult.Aggregates> aggregates = new HashMap<>();
         checks.stream().map(SyntheticCheck::projectId).distinct().forEach(project -> aggregates.putAll(
-                partial.read("check results of project " + project, Map.of(),
+                partial.read("org overview monitors: project " + project, "check results of project " + project, Map.of(),
                         () -> CheckResultRepository.get().aggregatesByProject(project, now.minus(MONITORED), now))));
         List<MonitorRow> rows = checks.stream().map(check -> new MonitorRow(check,
                 projects.getOrDefault(check.projectId(), ""), aggregates.get(check.id()))).toList();

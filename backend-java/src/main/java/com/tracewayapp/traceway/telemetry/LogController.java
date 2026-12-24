@@ -3,11 +3,14 @@ package com.tracewayapp.traceway.telemetry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.http.binding.Max;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.IntSize;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.read.ChartBinning;
 import com.tracewayapp.traceway.telemetry.read.Charts;
@@ -165,8 +168,17 @@ final class LogController {
             return;
         }
         Page.Request page = new Page.Request(request.pagination.page, request.pagination.pageSize);
-        Page<LogRecord> found = LogReads.get().search(search, page, new SortOrder(request.orderBy, request.sortDirection));
+        TracedSpan span = span("loading logs", search).set("logs.trace_filter", !request.traceId.isEmpty())
+                .set("logs.body_search", !request.search.isEmpty() && search.searchType().equals("body"))
+                .set("logs.page", page.number()).set("logs.page_size", page.size());
+        Page<LogRecord> found = Failed.within(span, "error loading logs",
+                () -> LogReads.get().search(search, page, new SortOrder(request.orderBy, request.sortDirection)));
         c.json(200, Requests.answer(found, page));
+    }
+
+    private static TracedSpan span(String name, LogSearch search) {
+        return Monitoring.startSpan(name).set("logs.range_seconds", Requests.seconds(search.from(), search.to()))
+                .set("logs.attribute_filter_count", search.attributes().size());
     }
 
     static void histogram(Ctx c) {
@@ -176,8 +188,9 @@ final class LogController {
             return;
         }
         long step = LogHistogram.step(request.fromDate, request.toDate, LogHistogram.buckets(request.maxBuckets));
-        List<LogHistogram.Bucket> buckets =
-                LogHistogram.lay(request.fromDate, request.toDate, step, LogReads.get().histogram(search, step));
+        TracedSpan span = span("loading log histogram", search).set("logs.histogram_step_seconds", step);
+        List<LogHistogram.Bucket> buckets = LogHistogram.lay(request.fromDate, request.toDate, step,
+                Failed.within(span, "error loading log histogram", () -> LogReads.get().histogram(search, step)));
         c.json(200, new Histogram(step, buckets.stream().mapToLong(LogHistogram.Bucket::total).sum(), buckets));
     }
 
@@ -207,10 +220,10 @@ final class LogController {
         return search == null ? null : new LogSearch.Charted(search, attribute.scope, attribute.key);
     }
 
-    private static <T> void answerChart(Ctx c, Supplier<T> chart) {
+    private static <T> void answerChart(Ctx c, TracedSpan span, Supplier<T> chart) {
         T answer;
         try {
-            answer = ReadDeadline.within(CHART_TIMEOUT, chart::get);
+            answer = Failed.within(span, "error charting log attribute", () -> ReadDeadline.within(CHART_TIMEOUT, chart::get));
         } catch (DeadlineExceededException e) {
             c.json(504, GoJson.error("Charting this attribute took too long. Narrow the time range or add a filter."));
             return;
@@ -223,7 +236,8 @@ final class LogController {
         LogSearch.Charted charted = charted(c, request);
         if (charted != null) {
             long step = LogHistogram.step(request.fromDate, request.toDate, LogHistogram.buckets(request.maxBuckets));
-            answerChart(c, () -> Charts.series(LogReads.get(), charted, step));
+            TracedSpan span = span("charting log attribute", charted.search()).set("logs.chart_step_seconds", step);
+            answerChart(c, span, () -> Charts.series(LogReads.get(), charted, step));
         }
     }
 
@@ -231,7 +245,8 @@ final class LogController {
         LogAttributeChartRequest request = bind(c, LogAttributeChartRequest.class);
         LogSearch.Charted charted = charted(c, request);
         if (charted != null) {
-            answerChart(c, () -> Charts.distribution(LogReads.get(), charted, ChartBinning.bins(request.bins), false));
+            answerChart(c, span("charting log attribute distribution", charted.search()),
+                    () -> Charts.distribution(LogReads.get(), charted, ChartBinning.bins(request.bins), false));
         }
     }
 }

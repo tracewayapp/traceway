@@ -179,10 +179,11 @@ final class SqliteDialect implements EmbeddedDialect {
 
     /** Without any rows at all they are null, as the log list answers on this store. */
     @Override
-    public <T> Page<T> page(String columns, Sql counted, Sql source, String order, Page.Request page, Sql.Mapper<T> mapper) {
-        long total = Sql.of("SELECT COUNT(*)").add(counted).number();
-        return new Page<>(total == 0 ? null : Sql.of("SELECT " + columns).add(source)
-                .add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset()).list(mapper), total);
+    public <T> Page<T> page(String spans, String columns, Sql counted, Sql source, String order, Page.Request page,
+            Sql.Mapper<T> mapper) {
+        long total = EmbeddedDialect.step(spans, "count", () -> Sql.of("SELECT COUNT(*)").add(counted).number());
+        return new Page<>(total == 0 ? null : EmbeddedDialect.step(spans, "fetch", () -> Sql.of("SELECT " + columns).add(source)
+                .add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset()).list(mapper)), total);
     }
 
     /** SQLite has no quantile aggregate, so every value is read and sorted here. */

@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.queries.promquery;
 
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.queries.QueryError;
 import com.tracewayapp.traceway.queries.promql.engine.Engine;
 import com.tracewayapp.traceway.queries.promql.engine.EngineOptions;
@@ -33,6 +34,9 @@ public final class PromqlRun {
             }
         } catch (ParseException | QueryException e) {
             throw QueryError.badData(e.getMessage());
+        }
+        if (Monitoring.enabled()) {
+            Monitoring.setAttribute("query", "EVAL " + query);
         }
         return step == 0 ? ENGINE.instant(query, end, lookback, source, interruption)
             : ENGINE.range(query, start, end, step, lookback, source, interruption);

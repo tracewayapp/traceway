@@ -130,15 +130,17 @@ final class DuckDbDialect implements EmbeddedDialect {
 
     /** The total comes with the rows of one scan; only a page past the last row has none to carry it. */
     @Override
-    public <T> Page<T> page(String columns, Sql counted, Sql source, String order, Page.Request page, Sql.Mapper<T> mapper) {
+    public <T> Page<T> page(String spans, String columns, Sql counted, Sql source, String order, Page.Request page,
+            Sql.Mapper<T> mapper) {
         long[] total = {0};
-        List<T> rows = Sql.of("SELECT " + columns + ", COUNT(*) OVER () AS total").add(source)
-                .add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset())
+        List<T> rows = EmbeddedDialect.step(spans, "fetch_and_count", () -> Sql.of("SELECT " + columns
+                + ", COUNT(*) OVER () AS total").add(source).add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset())
                 .list(row -> {
                     total[0] = row.number("total");
                     return mapper.map(row);
-                });
-        return new Page<>(rows, rows.isEmpty() && page.number() > 1 ? Sql.of("SELECT COUNT(*)").add(counted).number() : total[0]);
+                }));
+        return new Page<>(rows, rows.isEmpty() && page.number() > 1
+                ? EmbeddedDialect.step(spans, "count", () -> Sql.of("SELECT COUNT(*)").add(counted).number()) : total[0]);
     }
 
     @Override

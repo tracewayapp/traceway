@@ -183,8 +183,9 @@ public final class PrometheusApi {
             .filter(metric -> metric.metricType().equals("counter")).map(RegisteredMetric::name).collect(Collectors.toSet());
         PromResult result;
         try (TracedSpan _ = Monitoring.startSpan("promql query")) {
-            result = PromQuery.run(new PromRequest(projectId, query, null, start, end, step, Map.of(), counters, false,
-                lookback, interruption));
+            PromRequest request = new PromRequest(projectId, query, null, start, end, step, Map.of(), counters, false, lookback,
+                interruption);
+            result = ClientWatch.during(c::clientGone, interruption, () -> PromQuery.run(request));
         }
         QueryValue value = first(result.value(), limit);
         List<String> warnings = new ArrayList<>(result.warnings());
@@ -238,10 +239,13 @@ public final class PrometheusApi {
         if (requireSelector && parsed.isEmpty()) {
             throw QueryError.badData("no match[] parameter provided");
         }
-        return new MetricLookup(projectId, parsed, start, end, null);
+        return new MetricLookup(projectId, parsed, start, end, Interruption.after(PromQuery.TIMEOUT));
     }
 
-    private static <T> void answer(Ctx c, MetricLookup.Answer<T> answer, int limit, Function<T, Object> json) {
+    private static <T> void answer(
+        Ctx c, MetricLookup lookup, Function<MetricLookup, MetricLookup.Answer<T>> read, int limit, Function<T, Object> json
+    ) {
+        MetricLookup.Answer<T> answer = ClientWatch.during(c::clientGone, lookup.interruption(), () -> read.apply(lookup));
         List<T> values = answer.values();
         List<String> warnings = new ArrayList<>(answer.warnings());
         if (limit > 0 && values.size() > limit) {
@@ -255,21 +259,22 @@ public final class PrometheusApi {
         QueryForm form = QueryForm.of(c);
         MetricLookup lookup = lookup(c, form, true);
         int limit = limit(form);
-        answer(c, PromQuery.series(lookup), limit, ResultJson::object);
+        answer(c, lookup, PromQuery::series, limit, ResultJson::object);
     }
 
     public static void labels(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         MetricLookup lookup = lookup(c, form, false);
         int limit = limit(form);
-        answer(c, PromQuery.labelNames(lookup), limit, GoStrings::toValidUtf8);
+        answer(c, lookup, PromQuery::labelNames, limit, GoStrings::toValidUtf8);
     }
 
     public static void labelValues(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         MetricLookup lookup = lookup(c, form, false);
         int limit = limit(form);
-        answer(c, PromQuery.labelValues(lookup, EscapedName.decode(c.param("name"))), limit, GoStrings::toValidUtf8);
+        String name = EscapedName.decode(c.param("name"));
+        answer(c, lookup, l -> PromQuery.labelValues(l, name), limit, GoStrings::toValidUtf8);
     }
 
     public static void metadata(Ctx c) throws BodyErrors.MaxBytesException {

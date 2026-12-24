@@ -7,16 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tracewayapp.traceway.config.Storage;
-import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.TelemetryFixture;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
+import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.model.HistogramCell;
 import com.tracewayapp.traceway.telemetry.model.MetricPoint;
-import com.tracewayapp.traceway.telemetry.store.SqliteMetricHistogramRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteMetricPointRepository;
+import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
+import com.tracewayapp.traceway.telemetry.store.MetricPointRepository;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -27,26 +27,38 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The cases of Go's metric_series_repository_test.go. */
-class SqliteMetricStoreTest {
+@OnEmbeddedStores
+class EmbeddedMetricStoreTest {
     private static final Instant BASE = Instant.parse("2026-01-02T10:00:00Z");
     private static final Interruption NONE = Interruption.after(Duration.ofMinutes(1));
     private static final String SEPARATOR = "\u001f";
 
     @TempDir
     Path directory;
-    private SqliteMetricStore store;
+    private final Storage storage;
     private final UUID project = UUID.randomUUID();
+    private TelemetryDatabase databases;
+    private MetricStore store;
+
+    EmbeddedMetricStoreTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void open() {
-        Database database = TelemetryFixture.create(directory);
-        Db.install(null, database, null, Storage.SQLITE);
-        store = new SqliteMetricStore(database);
+        databases = new TelemetryDatabase(directory, storage);
+        store = EmbeddedMetricStore.of(Db.telemetry());
+    }
+
+    @AfterEach
+    void close() {
+        databases.close();
     }
 
     private MetricPoint point(String name, double value, Map<String, String> tags, Instant at) {
@@ -54,7 +66,7 @@ class SqliteMetricStoreTest {
     }
 
     private void insert(List<MetricPoint> points) {
-        new SqliteMetricPointRepository().insert(points);
+        MetricPointRepository.get().insert(points);
     }
 
     private void insertRequests() {
@@ -213,7 +225,7 @@ class SqliteMetricStoreTest {
         for (int i = 0; i < observations; i++) {
             histogram.observe(10, 1);
         }
-        new SqliteMetricHistogramRepository().insertCells(List.of(new HistogramCell(project, "lat", BASE, dims, histogram)));
+        MetricHistogramRepository.get().insertCells(List.of(new HistogramCell(project, "lat", BASE, dims, histogram)));
     }
 
     private HistogramGroups histograms(int maxGroups, List<String> groupBy, Predicate<Map<String, String>> keep, Matcher... matchers) {

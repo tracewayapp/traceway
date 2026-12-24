@@ -53,9 +53,6 @@ interface AlertReads {
     /** One value per series, in group key order, at most {@link MetricSeries#MAX_SCANNED}. */
     List<MetricSeries.Series> metric(Window w, MetricSeries.Config cfg);
 
-    /** A distribution metric merged per group and time bucket. A tag filter on "" matches rows without the tag. */
-    HistogramSeries.Read histograms(Window w, String metric, long intervalMinutes, Map<String, String> tags, List<String> groupBy);
-
     long occurrences(UUID projectId, String hash);
 
     boolean isArchived(UUID projectId, String hash);

@@ -123,7 +123,7 @@ final class PolledRules {
     private static EvalResult metricThreshold(NotificationRule rule, UUID projectId) throws Exception {
         MetricSeries.Config cfg = MetricSeries.Config.parse(rule.config());
         Instant now = Instant.now();
-        MetricSeries.Scan scan = HistogramSeries.scan(cfg, projectId, now);
+        MetricSeries.Scan scan = Distributions.scan(cfg, projectId, now);
         if (scan == null) {
             List<MetricSeries.Series> series = AlertReads.get().metric(
                     new Window(projectId, now.minus(Minutes.of(cfg.lookbackMinutes())), now), cfg);

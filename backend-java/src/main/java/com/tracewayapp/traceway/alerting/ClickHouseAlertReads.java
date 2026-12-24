@@ -3,8 +3,6 @@ package com.tracewayapp.traceway.alerting;
 import com.tracewayapp.traceway.alerting.EventAlerts.ReportedException;
 import com.tracewayapp.traceway.telemetry.ExceptionOwner;
 import com.tracewayapp.traceway.telemetry.Impact;
-import com.tracewayapp.traceway.telemetry.histogram.Histogram;
-import com.tracewayapp.traceway.telemetry.read.ClickHouseHistograms;
 import com.tracewayapp.traceway.telemetry.read.ClickHouseSql;
 import com.tracewayapp.traceway.telemetry.read.Sql;
 
@@ -19,18 +17,6 @@ import java.util.UUID;
 
 final class ClickHouseAlertReads implements AlertReads {
     private static final Duration IMPACT_WINDOW = Duration.ofHours(24);
-
-    /** Merges the rows of a distribution for the rules; a dimension the group lacks reads as "". */
-    private record Merged(HistogramSeries.Collector series, List<String> groupBy) implements ClickHouseHistograms.Collector {
-        @Override
-        public void add(long epochSeconds, List<String> values, Histogram histogram, int grainSeconds) {
-            Map<String, String> dimensions = new HashMap<>();
-            for (int i = 0; i < groupBy.size(); i++) {
-                dimensions.put(groupBy.get(i), values.get(i));
-            }
-            series.add(Instant.ofEpochSecond(epochSeconds), dimensions, histogram);
-        }
-    }
 
     private static Sql in(Window w) {
         return Sql.of(" WHERE project_id = ? AND recorded_at >= ? AND recorded_at <= ?", w.projectId(), w.from(), w.to());
@@ -120,7 +106,7 @@ final class ClickHouseAlertReads implements AlertReads {
 
     @Override
     public List<MetricSeries.Series> metric(Window w, MetricSeries.Config cfg) {
-        Double quantile = HistogramSeries.QUANTILES.get(cfg.aggregation());
+        Double quantile = Distributions.QUANTILES.get(cfg.aggregation());
         String value = quantile != null ? "quantile(" + quantile + ")(value)" : switch (cfg.aggregation()) {
             case "max", "min", "sum" -> cfg.aggregation() + "(value)";
             case "count" -> "toFloat64(count())";
@@ -138,17 +124,6 @@ final class ClickHouseAlertReads implements AlertReads {
         new TreeMap<>(cfg.tags()).forEach((key, wanted) -> sql.add(" AND tags[?] = ?", key, wanted));
         return ClickHouseSql.list(sql.add(" GROUP BY group_key ORDER BY group_key LIMIT ?", MetricSeries.MAX_SCANNED),
                 row -> new MetricSeries.Series(row.text("group_key"), row.decimal("measured")));
-    }
-
-    @Override
-    public HistogramSeries.Read histograms(Window w, String metric, long intervalMinutes, Map<String, String> tags,
-                                           List<String> groupBy) {
-        int minutes = (int) Math.clamp(intervalMinutes, 1, Integer.MAX_VALUE);
-        Sql matching = Sql.of("");
-        new TreeMap<>(tags).forEach((key, value) -> matching.add(" AND ").add(ClickHouseHistograms.dimension(key)).add(" = ?", value));
-        return ClickHouseHistograms.collect(new ClickHouseHistograms.Query(
-                new com.tracewayapp.traceway.telemetry.read.Window(w.projectId(), w.from(), w.to()), metric, minutes, matching, groupBy,
-                MetricSeries.MAX_SCANNED), () -> new Merged(new HistogramSeries.Collector(minutes, groupBy), groupBy)).series().result();
     }
 
     @Override

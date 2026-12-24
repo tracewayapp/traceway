@@ -107,15 +107,16 @@ public final class ResultRows implements AutoCloseable {
     }
 
     /**
-     * A Map column, or a text column holding a JSON object. A map without entries is null, as the Go server reads it, and so
-     * is a text that cannot be read.
+     * A Map column, or a text column holding a JSON object. A text without entries is null, as the Go server reads it, and so is
+     * one that cannot be read; a Map column is never null.
      */
     @SuppressWarnings("unchecked")
     public Map<String, String> map(String column) {
-        Object value = value(column);
+        if (value(column) instanceof Map<?, ?> entries) {
+            return (Map<String, String>) entries;
+        }
         try {
-            Map<String, String> map = value instanceof Map<?, ?> entries ? (Map<String, String>) entries
-                    : Database.stringMap(text(column));
+            Map<String, String> map = Database.stringMap(text(column));
             return map == null || map.isEmpty() ? null : map;
         } catch (IllegalStateException e) {
             return null;

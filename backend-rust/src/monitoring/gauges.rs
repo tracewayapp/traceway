@@ -166,13 +166,13 @@ impl Gauges {
     }
 
     fn recordings(&mut self, app: &App) {
-        let (queued, in_flight, uploaded, dropped, failed) = app.recordings.stats();
-        gauge("traceway.recordings.queue_depth", queued as f64);
-        gauge("traceway.recordings.in_flight", in_flight as f64);
+        let stats = app.recordings.stats();
+        gauge("traceway.recordings.queue_depth", stats.waiting as f64);
+        gauge("traceway.recordings.in_flight", stats.in_flight as f64);
         let totals = &mut self.totals;
-        totals.report("traceway.recordings.uploaded.delta", uploaded);
-        totals.report("traceway.recordings.dropped.delta", dropped);
-        totals.report("traceway.recordings.failed.delta", failed);
+        totals.report("traceway.recordings.uploaded.delta", stats.uploaded);
+        totals.report("traceway.recordings.dropped.delta", stats.dropped);
+        totals.report("traceway.recordings.failed.delta", stats.failed);
     }
 
     fn client_metrics(&mut self, client: &Value) {

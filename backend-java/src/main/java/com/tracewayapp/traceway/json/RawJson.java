@@ -16,9 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /**
- * Go's {@code json.RawMessage} / {@code models.JSONText}: a JSON value kept as the text it arrived in. Numbers, key
- * order and duplicate keys survive; it serializes compacted and HTML-escaped, as Go's Marshal does. A field that was
- * absent is {@code null}; an explicit JSON {@code null} is the text {@code null}. Empty text is an empty JSONText: written as
+ * A JSON value kept as the text it arrived in, so numbers and the order of keys survive. It is written compacted. A field that was
+ * absent is {@code null}; an explicit JSON {@code null} is the text {@code null}. Empty text is written as
  * {@code null}, stored as {@code {}}.
  */
 @JsonSerialize(using = RawJson.Serializer.class)
@@ -27,7 +26,7 @@ public record RawJson(String text) {
     public static final RawJson EMPTY_OBJECT = new RawJson("{}");
 
     public static RawJson of(Object value) {
-        return new RawJson(GoJson.encodeString(value));
+        return new RawJson(Json.encodeString(value));
     }
 
     @JsonIgnore
@@ -40,8 +39,8 @@ public record RawJson(String text) {
         if (raw == null || raw.text.isEmpty()) {
             throw new IOException("unexpected end of JSON input");
         }
-        T v = GoJson.decode(raw.bytes(), type);
-        return v != null ? v : GoJson.decode("{}", type);
+        T v = Json.decode(raw.bytes(), type);
+        return v != null ? v : Json.decode("{}", type);
     }
 
     /** The parsed value, or null when the text is not one JSON value. */
@@ -50,7 +49,7 @@ public record RawJson(String text) {
             return null;
         }
         try {
-            return GoJson.tree(raw.bytes());
+            return Json.tree(raw.bytes());
         } catch (IOException e) {
             return null;
         }
@@ -64,32 +63,32 @@ public record RawJson(String text) {
                 || x.isNumber() && y.isNumber() && x.doubleValue() == y.doubleValue() ? 0 : 1, right);
     }
 
-    /** {@code json.Compact} plus the HTML escaping Marshal applies to a RawMessage. */
+    /** The text without the whitespace between its tokens. */
     public static String compact(String s) {
-        StringBuilder b = new StringBuilder(s.length());
+        StringBuilder compacted = null;
         boolean inString = false;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (inString && c == '\\' && i + 1 < s.length()) {
-                b.append(c).append(s.charAt(++i));
-                continue;
-            }
             if (c == '"') {
                 inString = !inString;
             }
             if (!inString && (c == ' ' || c == '\n' || c == '\r' || c == '\t')) {
+                if (compacted == null) {
+                    compacted = new StringBuilder(s.length()).append(s, 0, i);
+                }
                 continue;
             }
-            switch (c) {
-                case '<' -> b.append("\\u003c");
-                case '>' -> b.append("\\u003e");
-                case '&' -> b.append("\\u0026");
-                case '\u2028' -> b.append("\\u2028");
-                case '\u2029' -> b.append("\\u2029");
-                default -> b.append(c);
+            if (compacted != null) {
+                compacted.append(c);
+            }
+            if (inString && c == '\\' && i + 1 < s.length()) {
+                i++;
+                if (compacted != null) {
+                    compacted.append(s.charAt(i));
+                }
             }
         }
-        return b.toString();
+        return compacted == null ? s : compacted.toString();
     }
 
     static final class Serializer extends JsonSerializer<RawJson> {

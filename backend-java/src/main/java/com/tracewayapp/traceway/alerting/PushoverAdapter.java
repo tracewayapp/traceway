@@ -5,7 +5,7 @@ import static com.tracewayapp.traceway.util.GoFormat.truncateRunes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.http.GoUrl;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.GoStruct;
 import com.tracewayapp.traceway.net.NetException;
 import com.tracewayapp.traceway.outbox.PermanentException;
@@ -109,7 +109,7 @@ record PushoverAdapter(String userKey, String appToken, String device, int prior
         }
         JsonNode body = null;
         try {
-            body = GoJson.tree(r.body());
+            body = Json.tree(r.body());
         } catch (IOException e) {
             // Reported by status below.
         }

@@ -8,7 +8,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.ingest.IngestPermission;
 import com.tracewayapp.traceway.ingest.IngestPermissions;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.sdkconfig.CaptureProgressRecorder.Stage;
 import com.tracewayapp.traceway.sdkconfig.CaptureProgressRecorder;
@@ -150,7 +150,7 @@ public final class OpampController {
                 // OpAMP clients must not send it again.
                 c.status(413);
             } else {
-                c.json(rejection.status(), GoJson.error(rejection.message()));
+                c.json(rejection.status(), Json.error(rejection.message()));
             }
             return null;
         }

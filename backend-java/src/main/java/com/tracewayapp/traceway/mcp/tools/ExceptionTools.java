@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
@@ -145,7 +145,7 @@ final class ExceptionTools {
             throw ToolException.usage("invalid hash " + GoQuote.quote(in.hash) + ": must be 16 lowercase hex characters, from"
                     + " list_exceptions or an /issues/<hash> dashboard URL");
         }
-        return call.api().post(ToolCall.in(project, PATH + "/" + in.hash), GoJson.h("pagination", page), GetExceptionResponse.class);
+        return call.api().post(ToolCall.in(project, PATH + "/" + in.hash), Json.h("pagination", page), GetExceptionResponse.class);
     }
 
     @ToolInput
@@ -190,7 +190,7 @@ final class ExceptionTools {
         if (in.hashes == null || in.hashes.isEmpty()) {
             throw ToolException.usage("hashes must contain at least one exception hash");
         }
-        call.api().send("POST", path, GoJson.h("hashes", in.hashes));
+        call.api().send("POST", path, Json.h("hashes", in.hashes));
         return new ArchiveResult(done, in.hashes);
     }
 }

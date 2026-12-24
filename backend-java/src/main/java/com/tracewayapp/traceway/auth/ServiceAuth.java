@@ -4,7 +4,7 @@ import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectCache;
@@ -63,13 +63,13 @@ public final class ServiceAuth {
         return c -> {
             String token = cfg.healthDeepToken;
             if (token.isEmpty()) {
-                c.abortWithStatusJson(401, GoJson.error("The deep health endpoint is disabled: set HEALTH_DEEP_TOKEN"));
+                c.abortWithStatusJson(401, Json.error("The deep health endpoint is disabled: set HEALTH_DEEP_TOKEN"));
                 return;
             }
             String header = c.header("Authorization");
             if (!header.startsWith("Bearer ") || !MessageDigest.isEqual(header.substring(7).getBytes(StandardCharsets.UTF_8),
                     token.getBytes(StandardCharsets.UTF_8))) {
-                c.abortWithStatusJson(401, GoJson.error("Invalid health token"));
+                c.abortWithStatusJson(401, Json.error("Invalid health token"));
                 return;
             }
             c.next();

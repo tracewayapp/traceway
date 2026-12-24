@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -78,7 +78,7 @@ class RuleSetTest {
                 new Rule("beta", one("{\"key\":\"service.version\",\"op\":\"version\",\"value\":\">=3\"}"),
                         settings("{\"replay\":{\"mode\":\"stream\",\"maskAllInputs\":false}}"))), List.of());
         assertEquals("{\"mode\":\"stream\",\"maskAllInputs\":false,\"captureMode\":\"wireframe\",\"images\":\"always\"}",
-                GoJson.encodeString(evaluate(rules, Map.of("os.type", "linux", "service.version", "3.1.0")).replay()));
+                Json.encodeString(evaluate(rules, Map.of("os.type", "linux", "service.version", "3.1.0")).replay()));
         assertEquals("video", evaluate(rules, Map.of("os.type", "android")).replay().captureMode());
         assertNull(settings("{\"replay\":{\"mode\":\"stream\"}}").replay().images());
     }

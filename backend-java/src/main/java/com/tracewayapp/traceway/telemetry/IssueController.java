@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.oncall.Pager;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
@@ -166,12 +166,12 @@ final class IssueController {
         exceptionReads.archive(projectId, request.hashes);
         int resolved = request.resolvePages
                 ? db.transaction(tx -> pager.resolveIssuePages(tx, projectId, request.hashes, AuthContext.userId(c))) : 0;
-        c.json(200, GoJson.h("archived", request.hashes.size(), "resolvedPages", resolved));
+        c.json(200, Json.h("archived", request.hashes.size(), "resolvedPages", resolved));
     }
 
     void unarchive(Ctx c) {
         ArchiveRequest request = bulkRequest(c, "unarchived");
         exceptionReads.unarchive(AuthContext.projectId(c), request.hashes);
-        c.json(200, GoJson.h("unarchived", request.hashes.size()));
+        c.json(200, Json.h("unarchived", request.hashes.size()));
     }
 }

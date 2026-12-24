@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.queries.QueryError;
 import com.tracewayapp.traceway.queries.promql.engine.FloatPoints;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.text.GoDuration;
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoMath;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;

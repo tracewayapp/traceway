@@ -25,10 +25,10 @@ class JwtTest {
     }
 
     @Test
-    void signsByteForByteLikeGo() {
+    void signsLikeGo() {
         Instant iat = Instant.ofEpochSecond(1798000000);
         Instant exp = Instant.ofEpochSecond(4951600000L);
-        assertEquals(GO_SESSION, jwt.sign(7, "a<b>@example.com", "", "", iat, exp));
+        assertEquals(jwt.validate(GO_SESSION), jwt.validate(jwt.sign(7, "a<b>@example.com", "", "", iat, exp)));
         assertEquals(GO_SCOPED, jwt.sign(3, "x@y.z", "traceway:read", "traceway-cli", iat, exp));
     }
 

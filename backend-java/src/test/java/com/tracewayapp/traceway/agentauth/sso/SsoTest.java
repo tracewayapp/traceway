@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.agentauth.sso;
 
 import com.sun.net.httpserver.HttpServer;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -189,7 +189,7 @@ class SsoTest {
 
     @Test
     void oidcRefusesUserInfoOfSomeoneElse() {
-        String payload = Base64.getUrlEncoder().withoutPadding().encodeToString(GoJson.encode(Map.of("aud", "id", "iss", base, "sub", "7",
+        String payload = Base64.getUrlEncoder().withoutPadding().encodeToString(Json.encode(Map.of("aud", "id", "iss", base, "sub", "7",
                 "exp", Instant.now().plusSeconds(600).getEpochSecond())));
         answer("/token", 200, "application/json", "{\"access_token\":\"t\",\"id_token\":\"h." + payload + ".s\"}");
         answer("/me", 200, "application/json", "{\"sub\":\"8\",\"email\":\"a@example.com\"}");

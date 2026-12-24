@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.json.Description;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
 import com.tracewayapp.traceway.util.GoQuote;
@@ -51,7 +51,7 @@ record TimeRangeIn(
 
     private static OffsetDateTime time(String parameter, String value) {
         try {
-            return GoJson.parseTime(value);
+            return Json.parseTime(value);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(parameter + ": " + e.getMessage(), e);
         }

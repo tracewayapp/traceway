@@ -12,7 +12,7 @@ import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Email;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.middleware.Bodies;
 import jakarta.inject.Inject;
@@ -64,7 +64,7 @@ public final class PasswordResetController {
         ForgotPasswordRequest request = Bodies.bind(c, ForgotPasswordRequest.class, "Invalid request body");
         User user = userRepository.findByEmail(tx, request.email()).orElse(null);
         if (user == null) {
-            c.json(200, GoJson.h("message", SENT));
+            c.json(200, Json.h("message", SENT));
             return;
         }
         // Go checks user.PasswordResetRequestedAt here, but FindByEmail never selects that column, so the
@@ -73,7 +73,7 @@ public final class PasswordResetController {
         userRepository.setPasswordResetToken(tx, user.id(), token, Instant.now().plus(TOKEN_EXPIRY));
         String email = user.email();
         Db.onCommit(c, () -> Thread.ofVirtual().start(() -> send(email, token)));
-        c.json(200, GoJson.h("message", SENT));
+        c.json(200, Json.h("message", SENT));
     }
 
     void send(String to, String token) {
@@ -130,6 +130,6 @@ public final class PasswordResetController {
         }
         userRepository.updatePassword(tx, user.id(), hashed);
         userRepository.clearPasswordResetToken(tx, user.id());
-        c.json(200, GoJson.h("message", "Password has been reset successfully"));
+        c.json(200, Json.h("message", "Password has been reset successfully"));
     }
 }

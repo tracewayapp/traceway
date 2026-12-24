@@ -15,7 +15,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.GoFormat;
@@ -96,7 +96,7 @@ final class TransferController {
             dashboardAccess.applyToProjects(c, imported.dashboard, projects);
             items.add(ListItem.of(imported.dashboard));
         }
-        c.json(201, GoJson.h("dashboards", items, "created", created, "updated", items.size() - created));
+        c.json(201, Json.h("dashboards", items, "created", created, "updated", items.size() - created));
     }
 
     /** One exported dashboard, or a bundle of them. */
@@ -212,10 +212,10 @@ final class TransferController {
         Dashboard dashboard = dashboardAccess.create("import Grafana dashboard", tx, Dashboard.draft(organizationId, name,
                 converted.description(), Definitions.write(widgets), null, DashboardAccess.createdBy(c)), DashboardAccess.NAME_TAKEN);
         dashboardAccess.applyToProjects(c, dashboard, DashboardAccess.targetProjects(c, req.applyToProjectIds));
-        c.json(201, GoJson.h("dashboard", ListItem.of(dashboard), "warnings", converted.warnings()));
+        c.json(201, Json.h("dashboard", ListItem.of(dashboard), "warnings", converted.warnings()));
     }
 
     private static HttpException refused(String message, Converted converted) {
-        return new HttpException(422, message, GoJson.h("error", message, "warnings", converted.warnings()));
+        return new HttpException(422, message, Json.h("error", message, "warnings", converted.warnings()));
     }
 }

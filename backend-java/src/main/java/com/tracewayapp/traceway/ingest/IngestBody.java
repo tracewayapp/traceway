@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.http.RequestBody;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.util.GzipReader;
@@ -133,7 +133,7 @@ public final class IngestBody {
         }
         Bodies.reportDiscarded(c, tooLarge, AuthContext.projectId(c));
         c.header("X-Traceway-Discarded", "body_too_large");
-        c.json(200, GoJson.h("discarded", "body_too_large"));
+        c.json(200, Json.h("discarded", "body_too_large"));
         return true;
     }
 }

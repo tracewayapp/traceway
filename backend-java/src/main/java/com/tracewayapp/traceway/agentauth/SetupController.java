@@ -11,7 +11,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.InstanceUrl;
@@ -92,8 +92,8 @@ final class SetupController {
             throw HttpException.invalid(e.getMessage());
         }
         setupPlanRepository.replace(Db.tx(c), UUID.randomUUID().toString(), AuthContext.userId(c),
-                SetupAuth.organizationId(c), GoJson.encodeString(plan));
-        c.json(200, GoJson.h("status", "pending"));
+                SetupAuth.organizationId(c), Json.encodeString(plan));
+        c.json(200, Json.h("status", "pending"));
     }
 
     void getPlan(Ctx c) throws IOException {
@@ -101,9 +101,9 @@ final class SetupController {
                 .orElse(null);
         String status = plan == null ? "none" : plan.status();
         c.json(200, switch (status) {
-            case "approved" -> GoJson.h("status", status, "projects", approvedProjects(c, plan));
-            case "rejected" -> GoJson.h("status", status, "reason", plan.rejectReason());
-            default -> GoJson.h("status", plan == null ? status : "pending");
+            case "approved" -> Json.h("status", status, "projects", approvedProjects(c, plan));
+            case "rejected" -> Json.h("status", status, "reason", plan.rejectReason());
+            default -> Json.h("status", plan == null ? status : "pending");
         });
     }
 
@@ -114,7 +114,7 @@ final class SetupController {
             return items;
         }
         String url = instanceUrl.of(c);
-        for (PlanResult r : GoJson.decode(plan.result().getBytes(StandardCharsets.UTF_8), new TypeReference<List<PlanResult>>() {})) {
+        for (PlanResult r : Json.decode(plan.result().getBytes(StandardCharsets.UTF_8), new TypeReference<List<PlanResult>>() {})) {
             projectRepository.findById(Db.tx(c), r.id()).ifPresent(p -> items.add(ProjectBatch.item(p, r.status(), url)));
         }
         return items;
@@ -129,16 +129,16 @@ final class SetupController {
         projectController.requireOrgWrite(c, tx, organizationId);
         SetupPlanRow plan = setupPlanRepository.findReviewable(tx, organizationId).orElse(null);
         DraftResponse draft = plan == null ? null : new DraftResponse(plan.id(), plan.status(),
-                GoJson.decode(plan.payload(), SetupPlan.class), plan.createdAt(), plan.email(), plan.rejectReason(),
+                Json.decode(plan.payload(), SetupPlan.class), plan.createdAt(), plan.email(), plan.rejectReason(),
                 instanceUrl.of(c), plan.status().equals("approved") ? approvedProjects(c, plan) : List.of());
-        c.json(200, GoJson.h("draft", draft));
+        c.json(200, Json.h("draft", draft));
     }
 
     void approveDraft(Ctx c) throws Exception {
         SetupPlanRow plan = decidablePlan(c);
         Handle tx = Db.tx(c);
         int userId = AuthContext.userId(c);
-        List<BatchProjectInput> inputs = GoJson.decode(plan.payload(), SetupPlan.class).projects().stream()
+        List<BatchProjectInput> inputs = Json.decode(plan.payload(), SetupPlan.class).projects().stream()
                 .map(p -> new BatchProjectInput(p.name(), p.framework())).toList();
         List<ProjectBatch.Result> results;
         try {
@@ -146,12 +146,12 @@ final class SetupController {
         } catch (ProjectBatch.RejectedException e) {
             throw HttpException.invalid(e.getMessage());
         }
-        String stored = GoJson.encodeString(results.stream().map(r -> new PlanResult(r.project().id(), r.status())).toList());
+        String stored = Json.encodeString(results.stream().map(r -> new PlanResult(r.project().id(), r.status())).toList());
         if (setupPlanRepository.decide(tx, plan.id(), "approved", "", stored, userId, Instant.now()) == 0) {
             throw alreadyDecided();
         }
         projectBatch.cacheOnCommit(c, results);
-        c.json(200, GoJson.h("projects", projectBatch.response(c, results)));
+        c.json(200, Json.h("projects", projectBatch.response(c, results)));
     }
 
     void rejectDraft(Ctx c) throws IOException {
@@ -163,7 +163,7 @@ final class SetupController {
         if (setupPlanRepository.decide(Db.tx(c), plan.id(), "rejected", reason, "", AuthContext.userId(c), Instant.now()) == 0) {
             throw alreadyDecided();
         }
-        c.json(200, GoJson.h("status", "rejected"));
+        c.json(200, Json.h("status", "rejected"));
     }
 
     /**
@@ -172,7 +172,7 @@ final class SetupController {
      */
     static String rejectReason(byte[] body) {
         String reason = "";
-        try (JsonParser in = GoJson.MAPPER.createParser(body)) {
+        try (JsonParser in = Json.MAPPER.createParser(body)) {
             if (in.nextToken() != JsonToken.START_OBJECT) {
                 return "";
             }

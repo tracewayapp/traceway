@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.agentauth.sso;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.accounts.AuthTokens;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import org.jdbi.v3.core.Handle;
 
 import java.io.IOException;
@@ -54,7 +54,7 @@ final class SsoSessions {
         Map<String, String> states = new TreeMap<>(session.states());
         states.put(provider, state);
         Instant expires = Instant.now().plus(TTL);
-        String data = sealer.seal("session", GoJson.encodeString(states));
+        String data = sealer.seal("session", Json.encodeString(states));
         repository.save(tx, session.id(), data.getBytes(StandardCharsets.UTF_8), expires);
         setCookie(c, sealer.seal("cookie", session.id()), expires, TTL.toSeconds());
     }
@@ -82,7 +82,7 @@ final class SsoSessions {
 
     private static Map<String, String> states(String json) {
         try {
-            return GoJson.decode(json.getBytes(StandardCharsets.UTF_8), new TypeReference<Map<String, String>>() {});
+            return Json.decode(json.getBytes(StandardCharsets.UTF_8), new TypeReference<Map<String, String>>() {});
         } catch (IOException e) {
             throw new IllegalStateException("a sealed session is not JSON", e);
         }

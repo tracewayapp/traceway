@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.db;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectReader;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.HandleCallback;
@@ -110,8 +110,8 @@ public final class Database implements Closeable {
     /** {@code List<String>} columns hold JSON text ({@code models.StringSlice}). */
     public static final GenericType<List<String>> STRING_LIST = new GenericType<>() {};
 
-    private static final ObjectReader STRINGS = GoJson.MAPPER.readerFor(new TypeReference<List<String>>() {});
-    private static final ObjectReader STRING_MAP = GoJson.MAPPER.readerFor(new TypeReference<Map<String, String>>() {});
+    private static final ObjectReader STRINGS = Json.MAPPER.readerFor(new TypeReference<List<String>>() {});
+    private static final ObjectReader STRING_MAP = Json.MAPPER.readerFor(new TypeReference<Map<String, String>>() {});
 
     private static void configure(Jdbi jdbi, Dialect dialect, TimeText timeText) {
         jdbi.registerArgument(new InstantArgumentFactory(dialect, timeText));
@@ -187,7 +187,7 @@ public final class Database implements Closeable {
         if (list == null || list.isEmpty()) {
             return "[]";
         }
-        return GoJson.encodeString(list);
+        return Json.encodeString(list);
     }
 
     public static Map<String, String> stringMap(String json) {

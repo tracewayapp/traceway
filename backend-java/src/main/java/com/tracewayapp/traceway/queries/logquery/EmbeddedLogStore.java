@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.queries.logquery;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Dialect;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.sql.SqlRead;
 import com.tracewayapp.traceway.queries.sql.StoreException;
@@ -101,7 +101,7 @@ public abstract sealed class EmbeddedLogStore implements LogStore permits Sqlite
             return Map.of();
         }
         try {
-            Map<String, String> attributes = GoJson.decode(json.getBytes(StandardCharsets.UTF_8), ATTRIBUTES);
+            Map<String, String> attributes = Json.decode(json.getBytes(StandardCharsets.UTF_8), ATTRIBUTES);
             return attributes == null ? Map.of() : attributes;
         } catch (IOException e) {
             throw new StoreException(e);

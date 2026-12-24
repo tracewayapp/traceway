@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.GoType;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.sdkconfig.SdkConfigRepository;
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
@@ -138,7 +138,7 @@ final class SessionController {
     }
 
     void recordingReasons(Ctx c) {
-        c.json(200, GoJson.h("reasons", sessionReads.reasons(AuthContext.projectId(c))));
+        c.json(200, Json.h("reasons", sessionReads.reasons(AuthContext.projectId(c))));
     }
 
     private static UUID sessionId(Ctx c) {

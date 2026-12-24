@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.http.IpAddresses;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiClient;
 import com.tracewayapp.traceway.mcp.api.ApiTransport;
 import com.tracewayapp.traceway.mcp.catalog.Catalog;
@@ -475,7 +475,7 @@ public final class StreamableHttp implements Handler {
         agree(agreed, "resourcesListChanged", in.notifications().resourcesListChanged());
         Map<String, Object> meta = Map.of(SUBSCRIPTION_KEY, request.id());
         events.message(Messages.notification("notifications/subscriptions/acknowledged",
-                GoJson.h("_meta", meta, "notifications", agreed)));
+                Json.h("_meta", meta, "notifications", agreed)));
         Session.Call call = session.call(request.id());
         while (!agreed.isEmpty() && !events.gone() && session.live() && !options.shuttingDown.getAsBoolean()
                 && !call.awaitCancelled(WATCH)) {

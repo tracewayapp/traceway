@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.ingest.otlp;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import io.opentelemetry.proto.common.v1.AnyValue;
 
@@ -151,6 +151,6 @@ final class AiMessages {
                 messages.add(new Message(message.role, parts));
             }
         }
-        return messages.isEmpty() ? "" : GoJson.encodeString(messages);
+        return messages.isEmpty() ? "" : Json.encodeString(messages);
     }
 }

@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.sdkconfig;
 
 import com.tracewayapp.traceway.ingest.CaptureProgress;
 import com.tracewayapp.traceway.ingest.sessions.RecordingReasons;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.sdkconfig.document.InvalidDocumentException;
 import com.tracewayapp.traceway.sdkconfig.document.Trigger;
 import com.tracewayapp.traceway.sdkconfig.document.TriggerStep;
@@ -31,7 +31,7 @@ public abstract class SdkConfigBindings {
     private static RecordingReasons.Steps firedSteps(String triggerId, String json) {
         try {
             List<TriggerStep> steps = Trigger.parseReportedSteps(triggerId, json);
-            return new RecordingReasons.Steps(GoJson.encodeString(steps), steps.stream().map(step -> step.match().label()).toList());
+            return new RecordingReasons.Steps(Json.encodeString(steps), steps.stream().map(step -> step.match().label()).toList());
         } catch (InvalidDocumentException e) {
             return null;
         }

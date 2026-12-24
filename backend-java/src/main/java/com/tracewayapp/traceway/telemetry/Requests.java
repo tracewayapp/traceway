@@ -4,7 +4,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.telemetry.read.AttributeFilter;
 import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.util.Pagination;
@@ -69,7 +69,7 @@ final class Requests {
     /** An RFC 3339 time, null for anything else. */
     static Instant time(String text) {
         try {
-            return GoJson.parseTime(text).toInstant();
+            return Json.parseTime(text).toInstant();
         } catch (IllegalArgumentException e) {
             return null;
         }

@@ -5,7 +5,7 @@ import static com.tracewayapp.traceway.util.GoFormat.fixed;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRule;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleState;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.histogram.HistogramPoint;
@@ -278,7 +278,7 @@ final class ReleaseRegression {
         }
         List<String> segments = Stream.concat(reported.stream(), fresh.stream().map(Finding::segment)).sorted()
                 .limit(MAX_REMEMBERED).toList();
-        String next = GoJson.encodeString(new Notified(release, segments));
+        String next = Json.encodeString(new Notified(release, segments));
         return db.transaction(tx -> notificationRuleStateRepository.swapDetail(tx, ruleId, previous, next, Instant.now()))
                 ? fresh : List.of();
     }

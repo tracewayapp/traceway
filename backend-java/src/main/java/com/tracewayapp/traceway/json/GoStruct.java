@@ -78,7 +78,7 @@ public final class GoStruct {
         if (raw == null || raw.text().isBlank()) {
             throw new DecodeException("unexpected end of JSON input");
         }
-        try (JsonParser p = GoJson.MAPPER.getFactory().createParser(raw.text())) {
+        try (JsonParser p = Json.MAPPER.getFactory().createParser(raw.text())) {
             JsonToken t = p.nextToken();
             if (t == JsonToken.VALUE_NULL) {
                 return out;

@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.ingest.otlp;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.model.SessionUpsert;
 import com.tracewayapp.traceway.telemetry.store.AttributeText;
@@ -91,7 +91,7 @@ final class SessionEvent {
             return millis > 0 ? Instant.ofEpochMilli(millis) : null;
         } catch (NumberFormatException notMillis) {
             try {
-                return GoJson.parseTime(text).toInstant();
+                return Json.parseTime(text).toInstant();
             } catch (IllegalArgumentException e) {
                 return null;
             }

@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.alerting;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.http.GoUrl;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -69,7 +69,7 @@ public final class SmsAdapter implements Adapter {
         }
         JsonNode body = null;
         try {
-            body = GoJson.tree(r.body());
+            body = Json.tree(r.body());
         } catch (IOException e) {
             // Reported by status below.
         }

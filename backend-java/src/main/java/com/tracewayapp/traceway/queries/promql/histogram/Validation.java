@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.queries.promql.histogram;
 
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 
 /** The checks a histogram has to pass before it is queried, with Prometheus' messages. */
 final class Validation {

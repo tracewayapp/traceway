@@ -39,7 +39,7 @@ final class BrowserEvents {
         Map<String, String> attributes = record.logAttributes();
         List<Observation> observations = new ArrayList<>();
         for (Measure measure : measures(event, attributes)) {
-            Double value = GoFloat.parse(attributes.getOrDefault(measure.valueAttribute(), ""));
+            Double value = GoFloat.tryParse(attributes.getOrDefault(measure.valueAttribute(), ""));
             if (value == null || !Double.isFinite(value) || value < 0) {
                 continue;
             }

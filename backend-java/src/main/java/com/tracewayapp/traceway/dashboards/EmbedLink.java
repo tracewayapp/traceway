@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.dashboards;
 
 import com.tracewayapp.traceway.auth.Jwt;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.util.Uuid5;
 import java.io.IOException;
@@ -34,7 +34,7 @@ record EmbedLink(int dashboardId, UUID projectId, EmbedView view, Instant expire
     }
 
     String token(Jwt jwt) {
-        return Jwt.sign(jwt.derivedKey(AUDIENCE), GoJson.encodeString(new Claims(rolling, dashboardId, projectId, view.from(),
+        return Jwt.sign(jwt.derivedKey(AUDIENCE), Json.encodeString(new Claims(rolling, dashboardId, projectId, view.from(),
                 view.to(), view.tagFilters(), dashboardUuid().toString(), List.of(AUDIENCE), expiresAt.getEpochSecond(),
                 Instant.now().getEpochSecond())));
     }
@@ -51,7 +51,7 @@ record EmbedLink(int dashboardId, UUID projectId, EmbedView view, Instant expire
         }
         Claims claims;
         try {
-            claims = GoJson.decode(signed, Claims.class);
+            claims = Json.decode(signed, Claims.class);
         } catch (IOException e) {
             return null;
         }

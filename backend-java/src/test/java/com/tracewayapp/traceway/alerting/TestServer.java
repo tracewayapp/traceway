@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.oncall.OncallModule;
 import com.tracewayapp.traceway.projects.ProjectRepository;
@@ -111,7 +111,7 @@ public final class TestServer {
             tx.execute("DELETE FROM notification_outbox");
             List<NotificationMessage> out = new ArrayList<>();
             for (String m : messages) {
-                out.add(GoJson.decode(m.getBytes(StandardCharsets.UTF_8), NotificationMessage.class));
+                out.add(Json.decode(m.getBytes(StandardCharsets.UTF_8), NotificationMessage.class));
             }
             return out;
         });

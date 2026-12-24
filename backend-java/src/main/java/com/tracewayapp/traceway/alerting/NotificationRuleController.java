@@ -6,7 +6,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.Pager;
@@ -59,7 +59,7 @@ final class NotificationRuleController {
     record SnoozeRequest(int durationMinutes) {}
 
     void list(Ctx c) {
-        c.json(200, GoJson.h("rules",
+        c.json(200, Json.h("rules",
                 notificationRuleRepository.findByProjectWithChannel(Db.tx(c), AuthContext.projectId(c))));
     }
 
@@ -110,7 +110,7 @@ final class NotificationRuleController {
             notificationRuleRepository.delete(tx, id);
             cooldowns.clearRule(id);
         }
-        c.json(200, GoJson.h("deleted", true));
+        c.json(200, Json.h("deleted", true));
     }
 
     /** Sets {@code enabled} when the body names it, else flips the rule. */

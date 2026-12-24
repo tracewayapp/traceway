@@ -12,7 +12,7 @@ import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.GoFormat;
@@ -76,7 +76,7 @@ final class StarController {
         Definition definition = Definitions.stored(dashboard);
         Widget widget = definition.widgets().get(WidgetController.find(c, definition));
         boolean starred = Failed.to("toggle star", () -> toggle(tx, projectId, dashboard.id(), widget));
-        c.json(200, GoJson.h("id", widget.id(), "isStarred", starred));
+        c.json(200, Json.h("id", widget.id(), "isStarred", starred));
     }
 
     /** Whether the widget has a star now. */
@@ -135,7 +135,7 @@ final class StarController {
                 }
             }
         });
-        c.json(200, GoJson.h("reordered", true));
+        c.json(200, Json.h("reordered", true));
     }
 
     void updateLayout(Ctx c) {

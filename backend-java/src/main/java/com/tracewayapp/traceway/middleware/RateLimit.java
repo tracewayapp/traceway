@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.http.Handler;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -55,7 +55,7 @@ public final class RateLimit {
     static void reject(Ctx c, long retryAfterNanos) {
         long seconds = Math.max(1, (long) Math.ceil(retryAfterNanos / 1e9));
         c.header("Retry-After", Long.toString(seconds));
-        c.abortWithStatusJson(429, GoJson.error("Too many requests, try again in " + seconds + "s"));
+        c.abortWithStatusJson(429, Json.error("Too many requests, try again in " + seconds + "s"));
     }
 
     static Handler withKey(int max, Duration window, Function<Ctx, String> key) {
@@ -97,7 +97,7 @@ public final class RateLimit {
             }
             String grant = grantType(c);
             if (grant.equals("device_code") || grant.equals("urn:ietf:params:oauth:grant-type:device_code")) {
-                c.abortWithStatusJson(400, GoJson.error("slow_down"));
+                c.abortWithStatusJson(400, Json.error("slow_down"));
                 return;
             }
             reject(c, wait);
@@ -117,7 +117,7 @@ public final class RateLimit {
         }
         if (c.contentType().startsWith("application/json")) {
             try {
-                JsonNode n = GoJson.MAPPER.readTree(data);
+                JsonNode n = Json.MAPPER.readTree(data);
                 JsonNode g = n == null ? null : n.get("grant_type");
                 return g != null && g.isTextual() ? g.asText() : "";
             } catch (IOException e) {

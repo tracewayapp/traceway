@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.queries.template;
 
 import com.tracewayapp.traceway.queries.template.Token.Kind;
-import com.tracewayapp.traceway.queries.text.GoFloat;
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoFloat;
+import com.tracewayapp.traceway.util.GoMath;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.math.BigInteger;
 

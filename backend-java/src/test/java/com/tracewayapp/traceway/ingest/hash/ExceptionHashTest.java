@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.ingest.hash;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.symbolication.JsStack;
 import org.junit.jupiter.api.Test;
 
@@ -24,21 +24,21 @@ class ExceptionHashTest {
         String override = System.getProperty("traceway.hashes");
         try (InputStream in = override != null ? Files.newInputStream(Path.of(override))
                 : ExceptionHashTest.class.getResourceAsStream("/ingest/exception_hashes.json")) {
-            return GoJson.decode(in.readAllBytes(), Case[].class);
+            return Json.decode(in.readAllBytes(), Case[].class);
         }
     }
 
     @Test
     void hashesEqualTheGoServers() throws IOException {
         for (Case c : cases()) {
-            assertEquals(c.hash(), ExceptionHash.of(c.trace(), c.isMessage()), () -> GoJson.encodeString(c));
+            assertEquals(c.hash(), ExceptionHash.of(c.trace(), c.isMessage()), () -> Json.encodeString(c));
         }
     }
 
     @Test
     void canonicalizesJavaScriptStacksLikeTheGoServer() throws IOException {
         for (Case c : cases()) {
-            assertEquals(c.canonical(), JsStack.canonicalize(c.trace()), () -> GoJson.encodeString(c));
+            assertEquals(c.canonical(), JsStack.canonicalize(c.trace()), () -> Json.encodeString(c));
         }
     }
 

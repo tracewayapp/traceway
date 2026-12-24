@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -81,7 +81,7 @@ final class VisitorPathReader {
             return Map.of();
         }
         try {
-            return GoJson.decode(attributes.getBytes(StandardCharsets.UTF_8), new TypeReference<Map<String, String>>() {});
+            return Json.decode(attributes.getBytes(StandardCharsets.UTF_8), new TypeReference<Map<String, String>>() {});
         } catch (IOException e) {
             throw new UncheckedIOException("reading log attributes", e);
         }

@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.queries.promql.parser.ParserOptions;
 import com.tracewayapp.traceway.queries.promql.parser.PromqlParser;
 import com.tracewayapp.traceway.queries.promql.parser.SequenceValue;
 import com.tracewayapp.traceway.queries.text.GoDuration;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.util.ArrayList;
 import java.util.EnumMap;

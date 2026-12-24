@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -152,7 +152,7 @@ class SettingsTest {
     }
 
     private static String click(String selector) {
-        return trigger("{\"match\":{\"event\":{\"type\":\"click\",\"value\":" + GoJson.encodeString(selector) + "}}}", CAPTURE);
+        return trigger("{\"match\":{\"event\":{\"type\":\"click\",\"value\":" + Json.encodeString(selector) + "}}}", CAPTURE);
     }
 
     @ParameterizedTest
@@ -209,7 +209,7 @@ class SettingsTest {
 
         Settings noData = settings("{\"metrics\":{\"enabled\":true,\"flushSeconds\":60},\"signals\":{\"longTasks\":{\"mode\":\"stream\"}}}")
                 .limitedTo(true, false, true);
-        assertEquals("{\"enabled\":false,\"flushSeconds\":60}", GoJson.encodeString(noData.metrics()));
+        assertEquals("{\"enabled\":false,\"flushSeconds\":60}", Json.encodeString(noData.metrics()));
         assertEquals(Mode.OFF, noData.limits().metrics());
         assertEquals(Mode.OFF, noData.signals().longTasks().mode());
         assertEquals(List.of("console", "custom", "longTasks", "navigation", "network", "resourceTiming", "routeTiming",
@@ -218,10 +218,10 @@ class SettingsTest {
 
     @Test
     void overlaysOnlyTheFieldsThatAreSet() {
-        assertEquals("{\"enabled\":true,\"baselineSampleRate\":0}", GoJson.encodeString(
+        assertEquals("{\"enabled\":true,\"baselineSampleRate\":0}", Json.encodeString(
                 settings("{\"sessions\":{\"enabled\":true,\"baselineSampleRate\":0.01}}")
                         .overlaidWith(settings("{\"sessions\":{\"baselineSampleRate\":0}}")).sessions()));
-        assertEquals("{\"enabled\":true,\"sampleRate\":0.1,\"flushSeconds\":120}", GoJson.encodeString(
+        assertEquals("{\"enabled\":true,\"sampleRate\":0.1,\"flushSeconds\":120}", Json.encodeString(
                 settings("{\"metrics\":{\"sampleRate\":0.5,\"flushSeconds\":120}}")
                         .overlaidWith(settings("{\"metrics\":{\"enabled\":true,\"sampleRate\":0.1}}")).metrics()));
     }

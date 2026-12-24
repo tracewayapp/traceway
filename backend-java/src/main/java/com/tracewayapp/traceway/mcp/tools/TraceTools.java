@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
@@ -117,6 +117,6 @@ final class TraceTools {
     private static DistributedTraceResponse trace(ToolCall call, GetTrace in) throws ToolException, ApiException {
         ToolCall.traceId("id", in.id);
         return call.api().post("/api/distributed-traces/" + in.id,
-                GoJson.h("recordedAt", ToolCall.timestamp("recorded_at", in.recordedAt)), DistributedTraceResponse.class);
+                Json.h("recordedAt", ToolCall.timestamp("recorded_at", in.recordedAt)), DistributedTraceResponse.class);
     }
 }

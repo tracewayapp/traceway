@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.telemetry.store;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.util.Uuids;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -46,7 +46,7 @@ public final class AttributeText {
             switch (value(attribute.getValue())) {
                 case null -> { }
                 case String text -> result.put(attribute.getKey(), text);
-                case Object other -> result.put(attribute.getKey(), GoJson.encodeString(other));
+                case Object other -> result.put(attribute.getKey(), Json.encodeString(other));
             }
         }
         normalize(result);
@@ -79,7 +79,7 @@ public final class AttributeText {
             case BOOL_VALUE -> value.getBoolValue();
             case DOUBLE_VALUE -> {
                 double number = value.getDoubleValue();
-                yield Double.isFinite(number) ? (Object) number : GoFloat.formatG(number);
+                yield Double.isFinite(number) ? (Object) number : GoFloat.g(number);
             }
             case BYTES_VALUE -> Base64.getEncoder().encodeToString(value.getBytesValue().toByteArray());
             case ARRAY_VALUE -> {

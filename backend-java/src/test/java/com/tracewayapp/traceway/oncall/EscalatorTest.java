@@ -15,7 +15,7 @@ import com.tracewayapp.traceway.alerting.NotificationMessage;
 import com.tracewayapp.traceway.alerting.TestServer;
 import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.oncall.OncallModels.EscalationPolicy;
 import com.tracewayapp.traceway.oncall.OncallModels.OncallOverride;
@@ -315,7 +315,7 @@ class EscalatorTest {
     @Test
     void theAckLinkIdentifiesItsRecipient() throws Exception {
         Page page = pageAlice();
-        String url = GoJson.decode(queued(page).getFirst().message().text().getBytes(), NotificationMessage.class).url();
+        String url = Json.decode(queued(page).getFirst().message().text().getBytes(), NotificationMessage.class).url();
         String token = url.substring(url.lastIndexOf('/') + 1);
         assertTrue(token.startsWith("twk_"));
         PageNotification delivery = db.transaction(tx ->

@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoStrings;
 import java.util.List;
 import java.util.Map;
@@ -98,7 +98,7 @@ final class AlertingField {
 
     private static boolean isTime(Object value) {
         try {
-            return value instanceof String text && GoJson.parseTime(text) != null;
+            return value instanceof String text && Json.parseTime(text) != null;
         } catch (IllegalArgumentException e) {
             return false;
         }

@@ -6,7 +6,7 @@ import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.Router;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -41,10 +41,10 @@ public final class CoreModule implements Module {
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
         root.get("/health", c -> c.string(200, "OK"));
-        root.get("/version", c -> c.json(200, GoJson.h("version", "0.0.1")));
+        root.get("/version", c -> c.json(200, Json.h("version", "0.0.1")));
         Router router = app.router();
         if (app.config().apiOnlyMode()) {
-            router.noRoute(c -> c.json(404, GoJson.error("Not found")));
+            router.noRoute(c -> c.json(404, Json.error("Not found")));
             return;
         }
         Handler spa = this::spa;

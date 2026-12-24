@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
@@ -160,8 +160,8 @@ final class MetricTools {
             throw ToolException.usage("supply both name and key for tag-value discovery");
         }
         TimeRangeIn.Window window = in.range.resolve();
-        String range = "&from=" + ToolCall.escape(GoJson.formatTime(window.from()))
-                + "&to=" + ToolCall.escape(GoJson.formatTime(window.to()));
+        String range = "&from=" + ToolCall.escape(Json.formatTime(window.from()))
+                + "&to=" + ToolCall.escape(Json.formatTime(window.to()));
         if (in.name.isEmpty()) {
             return call.rawGet(ToolCall.in(project, "/api/metrics/discover") + range);
         }

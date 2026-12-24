@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.telemetry.store;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
@@ -85,7 +85,7 @@ final class EmbeddedTables {
 
     /** An attribute map column: sorted JSON, {@code {}} for none. */
     static String json(Map<String, String> attributes) {
-        return attributes == null || attributes.isEmpty() ? "{}" : GoJson.encodeString(attributes);
+        return attributes == null || attributes.isEmpty() ? "{}" : Json.encodeString(attributes);
     }
 
     /** A list column of the AI trace table. */

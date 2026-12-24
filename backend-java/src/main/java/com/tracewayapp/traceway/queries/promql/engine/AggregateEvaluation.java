@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.queries.promql.labels.LabelsBuilder;
 import com.tracewayapp.traceway.queries.promql.parser.Expr;
 import com.tracewayapp.traceway.queries.promql.parser.PositionRange;
 import com.tracewayapp.traceway.queries.promql.parser.TokenType;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;

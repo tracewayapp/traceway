@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
 import com.tracewayapp.traceway.mcp.tools.Tool;
 import com.tracewayapp.traceway.mcp.tools.ToolCall;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -63,7 +63,7 @@ public final class McpStdio {
         if (!project.isEmpty() && tool != null && tool.inputSchema().properties().containsKey("project_id")) {
             ((Map<String, Object>) params.get("arguments")).putIfAbsent("project_id", project);
         }
-        return new RawJson(GoJson.encode(params));
+        return new RawJson(Json.encode(params));
     }
 
     private static ApiTransport overHttp(String url) {

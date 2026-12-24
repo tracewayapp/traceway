@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.EscalationPolicyRepository;
@@ -49,7 +49,7 @@ final class NotificationChannelController {
     record Request(String name, Boolean enabled, String channelType, RawJson config) {}
 
     void list(Ctx c) {
-        c.json(200, GoJson.h("channels", notificationChannelRepository.findByProject(Db.tx(c), AuthContext.projectId(c))));
+        c.json(200, Json.h("channels", notificationChannelRepository.findByProject(Db.tx(c), AuthContext.projectId(c))));
     }
 
     void create(Ctx c) {
@@ -84,7 +84,7 @@ final class NotificationChannelController {
         if (find(tx, id, AuthContext.projectId(c)) != null) {
             notificationChannelRepository.delete(tx, id);
         }
-        c.json(200, GoJson.h("deleted", true));
+        c.json(200, Json.h("deleted", true));
     }
 
     /** Sends a test message now. An escalation channel opens a real page, so the whole loop is exercised. */
@@ -108,9 +108,9 @@ final class NotificationChannelController {
             error = adapters.test(channel.channelType(), channel.config(), Messages.testChannel());
         }
         if (error == null) {
-            c.json(200, GoJson.h("success", true));
+            c.json(200, Json.h("success", true));
         } else {
-            c.json(422, GoJson.error(error));
+            c.json(422, Json.error(error));
         }
     }
 

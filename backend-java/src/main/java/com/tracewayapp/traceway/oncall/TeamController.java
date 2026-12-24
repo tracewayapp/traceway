@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.OncallModels.OncallSchedule;
 import com.tracewayapp.traceway.oncall.OncallModels.Team;
@@ -70,7 +70,7 @@ final class TeamController {
         Map<Integer, List<ProjectRef>> projects = repo.listProjects(tx, organizationId).stream()
                 .collect(Collectors.groupingBy(TeamProjectRow::teamId,
                         Collectors.mapping(p -> new ProjectRef(p.projectId(), p.name()), Collectors.toList())));
-        c.json(200, GoJson.h("teams", repo.listByOrganization(tx, organizationId).stream()
+        c.json(200, Json.h("teams", repo.listByOrganization(tx, organizationId).stream()
                 .map(t -> new TeamResponse(t, members.getOrDefault(t.id(), List.of()), projects.getOrDefault(t.id(), List.of())))
                 .toList()));
     }
@@ -141,7 +141,7 @@ final class TeamController {
                     + String.join(", ", policies) + ". Remove those steps first.");
         }
         teamRepository.delete(tx, team.id());
-        c.json(200, GoJson.h("message", "Team deleted"));
+        c.json(200, Json.h("message", "Team deleted"));
     }
 
     void setMembers(Ctx c) {
@@ -155,7 +155,7 @@ final class TeamController {
             throw HttpException.invalid(problem);
         }
         teamRepository.setMembers(tx, team.id(), members);
-        c.json(200, GoJson.h("message", "Members updated"));
+        c.json(200, Json.h("message", "Members updated"));
     }
 
     void setProjects(Ctx c) {
@@ -169,7 +169,7 @@ final class TeamController {
             throw HttpException.invalid(problem);
         }
         teamRepository.setProjects(tx, team.id(), projects);
-        c.json(200, GoJson.h("message", "Projects updated"));
+        c.json(200, Json.h("message", "Projects updated"));
     }
 
     private Team load(Ctx c, int organizationId) {

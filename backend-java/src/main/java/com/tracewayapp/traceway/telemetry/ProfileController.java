@@ -4,7 +4,7 @@ import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.profiling.FlameGraph;
 import com.tracewayapp.traceway.profiling.LabelAllowlist;
 import com.tracewayapp.traceway.profiling.TopFunctions;
@@ -212,7 +212,7 @@ final class ProfileController {
         chart(c, ProfileFlameGraphRequest.class, (request, selection) -> {
             List<StackValue> stacks = profileReads.stacks(selection);
             if (stacks.isEmpty()) {
-                c.json(404, GoJson.error("no profile data for the selected range"));
+                c.json(404, Json.error("no profile data for the selected range"));
                 return;
             }
             c.header("Content-Disposition",
@@ -229,12 +229,12 @@ final class ProfileController {
     private <T extends Chart> void chart(Ctx c, Class<T> type, BiConsumer<T, Selection> draw) {
         T request = Bodies.bind(c, type);
         if (!request.isComplete()) {
-            c.json(400, GoJson.error(type == ProfileSeriesBreakdownRequest.class
+            c.json(400, Json.error(type == ProfileSeriesBreakdownRequest.class
                     ? "serviceName, type and dimension are required" : "serviceName and type are required"));
         } else if (!areAllowed(c, request.labels())) {
-            c.json(400, GoJson.error("label filter key is not in the project's profile label allowlist"));
+            c.json(400, Json.error("label filter key is not in the project's profile label allowlist"));
         } else if (isLonger(request.appVersion(), MAX_NAME_LENGTH) || isLonger(request.serverName(), MAX_NAME_LENGTH)) {
-            c.json(400, GoJson.error("appVersion and serverName must be at most 200 characters"));
+            c.json(400, Json.error("appVersion and serverName must be at most 200 characters"));
         } else {
             draw.accept(request, request.selection(c));
         }

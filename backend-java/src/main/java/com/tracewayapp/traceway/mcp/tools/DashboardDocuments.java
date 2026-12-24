@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.JsonReadException;
@@ -50,7 +50,7 @@ final class DashboardDocuments {
         if (data == null) {
             return "dashboard data must be a JSON object";
         }
-        if (GoJson.encode(data).length > MAX_BYTES) {
+        if (Json.encode(data).length > MAX_BYTES) {
             return "dashboard data exceeds 5 MiB";
         }
         List<?> documents = List.of(data);
@@ -64,7 +64,7 @@ final class DashboardDocuments {
             documents = bundle;
         }
         for (int i = 0; i < documents.size(); i++) {
-            String problem = documentProblem(GoJson.encode(documents.get(i)));
+            String problem = documentProblem(Json.encode(documents.get(i)));
             if (problem != null) {
                 return "dashboard " + (i + 1) + ": " + problem;
             }

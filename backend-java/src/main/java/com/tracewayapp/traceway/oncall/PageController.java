@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.OncallModels.Page;
@@ -107,7 +107,7 @@ public final class PageController {
         Map<Integer, OrganizationMember> members = oncallService.members(tx, page.organizationId());
         Map<String, String> users = new TreeMap<>();
         members.forEach((id, m) -> users.put(Integer.toString(id), m.name()));
-        c.json(200, GoJson.h("page", PageResponse.of(page, members),
+        c.json(200, Json.h("page", PageResponse.of(page, members),
                 "notifications", pageNotificationRepository.findByPage(tx, page.id()), "users", users));
     }
 
@@ -115,12 +115,12 @@ public final class PageController {
         Page page = load(c);
         Handle tx = Db.tx(c);
         if (pager.acknowledge(tx, page.id(), AuthContext.userId(c), "dashboard", Instant.now())) {
-            c.json(200, GoJson.h("message", "Page acknowledged"));
+            c.json(200, Json.h("message", "Page acknowledged"));
             return;
         }
         c.json(409, pageRepository.findById(tx, page.id())
-                .map(p -> GoJson.h("error", "Page is not open", "status", p.status()))
-                .orElseGet(() -> GoJson.error("Page is not open")));
+                .map(p -> Json.h("error", "Page is not open", "status", p.status()))
+                .orElseGet(() -> Json.error("Page is not open")));
     }
 
     void resolve(Ctx c) throws Exception {
@@ -133,7 +133,7 @@ public final class PageController {
         }
         Handle tx = Db.tx(c);
         if (!pager.resolve(tx, page.id(), AuthContext.userId(c), Instant.now())) {
-            c.json(409, GoJson.h("error", "Page is already resolved", "status", OncallModels.RESOLVED));
+            c.json(409, Json.h("error", "Page is already resolved", "status", OncallModels.RESOLVED));
             return;
         }
         if (archive) {
@@ -143,7 +143,7 @@ public final class PageController {
             }
             archive(c, tx, page.projectId(), Set.of(hash), "issue");
         }
-        c.json(200, GoJson.h("message", "Page resolved", "archivedIssue", archive));
+        c.json(200, Json.h("message", "Page resolved", "archivedIssue", archive));
     }
 
     /** Archiving is a write, unlike resolving. A refusal rolls the resolve back with it. */
@@ -168,7 +168,7 @@ public final class PageController {
                 acknowledged++;
             }
         }
-        c.json(200, GoJson.h("acknowledged", acknowledged));
+        c.json(200, Json.h("acknowledged", acknowledged));
     }
 
     /** Archives the issues of the whole selection: a page someone else resolved a moment ago was still meant. */
@@ -190,7 +190,7 @@ public final class PageController {
         if (!hashes.isEmpty()) {
             archive(c, tx, AuthContext.projectId(c), hashes, "issues");
         }
-        c.json(200, GoJson.h("resolved", resolved, "archivedIssues", hashes.size()));
+        c.json(200, Json.h("resolved", resolved, "archivedIssues", hashes.size()));
     }
 
     private static <T> T bulk(Ctx c, Class<T> type) {
@@ -225,12 +225,12 @@ public final class PageController {
             throw HttpException.invalid("a maximum of " + MAX_BULK + " issues can be checked at once");
         }
         UUID projectId = AuthContext.projectId(c);
-        c.json(200, GoJson.h("count", request.hashes.stream()
+        c.json(200, Json.h("count", request.hashes.stream()
                 .mapToInt(h -> pageRepository.findUnresolvedByIssueHash(Db.tx(c), projectId, OncallModels.nz(h)).size()).sum()));
     }
 
     void openCount(Ctx c) {
-        c.json(200, GoJson.h("count", pageRepository.countByProject(Db.tx(c), AuthContext.projectId(c), OncallModels.OPEN)));
+        c.json(200, Json.h("count", pageRepository.countByProject(Db.tx(c), AuthContext.projectId(c), OncallModels.OPEN)));
     }
 
     private Page load(Ctx c) {

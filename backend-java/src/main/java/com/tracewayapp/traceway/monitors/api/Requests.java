@@ -4,7 +4,7 @@ import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -47,7 +47,7 @@ final class Requests {
     static Instant time(String s, HttpException otherwise) {
         if (RFC3339.matcher(s).matches()) {
             try {
-                return GoJson.parseTime(s.replace(',', '.')).toInstant();
+                return Json.parseTime(s.replace(',', '.')).toInstant();
             } catch (IllegalArgumentException e) {
                 // Refused below: the digits are not a date.
             }

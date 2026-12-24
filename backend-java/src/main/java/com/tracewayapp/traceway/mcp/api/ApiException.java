@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.mcp.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoStrings;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -56,7 +56,7 @@ public final class ApiException extends Exception {
 
     private static String refusal(byte[] body) {
         try {
-            JsonNode error = GoJson.tree(body).path("error");
+            JsonNode error = Json.tree(body).path("error");
             if (error.isTextual() && !error.textValue().isEmpty()) {
                 return error.textValue();
             }

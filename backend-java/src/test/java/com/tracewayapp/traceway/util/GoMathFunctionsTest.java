@@ -1,4 +1,4 @@
-package com.tracewayapp.traceway.queries.text;
+package com.tracewayapp.traceway.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -6,7 +6,7 @@ import java.util.function.DoubleUnaryOperator;
 import org.junit.jupiter.api.Test;
 
 /** Values computed by Go on amd64, to the last bit. Java's own functions differ from some of them. */
-class GoMathTest {
+class GoMathFunctionsTest {
     private static void assertValues(DoubleUnaryOperator function, double... pairs) {
         for (int i = 0; i < pairs.length; i += 2) {
             assertEquals(pairs[i + 1], function.applyAsDouble(pairs[i]), "at " + pairs[i]);

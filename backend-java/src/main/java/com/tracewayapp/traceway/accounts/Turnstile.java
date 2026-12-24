@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.accounts;
 
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.http.GoUrl;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -31,7 +31,7 @@ final class Turnstile {
                     .timeout(Duration.ofSeconds(10))
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(form)).build(), HttpResponse.BodyHandlers.ofByteArray());
-            return GoJson.tree(r.body()).path("success").asBoolean(false) ? null : "captcha verification failed";
+            return Json.tree(r.body()).path("success").asBoolean(false) ? null : "captcha verification failed";
         } catch (Exception e) {
             return "captcha verification failed";
         }

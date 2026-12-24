@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.sdkconfig.document;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.util.GoQuote;
 
@@ -36,7 +36,7 @@ final class DocumentDecoder {
 
     /** @throws InvalidDocumentException with the message of Go's decode error */
     static <T extends Record> T decode(String text, Class<T> type) throws InvalidDocumentException {
-        try (JsonParser json = GoJson.MAPPER.getFactory().createParser(text)) {
+        try (JsonParser json = Json.MAPPER.getFactory().createParser(text)) {
             DocumentDecoder decoder = new DocumentDecoder(json, type.getSimpleName(), false);
             json.nextToken();
             Object empty = decoder.zero(type);
@@ -48,7 +48,7 @@ final class DocumentDecoder {
 
     /** Reads one array and nothing after it, like {@code json.Unmarshal}. */
     static <T extends Record> List<T> decodeReported(String text, Class<T> element) throws InvalidDocumentException {
-        try (JsonParser json = GoJson.MAPPER.getFactory().createParser(text)) {
+        try (JsonParser json = Json.MAPPER.getFactory().createParser(text)) {
             if (json.nextToken() != JsonToken.START_ARRAY) {
                 throw new InvalidDocumentException("not an array");
             }

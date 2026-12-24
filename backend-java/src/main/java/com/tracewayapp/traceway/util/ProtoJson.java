@@ -8,7 +8,7 @@ import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.OneofDescriptor;
 import com.google.protobuf.Message;
 import com.google.protobuf.MessageOrBuilder;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.ProtoJsonReader.Kind;
 import com.tracewayapp.traceway.util.ProtoJsonReader.Token;
 
@@ -242,7 +242,7 @@ public final class ProtoJson {
     /** The compact JSON of a message. */
     public static byte[] write(MessageOrBuilder message) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (JsonGenerator generator = GoJson.MAPPER_NO_HTML_ESCAPE.createGenerator(out)) {
+        try (JsonGenerator generator = Json.MAPPER.createGenerator(out)) {
             writeMessage(generator, message);
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -301,7 +301,7 @@ public final class ProtoJson {
         } else if (Double.isInfinite(value)) {
             out.writeString(value > 0 ? "Infinity" : "-Infinity");
         } else {
-            out.writeRawValue(GoJson.formatFloat(value));
+            Json.writeNumber(out, value);
         }
     }
 }

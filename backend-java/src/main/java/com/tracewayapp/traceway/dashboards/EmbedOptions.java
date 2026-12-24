@@ -6,7 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeType;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import java.io.IOException;
 import java.time.Duration;
@@ -32,7 +32,7 @@ record EmbedOptions(Instant from, Instant to, Map<String, String> tagFilters, In
     static EmbedOptions read(Ctx c) {
         c.limitBody(MAX_BYTES);
         String problem = INVALID;
-        try (JsonParser parser = GoJson.MAPPER.createParser(c.requestBody().bufferJson())) {
+        try (JsonParser parser = Json.MAPPER.createParser(c.requestBody().bufferJson())) {
             JsonNode options = parser.readValueAsTree();
             if (options == null || options.isMissingNode()) {
                 return NONE;
@@ -44,7 +44,7 @@ record EmbedOptions(Instant from, Instant to, Map<String, String> tagFilters, In
                     }
                 });
             }
-            EmbedOptions decoded = GoJson.MAPPER.treeToValue(options, EmbedOptions.class);
+            EmbedOptions decoded = Json.MAPPER.treeToValue(options, EmbedOptions.class);
             problem = "Expected a single embed options object";
             if (parser.nextToken() != null) {
                 throw HttpException.badRequest(problem);

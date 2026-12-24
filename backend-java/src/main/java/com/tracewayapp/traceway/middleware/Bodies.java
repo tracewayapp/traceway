@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import java.io.IOException;
 import java.util.Map;
@@ -80,7 +80,7 @@ public final class Bodies {
         BodyErrors.Rejection r = BodyErrors.classify(err);
         reportRejection(c, err, r);
         if (r == null) {
-            c.json(400, GoJson.error(fallback));
+            c.json(400, Json.error(fallback));
             return;
         }
         int status = r.status();
@@ -88,7 +88,7 @@ public final class Bodies {
             status = 503;
             c.header("Retry-After", "2");
         }
-        c.json(status, GoJson.error(r.message()));
+        c.json(status, Json.error(r.message()));
     }
 
     private static void reportRejection(Ctx c, Throwable err, BodyErrors.Rejection r) {

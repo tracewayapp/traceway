@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoFormat;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -69,13 +69,13 @@ public final class AgentGate {
         if (!org.isEmpty()) {
             Integer pathOrg = GoFormat.atoi(org);
             if (pathOrg == null || pathOrg != organizationId) {
-                c.abortWithStatusJson(403, GoJson.error("projectId must belong to the organization in the request path"));
+                c.abortWithStatusJson(403, Json.error("projectId must belong to the organization in the request path"));
                 record(c, identity, organizationId, projectId);
                 return;
             }
         }
         if (!policy.get().enabled()) {
-            c.abortWithStatusJson(403, GoJson.error(WRITE_DISABLED));
+            c.abortWithStatusJson(403, Json.error(WRITE_DISABLED));
             record(c, identity, organizationId, projectId);
             return;
         }

@@ -8,7 +8,7 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.OncallModels.Layer;
@@ -77,7 +77,7 @@ final class OncallController {
     record TeamNow(TeamWithCounts team, List<ScheduleNow> schedules) {}
 
     void listSchedules(Ctx c) {
-        c.json(200, GoJson.h("schedules", scheduleRepository.listByOrganization(Db.tx(c), AuthContext.organizationId(c))));
+        c.json(200, Json.h("schedules", scheduleRepository.listByOrganization(Db.tx(c), AuthContext.organizationId(c))));
     }
 
     void createSchedule(Ctx c) {
@@ -95,7 +95,7 @@ final class OncallController {
         OncallSchedule schedule = load(c);
         if (schedule != null) {
             Instant now = Instant.now();
-            c.json(200, GoJson.h("schedule", schedule,
+            c.json(200, Json.h("schedule", schedule,
                     "overrides", scheduleRepository.overrides(Db.tx(c), schedule.id(), now, now.plus(MAX_OVERRIDE))));
         }
     }
@@ -163,7 +163,7 @@ final class OncallController {
                     + ". Remove those steps first.");
         }
         scheduleRepository.delete(tx, schedule.id());
-        c.json(200, GoJson.h("message", "Schedule deleted"));
+        c.json(200, Json.h("message", "Schedule deleted"));
     }
 
     void timeline(Ctx c) {
@@ -200,14 +200,14 @@ final class OncallController {
             OrganizationMember m = members.get(id);
             users.put(Integer.toString(id), m == null ? null : new UserInfo(m.name(), m.email()));
         }
-        c.json(200, GoJson.h("schedule", GoJson.h("id", schedule.id(), "name", schedule.name(), "timezone",
+        c.json(200, Json.h("schedule", Json.h("id", schedule.id(), "name", schedule.name(), "timezone",
                 schedule.timezone(), "teamId", schedule.teamId()), "from", from, "to", to, "layers", layers, "final", shifts,
                 "users", users));
     }
 
     private static Instant queryTime(Ctx c, String name) {
         try {
-            return GoJson.parseTime(c.query(name)).toInstant();
+            return Json.parseTime(c.query(name)).toInstant();
         } catch (IllegalArgumentException e) {
             return null;
         }
@@ -254,7 +254,7 @@ final class OncallController {
             throw HttpException.forbidden("Only the creator, the covering user, or an admin can delete an override");
         }
         scheduleRepository.deleteOverride(tx, id);
-        c.json(200, GoJson.h("message", "Override deleted"));
+        c.json(200, Json.h("message", "Override deleted"));
     }
 
     /** Per team and schedule, who is on call and who is next. */
@@ -281,7 +281,7 @@ final class OncallController {
             }
             response.add(new TeamNow(team, entries));
         }
-        c.json(200, GoJson.h("teams", response));
+        c.json(200, Json.h("teams", response));
     }
 
     private static ScheduleNow now(OncallSchedule s, List<OncallOverride> overrides, Map<Integer, OrganizationMember> members,
@@ -303,7 +303,7 @@ final class OncallController {
     void current(Ctx c) {
         var result = oncallService.onCallForProject(Db.tx(c), AuthContext.projectId(c), Instant.now());
         c.json(200, result.<Object>map(r -> r)
-                .orElseGet(() -> GoJson.h("team", null, "schedules", List.of(), "oncall", List.of())));
+                .orElseGet(() -> Json.h("team", null, "schedules", List.of(), "oncall", List.of())));
     }
 
     private OncallSchedule load(Ctx c) {

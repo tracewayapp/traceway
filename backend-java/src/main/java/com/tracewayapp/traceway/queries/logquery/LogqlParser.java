@@ -4,7 +4,7 @@ import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.promquery.DashboardVariables;
 import com.tracewayapp.traceway.queries.template.TemplateException;
 import com.tracewayapp.traceway.queries.text.GoDuration;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoRegex;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.util.ArrayList;

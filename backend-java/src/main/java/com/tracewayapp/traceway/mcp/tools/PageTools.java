@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
 import com.tracewayapp.traceway.mcp.json.Embedded;
@@ -50,7 +50,7 @@ final class PageTools {
         String path = in.project.path("/api/pages");
         PageIn.Page page = in.paging.resolve();
         String status = ToolCall.oneOf("status", in.status, "active", STATUSES);
-        return call.rawPost(path, GoJson.h("status", status, "pagination", page));
+        return call.rawPost(path, Json.h("status", status, "pagination", page));
     }
 
     @ToolInput
@@ -67,7 +67,7 @@ final class PageTools {
 
     private static Map<String, Object> acknowledge(ToolCall call, PageId in) throws ToolException, ApiException {
         call.api().send("POST", in.path("/acknowledge"), Map.of());
-        return GoJson.h("status", "acknowledged", "id", in.id);
+        return Json.h("status", "acknowledged", "id", in.id);
     }
 
     @ToolInput
@@ -78,7 +78,7 @@ final class PageTools {
             boolean archiveIssue) {}
 
     private static Map<String, Object> resolve(ToolCall call, ResolvePage in) throws ToolException, ApiException {
-        call.api().send("POST", in.page.path("/resolve"), GoJson.h("archiveIssue", in.archiveIssue));
-        return GoJson.h("status", "resolved", "id", in.page.id, "archivedIssue", in.archiveIssue);
+        call.api().send("POST", in.page.path("/resolve"), Json.h("archiveIssue", in.archiveIssue));
+        return Json.h("status", "resolved", "id", in.page.id, "archivedIssue", in.archiveIssue);
     }
 }

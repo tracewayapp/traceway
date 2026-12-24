@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.symbolication.upload;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoStrings;
 
 import java.io.IOException;
@@ -48,7 +48,7 @@ public final class DebugIds {
 
     private static String fromMap(byte[] data) {
         try {
-            MapFields fields = GoJson.decode(data, MapFields.class);
+            MapFields fields = Json.decode(data, MapFields.class);
             if (fields == null) {
                 return "";
             }

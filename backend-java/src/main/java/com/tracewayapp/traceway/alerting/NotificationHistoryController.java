@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.alerting;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.Pagination;
 import jakarta.inject.Inject;
@@ -48,6 +48,6 @@ final class NotificationHistoryController {
     }
 
     private static Instant time(String s) {
-        return s.isEmpty() ? null : GoJson.parseTime(s).toInstant();
+        return s.isEmpty() ? null : Json.parseTime(s).toInstant();
     }
 }

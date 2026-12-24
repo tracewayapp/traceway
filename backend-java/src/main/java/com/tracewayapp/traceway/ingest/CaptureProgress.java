@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.ingest;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Uuids;
 import jakarta.inject.Inject;
@@ -55,7 +55,7 @@ public final class CaptureProgress {
             return List.of();
         }
         try {
-            List<String> parsed = GoJson.decode(ids.getBytes(StandardCharsets.UTF_8), new TypeReference<List<String>>() {});
+            List<String> parsed = Json.decode(ids.getBytes(StandardCharsets.UTF_8), new TypeReference<List<String>>() {});
             return parsed == null ? List.of() : parsed.stream().map(id -> id == null ? "" : id).toList();
         } catch (IOException e) {
             return List.of();

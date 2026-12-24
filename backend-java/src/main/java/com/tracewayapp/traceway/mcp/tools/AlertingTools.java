@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
 import com.tracewayapp.traceway.mcp.json.Embedded;
@@ -385,8 +385,8 @@ final class AlertingTools {
 
     private static boolean drawable(String from, String to) {
         try {
-            OffsetDateTime start = GoJson.parseTime(from);
-            OffsetDateTime end = GoJson.parseTime(to);
+            OffsetDateTime start = Json.parseTime(from);
+            OffsetDateTime end = Json.parseTime(to);
             return start.isBefore(end) && Duration.between(start, end).compareTo(LONGEST_TIMELINE) <= 0;
         } catch (IllegalArgumentException e) {
             return false;

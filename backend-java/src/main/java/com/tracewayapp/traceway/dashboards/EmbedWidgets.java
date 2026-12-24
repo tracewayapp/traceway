@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.dashboards;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.metrics.MetricQueryRequest.Item;
@@ -37,11 +37,11 @@ final class EmbedWidgets {
             return widget;
         }
         try {
-            TreeMap<String, RawJson> config = GoJson.decode(widget.config().bytes(), new TypeReference<>() {});
+            TreeMap<String, RawJson> config = Json.decode(widget.config().bytes(), new TypeReference<>() {});
             if (config == null || !config.containsKey("sources")) {
                 return widget;
             }
-            List<ShownSource> sources = GoJson.decode(config.get("sources").bytes(), new TypeReference<>() {});
+            List<ShownSource> sources = Json.decode(config.get("sources").bytes(), new TypeReference<>() {});
             config.put("sources", RawJson.of(sources));
             return new Widget(widget.id(), widget.title(), widget.widgetType(), RawJson.of(config));
         } catch (IOException e) {

@@ -51,6 +51,6 @@ public record Matcher(
 
     /** {@code fmt.Sprint} of a string, a number or a bool. */
     private static String text(Object value) {
-        return value instanceof Double number ? GoFloat.formatG(number) : value.toString();
+        return value instanceof Double number ? GoFloat.g(number) : value.toString();
     }
 }

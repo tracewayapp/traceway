@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.alerting.EventAlerts.ReportedException;
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Dialect;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.telemetry.Impact;
 import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
 import jakarta.inject.Inject;
@@ -46,7 +46,7 @@ final class EmbeddedAlertReads implements AlertReads {
 
     /** On SQLite the trimmed RFC 3339 text the Go server compares with, on DuckDB the time itself. */
     Object bound(Instant time) {
-        return db.telemetry().dialect() == Dialect.SQLITE ? GoJson.formatTime(time) : time;
+        return db.telemetry().dialect() == Dialect.SQLITE ? Json.formatTime(time) : time;
     }
 
     private static String named(String column, String value) {
@@ -295,7 +295,7 @@ final class EmbeddedAlertReads implements AlertReads {
             return Map.of();
         }
         try {
-            Map<String, String> out = GoJson.decode(json.getBytes(StandardCharsets.UTF_8),
+            Map<String, String> out = Json.decode(json.getBytes(StandardCharsets.UTF_8),
                     new TypeReference<Map<String, String>>() {});
             return out == null ? Map.of() : out;
         } catch (IOException e) {

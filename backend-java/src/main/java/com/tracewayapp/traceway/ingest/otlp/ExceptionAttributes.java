@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.ingest.otlp;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.telemetry.store.AttributeText;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Uuids;
@@ -40,7 +40,7 @@ final class ExceptionAttributes {
             return null;
         }
         try {
-            Map<String, String> ids = GoJson.decode(raw.getBytes(StandardCharsets.UTF_8), new TypeReference<Map<String, String>>() {});
+            Map<String, String> ids = Json.decode(raw.getBytes(StandardCharsets.UTF_8), new TypeReference<Map<String, String>>() {});
             return ids == null || ids.isEmpty() || ids.size() > MAX_DEBUG_IDS ? null : ids;
         } catch (IOException e) {
             return null;

@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoMath;
 import java.util.List;
 import java.util.stream.IntStream;
 

@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.queries.promql.histogram.ResetHint;
 import com.tracewayapp.traceway.queries.promql.histogram.Span;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.labels.LabelsBuilder;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.TreeMap;

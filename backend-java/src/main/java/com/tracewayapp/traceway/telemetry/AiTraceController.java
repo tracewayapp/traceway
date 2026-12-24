@@ -6,7 +6,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.storage.ObjectStore;
@@ -210,7 +210,7 @@ final class AiTraceController {
             return Payload.NONE;
         }
         try {
-            Payload payload = GoJson.decode(objectStore.read(key), Payload.class);
+            Payload payload = Json.decode(objectStore.read(key), Payload.class);
             return payload == null ? Payload.NONE : payload;
         } catch (IOException e) {
             return Payload.NONE;

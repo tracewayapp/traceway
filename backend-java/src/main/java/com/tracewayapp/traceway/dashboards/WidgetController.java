@@ -10,7 +10,7 @@ import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.GoStrings;
@@ -125,7 +125,7 @@ final class WidgetController {
                     () -> dashboardRepository.unstarWidgetEverywhere(Db.tx(c), dashboard.id(), widgetId));
             save(c, dashboard, widgets);
         }
-        c.json(200, GoJson.h("deleted", true));
+        c.json(200, Json.h("deleted", true));
     }
 
     void reorder(Ctx c) {
@@ -135,7 +135,7 @@ final class WidgetController {
                 .collect(Collectors.toMap(Widget::id, Function.identity(), (a, b) -> b));
         DashboardController.requireSameIds(req.widgetIds, byId.keySet(), STALE);
         save(c, dashboard, req.widgetIds.stream().map(byId::get).toList());
-        c.json(200, GoJson.h("reordered", true));
+        c.json(200, Json.h("reordered", true));
     }
 
     private void save(Ctx c, Dashboard dashboard, List<Widget> widgets) {

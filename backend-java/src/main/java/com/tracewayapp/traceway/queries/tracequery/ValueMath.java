@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.queries.tracequery;
 
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoMath;
 import com.tracewayapp.traceway.queries.text.GoRegex;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import com.tracewayapp.traceway.queries.tracequery.TraceValue.Decimal;

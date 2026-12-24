@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.queries.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.queries.promql.engine.QueryValue;
 import com.tracewayapp.traceway.queries.promql.engine.Sample;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 class ResultJsonTest {
     private static void assertJson(String json, QueryValue value) {
-        assertEquals(json, GoJson.encodeString(new ResultJson(value)));
+        assertEquals(json, Json.encodeString(new ResultJson(value)));
     }
 
     @Test

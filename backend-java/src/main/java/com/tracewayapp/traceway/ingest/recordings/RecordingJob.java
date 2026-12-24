@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.ingest.SourceMapped;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.projects.Project;
@@ -57,7 +57,7 @@ public record RecordingJob(SessionRecording row, byte[] body) {
         }
         RawJson logs = SourceMapped.isJavaScript(project) && !isEmpty(segment.logs())
                 ? symbolicated(symbolicator, project, segment.logs(), debugIds) : segment.logs();
-        byte[] body = GoJson.encode(new Stored(segment.exceptionId(), segment.sessionId(), segment.segmentIndex(), segment.events(),
+        byte[] body = Json.encode(new Stored(segment.exceptionId(), segment.sessionId(), segment.segmentIndex(), segment.events(),
                 logs, segment.actions(), segment.startedAt(), segment.endedAt()));
         String key = sessionId == null ? "recordings/" + project.id() + "/" + exceptionId + ".json"
                 : "recordings/" + project.id() + "/sessions/" + sessionId + "/" + segment.segmentIndex() + ".json";
@@ -73,7 +73,7 @@ public record RecordingJob(SessionRecording row, byte[] body) {
         }
         List<RawJson> items;
         try {
-            items = GoJson.decode(raw.bytes(), new TypeReference<List<RawJson>>() {});
+            items = Json.decode(raw.bytes(), new TypeReference<List<RawJson>>() {});
         } catch (IOException e) {
             return null;
         }
@@ -89,7 +89,7 @@ public record RecordingJob(SessionRecording row, byte[] body) {
     private static RawJson symbolicated(Symbolicator symbolicator, Project project, RawJson raw, Map<String, String> debugIds) {
         List<Map<String, RawJson>> logs;
         try {
-            logs = GoJson.decode(raw.text().getBytes(StandardCharsets.UTF_8), new TypeReference<List<Map<String, RawJson>>>() {});
+            logs = Json.decode(raw.text().getBytes(StandardCharsets.UTF_8), new TypeReference<List<Map<String, RawJson>>>() {});
         } catch (IOException e) {
             return raw;
         }

@@ -14,7 +14,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.email.MailAddress;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.middleware.RateLimit.FixedWindowLimiter;
@@ -86,7 +86,7 @@ final class ContactMethodController {
     }
 
     void list(Ctx c) {
-        c.json(200, GoJson.h("methods", contactMethodRepository.findByUser(Db.tx(c), AuthContext.userId(c)),
+        c.json(200, Json.h("methods", contactMethodRepository.findByUser(Db.tx(c), AuthContext.userId(c)),
                 "smsEnabled", config.twilioEnabled()));
     }
 
@@ -165,7 +165,7 @@ final class ContactMethodController {
         UserContactMethod method = load(c, id -> db.transaction(tx -> repo.findById(tx, id)).orElse(null));
         VerifyRequest request = Bodies.bind(c, VerifyRequest.class, "Invalid request body");
         if (method.verified()) {
-            c.json(200, GoJson.h("verified", true));
+            c.json(200, Json.h("verified", true));
             return;
         }
         String problem = null;
@@ -184,7 +184,7 @@ final class ContactMethodController {
             outbox.cancelByKey(tx, Outbox.verificationCancelKey(method.id()));
             return null;
         });
-        c.json(200, GoJson.h("verified", true));
+        c.json(200, Json.h("verified", true));
     }
 
     void resendCode(Ctx c) {
@@ -202,7 +202,7 @@ final class ContactMethodController {
             throw HttpException.invalid(problem);
         }
         if (beginVerification(c, tx, method)) {
-            c.json(200, GoJson.h("message", "Verification code sent"));
+            c.json(200, Json.h("message", "Verification code sent"));
         }
     }
 
@@ -211,7 +211,7 @@ final class ContactMethodController {
         UserContactMethod method = load(c, id -> contactMethodRepository.findById(tx, id).orElse(null));
         if (method != null) {
             contactMethodRepository.delete(tx, method.id());
-            c.json(200, GoJson.h("message", "Contact method deleted"));
+            c.json(200, Json.h("message", "Contact method deleted"));
         }
     }
 
@@ -230,9 +230,9 @@ final class ContactMethodController {
                 ? Escalator.email(user.email(), Escalator.emailOverride(method.config())).config() : method.config();
         String error = adapters.test(method.methodType(), cfg, Messages.testContactMethod());
         if (error == null) {
-            c.json(200, GoJson.h("success", true));
+            c.json(200, Json.h("success", true));
         } else {
-            c.json(422, GoJson.error(error));
+            c.json(422, Json.error(error));
         }
     }
 

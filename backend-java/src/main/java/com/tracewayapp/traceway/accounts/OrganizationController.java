@@ -10,7 +10,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.OneOf;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.projects.ProjectRepository;
@@ -85,8 +85,8 @@ public final class OrganizationController {
         if (out == null) {
             throw HttpException.notFound("Organization not found");
         }
-        var node = GoJson.object();
-        out.forEach((k, v) -> node.set(k, GoJson.MAPPER.valueToTree(v)));
+        var node = Json.object();
+        out.forEach((k, v) -> node.set(k, Json.MAPPER.valueToTree(v)));
         c.json(200, node);
     }
 
@@ -97,7 +97,7 @@ public final class OrganizationController {
             throw HttpException.invalid("agentWriteEnabled is required");
         }
         organizationRepository.setAgentWriteEnabled(Db.tx(c), organizationId, req.agentWriteEnabled());
-        c.json(200, GoJson.h("agentWriteEnabled", req.agentWriteEnabled()));
+        c.json(200, Json.h("agentWriteEnabled", req.agentWriteEnabled()));
     }
 
     public void agentActivity(Ctx c) {
@@ -119,7 +119,7 @@ public final class OrganizationController {
             throw HttpException.badRequest("Invalid timezone");
         }
         organizationRepository.updateTimezone(Db.tx(c), organizationId, req.timezone());
-        c.json(200, GoJson.h("timezone", req.timezone()));
+        c.json(200, Json.h("timezone", req.timezone()));
     }
 
     public void create(Ctx c) throws Exception {
@@ -189,7 +189,7 @@ public final class OrganizationController {
             throw HttpException.forbidden("Cannot change your own role");
         }
         organizationRepository.updateUserRole(tx, organizationId, target, request.role());
-        c.json(200, GoJson.h("message", "Role updated"));
+        c.json(200, Json.h("message", "Role updated"));
     }
 
     public void removeMember(Ctx c) throws Exception {
@@ -221,7 +221,7 @@ public final class OrganizationController {
         for (AccountHooks.MemberRemoved hook : accountHooks.memberRemoved) {
             hook.run(tx, organizationId, target);
         }
-        c.json(200, GoJson.h("message", "Member removed"));
+        c.json(200, Json.h("message", "Member removed"));
     }
 
     public void getProjectRoles(Ctx c) {
@@ -235,7 +235,7 @@ public final class OrganizationController {
         if (orgRole.isEmpty()) {
             throw HttpException.notFound("User is not a member of this organization");
         }
-        c.json(200, GoJson.h("orgRole", orgRole,
+        c.json(200, Json.h("orgRole", orgRole,
                 "projectRoles", projectUserRoleRepository.findByOrganizationAndUser(tx, organizationId, target)));
     }
 
@@ -267,6 +267,6 @@ public final class OrganizationController {
             }
             projectUserRoleRepository.upsert(tx, projectId, target, request.role());
         }
-        c.json(200, GoJson.h("message", "Project role updated"));
+        c.json(200, Json.h("message", "Project role updated"));
     }
 }

@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.telemetry.store;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.model.HistogramCell;
 import com.tracewayapp.traceway.telemetry.model.MetricExemplar;
@@ -107,7 +107,7 @@ final class EmbeddedMetricHistogramRepository implements MetricHistogramReposito
 
     static Map<String, String> decodeDims(String json) {
         try {
-            Map<String, String> dims = GoJson.decode(json.getBytes(StandardCharsets.UTF_8), new TypeReference<TreeMap<String, String>>() {});
+            Map<String, String> dims = Json.decode(json.getBytes(StandardCharsets.UTF_8), new TypeReference<TreeMap<String, String>>() {});
             return dims == null ? Map.of() : dims;
         } catch (IOException e) {
             return Map.of();

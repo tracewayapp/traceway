@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
@@ -56,7 +56,7 @@ final class TemplateController {
                 .map(t -> new TemplateItem(t.key(), t.name(), t.description(), t.category(),
                         DashboardController.widgetCount(t.definition(), "dashboard template " + t.key())))
                 .toList();
-        c.json(200, GoJson.h("templates", items));
+        c.json(200, Json.h("templates", items));
     }
 
     void install(Ctx c) throws InvalidTemplateException {
@@ -99,6 +99,6 @@ final class TemplateController {
             Failed.to("assign default dashboard", () -> dashboardRepository.assign(tx, projectId, dashboard.id(), 0));
             items.add(ListItem.of(dashboard));
         }
-        c.json(201, GoJson.h("dashboards", items));
+        c.json(201, Json.h("dashboards", items));
     }
 }

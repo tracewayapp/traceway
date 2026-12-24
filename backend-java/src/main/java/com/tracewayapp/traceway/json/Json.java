@@ -1,11 +1,15 @@
 package com.tracewayapp.traceway.json;
 
+import java.util.UUID;
+import com.tracewayapp.traceway.util.Uuids;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import com.fasterxml.jackson.annotation.PropertyAccessor;
 import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonGenerationException;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -31,42 +35,39 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.type.LogicalType;
-import com.tracewayapp.traceway.util.GoFloat;
 
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * JSON exactly as Go's encoding/json and gin write and read it.
+ * The JSON of the API, of the stored documents and of the messages between instances. Clients, the CLI and databases
+ * written by the Go server hold it to these rules:
  *
  * <ul>
- *   <li>Records serialize in component order (Go struct field order); {@link Map}s are sorted by key (Go sorts map
- *       keys, so {@code gin.H} output is sorted).</li>
- *   <li>{@link Instant} is RFC 3339 with nanoseconds and trailing zeros trimmed, always {@code Z}
- *       ({@code time.RFC3339Nano}); {@link OffsetDateTime} keeps its offset.</li>
- *   <li>{@code double} uses Go's shortest formatting ({@code 1} not {@code 1.0}, {@code 1e+21}, {@code 1e-7}).</li>
- *   <li>{@code <}, {@code >}, {@code &}, U+2028 and U+2029 are escaped as gin's {@code c.JSON} does.</li>
- *   <li>A {@code null} {@link java.util.List} is Go's nil slice ({@code null}); an empty one is {@code []}.</li>
- *   <li>Decoding: unknown fields are ignored, names match case-insensitively, a string is never coerced into a
- *       number or boolean, and an absent or null {@code String} decodes to {@code ""} (Go's zero value). Mark a
- *       Go {@code *string} with {@link Nullable} to keep {@code null}. An {@code int} takes any 64-bit number
- *       ({@link IntegerDeserializer}).</li>
+ *   <li>Records are written in component order, maps sorted by key, so equal maps have equal text.</li>
+ *   <li>Times are RFC 3339 with up to nine digits of a second; {@link OffsetDateTime} keeps its offset.</li>
+ *   <li>A whole {@code double} is written without a fraction, since many clients read it into an integer.</li>
+ *   <li>A {@code null} list is written as {@code null}, an empty one as {@code []}.</li>
+ *   <li>Unknown fields are ignored, names match whatever their case, and a string never counts as a number or a boolean.
+ *       An absent or null {@code String} is read as {@code ""} unless it is {@link Nullable}. An {@code int} takes any
+ *       64-bit number ({@link IntegerDeserializer}).</li>
  * </ul>
  */
-public final class GoJson {
-    private GoJson() {}
+public final class Json {
+    /** Past this a double skips whole numbers. */
+    private static final double LARGEST_WHOLE = 1L << 53;
 
-    public static final ObjectMapper MAPPER = build(true);
-    /** Like {@link #MAPPER} but without HTML escaping: Go's {@code json.Encoder} with SetEscapeHTML(false). */
-    public static final ObjectMapper MAPPER_NO_HTML_ESCAPE = build(false);
+    private Json() {}
 
-    private static ObjectMapper build(boolean escapeHtml) {
+    public static final ObjectMapper MAPPER = build();
+
+    private static ObjectMapper build() {
         JsonFactory factory = JsonFactory.builder()
                 // encoding/json nests 10000 deep and has no limit on a string or a number.
                 .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(10000)
@@ -75,7 +76,6 @@ public final class GoJson {
                 .disable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
                 .enable(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)
                 .build();
-        factory.setCharacterEscapes(new GoCharacterEscapes(escapeHtml));
         JsonMapper mapper = JsonMapper.builder(factory)
                 .enable(MapperFeature.ACCEPT_CASE_INSENSITIVE_PROPERTIES)
                 .disable(MapperFeature.AUTO_DETECT_IS_GETTERS)
@@ -102,13 +102,11 @@ public final class GoJson {
         mapper.configOverride(String.class).setSetterInfo(JsonSetter.Value.forValueNulls(Nulls.AS_EMPTY));
         mapper.setDefaultPropertyInclusion(JsonInclude.Value.construct(JsonInclude.Include.ALWAYS, JsonInclude.Include.ALWAYS));
 
-        SimpleModule module = new SimpleModule("go");
+        SimpleModule module = new SimpleModule("traceway");
         module.addSerializer(Instant.class, new InstantSerializer());
         module.addSerializer(OffsetDateTime.class, new OffsetDateTimeSerializer());
         module.addSerializer(Double.class, new DoubleSerializer());
         module.addSerializer(double.class, new DoubleSerializer());
-        module.addSerializer(Float.class, new FloatSerializer());
-        module.addSerializer(float.class, new FloatSerializer());
         module.addDeserializer(Instant.class, new InstantDeserializer());
         module.addDeserializer(String.class, new UnicodeStringDeserializer());
         module.addDeserializer(int.class, new IntegerDeserializer<>(int.class));
@@ -118,12 +116,12 @@ public final class GoJson {
         module.addDeserializer(double.class, new FiniteDoubleDeserializer(double.class, 0d));
         module.addDeserializer(Double.class, new FiniteDoubleDeserializer(Double.class, null));
         module.addDeserializer(OffsetDateTime.class, new OffsetDateTimeDeserializer());
-        module.addDeserializer(java.util.UUID.class, new UuidDeserializer());
+        module.addDeserializer(UUID.class, new UuidDeserializer());
         mapper.registerModule(module);
         return mapper;
     }
 
-    /** {@code c.JSON} body bytes: compact, HTML-escaped, no trailing newline. */
+    /** The compact text in UTF-8. */
     public static byte[] encode(Object value) {
         try {
             return MAPPER.writeValueAsBytes(value);
@@ -144,7 +142,7 @@ public final class GoJson {
         return MAPPER.readValue(data, type);
     }
 
-    public static <T> T decode(byte[] data, com.fasterxml.jackson.core.type.TypeReference<T> type) throws IOException {
+    public static <T> T decode(byte[] data, TypeReference<T> type) throws IOException {
         return MAPPER.readValue(data, type);
     }
 
@@ -152,14 +150,12 @@ public final class GoJson {
         return MAPPER.readTree(data);
     }
 
-    /** An object node that keeps insertion order, for output that is a Go struct rather than a map. */
+    /** An object that keeps the order its fields are set in. */
     public static ObjectNode object() {
         return MAPPER.createObjectNode();
     }
 
-    /**
-     * {@code gin.H}: a map serialized with sorted keys. Arguments alternate key, value.
-     */
+    /** A JSON object of alternating keys and values, which may be null. */
     public static Map<String, Object> h(Object... keyValues) {
         if (keyValues.length % 2 != 0) {
             throw new IllegalArgumentException("h() takes key/value pairs");
@@ -171,128 +167,47 @@ public final class GoJson {
         return map;
     }
 
-    /** {@code {"error": message}}, the body of every handled 4xx in the Go server. */
+    /** {@code {"error": message}}, the body of an error the client is told about. */
     public static Map<String, Object> error(String message) {
         return h("error", message);
     }
 
     // ---- time ----------------------------------------------------------------------------------------------
 
-    /** Go's {@code time.RFC3339Nano} for a UTC instant. */
+    /** RFC 3339 in UTC, without the trailing zeros of the fraction. */
     public static String formatTime(Instant t) {
         return formatTime(t.atOffset(ZoneOffset.UTC));
     }
 
-    /** Go's {@code time.RFC3339Nano}: fraction trimmed of trailing zeros, {@code Z} for a zero offset. */
+    /** RFC 3339 without the trailing zeros of the fraction, {@code Z} for a zero offset. */
     public static String formatTime(OffsetDateTime t) {
-        StringBuilder b = new StringBuilder(35);
-        int year = t.getYear();
-        if (year < 0 || year > 9999) {
-            throw new IllegalArgumentException("Time.MarshalJSON: year outside of range [0,9999]");
+        if (t.getYear() < 0 || t.getYear() > 9999) {
+            throw new IllegalArgumentException("year outside of range [0,9999]");
         }
-        pad(b, year, 4).append('-');
-        pad(b, t.getMonthValue(), 2).append('-');
-        pad(b, t.getDayOfMonth(), 2).append('T');
-        pad(b, t.getHour(), 2).append(':');
-        pad(b, t.getMinute(), 2).append(':');
-        pad(b, t.getSecond(), 2);
-        int nanos = t.getNano();
-        if (nanos != 0) {
-            String frac = String.format("%09d", nanos);
-            int end = frac.length();
-            while (end > 0 && frac.charAt(end - 1) == '0') {
-                end--;
-            }
-            b.append('.').append(frac, 0, end);
-        }
-        int offset = t.getOffset().getTotalSeconds();
-        if (offset == 0) {
-            b.append('Z');
-        } else {
-            b.append(offset < 0 ? '-' : '+');
-            int abs = Math.abs(offset) / 60;
-            pad(b, abs / 60, 2).append(':');
-            pad(b, abs % 60, 2);
-        }
-        return b.toString();
+        return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(t);
     }
 
-    private static StringBuilder pad(StringBuilder b, int v, int width) {
-        String s = Integer.toString(v);
-        for (int i = s.length(); i < width; i++) {
-            b.append('0');
-        }
-        return b.append(s);
-    }
-
-    /** Go's {@code time.Time.UnmarshalJSON}: RFC 3339 with an optional fraction. */
+    /** RFC 3339 with an optional fraction. */
     public static OffsetDateTime parseTime(String s) {
         return GoTime.parse(s);
     }
 
-    // ---- numbers -------------------------------------------------------------------------------------------
-
-    /** Go's encoding/json float64 format. Throws for NaN and infinities, as Go's Marshal fails. */
-    public static String formatFloat(double f) {
-        if (Double.isNaN(f) || Double.isInfinite(f)) {
-            throw new IllegalArgumentException("json: unsupported value: " + goSpecial(f));
+    /** Writes a whole number as an integer: a client that reads one refuses {@code 5.0} and {@code 1.2E7}. */
+    public static void writeNumber(JsonGenerator out, double value) throws IOException {
+        if (!Double.isFinite(value)) {
+            throw new JsonGenerationException("unsupported value: " + value, out);
         }
-        return formatFloat(f, false);
-    }
-
-    private static String goSpecial(double f) {
-        return Double.isNaN(f) ? "NaN" : (f > 0 ? "+Inf" : "-Inf");
-    }
-
-    /** strconv.FormatFloat(f, 'f' or 'e', -1, 64) with encoding/json's choice of format and exponent cleanup. */
-    static String formatFloat(double f, boolean float32) {
-        boolean negative = (Double.doubleToRawLongBits(f) < 0);
-        double abs = Math.abs(f);
-        if (abs == 0) {
-            return negative ? "-0" : "0";
+        if (value == Math.rint(value) && Math.abs(value) < LARGEST_WHOLE) {
+            out.writeNumber((long) value);
+        } else {
+            out.writeNumber(value);
         }
-        BigDecimal dec = float32 ? GoFloat.shortest((float) abs) : GoFloat.shortest(abs);
-        StringBuilder out = new StringBuilder();
-        if (negative) {
-            out.append('-');
-        }
-        boolean exponent = float32 ? ((float) abs < 1e-6f || (float) abs >= 1e21f) : (abs < 1e-6 || abs >= 1e21);
-        if (!exponent) {
-            out.append(dec.toPlainString());
-            return out.toString();
-        }
-        String digits = dec.unscaledValue().toString();
-        int exp = digits.length() - 1 - dec.scale();
-        out.append(digits.charAt(0));
-        if (digits.length() > 1) {
-            out.append('.').append(digits, 1, digits.length());
-        }
-        out.append('e').append(exp < 0 ? '-' : '+');
-        int absExp = Math.abs(exp);
-        if (absExp < 10 && exp >= 0) {
-            out.append('0');
-        }
-        out.append(absExp);
-        return out.toString();
     }
 
     static final class DoubleSerializer extends JsonSerializer<Double> {
         @Override
         public void serialize(Double value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
-            if (value.isNaN() || value.isInfinite()) {
-                throw JsonMappingExceptionHolder.unsupported(gen, goSpecial(value));
-            }
-            gen.writeNumber(formatFloat(value, false));
-        }
-    }
-
-    static final class FloatSerializer extends JsonSerializer<Float> {
-        @Override
-        public void serialize(Float value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
-            if (value.isNaN() || value.isInfinite()) {
-                throw JsonMappingExceptionHolder.unsupported(gen, goSpecial(value));
-            }
-            gen.writeNumber(formatFloat(value, true));
+            writeNumber(gen, value);
         }
     }
 
@@ -310,7 +225,7 @@ public final class GoJson {
         }
     }
 
-    /** Go reads an escaped half of a surrogate pair as U+FFFD. */
+    /** Half of a surrogate pair is no character and becomes U+FFFD; UTF-8 could not hold it. */
     static final class UnicodeStringDeserializer extends StringDeserializer {
         @Override
         public String deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
@@ -374,24 +289,18 @@ public final class GoJson {
         }
     }
 
-    /** google/uuid's text forms: with or without dashes, in braces, as a urn. */
-    static final class UuidDeserializer extends JsonDeserializer<java.util.UUID> {
+    /** With or without dashes, in braces, or as a urn. */
+    static final class UuidDeserializer extends JsonDeserializer<UUID> {
         @Override
-        public java.util.UUID deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+        public UUID deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
             if (p.currentToken() != JsonToken.VALUE_STRING) {
-                return (java.util.UUID) ctxt.handleUnexpectedToken(java.util.UUID.class, p);
+                return (UUID) ctxt.handleUnexpectedToken(UUID.class, p);
             }
-            java.util.UUID id = com.tracewayapp.traceway.util.Uuids.parse(p.getText());
+            UUID id = Uuids.parse(p.getText());
             if (id == null) {
-                throw ctxt.weirdStringException(p.getText(), java.util.UUID.class, "invalid UUID");
+                throw ctxt.weirdStringException(p.getText(), UUID.class, "invalid UUID");
             }
             return id;
-        }
-    }
-
-    static final class JsonMappingExceptionHolder {
-        static IOException unsupported(JsonGenerator gen, String what) {
-            return new com.fasterxml.jackson.core.JsonGenerationException("json: unsupported value: " + what, gen);
         }
     }
 }

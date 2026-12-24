@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.queries.promql.engine;
 
 import com.tracewayapp.traceway.queries.promql.histogram.FloatHistogram;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import java.util.List;
 
 /** One series of a result: its labels and its samples over the evaluated range. */

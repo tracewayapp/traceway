@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.ingest.otlp;
 
 import com.tracewayapp.traceway.contentflag.FlagMatcher;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
 import com.tracewayapp.traceway.util.Uuids;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -91,7 +91,7 @@ final class AiSpan {
                 !flagged.isEmpty(),
                 flagged);
         Conversation conversation = input.isEmpty() && output.isEmpty() ? null
-                : new Conversation(storageKey, GoJson.encode(new Payload(input, output)));
+                : new Conversation(storageKey, Json.encode(new Payload(input, output)));
         return new Result(trace, conversation);
     }
 

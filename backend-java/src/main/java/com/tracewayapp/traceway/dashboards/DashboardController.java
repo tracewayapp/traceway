@@ -19,7 +19,7 @@ import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -91,7 +91,7 @@ final class DashboardController {
                 .map(ListItem::of).toList();
         String framework = Failed.to("find project", () -> projectRepository.findById(tx, projectId))
                 .map(Project::framework).orElse("");
-        c.json(200, GoJson.h("dashboards", items, "framework", framework,
+        c.json(200, Json.h("dashboards", items, "framework", framework,
                 "canPopulateDefaults", items.isEmpty() && TemplateInstaller.defaultTemplate(framework) != null));
     }
 
@@ -113,7 +113,7 @@ final class DashboardController {
                     .toList();
             organizations.add(new LibraryOrganization(org.id(), org.name(), org.role(), dashboards));
         }
-        c.json(200, GoJson.h("organizations", organizations));
+        c.json(200, Json.h("organizations", organizations));
     }
 
     /** 0, and a line in the log, for a document that does not parse. */
@@ -229,7 +229,7 @@ final class DashboardController {
             Failed.to("delete dashboard assignments", () -> dashboards.unassignEverywhere(tx, id));
             Failed.to("delete dashboard", () -> dashboards.delete(tx, id));
         }
-        c.json(200, GoJson.h("deleted", true));
+        c.json(200, Json.h("deleted", true));
     }
 
     void apply(Ctx c) {
@@ -243,7 +243,7 @@ final class DashboardController {
             }
         }
         dashboardAccess.applyToProjects(c, dashboard, added);
-        c.json(200, GoJson.h("applied", true));
+        c.json(200, Json.h("applied", true));
     }
 
     void unapply(Ctx c) {
@@ -254,7 +254,7 @@ final class DashboardController {
         }
         dashboardAccess.requireProjectWrite(c, projectId);
         removeFromProject(c, dashboard, projectId);
-        c.json(200, GoJson.h("removed", true));
+        c.json(200, Json.h("removed", true));
     }
 
     private void removeFromProject(Ctx c, Dashboard dashboard, UUID projectId) {
@@ -307,7 +307,7 @@ final class DashboardController {
                 }
             }
         });
-        c.json(200, GoJson.h("reordered", true));
+        c.json(200, Json.h("reordered", true));
     }
 
     /** An order must name every id exactly once. */

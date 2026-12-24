@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.queries.promql.engine;
 import com.tracewayapp.traceway.queries.promql.histogram.FloatHistogram;
 import com.tracewayapp.traceway.queries.promql.histogram.HistogramException;
 import com.tracewayapp.traceway.queries.promql.histogram.Kahan;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Supplier;

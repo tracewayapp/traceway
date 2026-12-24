@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.json;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoQuote;
 import com.tracewayapp.traceway.util.Uuids;
 
@@ -409,7 +409,7 @@ public final class SegmentJson {
         }
         String text = text(i);
         try {
-            Object value = id ? Uuids.parse(text) : GoJson.parseTime(text);
+            Object value = id ? Uuids.parse(text) : Json.parseTime(text);
             if (value != null) {
                 return value;
             }

@@ -74,7 +74,7 @@ final class SettingsValidator {
     private static void validate(MetricsSettings metrics) throws InvalidDocumentException {
         Double rate = metrics.sampleRate();
         require(rate == null || rate == 0 || (rate >= MetricsSettings.MIN_SAMPLE_RATE && rate <= 1),
-                "metrics.sampleRate must be 0 or between " + GoFloat.formatG(MetricsSettings.MIN_SAMPLE_RATE) + " and 1");
+                "metrics.sampleRate must be 0 or between " + GoFloat.g(MetricsSettings.MIN_SAMPLE_RATE) + " and 1");
         Integer flush = metrics.flushSeconds();
         require(flush == null || (flush >= MetricsSettings.MIN_FLUSH_SECONDS && flush <= MetricsSettings.MAX_FLUSH_SECONDS),
                 "metrics.flushSeconds must be between " + MetricsSettings.MIN_FLUSH_SECONDS + " and "

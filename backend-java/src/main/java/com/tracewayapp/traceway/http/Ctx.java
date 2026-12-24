@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.http;
 
 import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.io.SocketChannelEndPoint;
@@ -373,7 +373,7 @@ public final class Ctx {
 
     /** {@code c.JSON}: HTML-escaped compact JSON. */
     public void json(int code, Object value) {
-        byte[] bytes = GoJson.encode(value);
+        byte[] bytes = Json.encode(value);
         render(code, "application/json; charset=utf-8", bytes);
     }
 

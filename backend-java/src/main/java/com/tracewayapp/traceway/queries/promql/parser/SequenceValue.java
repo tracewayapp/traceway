@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.queries.promql.parser;
 
 import com.tracewayapp.traceway.queries.promql.histogram.FloatHistogram;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 
 /** One value of a series description. {@code histogram} is null for a float; an omitted value has neither. */
 public record SequenceValue(double value, boolean omitted, FloatHistogram histogram, boolean hintSet) {

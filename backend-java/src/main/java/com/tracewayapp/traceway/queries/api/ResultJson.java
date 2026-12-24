@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonSerializable;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.jsontype.TypeSerializer;
-import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.queries.promql.engine.QueryValue;
 import com.tracewayapp.traceway.queries.promql.engine.Sample;
 import com.tracewayapp.traceway.queries.promql.engine.Series;
@@ -12,10 +11,11 @@ import com.tracewayapp.traceway.queries.promql.histogram.Bucket;
 import com.tracewayapp.traceway.queries.promql.histogram.FloatHistogram;
 import com.tracewayapp.traceway.queries.promql.labels.Label;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.math.BigDecimal;
 import java.util.Map;
 
 /** Writes a query result the way Prometheus' HTTP API does: times in seconds, values as strings. */
@@ -88,8 +88,10 @@ record ResultJson(QueryValue value) implements JsonSerializable {
         out.writeEndObject();
     }
 
+    /** Seconds in plain digits: Prometheus clients split the number at its point. */
     private static void time(JsonGenerator out, long millis) throws IOException {
-        out.writeNumber(GoJson.formatFloat(millis / 1000.0));
+        BigDecimal seconds = BigDecimal.valueOf(millis, 3).stripTrailingZeros();
+        out.writeNumber(seconds.toPlainString());
     }
 
     private static void point(JsonGenerator out, long millis, String value) throws IOException {

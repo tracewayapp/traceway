@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.queries.promql.engine;
 
 import com.tracewayapp.traceway.queries.promql.parser.PositionRange;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;

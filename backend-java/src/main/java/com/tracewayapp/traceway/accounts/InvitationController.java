@@ -18,7 +18,7 @@ import com.tracewayapp.traceway.http.binding.Email;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.OneOf;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.InstanceUrl;
 import com.tracewayapp.traceway.projects.ProjectHooks;
@@ -106,7 +106,7 @@ public final class InvitationController {
         Invitation invitation = invitationRepository.create(tx, organizationId, request.email(), request.role(), userId,
                 Instant.now().plus(EXPIRY));
         Thread.ofVirtual().start(() -> sendInvitation(request.email(), inviter.name(), org.name(), invitation.token()));
-        c.json(201, GoJson.h("message", "Invitation sent"));
+        c.json(201, Json.h("message", "Invitation sent"));
     }
 
     void sendInvitation(String to, String inviterName, String orgName, String token) {
@@ -161,7 +161,7 @@ public final class InvitationController {
         if (!invitationRepository.deletePending(tx, id)) {
             throw HttpException.conflict("The invitation has already been accepted. Remove the member instead.");
         }
-        c.json(200, GoJson.h("message", "Invitation revoked"));
+        c.json(200, Json.h("message", "Invitation revoked"));
     }
 
     /** Null when usable, else the 410 message. */
@@ -246,7 +246,7 @@ public final class InvitationController {
         }
         join(c, tx, invitation, userId);
         var projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, userId));
-        c.json(200, GoJson.h("message", "You have joined the organization", "projects", projects));
+        c.json(200, Json.h("message", "You have joined the organization", "projects", projects));
     }
 
     /** {@code joinInvitedOrganization}: false when it answered. */
@@ -280,7 +280,7 @@ public final class InvitationController {
                 }
             }
         }
-        c.json(200, GoJson.h("invitations", invitations, "canCreateOrganization", canCreate));
+        c.json(200, Json.h("invitations", invitations, "canCreateOrganization", canCreate));
     }
 
     public void acceptMine(Ctx c) {
@@ -305,6 +305,6 @@ public final class InvitationController {
         join(c, tx, invitation, userId);
         var projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, userId));
         var organizations = organizationRepository.findByUserIdWithRoles(tx, userId);
-        c.json(200, GoJson.h("organizationId", invitation.organizationId(), "organizations", organizations, "projects", projects));
+        c.json(200, Json.h("organizationId", invitation.organizationId(), "organizations", organizations, "projects", projects));
     }
 }

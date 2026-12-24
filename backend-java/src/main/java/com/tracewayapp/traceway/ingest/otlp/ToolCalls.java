@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.ingest.otlp;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoStrings;
 import io.opentelemetry.proto.common.v1.KeyValue;
 
@@ -55,7 +55,7 @@ record ToolCalls(long count, List<String> names) {
     private static List<String> requested(String output) {
         List<String> names = new ArrayList<>();
         try {
-            Completion completion = GoJson.decode(output, Completion.class);
+            Completion completion = Json.decode(output, Completion.class);
             if (completion == null) {
                 return names;
             }
@@ -73,7 +73,7 @@ record ToolCalls(long count, List<String> names) {
             // Not an object of either shape: an array of OpenTelemetry output messages, or something without tool calls.
         }
         try {
-            for (OutputMessage message : present(Arrays.asList(GoJson.decode(output, OutputMessage[].class)))) {
+            for (OutputMessage message : present(Arrays.asList(Json.decode(output, OutputMessage[].class)))) {
                 present(message.parts()).stream().filter(part -> part.type().equals("tool_call") || part.type().equals("tool_use"))
                         .forEach(part -> names.add(part.name()));
             }

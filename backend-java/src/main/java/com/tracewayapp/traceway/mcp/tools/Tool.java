@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
@@ -45,8 +45,8 @@ public record Tool(Effect.Annotations annotations, String description, Schema in
             throw new CallException("validating \"arguments\": " + problem);
         }
         try {
-            byte[] answer = GoJson.encode(handler.answer(call, GoJson.encode(arguments)));
-            return GoJson.encode(SegmentJson.read(answer).decodeObject());
+            byte[] answer = Json.encode(handler.answer(call, Json.encode(arguments)));
+            return Json.encode(SegmentJson.read(answer).decodeObject());
         } catch (ToolException e) {
             throw new CallException(e.getMessage());
         } catch (ApiException e) {

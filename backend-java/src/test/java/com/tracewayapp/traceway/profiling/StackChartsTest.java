@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.profiling;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.profiling.FlameGraph.Node;
 import com.tracewayapp.traceway.profiling.TopFunctions.Function;
 import com.tracewayapp.traceway.profiling.pprof.PprofProfile;
@@ -24,7 +24,7 @@ class StackChartsTest {
     void foldsSharedStarts() {
         assertEquals("{\"name\":\"root\",\"value\":25,\"self\":0,\"children\":[{\"name\":\"a\",\"value\":25,\"self\":3,\"children\":["
                         + "{\"name\":\"c\",\"value\":12,\"self\":12},{\"name\":\"b\",\"value\":10,\"self\":10}]}]}",
-                GoJson.encodeString(FlameGraph.fold(List.of(stack(3, "a"), stack(10, "a", "b"), stack(12, "a", "c")))));
+                Json.encodeString(FlameGraph.fold(List.of(stack(3, "a"), stack(10, "a", "b"), stack(12, "a", "c")))));
     }
 
     @Test

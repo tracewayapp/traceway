@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.agentauth;
 
 import com.tracewayapp.traceway.auth.Scopes;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -20,7 +20,7 @@ public final class WellKnown {
 
     public void authorizationServer(Ctx c) throws Exception {
         String issuer = this.issuer.baseUrl(c);
-        c.json(200, GoJson.h(
+        c.json(200, Json.h(
                 "issuer", issuer,
                 "authorization_endpoint", issuer + "/oauth/authorize",
                 "token_endpoint", issuer + "/api/auth/token",
@@ -47,6 +47,6 @@ public final class WellKnown {
 
     private void resource(Ctx c, String suffix, List<String> scopes) {
         String issuer = this.issuer.baseUrl(c);
-        c.json(200, GoJson.h("resource", issuer + suffix, "authorization_servers", List.of(issuer), "scopes_supported", scopes));
+        c.json(200, Json.h("resource", issuer + suffix, "authorization_servers", List.of(issuer), "scopes_supported", scopes));
     }
 }

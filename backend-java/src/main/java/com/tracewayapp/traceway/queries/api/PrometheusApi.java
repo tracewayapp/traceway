@@ -8,7 +8,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
@@ -313,7 +313,7 @@ public final class PrometheusApi {
     }
 
     public static void buildInfo(Ctx c) {
-        succeed(c, GoJson.h("version", VERSION, "revision", "traceway", "branch", "", "buildUser", "", "buildDate", "",
+        succeed(c, Json.h("version", VERSION, "revision", "traceway", "branch", "", "buildUser", "", "buildDate", "",
             "goVersion", "java" + Runtime.version()));
     }
 

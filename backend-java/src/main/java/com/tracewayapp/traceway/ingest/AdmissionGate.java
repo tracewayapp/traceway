@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.ingest;
 
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
 
@@ -59,7 +59,7 @@ public final class AdmissionGate implements Handler {
             case BUSY -> {
                 rejection.listener().run();
                 c.header("Retry-After", rejection.retryAfterSeconds());
-                c.abortWithStatusJson(503, GoJson.error(rejection.message()));
+                c.abortWithStatusJson(503, Json.error(rejection.message()));
             }
         }
     }

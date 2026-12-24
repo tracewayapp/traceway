@@ -6,7 +6,7 @@ import com.tracewayapp.traceway.accounts.UserRepository;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.oncall.OncallModels.Page;
 import com.tracewayapp.traceway.oncall.OncallModels.PageNotification;
@@ -63,10 +63,10 @@ final class AckController {
         Integer userId = target.delivery.userId();
         if (target.page.status().equals(OncallModels.ACKNOWLEDGED)
                 || !pager.acknowledge(Db.tx(c), target.page.id(), userId, "link", Instant.now())) {
-            c.json(200, GoJson.h("status", OncallModels.ACKNOWLEDGED));
+            c.json(200, Json.h("status", OncallModels.ACKNOWLEDGED));
             return;
         }
-        c.json(200, GoJson.h("status", OncallModels.ACKNOWLEDGED, "acknowledgedBy", userId));
+        c.json(200, Json.h("status", OncallModels.ACKNOWLEDGED, "acknowledgedBy", userId));
     }
 
     private Target load(Ctx c) {

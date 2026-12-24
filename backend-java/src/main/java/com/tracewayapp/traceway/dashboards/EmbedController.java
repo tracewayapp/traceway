@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.metrics.MetricQueries;
 import com.tracewayapp.traceway.metrics.MetricQueryRequest;
 import com.tracewayapp.traceway.util.GoFormat;
@@ -85,7 +85,7 @@ final class EmbedController {
     void dashboard(Ctx c) {
         Opened opened = open(c);
         EmbedLink link = opened.link;
-        Map<String, Object> response = GoJson.h("name", opened.dashboard.name(),
+        Map<String, Object> response = Json.h("name", opened.dashboard.name(),
                 "widgets", EmbedWidgets.shown(opened.definition.widgets()), "from", link.view().from(), "to", link.view().to(),
                 "expiresAt", link.expiresAt(), "expiresInSeconds", link.secondsLeft());
         if (link.rolling()) {

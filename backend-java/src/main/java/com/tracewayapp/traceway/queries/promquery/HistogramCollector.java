@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.queries.promquery;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import java.util.ArrayList;
@@ -33,7 +33,7 @@ public final class HistogramCollector {
 
         /** The values as one text, which orders the groups. */
         String identity() {
-            return GoJson.encodeString(values);
+            return Json.encodeString(values);
         }
     }
 

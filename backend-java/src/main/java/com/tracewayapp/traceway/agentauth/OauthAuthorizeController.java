@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -69,7 +69,7 @@ final class OauthAuthorizeController {
     }
 
     private static Object metadataError(String description) {
-        return GoJson.h("error", OAuthError.INVALID_CLIENT_METADATA, "error_description", description);
+        return Json.h("error", OAuthError.INVALID_CLIENT_METADATA, "error_description", description);
     }
 
     void lookup(Ctx c) {
@@ -90,7 +90,7 @@ final class OauthAuthorizeController {
             var req = c.bindJson(AuthorizationFlow.ApproveRequest.class);
             c.json(200, new RedirectResponse(authorizationFlow.approve(Db.tx(c), AuthContext.userId(c), req, issuer.baseUrl(c))));
         } catch (Binder.BindException e) {
-            c.json(400, GoJson.error(OAuthError.INVALID_REQUEST));
+            c.json(400, Json.error(OAuthError.INVALID_REQUEST));
         } catch (OAuthError e) {
             DeviceAuthController.refuse(c, e);
         }
@@ -103,7 +103,7 @@ final class OauthAuthorizeController {
                     .state()));
             c.json(200, new RedirectResponse(redirectTo));
         } catch (Binder.BindException e) {
-            c.json(400, GoJson.error(OAuthError.INVALID_REQUEST));
+            c.json(400, Json.error(OAuthError.INVALID_REQUEST));
         } catch (OAuthError e) {
             DeviceAuthController.refuse(c, e);
         }

@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.agentauth.sso;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.io.IOException;
 import java.net.URI;
@@ -52,7 +52,7 @@ final class ProviderHttp {
 
     static Map<String, Object> object(byte[] json) throws SsoException {
         try {
-            Map<String, Object> object = GoJson.decode(json, new TypeReference<Map<String, Object>>() {});
+            Map<String, Object> object = Json.decode(json, new TypeReference<Map<String, Object>>() {});
             if (object != null) {
                 return object;
             }

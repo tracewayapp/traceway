@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.sdkconfig.document;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -26,7 +26,7 @@ class ReportedStepsTest {
 
     @Test
     void skipsWhatOnlyNewerClientsKnow() throws Exception {
-        assertEquals("[{\"match\":{\"key\":\"a\",\"op\":\"exists\"},\"count\":2}]", GoJson.encodeString(Trigger.parseReportedSteps("t",
+        assertEquals("[{\"match\":{\"key\":\"a\",\"op\":\"exists\"},\"count\":2}]", Json.encodeString(Trigger.parseReportedSteps("t",
                 "[{\"new\":{\"x\":[1]},\"match\":{\"op\":\"exists\",\"key\":\"a\",\"weight\":1},\"count\":2}]")));
     }
 

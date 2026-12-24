@@ -14,7 +14,7 @@ import com.tracewayapp.traceway.queries.QueryError;
 import com.tracewayapp.traceway.queries.promql.engine.FloatPoints;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.text.GoDuration;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import com.tracewayapp.traceway.queries.tracequery.TraceFixture.TestSpan;
 import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;

@@ -6,7 +6,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.OncallModels.EscalationPolicy;
@@ -44,12 +44,12 @@ final class EscalationPolicyController {
         Handle tx = Db.tx(c);
         Integer organizationId = projectRepository.findById(tx, AuthContext.projectId(c)).map(Project::organizationId)
                 .orElse(null);
-        c.json(200, GoJson.h("policies", organizationId == null ? List.of()
+        c.json(200, Json.h("policies", organizationId == null ? List.of()
                 : escalationPolicyRepository.findByOrganization(tx, organizationId)));
     }
 
     void listForOrganization(Ctx c) {
-        c.json(200, GoJson.h("policies",
+        c.json(200, Json.h("policies",
                 escalationPolicyRepository.findByOrganization(Db.tx(c), AuthContext.organizationId(c))));
     }
 
@@ -109,7 +109,7 @@ final class EscalationPolicyController {
                     + ". Remove those channels first.");
         }
         escalationPolicyRepository.delete(tx, policy.id());
-        c.json(200, GoJson.h("message", "Escalation policy deleted"));
+        c.json(200, Json.h("message", "Escalation policy deleted"));
     }
 
     private EscalationPolicy load(Ctx c) {

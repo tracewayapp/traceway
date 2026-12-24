@@ -11,7 +11,7 @@ import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.db.clickhouse.Literals;
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.db.clickhouse.TableTypes;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.monitoring.StatementSpans;
 
 import java.io.BufferedReader;
@@ -232,7 +232,7 @@ public final class ClickHouse {
                     select(new Statement(sql + " FORMAT JSONEachRow", null, settings, timeout)), StandardCharsets.UTF_8))) {
                 for (String line = lines.readLine(); line != null; line = lines.readLine()) {
                     if (!line.isBlank()) {
-                        rows.add(GoJson.MAPPER.readTree(line));
+                        rows.add(Json.MAPPER.readTree(line));
                     }
                 }
             }

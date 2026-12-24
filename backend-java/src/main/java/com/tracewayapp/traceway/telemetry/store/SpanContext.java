@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.protobuf.CodedOutputStream;
 import com.google.protobuf.MessageOrBuilder;
 import com.google.protobuf.WireFormat;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.ProtoJson;
 import io.opentelemetry.proto.common.v1.InstrumentationScope;
 import io.opentelemetry.proto.common.v1.KeyValue;
@@ -119,10 +119,10 @@ public final class SpanContext {
     private static String metadataJson(MessageOrBuilder message, List<KeyValue> attributes) {
         try {
             Map<String, Object> fields = new TreeMap<>();
-            ((ObjectNode) GoJson.tree(ProtoJson.write(message))).properties()
+            ((ObjectNode) Json.tree(ProtoJson.write(message))).properties()
                     .forEach(field -> fields.put(field.getKey(), field.getValue()));
             fields.put("attributes", AttributeText.typed(attributes));
-            return GoJson.encodeString(fields);
+            return Json.encodeString(fields);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

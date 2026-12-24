@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.sdkconfig.opamp;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.util.GoStrings;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -58,7 +58,7 @@ final class ClientAttributes {
             case STRING_VALUE -> value.getStringValue();
             case BOOL_VALUE -> Boolean.toString(value.getBoolValue());
             case INT_VALUE -> Long.toString(value.getIntValue());
-            case DOUBLE_VALUE -> GoFloat.formatG(value.getDoubleValue());
+            case DOUBLE_VALUE -> GoFloat.g(value.getDoubleValue());
             default -> null;
         };
     }
@@ -78,7 +78,7 @@ final class ClientAttributes {
             if (size + GoStrings.utf8Length(text) + 3 > MAX_VALUE_BYTES) {
                 return null;
             }
-            String encoded = (size > 1 ? "," : "") + GoJson.encodeString(text);
+            String encoded = (size > 1 ? "," : "") + Json.encodeString(text);
             out.append(encoded);
             size += GoStrings.utf8Length(encoded);
             if (size + 1 > MAX_VALUE_BYTES) {

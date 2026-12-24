@@ -11,7 +11,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.monitors.store.SyntheticCheckRepository;
@@ -115,7 +115,7 @@ public final class SloController {
     }
 
     public void list(Ctx c) {
-        c.json(200, GoJson.h("slos", Failed.to("list SLOs",
+        c.json(200, Json.h("slos", Failed.to("list SLOs",
                 () -> sloRepository.findByProject(Db.tx(c), AuthContext.projectId(c)))));
     }
 
@@ -135,7 +135,7 @@ public final class SloController {
 
     public void get(Ctx c) {
         Slo slo = find(c, id(c));
-        c.json(200, GoJson.h("slo", slo, "rules", rules(c, slo.id(), "SLO")));
+        c.json(200, Json.h("slo", slo, "rules", rules(c, slo.id(), "SLO")));
     }
 
     public void update(Ctx c) {
@@ -173,7 +173,7 @@ public final class SloController {
                 Log.error("failed to delete buckets of deleted SLO " + slo.id(), e);
             }
         });
-        c.json(200, GoJson.h("deleted", true));
+        c.json(200, Json.h("deleted", true));
     }
 
     private record SeriesRequest(String fromDate, String toDate, int intervalMinutes) {}
@@ -189,7 +189,7 @@ public final class SloController {
         int wanted = r.intervalMinutes < 1 ? DEFAULT_INTERVAL : Math.min(r.intervalMinutes, MAX_INTERVAL);
         double minutes = Duration.between(start, to).toNanos() / 60e9;
         int interval = Math.max(wanted, (int) ((minutes + MAX_SERIES_POINTS - 1) / MAX_SERIES_POINTS));
-        c.json(200, GoJson.h("buckets", Failed.to("load SLO series",
+        c.json(200, Json.h("buckets", Failed.to("load SLO series",
                 () -> sloBucketRepository.series(AuthContext.projectId(c), id, start, to, interval))));
     }
 
@@ -198,7 +198,7 @@ public final class SloController {
             return fallback;
         }
         try {
-            return GoJson.parseTime(value).toInstant();
+            return Json.parseTime(value).toInstant();
         } catch (IllegalArgumentException e) {
             throw HttpException.badRequest("Invalid " + name);
         }
@@ -225,7 +225,7 @@ public final class SloController {
             throw Failed.at("failed to preview SLO", e);
         }
         Double share = events.sli();
-        Map<String, Object> response = GoJson.h("good", events.good(), "total", events.total(), "sli",
+        Map<String, Object> response = Json.h("good", events.good(), "total", events.total(), "sli",
                 share == null ? null : (Double) (share * 100), "from", from, "to", to);
         c.json(200, response);
     }
@@ -239,7 +239,7 @@ public final class SloController {
     }
 
     public void breachedCount(Ctx c) {
-        c.json(200, GoJson.h("count", Failed.to("count breached SLOs",
+        c.json(200, Json.h("count", Failed.to("count breached SLOs",
                 () -> sloRepository.countBreachedByProject(Db.tx(c), AuthContext.projectId(c)))));
     }
 }

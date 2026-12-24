@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.json.GoInt;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.RecordShape;
@@ -101,7 +101,7 @@ public record Schema(List<String> types, String description, Map<String, Schema>
         if (types.isEmpty() && description.isEmpty()) {
             return BooleanNode.TRUE;
         }
-        ObjectNode out = GoJson.object();
+        ObjectNode out = Json.object();
         if (types.size() == 1) {
             out.put("type", types.getFirst());
         } else if (!types.isEmpty()) {

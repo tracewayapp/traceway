@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.net;
 
 import com.tracewayapp.traceway.http.IpAddresses;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoQuote;
 
 import java.security.GeneralSecurityException;
@@ -82,9 +82,9 @@ final class CertificateVerifier {
         if (now.isBefore(before) || now.isAfter(after)) {
             OffsetDateTime local = now.truncatedTo(ChronoUnit.SECONDS).atZone(ZoneId.systemDefault()).toOffsetDateTime();
             boolean early = now.isBefore(before);
-            throw new RefusedException("certificate has expired or is not yet valid: current time " + GoJson.formatTime(local)
+            throw new RefusedException("certificate has expired or is not yet valid: current time " + Json.formatTime(local)
                     + (early ? " is before " : " is after ")
-                    + GoJson.formatTime((early ? before : after).atOffset(ZoneOffset.UTC)));
+                    + Json.formatTime((early ? before : after).atOffset(ZoneOffset.UTC)));
         }
         if (role == Role.INTERMEDIATE && c.getBasicConstraints() < 0) {
             throw new RefusedException("certificate is not authorized to sign other certificates");

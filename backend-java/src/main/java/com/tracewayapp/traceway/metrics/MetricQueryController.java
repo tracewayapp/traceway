@@ -8,7 +8,7 @@ import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.queries.api.ClientWatch;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
@@ -59,7 +59,7 @@ public final class MetricQueryController {
         MetricQueryRequest.requireRange(req.from, req.to);
         MetricQueryRequest.requireFewFilters(req.tagFilters);
         Window window = new Window(AuthContext.projectId(c), req.from, req.to);
-        c.json(200, GoJson.h("exemplars", Failed.to("load exemplars of " + req.name, () -> ClientWatch.reads(c,
+        c.json(200, Json.h("exemplars", Failed.to("load exemplars of " + req.name, () -> ClientWatch.reads(c,
                 Interruption.untilCanceled(), () -> histogramReads.exemplars(window, req.name,
                         req.tagFilters == null ? Map.of() : req.tagFilters, EXEMPLARS)))));
     }
@@ -85,7 +85,7 @@ public final class MetricQueryController {
             return edited;
         }));
         if (updated == null) {
-            c.json(404, GoJson.error("metric not found in registry"));
+            c.json(404, Json.error("metric not found in registry"));
         } else {
             c.json(200, updated);
         }

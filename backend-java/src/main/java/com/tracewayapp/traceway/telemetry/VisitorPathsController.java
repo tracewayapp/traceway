@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.telemetry;
 
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.telemetry.read.AttributeFilter;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
 import com.tracewayapp.traceway.telemetry.read.LogReads;
@@ -44,9 +44,9 @@ final class VisitorPathsController {
             VisitorPaths.Query query = query(c);
             c.json(200, ReadDeadline.within(TIMEOUT, () -> logReads.visitorPaths(query)));
         } catch (InvalidQueryException e) {
-            c.json(e.status, GoJson.error(e.getMessage()));
+            c.json(e.status, Json.error(e.getMessage()));
         } catch (VisitorPaths.TooMuchDataException | DeadlineExceededException e) {
-            c.json(422, GoJson.error("The selected period has too much data to load. Choose a shorter period."));
+            c.json(422, Json.error("The selected period has too much data to load. Choose a shorter period."));
         }
     }
 
@@ -82,7 +82,7 @@ final class VisitorPathsController {
         for (String text : texts) {
             AttributeFilter filter;
             try {
-                filter = GoJson.decode(text, AttributeFilter.class);
+                filter = Json.decode(text, AttributeFilter.class);
             } catch (IOException e) {
                 filter = null;
             }

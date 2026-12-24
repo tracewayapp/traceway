@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.queries.promql.engine;
 
 import com.tracewayapp.traceway.queries.promql.parser.Expr;
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoMath;
 
 /** Works out the durations a query computes, such as {@code [step() * 2]}. */
 final class DurationMath {

@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.http.Headers;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.net.CallContext;
 import com.tracewayapp.traceway.net.HttpClient;
 import com.tracewayapp.traceway.net.NetException;
@@ -40,7 +40,7 @@ record WebhookAdapter(String url, String method, Map<String, String> headers, St
         Map<String, String> payload = new TreeMap<>(Map.of("subject", msg.subject(), "body", msg.body(),
                 "severity", msg.severity(), "ruleType", msg.ruleType(), "ruleName", msg.ruleName(), "url", msg.url(),
                 "timestamp", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()));
-        byte[] body = GoJson.encode(payload);
+        byte[] body = Json.encode(payload);
         try (CallContext ctx = CallContext.withTimeout(TIMEOUT)) {
             String target = url;
             for (int redirects = 0; ; redirects++) {

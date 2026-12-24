@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.ingest.IngestPermission;
 import com.tracewayapp.traceway.ingest.IngestPermissions;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.Project;
@@ -123,7 +123,7 @@ final class SdkConfigController {
     void listRules(Ctx c) {
         Project project = project(c);
         List<SdkConfigRule> rules = sdkConfigRepository.listRules(Db.tx(c), project.id());
-        c.json(200, GoJson.h("data", rules, "heartbeatIntervalSeconds", heartbeatSeconds));
+        c.json(200, Json.h("data", rules, "heartbeatIntervalSeconds", heartbeatSeconds));
     }
 
     void createRule(Ctx c) throws Exception {
@@ -177,7 +177,7 @@ final class SdkConfigController {
         }
         Instant expected;
         try {
-            expected = GoJson.parseTime(expectedUpdatedAt).toInstant();
+            expected = Json.parseTime(expectedUpdatedAt).toInstant();
         } catch (IllegalArgumentException e) {
             throw HttpException.invalid("expectedUpdatedAt must be an RFC3339 timestamp");
         }
@@ -240,7 +240,7 @@ final class SdkConfigController {
                 RenderedSettings.of(result.settings().limitedTo(plan.exceptions(), plan.data(), plan.replay()));
         Map<String, MatchedRule> byKey = rules.stream().collect(Collectors.toMap(
                 rule -> SdkConfigCompiler.ruleKey(rule.id()), rule -> new MatchedRule(rule.id(), rule.name())));
-        c.json(200, GoJson.h(
+        c.json(200, Json.h(
                 "settings", new RawJson(new String(document.body(), StandardCharsets.UTF_8)),
                 "configHash", document.hexHash(),
                 "matchedRules", result.matchedRules().stream().map(byKey::get).toList(),
@@ -254,7 +254,7 @@ final class SdkConfigController {
         Project project = project(c);
         List<SdkCapture> captures = sdkConfigRepository.listCaptures(Db.tx(c), project.id(), CAPTURE_LIST_LIMIT);
         Instant now = Instant.now();
-        c.json(200, GoJson.h("data", captures.stream().map(capture -> CaptureView.of(capture, now)).toList(),
+        c.json(200, Json.h("data", captures.stream().map(capture -> CaptureView.of(capture, now)).toList(),
                 "heartbeatIntervalSeconds", heartbeatSeconds));
     }
 

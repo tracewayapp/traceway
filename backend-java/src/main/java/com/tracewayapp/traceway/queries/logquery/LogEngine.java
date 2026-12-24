@@ -13,7 +13,7 @@ import com.tracewayapp.traceway.queries.promql.labels.LabelsBuilder;
 import com.tracewayapp.traceway.queries.promquery.PromResult;
 import com.tracewayapp.traceway.queries.promquery.PromqlRun;
 import com.tracewayapp.traceway.queries.text.GoDuration;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.time.Duration;
 import java.util.ArrayList;

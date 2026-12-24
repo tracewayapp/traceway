@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.queries.promql.engine;
 
 import com.tracewayapp.traceway.queries.promql.histogram.FloatHistogram;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 
 /** One element of an instant vector. {@code histogram} is null for a float sample. */
 public record Sample(Labels metric, long time, double value, FloatHistogram histogram, boolean dropName) {

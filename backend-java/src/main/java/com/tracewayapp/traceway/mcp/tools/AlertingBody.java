@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoQuote;
 import com.tracewayapp.traceway.util.GoStrings;
 import java.util.List;
@@ -91,7 +91,7 @@ record AlertingBody(String resource, List<String> required, List<String> optiona
 
     private static boolean ordered(Map<String, Object> body, String from, String to) {
         try {
-            return GoJson.parseTime((String) body.get(from)).isBefore(GoJson.parseTime((String) body.get(to)));
+            return Json.parseTime((String) body.get(from)).isBefore(Json.parseTime((String) body.get(to)));
         } catch (IllegalArgumentException e) {
             return false;
         }

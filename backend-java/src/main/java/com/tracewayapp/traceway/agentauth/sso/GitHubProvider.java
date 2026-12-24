@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.agentauth.sso;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.io.IOException;
 import java.util.List;
@@ -48,7 +48,7 @@ final class GitHubProvider implements SsoProvider {
     private String primaryEmail(String token) throws SsoException, InterruptedException {
         byte[] body = ProviderHttp.get(endpoints.emails(), token);
         try {
-            for (Email e : GoJson.decode(body, new TypeReference<List<Email>>() {})) {
+            for (Email e : Json.decode(body, new TypeReference<List<Email>>() {})) {
                 if (e.primary() && e.verified()) {
                     return e.email();
                 }

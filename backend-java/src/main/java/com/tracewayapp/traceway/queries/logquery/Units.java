@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.queries.logquery;
 
 import com.tracewayapp.traceway.queries.text.GoDuration;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import java.util.Locale;
 
 /** What the number of a label or a filter measures, and how it is read. */

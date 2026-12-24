@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.parser.Expr;
 import com.tracewayapp.traceway.queries.promql.parser.PositionRange;
 import com.tracewayapp.traceway.queries.promql.parser.TokenType;
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoMath;
 
 /** A binary operator applied to single values. */
 final class BinaryOperation {

@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
@@ -241,7 +241,7 @@ final class EndpointTools {
         if (in.endpoint.isEmpty()) {
             throw ToolException.usage("endpoint is required");
         }
-        call.api().send("POST", path, GoJson.h("endpoint", in.endpoint, "offsetMs", in.offsetMs, "reason", in.reason));
-        return GoJson.h("status", "updated", "endpoint", in.endpoint, "offsetMs", in.offsetMs);
+        call.api().send("POST", path, Json.h("endpoint", in.endpoint, "offsetMs", in.offsetMs, "reason", in.reason));
+        return Json.h("status", "updated", "endpoint", in.endpoint, "offsetMs", in.offsetMs);
     }
 }

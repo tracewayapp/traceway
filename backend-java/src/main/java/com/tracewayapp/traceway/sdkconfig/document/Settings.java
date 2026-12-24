@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.sdkconfig.document;
 import static com.tracewayapp.traceway.sdkconfig.document.Overlay.firstSet;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.util.GoStrings;
@@ -121,6 +121,6 @@ public record Settings(
     }
 
     public RawJson toJson() {
-        return new RawJson(GoJson.encodeString(this));
+        return new RawJson(Json.encodeString(this));
     }
 }

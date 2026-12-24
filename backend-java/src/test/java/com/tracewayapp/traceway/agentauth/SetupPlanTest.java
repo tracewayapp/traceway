@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.agentauth;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SetupPlanTest {
     private static SetupPlan plan(String projects) throws Exception {
-        return GoJson.decode("{\"projects\":[" + projects + "]}", SetupPlan.class);
+        return Json.decode("{\"projects\":[" + projects + "]}", SetupPlan.class);
     }
 
     /** {@code TestSubmitPlanValidation}, and the file-key rules. */
@@ -35,7 +35,7 @@ class SetupPlanTest {
         SetupPlan plan = plan("{\"name\":\" App \",\"framework\":\"react\",\"envFile\":\".env\",\"envVar\":\"VITE_TRACEWAY_TOKEN\","
                 + "\"deployment\":{\"platform\":\" Fly \",\"instructions\":\" run \"}}").normalized();
         assertEquals("{\"projects\":[{\"name\":\"App\",\"framework\":\"react\",\"envFile\":\".env\",\"envVar\":\"VITE_TRACEWAY_TOKEN\","
-                + "\"deployment\":{\"platform\":\"Fly\",\"instructions\":\"run\"}}]}", GoJson.encodeString(plan));
+                + "\"deployment\":{\"platform\":\"Fly\",\"instructions\":\"run\"}}]}", Json.encodeString(plan));
     }
 
     @Test

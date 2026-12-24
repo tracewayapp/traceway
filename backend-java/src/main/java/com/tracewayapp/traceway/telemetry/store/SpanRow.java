@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.telemetry.store;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.protobuf.ByteString;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.InstrumentationScope;
 import io.opentelemetry.proto.common.v1.KeyValue;
@@ -188,7 +188,7 @@ public final class SpanRow {
             events.add(new EventText(new BigInteger(Long.toUnsignedString(event.getTimeUnixNano())), event.getName(),
                     AttributeText.typed(event.getAttributesList()), Integer.toUnsignedLong(event.getDroppedAttributesCount())));
         }
-        return GoJson.encodeString(events);
+        return Json.encodeString(events);
     }
 
     /** The links as the JSON text every store keeps. */
@@ -203,7 +203,7 @@ public final class SpanRow {
                     Integer.toUnsignedLong(link.getFlags()), AttributeText.typed(link.getAttributesList()),
                     Integer.toUnsignedLong(link.getDroppedAttributesCount())));
         }
-        return GoJson.encodeString(links);
+        return Json.encodeString(links);
     }
 
     private record EventText(

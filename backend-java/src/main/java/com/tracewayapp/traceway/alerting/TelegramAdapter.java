@@ -5,7 +5,7 @@ import static com.tracewayapp.traceway.util.GoFormat.truncateRunes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.http.GoUrl;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.net.NetException;
 import com.tracewayapp.traceway.outbox.PermanentException;
 import java.io.IOException;
@@ -57,7 +57,7 @@ record TelegramAdapter(String botToken, String chatId) implements Adapter {
         }
         JsonNode body = null;
         try {
-            body = GoJson.tree(r.body());
+            body = Json.tree(r.body());
         } catch (IOException e) {
             // Reported by status below.
         }

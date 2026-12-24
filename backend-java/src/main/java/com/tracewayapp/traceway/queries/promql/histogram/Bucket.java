@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.queries.promql.histogram;
 
-import com.tracewayapp.traceway.queries.text.GoFloat;
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoFloat;
+import com.tracewayapp.traceway.util.GoMath;
 
 /** One bucket of a histogram with its bounds. */
 public record Bucket(double lower, double upper, boolean lowerInclusive, boolean upperInclusive, double count, int index) {

@@ -10,7 +10,7 @@ import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.http.binding.Max;
 import com.tracewayapp.traceway.http.binding.Min;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
@@ -135,7 +135,7 @@ final class LogController {
 
     private static String retiredSelector(Ctx c) {
         try {
-            JsonNode body = GoJson.tree(c.body());
+            JsonNode body = Json.tree(c.body());
             return body == null ? null : RETIRED_SELECTORS.stream().filter(body::has).findFirst().orElse(null);
         } catch (IOException e) {
             return null;

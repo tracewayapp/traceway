@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.mcp.protocol;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.json.GoInt;
@@ -144,7 +144,7 @@ final class Messages {
 
     private static byte[] encode(Object message) {
         try {
-            return GoJson.MAPPER_NO_HTML_ESCAPE.writeValueAsBytes(message);
+            return Json.MAPPER.writeValueAsBytes(message);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }

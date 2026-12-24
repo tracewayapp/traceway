@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.queries.promql.engine;
 import com.tracewayapp.traceway.queries.promql.histogram.Bucket;
 import com.tracewayapp.traceway.queries.promql.histogram.FloatHistogram;
 import com.tracewayapp.traceway.queries.promql.parser.PositionRange;
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoMath;
 import java.util.List;
 
 /** Quantiles and fractions of the observations in a native histogram. */

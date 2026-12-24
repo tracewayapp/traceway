@@ -12,7 +12,7 @@ import com.tracewayapp.traceway.alerting.SmsAdapter;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.oncall.OncallModels.Page;
@@ -370,7 +370,7 @@ public final class Escalator {
     /** An override is masked in the delivery log, which every reader of the project sees. */
     static Destination email(String accountEmail, String override) {
         String to = override.isEmpty() ? accountEmail : override;
-        return new Destination("email", RawJson.of(GoJson.h("recipients", List.of(to))),
+        return new Destination("email", RawJson.of(Json.h("recipients", List.of(to))),
                 (override.isEmpty() ? accountEmail : mask(override)) + " (email)");
     }
 

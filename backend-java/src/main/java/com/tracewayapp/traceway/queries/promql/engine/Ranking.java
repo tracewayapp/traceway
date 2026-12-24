@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.queries.promql.engine;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.parser.Expr;
 import com.tracewayapp.traceway.queries.promql.parser.TokenType;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoSort;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

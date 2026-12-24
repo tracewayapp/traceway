@@ -6,7 +6,7 @@ import com.tracewayapp.traceway.auth.Scopes;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -85,6 +85,6 @@ public final class PatController {
         if (rows == 0) {
             throw HttpException.notFound("not_found");
         }
-        c.json(200, GoJson.h("status", "revoked"));
+        c.json(200, Json.h("status", "revoked"));
     }
 }

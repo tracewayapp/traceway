@@ -10,7 +10,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -55,7 +55,7 @@ final class DeviceAuthController {
     }
 
     static void refuse(Ctx c, OAuthError e) {
-        c.json(400, GoJson.error(e.code()));
+        c.json(400, Json.error(e.code()));
     }
 
     void authorize(Ctx c) {
@@ -93,7 +93,7 @@ final class DeviceAuthController {
         if (!refreshToken.isEmpty()) {
             refreshFlow.revokeByToken(refreshToken);
         }
-        c.json(200, GoJson.h("status", "ok"));
+        c.json(200, Json.h("status", "ok"));
     }
 
     void lookup(Ctx c) {
@@ -142,9 +142,9 @@ final class DeviceAuthController {
 
     private static void answer(Ctx c, DeviceFlow.Decision decision, String status) {
         switch (decision) {
-            case DONE -> c.json(200, GoJson.h("status", status));
-            case NOT_FOUND -> c.json(404, GoJson.error("not_found"));
-            case EXPIRED -> c.json(410, GoJson.error("expired"));
+            case DONE -> c.json(200, Json.h("status", status));
+            case NOT_FOUND -> c.json(404, Json.error("not_found"));
+            case EXPIRED -> c.json(410, Json.error("expired"));
         }
     }
 

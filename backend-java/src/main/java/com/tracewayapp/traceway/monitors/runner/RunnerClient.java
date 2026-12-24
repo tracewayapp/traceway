@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.monitors.runner;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.monitors.RunnerAuth;
 import com.tracewayapp.traceway.net.CallContext;
@@ -47,7 +47,7 @@ final class RunnerClient {
             if (response.status() != 200) {
                 throw new IOException("poll returned " + response.status() + ": " + text(response));
             }
-            List<Job> jobs = GoJson.decode(response.body().readAllBytes(), Jobs.class).jobs();
+            List<Job> jobs = Json.decode(response.body().readAllBytes(), Jobs.class).jobs();
             return jobs == null ? List.of() : jobs;
         }
     }
@@ -62,7 +62,7 @@ final class RunnerClient {
     }
 
     private HttpClient.Response post(CallContext ctx, String path, Object body) throws IOException {
-        HttpClient.Request request = HttpClient.Request.of("POST", config.baseUrl() + path, GoJson.encode(body));
+        HttpClient.Request request = HttpClient.Request.of("POST", config.baseUrl() + path, Json.encode(body));
         request.headers().set("Authorization", "Bearer " + config.secret());
         request.headers().set("Content-Type", "application/json");
         request.headers().set(RunnerAuth.VERSION_HEADER, Runner.VERSION);

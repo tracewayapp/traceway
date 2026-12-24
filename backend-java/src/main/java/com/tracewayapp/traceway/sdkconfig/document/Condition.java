@@ -43,7 +43,7 @@ public record Condition(String key, String op, Object value, @OmitEmpty List<Obj
             case "starts_with" -> present && actual.startsWith(text(value));
             case "glob" -> present && Glob.matches(actual, text(value));
             case "version" -> present && Versions.satisfies(actual, text(value));
-            case "gt", "gte", "lt", "lte" -> present && compares(GoFloat.parse(GoStrings.trimSpace(actual)), numberOf(value));
+            case "gt", "gte", "lt", "lte" -> present && compares(GoFloat.tryParse(GoStrings.trimSpace(actual)), numberOf(value));
             default -> false;
         };
     }
@@ -68,7 +68,7 @@ public record Condition(String key, String op, Object value, @OmitEmpty List<Obj
 
     private static boolean isSame(String actual, Object expected) {
         if (expected instanceof Double number) {
-            Double parsed = GoFloat.parse(GoStrings.trimSpace(actual));
+            Double parsed = GoFloat.tryParse(GoStrings.trimSpace(actual));
             if (parsed != null) {
                 return parsed.doubleValue() == number;
             }
@@ -79,7 +79,7 @@ public record Condition(String key, String op, Object value, @OmitEmpty List<Obj
     private static String text(Object scalar) {
         return switch (scalar) {
             case null -> "";
-            case Double number -> GoFloat.formatF(number);
+            case Double number -> GoFloat.f(number);
             default -> scalar.toString();
         };
     }
@@ -89,7 +89,7 @@ public record Condition(String key, String op, Object value, @OmitEmpty List<Obj
         return switch (value) {
             case Double number -> number;
             case String text -> {
-                Double parsed = GoFloat.parse(GoStrings.trimSpace(text));
+                Double parsed = GoFloat.tryParse(GoStrings.trimSpace(text));
                 yield parsed == null || parsed.isInfinite() || parsed.isNaN() ? null : parsed;
             }
             case null, default -> null;

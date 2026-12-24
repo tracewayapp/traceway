@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.mcp.tools;
 
 import com.tracewayapp.traceway.http.GoUrl;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiClient;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.util.GoQuote;
@@ -88,7 +88,7 @@ public record ToolCall(ApiClient api, String instanceUrl) {
                     + " notification's Occurred at");
         }
         try {
-            return GoJson.parseTime(text);
+            return Json.parseTime(text);
         } catch (IllegalArgumentException e) {
             throw ToolException.usage(parameter + ": " + e.getMessage() + ". Pass RFC3339 like 2026-06-23T14:30:00Z");
         }

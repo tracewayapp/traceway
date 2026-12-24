@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
 import com.tracewayapp.traceway.dashboards.DashboardRepository;
 import com.tracewayapp.traceway.dashboards.DashboardTemplateRepository;
 import com.tracewayapp.traceway.dashboards.Definitions;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -72,6 +72,6 @@ final class InstalledCopies {
 
     private static TreeMap<String, RawJson> config(Widget widget) throws IOException {
         return widget.config() == null ? null
-                : GoJson.decode(widget.config().bytes(), new TypeReference<TreeMap<String, RawJson>>() {});
+                : Json.decode(widget.config().bytes(), new TypeReference<TreeMap<String, RawJson>>() {});
     }
 }

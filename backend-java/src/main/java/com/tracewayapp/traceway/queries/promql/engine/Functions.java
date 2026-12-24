@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.labels.LabelsBuilder;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.promql.parser.Expr;
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoMath;
 import com.tracewayapp.traceway.queries.text.GoSort;
 import java.util.ArrayList;
 import java.util.Comparator;

@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.telemetry;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.config.Log;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.storage.ObjectStore;
@@ -131,7 +131,7 @@ final class Recordings {
     }
 
     private static Recording decode(String text) throws IOException {
-        Stored stored = GoJson.decode(text, Stored.class);
+        Stored stored = Json.decode(text, Stored.class);
         if (stored == null) {
             return new Recording(null, null, null, null, null, false);
         }
@@ -145,7 +145,7 @@ final class Recordings {
             return null;
         }
         try {
-            RawJson[] items = GoJson.decode(array.text(), RawJson[].class);
+            RawJson[] items = Json.decode(array.text(), RawJson[].class);
             return items == null ? null : Arrays.stream(items).filter(item -> item.text().startsWith("{")).toList();
         } catch (IOException e) {
             return null;
@@ -180,8 +180,8 @@ final class Recordings {
         if (segment.startedAt == null || segment.events == null) {
             return segment.events;
         }
-        String span = Stream.of(segment.endedAt == null ? null : "\"endedAt\":" + GoJson.encodeString(segment.endedAt.toInstant()),
-                "\"startedAt\":" + GoJson.encodeString(segment.startedAt.toInstant())).filter(Objects::nonNull)
+        String span = Stream.of(segment.endedAt == null ? null : "\"endedAt\":" + Json.encodeString(segment.endedAt.toInstant()),
+                "\"startedAt\":" + Json.encodeString(segment.startedAt.toInstant())).filter(Objects::nonNull)
                 .reduce((a, b) -> a + "," + b).orElseThrow();
         return segment.events.stream().map(event -> isUntimedVideo(event) ? stamp(event, span) : event).toList();
     }

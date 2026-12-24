@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.agentauth.sso;
 
 import com.tracewayapp.traceway.config.Log;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -18,7 +18,7 @@ record RoleMapping(String claimPath, Map<String, String> roles) {
         if (!claimPath.isEmpty() && !roleMapJson.isEmpty()) {
             try {
                 boolean allStrings = true;
-                for (var e : GoJson.MAPPER.readTree(roleMapJson).properties()) {
+                for (var e : Json.MAPPER.readTree(roleMapJson).properties()) {
                     allStrings &= e.getValue().isTextual();
                     roles.put(e.getKey(), e.getValue().textValue());
                 }

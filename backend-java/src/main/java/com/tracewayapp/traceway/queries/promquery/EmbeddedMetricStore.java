@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.queries.promquery;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Dialect;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.sql.SqlRead;
@@ -165,7 +165,7 @@ public abstract sealed class EmbeddedMetricStore implements MetricStore permits 
             return Map.of();
         }
         try {
-            return GoJson.decode(json.getBytes(StandardCharsets.UTF_8), TAGS);
+            return Json.decode(json.getBytes(StandardCharsets.UTF_8), TAGS);
         } catch (IOException e) {
             throw new StoreException(new IOException("metric tags " + GoStrings.quote(json) + ": " + e.getMessage(), e));
         }
@@ -191,7 +191,7 @@ public abstract sealed class EmbeddedMetricStore implements MetricStore permits 
             return Map.of();
         }
         try {
-            Map<String, String> dims = GoJson.decode(json.getBytes(StandardCharsets.UTF_8), TAGS);
+            Map<String, String> dims = Json.decode(json.getBytes(StandardCharsets.UTF_8), TAGS);
             return dims == null ? Map.of() : dims;
         } catch (IOException e) {
             return Map.of();

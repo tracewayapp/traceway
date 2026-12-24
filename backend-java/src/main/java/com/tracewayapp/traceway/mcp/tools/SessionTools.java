@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
@@ -121,7 +121,7 @@ final class SessionTools {
         OffsetDateTime startedAt = GoStrings.trimSpace(in.startedAt).isEmpty()
                 ? start(call, project, in.id) : ToolCall.timestamp("started_at", in.startedAt);
         return call.api().post(ToolCall.in(project, PATH + "/" + ToolCall.segment(in.id)),
-                GoJson.h("startedAt", startedAt), SessionDetailResponse.class);
+                Json.h("startedAt", startedAt), SessionDetailResponse.class);
     }
 
     /**

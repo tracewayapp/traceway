@@ -4,7 +4,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
@@ -346,7 +346,7 @@ public final class LokiApi {
 
     public void detectedFields(Ctx c) throws BodyErrors.MaxBytesException {
         List<DetectedField> fields = look(c, logQuery::detectedFields, "query");
-        c.json(200, GoJson.h("fields", fields, "limit", fields.size()));
+        c.json(200, Json.h("fields", fields, "limit", fields.size()));
     }
 
     /*
@@ -355,11 +355,11 @@ public final class LokiApi {
      */
 
     public static void detectedLabels(Ctx c) {
-        c.json(200, GoJson.h("detectedLabels", List.of()));
+        c.json(200, Json.h("detectedLabels", List.of()));
     }
 
     public static void patterns(Ctx c) {
-        c.json(200, GoJson.h("status", "success", "data", List.of()));
+        c.json(200, Json.h("status", "success", "data", List.of()));
     }
 
     public static void volume(Ctx c) {
@@ -371,7 +371,7 @@ public final class LokiApi {
     }
 
     public static void buildInfo(Ctx c) {
-        c.json(200, GoJson.h("version", VERSION, "revision", "traceway", "branch", "", "buildUser", "", "buildDate", "",
+        c.json(200, Json.h("version", VERSION, "revision", "traceway", "branch", "", "buildUser", "", "buildDate", "",
             "goVersion", ""));
     }
 }

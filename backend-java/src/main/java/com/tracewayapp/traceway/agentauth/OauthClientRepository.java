@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.agentauth;
 import jakarta.inject.Inject;
 import com.tracewayapp.traceway.accounts.AuthTokens;
 import com.tracewayapp.traceway.db.Database;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Duration;
@@ -36,7 +36,7 @@ interface OauthClientRepository {
         public void create(Handle tx, OauthClient client) {
             tx.createUpdate("INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES (:id, :name, :redirect_uris, :created_at)")
                     .bind("id", client.id()).bind("name", client.name())
-                    .bind("redirect_uris", GoJson.encodeString(client.redirectUris()))
+                    .bind("redirect_uris", Json.encodeString(client.redirectUris()))
                     .bind("created_at", AuthTokens.formatTime(client.createdAt())).execute();
         }
 

@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.ingest.otlp;
 
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.JsonSyntax;
 import com.tracewayapp.traceway.json.RawJson;
 
@@ -58,7 +58,7 @@ final class HexIds {
         List<byte[]> written = new ArrayList<>(members.size());
         for (Map.Entry<String, byte[]> member : members.entrySet()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            out.writeBytes(GoJson.encode(member.getKey()));
+            out.writeBytes(Json.encode(member.getKey()));
             out.write(':');
             out.writeBytes(member.getValue());
             written.add(out.toByteArray());
@@ -104,9 +104,9 @@ final class HexIds {
     }
 
     private static byte[] id(String name, byte[] value) throws IOException {
-        String text = holds(value, '"', "string") ? GoJson.decode(JsonSyntax.replaceUnreadable(value), String.class) : "";
+        String text = holds(value, '"', "string") ? Json.decode(JsonSyntax.replaceUnreadable(value), String.class) : "";
         try {
-            return GoJson.encode(Base64.getEncoder().encodeToString(HexFormat.of().parseHex(text)));
+            return Json.encode(Base64.getEncoder().encodeToString(HexFormat.of().parseHex(text)));
         } catch (IllegalArgumentException e) {
             throw new IOException("invalid hexadecimal " + name);
         }

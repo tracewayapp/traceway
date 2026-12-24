@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.sdkconfig.document;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.json.RawJson;
 
@@ -36,6 +36,6 @@ public record Conditions(@OmitEmpty List<Condition> all, Rollout rollout) {
     }
 
     public RawJson toJson() {
-        return new RawJson(GoJson.encodeString(this));
+        return new RawJson(Json.encodeString(this));
     }
 }

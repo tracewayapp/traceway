@@ -4,7 +4,7 @@ import com.tracewayapp.traceway.queries.QueryError;
 import com.tracewayapp.traceway.queries.template.GoMoment;
 import com.tracewayapp.traceway.queries.template.TimeLayout;
 import com.tracewayapp.traceway.queries.text.GoDuration;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.time.Duration;
 import java.time.Instant;

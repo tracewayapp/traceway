@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.monitors.api.IncidentViews;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
@@ -109,7 +109,7 @@ public final class OrganizationOverviewController {
                         "server metrics of project " + project.id(), List.<Servers.Row>of(),
                         () -> Servers.of(metricReads, project, dashboards.get(project.id()), now)).stream())
                 .sorted(Comparator.comparing(Servers.Row::lastReportedAt).reversed()).toList();
-        c.json(200, GoJson.h("servers", servers, "refreshedAt", now, "partial", partial.isPartial()));
+        c.json(200, Json.h("servers", servers, "refreshedAt", now, "partial", partial.isPartial()));
     }
 
     /** The host dashboard each project shows. */
@@ -142,7 +142,7 @@ public final class OrganizationOverviewController {
         Page<Issues.Row> found = new Issues(exceptionReads, request.fromDate, request.toDate,
                 new ExceptionReads.Search(request.search, request.searchType, false), page, request.orderBy, partial).of(projects);
         Pagination.Info pagination = Pagination.of(page.number(), page.size(), found.total());
-        c.json(200, GoJson.h("data", found.rows(), "partial", partial.isPartial(), "pagination", new Pagination.Info(
+        c.json(200, Json.h("data", found.rows(), "partial", partial.isPartial(), "pagination", new Pagination.Info(
                 page.number(), page.size(), pagination.total(), Math.min(pagination.totalPages(), maxPages))));
     }
 
@@ -164,7 +164,7 @@ public final class OrganizationOverviewController {
                 .findByOrganization(tx, organizationId, status,
                         request.search, request.fromDate, request.toDate, size, request.pagination.offset())).stream()
                 .map(view -> new PageRow(view, projects.getOrDefault(view.page().projectId(), ""))).toList();
-        c.json(200, GoJson.h("data", rows, "pagination", Pagination.of(page, size, total), "openPagesCount",
+        c.json(200, Json.h("data", rows, "pagination", Pagination.of(page, size, total), "openPagesCount",
                 openPages(tx, organizationId)));
     }
 
@@ -179,7 +179,7 @@ public final class OrganizationOverviewController {
     public void counts(Ctx c) {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
-        c.json(200, GoJson.h("openPagesCount", openPages(tx, organizationId), "downMonitorsCount",
+        c.json(200, Json.h("openPagesCount", openPages(tx, organizationId), "downMonitorsCount",
                 syntheticCheckRepository.countDownByOrganization(tx, organizationId)));
     }
 
@@ -192,7 +192,7 @@ public final class OrganizationOverviewController {
         CheckIncidentRepository incidents = checkIncidentRepository;
         CheckIncidentRepository.Filter filter = new CheckIncidentRepository.Filter(AuthContext.organizationId(c), request.search,
                 request.fromDate, request.toDate);
-        c.json(200, GoJson.h("data", incidentViews.ofOrganization(tx, incidents.findByOrganization(tx, filter, size,
+        c.json(200, Json.h("data", incidentViews.ofOrganization(tx, incidents.findByOrganization(tx, filter, size,
                 request.pagination.offset())), "pagination", Pagination.of(page, size, incidents.countByOrganization(tx, filter))));
     }
 
@@ -210,6 +210,6 @@ public final class OrganizationOverviewController {
                         () -> checkResultRepository.aggregatesByProject(project, now.minus(MONITORED), now))));
         List<MonitorRow> rows = checks.stream().map(check -> new MonitorRow(check,
                 projects.getOrDefault(check.projectId(), ""), aggregates.get(check.id()))).toList();
-        c.json(200, GoJson.h("checks", rows, "partial", partial.isPartial()));
+        c.json(200, Json.h("checks", rows, "partial", partial.isPartial()));
     }
 }

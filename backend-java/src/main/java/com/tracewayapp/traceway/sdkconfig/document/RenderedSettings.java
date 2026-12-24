@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.sdkconfig.document;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -12,7 +12,7 @@ import java.util.HexFormat;
  */
 public record RenderedSettings(byte[] body, byte[] hash) {
     public static RenderedSettings of(Settings settings) {
-        byte[] body = GoJson.encode(settings);
+        byte[] body = Json.encode(settings);
         return new RenderedSettings(body, sha256(body));
     }
 

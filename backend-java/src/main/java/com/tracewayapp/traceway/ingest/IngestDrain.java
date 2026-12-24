@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.ingest;
 
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -55,6 +55,6 @@ public final class IngestDrain {
             }
         }
         c.header("Retry-After", "2");
-        c.abortWithStatusJson(503, GoJson.error("server shutting down, retry later"));
+        c.abortWithStatusJson(503, Json.error("server shutting down, retry later"));
     }
 }

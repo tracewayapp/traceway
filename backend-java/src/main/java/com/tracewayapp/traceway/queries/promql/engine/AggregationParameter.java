@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.queries.promql.engine;
 
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoMath;
 import java.util.List;
 
 /** The scalar parameter of an aggregation at every step, such as the k of {@code topk}. */

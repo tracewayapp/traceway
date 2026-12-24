@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.middleware;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.http.StatusText;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -45,7 +45,7 @@ public final class ApiErrors {
         byte[] body = c.bufferedBody();
         String message = "";
         try {
-            JsonNode n = body.length == 0 ? null : GoJson.MAPPER.readTree(body);
+            JsonNode n = body.length == 0 ? null : Json.MAPPER.readTree(body);
             if (n != null && n.isObject()) {
                 if ("error".equals(n.path("status").asText(null))) {
                     return;
@@ -61,7 +61,7 @@ public final class ApiErrors {
             message = StatusText.of(status);
         }
         c.responseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        c.replaceResponseBody(GoJson.encode(GoJson.h("status", "error", "errorType", prometheusErrorType(status), "error", message)));
+        c.replaceResponseBody(Json.encode(Json.h("status", "error", "errorType", prometheusErrorType(status), "error", message)));
     };
 
     /** {@code LokiErrors}: the error message as plain text. */
@@ -75,7 +75,7 @@ public final class ApiErrors {
         String message = "";
         boolean json = false;
         try {
-            JsonNode n = body.length == 0 ? null : GoJson.MAPPER.readTree(body);
+            JsonNode n = body.length == 0 ? null : Json.MAPPER.readTree(body);
             json = n != null;
             if (n != null && n.isObject() && n.path("error").isTextual()) {
                 message = n.get("error").asText();

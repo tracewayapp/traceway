@@ -6,7 +6,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.google.re2j.Pattern;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.JsonSyntax;
 
 import java.io.IOException;
@@ -33,7 +33,7 @@ public final class Binder {
         }
     }
 
-    private static final ObjectReader BASE = GoJson.MAPPER.reader()
+    private static final ObjectReader BASE = Json.MAPPER.reader()
             .without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     public static <T> T bindJson(byte[] body, Class<T> type) throws BindException {
@@ -44,7 +44,7 @@ public final class Binder {
 
     /** Decodes like {@code json.Decoder.Decode} without validating. */
     public static <T> T decode(byte[] body, Class<T> type) throws BindException {
-        return decode(body, GoJson.MAPPER.constructType(type));
+        return decode(body, Json.MAPPER.constructType(type));
     }
 
     public static <T> T decode(byte[] body, JavaType type) throws BindException {

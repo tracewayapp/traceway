@@ -86,7 +86,7 @@ public final class JsonSyntax {
         scan.split('}', () -> {
             byte[] name = scan.cut();
             scan.token();
-            members.add(new Member(GoJson.decode(replaceUnreadable(name), String.class), scan.cut()));
+            members.add(new Member(Json.decode(replaceUnreadable(name), String.class), scan.cut()));
         });
         return members;
     }

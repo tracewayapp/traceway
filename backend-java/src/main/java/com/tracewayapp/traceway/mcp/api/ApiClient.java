@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.api;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.RecordShape;
@@ -60,7 +60,7 @@ public final class ApiClient {
             Map<String, Object> fields = (Map<String, Object>) object;
             return fields;
         }
-        return GoJson.h("data", answer);
+        return Json.h("data", answer);
     }
 
     private static <T> T read(byte[] body, Class<T> type) throws ApiException {
@@ -79,7 +79,7 @@ public final class ApiClient {
     private byte[] call(String method, String path, Object body) throws ApiException {
         ApiTransport.Response response;
         try {
-            response = transport.send(new ApiTransport.Request(method, path, bearer, body == null ? null : GoJson.encode(body)));
+            response = transport.send(new ApiTransport.Request(method, path, bearer, body == null ? null : Json.encode(body)));
         } catch (IOException e) {
             throw ApiException.unreachable(method.charAt(0) + method.substring(1).toLowerCase(Locale.ROOT)
                     + " \"" + ORIGIN + path + "\": " + e.getMessage());

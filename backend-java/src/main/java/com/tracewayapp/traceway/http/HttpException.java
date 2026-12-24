@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.http;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 /**
  * Ends a request with an error the client is told about. A handler or anything it calls throws it, and the server answers
@@ -13,7 +13,7 @@ public final class HttpException extends RuntimeException {
 
     /** Answers {@code {"error": message}}. */
     public HttpException(int status, String message) {
-        this(status, message, GoJson.error(message));
+        this(status, message, Json.error(message));
     }
 
     /** @param body answered in place of {@code {"error": message}}; null for an empty answer */

@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.storage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.config.Env;
 import com.tracewayapp.traceway.http.Headers;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.net.CallContext;
 import com.tracewayapp.traceway.net.Dialer;
 import com.tracewayapp.traceway.net.HttpClient;
@@ -178,14 +178,14 @@ final class AwsCredentials {
     }
 
     private static Key parse(String json) throws IOException {
-        JsonNode n = GoJson.tree(json.getBytes(StandardCharsets.UTF_8));
+        JsonNode n = Json.tree(json.getBytes(StandardCharsets.UTF_8));
         String id = n.path("AccessKeyId").asText("");
         if (id.isEmpty()) {
             throw new IOException("the credentials service answered without a key");
         }
         String ends = n.path("Expiration").asText("");
         return new Key(id, n.path("SecretAccessKey").asText(""), n.path("Token").asText(""),
-                ends.isEmpty() ? null : GoJson.parseTime(ends).toInstant());
+                ends.isEmpty() ? null : Json.parseTime(ends).toInstant());
     }
 
     private Key container(String url) throws IOException {
@@ -225,7 +225,7 @@ final class AwsCredentials {
         String answer = call(new HttpClient(HttpClient.Options.DEFAULT), Duration.ofSeconds(10), "POST",
                 url.isEmpty() ? "https://sts." + region + ".amazonaws.com" : url, headers, body.getBytes(StandardCharsets.UTF_8));
         return new Key(element(answer, "AccessKeyId"), element(answer, "SecretAccessKey"), element(answer, "SessionToken"),
-                GoJson.parseTime(element(answer, "Expiration")).toInstant());
+                Json.parseTime(element(answer, "Expiration")).toInstant());
     }
 
     private static String form(String value) {

@@ -8,7 +8,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.RequestBody;
 import com.tracewayapp.traceway.ingest.IngestBody;
 import com.tracewayapp.traceway.ingest.IngestMiddleware;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.GzipReader;
 import com.tracewayapp.traceway.util.ProtoJson;
@@ -132,7 +132,7 @@ public final class OtlpHttp {
     /** Answers an export whose body could not be read. */
     public static void reject(Ctx c, IOException error) {
         if (error instanceof BodyErrors.MaxBytesException) {
-            c.json(413, GoJson.error("request body exceeds the size limit"));
+            c.json(413, Json.error("request body exceeds the size limit"));
         } else {
             Bodies.rejectIngestBindError(c, error, error.getMessage());
         }

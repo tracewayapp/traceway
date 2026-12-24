@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.alerting;
 import static com.tracewayapp.traceway.util.GoFormat.truncateRunes;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.net.NetException;
 import com.tracewayapp.traceway.outbox.PermanentException;
 import java.io.IOException;
@@ -58,7 +58,7 @@ record GitHubAdapter(String token, String owner, String repo, List<String> label
         try {
             r = Outbound.post("https://api.github.com/repos/" + owner + "/" + repo + "/issues",
                     Map.of("Content-Type", "application/json", "Authorization", "Bearer " + token,
-                            "Accept", "application/vnd.github+json"), GoJson.encode(payload(msg)));
+                            "Accept", "application/vnd.github+json"), Json.encode(payload(msg)));
         } catch (NetException e) {
             throw new Exception("failed to create GitHub request: " + e.getMessage());
         } catch (Outbound.FailedException e) {
@@ -80,7 +80,7 @@ record GitHubAdapter(String token, String owner, String repo, List<String> label
     static String detail(byte[] body) {
         JsonNode parsed;
         try {
-            parsed = GoJson.tree(body);
+            parsed = Json.tree(body);
         } catch (IOException e) {
             return "";
         }

@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.protocol;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.catalog.Catalog;
 import com.tracewayapp.traceway.mcp.catalog.Prompt;
@@ -84,7 +84,7 @@ record McpServer(Catalog catalog, String instanceUrl) {
 
     private static Map<String, Object> capabilities() {
         Map<String, Object> changing = Map.of("listChanged", true);
-        return GoJson.h("extensions", Map.of("io.modelcontextprotocol/skills", Map.of()),
+        return Json.h("extensions", Map.of("io.modelcontextprotocol/skills", Map.of()),
                 "prompts", changing, "resources", changing, "tools", changing);
     }
 
@@ -188,7 +188,7 @@ record McpServer(Catalog catalog, String instanceUrl) {
 
     private static boolean readable(Object value, Class<?> type) {
         try {
-            return value != null && SegmentJson.decode(GoJson.encode(value), type) != null;
+            return value != null && SegmentJson.decode(Json.encode(value), type) != null;
         } catch (JsonReadException e) {
             return false;
         }
@@ -206,7 +206,7 @@ record McpServer(Catalog catalog, String instanceUrl) {
         Resource resource = catalog.resource(in.uri());
         if (resource == null) {
             throw new RpcException(RpcException.INVALID_PARAMS, "Resource not found",
-                    new RawJson(GoJson.encode(Map.of("uri", in.uri()))));
+                    new RawJson(Json.encode(Map.of("uri", in.uri()))));
         }
         return escaped(new Contents(0, "public", List.of(new Content(resource.uri(), resource.mimeType(), resource.text()))));
     }
@@ -278,6 +278,6 @@ record McpServer(Catalog catalog, String instanceUrl) {
 
     /** Texts are written with HTML characters escaped, unlike the rest of an answer. */
     private static RawJson escaped(Object value) {
-        return new RawJson(GoJson.encode(value));
+        return new RawJson(Json.encode(value));
     }
 }

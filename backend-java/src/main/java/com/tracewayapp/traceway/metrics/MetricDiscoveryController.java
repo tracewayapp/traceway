@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
@@ -78,7 +78,7 @@ public final class MetricDiscoveryController {
                 () -> metricReads.discover(window));
         Collection<DiscoveredMetric> found = merged(points,
                 Failed.to("discover distribution metrics", () -> distributions(c, window)));
-        c.json(200, GoJson.h("metrics", describe(projectId, found)));
+        c.json(200, Json.h("metrics", describe(projectId, found)));
     }
 
     private List<DiscoveredMetric> distributions(Ctx c, Window window) {
@@ -94,7 +94,7 @@ public final class MetricDiscoveryController {
 
     static Instant time(String s, Instant fallback) {
         try {
-            return s.isEmpty() ? fallback : GoJson.parseTime(s).toInstant();
+            return s.isEmpty() ? fallback : Json.parseTime(s).toInstant();
         } catch (IllegalArgumentException e) {
             return fallback;
         }
@@ -127,7 +127,7 @@ public final class MetricDiscoveryController {
 
     public void instances(Ctx c) {
         Window window = window(c, AuthContext.projectId(c));
-        c.json(200, GoJson.h("instances", Failed.within("discover instances", "failed to discover instances",
+        c.json(200, Json.h("instances", Failed.within("discover instances", "failed to discover instances",
                 () -> metricReads.servers(window))));
     }
 
@@ -142,7 +142,7 @@ public final class MetricDiscoveryController {
                 "failed to discover tag values", () -> metricReads.tagValues(window, name, key)));
         values.addAll(Failed.to("discover dimension values", () -> ClientWatch.reads(c,
                 Interruption.untilCanceled(), () -> histogramReads.tagValues(window, name, key))));
-        c.json(200, GoJson.h("values", List.copyOf(values)));
+        c.json(200, Json.h("values", List.copyOf(values)));
     }
 
     private static Window lastWeek(UUID projectId) {
@@ -171,7 +171,7 @@ public final class MetricDiscoveryController {
                 merged.put(m.name(), entry.with(project.id(), m));
             }
         }
-        c.json(200, GoJson.h("metrics", List.copyOf(merged.values()), "truncated", projects.size() > MAX_ORGANIZATION_PROJECTS));
+        c.json(200, Json.h("metrics", List.copyOf(merged.values()), "truncated", projects.size() > MAX_ORGANIZATION_PROJECTS));
     }
 
     private Collection<DiscoveredMetric> discover(Ctx c, UUID projectId) {

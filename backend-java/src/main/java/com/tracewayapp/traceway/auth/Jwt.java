@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.auth;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.config.Config;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -87,12 +87,12 @@ public final class Jwt {
     String sign(int userId, String email, String scope, String clientId, Instant issued, Instant expires) {
         long now = issued.getEpochSecond();
         StringBuilder payload = new StringBuilder("{\"userId\":").append(userId)
-                .append(",\"email\":").append(GoJson.encodeString(email));
+                .append(",\"email\":").append(Json.encodeString(email));
         if (!scope.isEmpty()) {
-            payload.append(",\"scope\":").append(GoJson.encodeString(scope));
+            payload.append(",\"scope\":").append(Json.encodeString(scope));
         }
         if (!clientId.isEmpty()) {
-            payload.append(",\"cid\":").append(GoJson.encodeString(clientId));
+            payload.append(",\"cid\":").append(Json.encodeString(clientId));
         }
         payload.append(",\"exp\":").append(expires.getEpochSecond())
                 .append(",\"nbf\":").append(now)
@@ -121,7 +121,7 @@ public final class Jwt {
             return null;
         }
         try {
-            boolean hs256 = GoJson.MAPPER.readTree(b64d(parts[0])).path("alg").asText("").equals("HS256");
+            boolean hs256 = Json.MAPPER.readTree(b64d(parts[0])).path("alg").asText("").equals("HS256");
             boolean signed = MessageDigest.isEqual(hmac(key, "HmacSHA256", parts[0] + "." + parts[1]), b64d(parts[2]));
             return hs256 && signed ? b64d(parts[1]) : null;
         } catch (IOException | IllegalArgumentException e) {
@@ -139,7 +139,7 @@ public final class Jwt {
             return null;
         }
         try {
-            JsonNode header = GoJson.MAPPER.readTree(b64d(parts[0]));
+            JsonNode header = Json.MAPPER.readTree(b64d(parts[0]));
             String alg = header.path("alg").asText("");
             String mac = switch (alg) {
                 case "HS256" -> "HmacSHA256";
@@ -154,7 +154,7 @@ public final class Jwt {
             if (!MessageDigest.isEqual(expected, b64d(parts[2]))) {
                 return null;
             }
-            JsonNode claims = GoJson.MAPPER.readTree(b64d(parts[1]));
+            JsonNode claims = Json.MAPPER.readTree(b64d(parts[1]));
             if (claims == null || !claims.isObject()) {
                 return null;
             }

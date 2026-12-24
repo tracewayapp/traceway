@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
@@ -114,7 +114,7 @@ final class SdkConfigTools {
         ToolCall.positive("id", in.id);
         Fields body = in.rule.body();
         try {
-            GoJson.parseTime(in.expectedUpdatedAt);
+            Json.parseTime(in.expectedUpdatedAt);
         } catch (IllegalArgumentException e) {
             throw ToolException.usage("expected_updated_at must be the updatedAt timestamp from list_sdk_config_rules");
         }
@@ -131,7 +131,7 @@ final class SdkConfigTools {
         String project = in.project.id();
         ToolCall.positive("id", in.id);
         call.api().send("DELETE", ToolCall.in(project, RULES + "/" + in.id), null);
-        return GoJson.h("status", "deleted", "id", in.id);
+        return Json.h("status", "deleted", "id", in.id);
     }
 
     @ToolInput
@@ -146,7 +146,7 @@ final class SdkConfigTools {
         for (long id : in.ids == null ? List.<Long>of() : in.ids) {
             ToolCall.positive("ids", id);
         }
-        call.api().send("PUT", path, GoJson.h("ids", in.ids));
-        return GoJson.h("status", "reordered", "ids", in.ids);
+        call.api().send("PUT", path, Json.h("ids", in.ids));
+        return Json.h("status", "reordered", "ids", in.ids);
     }
 }

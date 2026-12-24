@@ -17,7 +17,7 @@ import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.http.binding.Email;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.InstanceUrl;
 import com.tracewayapp.traceway.projects.Project;
@@ -79,7 +79,7 @@ public final class AuthController {
                                   String framework, String captchaToken) {}
 
     public void hasOrganizations(Ctx c) {
-        c.json(200, GoJson.h("hasOrganizations", organizationRepository.hasOrganizations(Db.tx(c))));
+        c.json(200, Json.h("hasOrganizations", organizationRepository.hasOrganizations(Db.tx(c))));
     }
 
     public void login(Ctx c) {
@@ -109,7 +109,7 @@ public final class AuthController {
                 expiresIn = set.expiresIn();
             }
             default -> {
-                c.json(400, GoJson.error("Unknown scope"));
+                c.json(400, Json.error("Unknown scope"));
                 return;
             }
         }

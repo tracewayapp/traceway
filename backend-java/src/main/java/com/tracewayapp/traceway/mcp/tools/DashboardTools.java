@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
 import com.tracewayapp.traceway.mcp.json.Embedded;
@@ -121,7 +121,7 @@ final class DashboardTools {
 
     private static OffsetDateTime moment(String parameter, String value) throws ToolException {
         try {
-            return value.isEmpty() ? null : GoJson.parseTime(value).withOffsetSameInstant(ZoneOffset.UTC);
+            return value.isEmpty() ? null : Json.parseTime(value).withOffsetSameInstant(ZoneOffset.UTC);
         } catch (IllegalArgumentException e) {
             throw ToolException.usage(parameter + " must be an RFC 3339 timestamp such as 2026-06-23T14:30:00Z");
         }
@@ -182,6 +182,6 @@ final class DashboardTools {
         if (problem != null) {
             throw ToolException.usage(problem);
         }
-        return call.rawPost(path, GoJson.h("data", in.data, "mode", mode));
+        return call.rawPost(path, Json.h("data", in.data, "mode", mode));
     }
 }

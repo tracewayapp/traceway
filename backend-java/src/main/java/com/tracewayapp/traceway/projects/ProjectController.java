@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.db.ResourceFiles;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.middleware.Bodies;
 import jakarta.inject.Inject;
@@ -270,14 +270,14 @@ public final class ProjectController {
             throw HttpException.invalid("Project name does not match");
         }
         projectCache.removeProject(projectId);
-        c.json(200, GoJson.h());
+        c.json(200, Json.h());
     }
 
     public void generateSourceMapToken(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         String token = db.transaction(tx -> projectRepository.generateSourceMapToken(tx, projectId));
         projectCache.updateSourceMapToken(projectId, token);
-        c.json(200, GoJson.h("sourceMapToken", token));
+        c.json(200, Json.h("sourceMapToken", token));
     }
 
     // ---- batch ---------------------------------------------------------------------------------------------
@@ -290,9 +290,9 @@ public final class ProjectController {
             List<ProjectBatch.Result> results = projectBatch.create(tx, request.organizationId(), AuthContext.userId(c), request
                     .projects());
             projectBatch.cacheOnCommit(c, results);
-            c.json(201, GoJson.h("projects", projectBatch.response(c, results)));
+            c.json(201, Json.h("projects", projectBatch.response(c, results)));
         } catch (ProjectBatch.RejectedException e) {
-            c.json(422, GoJson.error(e.getMessage()));
+            c.json(422, Json.error(e.getMessage()));
         }
     }
 

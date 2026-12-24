@@ -5,7 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.json.RawJson;
 
@@ -28,7 +28,7 @@ final class TypeErrors {
             if (type.isRecordType()) {
                 for (RecordComponent component : type.getRawClass().getRecordComponents()) {
                     if (component.getName().equalsIgnoreCase(segment)) {
-                        return new Target(GoJson.MAPPER.constructType(component.getGenericType()), declaredName(component));
+                        return new Target(Json.MAPPER.constructType(component.getGenericType()), declaredName(component));
                     }
                 }
                 return null;
@@ -92,7 +92,7 @@ final class TypeErrors {
 
     private static String timeError(String text) {
         try {
-            GoJson.parseTime(text);
+            Json.parseTime(text);
             return "invalid time";
         } catch (IllegalArgumentException e) {
             return e.getMessage();

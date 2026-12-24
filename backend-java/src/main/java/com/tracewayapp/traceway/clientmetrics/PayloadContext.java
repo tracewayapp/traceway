@@ -29,14 +29,14 @@ record PayloadContext(Map<String, String> resource, double weight, Duration cloc
             resource.put("server_name", service);
         }
         double weight = 1;
-        Double rate = GoFloat.parse(attributes.getOrDefault("traceway.sample_rate", ""));
+        Double rate = GoFloat.tryParse(attributes.getOrDefault("traceway.sample_rate", ""));
         if (rate != null && rate > 0 && rate < 1) {
             weight = Math.min(1 / rate, MAX_WEIGHT);
         }
         // A device clock can be hours off. The payload says when the device sent it, by its own clock, so the difference to
         // the receive time corrects every sample.
         Duration offset = Duration.ZERO;
-        Double sentAt = GoFloat.parse(attributes.getOrDefault("traceway.sent_at", ""));
+        Double sentAt = GoFloat.tryParse(attributes.getOrDefault("traceway.sent_at", ""));
         if (sentAt != null && sentAt > 0) {
             offset = Duration.between(Instant.ofEpochMilli(sentAt.longValue()), now);
         }
@@ -63,7 +63,7 @@ record PayloadContext(Map<String, String> resource, double weight, Duration cloc
                 case STRING_VALUE -> out.put(attribute.getKey(), attribute.getValue().getStringValue());
                 case BOOL_VALUE -> out.put(attribute.getKey(), Boolean.toString(attribute.getValue().getBoolValue()));
                 case INT_VALUE -> out.put(attribute.getKey(), Long.toString(attribute.getValue().getIntValue()));
-                case DOUBLE_VALUE -> out.put(attribute.getKey(), GoFloat.formatF(attribute.getValue().getDoubleValue()));
+                case DOUBLE_VALUE -> out.put(attribute.getKey(), GoFloat.f(attribute.getValue().getDoubleValue()));
                 default -> { }
             }
         }

@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.monitors.browser;
 
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 
 import java.io.IOException;
 import java.util.List;
@@ -25,7 +25,7 @@ record PlaywrightReport(List<Suite> suites, List<Failure> errors, Stats stats) {
     record Summary(boolean passed, double durationMs, String error, String screenshot) {}
 
     static Summary read(byte[] json) throws IOException {
-        PlaywrightReport report = GoJson.decode(json, PlaywrightReport.class);
+        PlaywrightReport report = Json.decode(json, PlaywrightReport.class);
         double duration = report.stats == null ? 0 : report.stats.duration;
         Reading reading = new Reading();
         orEmpty(report.suites).forEach(reading::suite);

@@ -6,7 +6,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.GoFormat;
@@ -51,7 +51,7 @@ public final class SavedFilterController {
     public void list(Ctx c) {
         String page = c.query("page");
         requirePage(page, 400);
-        c.json(200, GoJson.h("data", listed(c, AuthContext.projectId(c), page)));
+        c.json(200, Json.h("data", listed(c, AuthContext.projectId(c), page)));
     }
 
     private List<SavedFilter.Listed> listed(Ctx c, UUID projectId, String page) {
@@ -93,7 +93,7 @@ public final class SavedFilterController {
     public void delete(Ctx c) {
         SavedFilter filter = find(c, id(c));
         Failed.to("delete saved filter", () -> savedFilterRepository.delete(Db.tx(c), filter.projectId(), filter.id()));
-        c.json(200, GoJson.object());
+        c.json(200, Json.object());
     }
 
     private static Instant now() {

@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.telemetry.histogram;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.GoMath;
 
 import java.io.IOException;
@@ -52,7 +52,7 @@ public final class Histogram {
         h.zero = zero;
         h.weightSquares = weightSquares;
         if (buckets != null && !buckets.isEmpty()) {
-            Map<Integer, Double> stored = GoJson.decode(buckets.getBytes(StandardCharsets.UTF_8), new TypeReference<Map<Integer, Double>>() {});
+            Map<Integer, Double> stored = Json.decode(buckets.getBytes(StandardCharsets.UTF_8), new TypeReference<Map<Integer, Double>>() {});
             if (stored != null) {
                 h.buckets.putAll(stored);
             }
@@ -377,6 +377,6 @@ public final class Histogram {
     public String encodeBuckets() {
         Map<String, Double> out = new TreeMap<>();
         buckets.forEach((index, n) -> out.put(index.toString(), n));
-        return GoJson.encodeString(out);
+        return Json.encodeString(out);
     }
 }

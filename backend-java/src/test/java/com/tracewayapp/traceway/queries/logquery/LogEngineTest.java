@@ -12,7 +12,7 @@ import com.tracewayapp.traceway.queries.promql.engine.FloatPoints;
 import com.tracewayapp.traceway.queries.promql.engine.QueryValue;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;

@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.agentauth.sso;
 
 import jakarta.inject.Inject;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -25,14 +25,14 @@ public interface OAuthSessionRepository {
         @Override
         public Optional<byte[]> find(Handle tx, String id, Instant now) {
             return tx.createQuery("SELECT data FROM oauth_sessions WHERE id = :id AND expires_at > :now")
-                    .bind("id", id).bind("now", GoJson.formatTime(now)).mapTo(byte[].class).findFirst();
+                    .bind("id", id).bind("now", Json.formatTime(now)).mapTo(byte[].class).findFirst();
         }
 
         @Override
         public void save(Handle tx, String id, byte[] data, Instant expiresAt) {
             delete(tx, id);
             tx.createUpdate("INSERT INTO oauth_sessions (id, data, expires_at) VALUES (:id, :data, :expires_at)")
-                    .bind("id", id).bind("data", data).bind("expires_at", GoJson.formatTime(expiresAt)).execute();
+                    .bind("id", id).bind("data", data).bind("expires_at", Json.formatTime(expiresAt)).execute();
         }
 
         @Override
@@ -43,7 +43,7 @@ public interface OAuthSessionRepository {
         @Override
         public int pruneExpired(Handle tx, Instant now) {
             return tx.createUpdate("DELETE FROM oauth_sessions WHERE expires_at < :cutoff")
-                    .bind("cutoff", GoJson.formatTime(now)).execute();
+                    .bind("cutoff", Json.formatTime(now)).execute();
         }
     }
 }

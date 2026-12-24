@@ -6,7 +6,7 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
@@ -153,7 +153,7 @@ final class EndpointController {
         SetSlowEndpointRequest request = Bodies.bind(c, SetSlowEndpointRequest.class);
         if (request != null) {
             endpointReads.setSlowThreshold(AuthContext.projectId(c), request.endpoint, request.offsetMs, request.reason);
-            c.json(200, GoJson.h("offsetMs", request.offsetMs));
+            c.json(200, Json.h("offsetMs", request.offsetMs));
         }
     }
 

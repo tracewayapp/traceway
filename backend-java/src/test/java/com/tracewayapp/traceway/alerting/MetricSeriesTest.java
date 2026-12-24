@@ -11,7 +11,7 @@ import com.tracewayapp.traceway.alerting.AlertModels.NotificationRule;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleFiring;
 import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -53,7 +53,7 @@ class MetricSeriesTest {
     private void insert(double value, String tags, int minutesAgo) {
         db.telemetry().useHandle(h -> h.execute("INSERT INTO metric_points (project_id, name, value, tags, recorded_at)"
                 + " VALUES (?, ?, ?, ?, ?)", server.project.toString(), "radius.freshness", value, tags,
-                GoJson.formatTime(Instant.now().minus(Duration.ofMinutes(minutesAgo)))));
+                Json.formatTime(Instant.now().minus(Duration.ofMinutes(minutesAgo)))));
     }
 
     private void report(String site, double value, int minutesAgo) {

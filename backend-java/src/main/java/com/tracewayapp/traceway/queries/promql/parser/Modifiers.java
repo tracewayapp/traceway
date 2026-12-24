@@ -5,8 +5,8 @@ import com.tracewayapp.traceway.queries.promql.parser.Expr.MatrixSelector;
 import com.tracewayapp.traceway.queries.promql.parser.Expr.NumberLiteral;
 import com.tracewayapp.traceway.queries.promql.parser.Expr.Subquery;
 import com.tracewayapp.traceway.queries.promql.parser.Expr.VectorSelector;
-import com.tracewayapp.traceway.queries.text.GoFloat;
-import com.tracewayapp.traceway.queries.text.GoMath;
+import com.tracewayapp.traceway.util.GoFloat;
+import com.tracewayapp.traceway.util.GoMath;
 
 /** Applies {@code offset}, {@code @}, {@code anchored} and {@code smoothed} to the selector or subquery before them. */
 final class Modifiers {

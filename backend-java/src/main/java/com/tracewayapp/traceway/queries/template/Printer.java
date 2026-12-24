@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.queries.template;
 
 import com.tracewayapp.traceway.queries.text.GoDuration;
-import com.tracewayapp.traceway.queries.text.GoFloat;
+import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.math.BigInteger;
 import java.time.DayOfWeek;

@@ -27,8 +27,8 @@ import java.util.function.IntFunction;
  * Everything an {@link Extension} can add to the server. Hooks that get a transaction write in it, so their rows appear
  * together with what they belong to, or not at all.
  *
- * <p>Handlers use the server's own middleware: {@code AppAuth.USE_APP_AUTH} for a signed-in user, {@code Access} for roles and
- * {@code Transactional.TRANSACTIONAL} for a transaction around the request.
+ * <p>Handlers use the server's own middleware: {@code AppAuth::authenticate} for a signed-in user, {@code Access} for roles and
+ * {@code Transactional::handle} for a transaction around the request.
  */
 public final class Extensions {
     private final List<Consumer<Router.Group>> routes = new ArrayList<>();

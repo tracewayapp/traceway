@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 public final class Failed {
     private Failed() {}
 
-    /** Runs a step whose errors read {@code failed to <step>: <error>}. A {@link Refusal} passes unchanged. */
+    /** Runs a step whose errors read {@code failed to <step>: <error>}. A {@link HttpException} passes unchanged. */
     public static <T> T to(String step, Supplier<T> work) {
         return named("failed to " + step, work);
     }
@@ -29,11 +29,11 @@ public final class Failed {
         }
     }
 
-    /** A {@link Refusal} and a passed deadline are for a caller that answers them, not failures. */
+    /** A {@link HttpException} and a passed deadline are for a caller that answers them, not failures. */
     private static <T> T named(String what, Supplier<T> work) {
         try {
             return work.get();
-        } catch (Refusal | DeadlineExceededException e) {
+        } catch (HttpException | DeadlineExceededException e) {
             throw e;
         } catch (RuntimeException e) {
             throw at(what, e);

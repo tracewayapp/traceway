@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors.api;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
@@ -119,7 +120,7 @@ public final class IncidentController {
         CheckIncident saved = findIncident(c, tx, organizationId);
         validateTitle(request.title(), saved.manual());
         if (!saved.manual() && request.changesTimes()) {
-            throw Refusal.invalid("Start and resolve times of auto-detected incidents are managed by the monitor.");
+            throw HttpException.invalid("Start and resolve times of auto-detected incidents are managed by the monitor.");
         }
         CheckIncidentRepository.get().updateTitle(tx, saved.id(), request.title());
 
@@ -149,7 +150,7 @@ public final class IncidentController {
         Handle tx = Db.tx(c);
         CheckIncident incident = findIncident(c, tx, organizationId);
         if (!incident.manual()) {
-            throw Refusal.invalid("Only manually recorded incidents can be deleted.");
+            throw HttpException.invalid("Only manually recorded incidents can be deleted.");
         }
         CheckIncidentRepository.get().deleteManual(tx, incident.id());
         refreshPages(c, organizationId);
@@ -164,11 +165,11 @@ public final class IncidentController {
         Handle tx = Db.tx(c);
         CheckIncident incident = findIncident(c, tx, organizationId);
         if (!IncidentUpdate.STATUSES.contains(request.status())) {
-            throw Refusal.invalid("Status must be one of investigating, identified, monitoring, update, resolved.");
+            throw HttpException.invalid("Status must be one of investigating, identified, monitoring, update, resolved.");
         }
         boolean resolves = request.status().equals(IncidentUpdate.RESOLVED) && incident.resolvedAt() == null;
         if (resolves && !incident.manual()) {
-            throw Refusal.invalid("Auto-detected incidents resolve when the monitor recovers.");
+            throw HttpException.invalid("Auto-detected incidents resolve when the monitor recovers.");
         }
         validateMessage(request.message());
 
@@ -189,7 +190,7 @@ public final class IncidentController {
         Handle tx = Db.tx(c);
         CheckIncident incident = findIncident(c, tx, organizationId);
         IncidentUpdateRepository.get().findById(tx, updateId).filter(update -> update.incidentId() == incident.id())
-                .orElseThrow(() -> Refusal.notFound("Incident update not found"));
+                .orElseThrow(() -> HttpException.notFound("Incident update not found"));
         IncidentUpdateRepository.get().delete(tx, updateId);
         refreshPages(c, organizationId);
         c.json(200, Map.of("deleted", true));
@@ -199,41 +200,41 @@ public final class IncidentController {
 
     private static StatusPage findPage(Handle tx, int id, int organizationId) {
         return StatusPageRepository.get().findByIdForOrganization(tx, id, organizationId)
-                .orElseThrow(() -> Refusal.notFound("Status page not found"));
+                .orElseThrow(() -> HttpException.notFound("Status page not found"));
     }
 
     private static CheckIncident findIncident(Ctx c, Handle tx, int organizationId) {
         return CheckIncidentRepository.get().findByIdInOrganization(tx, Requests.id(c, "incidentId", "Invalid incident id"), organizationId)
-                .orElseThrow(() -> Refusal.notFound("Incident not found"));
+                .orElseThrow(() -> HttpException.notFound("Incident not found"));
     }
 
     private static void validateTitle(String title, boolean required) {
         if (required && title.isEmpty()) {
-            throw Refusal.invalid("Title is required.");
+            throw HttpException.invalid("Title is required.");
         }
         if (Requests.characters(title) > MAX_TITLE) {
-            throw Refusal.invalid("Title must be 200 characters or fewer.");
+            throw HttpException.invalid("Title must be 200 characters or fewer.");
         }
     }
 
     private static void validateMessage(String message) {
         if (Requests.characters(message) > MAX_MESSAGE) {
-            throw Refusal.invalid("Message must be 2000 characters or fewer.");
+            throw HttpException.invalid("Message must be 2000 characters or fewer.");
         }
     }
 
     private static void validateOrder(Instant startedAt, Instant resolvedAt) {
         if (resolvedAt != null && resolvedAt.isBefore(startedAt)) {
-            throw Refusal.invalid("Resolved at must not be before started at.");
+            throw HttpException.invalid("Resolved at must not be before started at.");
         }
     }
 
     private static Instant startTime(String s) {
-        return Requests.time(s, Refusal.invalid("Started at must be an RFC 3339 timestamp."));
+        return Requests.time(s, HttpException.invalid("Started at must be an RFC 3339 timestamp."));
     }
 
     private static Instant endTime(String s) {
-        return Requests.time(s, Refusal.invalid("Resolved at must be an RFC 3339 timestamp."));
+        return Requests.time(s, HttpException.invalid("Resolved at must be an RFC 3339 timestamp."));
     }
 
     /** An incident can be on any page of the organization, so all of them are rebuilt. */

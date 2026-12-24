@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.metrics;
 
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.OmitEmpty;
@@ -67,20 +67,20 @@ public record MetricQueryRequest(@Required @Min(1) List<Item> queries, @Required
     static void requireRange(Instant from, Instant to) {
         String problem = rangeProblem(from, to);
         if (problem != null) {
-            throw new Refusal(422, problem);
+            throw HttpException.invalid(problem);
         }
     }
 
     static void requireFewFilters(Map<String, String> tagFilters) {
         if (tagFilters != null && tagFilters.size() > MAX_TAG_FILTERS) {
-            throw new Refusal(422, "a maximum of " + MAX_TAG_FILTERS + " tag filters can be applied per query");
+            throw HttpException.invalid("a maximum of " + MAX_TAG_FILTERS + " tag filters can be applied per query");
         }
     }
 
     /** The request with its bucket size settled, or the refusal of one that cannot be answered. */
     MetricQueryRequest checked() {
         if (queries.size() > MAX_QUERIES) {
-            throw new Refusal(422, "a maximum of " + MAX_QUERIES + " queries can be requested at once");
+            throw HttpException.invalid("a maximum of " + MAX_QUERIES + " queries can be requested at once");
         }
         requireRange(from, to);
         List<Item> items = queries.stream().map(q -> q == null ? Item.EMPTY : q).toList();
@@ -93,16 +93,16 @@ public record MetricQueryRequest(@Required @Min(1) List<Item> queries, @Required
         if (WidgetQueries.isQuerySource(q.type)) {
             String problem = WidgetQueries.validate(q.type, q.query);
             if (!problem.isEmpty()) {
-                throw new Refusal(422, problem);
+                throw HttpException.invalid(problem);
             }
             return;
         }
         if (q.name.isEmpty()) {
-            throw new Refusal(422, "every query needs a metric name");
+            throw HttpException.invalid("every query needs a metric name");
         }
         if (!q.aggregation.isEmpty() && !POINT_AGGREGATIONS.contains(q.aggregation)
                 && !HistogramAggregation.isHistogramOnly(q.aggregation)) {
-            throw new Refusal(422, "unknown aggregation " + GoQuote.quote(q.aggregation)
+            throw HttpException.invalid("unknown aggregation " + GoQuote.quote(q.aggregation)
                     + "; use one of avg, min, max, sum, count, last, rate, p50, p75, p90, p95, p99, good_ratio");
         }
     }
@@ -114,7 +114,7 @@ public record MetricQueryRequest(@Required @Min(1) List<Item> queries, @Required
             minutes = ChartIntervals.minutesFor(range);
         }
         if (minutes > MAX_INTERVAL_MINUTES) {
-            throw new Refusal(422, "intervalMinutes must be at most " + MAX_INTERVAL_MINUTES);
+            throw HttpException.invalid("intervalMinutes must be at most " + MAX_INTERVAL_MINUTES);
         }
         return Math.max(minutes, ChartIntervals.smallest(range, MetricReads.MAX_BUCKETS));
     }

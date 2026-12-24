@@ -13,7 +13,7 @@ import com.tracewayapp.traceway.dashboards.grafana.GrafanaConverter.Converted;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
@@ -48,10 +48,10 @@ final class TransferController {
     static void exportOrganization(Ctx c) {
         Integer organizationId = GoFormat.atoi(c.query("organizationId"));
         if (organizationId == null) {
-            throw new Refusal(400, "organizationId query param is required");
+            throw HttpException.badRequest("organizationId query param is required");
         }
         if (DashboardAccess.organizationRole(c, organizationId).isEmpty()) {
-            throw new Refusal(404, "Organization not found");
+            throw HttpException.notFound("Organization not found");
         }
         List<DashboardExport> dashboards = listed(Db.tx(c), organizationId).stream()
                 .map(TransferController::exported).toList();
@@ -70,7 +70,7 @@ final class TransferController {
         }
         boolean upsert = req.mode.equals("upsert");
         if (!upsert && !req.mode.isEmpty() && !req.mode.equals("create")) {
-            throw new Refusal(422, "mode must be \"create\" or \"upsert\".");
+            throw HttpException.invalid("mode must be \"create\" or \"upsert\".");
         }
         List<DashboardExport> docs = documents(req.data);
         requireAgentScope(c, req);
@@ -95,7 +95,7 @@ final class TransferController {
             BundleExport bundle = RawJson.decode(raw, BundleExport.class);
             if (bundle.dashboards() != null && !bundle.dashboards().isEmpty()) {
                 if (!Definitions.supportedVersion(bundle.schemaVersion())) {
-                    throw new Refusal(422, Definitions.VERSION_PROBLEM);
+                    throw HttpException.invalid(Definitions.VERSION_PROBLEM);
                 }
                 return bundle.dashboards();
             }
@@ -106,10 +106,10 @@ final class TransferController {
         try {
             doc = RawJson.decode(raw, DashboardExport.class);
         } catch (IOException e) {
-            throw new Refusal(422, "The file is not valid dashboard JSON.");
+            throw HttpException.invalid("The file is not valid dashboard JSON.");
         }
         if ((doc.widgets() == null || doc.widgets().isEmpty()) && GoStrings.trimSpace(doc.name()).isEmpty()) {
-            throw new Refusal(422, "The file contains no dashboards.");
+            throw HttpException.invalid("The file contains no dashboards.");
         }
         return List.of(doc);
     }
@@ -121,12 +121,12 @@ final class TransferController {
             return;
         }
         if (req.organizationId != null || req.applyToProjectIds != null) {
-            throw new Refusal(422, "Agent imports use the selected project's organization and apply only to that project;"
+            throw new HttpException(422, "Agent imports use the selected project's organization and apply only to that project;"
                     + " omit organizationId and applyToProjectIds.");
         }
         UUID projectId = Uuids.parse(c.query("projectId"));
         if (projectId == null) {
-            throw new Refusal(400, "projectId is required");
+            throw HttpException.badRequest("projectId is required");
         }
         DashboardAccess.requireProjectWrite(c, projectId);
     }
@@ -135,20 +135,20 @@ final class TransferController {
 
     private static Imported importOne(Ctx c, int organizationId, int number, DashboardExport doc, boolean upsert) {
         if (doc == null || !Definitions.supportedVersion(doc.schemaVersion())) {
-            throw new Refusal(422, "Dashboard " + number + ": "
+            throw HttpException.invalid("Dashboard " + number + ": "
                     + (doc == null ? "Name is required." : Definitions.VERSION_PROBLEM));
         }
         String name;
         try {
             name = DashboardAccess.validName(doc.name());
-        } catch (Refusal r) {
-            throw new Refusal(422, "Dashboard " + number + ": " + r.getMessage());
+        } catch (HttpException r) {
+            throw HttpException.invalid("Dashboard " + number + ": " + r.getMessage());
         }
         List<Widget> widgets;
         try {
             widgets = Definitions.withIds(Definitions.checked(doc.widgets() == null ? List.of() : doc.widgets()));
         } catch (InvalidWidgetException e) {
-            throw new Refusal(422, "Dashboard " + GoQuote.quote(name) + ": " + e.getMessage());
+            throw HttpException.invalid("Dashboard " + GoQuote.quote(name) + ": " + e.getMessage());
         }
         RawJson definition = Definitions.write(widgets);
 
@@ -185,7 +185,7 @@ final class TransferController {
         try {
             converted = GrafanaConverter.convert(req.grafana);
         } catch (IOException e) {
-            throw new Refusal(422, "The file is not a valid Grafana dashboard export.");
+            throw HttpException.invalid("The file is not a valid Grafana dashboard export.");
         }
         if (converted.widgets().isEmpty()) {
             throw refused("No panels could be converted from this Grafana dashboard.", converted);
@@ -207,7 +207,7 @@ final class TransferController {
         c.json(201, GoJson.h("dashboard", ListItem.of(dashboard), "warnings", converted.warnings()));
     }
 
-    private static Refusal refused(String message, Converted converted) {
-        return new Refusal(422, message, GoJson.h("error", message, "warnings", converted.warnings()));
+    private static HttpException refused(String message, Converted converted) {
+        return new HttpException(422, message, GoJson.h("error", message, "warnings", converted.warnings()));
     }
 }

@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors.api;
 
+import com.tracewayapp.traceway.http.HttpException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -17,7 +18,7 @@ class PostMortemTagsTest {
 
     @Test
     void refusesLongAndTooManyTags() {
-        assertThrows(Refusal.class, () -> PostMortemController.normalizeTags(List.of("x".repeat(60))));
-        assertThrows(Refusal.class, () -> PostMortemController.normalizeTags(IntStream.range(0, 21).mapToObj(i -> "tag" + i).toList()));
+        assertThrows(HttpException.class, () -> PostMortemController.normalizeTags(List.of("x".repeat(60))));
+        assertThrows(HttpException.class, () -> PostMortemController.normalizeTags(IntStream.range(0, 21).mapToObj(i -> "tag" + i).toList()));
     }
 }

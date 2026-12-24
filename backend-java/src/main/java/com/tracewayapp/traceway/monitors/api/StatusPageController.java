@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors.api;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.app.StatusDomains;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.auth.BearerIdentity;
@@ -119,7 +120,7 @@ public final class StatusPageController {
         StatusPage saved = lock(tx, id, organizationId);
         byte[] logo = readLogo(c);
         if (!LOGO_TYPES.contains(Sniff.contentType(logo))) {
-            throw Refusal.invalid("The logo must be a PNG or JPEG image.");
+            throw HttpException.invalid("The logo must be a PNG or JPEG image.");
         }
         String key = "statuspages/" + id + "/logo";
         ObjectStore.get().write(key, logo);
@@ -134,7 +135,7 @@ public final class StatusPageController {
         try {
             return c.body();
         } catch (IOException e) {
-            throw Refusal.invalid("The logo must be 1MB or smaller.");
+            throw HttpException.invalid("The logo must be 1MB or smaller.");
         }
     }
 
@@ -157,7 +158,7 @@ public final class StatusPageController {
             logo = null;
         }
         if (logo == null) {
-            throw Refusal.notFound("Not found");
+            throw HttpException.notFound("Not found");
         }
         c.header("Cache-Control", "public, max-age=300");
         c.data(200, Sniff.contentType(logo), logo);
@@ -177,48 +178,48 @@ public final class StatusPageController {
 
     private void validate(Handle tx, int organizationId, String requestHost, StatusPageRequest request) {
         if (request.name().isEmpty()) {
-            throw Refusal.invalid("Name is required.");
+            throw HttpException.invalid("Name is required.");
         }
         if (GoBytes.length(request.name()) > 200) {
-            throw Refusal.invalid("Name must be 200 characters or fewer.");
+            throw HttpException.invalid("Name must be 200 characters or fewer.");
         }
         if (!SLUG.matcher(request.slug()).matches()) {
-            throw Refusal.invalid("Slug must be 3-60 characters of lowercase letters, digits, and hyphens.");
+            throw HttpException.invalid("Slug must be 3-60 characters of lowercase letters, digits, and hyphens.");
         }
         if (request.checkIds().isEmpty()) {
-            throw Refusal.invalid("Select at least one check.");
+            throw HttpException.invalid("Select at least one check.");
         }
         if (request.checkIds().size() > MAX_CHECKS) {
-            throw Refusal.invalid("A status page can show at most 50 checks.");
+            throw HttpException.invalid("A status page can show at most 50 checks.");
         }
         if (GoBytes.length(request.description()) > 500) {
-            throw Refusal.invalid("Description must be 500 characters or fewer.");
+            throw HttpException.invalid("Description must be 500 characters or fewer.");
         }
         String domain = request.customDomain();
         if (!domain.isEmpty()) {
             if (!DOMAIN.matcher(domain).matches()) {
-                throw Refusal.invalid("Custom domain must be a bare hostname like status.example.com (no scheme or path).");
+                throw HttpException.invalid("Custom domain must be a bare hostname like status.example.com (no scheme or path).");
             }
             if (domain.equals(withoutPort(requestHost)) || domain.equals(dashboardHost)) {
-                throw Refusal.invalid("Custom domain must not be the host Traceway itself is served on.");
+                throw HttpException.invalid("Custom domain must not be the host Traceway itself is served on.");
             }
         }
         for (int checkId : request.checkIds()) {
             if (SyntheticCheckRepository.get().findByIdInOrganization(tx, checkId, organizationId).isEmpty()) {
-                throw Refusal.invalid("One of the selected checks does not belong to this organization.");
+                throw HttpException.invalid("One of the selected checks does not belong to this organization.");
             }
         }
     }
 
     private static void requireFreeSlug(Handle tx, String slug) {
         if (StatusPageRepository.get().findBySlug(tx, slug).isPresent()) {
-            throw Refusal.invalid("This slug is already taken.");
+            throw HttpException.invalid("This slug is already taken.");
         }
     }
 
     private static void requireFreeDomain(Handle tx, String domain, int ownId) {
         if (!domain.isEmpty() && StatusPageRepository.get().findByCustomDomain(tx, domain).filter(page -> page.id() != ownId).isPresent()) {
-            throw Refusal.invalid("This custom domain is already used by another status page.");
+            throw HttpException.invalid("This custom domain is already used by another status page.");
         }
     }
 
@@ -227,13 +228,13 @@ public final class StatusPageController {
         BearerIdentity identity = AuthContext.identity(c);
         if (expected.isEmpty()) {
             if (identity != null && identity.isAgent()) {
-                throw Refusal.invalid("expectedUpdatedAt is required for agent updates. Use updatedAt from the status page list.");
+                throw HttpException.invalid("expectedUpdatedAt is required for agent updates. Use updatedAt from the status page list.");
             }
             return;
         }
-        Instant read = Requests.time(expected, Refusal.invalid("expectedUpdatedAt must be an RFC3339 timestamp."));
+        Instant read = Requests.time(expected, HttpException.invalid("expectedUpdatedAt must be an RFC3339 timestamp."));
         if (!read.equals(saved.updatedAt())) {
-            throw new Refusal(409, "Status page changed since it was read. List status pages again and review the changes before saving.");
+            throw HttpException.conflict("Status page changed since it was read. List status pages again and review the changes before saving.");
         }
     }
 
@@ -251,8 +252,8 @@ public final class StatusPageController {
         return StatusPageRepository.get().findByIdForUpdate(tx, id, organizationId).orElseThrow(StatusPageController::notFound);
     }
 
-    private static Refusal notFound() {
-        return Refusal.notFound("Status page not found");
+    private static HttpException notFound() {
+        return HttpException.notFound("Status page not found");
     }
 
     private static String withoutPort(String host) {

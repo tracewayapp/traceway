@@ -61,14 +61,14 @@ public final class SdkConfigModule implements Module {
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
         SdkConfigController controller = new SdkConfigController(app.config().opampHeartbeatSeconds());
-        api.get("/sdk-config/rules", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, controller::listRules);
-        api.post("/sdk-config/rules", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, controller::createRule);
-        api.put("/sdk-config/rules/reorder", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, controller::reorderRules);
-        api.put("/sdk-config/rules/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, controller::updateRule);
-        api.delete("/sdk-config/rules/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, controller::deleteRule);
-        api.post("/sdk-config/preview", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, controller::preview);
-        api.get("/sdk-config/captures", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Transactional.TRANSACTIONAL, controller::listCaptures);
-        api.post("/sdk-config/captures", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, controller::createCapture);
-        api.delete("/sdk-config/captures/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, Transactional.TRANSACTIONAL, controller::cancelCapture);
+        api.get("/sdk-config/rules", AppAuth::authenticate, Access::requireProject, Transactional::handle, controller::listRules);
+        api.post("/sdk-config/rules", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, controller::createRule);
+        api.put("/sdk-config/rules/reorder", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, controller::reorderRules);
+        api.put("/sdk-config/rules/:id", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, controller::updateRule);
+        api.delete("/sdk-config/rules/:id", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, controller::deleteRule);
+        api.post("/sdk-config/preview", AppAuth::authenticate, Access::requireProject, Transactional::handle, controller::preview);
+        api.get("/sdk-config/captures", AppAuth::authenticate, Access::requireProject, Transactional::handle, controller::listCaptures);
+        api.post("/sdk-config/captures", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, controller::createCapture);
+        api.delete("/sdk-config/captures/:id", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, controller::cancelCapture);
     }
 }

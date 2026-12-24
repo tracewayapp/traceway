@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.dashboards.Definitions.InvalidWidgetException;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
@@ -40,7 +40,7 @@ final class WidgetController {
         Dashboard dashboard = DashboardAccess.writable(c);
         Definition definition = Definitions.stored(dashboard);
         if (definition.widgets().size() >= Definitions.MAX_WIDGETS) {
-            throw new Refusal(422, Definitions.TOO_MANY_WIDGETS);
+            throw HttpException.invalid(Definitions.TOO_MANY_WIDGETS);
         }
         Widget widget = draft.withId(Definitions.newWidgetId(
                 definition.widgets().stream().map(Widget::id).collect(Collectors.toSet())));
@@ -85,10 +85,10 @@ final class WidgetController {
         }
         String title = GoStrings.trimSpace(req.title);
         if (title.isEmpty()) {
-            throw new Refusal(422, "Title is required.");
+            throw HttpException.invalid("Title is required.");
         }
         if (!Definitions.isWidgetType(type)) {
-            throw new Refusal(422, Definitions.WIDGET_TYPE_PROBLEM);
+            throw HttpException.invalid(Definitions.WIDGET_TYPE_PROBLEM);
         }
         return new Widget("", title, type, config);
     }
@@ -97,14 +97,14 @@ final class WidgetController {
         try {
             Definitions.checkConfig(type, config == null ? new RawJson("") : config);
         } catch (InvalidWidgetException e) {
-            throw new Refusal(422, e.getMessage());
+            throw HttpException.invalid(e.getMessage());
         }
     }
 
     static int find(Ctx c, Definition definition) {
         int index = definition.find(c.param("wid"));
         if (index < 0) {
-            throw new Refusal(404, "Widget not found");
+            throw HttpException.notFound("Widget not found");
         }
         return index;
     }

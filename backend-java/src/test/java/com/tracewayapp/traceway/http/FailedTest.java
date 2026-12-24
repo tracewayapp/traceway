@@ -19,8 +19,8 @@ class FailedTest {
 
     @Test
     void anAnswerForTheCallerStaysOne() {
-        Refusal refusal = new Refusal(404, "Dashboard not found");
-        assertSame(refusal, assertThrows(Refusal.class, () -> Failed.to("load dashboard", () -> {
+        HttpException refusal = HttpException.notFound("Dashboard not found");
+        assertSame(refusal, assertThrows(HttpException.class, () -> Failed.to("load dashboard", () -> {
             throw refusal;
         })));
     }

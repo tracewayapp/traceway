@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.metrics;
 
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.Uuids;
 import java.time.Duration;
@@ -22,7 +22,7 @@ public final class MetricsController {
     private static Tiles tiles(Ctx c, OffsetDateTime at) {
         UUID projectId = Uuids.parse(c.query("projectId"));
         if (projectId == null) {
-            throw new Refusal(400, "Invalid project ID");
+            throw HttpException.badRequest("Invalid project ID");
         }
         Instant now = at.toInstant();
         return new Tiles(new Window(projectId, MetricDiscoveryController.time(c.query("fromDate"), now.minus(Duration.ofHours(24))),

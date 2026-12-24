@@ -10,7 +10,7 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -64,21 +64,21 @@ public final class SloController {
 
     private static void refuse(boolean condition, String message) {
         if (condition) {
-            throw new Refusal(422, message);
+            throw HttpException.invalid(message);
         }
     }
 
     private static int id(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null || id < 1) {
-            throw new Refusal(400, "Invalid SLO id");
+            throw HttpException.badRequest("Invalid SLO id");
         }
         return id;
     }
 
     private static Slo find(Ctx c, int id) {
         return Failed.to("load SLO", () -> SloRepository.get().findByIdForProject(Db.tx(c), id, AuthContext.projectId(c)))
-                .orElseThrow(() -> new Refusal(404, "SLO not found"));
+                .orElseThrow(() -> HttpException.notFound("SLO not found"));
     }
 
     /** The alert rules that watch an objective. */
@@ -182,7 +182,7 @@ public final class SloController {
         try {
             return GoJson.parseTime(value).toInstant();
         } catch (IllegalArgumentException e) {
-            throw new Refusal(400, "Invalid " + name);
+            throw HttpException.badRequest("Invalid " + name);
         }
     }
 
@@ -203,9 +203,9 @@ public final class SloController {
             events = ClientWatch.reads(c, Interruption.untilCanceled(), () -> slices(Slo.draft(projectId, sli, to), from, to)).stream()
                     .map(slice -> new Events(slice.good(), slice.total())).reduce(new Events(0, 0), Events::plus);
         } catch (SliQuery.ProblemException e) {
-            throw new Refusal(422, e.getMessage());
+            throw HttpException.invalid(e.getMessage());
         } catch (DeadlineExceededException e) {
-            throw new Refusal(504, "SLO preview timed out.");
+            throw new HttpException(504, "SLO preview timed out.");
         } catch (RuntimeException e) {
             throw Failed.at("failed to preview SLO", e);
         }

@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.slo;
 
 import com.tracewayapp.traceway.clientmetrics.Metric.Shape;
 import com.tracewayapp.traceway.clientmetrics.MetricCatalog;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.store.SyntheticCheckRepository;
 import com.tracewayapp.traceway.util.GoStrings;
@@ -25,8 +25,8 @@ record SliDefinition(String kind, RawJson config, int bucketMinutes) {
     private static final Set<String> AGGREGATIONS = Set.of("avg", "min", "max", "sum", "last", SliConfig.Metric.DISTRIBUTION);
     private static final Set<String> OPERATORS = Set.of("gt", "gte", "lt", "lte");
 
-    private static Refusal refused(String message) {
-        return new Refusal(422, message);
+    private static HttpException refused(String message) {
+        return HttpException.invalid(message);
     }
 
     /**
@@ -63,7 +63,7 @@ record SliDefinition(String kind, RawJson config, int bucketMinutes) {
         try {
             return equals(checked(null, stored.projectId(), stored.sliKind(), stored.sliConfig(), stored.bucketMinutes()))
                     && bucketMinutes == stored.bucketMinutes();
-        } catch (Refusal e) {
+        } catch (HttpException e) {
             return false;
         }
     }

@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.GoUrl;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -61,7 +61,7 @@ public final class SavedFilterController {
         UUID projectId = AuthContext.projectId(c);
         List<SavedFilter.Listed> existing = listed(c, projectId, req.page);
         if (existing.size() >= MAX_PER_PAGE) {
-            throw new Refusal(422, "A project can have at most 100 saved filters per page");
+            throw HttpException.invalid("A project can have at most 100 saved filters per page");
         }
         requireFreeName(existing, name, 0);
         Instant now = now();
@@ -101,29 +101,29 @@ public final class SavedFilterController {
     private static int id(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            throw new Refusal(400, "Invalid saved filter id");
+            throw HttpException.badRequest("Invalid saved filter id");
         }
         return id;
     }
 
     private static SavedFilter find(Ctx c, int id) {
         return Failed.to("load saved filter", () -> SavedFilterRepository.get().find(Db.tx(c), AuthContext.projectId(c), id))
-                .orElseThrow(() -> new Refusal(404, "Saved filter not found"));
+                .orElseThrow(() -> HttpException.notFound("Saved filter not found"));
     }
 
     private static void requirePage(String page, int status) {
         if (!PAGE_PARAMS.containsKey(page)) {
-            throw new Refusal(status, "page must be logs or spans");
+            throw new HttpException(status, "page must be logs or spans");
         }
     }
 
     private static String validName(String raw) {
         String name = GoStrings.trimSpace(raw);
         if (name.isEmpty()) {
-            throw new Refusal(422, "Name is required");
+            throw HttpException.invalid("Name is required");
         }
         if (GoFormat.runeCount(name) > MAX_NAME_LENGTH) {
-            throw new Refusal(422, "Name must be at most 100 characters");
+            throw HttpException.invalid("Name must be at most 100 characters");
         }
         return name;
     }
@@ -131,7 +131,7 @@ public final class SavedFilterController {
     /** Ignoring case, so "Slow requests" and "slow requests" cannot both appear in the menu. */
     private static void requireFreeName(List<SavedFilter.Listed> existing, String name, int exceptId) {
         if (existing.stream().anyMatch(f -> f.id() != exceptId && f.name().equalsIgnoreCase(name))) {
-            throw new Refusal(422, "A saved filter with this name already exists");
+            throw HttpException.invalid("A saved filter with this name already exists");
         }
     }
 
@@ -148,11 +148,11 @@ public final class SavedFilterController {
             }
         });
         if (kept.isEmpty()) {
-            throw new Refusal(422, "There is nothing to save: add a filter, a search or a chart first");
+            throw HttpException.invalid("There is nothing to save: add a filter, a search or a chart first");
         }
         String query = GoUrl.encodeQuery(kept);
         if (query.length() > MAX_QUERY_LENGTH) {
-            throw new Refusal(422, "These filters are too long to save (at most 8 KB)");
+            throw HttpException.invalid("These filters are too long to save (at most 8 KB)");
         }
         return query;
     }
@@ -166,6 +166,6 @@ public final class SavedFilterController {
         } catch (GoUrl.EscapeException e) {
             // Refused below.
         }
-        throw new Refusal(422, "Query is not a valid URL query string");
+        throw HttpException.invalid("Query is not a valid URL query string");
     }
 }

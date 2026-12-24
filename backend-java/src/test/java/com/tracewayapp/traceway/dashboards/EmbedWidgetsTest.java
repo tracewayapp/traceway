@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.metrics.MetricQueryRequest;
 import com.tracewayapp.traceway.metrics.MetricQueryRequest.Item;
@@ -73,7 +73,7 @@ class EmbedWidgetsTest {
 
     @Test
     void theMetricNameIsNoFilter() {
-        Refusal refusal = assertThrows(Refusal.class,
+        HttpException refusal = assertThrows(HttpException.class,
                 () -> EmbedView.checked(null, null, Map.of("__name__", "secret"), List.of()));
         assertTrue(refusal.getMessage().contains("__name__"));
     }
@@ -88,15 +88,15 @@ class EmbedWidgetsTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "0m", "-1h", "week", "732d", "999999999999999999999d"})
     void otherTimeframesAreRefused(String timeframe) {
-        assertThrows(Refusal.class, () -> EmbedView.checked(null, null, null, List.of(timeframe)));
+        assertThrows(HttpException.class, () -> EmbedView.checked(null, null, null, List.of(timeframe)));
     }
 
     @Test
     void oneRangeOnly() {
         Instant now = Instant.now();
-        assertThrows(Refusal.class, () -> EmbedView.checked(now.minusSeconds(60), now, null, List.of("7d")));
-        assertThrows(Refusal.class, () -> EmbedView.checked(null, null, null, List.of("1h", "2h")));
-        assertThrows(Refusal.class, () -> EmbedView.checked(now.minusSeconds(60), null, null, List.of()));
-        assertThrows(Refusal.class, () -> EmbedView.checked(now, now.minusSeconds(60), null, List.of()));
+        assertThrows(HttpException.class, () -> EmbedView.checked(now.minusSeconds(60), now, null, List.of("7d")));
+        assertThrows(HttpException.class, () -> EmbedView.checked(null, null, null, List.of("1h", "2h")));
+        assertThrows(HttpException.class, () -> EmbedView.checked(now.minusSeconds(60), null, null, List.of()));
+        assertThrows(HttpException.class, () -> EmbedView.checked(now, now.minusSeconds(60), null, List.of()));
     }
 }

@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors.api;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.binding.Binder;
@@ -9,7 +10,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.regex.Pattern;
 
-/** Reading paths, bodies and times; what cannot be read is a {@link Refusal}. */
+/** Reading paths, bodies and times; what cannot be read is a {@link HttpException}. */
 final class Requests {
     private Requests() {}
 
@@ -26,7 +27,7 @@ final class Requests {
         } catch (NumberFormatException e) {
             // Refused below.
         }
-        throw Refusal.badRequest(message);
+        throw HttpException.badRequest(message);
     }
 
     static int organizationId(Ctx c) {
@@ -38,12 +39,12 @@ final class Requests {
             return c.bindJson(type);
         } catch (Binder.BindException e) {
             BodyErrors.Rejection unread = BodyErrors.classify(e);
-            throw unread == null ? Refusal.badRequest("Invalid request body") : new Refusal(unread.status(), unread.message());
+            throw unread == null ? HttpException.badRequest("Invalid request body") : new HttpException(unread.status(), unread.message());
         }
     }
 
     /** {@code time.Parse(time.RFC3339, s)}, or the refusal. */
-    static Instant time(String s, Refusal otherwise) {
+    static Instant time(String s, HttpException otherwise) {
         if (RFC3339.matcher(s).matches()) {
             try {
                 return GoJson.parseTime(s.replace(',', '.')).toInstant();
@@ -58,8 +59,8 @@ final class Requests {
     record Range(Instant from, Instant to) {
         static Range of(String from, String to) {
             Instant now = Instant.now();
-            return new Range(from.isEmpty() ? now.minus(Duration.ofHours(24)) : time(from, Refusal.badRequest("Invalid fromDate")),
-                    to.isEmpty() ? now : time(to, Refusal.badRequest("Invalid toDate")));
+            return new Range(from.isEmpty() ? now.minus(Duration.ofHours(24)) : time(from, HttpException.badRequest("Invalid fromDate")),
+                    to.isEmpty() ? now : time(to, HttpException.badRequest("Invalid toDate")));
         }
     }
 

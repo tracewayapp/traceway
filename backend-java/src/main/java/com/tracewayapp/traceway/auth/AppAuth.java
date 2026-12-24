@@ -5,7 +5,6 @@ import com.tracewayapp.traceway.accounts.PersonalAccessTokenRepository;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.middleware.Bodies;
 
 import java.time.Duration;
@@ -24,7 +23,7 @@ public final class AppAuth {
     /** An unscoped JWT that lives this long or less predates scopes and is held to read access. */
     static final Duration LEGACY_AGENT_TOKEN_LIFETIME = Duration.ofHours(1);
 
-    public static final Handler USE_APP_AUTH = c -> {
+    public static void authenticate(Ctx c) throws Exception {
         c.limitBody(Bodies.MAX_TRANSACTIONAL_BODY_BYTES);
         String header = c.header("Authorization");
         if (!header.startsWith("Bearer ")) {
@@ -50,7 +49,7 @@ public final class AppAuth {
             return;
         }
         c.next();
-    };
+    }
 
     /** {@code AuthenticateBearer}: null for an invalid credential. Also used by the MCP mounts. */
     public static BearerIdentity authenticateBearer(String token) {

@@ -8,7 +8,7 @@ import com.tracewayapp.traceway.dashboards.TemplateInstaller.InvalidTemplateExce
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.Project;
@@ -49,7 +49,7 @@ final class TemplateController {
         Handle tx = Db.tx(c);
         DashboardTemplate template = Failed.to("find dashboard template",
                         () -> DashboardTemplateRepository.get().findByKey(tx, c.param("key")))
-                .orElseThrow(() -> new Refusal(404, "Template not found"));
+                .orElseThrow(() -> HttpException.notFound("Template not found"));
         int organizationId = DashboardAccess.targetOrganization(c, req.organizationId);
         DashboardAccess.requireOrganizationWrite(c, organizationId);
         Dashboard dashboard = TemplateInstaller.install(tx, template, organizationId, DashboardAccess.createdBy(c), "");
@@ -62,16 +62,16 @@ final class TemplateController {
         UUID projectId = AuthContext.projectId(c);
         if (!Failed.to("list dashboard assignments", () -> DashboardRepository.get().findAssignmentsByProject(tx, projectId))
                 .isEmpty()) {
-            throw new Refusal(422, "Project already has dashboards.");
+            throw HttpException.invalid("Project already has dashboards.");
         }
         Project project = Failed.to("find project", () -> ProjectRepository.get().findById(tx, projectId)).orElse(null);
         if (project == null || project.organizationId() == null) {
-            throw new Refusal(422, "Project has no organization.");
+            throw HttpException.invalid("Project has no organization.");
         }
         DashboardAccess.requireOrganizationWrite(c, project.organizationId());
         String key = TemplateInstaller.defaultTemplate(project.framework());
         if (key == null) {
-            throw new Refusal(422, "No default dashboards are available for this project's framework.");
+            throw HttpException.invalid("No default dashboards are available for this project's framework.");
         }
         List<ListItem> items = new ArrayList<>();
         DashboardTemplate template = Failed.to("find dashboard template " + key,

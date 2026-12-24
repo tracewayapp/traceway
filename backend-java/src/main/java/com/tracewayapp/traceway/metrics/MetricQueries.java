@@ -4,7 +4,7 @@ import com.tracewayapp.traceway.clientmetrics.Metric;
 import com.tracewayapp.traceway.clientmetrics.MetricCatalog;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.ingest.ClientSide;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
@@ -67,19 +67,19 @@ public final class MetricQueries {
         this.window = new Window(projectId, request.from(), request.to());
     }
 
-    /** Throws a {@link Refusal} for what the user can change. */
+    /** Throws a {@link HttpException} for what the user can change. */
     public static Response run(Ctx c, UUID projectId, MetricQueryRequest request, boolean hideQueryText) {
         MetricQueryRequest checked;
         try {
             checked = request.checked();
-        } catch (Refusal r) {
-            throw hideQueryText ? new Refusal(r.status(), HIDDEN_PROBLEM) : r;
+        } catch (HttpException r) {
+            throw hideQueryText ? new HttpException(r.status(), HIDDEN_PROBLEM) : r;
         }
         MetricQueries queries = new MetricQueries(projectId, checked, hideQueryText);
         try {
             return ClientWatch.reads(c, queries.interruption, queries::answer);
         } catch (DeadlineExceededException e) {
-            throw new Refusal(504, "metric query timed out after " + TIMEOUT.toSeconds()
+            throw new HttpException(504, "metric query timed out after " + TIMEOUT.toSeconds()
                     + "s; narrow the time range or send fewer queries");
         }
     }
@@ -111,7 +111,7 @@ public final class MetricQueries {
                 request.from(), request.to(), request.intervalMinutes(), q.instant(), request.wholeRange(), hideQueryText,
                 interruption));
         if (result.failed()) {
-            throw new Refusal(result.status(), hideQueryText && result.status() == 422 ? HIDDEN_PROBLEM : result.problem());
+            throw new HttpException(result.status(), hideQueryText && result.status() == 422 ? HIDDEN_PROBLEM : result.problem());
         }
         return new Result(hideQueryText ? LANGUAGES.get(q.type()) : q.query(), "", result.series(), result.truncated());
     }
@@ -126,7 +126,7 @@ public final class MetricQueries {
                     () -> distribution(q, aggregation, unit.isEmpty() && catalog != null ? catalog.unit() : unit, catalog));
         }
         if (HistogramAggregation.isHistogramOnly(aggregation)) {
-            throw new Refusal(422, aggregation + " needs a distribution metric, and " + q.name() + " is not one");
+            throw HttpException.invalid(aggregation + " needs a distribution metric, and " + q.name() + " is not one");
         }
         return Failed.within(spanName(q, aggregation), "failed to query metric " + q.name(), () -> points(q, aggregation, unit));
     }
@@ -164,7 +164,7 @@ public final class MetricQueries {
 
     private Result distribution(Item q, String aggregation, String unit, Metric catalog) {
         if (aggregation.equals("last")) {
-            throw new Refusal(422, q.name() + " is a distribution; last does not apply to it."
+            throw HttpException.invalid(q.name() + " is a distribution; last does not apply to it."
                     + " Use a percentile, avg, min, max, sum, count or rate");
         }
         double threshold = aggregation.equals(HistogramAggregation.GOOD_RATIO) ? goodThreshold(q, catalog) : 0;
@@ -183,7 +183,7 @@ public final class MetricQueries {
             return q.threshold();
         }
         if (catalog == null || !(catalog.good() > 0)) {
-            throw new Refusal(422, "good_ratio needs a threshold: the share of observations at or under it");
+            throw HttpException.invalid("good_ratio needs a threshold: the share of observations at or under it");
         }
         return catalog.good();
     }

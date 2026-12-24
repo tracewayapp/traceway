@@ -8,7 +8,7 @@ import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.util.GoFormat;
@@ -34,7 +34,7 @@ final class DashboardAccess {
         int id = dashboardId(c);
         Dashboard dashboard = Failed.to("load dashboard", () -> DashboardRepository.get().findById(Db.tx(c), id)).orElse(null);
         if (dashboard == null || organizationRole(c, dashboard.organizationId()).isEmpty()) {
-            throw new Refusal(404, "Dashboard not found");
+            throw HttpException.notFound("Dashboard not found");
         }
         return dashboard;
     }
@@ -48,7 +48,7 @@ final class DashboardAccess {
     static int dashboardId(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            throw new Refusal(400, "Invalid dashboard id");
+            throw HttpException.badRequest("Invalid dashboard id");
         }
         return id;
     }
@@ -62,14 +62,14 @@ final class DashboardAccess {
     static void requireOrganizationWrite(Ctx c, int organizationId) {
         String role = organizationRole(c, organizationId);
         if (role.isEmpty()) {
-            throw new Refusal(404, "Organization not found");
+            throw HttpException.notFound("Organization not found");
         }
         refuseReadonly(role);
     }
 
     static void refuseReadonly(String role) {
         if (role.equals("readonly")) {
-            throw new Refusal(403, "You have read-only access to this organization");
+            throw HttpException.forbidden("You have read-only access to this organization");
         }
     }
 
@@ -77,7 +77,7 @@ final class DashboardAccess {
         String role = Failed.to("resolve project role",
                 () -> ProjectRepository.get().getEffectiveRole(Db.tx(c), projectId, AuthContext.userId(c)));
         if (role.isEmpty() || role.equals("readonly")) {
-            throw new Refusal(403, "You do not have write access to this project");
+            throw HttpException.forbidden("You do not have write access to this project");
         }
     }
 
@@ -89,7 +89,7 @@ final class DashboardAccess {
         UUID projectId = queryProject(c);
         Project project = projectId == null ? null : project(Db.tx(c), projectId);
         if (project == null || project.organizationId() == null) {
-            throw new Refusal(422, "An organization is required.");
+            throw HttpException.invalid("An organization is required.");
         }
         return project.organizationId();
     }
@@ -119,7 +119,7 @@ final class DashboardAccess {
         for (UUID projectId : projectIds) {
             Project project = projectId == null ? null : project(tx, projectId);
             if (project == null || project.organizationId() == null || project.organizationId() != dashboard.organizationId()) {
-                throw new Refusal(422, "All projects must belong to the dashboard's organization.");
+                throw HttpException.invalid("All projects must belong to the dashboard's organization.");
             }
             requireProjectWrite(c, projectId);
             List<ProjectDashboard> assignments = Failed.to("list dashboard assignments",
@@ -139,10 +139,10 @@ final class DashboardAccess {
     static String validName(String raw) {
         String name = GoStrings.trimSpace(raw);
         if (name.isEmpty()) {
-            throw new Refusal(422, "Name is required.");
+            throw HttpException.invalid("Name is required.");
         }
         if (GoFormat.runeCount(name) > Definitions.MAX_NAME_LENGTH) {
-            throw new Refusal(422, "Name must be 100 characters or fewer.");
+            throw HttpException.invalid("Name must be 100 characters or fewer.");
         }
         return name;
     }
@@ -178,7 +178,7 @@ final class DashboardAccess {
         try {
             return write.get();
         } catch (RuntimeException e) {
-            throw Database.isUniqueViolation(e) ? new Refusal(422, taken) : e;
+            throw Database.isUniqueViolation(e) ? HttpException.invalid(taken) : e;
         }
     }
 }

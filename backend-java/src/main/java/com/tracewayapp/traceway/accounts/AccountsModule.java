@@ -39,38 +39,38 @@ public final class AccountsModule implements Module {
 
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
-        api.post("/login", RateLimit.perIp(10, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional.TRANSACTIONAL, AuthController::login);
-        api.post("/register", RateLimit.perIp(10, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional.TRANSACTIONAL, AuthController::register);
-        api.get("/me/login-bundle", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, AuthController::loginBundle);
-        api.get("/me/invitations", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, InvitationController::listMine);
-        api.post("/me/invitations/:id/accept", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, InvitationController::acceptMine);
-        api.get("/me/preferences", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, PreferencesController::get);
-        api.put("/me/preferences/span-viewer", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, PreferencesController::putSpanViewer);
-        api.put("/me/preferences/language", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, PreferencesController::putLanguage);
-        api.post("/personal-access-tokens", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, PatController::create);
-        api.get("/personal-access-tokens", AppAuth.USE_APP_AUTH, PatController::list);
-        api.delete("/personal-access-tokens/:id", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, PatController::revoke);
+        api.post("/login", RateLimit.perIp(10, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional::handle, AuthController::login);
+        api.post("/register", RateLimit.perIp(10, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional::handle, AuthController::register);
+        api.get("/me/login-bundle", AppAuth::authenticate, Transactional::handle, AuthController::loginBundle);
+        api.get("/me/invitations", AppAuth::authenticate, Transactional::handle, InvitationController::listMine);
+        api.post("/me/invitations/:id/accept", AppAuth::authenticate, Transactional::handle, InvitationController::acceptMine);
+        api.get("/me/preferences", AppAuth::authenticate, Transactional::handle, PreferencesController::get);
+        api.put("/me/preferences/span-viewer", AppAuth::authenticate, Transactional::handle, PreferencesController::putSpanViewer);
+        api.put("/me/preferences/language", AppAuth::authenticate, Transactional::handle, PreferencesController::putLanguage);
+        api.post("/personal-access-tokens", AppAuth::authenticate, Transactional::handle, PatController::create);
+        api.get("/personal-access-tokens", AppAuth::authenticate, PatController::list);
+        api.delete("/personal-access-tokens/:id", AppAuth::authenticate, Transactional::handle, PatController::revoke);
         if (!app.config().cloudMode()) {
-            api.get("/has-organizations", Transactional.TRANSACTIONAL, AuthController::hasOrganizations);
+            api.get("/has-organizations", Transactional::handle, AuthController::hasOrganizations);
         }
-        api.post("/forgot-password", RateLimit.perIp(5, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional.TRANSACTIONAL, PasswordResetController::forgotPassword);
+        api.post("/forgot-password", RateLimit.perIp(5, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional::handle, PasswordResetController::forgotPassword);
         api.get("/password-reset/:token", RateLimit.perIp(30, Duration.ofMinutes(1)), PasswordResetController::validateToken);
-        api.post("/password-reset/:token", RateLimit.perIp(10, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional.TRANSACTIONAL, PasswordResetController::resetPassword);
-        api.post("/organizations", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, OrganizationController::create);
-        api.get("/organizations/:organizationId/settings", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, OrganizationController::getSettings);
-        api.put("/organizations/:organizationId/settings", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, OrganizationController::updateSettings);
-        api.get("/organizations/:organizationId/members", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, OrganizationController::getMembers);
-        api.put("/organizations/:organizationId/agent-access", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, OrganizationController::updateAgentAccess);
-        api.get("/organizations/:organizationId/agent-activity", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, OrganizationController::agentActivity);
-        api.put("/organizations/:organizationId/members/:userId", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, OrganizationController::updateRole);
-        api.delete("/organizations/:organizationId/members/:userId", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, OrganizationController::removeMember);
-        api.get("/organizations/:organizationId/members/:userId/project-roles", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, OrganizationController::getProjectRoles);
-        api.put("/organizations/:organizationId/members/:userId/project-roles/:projectId", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, OrganizationController::updateProjectRole);
-        api.post("/organizations/:organizationId/invitations", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, InvitationController::inviteUser);
-        api.get("/organizations/:organizationId/invitations", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, InvitationController::listInvitations);
-        api.delete("/organizations/:organizationId/invitations/:id", AppAuth.USE_APP_AUTH, Access.REQUIRE_ADMIN_ACCESS, Transactional.TRANSACTIONAL, InvitationController::revokeInvitation);
+        api.post("/password-reset/:token", RateLimit.perIp(10, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional::handle, PasswordResetController::resetPassword);
+        api.post("/organizations", AppAuth::authenticate, Transactional::handle, OrganizationController::create);
+        api.get("/organizations/:organizationId/settings", AppAuth::authenticate, Access::requireAdmin, OrganizationController::getSettings);
+        api.put("/organizations/:organizationId/settings", AppAuth::authenticate, Access::requireAdmin, Transactional::handle, OrganizationController::updateSettings);
+        api.get("/organizations/:organizationId/members", AppAuth::authenticate, Access::requireAdmin, OrganizationController::getMembers);
+        api.put("/organizations/:organizationId/agent-access", AppAuth::authenticate, Access::requireAdmin, Transactional::handle, OrganizationController::updateAgentAccess);
+        api.get("/organizations/:organizationId/agent-activity", AppAuth::authenticate, Access::requireAdmin, Transactional::handle, OrganizationController::agentActivity);
+        api.put("/organizations/:organizationId/members/:userId", AppAuth::authenticate, Access::requireAdmin, Transactional::handle, OrganizationController::updateRole);
+        api.delete("/organizations/:organizationId/members/:userId", AppAuth::authenticate, Access::requireAdmin, Transactional::handle, OrganizationController::removeMember);
+        api.get("/organizations/:organizationId/members/:userId/project-roles", AppAuth::authenticate, Access::requireAdmin, Transactional::handle, OrganizationController::getProjectRoles);
+        api.put("/organizations/:organizationId/members/:userId/project-roles/:projectId", AppAuth::authenticate, Access::requireAdmin, Transactional::handle, OrganizationController::updateProjectRole);
+        api.post("/organizations/:organizationId/invitations", AppAuth::authenticate, Access::requireAdmin, Transactional::handle, InvitationController::inviteUser);
+        api.get("/organizations/:organizationId/invitations", AppAuth::authenticate, Access::requireAdmin, InvitationController::listInvitations);
+        api.delete("/organizations/:organizationId/invitations/:id", AppAuth::authenticate, Access::requireAdmin, Transactional::handle, InvitationController::revokeInvitation);
         api.get("/invitations/:token", RateLimit.perIp(30, Duration.ofMinutes(1)), InvitationController::getInvitationInfo);
-        api.post("/invitations/:token/accept", RateLimit.perIp(10, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional.TRANSACTIONAL, InvitationController::acceptInvitation);
-        api.post("/invitations/:token/accept-existing", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, InvitationController::acceptExistingUser);
+        api.post("/invitations/:token/accept", RateLimit.perIp(10, Duration.ofMinutes(1)), Bodies.BUFFER_AUTH_BODY, Transactional::handle, InvitationController::acceptInvitation);
+        api.post("/invitations/:token/accept-existing", AppAuth::authenticate, Transactional::handle, InvitationController::acceptExistingUser);
     }
 }

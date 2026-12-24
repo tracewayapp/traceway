@@ -5,7 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeType;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import java.io.IOException;
@@ -40,23 +40,23 @@ record EmbedOptions(Instant from, Instant to, Map<String, String> tagFilters, In
             if (options.isObject()) {
                 options.fieldNames().forEachRemaining(name -> {
                     if (!FIELDS.contains(name.toLowerCase(Locale.ROOT))) {
-                        throw new Refusal(400, INVALID);
+                        throw HttpException.badRequest(INVALID);
                     }
                 });
             }
             EmbedOptions decoded = GoJson.MAPPER.treeToValue(options, EmbedOptions.class);
             problem = "Expected a single embed options object";
             if (parser.nextToken() != null) {
-                throw new Refusal(400, problem);
+                throw HttpException.badRequest(problem);
             }
             c.body();
             if (options.getNodeType() == JsonNodeType.NULL) {
-                throw new Refusal(400, "Expected an embed options object");
+                throw HttpException.badRequest("Expected an embed options object");
             }
             return new EmbedOptions(present(decoded.from), present(decoded.to), decoded.tagFilters, decoded.expiresAt,
                     decoded.expiresInDays);
         } catch (JsonProcessingException e) {
-            throw new Refusal(400, problem);
+            throw HttpException.badRequest(problem);
         } catch (IOException e) {
             Bodies.rejectBindError(c, e, problem);
             return null;
@@ -72,18 +72,18 @@ record EmbedOptions(Instant from, Instant to, Map<String, String> tagFilters, In
     Instant expiry() {
         Instant now = Instant.now();
         if (expiresAt != null && expiresInDays != null) {
-            throw new Refusal(422, "Send expiresAt or expiresInDays, not both");
+            throw HttpException.invalid("Send expiresAt or expiresInDays, not both");
         }
         if (expiresAt != null) {
             Instant end = expiresAt.truncatedTo(ChronoUnit.SECONDS);
             if (!end.isAfter(now) || end.isAfter(now.plus(Duration.ofDays(MAX_DAYS)))) {
-                throw new Refusal(422, "expiresAt must be a future RFC 3339 timestamp at most " + MAX_DAYS + " days away");
+                throw HttpException.invalid("expiresAt must be a future RFC 3339 timestamp at most " + MAX_DAYS + " days away");
             }
             return end;
         }
         if (expiresInDays != null) {
             if (expiresInDays < 1 || expiresInDays > MAX_DAYS) {
-                throw new Refusal(422, "expiresInDays must be between 1 and " + MAX_DAYS);
+                throw HttpException.invalid("expiresInDays must be between 1 and " + MAX_DAYS);
             }
             return now.plus(Duration.ofDays(expiresInDays)).truncatedTo(ChronoUnit.SECONDS);
         }

@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors.api;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.engine.HostHeader;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings;
@@ -36,26 +37,26 @@ final class CheckValidation {
      */
     void validate(SyntheticCheckController.CheckRequest request, String type, RawJson config, SyntheticCheck previous) {
         if (request.name().isEmpty()) {
-            throw Refusal.invalid("Name is required.");
+            throw HttpException.invalid("Name is required.");
         }
         if (GoBytes.length(request.name()) > 200) {
-            throw Refusal.invalid("Name must be 200 characters or fewer.");
+            throw HttpException.invalid("Name must be 200 characters or fewer.");
         }
         if (!CheckType.ALL.contains(type)) {
-            throw Refusal.invalid("Check type must be one of: http, tcp, browser.");
+            throw HttpException.invalid("Check type must be one of: http, tcp, browser.");
         }
         if (request.intervalSeconds() < SyntheticsSettings.MIN_INTERVAL_SECONDS
                 || request.intervalSeconds() > SyntheticsSettings.MAX_INTERVAL_SECONDS) {
-            throw Refusal.invalid("Interval must be between 30 seconds and 24 hours.");
+            throw HttpException.invalid("Interval must be between 30 seconds and 24 hours.");
         }
         if (request.timeoutSeconds() < 1 || request.timeoutSeconds() > SyntheticsSettings.MAX_TIMEOUT_SECONDS) {
-            throw Refusal.invalid("Timeout must be between 1 and 120 seconds.");
+            throw HttpException.invalid("Timeout must be between 1 and 120 seconds.");
         }
         if (request.failureThreshold() < 1 || request.failureThreshold() > 10) {
-            throw Refusal.invalid("Failure threshold must be between 1 and 10.");
+            throw HttpException.invalid("Failure threshold must be between 1 and 10.");
         }
         if (config == null) {
-            throw Refusal.invalid("Check configuration is required.");
+            throw HttpException.invalid("Check configuration is required.");
         }
         switch (type) {
             case CheckType.HTTP -> http(decode(config, HttpCheckConfig.class), request, previous);
@@ -68,7 +69,7 @@ final class CheckValidation {
         try {
             return RawJson.decode(config, type);
         } catch (IOException e) {
-            throw Refusal.invalid("The check configuration is not valid JSON.");
+            throw HttpException.invalid("The check configuration is not valid JSON.");
         }
     }
 
@@ -76,31 +77,31 @@ final class CheckValidation {
         String hostError = HostHeader.of(cfg).error();
         // A monitor saved before Host headers were checked can still be paused and have its other settings changed.
         if (hostError != null && !keepsSavedConfig(cfg, request, previous)) {
-            throw Refusal.invalid(hostError);
+            throw HttpException.invalid(hostError);
         }
         String url = cfg.url().strip();
         if (url.isEmpty()) {
-            throw Refusal.invalid("URL is required.");
+            throw HttpException.invalid("URL is required.");
         }
         if (!isWebAddress(url)) {
-            throw Refusal.invalid("The URL must be a valid http:// or https:// address.");
+            throw HttpException.invalid("The URL must be a valid http:// or https:// address.");
         }
         if (!cfg.method().isEmpty() && !HTTP_METHODS.contains(cfg.method().toUpperCase(Locale.ROOT))) {
-            throw Refusal.invalid("Method must be one of: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS.");
+            throw HttpException.invalid("Method must be one of: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS.");
         }
         try {
             GoRegex.compile(cfg.assertions().bodyRegex());
         } catch (GoRegex.SyntaxException e) {
-            throw Refusal.invalid("The body regex is not a valid regular expression.");
+            throw HttpException.invalid("The body regex is not a valid regular expression.");
         }
         List<Integer> codes = cfg.assertions().statusCodes();
         if (codes != null && codes.stream().anyMatch(code -> code == null || code < 100 || code > 599)) {
-            throw Refusal.invalid("Expected status codes must be between 100 and 599.");
+            throw HttpException.invalid("Expected status codes must be between 100 and 599.");
         }
         // Only the friendly refusal: the probe checks the address again when it connects.
         String privateTarget = allowPrivateTargets ? null : Netguard.validateUrl(url, false);
         if (privateTarget != null) {
-            throw Refusal.invalid(privateTarget);
+            throw HttpException.invalid(privateTarget);
         }
     }
 
@@ -126,19 +127,19 @@ final class CheckValidation {
 
     private static void tcp(TcpCheckConfig cfg) {
         if (cfg.host().isBlank()) {
-            throw Refusal.invalid("Host is required.");
+            throw HttpException.invalid("Host is required.");
         }
         if (cfg.port() < 1 || cfg.port() > 65535) {
-            throw Refusal.invalid("Port must be between 1 and 65535.");
+            throw HttpException.invalid("Port must be between 1 and 65535.");
         }
     }
 
     private static void browser(BrowserCheckConfig cfg) {
         if (cfg.script().isBlank()) {
-            throw Refusal.invalid("A Playwright test script is required.");
+            throw HttpException.invalid("A Playwright test script is required.");
         }
         if (GoBytes.length(cfg.script()) > MAX_SCRIPT_BYTES) {
-            throw Refusal.invalid("The test script must be 100KB or smaller.");
+            throw HttpException.invalid("The test script must be 100KB or smaller.");
         }
     }
 }

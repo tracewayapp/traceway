@@ -3,7 +3,6 @@ package com.tracewayapp.traceway.middleware;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.Handler;
 import org.jdbi.v3.core.Handle;
 
 import java.util.List;
@@ -18,9 +17,7 @@ import java.util.List;
 public final class Transactional {
     private Transactional() {}
 
-    public static final Handler TRANSACTIONAL = Transactional::handle;
-
-    private static void handle(Ctx c) throws Exception {
+    public static void handle(Ctx c) throws Exception {
         if (!Bodies.bufferRequestBody(c, Bodies.MAX_TRANSACTIONAL_BODY_BYTES)) {
             return;
         }

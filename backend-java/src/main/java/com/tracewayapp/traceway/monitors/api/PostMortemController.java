@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors.api;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Db;
@@ -47,7 +48,7 @@ public final class PostMortemController {
             UUID projectId = AuthContext.projectId(c);
             return ProjectRepository.get().findById(Db.tx(c), projectId).map(Project::organizationId)
                     .map(organizationId -> new Scope(projectId, organizationId))
-                    .orElseThrow(() -> Refusal.notFound("Project not found"));
+                    .orElseThrow(() -> HttpException.notFound("Project not found"));
         }
     }
 
@@ -100,7 +101,7 @@ public final class PostMortemController {
         PostMortemRepository.get().lockForUpdate(tx, id, scope.projectId());
         PostMortem saved = find(tx, id, scope);
         if (request.expectedUpdatedAt() != null && !request.expectedUpdatedAt().toInstant().equals(saved.updatedAt())) {
-            throw new Refusal(409, "The post-mortem was changed since it was read. Read it again and reapply the change.");
+            throw HttpException.conflict("The post-mortem was changed since it was read. Read it again and reapply the change.");
         }
         List<String> tags = validate(request);
         validateIncident(tx, scope, request.incidentId());
@@ -129,13 +130,13 @@ public final class PostMortemController {
     /** Returns the tags as they are stored: lower case, without repetitions. */
     private static List<String> validate(PostMortemRequest request) {
         if (request.title().isEmpty()) {
-            throw Refusal.invalid("Title is required.");
+            throw HttpException.invalid("Title is required.");
         }
         if (Requests.characters(request.title()) > MAX_TITLE) {
-            throw Refusal.invalid("Title must be 200 characters or fewer.");
+            throw HttpException.invalid("Title must be 200 characters or fewer.");
         }
         if (GoBytes.length(request.contentMd()) > MAX_CONTENT_BYTES) {
-            throw Refusal.invalid("Content must be 200KB or smaller.");
+            throw HttpException.invalid("Content must be 200KB or smaller.");
         }
         return normalizeTags(request.tags());
     }
@@ -148,12 +149,12 @@ public final class PostMortemController {
                 continue;
             }
             if (Requests.characters(tag) > MAX_TAG) {
-                throw Refusal.invalid("Tags must be 50 characters or fewer.");
+                throw HttpException.invalid("Tags must be 50 characters or fewer.");
             }
             tags.add(tag);
         }
         if (tags.size() > MAX_TAGS) {
-            throw Refusal.invalid("A post-mortem can have at most 20 tags.");
+            throw HttpException.invalid("A post-mortem can have at most 20 tags.");
         }
         return List.copyOf(tags);
     }
@@ -163,9 +164,9 @@ public final class PostMortemController {
             return;
         }
         CheckIncident incident = CheckIncidentRepository.get().findByIdInOrganization(tx, incidentId, scope.organizationId())
-                .orElseThrow(() -> Refusal.invalid("The linked incident does not belong to this organization."));
+                .orElseThrow(() -> HttpException.invalid("The linked incident does not belong to this organization."));
         if (incident.projectId() != null && !incident.projectId().equals(scope.projectId())) {
-            throw Refusal.invalid("The linked incident belongs to a different project.");
+            throw HttpException.invalid("The linked incident belongs to a different project.");
         }
     }
 
@@ -191,7 +192,7 @@ public final class PostMortemController {
             write.run();
         } catch (RuntimeException e) {
             if (Database.isUniqueViolation(e)) {
-                throw Refusal.invalid("This incident already has a post-mortem.");
+                throw HttpException.invalid("This incident already has a post-mortem.");
             }
             throw e;
         }
@@ -209,8 +210,8 @@ public final class PostMortemController {
         return PostMortemRepository.get().findDetail(tx, id, scope.projectId()).orElseThrow(PostMortemController::notFound);
     }
 
-    private static Refusal notFound() {
-        return Refusal.notFound("Post-mortem not found");
+    private static HttpException notFound() {
+        return HttpException.notFound("Post-mortem not found");
     }
 
     /** As PostgreSQL stores it, so the revision a create answers with is the one a later update compares. */

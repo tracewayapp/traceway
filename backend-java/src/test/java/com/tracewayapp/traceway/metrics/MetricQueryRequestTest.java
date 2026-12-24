@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.metrics;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.metrics.MetricQueryRequest.Item;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,7 +28,7 @@ class MetricQueryRequestTest {
     }
 
     private static void refused(MetricQueryRequest request) {
-        assertThrows(Refusal.class, request::checked);
+        assertThrows(HttpException.class, request::checked);
     }
 
     @Test

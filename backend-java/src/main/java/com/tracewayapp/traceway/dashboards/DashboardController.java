@@ -16,7 +16,7 @@ import com.tracewayapp.traceway.dashboards.Definitions.UnsupportedVersionExcepti
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
@@ -122,7 +122,7 @@ final class DashboardController {
         DashboardAccess.requireOrganizationWrite(c, organizationId);
         String name = DashboardAccess.validName(req.name);
         if (DashboardAccess.nameTaken(DashboardAccess.sameOrganization(tx, organizationId), name)) {
-            throw new Refusal(422, DashboardAccess.NAME_TAKEN);
+            throw HttpException.invalid(DashboardAccess.NAME_TAKEN);
         }
         Dashboard dashboard = DashboardAccess.create("create dashboard", tx, Dashboard.draft(organizationId, name, req.description,
                 Definitions.write(checkedWidgets(req.definition)), null, DashboardAccess.createdBy(c)),
@@ -136,11 +136,11 @@ final class DashboardController {
         try {
             return Definitions.withIds(Definitions.checked(Definitions.parse(definition).widgets()));
         } catch (UnsupportedVersionException e) {
-            throw new Refusal(422, Definitions.VERSION_PROBLEM);
+            throw HttpException.invalid(Definitions.VERSION_PROBLEM);
         } catch (IOException e) {
-            throw new Refusal(422, "Invalid dashboard definition JSON.");
+            throw HttpException.invalid("Invalid dashboard definition JSON.");
         } catch (InvalidWidgetException e) {
-            throw new Refusal(422, e.getMessage());
+            throw HttpException.invalid(e.getMessage());
         }
     }
 
@@ -179,7 +179,7 @@ final class DashboardController {
             name = DashboardAccess.validName(req.name);
             if (!name.equalsIgnoreCase(dashboard.name()) && DashboardAccess.nameTaken(
                     DashboardAccess.sameOrganization(tx, dashboard.organizationId()), name)) {
-                throw new Refusal(422, DashboardAccess.NAME_TAKEN);
+                throw HttpException.invalid(DashboardAccess.NAME_TAKEN);
             }
         }
         RawJson definition = dashboard.definition();
@@ -243,7 +243,7 @@ final class DashboardController {
         Dashboard dashboard = DashboardAccess.readable(c);
         UUID projectId = Uuids.parse(c.param("projectId"));
         if (projectId == null) {
-            throw new Refusal(400, "Invalid project id");
+            throw HttpException.badRequest("Invalid project id");
         }
         DashboardAccess.requireProjectWrite(c, projectId);
         removeFromProject(c, dashboard, projectId);
@@ -282,7 +282,7 @@ final class DashboardController {
         while (DashboardAccess.nameTaken(existing, name)) {
             name += suffix;
             if (GoStrings.utf8Length(name) > Definitions.MAX_NAME_LENGTH) {
-                throw new Refusal(422, taken);
+                throw HttpException.invalid(taken);
             }
         }
         return name;
@@ -312,7 +312,7 @@ final class DashboardController {
     /** An order must name every id exactly once. */
     static <T> void requireSameIds(List<T> order, Set<T> current, String stale) {
         if (order.size() != current.size() || !new HashSet<>(order).equals(current)) {
-            throw new Refusal(422, stale);
+            throw HttpException.invalid(stale);
         }
     }
 }

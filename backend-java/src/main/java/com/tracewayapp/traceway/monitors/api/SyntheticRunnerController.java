@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors.api;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
@@ -61,7 +62,7 @@ public final class SyntheticRunnerController {
     public void poll(Ctx c) throws InterruptedException {
         // In embedded mode this process executes the runs; a stray runner would execute them in another environment.
         if (synthetics.settings().browserMode() != BrowserMode.REMOTE) {
-            throw new Refusal(403, "This instance is not in remote browser mode (SYNTHETICS_BROWSER_MODE=remote).");
+            throw HttpException.forbidden("This instance is not in remote browser mode (SYNTHETICS_BROWSER_MODE=remote).");
         }
         int maxJobs = Math.clamp(requestedJobs(c), 1, MAX_JOBS);
         String owner = owner(c);
@@ -90,7 +91,7 @@ public final class SyntheticRunnerController {
             if ("EOF".equals(e.getMessage())) {
                 return 1;
             }
-            throw Refusal.badRequest("Invalid request body");
+            throw HttpException.badRequest("Invalid request body");
         }
     }
 
@@ -131,7 +132,7 @@ public final class SyntheticRunnerController {
         ResultRequest request = Requests.body(c, ResultRequest.class);
         boolean down = request.status().equals(CheckStatus.DOWN);
         if (!down && !request.status().equals(CheckStatus.UP)) {
-            throw Refusal.invalid("Status must be up or down.");
+            throw HttpException.invalid("Status must be up or down.");
         }
         String owner = owner(c);
         CheckRun run = Db.transaction(tx -> CheckRunRepository.get().findById(tx, runId)).orElse(null);

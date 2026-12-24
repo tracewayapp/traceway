@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.dashboards;
 
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.metrics.MetricQueryRequest;
 import java.time.Duration;
 import java.time.Instant;
@@ -27,18 +27,18 @@ record EmbedView(Instant from, Instant to, Map<String, String> tagFilters) {
         Duration window = DEFAULT_WINDOW;
         if (!timeframes.isEmpty()) {
             if (timeframes.size() != 1 || from != null || to != null) {
-                throw new Refusal(422, RANGE_PROBLEM);
+                throw HttpException.invalid(RANGE_PROBLEM);
             }
             window = window(timeframes.getFirst());
         }
         if ((from == null) != (to == null)) {
-            throw new Refusal(422, "Send both from and to, or neither for a relative timeframe");
+            throw HttpException.invalid("Send both from and to, or neither for a relative timeframe");
         }
         Instant end = to == null ? Instant.now() : to;
         Instant start = from == null ? end.minus(window) : from;
         String problem = MetricQueryRequest.rangeProblem(start, end);
         if (problem != null) {
-            throw new Refusal(422, problem);
+            throw HttpException.invalid(problem);
         }
         checkFilters(tagFilters);
         return new EmbedView(start, end, tagFilters);
@@ -47,7 +47,7 @@ record EmbedView(Instant from, Instant to, Map<String, String> tagFilters) {
     private static Duration window(String timeframe) {
         Matcher m = TIMEFRAME.matcher(timeframe.startsWith("last") ? timeframe.substring(4) : timeframe);
         if (!m.matches()) {
-            throw new Refusal(422, "timeframe must be a positive duration such as 30m, 42h or 7d");
+            throw HttpException.invalid("timeframe must be a positive duration such as 30m, 42h or 7d");
         }
         Duration unit = switch (m.group(2)) {
             case "m" -> Duration.ofMinutes(1);
@@ -58,7 +58,7 @@ record EmbedView(Instant from, Instant to, Map<String, String> tagFilters) {
         String digits = m.group(1).replaceFirst("^0+", "");
         // No limit has more than seven digits; a longer count need not be parsed.
         if (digits.isEmpty() || digits.length() > 7 || Long.parseLong(digits) > most) {
-            throw new Refusal(422, "timeframe must be positive and at most " + MetricQueryRequest.MAX_RANGE.toDays() + " days");
+            throw HttpException.invalid("timeframe must be positive and at most " + MetricQueryRequest.MAX_RANGE.toDays() + " days");
         }
         return unit.multipliedBy(Long.parseLong(digits));
     }
@@ -68,15 +68,15 @@ record EmbedView(Instant from, Instant to, Map<String, String> tagFilters) {
             return;
         }
         if (tagFilters.size() > MetricQueryRequest.MAX_TAG_FILTERS) {
-            throw new Refusal(422, "a maximum of " + MetricQueryRequest.MAX_TAG_FILTERS + " tag filters can be applied");
+            throw HttpException.invalid("a maximum of " + MetricQueryRequest.MAX_TAG_FILTERS + " tag filters can be applied");
         }
         tagFilters.forEach((key, value) -> {
             // An empty value is an account the host failed to resolve, and it would match every row without the tag.
             if (key.isEmpty() || value.isEmpty()) {
-                throw new Refusal(422, "tag filters need a non-empty tag and value");
+                throw HttpException.invalid("tag filters need a non-empty tag and value");
             }
             if (key.equals(METRIC_NAME_LABEL)) {
-                throw new Refusal(422, METRIC_NAME_LABEL + " cannot be a tag filter");
+                throw HttpException.invalid(METRIC_NAME_LABEL + " cannot be a tag filter");
             }
         });
     }

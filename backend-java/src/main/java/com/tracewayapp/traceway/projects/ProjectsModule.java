@@ -54,11 +54,11 @@ public final class ProjectsModule implements Module {
 
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
-        api.get("/projects", AppAuth.USE_APP_AUTH, ProjectController::listProjects);
-        api.post("/projects", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, ProjectController::createProject);
-        api.post("/projects/batch", AppAuth.USE_APP_AUTH, Transactional.TRANSACTIONAL, ProjectController::batchCreateProjects);
-        api.put("/projects", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, ProjectController::updateProject);
-        api.delete("/projects", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, ProjectController::deleteProject);
-        api.post("/projects/source-map-token", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, Access.REQUIRE_WRITE_ACCESS, ProjectController::generateSourceMapToken);
+        api.get("/projects", AppAuth::authenticate, ProjectController::listProjects);
+        api.post("/projects", AppAuth::authenticate, Access::requireProject, ProjectController::createProject);
+        api.post("/projects/batch", AppAuth::authenticate, Transactional::handle, ProjectController::batchCreateProjects);
+        api.put("/projects", AppAuth::authenticate, Access::requireProject, Access::requireWrite, ProjectController::updateProject);
+        api.delete("/projects", AppAuth::authenticate, Access::requireProject, Access::requireWrite, ProjectController::deleteProject);
+        api.post("/projects/source-map-token", AppAuth::authenticate, Access::requireProject, Access::requireWrite, ProjectController::generateSourceMapToken);
     }
 }

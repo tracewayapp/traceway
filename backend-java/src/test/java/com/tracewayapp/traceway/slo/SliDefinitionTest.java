@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.slo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.RawJson;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -19,7 +19,7 @@ class SliDefinitionTest {
     }
 
     private static String problem(String kind, String config) {
-        return assertThrows(Refusal.class, () -> check(kind, config)).getMessage();
+        return assertThrows(HttpException.class, () -> check(kind, config)).getMessage();
     }
 
     @Test

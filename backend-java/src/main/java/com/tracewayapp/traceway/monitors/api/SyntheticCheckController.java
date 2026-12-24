@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors.api;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.tracewayapp.traceway.alerting.NotificationRuleRepository;
 import com.tracewayapp.traceway.auth.AuthContext;
@@ -115,7 +116,7 @@ public final class SyntheticCheckController {
         try {
             CheckLimit.Hook.get().check(tx, organizationId);
         } catch (ProjectHooks.LimitExceededException e) {
-            throw Refusal.invalid(e.getMessage());
+            throw HttpException.invalid(e.getMessage());
         }
     }
 
@@ -123,13 +124,13 @@ public final class SyntheticCheckController {
     private static void refuseAgentScript(Ctx c, String type) {
         BearerIdentity identity = AuthContext.identity(c);
         if (type.equals(CheckType.BROWSER) && (identity == null || identity.isAgent())) {
-            throw new Refusal(403, BROWSER_PROBE_WRITE);
+            throw HttpException.forbidden(BROWSER_PROBE_WRITE);
         }
     }
 
     private void refuseWithoutBrowserMode(String type) {
         if (type.equals(CheckType.BROWSER) && synthetics.settings().browserMode() == BrowserMode.OFF) {
-            throw Refusal.invalid(BROWSER_MODE_OFF);
+            throw HttpException.invalid(BROWSER_MODE_OFF);
         }
     }
 
@@ -190,7 +191,7 @@ public final class SyntheticCheckController {
         // Nobody would claim the run, and it would end as a missed result.
         refuseWithoutBrowserMode(check.checkType());
         if (CheckRunRepository.get().hasPendingForCheck(tx, id)) {
-            throw Refusal.invalid("A run for this check is already queued.");
+            throw HttpException.invalid("A run for this check is already queued.");
         }
         Instant now = Instant.now();
         CheckRunRepository.get().enqueue(tx,
@@ -211,7 +212,7 @@ public final class SyntheticCheckController {
         ResultsRequest request = Requests.body(c, ResultsRequest.class);
         Requests.Range range = Requests.Range.of(request.fromDate(), request.toDate());
         if (!RESULT_FILTERS.contains(request.status())) {
-            throw Refusal.badRequest("Invalid status filter");
+            throw HttpException.badRequest("Invalid status filter");
         }
         long page = request.pagination().page();
         int pageSize = request.pagination().pageSize();
@@ -241,12 +242,12 @@ public final class SyntheticCheckController {
     private static byte[] file(Ctx c, String suffix, String invalid, String missing) {
         String key = c.query("key");
         if (!key.startsWith("synthetics/" + AuthContext.projectId(c) + "/") || key.contains("..") || !key.endsWith(suffix)) {
-            throw Refusal.badRequest(invalid);
+            throw HttpException.badRequest(invalid);
         }
         try {
             return ObjectStore.get().read(key);
         } catch (IOException e) {
-            throw Refusal.notFound(missing);
+            throw HttpException.notFound(missing);
         }
     }
 
@@ -260,7 +261,7 @@ public final class SyntheticCheckController {
         return SyntheticCheckRepository.get().findByIdForProject(tx, id, projectId).orElseThrow(SyntheticCheckController::notFound);
     }
 
-    private static Refusal notFound() {
-        return Refusal.notFound("Check not found");
+    private static HttpException notFound() {
+        return HttpException.notFound("Check not found");
     }
 }

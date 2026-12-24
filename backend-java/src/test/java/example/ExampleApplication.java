@@ -132,7 +132,7 @@ public final class ExampleApplication implements Extension {
             billingDown = plan.failing();
             c.status(204);
         });
-        api.get("/example/me", AppAuth.USE_APP_AUTH, c -> c.json(200,
+        api.get("/example/me", AppAuth::authenticate, c -> c.json(200,
                 Map.of("user", AuthContext.userId(c), "email", c.<String>get(AuthContext.USER_EMAIL))));
         for (String method : List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")) {
             api.handle(method, "/example/echo/*rest", ExampleApplication::echo);
@@ -141,7 +141,7 @@ public final class ExampleApplication implements Extension {
         api.get("/example/large", c -> c.string(200, "traceway ".repeat(100_000)));
         api.get("/example/stream", this::stream);
         api.get("/example/redirect", c -> c.redirect(302, "https://example.com/next?a=b"));
-        api.get("/organizations/:organizationId/sre/status", AppAuth.USE_APP_AUTH, c -> c.json(200, Map.of(
+        api.get("/organizations/:organizationId/sre/status", AppAuth::authenticate, c -> c.json(200, Map.of(
                 "organizationId", 1, "on", true, "state", "on", "slackChannel", "#" + c.param("organizationId"),
                 "projects", List.of(), "working", List.of(), "pageUrl", "https://cloud.tracewayapp.com/sre")));
     }

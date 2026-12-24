@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.slo;
 
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
 import com.tracewayapp.traceway.queries.QueryError;
@@ -50,19 +50,19 @@ final class SliQuery {
         try {
             if (logs) {
                 if (LogQuery.parseDashboard(config.query(), slice, slice).looksAhead()) {
-                    throw new Refusal(422, "SLO queries cannot look ahead with a negative offset");
+                    throw HttpException.invalid("SLO queries cannot look ahead with a negative offset");
                 }
             } else {
                 check(PromQuery.parseDashboard(config.query(), slice, slice));
             }
         } catch (QueryError e) {
-            throw new Refusal(422, (logs ? "LogQL: " : "PromQL: ") + e.getMessage());
+            throw HttpException.invalid((logs ? "LogQL: " : "PromQL: ") + e.getMessage());
         }
     }
 
     private static void check(Expr query) {
         if (query.type() != ValueType.VECTOR && query.type() != ValueType.SCALAR) {
-            throw new Refusal(422, "an SLO needs a number per slice");
+            throw HttpException.invalid("an SLO needs a number per slice");
         }
         query.walk(node -> {
             boolean relative = switch (node) {
@@ -71,7 +71,7 @@ final class SliQuery {
                 default -> false;
             };
             if (relative) {
-                throw new Refusal(422, "SLO queries cannot use @ start(), @ end() or a negative offset");
+                throw HttpException.invalid("SLO queries cannot use @ start(), @ end() or a negative offset");
             }
         });
     }

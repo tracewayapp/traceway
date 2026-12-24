@@ -78,7 +78,11 @@ public final class Ctx {
     public void next() throws Exception {
         index++;
         while (index < handlers.size()) {
-            handlers.get(index).handle(this);
+            try {
+                handlers.get(index).handle(this);
+            } catch (HttpException e) {
+                e.answer(this);
+            }
             index++;
         }
     }

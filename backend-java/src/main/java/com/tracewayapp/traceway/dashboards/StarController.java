@@ -9,7 +9,7 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.http.Refusal;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
@@ -61,7 +61,7 @@ final class StarController {
         UUID projectId = AuthContext.projectId(c);
         Dashboard dashboard = DashboardAccess.readable(c);
         if (Failed.to("check dashboard assignment", () -> dashboards.findApplied(tx, projectId, dashboard.id())).isEmpty()) {
-            throw new Refusal(404, "Dashboard is not applied to this project");
+            throw HttpException.notFound("Dashboard is not applied to this project");
         }
         Definition definition = Definitions.stored(dashboard);
         Widget widget = definition.widgets().get(WidgetController.find(c, definition));
@@ -134,22 +134,22 @@ final class StarController {
     static void updateLayout(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            throw new Refusal(400, "Invalid starred widget id");
+            throw HttpException.badRequest("Invalid starred widget id");
         }
         UpdateStarredLayoutRequest req = Bodies.bind(c, UpdateStarredLayoutRequest.class, "Invalid request body");
         if (req == null) {
             return;
         }
         if (req.colSpan < 1 || req.colSpan > 3) {
-            throw new Refusal(422, "Width must be between 1 and 3 columns.");
+            throw HttpException.invalid("Width must be between 1 and 3 columns.");
         }
         if (!SIZES.contains(req.size)) {
-            throw new Refusal(422, "Height must be one of: sm, md, lg.");
+            throw HttpException.invalid("Height must be one of: sm, md, lg.");
         }
         Handle tx = Db.tx(c);
         StarredWidget updated = Failed.to("update starred widget layout", () -> {
             StarredWidget sized = DashboardRepository.get().findStarredById(tx, AuthContext.projectId(c), id)
-                    .orElseThrow(() -> new Refusal(404, "Starred widget not found")).sized(req.colSpan, req.size);
+                    .orElseThrow(() -> HttpException.notFound("Starred widget not found")).sized(req.colSpan, req.size);
             DashboardRepository.get().updateStarred(tx, sized);
             return sized;
         });

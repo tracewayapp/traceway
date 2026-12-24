@@ -72,8 +72,8 @@ class HttpServerTest {
     @Test
     void aBrokenBodyStaysBroken() throws IOException {
         String badChunk = exchange("POST /body HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n");
-        assertTrue(badChunk.contains("X-Attempt-0: unexpected EOF"), badChunk);
-        assertTrue(badChunk.contains("X-Attempt-1: unexpected EOF"), badChunk);
+        assertTrue(badChunk.contains("X-Attempt-0: invalid byte in chunk length"), badChunk);
+        assertTrue(badChunk.contains("X-Attempt-1: invalid byte in chunk length"), badChunk);
         String cutOff = exchange("POST /body HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{\"a\":");
         assertTrue(cutOff.contains("X-Attempt-0: unexpected EOF"), cutOff);
         assertTrue(cutOff.contains("X-Attempt-1: unexpected EOF"), cutOff);
@@ -90,6 +90,45 @@ class HttpServerTest {
         assertEquals("a", json("{\"name\":\"a\"} and much more than twenty bytes"));
         assertEquals("invalid character 'a' in literal null (expecting 'u')", json("name=a and much more than twenty bytes"));
         assertEquals("http: request body too large", json("{\"name\":\"longer than twenty bytes\"}"));
+    }
+
+    private static final String REFUSAL = "\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n";
+
+    @Test
+    void refusesInGoesWords() throws IOException {
+        for (String line : List.of("400 Bad Request: missing required Host header", "400 Bad Request: malformed Host header",
+                "400 Bad Request: invalid header name", "505 HTTP Version Not Supported: unsupported protocol version")) {
+            String request = switch (line.substring(line.indexOf(": ") + 2)) {
+                case "missing required Host header" -> "GET / HTTP/1.1\r\n\r\n";
+                case "malformed Host header" -> "GET / HTTP/1.1\r\nHost: a b\r\n\r\n";
+                case "invalid header name" -> "GET / HTTP/1.1\r\nHost: x\r\nBad Header: 1\r\n\r\n";
+                default -> "GET / HTTP/2.0\r\nHost: x\r\n\r\n";
+            };
+            assertEquals("HTTP/1.1 " + line + REFUSAL + line, exchange(request));
+        }
+        assertEquals("HTTP/1.1 501 Not Implemented" + REFUSAL + "Unsupported transfer encoding",
+                exchange("POST /body HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n"));
+        assertEquals("HTTP/1.1 400 Bad Request" + REFUSAL + "400 Bad Request", exchange(get("/%zz")));
+    }
+
+    @Test
+    void takesTargetsLikeGo() throws IOException {
+        assertTrue(exchange(get("http://y/path/a?b")).endsWith("\r\n\r\na?b"));
+        assertTrue(exchange(get("/../path/a")).startsWith("HTTP/1.1 404 "));
+        assertTrue(exchange(get("http://y/path/a/?")).contains("\r\nLocation: http://y/path/a?\r\n"));
+        assertTrue(exchange("OPTIONS * HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                .startsWith("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nDate: "));
+    }
+
+    @Test
+    void framesLikeGo() throws IOException {
+        assertTrue(exchange("GET /path/a HTTP/1.0\r\n\r\n").startsWith("HTTP/1.0 200 OK\r\n"));
+        assertTrue(exchange(get("/path/" + "a".repeat(2047))).contains("\r\nContent-Length: 2048\r\n"));
+        String large = exchange(get("/path/" + "a".repeat(2048)));
+        assertTrue(large.contains("\r\nTransfer-Encoding: chunked\r\n"), large);
+        assertFalse(large.contains("Content-Length"), large);
+        String cutShort = exchange("POST /body HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{");
+        assertFalse(cutShort.contains("Connection: close"), cutShort);
     }
 
     @Test

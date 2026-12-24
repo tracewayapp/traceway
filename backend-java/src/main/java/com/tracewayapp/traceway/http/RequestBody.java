@@ -44,6 +44,7 @@ public final class RequestBody {
     private long consumed;
     private byte[] buffered;
     private byte[] beforeFailure;
+    private boolean decided;
     private int bufferedPos;
     private ByteBuffer pending;
     private Content.Chunk pendingChunk;
@@ -58,6 +59,11 @@ public final class RequestBody {
     /** True when the request has no body at all (Go's {@code http.NoBody}). */
     public boolean empty() {
         return declared == 0 || (buffered != null && buffered.length == 0);
+    }
+
+    /** Whether everything the client sends for this request has been read. */
+    public boolean ended() {
+        return declared == 0 || buffered != null || eof;
     }
 
     public long declaredLength() {
@@ -152,6 +158,7 @@ public final class RequestBody {
             return buffer();
         } catch (IOException e) {
             if (JsonSyntax.isDecided(beforeFailure)) {
+                decided = true;
                 return beforeFailure;
             }
             throw e;
@@ -228,7 +235,7 @@ public final class RequestBody {
             if (Content.Chunk.isFailure(chunk)) {
                 Throwable failure = chunk.getFailure();
                 chunk.release();
-                cutOff = new BodyErrors.BodyCutOffException(failure);
+                cutOff = new BodyErrors.BodyCutOffException(GoConnection.of(request).bodyError(), failure);
                 throw cutOff;
             }
             pending = chunk.getByteBuffer();
@@ -326,7 +333,11 @@ public final class RequestBody {
             releasePending();
             return true;
         }
-        if (failed || cutOff != null) {
+        if (cutOff != null) {
+            // A handler that has read a body of a declared length to its early end leaves nothing to read after it.
+            return declared >= 0 && !decided;
+        }
+        if (failed) {
             return false;
         }
         if (declared >= 0 && declared - consumed > max) {

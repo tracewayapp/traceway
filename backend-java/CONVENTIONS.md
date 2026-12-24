@@ -157,11 +157,11 @@ public interface SavedFilterRepository {
 - **Main database (SQLite and PostgreSQL)**: one `Sql*` implementation, as Go keeps its pg and sqlite copies
   byte-identical. Use JDBI named parameters (`:name`, same as lit); branch on `Db.mainDialect()` only where the SQL
   really differs (`pg_advisory_xact_lock`, `FOR UPDATE`). `Optional` for single rows (lit's nil), lists never null.
-- **Telemetry**: one implementation per store, registered by `Db.storage()`:
-  `SqliteXxxRepository` (`Db.telemetry()`), `DuckDbXxxRepository` (`Db.telemetry()`, bulk writes with an Appender from
-  `Db.duckDb().connect()`), `ClickHouseXxxRepository` (`Db.clickhouse()`: `query(sql, params)` with `{name:Type}`
-  placeholders returns JSONEachRow nodes, `insertJsonRows(table, rows, settings)`; transient errors are
-  `ClickHouseException.transient_()` → 503 at ingest).
+- **Telemetry**: `EmbeddedXxx` serves SQLite and DuckDB (`Db.telemetry()`), `ClickHouseXxx` serves ClickHouse
+  (`Db.clickhouse()`); a module registers both by `Db.storage()`, and `RepositoryRegistrationTest` fails when a store has
+  none. What the embedded stores spell differently belongs in `EmbeddedDialect`; rows are written through `RowWriter`
+  (statements on SQLite, an Appender that skips and counts refused rows on DuckDB), upserts through
+  `EmbeddedInserts.run`. Annotate a test with `@OnEmbeddedStores` to run it on both.
 - Rows map to records by constructor (`created_at` fills `createdAt`); every component needs a column. Columns typed
   `Instant`, `UUID`, `List<String>` (JSON text, Go `StringSlice`) and `Map<String,String>` map automatically.
 - Stored formats must stay readable by the Go server: an `Instant` argument is written as Go's `time.Time.String()`

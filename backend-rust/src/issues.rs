@@ -33,12 +33,14 @@ use crate::{
         extract::{Body, Raw, json},
         page::{Page, Paginated, Pagination},
     },
-    monitoring, sessions, stamp,
+    monitoring,
+    sessions::{self, Playback},
+    stamp,
     telemetry::{self, params, params_from_iter},
 };
 use owner::Owner;
 
-pub use legacy::{list, owner};
+pub use legacy::owner;
 pub use source::{EXCEPTION, Source, client_resource, session_id};
 
 /// The latest stack trace of a group.
@@ -96,33 +98,33 @@ pub fn routes() -> Router<Arc<App>> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct List {
+pub struct List {
     /// The beginning, when it is left out.
     #[serde(default)]
-    from_date: DateTime<Utc>,
-    to_date: DateTime<Utc>,
+    pub from_date: DateTime<Utc>,
+    pub to_date: DateTime<Utc>,
     #[serde(default)]
-    order_by: String,
+    pub order_by: String,
     #[serde(default)]
-    search: String,
+    pub search: String,
     /// `messages`, `issues`, or both when it is something else.
     #[serde(default)]
-    search_type: String,
+    pub search_type: String,
     #[serde(default)]
-    include_archived: bool,
-    pagination: Page,
+    pub include_archived: bool,
+    pub pagination: Page,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Group {
-    exception_hash: String,
-    stack_trace: String,
-    last_seen: String,
-    first_seen: String,
-    count: usize,
+pub struct Group {
+    pub exception_hash: String,
+    pub stack_trace: String,
+    pub last_seen: String,
+    pub first_seen: String,
+    pub count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    hourly_trend: Option<Vec<Hour>>,
+    pub hourly_trend: Option<Vec<Hour>>,
 }
 
 /// How often an issue occurred in one hour.
@@ -178,7 +180,7 @@ struct Context {
     #[serde(skip_serializing_if = "Option::is_none")]
     related_entity: Option<Owner>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    session_recording: Option<Value>,
+    session_recording: Option<Playback>,
 }
 
 fn groups(
@@ -196,7 +198,7 @@ fn groups(
     if !groups.is_empty() {
         let _loading = monitoring::span("loading hourly trends");
         let _failing = monitoring::error_context("error loading trends");
-        add_trends(&db, &project.id, &mut groups)?;
+        add_trends(&db, &project.id, groups.iter_mut().collect())?;
     }
     Ok(Json(Paginated {
         data: groups,
@@ -206,7 +208,7 @@ fn groups(
 
 impl List {
     /// The groups in the range from `offset` on, and how many there are.
-    fn read(
+    pub fn read(
         &self,
         db: &telemetry::Connection,
         project: &str,
@@ -267,20 +269,22 @@ impl List {
     }
 }
 
-fn add_trends(db: &telemetry::Connection, project: &str, groups: &mut [Group]) -> Result<()> {
-    let hashes: Vec<_> = groups
-        .iter()
-        .map(|group| group.exception_hash.as_str())
-        .collect();
-    let mut trends = hourly(db, project, &hashes)?;
-    for group in groups {
+/// Adds the hours of the last day to `groups`.
+pub fn add_trends(
+    db: &telemetry::Connection,
+    project: &str,
+    mut groups: Vec<&mut Group>,
+) -> Result<()> {
+    let hashes = groups.iter().map(|group| group.exception_hash.as_str());
+    let mut trends = hourly(db, project, &hashes.collect::<Vec<_>>())?;
+    for group in &mut groups {
         group.hourly_trend = trends.remove(&group.exception_hash);
     }
     Ok(())
 }
 
 /// The last day of each issue by hour. Issues without an occurrence in it are left out.
-pub fn hourly(
+fn hourly(
     db: &telemetry::Connection,
     project: &str,
     hashes: &[&str],

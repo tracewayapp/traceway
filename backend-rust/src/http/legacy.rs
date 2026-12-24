@@ -44,7 +44,6 @@ impl FromRequest<Arc<App>> for Call {
                 .into_owned(),
             timeframes: all("timeframe").len(),
             tags: all("tag"),
-            visitor_filters: all("filter"),
             query: query.iter().rev().cloned().collect(),
             raw,
             token: bearer(&parts.headers).to_owned(),
@@ -113,9 +112,6 @@ pub fn routes() -> Router<Arc<App>> {
         let mut endpoint = allow(role, run).agents(agent);
         if let Some((max, seconds)) = user_limit(verb, &path[4..]) {
             endpoint = endpoint.per_user(max, Duration::from_secs(seconds));
-        }
-        if matches!(path, "/api/metrics/query" | "/api/metrics/exemplars") {
-            endpoint = endpoint.body_limit(256 << 10);
         }
         router = router.route(&pattern(path), on(method(verb), endpoint));
     }

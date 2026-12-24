@@ -25,7 +25,7 @@ use crate::{
 };
 use stats::{Order, Sort, Stats};
 
-pub use legacy::{Page, SEARCH};
+pub use legacy::Page;
 pub use scope::{Kind, QUANTILES, Scope, contains, percentile, quantile, runs, tally};
 pub use stats::{impacts, worst};
 

@@ -4,7 +4,6 @@ mod chart;
 mod distributed;
 mod filter;
 pub mod graph;
-mod legacy;
 mod stats;
 
 use std::{collections::HashSet, sync::Arc};
@@ -22,6 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     account::Project,
+    ai,
     app::App,
     date, display_date,
     error::{Result, err, validation},
@@ -38,7 +38,6 @@ use graph::{Graph, Graphs, Lookup};
 use stats::Stats;
 
 pub use filter::{Filter, any_value};
-pub use legacy::{FILTERS, INSTANCES, Search, bounds, detail};
 
 const METHODS: [&str; 9] = [
     "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH",
@@ -221,7 +220,7 @@ impl Occurrence {
 enum Entity {
     Endpoint(Run),
     Task(Run),
-    AiTrace(Value),
+    AiTrace(ai::Call),
     Exception(Occurrence),
 }
 

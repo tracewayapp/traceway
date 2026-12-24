@@ -3,7 +3,6 @@ GET /api/email-preview
 GET /api/email-preview/:template
 GET /api/embedded-dashboards/:uuid
 GET /api/embedded-dashboards/:uuid/widgets/:wid
-GET /api/health/deep
 GET /api/status/:slug
 GET /api/status/:slug/logo
 POST /api/ack/:token

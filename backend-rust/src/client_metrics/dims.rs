@@ -1,191 +1,123 @@
-use super::*;
+//! The dimensions of a series: which ones a metric has, and how many values of each. What is over a
+//! cap is stored as "other", so that no client can fill the store with series.
+
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
+    sync::LazyLock,
+};
+
 use regex::Regex;
-use std::cell::RefCell;
-use std::hash::BuildHasher;
-use std::sync::LazyLock;
 
-pub fn catalog(name: &str) -> Option<(&'static str, f64)> {
-    Some(match name {
-        "browser.web_vital.lcp"
-        | "browser.web_vital.fcp"
-        | "browser.web_vital.ttfb"
-        | "app.start.duration"
-        | "app.screen.ttid"
-        | "app.screen.ttfd" => ("ms", 120000.),
-        "browser.web_vital.inp"
-        | "browser.view.inp"
-        | "browser.long_task.duration"
-        | "browser.long_task.script_time"
-        | "browser.route_timing.duration" => ("ms", 60000.),
-        "browser.web_vital.cls" | "browser.view.cls" => ("", 10.),
-        "browser.long_task.blocking_time" | "app.hang.duration" => ("ms", 600000.),
-        "browser.page_load.duration"
-        | "browser.page_load.dom_content_loaded"
-        | "browser.request.duration"
-        | "app.request.duration" => ("ms", 300000.),
-        "browser.page.transfer_size" => ("By", 1073741824.),
-        "app.request.bytes" => ("By", 4294967296.),
-        "app.memory.peak" | "app.size" => ("By", 68719476736.),
-        "app.disk.used" => ("By", 1099511627776.),
-        "app.cpu.time" => ("ms", 86400000.),
-        "app.energy" => ("", 1e9),
-        "app.frames.slow"
-        | "app.frames.slow.total"
-        | "app.frames.frozen"
-        | "app.frames.frozen.total"
-        | "app.hang"
-        | "app.crash"
-        | "app.anr"
-        | "app.oom"
-        | "app.session"
-        | "app.user"
-        | "app.user.affected"
-        | "app.request.failed"
-        | "app.request.failed.total"
-        | "browser.request.failed"
-        | "browser.request.failed.total"
-        | "browser.js_error"
-        | "browser.rage_click"
-        | "browser.page_view"
-        | "browser.session"
-        | "browser.web_vital.attribution"
-        | "browser.user"
-        | "browser.user.affected" => ("count", 0.),
-        _ => return None,
-    })
-}
+use super::{
+    Fields,
+    catalog::{allowed, catalog, resource_cap},
+    counts_users,
+};
 
-/// Whether the catalog lists the metric as a distribution.
-pub fn distribution(name: &str) -> bool {
-    catalog(name).is_some_and(|(_, max)| max > 0.)
-}
+/// Series of a metric in a day before a new one loses its widest dimensions.
+pub(super) const SERIES_BUDGET: usize = 5000;
+/// Metrics of its own a project can have.
+const CUSTOM_METRICS: usize = 50;
+/// Dimensions of its own a metric can have, and a project for all metrics.
+const CUSTOM_KEYS: usize = 2;
+const CUSTOM_VALUES: usize = 50;
+/// The most bytes a key or a value has.
+const MAX_LENGTH: usize = 64;
+/// The most parts of a path that are kept.
+const MAX_PARTS: usize = 6;
+/// Bounds what waits while the main database is down.
+const MAX_PENDING: usize = 4096;
 
-/// The value up to which a rated metric is good.
-pub fn good(name: &str) -> Option<f64> {
-    Some(match name {
-        "browser.web_vital.lcp" => 2500.,
-        "browser.web_vital.fcp" => 1800.,
-        "browser.web_vital.ttfb" => 800.,
-        "browser.web_vital.inp" | "browser.view.inp" | "browser.long_task.blocking_time" => 200.,
-        "browser.web_vital.cls" | "browser.view.cls" => 0.1,
-        _ => return None,
-    })
-}
+const OTHER: &str = "other";
 
+/// The path of a page or a route, without what differs from visit to visit.
+/// js-client's `core/src/metrics/route.ts` must do the same.
 fn path(raw: &str) -> String {
     static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^[0-9]+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|%[0-7][0-9a-f]").unwrap()
+        Regex::new(r"(?i)^[0-9]+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|%[0-7][0-9a-f]")
+            .unwrap()
     });
     static TOKEN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^[0-9a-f]{8,}$|^[a-z0-9_=.~\-]{20,}$").unwrap());
-    let mut end = raw.len();
-    for (i, c) in raw.char_indices() {
-        if c == '#'
-            || c == '?'
-                && !(raw[..i].rsplit('/').next().unwrap().starts_with(':')
-                    && raw[i + 1..].starts_with('/'))
-        {
-            end = i;
-            break;
-        }
-    }
-    let mut parts: Vec<_> = raw[..end]
-        .split('/')
-        .filter(|v| !v.is_empty())
-        .take(7)
-        .map(|v| {
-            if IDENTIFIER.is_match(v) || v.bytes().any(|b| b.is_ascii_digit()) && TOKEN.is_match(v)
-            {
-                ":id"
-            } else {
-                v
-            }
-        })
-        .collect();
-    let mut more = parts.len() > 6;
-    parts.truncate(6);
+    let is_id = |part: &str| {
+        let has_digit = part.bytes().any(|b| b.is_ascii_digit());
+        IDENTIFIER.is_match(part) || has_digit && TOKEN.is_match(part)
+    };
+    // The question mark of a route's optional parameter (/users/:id?/posts) starts no query.
+    let is_optional = |at: usize| {
+        let part = raw[..at].rsplit('/').next().unwrap_or_default();
+        part.starts_with(':') && raw[at + 1..].starts_with('/')
+    };
+    let mut ends = raw.match_indices(['#', '?']);
+    let end = ends.find(|&(at, mark)| mark == "#" || !is_optional(at));
+    let raw = &raw[..end.map_or(raw.len(), |(at, _)| at)];
+
+    let parts = raw.split('/').filter(|part| !part.is_empty());
+    let parts = parts.map(|part| if is_id(part) { ":id" } else { part });
+    let mut parts: Vec<_> = parts.take(MAX_PARTS + 1).collect();
+    let mut is_cut = parts.len() > MAX_PARTS;
+    parts.truncate(MAX_PARTS);
     loop {
-        let mut path = format!("/{}{}", parts.join("/"), if more { "/*" } else { "" });
-        if parts.len() <= 1 || path.len() <= 64 {
-            // Go cuts at byte 64; each byte of a split character is then stored as U+FFFD.
-            if path.len() > 64 {
-                let cut = path.floor_char_boundary(64);
-                path.truncate(cut);
-                path.extend(std::iter::repeat_n('\u{FFFD}', 64 - cut));
-            }
+        let mut path = format!("/{}{}", parts.join("/"), if is_cut { "/*" } else { "" });
+        if path.len() <= MAX_LENGTH || parts.len() <= 1 {
+            path.truncate(path.floor_char_boundary(MAX_LENGTH));
             return path;
         }
-        more = true;
+        is_cut = true;
         parts.pop();
     }
 }
 
-fn resource_cap(k: &str) -> Option<usize> {
-    Some(match k {
-        "service.version" => 50,
-        "deployment.environment.name" | "os.name" => 10,
-        "os.major" => 30,
-        "browser.name" | "server_name" => 20,
-        "browser.major" => 60,
-        "browser.mobile" | "device.form_factor" | "device.class" => 0,
-        _ => return None,
-    })
-}
-fn allowed(name: &str, key: &str) -> Option<&'static str> {
-    Some(match (name, key) {
-        (_, "browser.mobile") => "true false",
-        (_, "device.form_factor") => "phone tablet desktop",
-        (_, "device.class") => "low mid high",
-        ("browser.web_vital.attribution", "rating") => "needs-improvement poor",
-        ("browser.web_vital.attribution", "vital") => "lcp inp cls",
-        ("browser.web_vital.attribution", "phase") => "input_delay processing presentation",
-        (n, "rating") if n.starts_with("browser.web_vital.") || n.starts_with("browser.view.") => {
-            "good needs-improvement poor"
-        }
-        (n, "navigation_type")
-            if n.starts_with("browser.web_vital.") && n != "browser.web_vital.attribution" =>
-        {
-            "navigate reload back-forward back-forward-cache prerender restore"
-        }
-        ("browser.view.inp" | "browser.view.cls", "view_type") => "load soft",
-        ("browser.route_timing.duration", "outcome") => "settled timeout interrupted",
-        ("browser.route_timing.duration", "type") => "push replace traverse",
-        ("browser.long_task.duration", "type") => "long-animation-frame longtask",
-        ("browser.user.affected", "issue") => {
-            "js_error poor_lcp poor_inp poor_cls rage_click failed_request"
-        }
-        ("app.user.affected", "issue") => {
-            "crash anr hang oom slow_start frozen_frames failed_request"
-        }
-        ("app.start.duration", "start_type") => "cold warm hot",
-        _ => return None,
-    })
-}
-#[derive(Default)]
-pub(super) struct Guard {
-    day: i64,
-    values: HashMap<String, HashSet<String>>,
-    series: HashMap<String, HashSet<u64>>,
-    globals: HashSet<String>,
-    custom: HashMap<String, HashSet<String>>,
-    pending: Vec<Entry>,
-}
 /// What a guard admitted, as replicas share it and a restart reads it back: the day, or 0 for a
 /// registration that outlives it, the scope and the value.
 pub(super) type Entry = (i64, String, String);
-fn admit(set: &mut HashSet<String>, value: &str, cap: usize, fresh: impl FnOnce(String)) -> bool {
-    if !set.contains(value) {
-        if set.len() >= cap {
-            return false;
-        }
-        set.insert(value.into());
-        fresh(value.into())
+
+/// What a project's metrics have been seen with.
+#[derive(Default)]
+pub(super) struct Guard {
+    day: i64,
+    /// The values of each dimension today.
+    values: HashMap<String, HashSet<String>>,
+    /// The hashes of the dimensions of each metric's series today.
+    series: HashMap<String, HashSet<u64>>,
+    /// The dimensions the project has on all its metrics.
+    globals: HashSet<String>,
+    /// The project's own metrics and their dimensions.
+    custom: HashMap<String, HashSet<String>>,
+    pending: Vec<Entry>,
+}
+
+/// Adds a value to those that were seen, unless there are too many. A new one is noted for the other
+/// replicas.
+fn admit(
+    seen: &mut HashSet<String>,
+    value: &str,
+    cap: usize,
+    pending: &mut Vec<Entry>,
+    (day, scope): (i64, &str),
+) -> bool {
+    if seen.contains(value) {
+        return true;
     }
+    if seen.len() >= cap {
+        return false;
+    }
+    seen.insert(value.into());
+    note(pending, (day, scope.into(), value.into()));
     true
 }
-fn hash(dims: &Fields) -> u64 {
-    std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(dims)
+
+fn note(pending: &mut Vec<Entry>, entry: Entry) {
+    if pending.len() < MAX_PENDING {
+        pending.push(entry);
+    }
 }
+
+fn hash(dims: &Fields) -> u64 {
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(dims)
+}
+
 impl Guard {
     fn roll(&mut self, day: i64) {
         if self.day != day {
@@ -194,9 +126,11 @@ impl Guard {
             self.values.clear();
         }
     }
+
     pub fn take_pending(&mut self) -> Vec<Entry> {
         std::mem::take(&mut self.pending)
     }
+
     /// Adds what another replica, or this one before a restart, admitted. It is kept past its cap
     /// too: refusing it here would split one series in two.
     pub fn merge(&mut self, day: i64, scope: &str, value: String) {
@@ -217,139 +151,168 @@ impl Guard {
             _ => {}
         }
     }
+
     /// Counts the stored series of a metric, whoever wrote them.
     pub fn count(&mut self, day: i64, name: String, stored: &[Fields]) {
         self.roll(day);
         let series = self.series.entry(name).or_default();
-        series.extend(stored.iter().map(hash))
+        series.extend(stored.iter().map(hash));
     }
+
+    /// The dimensions a measurement is stored with, or none when the metric is one too many or has
+    /// too many series.
     pub fn resolve(
         &mut self,
         name: &str,
-        res: &Fields,
-        attrs: &Fields,
+        resource: &Fields,
+        attributes: &Fields,
         country: &str,
         day: i64,
     ) -> Option<Fields> {
-        static CUSTOM: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_.]{0,62}$").unwrap());
-        static GLOBAL: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^custom\.[a-z][a-z0-9_]{0,31}$").unwrap());
         self.roll(day);
-        let fresh = RefCell::new(vec![]);
-        let custom = catalog(name).is_none();
-        if custom && !self.custom.contains_key(name) {
-            if self.custom.len() >= 50
-                || !CUSTOM.is_match(name)
-                || ["browser.", "app.", "custom.", "traceway."]
-                    .iter()
-                    .any(|s| name.starts_with(s))
-            {
-                return None;
-            }
-            self.custom.insert(name.into(), HashSet::new());
-            fresh.borrow_mut().push((0, "metric".into(), name.into()));
+        let is_listed = catalog(name).is_some();
+        if !is_listed && !self.admit_metric(name) {
+            return None;
         }
-        let mut out = Fields::new();
-        let mut set = |k: &str, v: &str, cap: usize, custom: bool| {
-            if v.is_empty() {
-                return;
-            }
-            let scope = if custom {
-                format!("{name}/{k}")
-            } else {
-                k.to_owned()
-            };
-            let normalized = k == "url.path" && !custom;
-            let value = if normalized { path(v) } else { v.to_owned() };
-            let accepted = (normalized || value.len() <= 64)
-                && if let Some(list) = allowed(name, k) {
-                    list.split_whitespace().any(|s| s == value)
-                } else {
-                    let note = format!("dim:{scope}");
-                    admit(self.values.entry(scope).or_default(), &value, cap, |v| {
-                        fresh.borrow_mut().push((day, note, v))
-                    })
-                };
-            out.insert(k.into(), if accepted { value } else { "other".into() });
-        };
-        for (k, v) in res {
-            if let Some(cap) = resource_cap(k) {
-                set(k, v, cap, false)
-            } else if GLOBAL.is_match(k)
-                && admit(&mut self.globals, k, 2, |k| {
-                    fresh.borrow_mut().push((0, "global_key".into(), k))
-                })
-            {
-                set(k, v, 50, false)
+        let mut dims = Fields::new();
+        for (key, value) in resource {
+            if let Some(cap) = resource_cap(key).or_else(|| self.global_cap(key)) {
+                dims.extend(self.dimension(name, key, value, cap));
             }
         }
-        if let Some(service) = res.get("service.name") {
-            set("server_name", service, 20, false)
+        if let Some(service) = resource.get("service.name") {
+            dims.extend(self.dimension(name, "server_name", service, 20));
         }
-        let per_user = name.starts_with("app.user") || name.starts_with("browser.user");
-        for (k, v) in attrs {
-            if resource_cap(k).is_some() || k == "country" || k.starts_with("custom.") {
+        for (key, value) in attributes {
+            let is_shared =
+                resource_cap(key).is_some() || key == "country" || key.starts_with("custom.");
+            if is_shared || value.is_empty() {
                 continue;
             }
-            if custom {
-                let keys = self.custom.get_mut(name)?;
-                if k.len() <= 64
-                    && admit(keys, k, 2, |k| {
-                        fresh
-                            .borrow_mut()
-                            .push((0, format!("metric_key:{name}"), k))
-                    })
-                {
-                    set(k, v, 50, true)
+            if is_listed {
+                if let Some(cap) = attribute_cap(name, key) {
+                    let value = if key == "url.path" {
+                        &path(value)
+                    } else {
+                        value
+                    };
+                    dims.extend(self.dimension(name, key, value, cap));
                 }
-                continue;
+            } else if self.admit_key(name, key) {
+                let scope = format!("{name}/{key}");
+                let value = self.value(&scope, value, CUSTOM_VALUES);
+                dims.extend(value.map(|value| (key.clone(), value)));
             }
-            let cap = match (name, k.as_str()) {
-                (_, "screen" | "url.path") if !per_user => 200,
-                (_, "network.type") if !per_user => 8,
-                ("browser.web_vital.attribution", "target") => 200,
-                ("browser.long_task.script_time", "script") => 100,
-                (n, "host")
-                    if n.starts_with("app.request.") || n.starts_with("browser.request.") =>
-                {
-                    50
-                }
-                _ if allowed(name, k).is_some() => 0,
-                _ => continue,
-            };
-            set(k, v, cap, false)
         }
         if !country.is_empty() {
-            out.insert("country".into(), country.into());
+            dims.insert("country".into(), country.into());
         }
-        // Bounds what waits while the main DB is down.
-        if self.pending.len() < 4096 {
-            self.pending.append(&mut fresh.into_inner())
+        self.fold(name, dims)
+    }
+
+    fn admit_metric(&mut self, name: &str) -> bool {
+        static NAME: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_.]{0,62}$").unwrap());
+        if self.custom.contains_key(name) {
+            return true;
         }
-        // Over the budget a new series loses its widest dimensions first; folded series get room of their own,
-        // up to twice the budget per metric.
+        let mut reserved = ["browser.", "app.", "custom.", "traceway."].iter();
+        if self.custom.len() >= CUSTOM_METRICS
+            || !NAME.is_match(name)
+            || reserved.any(|prefix| name.starts_with(prefix))
+        {
+            return false;
+        }
+        self.custom.insert(name.into(), HashSet::new());
+        note(&mut self.pending, (0, "metric".into(), name.into()));
+        true
+    }
+
+    fn admit_key(&mut self, name: &str, key: &str) -> bool {
+        let keys = self.custom.entry(name.into()).or_default();
+        let scope = format!("metric_key:{name}");
+        key.len() <= MAX_LENGTH && admit(keys, key, CUSTOM_KEYS, &mut self.pending, (0, &scope))
+    }
+
+    /// How many values one of the project's own dimensions keeps.
+    fn global_cap(&mut self, key: &str) -> Option<usize> {
+        static KEY: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^custom\.[a-z][a-z0-9_]{0,31}$").unwrap());
+        let is_admitted = KEY.is_match(key)
+            && admit(
+                &mut self.globals,
+                key,
+                CUSTOM_KEYS,
+                &mut self.pending,
+                (0, "global_key"),
+            );
+        is_admitted.then_some(CUSTOM_VALUES)
+    }
+
+    fn dimension(
+        &mut self,
+        name: &str,
+        key: &str,
+        value: &str,
+        cap: usize,
+    ) -> Option<(String, String)> {
+        let value = match allowed(name, key) {
+            Some(known) if known.split(' ').any(|known| known == value) => value.to_owned(),
+            Some(_) if value.is_empty() => return None,
+            Some(_) => OTHER.into(),
+            None => self.value(key, value, cap)?,
+        };
+        Some((key.to_owned(), value))
+    }
+
+    /// What a value is stored as. An empty one is none.
+    fn value(&mut self, scope: &str, value: &str, cap: usize) -> Option<String> {
+        if value.is_empty() {
+            return None;
+        }
+        let seen = self.values.entry(scope.into()).or_default();
+        let scope = format!("dim:{scope}");
+        let is_admitted = value.len() <= MAX_LENGTH
+            && admit(seen, value, cap, &mut self.pending, (self.day, &scope));
+        Some(if is_admitted { value } else { OTHER }.into())
+    }
+
+    /// Over the budget a new series loses its widest dimensions first. Folded series get room of their
+    /// own, up to twice the budget of a metric.
+    fn fold(&mut self, name: &str, mut dims: Fields) -> Option<Fields> {
         let series = self.series.entry(name.to_owned()).or_default();
         let used = series.len();
-        if !series.contains(&hash(&out)) && used >= SERIES_BUDGET {
-            for k in ["target", "script", "url.path", "screen", "host"] {
-                match out.get_mut(k) {
-                    Some(v) if v != "other" => *v = "other".into(),
-                    _ => continue,
-                }
-                if series.contains(&hash(&out)) {
+        if used >= SERIES_BUDGET {
+            for key in ["target", "script", "url.path", "screen", "host"] {
+                if series.contains(&hash(&dims)) {
                     break;
                 }
+                if let Some(value) = dims.get_mut(key) {
+                    *value = OTHER.into();
+                }
             }
-            if !series.contains(&hash(&out)) && used >= 2 * SERIES_BUDGET {
+            if used >= 2 * SERIES_BUDGET && !series.contains(&hash(&dims)) {
                 return None;
             }
         }
-        series.insert(hash(&out));
-        Some(out)
+        series.insert(hash(&dims));
+        Some(dims)
     }
 }
-pub(super) const SERIES_BUDGET: usize = 5000;
+
+/// How many values of a measurement's dimension a project keeps, if the metric has it.
+fn attribute_cap(name: &str, key: &str) -> Option<usize> {
+    let is_request = name.starts_with("app.request.") || name.starts_with("browser.request.");
+    Some(match (name, key) {
+        (_, "screen" | "url.path") if !counts_users(name) => 200,
+        (_, "network.type") if !counts_users(name) => 8,
+        ("browser.web_vital.attribution", "target") => 200,
+        ("browser.long_task.script_time", "script") => 100,
+        (_, "host") if is_request => 50,
+        _ if allowed(name, key).is_some() => 0,
+        _ => return None,
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -396,7 +359,7 @@ mod tests {
         let mut second = Guard::default();
         for (day, scope, value) in first.take_pending() {
             assert_eq!(day == 1, scope.starts_with("dim:"), "{scope}");
-            second.merge(1, &scope, value)
+            second.merge(1, &scope, value);
         }
         assert!(first.take_pending().is_empty());
         assert!(
@@ -437,9 +400,12 @@ mod tests {
     }
 
     #[test]
-    fn long_paths_cut_like_go() {
-        let cut = path(&format!("/{}é", "a".repeat(62)));
-        assert_eq!(cut, format!("/{}\u{FFFD}", "a".repeat(62)));
+    fn a_path_is_short_and_names_nobody() {
+        let long = format!("/{}", "a".repeat(62));
+        assert_eq!(path(&format!("{long}é")), long);
         assert_eq!(path("/a/b?x=1"), "/a/b");
+        assert_eq!(path("/users/:id?/posts?page=2"), "/users/:id?/posts");
+        assert_eq!(path("/orders/1234#top"), "/orders/:id");
+        assert_eq!(path("/a/b/c/d/e/f/g"), "/a/b/c/d/e/f/*");
     }
 }

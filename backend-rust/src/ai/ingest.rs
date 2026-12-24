@@ -1,9 +1,17 @@
-use super::*;
-use crate::ingest::string_attr;
+//! Recognizes the calls of models among the spans of an upload and stores them.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
 use opentelemetry_proto::tonic::{
     common::v1::{AnyValue, KeyValue, any_value::Value as Field},
     trace::v1::Span,
 };
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{app::App, error::Result, ingest::string_attr, monitoring, storage, telemetry};
+
 type Fields = BTreeMap<String, String>;
 fn string(v: Option<&AnyValue>) -> &str {
     match v.and_then(|v| v.value.as_ref()) {
@@ -386,7 +394,7 @@ const STANDARD: &[&str] = &[
 ];
 /// The prompt and completion of a call and the object they go to.
 pub type Payload = (String, String);
-/// Go's upload goroutine: the rows are stored already, so a slow or failing store costs nobody else.
+/// The rows are stored already, so a slow or failing store costs nobody else.
 pub fn upload(payloads: Vec<Payload>) {
     if payloads.is_empty() {
         return;

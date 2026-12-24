@@ -101,11 +101,11 @@ impl Source {
         }
     }
 
-    fn read(self, row: &telemetry::Row) -> telemetry::Result<Entity> {
+    fn read(self, row: &telemetry::Row) -> Result<Entity> {
         Ok(match self {
             Self::Endpoints => Entity::Endpoint(Run::read(row, Kind::Endpoint)?),
             Self::Tasks => Entity::Task(Run::read(row, Kind::Task)?),
-            Self::AiTraces => Entity::AiTrace(ai::row(row)?),
+            Self::AiTraces => Entity::AiTrace(ai::Call::read(row)?),
             Self::Exceptions => Entity::Exception(Occurrence::read(row)?),
         })
     }

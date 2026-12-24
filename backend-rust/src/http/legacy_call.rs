@@ -24,7 +24,6 @@ pub struct Call {
     pub query: Query,
     pub raw: String,
     pub tags: Vec<String>,
-    pub visitor_filters: Vec<String>,
     pub timeframes: usize,
     pub token: String,
     pub body: Vec<u8>,
@@ -51,8 +50,7 @@ impl Call {
                 "pages" | "pages/for-issues" | "sdk-config/preview"
             )
             || self.path.starts_with("organizations/")
-                && (self.path.ends_with("/overview/pages")
-                    || self.path.ends_with("/overview/incidents"))
+                && self.path.ends_with("/overview/pages")
     }
     fn run(&self, app: &App) -> Result<Response> {
         let route = (self.method.as_str(), self.path.as_str());
@@ -96,14 +94,10 @@ impl Call {
             ("GET", path) if path == "email-preview" || path.starts_with("email-preview/") => {
                 return monitor::mail::preview(self);
             }
-            ("GET", "health/deep") => return overview::health(app, self),
             _ => {
                 let user = self.user()?;
                 match route {
-                    _ if overview::org_path(self) => overview::organization(app, self, user.id)?,
-                    ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
                     _ if monitor::status::route(self) => {
-                        overview::incidents(app, self, user.id)?;
                         return monitor::status::handle(app, self, user);
                     }
                     _ if monitor::paging::agent(self).is_some()
@@ -167,40 +161,10 @@ impl Call {
                             _ if monitor::route(self).is_some() => {
                                 monitor::handle(app, self, &project, user)?
                             }
-                            ("GET", "visitor-paths") => {
-                                sessions::visitor::query(app, self, &project.id)?
-                            }
-                            ("GET", "dashboard/overview") => overview::home(app, &project.id)?,
-                            (
-                                "GET",
-                                "dashboard"
-                                | "metrics/application"
-                                | "metrics/stats"
-                                | "metrics/server",
-                            )
-                            | ("POST", "stats") => overview::metrics(app, self, &project.id)?,
-                            _ if profiles::agent(self) || route == ("POST", "profiles/pprof") => {
-                                return profiles::query(app, self, &project.id);
-                            }
-                            _ if ai::read(self) => ai::handle(app, self, &project.id)?,
                             _ if resource == "slos" => slo::handle(app, self, &project, user)?,
                             _ if resource == "sdk-config" => {
                                 sdk::handle(app, self, &project, user)?
                             }
-                            _ if resource == "sessions" => {
-                                sessions::handle(app, self, &project.id)?
-                            }
-                            ("PUT", "metrics/registry") => metrics::update(app, self, &project)?,
-                            ("POST", "metrics/exemplars") => {
-                                metrics::exemplars(app, self, &project.id)?
-                            }
-                            ("POST", "metrics/query") => metrics::query(app, self, &project.id)?,
-                            (
-                                "GET",
-                                "metrics/discover"
-                                | "metrics/discover/tags"
-                                | "metrics/discover/instances",
-                            ) => metrics::discover(app, self, &project.id)?,
                             _ => return Err(err(404, "")),
                         }
                     }

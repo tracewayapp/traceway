@@ -70,7 +70,7 @@ pub struct Pagination {
     page: u32,
     page_size: u32,
     total: usize,
-    total_pages: usize,
+    pub total_pages: usize,
 }
 
 #[derive(Debug, Serialize)]

@@ -8,7 +8,6 @@ use crate::{
     Query,
     error::{Result, invalid},
     get,
-    gobind::{self, Go},
 };
 
 #[derive(Default, Deserialize)]
@@ -54,14 +53,3 @@ impl Page {
         })
     }
 }
-
-pub const SEARCH: gobind::Fields = &[
-    ("fromDate", Go::Time),
-    ("toDate", Go::Time),
-    ("orderBy", Go::Text),
-    ("sortDirection", Go::Text),
-    ("pagination", gobind::PAGE),
-    ("search", Go::Text),
-    ("rootFilter", Go::Text),
-    ("methodFilter", Go::Text),
-];

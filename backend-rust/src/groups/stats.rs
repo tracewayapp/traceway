@@ -425,7 +425,12 @@ pub fn impacts(
 }
 
 /// The ten endpoints with the highest impact.
-pub fn worst(app: &App, project: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Result {
+pub fn worst(
+    app: &App,
+    project: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<Value>> {
     let sort = Sort {
         order: Order::Impact,
         ascending: false,
@@ -436,7 +441,7 @@ pub fn worst(app: &App, project: &str, from: DateTime<Utc>, to: DateTime<Utc>) -
     let rows = groups
         .into_iter()
         .map(|group| group.into_json(Kind::Endpoint));
-    rows.collect::<Result<Vec<_>>>().map(Value::Array)
+    rows.collect()
 }
 
 #[cfg(test)]

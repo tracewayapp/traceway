@@ -88,7 +88,7 @@ impl Gauges {
         if tick.is_multiple_of(6) {
             self.clickhouse.report(app);
         }
-        let Ok((_, health)) = overview::health_snapshot(app) else {
+        let Ok(health) = overview::health_snapshot(app) else {
             return;
         };
         self.outbox(&health["outbox"]);

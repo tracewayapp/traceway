@@ -1,9 +1,21 @@
-use super::*;
+//! Profiles as OpenTelemetry sends them, whose signal is still in development.
+
+use std::collections::BTreeSet;
+
 use opentelemetry_proto::tonic::{
     common::v1::{AnyValue, any_value::Value as Field},
     resource::v1::Resource,
 };
 use prost::Message;
+
+use super::{
+    Labels,
+    batch::{Batch, MAX_EXPANDED},
+};
+use crate::{
+    error::Result,
+    ingest::{otlp, schema::PROFILES_REQUEST},
+};
 
 #[derive(Message)]
 struct Export {
@@ -100,7 +112,7 @@ fn string(attr: &Option<AnyValue>) -> Option<&String> {
     }
 }
 pub fn decode(data: &[u8], protobuf: bool, allow: &BTreeSet<String>) -> Result<Vec<Batch>> {
-    let request: Export = ingest::otlp::decode(&ingest::schema::PROFILES_REQUEST, data, protobuf)?;
+    let request: Export = otlp::decode(&PROFILES_REQUEST, data, protobuf)?;
     let mut batches = vec![];
     let Some(d) = request.dictionary else {
         return Ok(batches);
@@ -119,18 +131,14 @@ pub fn decode(data: &[u8], protobuf: bool, allow: &BTreeSet<String>) -> Result<V
             .flat_map(|x| &x.attributes)
             .find(|kv| kv.key == "service.name")
             .and_then(|kv| string(&kv.value))
-            .cloned()
-            .unwrap_or_default();
+            .map_or("", String::as_str);
         for profile in group.scope_profiles.into_iter().flat_map(|x| x.profiles) {
             let Some(t) = profile.sample_type else {
                 continue;
             };
-            let mut batch = Batch {
-                service: service.clone(),
-                remaining,
-                ..Default::default()
-            };
-            batch.time(profile.time_unix_nano as i64, profile.duration_nano as i64);
+            let mut batch = Batch::new(service, "", "");
+            batch.remaining = remaining;
+            batch.taken(profile.time_unix_nano as i64, profile.duration_nano as i64);
             for sample in profile.samples {
                 let Some(stack) = d
                     .stack_table

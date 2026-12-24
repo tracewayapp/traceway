@@ -105,6 +105,8 @@ Apparently, we should take our own advice.
 
 The store was right to block the checkout. I'd log that at `INFO`. What I'd like to know is how someone with an empty cart got as far as the checkout button.
 
-Whenever logs from different services end up in one place, filter by `severity_number`. And every once in a while, check your `0`s. You might be surprised by what's hiding in there.
+Funny enough, we have an empty cart showing up as an error and a failed receipt that doesn't show up as one.
+
+That's why, whenever I look through logs, I check two places. Everything at `17` and above to see what failed, and everything at `0` to see what I might have missed.
 
 If you have any questions or want to leave feedback, you can always email me at [jovan@tracewayapp.com](mailto:jovan@tracewayapp.com).

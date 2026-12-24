@@ -58,9 +58,12 @@ public final class ClickHouseTaskReads implements TaskReads {
 
     @Override
     public DetailStats stats(Window window, String task) {
+        // Without runs the average and the quantiles are NaN, which JSON cannot hold: Go answers an empty body.
         return ClickHouseSql.first(select("""
-                count() AS total, avg(duration) / 1000000 AS avg_ms, quantile(0.5)(duration) / 1000000 AS p50_ms,
-                quantile(0.95)(duration) / 1000000 AS p95_ms, quantile(0.99)(duration) / 1000000 AS p99_ms""",
+                count() AS total, ifNotFinite(avg(duration) / 1000000, 0) AS avg_ms,
+                ifNotFinite(quantile(0.5)(duration) / 1000000, 0) AS p50_ms,
+                ifNotFinite(quantile(0.95)(duration) / 1000000, 0) AS p95_ms,
+                ifNotFinite(quantile(0.99)(duration) / 1000000, 0) AS p99_ms""",
                 window.where().add(" AND task_name = ?", task)), row ->
                 new DetailStats(row.number("total"), row.decimal("avg_ms"), row.decimal("p50_ms"), row.decimal("p95_ms"),
                         row.decimal("p99_ms"), row.number("total") / window.minutes()));

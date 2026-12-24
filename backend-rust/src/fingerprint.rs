@@ -1,9 +1,14 @@
-mod mobile;
+//! The hash that groups exceptions into issues.
+
+mod process;
+
+use std::{borrow::Cow, sync::LazyLock};
+
 use regex::Regex;
 use sha2::{Digest, Sha256};
-use std::sync::LazyLock;
 
-// Order and ASCII character classes must stay in sync with ComputeExceptionHash.
+/// What differs between two occurrences of one problem, and what it is replaced by. Stored issues
+/// keep their hash only while the rules, their order and their ASCII classes stay as they are.
 static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     [
         (
@@ -47,31 +52,36 @@ static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     .collect()
 });
 
-pub fn hash(stack: &str, message: bool) -> String {
-    if !message && let Some(key) = mobile::fingerprint(stack) {
-        return hex::encode(&Sha256::digest(key)[..8]);
+/// The issue `stack` belongs to. A message is grouped by its exact text.
+pub fn hash(stack: &str, is_message: bool) -> String {
+    if is_message {
+        return digest(stack.trim());
+    }
+    if let Some(key) = process::fingerprint(stack) {
+        return digest(&key);
     }
     let mut normalized = stack.to_owned();
-    if !message {
-        for (regex, replacement) in RULES.iter() {
-            if let std::borrow::Cow::Owned(s) = regex.replace_all(&normalized, *replacement) {
-                normalized = s;
-            }
+    for (pattern, replacement) in RULES.iter() {
+        if let Cow::Owned(replaced) = pattern.replace_all(&normalized, *replacement) {
+            normalized = replaced;
         }
     }
-    hex::encode(&Sha256::digest(normalized.trim())[..8])
+    digest(normalized.trim())
+}
+
+fn digest(text: &str) -> String {
+    hex::encode(&Sha256::digest(text)[..8])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn javascript_columns() {
-        let issue = |n: usize, c: usize| {
-            hash(
-                &format!("Error: bad {c}\n    /dir{c}/main.js:{n}:{c}"),
-                false,
-            )
+    fn columns_count_only_in_minified_files() {
+        let issue = |line: usize, column: usize| {
+            let stack = format!("Error: bad {column}\n    /dir{column}/main.js:{line}:{column}");
+            hash(&stack, false)
         };
         assert_eq!(issue(42, 1), "404501f0ee340307");
         assert_eq!(issue(42, 1), issue(42, 2));

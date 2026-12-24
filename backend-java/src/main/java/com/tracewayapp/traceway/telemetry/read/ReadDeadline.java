@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.telemetry.read;
 
+import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
@@ -14,6 +15,9 @@ import java.util.concurrent.TimeUnit;
  */
 public final class ReadDeadline {
     private static final ScopedValue<Long> END = ScopedValue.newInstance();
+    private static final ScopedValue<Interruption> QUERY = ScopedValue.newInstance();
+    /** How often a running statement looks whether its query was canceled. */
+    private static final long POLL_MILLIS = 100;
     private static final ScheduledThreadPoolExecutor TIMER = timer();
 
     private ReadDeadline() {}
@@ -34,9 +38,15 @@ public final class ReadDeadline {
         return ScopedValue.where(END, end).call(reads);
     }
 
-    /** Whether the deadline of this block has passed. */
-    static boolean passed() {
-        return END.isBound() && END.get() - System.nanoTime() <= 0;
+    /** As {@link #within(Duration, ScopedValue.CallableOp)}, and reads also end with {@link ReadCanceledException} once the query is canceled. */
+    public static <T, X extends Throwable> T within(Interruption query, ScopedValue.CallableOp<T, X> reads) throws X {
+        return ScopedValue.where(QUERY, query)
+                .call(() -> within(Duration.ofNanos(Math.max(query.remaining(), 1)), reads));
+    }
+
+    /** For a query engine that runs within this block: ends after {@code limit}, or with the query of the block. */
+    public static Interruption interruption(Duration limit) {
+        return QUERY.isBound() ? QUERY.get().within(limit) : Interruption.after(limit);
     }
 
     /** What is left of the deadline, null without one. */
@@ -45,36 +55,81 @@ public final class ReadDeadline {
     }
 
     static void check() {
-        if (passed()) {
-            throw new DeadlineExceededException(null);
+        if (canceled() || passed()) {
+            throw failure(null);
         }
     }
 
-    /** Interrupts the statement at the deadline, until closed. */
+    /** What a read that failed with {@code e} throws. */
+    static RuntimeException failure(Exception e) {
+        return canceled() ? new ReadCanceledException(e) : passed() ? new DeadlineExceededException(e) : new TelemetryReadException(e);
+    }
+
+    private static boolean passed() {
+        return END.isBound() && END.get() - System.nanoTime() <= 0;
+    }
+
+    private static boolean canceled() {
+        return QUERY.isBound() && QUERY.get().isCanceled();
+    }
+
+    /** Interrupts the statement at the deadline or when its query is canceled, until closed. */
     static Watch watch(Statement statement) {
-        return new Watch(statement);
-    }
-
-    static final class Watch implements AutoCloseable {
-        private final Statement statement;
-        private final ScheduledFuture<?> timeout;
-        private boolean closed;
-
-        private Watch(Statement statement) {
-            this.statement = statement;
-            this.timeout = END.isBound()
-                    ? TIMER.schedule(this::interrupt, END.get() - System.nanoTime(), TimeUnit.NANOSECONDS) : null;
-        }
-
-        /** Never after {@link #close}: the connection may be running another request's statement by then. */
-        private synchronized void interrupt() {
-            if (closed) {
-                return;
-            }
+        Watch watch = new Watch(() -> {
             try {
                 statement.cancel();
             } catch (SQLException e) {
                 // The statement ended on its own; the read reports what it got.
+            }
+        });
+        if (END.isBound()) {
+            watch.timeout = TIMER.schedule(watch::stop, END.get() - System.nanoTime(), TimeUnit.NANOSECONDS);
+        }
+        return watch;
+    }
+
+    /**
+     * Interrupts this thread when its query is canceled, until closed. ClickHouse then sees the connection close and ends the
+     * statement; it knows the deadline itself.
+     */
+    static Watch watchThread() {
+        return new Watch(Thread.currentThread()::interrupt) {
+            /** The thread goes on to answer the request, so an interrupt of ours must not outlive the read. */
+            @Override
+            public synchronized void close() {
+                super.close();
+                if (stopped) {
+                    Thread.interrupted();
+                }
+            }
+        };
+    }
+
+    static class Watch implements AutoCloseable {
+        private final Runnable stop;
+        private final ScheduledFuture<?> poll;
+        private ScheduledFuture<?> timeout;
+        private boolean closed;
+        boolean stopped;
+
+        private Watch(Runnable stop) {
+            this.stop = stop;
+            this.poll = QUERY.isBound() ? poll(QUERY.get()) : null;
+        }
+
+        private ScheduledFuture<?> poll(Interruption query) {
+            return TIMER.scheduleAtFixedRate(() -> {
+                if (query.isCanceled()) {
+                    stop();
+                }
+            }, POLL_MILLIS, POLL_MILLIS, TimeUnit.MILLISECONDS);
+        }
+
+        /** Never after {@link #close}: the connection may be running another request's statement by then. */
+        private synchronized void stop() {
+            if (!closed) {
+                stopped = true;
+                stop.run();
             }
         }
 
@@ -83,6 +138,9 @@ public final class ReadDeadline {
             closed = true;
             if (timeout != null) {
                 timeout.cancel(false);
+            }
+            if (poll != null) {
+                poll.cancel(false);
             }
         }
     }

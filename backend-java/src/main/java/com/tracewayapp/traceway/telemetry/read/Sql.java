@@ -119,7 +119,7 @@ public final class Sql {
     }
 
     private static RuntimeException failure(SQLException e) {
-        return ReadDeadline.passed() ? new DeadlineExceededException(e) : new TelemetryReadException(e);
+        return ReadDeadline.failure(e);
     }
 
     private void bind(PreparedStatement statement) throws SQLException {

@@ -9,9 +9,8 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
 use tokio::time::Instant;
@@ -20,9 +19,9 @@ use super::{checks::Check, outcome::Outcome, probe::Measurement, queue};
 use crate::{
     account::Project,
     app::App,
-    browser::Harness,
+    browser::{Harness, Job, Report, Status},
     cloud_mode,
-    error::{Result, err, internal, validation},
+    error::{Result, err, validation},
     http::{
         body::{self, Pace},
         endpoint::{Role, allow},
@@ -122,40 +121,19 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A browser script for a runner.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Job {
-    run_id: i64,
-    check_id: i64,
-    timeout_seconds: i64,
-    script: Value,
-    env: Value,
-}
-
-impl Job {
-    fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Self>> {
-        let claimed = queue::claim_scripts(app, owner, limit)?;
-        let job = |(run_id, mut check): (i64, Check)| Self {
-            run_id,
-            check_id: check.id,
-            timeout_seconds: check.timeout_seconds,
-            script: check.config["script"].take(),
-            env: check.config["env"].take(),
-        };
-        Ok(claimed.into_iter().map(job).collect())
-    }
-}
-
-/// How a script ended.
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Report {
-    status: String,
-    latency_ms: f64,
-    error_message: String,
-    screenshot_base64: String,
-    output_tail: String,
+fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Job>> {
+    let claimed = queue::claim_scripts(app, owner, limit)?;
+    let job = |(run_id, mut check): (i64, Check)| Job {
+        run_id,
+        check_id: check.id,
+        timeout_seconds: check.timeout_seconds.try_into().unwrap_or_default(),
+        script: check.config["script"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        env: serde_json::from_value(check.config["env"].take()).unwrap_or_default(),
+    };
+    Ok(claimed.into_iter().map(job).collect())
 }
 
 fn run_next(app: &App, harness: &Harness) -> Result<bool> {
@@ -163,13 +141,14 @@ fn run_next(app: &App, harness: &Harness) -> Result<bool> {
         return Ok(false);
     };
     let owner = &app.executor.owner;
-    let Some(job) = Job::claim(app, owner, 1)?.pop() else {
+    let Some(job) = claim(app, owner, 1)?.pop() else {
         return Ok(false);
     };
-    let run = job.run_id;
-    let report = harness.run(&serde_json::to_value(job).map_err(internal)?);
-    let report = serde_json::from_value(report).map_err(internal)?;
-    finish(app, "embedded", owner, run, report)
+    let started = Instant::now();
+    let report = harness
+        .run(&job)
+        .unwrap_or_else(|error| Report::not_started(&error, started.elapsed()));
+    finish(app, "embedded", owner, job.run_id, report)
 }
 
 /// The files of a failed script. A script that passed leaves none.
@@ -194,7 +173,7 @@ fn finish(app: &App, executor: &str, owner: &str, run: i64, report: Report) -> R
     let Some(claim) = queue::claimed_script(app, run, owner)? else {
         return Ok(false);
     };
-    let failed = report.status == "down";
+    let failed = report.status == Status::Down;
     let base = format!("synthetics/{}/{}/{run}", claim.project, claim.check);
     let artifact = |extension: &str, bytes: Vec<u8>| Artifact {
         key: if failed && !bytes.is_empty() {
@@ -206,11 +185,8 @@ fn finish(app: &App, executor: &str, owner: &str, run: i64, report: Report) -> R
     };
     let output = report.output_tail.trim();
     let output = &output.as_bytes()[output.len().saturating_sub(MAX_OUTPUT)..];
-    let screenshot = STANDARD
-        .decode(report.screenshot_base64)
-        .unwrap_or_default();
     let mut artifacts = [
-        artifact("png", screenshot),
+        artifact("png", report.screenshot),
         artifact("log", output.to_vec()),
     ];
     // A runner's result only names what was stored. The files of this process follow the result, so
@@ -310,7 +286,7 @@ async fn poll(State(app): State<Arc<App>>, request: Request) -> Result<Json<Valu
     let deadline = Instant::now() + HOLD;
     loop {
         let (app, owner) = (app.clone(), format!("runner:{name}"));
-        let jobs = blocking(move || Job::claim(&app, &owner, limit)).await??;
+        let jobs = blocking(move || claim(&app, &owner, limit)).await??;
         if !jobs.is_empty() || Instant::now() >= deadline {
             return Ok(Json(json!({"jobs": jobs})));
         }
@@ -326,7 +302,7 @@ async fn report(
     let name = admit(&app, request.headers()).await?;
     let body = body::read(request.into_body(), MAX_REPORT, Pace::DASHBOARD).await?;
     let report: Report = extract::json(&body)?;
-    if !matches!(report.status.as_str(), "up" | "down") {
+    if report.status == Status::Unknown {
         return Err(validation("Status must be up or down."));
     }
     let accepted = blocking(move || {

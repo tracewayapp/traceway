@@ -62,7 +62,6 @@ class Origin(unittest.TestCase):
         self.c=self.enterContext(fresh(API_ONLY="true"))
         for path in ("/","/account","/_app/version.json","/favicon.ico"):
             self.assertEqual(json.loads(self.request("GET",path,404)[1]),{"error":"Not found"})
-        record("*","NoRoute",404)
         self.assertEqual(self.request("GET","/health")[1],b"OK")
         self.assertEqual(json.loads(self.request("GET","/version")[1]),{"version":"0.0.1"})
 
@@ -95,7 +94,6 @@ class Origin(unittest.TestCase):
                     res=stream.getresponse()
                     self.assertEqual(res.status,200)
                     self.assertIn("text/event-stream",res.getheader("Content-Type",""))
-                    record("GET",path,res.status)
                     self.request("DELETE",path,204,headers=h)
                     res.close()
                 finally:

@@ -1,31 +1,213 @@
-use anyhow::{Result, ensure};
-use serde_json::{Value, json};
-use std::{env, thread, time::Duration};
-use traceway_rust::browser::Harness;
-use traceway_rust::runner_monitoring as monitoring;
+//! Runs the browser checks of a Traceway server: asks it for work and reports how each script ended.
 
-fn log(line: &str) {
-    eprintln!(
-        "{} {line}",
-        chrono::Local::now().format("%Y/%m/%d %H:%M:%S")
-    );
+use std::{
+    env, fs, mem,
+    panic::{self, AssertUnwindSafe},
+    ptr, thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Result, bail, ensure};
+use reqwest::{
+    StatusCode,
+    blocking::{Client, RequestBuilder},
+};
+use serde::Deserialize;
+use serde_json::json;
+use traceway_rust::{
+    browser::{Harness, Job, Report},
+    egress, runner_monitoring as monitoring,
+};
+
+const VERSION: &str = "1.0.0";
+/// Longer than the server holds a poll open.
+const POLL_TIMEOUT: Duration = Duration::from_secs(40);
+const REPORT_TIMEOUT: Duration = Duration::from_secs(30);
+const RETRY: Duration = Duration::from_secs(3);
+
+struct Runner {
+    client: Client,
+    server: String,
+    secret: String,
+    name: String,
+    workers: usize,
+    harness: Harness,
 }
 
-// SIGTERM and SIGINT wait on their own thread, so the buffered telemetry is sent before the
-// signal ends the process as it would have without a handler.
+#[derive(Deserialize)]
+struct Work {
+    #[serde(default)]
+    jobs: Option<Vec<Job>>,
+}
+
+impl Runner {
+    fn from_environment() -> Result<Self> {
+        let server = variable("TRACEWAY_URL");
+        let secret = variable("TRACEWAY_RUNNER_SECRET");
+        ensure!(
+            !server.is_empty() && !secret.is_empty(),
+            "TRACEWAY_URL and TRACEWAY_RUNNER_SECRET are required"
+        );
+        Ok(Self {
+            client: egress::builder().build()?,
+            server: server.trim_end_matches('/').to_owned(),
+            secret,
+            name: name(),
+            workers: variable("RUNNER_WORKERS")
+                .parse()
+                .ok()
+                .filter(|workers| (1..=16).contains(workers))
+                .unwrap_or(2),
+            harness: Harness::load(".")?,
+        })
+    }
+
+    fn post(&self, path: &str) -> RequestBuilder {
+        self.client
+            .post(format!("{}/api/runners/{path}", self.server))
+            .bearer_auth(&self.secret)
+            .header("X-Traceway-Runner-Name", &self.name)
+            .header("X-Traceway-Runner-Version", VERSION)
+    }
+
+    /// Asks for work until the server refuses the secret.
+    fn work(&self) -> Result<()> {
+        loop {
+            let answer = self
+                .post("poll")
+                .timeout(POLL_TIMEOUT)
+                .json(&json!({"maxJobs": self.workers}))
+                .send();
+            if let Ok(answer) = &answer
+                && answer.status() == StatusCode::UNAUTHORIZED
+            {
+                bail!("the runner secret was rejected");
+            }
+            match answer.and_then(|answer| answer.error_for_status()?.json::<Work>()) {
+                Ok(work) => self.run_all(&work.jobs.unwrap_or_default()),
+                Err(_) => thread::sleep(RETRY),
+            }
+        }
+    }
+
+    fn run_all(&self, jobs: &[Job]) {
+        for batch in jobs.chunks(self.workers) {
+            thread::scope(|scope| {
+                for job in batch {
+                    scope.spawn(move || {
+                        // One job that panics must not end the runner.
+                        let run = AssertUnwindSafe(|| self.run(job));
+                        if panic::catch_unwind(run).is_err() {
+                            log(&format!(
+                                "run {} (check {}): panicked",
+                                job.run_id, job.check_id
+                            ));
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    fn run(&self, job: &Job) {
+        let Job {
+            run_id, check_id, ..
+        } = job;
+        monitoring::task("browser_run", |task| {
+            task.set("check_id", &check_id.to_string());
+            task.set("run_id", &run_id.to_string());
+            let started = Instant::now();
+            let report = self.harness.run(job).unwrap_or_else(|error| {
+                monitoring::capture(format!(
+                    "browser run {run_id} (check {check_id}) failed to start: {error}"
+                ));
+                Report::not_started(&error, started.elapsed())
+            });
+            task.set("status", report.status.name());
+            if let Err(error) = self.report(*run_id, &report) {
+                log(&format!("failed to report result for run {run_id}"));
+                monitoring::capture(format!(
+                    "failed to report result for run {run_id} (check {check_id}): {error}"
+                ));
+            }
+        });
+    }
+
+    /// Hands in a result, twice more if the server cannot take it right now.
+    fn report(&self, run: i64, report: &Report) -> Result<()> {
+        let mut attempt = 0;
+        loop {
+            let answer = self
+                .post(&format!("results/{run}"))
+                .timeout(REPORT_TIMEOUT)
+                .json(report)
+                .send();
+            let (error, again) = match answer {
+                Ok(answer) if answer.status().is_success() => return Ok(()),
+                Ok(answer) => {
+                    let status = answer.status();
+                    let error = anyhow::anyhow!("result rejected: {status}");
+                    (error, status.is_server_error())
+                }
+                Err(error) => (error.into(), true),
+            };
+            attempt += 1;
+            if !again || attempt == 3 {
+                return Err(error);
+            }
+            thread::sleep(Duration::from_secs(attempt));
+        }
+    }
+}
+
+fn variable(name: &str) -> String {
+    env::var(name).unwrap_or_default()
+}
+
+fn name() -> String {
+    let configured = variable("TRACEWAY_RUNNER_NAME");
+    let name = if configured.trim().is_empty() {
+        fs::read_to_string("/etc/hostname").unwrap_or_else(|_| "unnamed".into())
+    } else {
+        configured
+    };
+    name.trim().to_owned()
+}
+
+fn log(line: &str) {
+    let time = chrono::Local::now().format("%Y/%m/%d %H:%M:%S");
+    eprintln!("{time} {line}");
+}
+
+/// Reports the runner itself to the Traceway instance `TRACEWAY_RUNNER_MONITORING` names, if any.
+fn monitor(name: &str) {
+    let connection = variable("TRACEWAY_RUNNER_MONITORING");
+    let connection = connection.trim();
+    if connection.is_empty() {
+        return;
+    }
+    flush_on_signal();
+    match monitoring::start(connection, name) {
+        Ok(()) => log(&format!("self-monitoring enabled (server name: {name})")),
+        Err(error) => log(&format!("self-monitoring disabled: {error}")),
+    }
+}
+
+/// SIGTERM and SIGINT wait on a thread of their own, so that the buffered telemetry is sent before
+/// the signal ends the process as it would have without a handler.
 fn flush_on_signal() {
     // SAFETY: plain signal-mask calls on a zeroed set, before any other thread exists.
     unsafe {
-        let mut set: libc::sigset_t = std::mem::zeroed();
+        let mut set: libc::sigset_t = mem::zeroed();
         libc::sigemptyset(&mut set);
         libc::sigaddset(&mut set, libc::SIGTERM);
         libc::sigaddset(&mut set, libc::SIGINT);
-        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, ptr::null_mut());
         thread::spawn(move || {
             let mut signal = 0;
             if libc::sigwait(&set, &mut signal) == 0 {
                 monitoring::stop(Duration::from_secs(5));
-                libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+                libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, ptr::null_mut());
                 libc::signal(signal, libc::SIG_DFL);
                 libc::raise(signal);
             }
@@ -34,112 +216,8 @@ fn flush_on_signal() {
 }
 
 fn main() -> Result<()> {
-    let url = env::var("TRACEWAY_URL")?;
-    let secret = env::var("TRACEWAY_RUNNER_SECRET")?;
-    ensure!(
-        !url.is_empty() && !secret.is_empty(),
-        "TRACEWAY_URL and TRACEWAY_RUNNER_SECRET are required"
-    );
-    let name = env::var("TRACEWAY_RUNNER_NAME")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .unwrap_or_else(|| "unnamed".into());
-    let workers = env::var("RUNNER_WORKERS")
-        .ok()
-        .and_then(|n| n.parse::<usize>().ok())
-        .filter(|n| (1..=16).contains(n))
-        .unwrap_or(2);
-    let reporting = env::var("TRACEWAY_RUNNER_MONITORING").unwrap_or_default();
-    let harness = Harness::load(".")?;
-    if !reporting.trim().is_empty() {
-        flush_on_signal();
-        match monitoring::start(reporting.trim(), name.trim()) {
-            Err(e) => log(&format!("self-monitoring disabled: {e}")),
-            Ok(()) => log(&format!(
-                "self-monitoring enabled (server name: {})",
-                name.trim()
-            )),
-        }
-    }
-    let client = traceway_rust::egress::builder().build()?;
-    let post = |path: &str| {
-        client
-            .post(format!("{}/api/runners/{path}", url.trim_end_matches('/')))
-            .bearer_auth(&secret)
-            .header("X-Traceway-Runner-Name", name.trim())
-            .header("X-Traceway-Runner-Version", "1.0.0")
-    };
-    loop {
-        let poll = post("poll")
-            .timeout(Duration::from_secs(40))
-            .json(&json!({"maxJobs":workers}))
-            .send();
-        if poll.as_ref().is_ok_and(|r| r.status() == 401) {
-            anyhow::bail!("the runner secret was rejected")
-        }
-        let Ok(response) = poll.and_then(|r| r.error_for_status()?.json::<Value>()) else {
-            thread::sleep(Duration::from_secs(3));
-            continue;
-        };
-        let Some(jobs) = response["jobs"].as_array() else {
-            continue;
-        };
-        for batch in jobs.chunks(workers) {
-            thread::scope(|scope| {
-                for job in batch {
-                    scope.spawn(|| {
-                        let Some(id) = job["runId"].as_i64() else {
-                            return;
-                        };
-                        let check = job["checkId"].as_i64().unwrap_or_default();
-                        let run = || {
-                            monitoring::task("browser_run", |t| {
-                                t.set("check_id", &check.to_string());
-                                t.set("run_id", &id.to_string());
-                                let result = harness.run(job);
-                                if let Some(e) = result["errorMessage"]
-                                    .as_str()
-                                    .and_then(|m| m.strip_prefix("browser run failed to start: "))
-                                {
-                                    monitoring::capture(format!(
-                                        "browser run {id} (check {check}) failed to start: {e}"
-                                    ));
-                                }
-                                t.set("status", result["status"].as_str().unwrap_or_default());
-                                let mut failure = String::new();
-                                for retry in 0..3 {
-                                    if retry > 0 {
-                                        thread::sleep(Duration::from_secs(retry))
-                                    }
-                                    match post(&format!("results/{id}"))
-                                        .timeout(Duration::from_secs(30))
-                                        .json(&result)
-                                        .send()
-                                    {
-                                        Ok(resp) if resp.status().is_success() => return,
-                                        Ok(resp) => {
-                                            failure = format!("result rejected: {}", resp.status());
-                                            if !resp.status().is_server_error() {
-                                                break;
-                                            }
-                                        }
-                                        Err(e) => failure = e.to_string(),
-                                    }
-                                }
-                                eprintln!("failed to report result for run {id}");
-                                monitoring::capture(format!(
-                                    "failed to report result for run {id} (check {check}): {failure}"
-                                ));
-                            })
-                        };
-                        // Like Go's executeGuarded: a panicking job leaves the worker polling.
-                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
-                            eprintln!("run {id} (check {check}): panicked");
-                        }
-                    });
-                }
-            });
-        }
-    }
+    // The HTTP client starts a thread of its own, which has to inherit the blocked signals.
+    monitor(&name());
+    let runner = Runner::from_environment()?;
+    runner.work()
 }

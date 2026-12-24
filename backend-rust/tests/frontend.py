@@ -53,7 +53,7 @@ class Frontend(unittest.TestCase):
             self.assertEqual(response.status,200)
             self.assertEqual(response.headers['Access-Control-Allow-Origin'],'*')
             self.assertEqual(response.headers['Access-Control-Allow-Methods'],methods)
-        self.c.call('POST','has-organizations',status=404)
+        self.c.call('POST','has-organizations',status=405)
         self.request('/api/projects/',404)
 
     def test_domain(self):

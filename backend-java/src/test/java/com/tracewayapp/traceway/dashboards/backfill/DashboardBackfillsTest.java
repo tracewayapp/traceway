@@ -3,7 +3,9 @@ package com.tracewayapp.traceway.dashboards.backfill;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.alerting.ClosesDatabases;
 import com.tracewayapp.traceway.alerting.TestServer;
+import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.dashboards.DashboardModels.Dashboard;
@@ -16,7 +18,6 @@ import com.tracewayapp.traceway.dashboards.Definitions;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Router;
 import com.tracewayapp.traceway.json.RawJson;
-import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -27,8 +28,10 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
+@ExtendWith(ClosesDatabases.class)
 class DashboardBackfillsTest {
     private static final String SOURCES = """
             {"sources":[{"type":"metric","name":"cpu.used_pcnt","aggregation":"avg"}]}""";

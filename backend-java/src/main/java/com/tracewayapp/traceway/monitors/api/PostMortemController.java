@@ -59,7 +59,7 @@ public final class PostMortemController {
         Pagination.Params params = Pagination.fromQuery(c);
         Handle tx = Db.tx(c);
         c.json(200, new Pagination.Response<>(
-                PostMortemRepository.get().list(tx, filter, params.pageSize(), (params.page() - 1) * params.pageSize()),
+                PostMortemRepository.get().list(tx, filter, params.pageSize(), params.offset()),
                 Pagination.of(params.page(), params.pageSize(), PostMortemRepository.get().count(tx, filter))));
     }
 

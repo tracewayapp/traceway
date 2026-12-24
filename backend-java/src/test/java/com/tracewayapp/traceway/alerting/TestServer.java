@@ -17,6 +17,7 @@ import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.oncall.OncallModule;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.projects.ProjectsModule;
+import com.tracewayapp.traceway.telemetry.store.EmbeddedRepositories;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -25,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Migrated SQLite databases with an organization of two members and one project, without the workers running. */
+/** Migrated databases of an embedded store with an organization of two members and one project, without the workers running. */
 public final class TestServer {
     public final int organization;
     public final int alice;
@@ -33,10 +34,15 @@ public final class TestServer {
     public final UUID project;
 
     public TestServer(Path directory, Map<String, String> settings) throws Exception {
-        Config config = new Config(Storage.SQLITE, name -> name.equals("SQLITE_PATH") ? directory.resolve("traceway.db").toString()
+        this(Storage.SQLITE, directory, settings);
+    }
+
+    public TestServer(Storage storage, Path directory, Map<String, String> settings) throws Exception {
+        Config config = new Config(storage, name -> name.equals("SQLITE_PATH") ? directory.resolve("traceway.db").toString()
                 : settings.getOrDefault(name, ""));
         Db.init(config);
         Db.migrate();
+        EmbeddedRepositories.register(storage);
         App app = new App(config, new Router());
         new AccountsModule().init(app);
         new ProjectsModule().init(app);
@@ -47,6 +53,12 @@ public final class TestServer {
         alice = user("alice@example.com", "Alice");
         bob = user("bob@example.com", "Bob");
         project = Db.transaction(tx -> ProjectRepository.get().createWithOrganization(tx, "HS API", "gin", organization).id());
+    }
+
+    /** Before the temporary directory goes: an open database puts files back while it is being deleted. */
+    public static void close() throws Exception {
+        Db.main().close();
+        Db.telemetry().close();
     }
 
     private int user(String email, String name) {

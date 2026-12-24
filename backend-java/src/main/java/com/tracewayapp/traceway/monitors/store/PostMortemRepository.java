@@ -34,7 +34,7 @@ public interface PostMortemRepository {
     /** The document of each incident that has one. */
     Map<Integer, Integer> findIdsByIncident(Handle tx, List<Integer> incidentIds);
 
-    List<PostMortem.ListItem> list(Handle tx, Filter filter, int limit, int offset);
+    List<PostMortem.ListItem> list(Handle tx, Filter filter, int limit, long offset);
 
     int count(Handle tx, Filter filter);
 

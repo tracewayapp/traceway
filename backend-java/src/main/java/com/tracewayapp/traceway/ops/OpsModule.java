@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.ops;
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.auth.ServiceAuth;
+import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Router;
@@ -11,8 +12,8 @@ import com.tracewayapp.traceway.ingest.client.ClientMetrics;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.ops.health.HealthDeepController;
 import com.tracewayapp.traceway.ops.moveover.ClickHouseLegacyRepository;
+import com.tracewayapp.traceway.ops.moveover.EmbeddedLegacyRepository;
 import com.tracewayapp.traceway.ops.moveover.LegacyRepository;
-import com.tracewayapp.traceway.ops.moveover.SqliteLegacyRepository;
 import com.tracewayapp.traceway.ops.report.IngestTelemetry;
 import com.tracewayapp.traceway.ops.report.Reporters;
 import com.tracewayapp.traceway.ops.retention.Retention;
@@ -32,9 +33,9 @@ public final class OpsModule implements Module {
     public void init(App app) {
         ClientMetrics.countInstancesWith(Slos::instances);
         IngestMetrics.install(new IngestTelemetry());
-        if (Db.telemetry() != null && Db.duckDb() == null) {
-            Repositories.register(LegacyRepository.class, new SqliteLegacyRepository());
-        } else if (Db.clickhouse() != null) {
+        if (Db.storage() != Storage.PGCH) {
+            Repositories.register(LegacyRepository.class, new EmbeddedLegacyRepository());
+        } else {
             Repositories.register(LegacyRepository.class, new ClickHouseLegacyRepository());
         }
     }

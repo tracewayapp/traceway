@@ -56,7 +56,7 @@ final class Issues {
         for (OverviewProject project : projects) {
             Page<Group> found = partial.read("issues of project " + project.id(), new Page<>(List.of(), 0),
                     () -> ExceptionReads.get().grouped(new Window(project.id(), from, to), search,
-                            new Page.Request(1, page.number() * page.size()), orderBy));
+                            new Page.Request(1, (int) page.number() * page.size()), orderBy));
             total += found.total();
             if (found.rows() != null) {
                 found.rows().forEach(issue -> candidates.add(new Row(issue, project.id(), project.name())));

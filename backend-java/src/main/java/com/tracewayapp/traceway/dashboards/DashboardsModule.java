@@ -4,8 +4,8 @@ import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
-import com.tracewayapp.traceway.dashboards.backfill.DashboardBackfills;
 import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.dashboards.backfill.DashboardBackfills;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Refusal;
@@ -17,8 +17,9 @@ import com.tracewayapp.traceway.middleware.Transactional;
 import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.slo.Slos;
 import com.tracewayapp.traceway.telemetry.read.ClickHouseHistogramReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteHistogramReads;
 import java.time.Duration;
 
 /** Dashboards, their templates and share links, saved filters, the metric reads that fill widgets, and SLOs. */
@@ -33,9 +34,9 @@ public final class DashboardsModule implements Module {
         Repositories.register(DashboardRepository.class, new SqlDashboardRepository());
         Repositories.register(DashboardTemplateRepository.class, new SqlDashboardTemplateRepository());
         Repositories.register(SavedFilterRepository.class, new SqlSavedFilterRepository());
-        if (Db.storage() == Storage.SQLITE) {
-            Repositories.register(HistogramReads.class, new SqliteHistogramReads());
-        } else if (Db.storage() == Storage.PGCH) {
+        if (Db.storage() != Storage.PGCH) {
+            Repositories.register(HistogramReads.class, new EmbeddedHistogramReads(EmbeddedDialect.of(Db.storage())));
+        } else {
             Repositories.register(HistogramReads.class, new ClickHouseHistogramReads());
         }
         ProjectHooks.addAfterInsert(TemplateInstaller::ensureBrowserDefault);

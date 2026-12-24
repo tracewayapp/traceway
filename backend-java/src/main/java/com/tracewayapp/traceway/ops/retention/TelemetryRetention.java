@@ -68,7 +68,8 @@ final class TelemetryRetention {
 
     /** Deleting only frees pages inside the file; this hands them back to the file system. */
     static void reclaimDisk(BooleanSupplier stopping) {
-        List<String> statements = Db.telemetry().dialect() == Dialect.DUCKDB ? List.of("CHECKPOINT")
+        boolean duckDb = Db.telemetry().dialect() == Dialect.DUCKDB;
+        List<String> statements = duckDb ? List.of("CHECKPOINT")
                 : List.of("PRAGMA incremental_vacuum", "PRAGMA optimize", "PRAGMA wal_checkpoint(TRUNCATE)");
         for (String statement : statements) {
             if (stopping.getAsBoolean()) {
@@ -76,8 +77,12 @@ final class TelemetryRetention {
             }
             attempt("retention: telemetry maintenance \"" + statement + "\" failed", () -> Db.telemetry().useHandle(handle -> {
                 try (var plain = handle.getConnection().createStatement()) {
-                    // An incremental vacuum frees one page per step, and only an update is stepped to its end.
-                    plain.executeUpdate(statement);
+                    if (duckDb) {
+                        plain.execute(statement);
+                    } else {
+                        // An incremental vacuum frees one page per step, and only an update is stepped to its end.
+                        plain.executeUpdate(statement);
+                    }
                 }
             }));
         }

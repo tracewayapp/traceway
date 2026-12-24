@@ -339,7 +339,7 @@ public final class LokiApi {
     }
 
     public static void patterns(Ctx c) {
-        succeed(c, List.of());
+        c.json(200, GoJson.h("status", "success", "data", List.of()));
     }
 
     public static void volume(Ctx c) {

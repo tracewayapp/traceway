@@ -9,13 +9,17 @@ import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
 
 import javax.sql.DataSource;
+import java.io.Closeable;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
@@ -124,9 +128,13 @@ public final class Connections {
     }
 
     /** A DuckDB database: {@link #primary()} is the connection Appenders are created from. */
-    public static final class DuckDb extends DatabaseHolder {
+    public static final class DuckDb extends DatabaseHolder implements Closeable {
+        /** @param type as DuckDB names it, such as VARCHAR; @param required whether it refuses NULL */
+        public record Column(String name, String type, boolean required) {}
+
         private final DuckDBConnection primary;
         private final String path;
+        private final Map<String, List<Column>> columns = new ConcurrentHashMap<>();
 
         DuckDb(DuckDBConnection primary, String path, DataSource ds) {
             super(new Database("telemetry", Dialect.DUCKDB, ds, Database.TimeText.NATIVE));
@@ -139,9 +147,28 @@ public final class Connections {
             return path;
         }
 
+        /** The database file is released once every connection from {@link #connect} is closed too. */
+        @Override
+        public void close() throws IOException {
+            try {
+                database().close();
+                primary.close();
+            } catch (SQLException e) {
+                throw new IOException(e);
+            }
+        }
+
         /** A fresh connection to the same database, for an Appender ({@code DuckDBConnector.Connect}). */
         public DuckDBConnection connect() throws SQLException {
-            return (DuckDBConnection) primary.duplicate();
+            return primary.duplicate();
+        }
+
+        /** The columns of a table in their stored order, in which an Appender takes values. The schema is final once migrated. */
+        public List<Column> columns(String table) {
+            return columns.computeIfAbsent(table, name -> database().withHandle(handle -> handle.createQuery(
+                            "SELECT column_name, data_type, NOT is_nullable FROM duckdb_columns() WHERE table_name = :name"
+                                    + " ORDER BY column_index").bind("name", name)
+                    .map((row, context) -> new Column(row.getString(1), row.getString(2), row.getBoolean(3))).list()));
         }
     }
 

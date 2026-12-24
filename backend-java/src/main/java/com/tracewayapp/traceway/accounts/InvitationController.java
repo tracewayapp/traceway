@@ -23,6 +23,7 @@ import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.InstanceUrl;
 import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.projects.ProjectRepository;
+import com.tracewayapp.traceway.util.GoFormat;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Duration;
@@ -132,7 +133,7 @@ public final class InvitationController {
     public static void revokeInvitation(Ctx c) {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
-        Integer id = OrganizationController.parseInt(c.param("id"));
+        Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
             c.json(400, GoJson.error("Invalid invitation ID"));
             return;
@@ -297,7 +298,7 @@ public final class InvitationController {
     public static void acceptMine(Ctx c) {
         Handle tx = Db.tx(c);
         int userId = AuthContext.userId(c);
-        Integer id = OrganizationController.parseInt(c.param("id"));
+        Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
             c.json(400, GoJson.error("Invalid invitation ID"));
             return;

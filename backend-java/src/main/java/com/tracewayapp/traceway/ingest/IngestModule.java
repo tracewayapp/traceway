@@ -30,16 +30,6 @@ import com.tracewayapp.traceway.symbolication.upload.SourceMapRepository;
 import com.tracewayapp.traceway.symbolication.upload.SqlSourceMapRepository;
 import com.tracewayapp.traceway.symbolication.upload.SymbolsController;
 import com.tracewayapp.traceway.telemetry.store.AiTraceRepository;
-import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
-import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
-import com.tracewayapp.traceway.telemetry.store.LogRecordRepository;
-import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
-import com.tracewayapp.traceway.telemetry.store.MetricPointRepository;
-import com.tracewayapp.traceway.telemetry.store.ProfileRepository;
-import com.tracewayapp.traceway.telemetry.store.SessionReasonRepository;
-import com.tracewayapp.traceway.telemetry.store.SessionRecordingRepository;
-import com.tracewayapp.traceway.telemetry.store.SessionRepository;
-import com.tracewayapp.traceway.telemetry.store.SpanRepository;
 import com.tracewayapp.traceway.telemetry.store.ClickHouseAiTraceRepository;
 import com.tracewayapp.traceway.telemetry.store.ClickHouseEndpointRepository;
 import com.tracewayapp.traceway.telemetry.store.ClickHouseExceptionRepository;
@@ -52,18 +42,17 @@ import com.tracewayapp.traceway.telemetry.store.ClickHouseSessionRecordingReposi
 import com.tracewayapp.traceway.telemetry.store.ClickHouseSessionRepository;
 import com.tracewayapp.traceway.telemetry.store.ClickHouseSpanRepository;
 import com.tracewayapp.traceway.telemetry.store.ClickHouseTaskRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteAiTraceRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteEndpointRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteExceptionRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteLogRecordRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteMetricHistogramRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteMetricPointRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteProfileRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteSessionReasonRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteSessionRecordingRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteSessionRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteSpanRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteTaskRepository;
+import com.tracewayapp.traceway.telemetry.store.EmbeddedRepositories;
+import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
+import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
+import com.tracewayapp.traceway.telemetry.store.LogRecordRepository;
+import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
+import com.tracewayapp.traceway.telemetry.store.MetricPointRepository;
+import com.tracewayapp.traceway.telemetry.store.ProfileRepository;
+import com.tracewayapp.traceway.telemetry.store.SessionReasonRepository;
+import com.tracewayapp.traceway.telemetry.store.SessionRecordingRepository;
+import com.tracewayapp.traceway.telemetry.store.SessionRepository;
+import com.tracewayapp.traceway.telemetry.store.SpanRepository;
 import com.tracewayapp.traceway.telemetry.store.TaskRepository;
 
 /**
@@ -84,27 +73,12 @@ public final class IngestModule implements Module {
         Repositories.register(MetricRegistryRepository.class, new SqlMetricRegistryRepository());
         Repositories.register(GuardEntryRepository.class, new SqlGuardEntryRepository());
         Repositories.register(SourceMapRepository.class, new SqlSourceMapRepository());
-        switch (Db.storage()) {
-            case SQLITE -> registerSqlite();
-            case PGCH -> registerClickHouse();
-            case DUCKDB -> { }
+        if (Db.storage() != Storage.PGCH) {
+            EmbeddedRepositories.register(Db.storage());
+        } else {
+            registerClickHouse();
         }
         ReportHooks.register(EventAlertsBridge::onReport);
-    }
-
-    private static void registerSqlite() {
-        Repositories.register(SpanRepository.class, new SqliteSpanRepository());
-        Repositories.register(EndpointRepository.class, new SqliteEndpointRepository());
-        Repositories.register(TaskRepository.class, new SqliteTaskRepository());
-        Repositories.register(AiTraceRepository.class, new SqliteAiTraceRepository());
-        Repositories.register(ExceptionRepository.class, new SqliteExceptionRepository());
-        Repositories.register(LogRecordRepository.class, new SqliteLogRecordRepository());
-        Repositories.register(MetricPointRepository.class, new SqliteMetricPointRepository());
-        Repositories.register(MetricHistogramRepository.class, new SqliteMetricHistogramRepository());
-        Repositories.register(SessionRepository.class, new SqliteSessionRepository());
-        Repositories.register(SessionRecordingRepository.class, new SqliteSessionRecordingRepository());
-        Repositories.register(ProfileRepository.class, new SqliteProfileRepository());
-        Repositories.register(SessionReasonRepository.class, new SqliteSessionReasonRepository());
     }
 
     private static void registerClickHouse() {

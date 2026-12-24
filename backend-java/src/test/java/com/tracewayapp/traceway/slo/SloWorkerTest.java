@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.alerting.ClosesDatabases;
 import com.tracewayapp.traceway.alerting.TestServer;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
@@ -17,11 +18,12 @@ import com.tracewayapp.traceway.ingest.registry.SqlMetricRegistryRepository;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
 import com.tracewayapp.traceway.monitors.store.CheckResultRepository;
-import com.tracewayapp.traceway.monitors.store.SqliteCheckResultRepository;
+import com.tracewayapp.traceway.monitors.store.EmbeddedCheckResultRepository;
 import com.tracewayapp.traceway.queries.logquery.LogStore;
-import com.tracewayapp.traceway.queries.logquery.SqliteLogStore;
+import com.tracewayapp.traceway.queries.logquery.EmbeddedLogStore;
+import com.tracewayapp.traceway.queries.promquery.EmbeddedMetricStore;
 import com.tracewayapp.traceway.queries.promquery.MetricStore;
-import com.tracewayapp.traceway.queries.promquery.SqliteMetricStore;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.histogram.HistogramPoint;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
@@ -30,18 +32,19 @@ import com.tracewayapp.traceway.telemetry.model.HistogramCell;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.model.MetricPoint;
 import com.tracewayapp.traceway.telemetry.model.SessionUpsert;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
+import com.tracewayapp.traceway.telemetry.read.EmbeddedMetricReads;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.SliBucket;
-import com.tracewayapp.traceway.telemetry.read.SqliteHistogramReads;
-import com.tracewayapp.traceway.telemetry.read.SqliteMetricReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
-import com.tracewayapp.traceway.telemetry.store.SqliteEndpointRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteExceptionRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteLogRecordRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteMetricHistogramRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteMetricPointRepository;
-import com.tracewayapp.traceway.telemetry.store.SqliteSessionRepository;
+import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
+import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
+import com.tracewayapp.traceway.telemetry.store.LogRecordRepository;
+import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
+import com.tracewayapp.traceway.telemetry.store.MetricPointRepository;
+import com.tracewayapp.traceway.telemetry.store.SessionRepository;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -53,8 +56,11 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
+@OnEmbeddedStores
+@ExtendWith(ClosesDatabases.class)
 class SloWorkerTest {
     private static final Duration WEEK = Duration.ofDays(7);
     private static final String AVAILABILITY = "{\"endpoint\":\"\",\"good\":\"availability\"}";
@@ -62,19 +68,25 @@ class SloWorkerTest {
     private UUID project;
     private SloWorker worker;
     private final Instant minute = Instant.now().truncatedTo(ChronoUnit.MINUTES);
+    private final Storage storage;
     private final Instant now = minute.plusSeconds(30);
+
+    SloWorkerTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void start(@TempDir Path directory) throws Exception {
-        project = new TestServer(directory, Map.of()).project;
-        Config config = new Config(Storage.SQLITE, name -> "");
+        project = new TestServer(storage, directory, Map.of()).project;
+        Config config = new Config(storage, name -> "");
         Slos.init(config);
-        Repositories.register(MetricReads.class, new SqliteMetricReads());
-        Repositories.register(HistogramReads.class, new SqliteHistogramReads());
-        Repositories.register(CheckResultRepository.class, new SqliteCheckResultRepository());
+        EmbeddedDialect dialect = EmbeddedDialect.of(storage);
+        Repositories.register(MetricReads.class, new EmbeddedMetricReads(dialect));
+        Repositories.register(HistogramReads.class, new EmbeddedHistogramReads(dialect));
+        Repositories.register(CheckResultRepository.class, new EmbeddedCheckResultRepository(dialect));
         Repositories.register(MetricRegistryRepository.class, new SqlMetricRegistryRepository());
-        Repositories.register(MetricStore.class, new SqliteMetricStore(Db.telemetry()));
-        Repositories.register(LogStore.class, new SqliteLogStore(Db.telemetry()));
+        Repositories.register(MetricStore.class, EmbeddedMetricStore.of(Db.telemetry()));
+        Repositories.register(LogStore.class, EmbeddedLogStore.of(Db.telemetry()));
         worker = new SloWorker(config);
     }
 
@@ -102,7 +114,7 @@ class SloWorkerTest {
     }
 
     private static void store(List<Endpoint> requests) {
-        new SqliteEndpointRepository().insert(requests);
+        EndpointRepository.get().insert(requests);
     }
 
     private Events sum(Slo slo, Instant from, Instant to) {
@@ -139,7 +151,7 @@ class SloWorkerTest {
     @Test
     void metricSlicesWithoutAValueCountOnlySinceTheDefinition() {
         Instant closed = Computation.floor(now, Duration.ofMinutes(5));
-        new SqliteMetricPointRepository().insert(List.of(point("cpu.used_pcnt", 40, closed.minusSeconds(290)),
+        MetricPointRepository.get().insert(List.of(point("cpu.used_pcnt", 40, closed.minusSeconds(290)),
                 point("cpu.used_pcnt", 95, closed.minusSeconds(590)), point("cpu.used_pcnt", 10, closed.minusSeconds(890))));
         String config = "{\"metricName\":\"cpu.used_pcnt\",\"tags\":{},\"aggregation\":\"avg\",\"operator\":\"lt\","
                 + "\"threshold\":90,\"missingIsBad\":%s}";
@@ -166,9 +178,9 @@ class SloWorkerTest {
     }
 
     @Test
-    void countsEveryObservationOfADistribution() {
+    void countsEveryObservationOfADistribution() throws Exception {
         Instant closed = Computation.floor(now, Duration.ofMinutes(5));
-        new SqliteMetricHistogramRepository().insertCells(List.of(cell(closed.minusSeconds(240), 1200, 60),
+        MetricHistogramRepository.get().insertCells(List.of(cell(closed.minusSeconds(240), 1200, 60),
                 cell(closed.minusSeconds(180), 5000, 20), cell(closed.minusSeconds(720), 1900, 15),
                 cell(closed.minusSeconds(780), 8000, 5)));
         Slo slo = create("metric", distribution("lte"), 75, 5);
@@ -182,11 +194,11 @@ class SloWorkerTest {
     @Test
     void anHourlyRowIsSpreadOverAChartOnly() {
         Instant hour = now.truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(48));
-        SqliteMetricHistogramRepository repository = new SqliteMetricHistogramRepository();
+        MetricHistogramRepository repository = MetricHistogramRepository.get();
         repository.insertCells(List.of(cell(hour.plusSeconds(600), 8, 60)));
         assertEquals(1, repository.compact(now.minus(Duration.ofHours(24))));
         Instant end = hour.plusSeconds(3599);
-        List<HistogramPoint> points = new SqliteHistogramReads().query(new Window(project, hour, end), "browser.web_vital.lcp", 30,
+        List<HistogramPoint> points = new EmbeddedHistogramReads(EmbeddedDialect.of(storage)).query(new Window(project, hour, end), "browser.web_vital.lcp", 30,
                 Map.of(), List.of(), 1).groups().values().iterator().next();
         assertEquals(List.of(60.0), points.stream().map(p -> p.histogram().count()).toList());
         assertEquals(List.of(30.0, 30.0), HistogramPoint.spread(points, 30, hour, end).stream()
@@ -201,7 +213,7 @@ class SloWorkerTest {
     @Test
     void anObservationOnTheThresholdFollowsTheOperator() throws Exception {
         Instant at = minute.minusSeconds(60);
-        new SqliteMetricHistogramRepository().insertCells(List.of(cell(at, 2500, 10)));
+        MetricHistogramRepository.get().insertCells(List.of(cell(at, 2500, 10)));
         for (var expected : Map.of("lt", 0L, "lte", 10L, "gt", 0L, "gte", 10L).entrySet()) {
             Slo slo = create("metric", distribution(expected.getKey()), 75, 1);
             assertEquals(List.of(new SliBucket(at, expected.getValue(), 10)), SliceReader.read(slo, at, minute), expected.getKey());
@@ -293,13 +305,13 @@ class SloWorkerTest {
 
     private List<UUID> sessions(Instant start) {
         List<UUID> ids = IntStream.range(0, 10).mapToObj(i -> UUID.randomUUID()).toList();
-        new SqliteSessionRepository().upsert(IntStream.range(0, 10).mapToObj(i -> new SessionUpsert(ids.get(i), project,
+        SessionRepository.get().upsert(IntStream.range(0, 10).mapToObj(i -> new SessionUpsert(ids.get(i), project,
                 start.plusSeconds(i), null, 0, "", Map.of(), "", "", "")).toList());
         return ids;
     }
 
     private void crash(UUID session, Instant at) {
-        new SqliteExceptionRepository().insert(List.of(new ExceptionStackTrace(UUID.randomUUID(), project, "", "", "", "crash",
+        ExceptionRepository.get().insert(List.of(new ExceptionStackTrace(UUID.randomUUID(), project, "", "", "", "crash",
                 "SIGSEGV", at, Map.of(), "", "", false, session)));
     }
 
@@ -369,7 +381,7 @@ class SloWorkerTest {
     void reportsTimeoutsAndTheSlowest() {
         Slo first = create("endpoint", AVAILABILITY, 99, 1);
         Slo second = create("task", "{}", 99, 1);
-        worker = new SloWorker(new Config(Storage.SQLITE, name -> ""), Duration.ZERO);
+        worker = new SloWorker(new Config(storage, name -> ""), Duration.ZERO);
         SloHealth.Tick tick = worker.compute(List.of(first, second), now, System.nanoTime());
         assertEquals(2, tick.timeouts());
         assertEquals(2, tick.errors());
@@ -404,7 +416,7 @@ class SloWorkerTest {
     void aQueryGivesOneNumberPerSlice() throws Exception {
         Instant end = Computation.floor(now, Duration.ofMinutes(5));
         Instant start = end.minus(Duration.ofMinutes(15));
-        new SqliteMetricPointRepository().insert(IntStream.of(1, 5, 12)
+        MetricPointRepository.get().insert(IntStream.of(1, 5, 12)
                 .mapToObj(m -> point("queue.depth", 1, start.plus(Duration.ofMinutes(m)))).toList());
         Slo slo = create("metric", promql("sum(sum_over_time(queue_depth[$__range]))", 2), 99, 5);
         Db.transaction(tx -> tx.createUpdate("UPDATE slos SET sli_since = :at WHERE id = :id").bind("at", start)
@@ -435,7 +447,7 @@ class SloWorkerTest {
     }
 
     private static void log(UUID project, Instant at) {
-        new SqliteLogRecordRepository().insert(List.of(new LogRecord(UUID.randomUUID(), project, at, "", "", 0, "", 0, "api", "failed",
+        LogRecordRepository.get().insert(List.of(new LogRecord(UUID.randomUUID(), project, at, "", "", 0, "", 0, "api", "failed",
                 "", Map.of(), "", "", "", Map.of(), Map.of())));
     }
 

@@ -54,7 +54,7 @@ impl Outcome<'_> {
         super::wake();
         for page in history {
             if let Err(error) = page.record(app) {
-                monitoring::capture_error("failed to record fired notification", error.message());
+                monitoring::capture_error("failed to record fired notification", &error);
             }
         }
         app.health.executed.fetch_add(1, Ordering::Relaxed);

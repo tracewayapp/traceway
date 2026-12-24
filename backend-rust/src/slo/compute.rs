@@ -455,7 +455,7 @@ fn pruned(_: &App) -> bool {
 #[cfg(not(feature = "pgch"))]
 fn pruned(app: &App) -> bool {
     buckets::prune(app).unwrap_or_else(|error| {
-        monitoring::capture_error("failed to prune slo buckets", error.message());
+        monitoring::capture_error("failed to prune slo buckets", &error);
         false
     })
 }
@@ -467,7 +467,7 @@ fn report(app: &App, slo: &Slo, error: Option<&Error>) {
     };
     monitoring::capture_error(
         &format!("failed to compute SLO {} ({})", slo.id, slo.sli_kind),
-        error.message(),
+        error,
     );
     app.health.slo_errors.fetch_add(1, Ordering::Relaxed);
     if error.status() == 504 {

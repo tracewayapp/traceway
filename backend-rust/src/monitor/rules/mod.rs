@@ -435,7 +435,7 @@ fn interval(setting: Option<&str>, default: u64) -> u64 {
 
 pub fn start(app: &Arc<App>) {
     if let Err(error) = app.rules.restore(app) {
-        monitoring::capture_error("failed to seed notification cooldowns", error.message());
+        monitoring::capture_error("failed to seed notification cooldowns", &error);
     }
     monitoring::log("Starting notification evaluator");
     let app = Arc::downgrade(app);
@@ -455,7 +455,7 @@ fn evaluate_all(app: &App) {
             Ok(rules) => rules,
             Err(error) => {
                 let failure = "failed to load polled notification rules";
-                return monitoring::capture_error(failure, error.message());
+                return monitoring::capture_error(failure, &error);
             }
         };
         if rules.is_empty() {
@@ -467,7 +467,7 @@ fn evaluate_all(app: &App) {
             }
             if let Err(error) = rule.evaluate(app) {
                 let failure = format!("notification evaluator error (rule={})", rule.id);
-                monitoring::capture_error(&failure, error.message());
+                monitoring::capture_error(&failure, &error);
             }
         }
     });

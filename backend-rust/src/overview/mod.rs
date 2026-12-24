@@ -72,7 +72,7 @@ fn projects(db: &Connection, organization: i64) -> Result<Vec<(String, String)>>
 
 /// Reports that `what` could not be read, for an answer that goes on without it.
 fn incomplete(what: &str, error: &Error) {
-    monitoring::capture_error(&format!("failed to {what}"), &error.message());
+    monitoring::capture_error(&format!("failed to {what}"), error);
 }
 
 fn check_range(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {

@@ -69,15 +69,22 @@ pub async fn prometheus_errors(mut response: Response) -> Response {
         _ => "bad_data",
     };
     let body = json!({"status": "error", "errorType": kind, "error": error.reason()});
-    (status(&error), Json(body)).into_response()
+    answer((status(&error), Json(body)), error)
 }
 
 /// Loki answers a failure as plain text.
 pub async fn loki_errors(mut response: Response) -> Response {
     match response.extensions_mut().remove::<Error>() {
-        Some(error) => (status(&error), error.reason().to_owned()).into_response(),
+        Some(error) => answer((status(&error), error.reason().to_owned()), error),
         None => response,
     }
+}
+
+/// Keeps the error with its answer, for the log and self-monitoring.
+fn answer(answer: impl IntoResponse, error: Error) -> Response {
+    let mut response = answer.into_response();
+    response.extensions_mut().insert(error);
+    response
 }
 
 fn status(error: &Error) -> StatusCode {

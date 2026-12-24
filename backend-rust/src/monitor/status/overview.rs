@@ -75,7 +75,7 @@ fn monitors(State(app): State<Arc<App>>, Path(org): Path<i64>) -> Result<Json<Va
                 .or_else(|error| {
                     let failure =
                         format!("failed to aggregate check results for project {project}");
-                    monitoring::capture_error(&failure, error.message());
+                    monitoring::capture_error(&failure, &error);
                     partial = true;
                     Summary::without_results(&app, &project)
                 })?;

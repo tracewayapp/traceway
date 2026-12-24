@@ -220,7 +220,7 @@ pub fn tick(app: &App) -> Result<bool> {
             Ok(done) => any |= done,
             Err(error) => {
                 let failure = format!("failed to escalate page {page}");
-                monitoring::capture_error(&failure, error.message());
+                monitoring::capture_error(&failure, &error);
             }
         }
     }

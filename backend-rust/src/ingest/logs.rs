@@ -189,7 +189,7 @@ impl Import<'_, '_> {
                     sdk::reasons::record(self.rows.db, &project.id, at, &fields, &origin.fields);
                 if let Err(error) = saved {
                     let context = "replay trigger could not be saved";
-                    monitoring::capture_error(context, &error.message());
+                    monitoring::capture_error(context, &error);
                 }
             }
         }

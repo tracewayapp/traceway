@@ -4,7 +4,9 @@ use std::{
     sync::{Mutex, OnceLock, mpsc},
 };
 
-use axum::{Router, body::Body, extract::Request, http::Response, routing::any};
+use axum::{
+    Router, body::Body, extract::Request, http::StatusCode, response::IntoResponse, routing::any,
+};
 use opentelemetry_proto::tonic::{
     common::v1::any_value::Value,
     trace::v1::{Span, span::SpanKind},
@@ -12,14 +14,14 @@ use opentelemetry_proto::tonic::{
 use tower::ServiceExt;
 
 use super::{
-    exception::{self, record_error},
+    exception,
     export::{Event, SINK, Sink},
     request::Reporter,
-    span::{ClientSpan, Ctx, start_span, within},
+    span::{ClientSpan, Ctx, start_span},
     sql::{self, Database, Statement},
     task::task,
 };
-use crate::unwind::Lock;
+use crate::{error::internal, unwind::Lock};
 
 /// The spans delivered since the last call.
 fn spans() -> Vec<Span> {
@@ -75,9 +77,8 @@ fn request(method: &str, path: &str) -> Ctx {
     span.recv().unwrap().unwrap()
 }
 
-fn answer(reporter: &Reporter, ctx: Ctx, status: u16) {
-    let answer = Response::builder().status(status);
-    drop(reporter.record(ctx, answer.body(Body::empty()).unwrap()));
+fn answer(reporter: &Reporter, ctx: Ctx, answer: impl IntoResponse) {
+    drop(reporter.record(ctx, answer.into_response()));
 }
 
 // One test, because all spans go to one place.
@@ -175,23 +176,21 @@ fn statements() {
 fn requests() {
     let reporter = Reporter::for_test();
     let failing = request("GET", "/api/x/secret");
-    within(Some(failing.clone()), || record_error("disk full"));
-    answer(&reporter, failing, 500);
+    answer(&reporter, failing, internal("full").context("disk"));
     let failed = spans().pop().unwrap();
     assert_eq!(failed.name, "GET /api/x/:token");
     assert_eq!(failed.flags, 0x301);
     assert_eq!(hex::encode(&failed.parent_span_id), "b7ad6b7169203331");
     assert_text(&failed, "url.path", "/api/x/:token");
-    assert_text(&failed, "exception.message", "disk full");
-    assert_eq!(failed.status.as_ref().unwrap().message, "disk full");
+    assert_text(&failed, "exception.message", "disk: full");
+    assert_eq!(failed.status.as_ref().unwrap().message, "disk: full");
     assert_eq!(
         attribute(&failed, "server.port"),
         Some(&Value::IntValue(8082))
     );
 
     let recovered = request("GET", "/api/x/secret");
-    within(Some(recovered.clone()), || record_error("tried again"));
-    answer(&reporter, recovered, 200);
+    answer(&reporter, recovered, StatusCode::OK);
     assert!(spans().pop().unwrap().events.is_empty());
 
     // The panic of a handler on a blocking thread is the one exception of its request.
@@ -202,8 +201,7 @@ fn requests() {
     });
     let ended: Result<(), _> = runtime.block_on(handler);
     ended.unwrap_err();
-    within(Some(panicking.clone()), || record_error("task panicked"));
-    answer(&reporter, panicking, 500);
+    answer(&reporter, panicking, internal("task panicked"));
     let panicked = spans().pop().unwrap();
     assert_eq!(panicked.events.len(), 1);
     assert_text(&panicked, "exception.message", "kaboom");

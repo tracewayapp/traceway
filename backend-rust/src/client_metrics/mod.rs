@@ -487,7 +487,7 @@ pub fn start(app: &Arc<App>) {
     country::load();
     let sync = |app: &App| {
         if let Some(Err(e)) = unwind::tick(|| share::sync(app)) {
-            monitoring::capture_error("client metrics caps could not be shared", &e.message());
+            monitoring::capture_error("client metrics caps could not be shared", &e);
         }
     };
     sync(app);
@@ -498,7 +498,7 @@ pub fn start(app: &Arc<App>) {
             thread::sleep(period);
             let Some(app) = weak.upgrade() else { break };
             if let Some(Err(e)) = unwind::tick(|| flush(&app)) {
-                monitoring::capture_error("client metrics flush failed", &e.message());
+                monitoring::capture_error("client metrics flush failed", &e);
             }
             sync(&app);
         }

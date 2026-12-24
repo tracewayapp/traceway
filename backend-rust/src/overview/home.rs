@@ -82,7 +82,7 @@ fn is_set_up(app: &App, project: &Project, now: DateTime<Utc>) -> Result<bool> {
     Ok(has_stored(app, &project.id, now).unwrap_or_else(|e| {
         let id = &project.id;
         let context = format!("dashboard overview: checking whether project {id} has data");
-        monitoring::capture_error(&context, &e.message());
+        monitoring::capture_error(&context, &e);
         true
     }))
 }

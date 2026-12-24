@@ -11,6 +11,8 @@ use std::{
 
 use opentelemetry_proto::tonic::common::v1::KeyValue;
 
+use crate::error::Error;
+
 use super::{
     export::enabled,
     log::{log, log_local},
@@ -21,7 +23,8 @@ use super::{
 const ERROR: &str = "Error";
 const PANIC: &str = "panic";
 
-#[derive(Clone)]
+/// Something that went wrong, and where.
+#[derive(Debug, Clone)]
 pub struct Exception {
     kind: String,
     pub message: String,
@@ -39,11 +42,19 @@ impl Exception {
 
     /// An error with the frames that called this.
     pub fn here(message: &str) -> Self {
+        let step = CONTEXTS.with(|contexts| contexts.borrow().last().copied());
         let mut exception = Self::without_frames(ERROR, message);
+        if let Some(step) = step {
+            exception.context(step);
+        }
         if enabled() {
             exception.frames = frames(&Backtrace::force_capture());
         }
         exception
+    }
+
+    pub fn context(&mut self, step: &str) {
+        self.message = format!("{step}: {}", self.message);
     }
 
     pub fn attributes(&self) -> Vec<KeyValue> {
@@ -69,26 +80,48 @@ impl Exception {
     }
 }
 
-thread_local! {
-    static LAST: RefCell<Option<Exception>> = const { RefCell::new(None) };
-    static CONTEXTS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+impl From<&str> for Exception {
+    fn from(message: &str) -> Self {
+        Self::here(message)
+    }
 }
 
-/// Called where an internal error is made. The request or task it ends reports it, and the server's log
-/// names it when it was a request.
-pub fn record_error(message: &str) {
-    let message = match CONTEXTS.with(|contexts| contexts.borrow().last().copied()) {
-        Some(step) => format!("{step}: {message}"),
-        None => message.into(),
-    };
-    if let Some(request) = crate::http::scope::Scope::current() {
-        request.fail(message.clone());
+impl From<&String> for Exception {
+    fn from(message: &String) -> Self {
+        Self::here(message)
     }
-    let exception = Exception::here(&message);
-    if let Some(ctx) = current() {
-        ctx.note(exception.clone());
+}
+
+impl From<String> for Exception {
+    fn from(message: String) -> Self {
+        Self::here(&message)
     }
-    LAST.with(|last| last.replace(Some(exception)));
+}
+
+impl From<&anyhow::Error> for Exception {
+    fn from(error: &anyhow::Error) -> Self {
+        Self::here(&format!("{error:#}"))
+    }
+}
+
+/// Its cause, with the frames of where that happened.
+impl From<&Error> for Exception {
+    fn from(error: &Error) -> Self {
+        match error.cause() {
+            Some(cause) => Self::clone(cause),
+            None => Self::here(&error.to_string()),
+        }
+    }
+}
+
+impl From<Error> for Exception {
+    fn from(error: Error) -> Self {
+        Self::from(&error)
+    }
+}
+
+thread_local! {
+    static CONTEXTS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Names the step that internal errors are made in while it lives: they read `<step>: <cause>`.
@@ -110,14 +143,10 @@ pub fn capture(error: impl Display) {
     Exception::here(&error.to_string()).report();
 }
 
-/// Reports a failed call as `<context>: <cause>`. An internal error has no text of its own to answer
-/// with, so without a cause it is the last one made on this thread.
-pub fn capture_error(context: &str, cause: &str) {
-    let last = LAST
-        .with(|last| last.borrow().clone())
-        .filter(|_| cause.is_empty());
-    let mut exception = last.unwrap_or_else(|| Exception::here(cause));
-    exception.message = format!("{context}: {}", exception.message);
+/// Reports a failed call as `<context>: <cause>`.
+pub fn capture_error(context: &str, cause: impl Into<Exception>) {
+    let mut exception = cause.into();
+    exception.context(context);
     exception.report();
 }
 

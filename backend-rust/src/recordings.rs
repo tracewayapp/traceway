@@ -165,7 +165,7 @@ async fn batch(app: std::sync::Weak<App>, mut rows: Receiver<Job>) {
             if let Err(e) = insert(&app, pending) {
                 monitoring::capture_error(
                     &format!("failed to insert batch of {n} session recording rows"),
-                    &e.message(),
+                    &e,
                 );
             }
         });

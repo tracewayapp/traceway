@@ -1,7 +1,5 @@
 //! One pass of a background worker as a trace of its own.
 
-use std::fmt::Display;
-
 use super::{
     exception::Exception,
     export::enabled,
@@ -35,13 +33,9 @@ impl Task {
         }
     }
 
-    /// The pass failed: with the last internal error made during it, else with `error`.
-    pub fn fail(&self, error: impl Display) {
+    pub fn fail(&self, error: impl Into<Exception>) {
         if let Some(ctx) = &self.0 {
-            let exception = ctx
-                .last_error()
-                .unwrap_or_else(|| Exception::here(&error.to_string()));
-            ctx.fail(&exception);
+            ctx.fail(&error.into());
         }
     }
 
@@ -53,7 +47,10 @@ impl Task {
     }
 
     /// Takes the outcome of the pass, where `Ok(false)` found nothing to do.
-    pub fn outcome<E: Display>(&self, result: &Result<bool, E>) {
+    pub fn outcome<E>(&self, result: &Result<bool, E>)
+    where
+        for<'a> &'a E: Into<Exception>,
+    {
         match result {
             Ok(true) => {}
             Ok(false) => self.skip(),

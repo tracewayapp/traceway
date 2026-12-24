@@ -249,7 +249,7 @@ pub(super) fn organization(
         ] {
             let found = found.unwrap_or_else(|e| {
                 let context = format!("failed to discover {kind}metrics for project {project}");
-                monitoring::capture_error(&context, &e.message());
+                monitoring::capture_error(&context, &e);
                 Tags::new()
             });
             for (name, keys) in found {

@@ -260,7 +260,7 @@ pub fn schedule(app: &App) -> Result<bool> {
                 "failed to record a missed synthetic run (check={})",
                 run.check
             );
-            monitoring::capture_error(&failure, error.message());
+            monitoring::capture_error(&failure, &error);
         }
     }
     Ok(queued || !missed.is_empty())

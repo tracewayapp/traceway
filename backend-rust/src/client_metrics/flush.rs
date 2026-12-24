@@ -49,7 +49,7 @@ pub fn flush(app: &App) -> Result<()> {
     stored?;
     // The cells are stored: a registry that cannot be written now is written by a later flush.
     if let Err(e) = register(app, registrations) {
-        monitoring::capture_error("failed to auto-register OTLP metrics", &e.message());
+        monitoring::capture_error("failed to auto-register OTLP metrics", &e);
     }
     Ok(())
 }

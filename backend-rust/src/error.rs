@@ -1,6 +1,6 @@
 //! The one error type handlers return, and how it is answered.
 
-use std::{fmt, time::Instant};
+use std::{fmt, sync::Arc, time::Instant};
 
 use axum::{
     Json,
@@ -9,7 +9,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use crate::{auth, monitoring};
+use crate::{auth, monitoring::Exception};
 
 pub type Result<T = Value, E = Error> = std::result::Result<T, E>;
 
@@ -19,6 +19,8 @@ pub struct Error {
     status: StatusCode,
     body: Body,
     retry_after: Option<u64>,
+    /// What went wrong inside, which the client is not told.
+    cause: Option<Arc<Exception>>,
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +45,7 @@ impl Error {
                 Body::Message(message)
             },
             retry_after: None,
+            cause: None,
         }
     }
 
@@ -51,12 +54,25 @@ impl Error {
             status,
             body: Body::Json(body),
             retry_after: None,
+            cause: None,
         }
     }
 
     /// Asks the client to come back after `seconds`.
     pub fn retry_after(mut self, seconds: u64) -> Self {
         self.retry_after = Some(seconds);
+        self
+    }
+
+    pub fn cause(&self) -> Option<&Arc<Exception>> {
+        self.cause.as_ref()
+    }
+
+    /// Names the step that failed in front of the cause.
+    pub fn context(mut self, step: &str) -> Self {
+        if let Some(cause) = &mut self.cause {
+            Arc::make_mut(cause).context(step);
+        }
         self
     }
 
@@ -124,8 +140,12 @@ impl Error {
     }
 }
 
+/// For the log and other errors, not for clients.
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(cause) = &self.cause {
+            return f.write_str(&cause.message);
+        }
         match &self.body {
             Body::Empty => write!(f, "{}", self.status),
             Body::Message(message) => f.write_str(message),
@@ -194,10 +214,12 @@ pub fn validation(message: &str) -> Error {
     err(422, message)
 }
 
-/// An unexpected failure: reported to self-monitoring and the log, and not described to the client.
+/// An unexpected failure: self-monitoring and the log name it, the client only learns that there was one.
 pub fn internal(error: impl fmt::Display) -> Error {
-    monitoring::record_error(&error.to_string());
-    err(500, "")
+    Error {
+        cause: Some(Arc::new(Exception::here(&error.to_string()))),
+        ..err(500, "")
+    }
 }
 
 /// Whether SQLite or DuckDB stopped a read at its limit.

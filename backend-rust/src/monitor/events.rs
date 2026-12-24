@@ -78,7 +78,7 @@ const KINDS: [Kind; 2] = [Kind::NewError, Kind::ErrorRegression];
 
 fn report(result: Result<()>) {
     if let Err(error) = result {
-        monitoring::capture_error("failed to load event notification rules", error.message());
+        monitoring::capture_error("failed to load event notification rules", &error);
     }
 }
 
@@ -180,7 +180,7 @@ fn alert(app: &App, rule: &Rule, message: Message) -> Result<()> {
     };
     let history = dispatched().inspect_err(|_| app.rules.release(rule.id, &hash))?;
     if let Some(Err(error)) = history.map(|history| history.record(app)) {
-        monitoring::capture_error("failed to record fired notification", error.message());
+        monitoring::capture_error("failed to record fired notification", &error);
     }
     super::wake();
     Ok(())
@@ -275,7 +275,7 @@ impl Occurrence {
             let id = &occurrence.id;
             monitoring::capture_error(
                 &format!("failed to resolve the entity of exception {id} for a notification"),
-                &error.message(),
+                &error,
             );
             None
         });

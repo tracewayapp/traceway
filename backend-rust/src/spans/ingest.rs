@@ -124,7 +124,7 @@ pub fn export(
     export.captures.commit(app, id);
     export.events.publish(app, id);
     if let Err(error) = monitor::rules::ai(app, id, export.ai_calls) {
-        monitoring::capture_error("AI notification failed", &error.message());
+        monitoring::capture_error("AI notification failed", &error);
     }
     Ok(answer(export.rejected, export.refused, protobuf))
 }

@@ -371,7 +371,7 @@ fn delete(
     tx.commit()?;
     drop(db);
     if let Err(error) = buckets::clear(&app, &project.id, id) {
-        monitoring::capture_error("failed to delete buckets of a deleted SLO", error.message());
+        monitoring::capture_error("failed to delete buckets of a deleted SLO", &error);
     }
     Ok(Json(json!({"deleted": true})))
 }

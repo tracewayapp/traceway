@@ -3,7 +3,7 @@
 use std::{
     cell::RefCell,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -11,7 +11,6 @@ use std::{
 use crate::{
     error::{Result, internal},
     monitoring,
-    unwind::Lock,
 };
 
 #[derive(Clone, Default)]
@@ -20,7 +19,6 @@ pub struct Scope(Arc<Inner>);
 #[derive(Default)]
 struct Inner {
     abandoned: AtomicBool,
-    failure: Mutex<Option<String>>,
 }
 
 tokio::task_local! {
@@ -40,15 +38,6 @@ impl Scope {
     /// Whether the client hung up, so that nobody waits for the rest of the answer.
     pub fn abandoned(&self) -> bool {
         self.0.abandoned.load(Ordering::Relaxed)
-    }
-
-    /// Remembers what went wrong inside, for the server's own log.
-    pub fn fail(&self, message: String) {
-        *self.0.failure.guard() = Some(message);
-    }
-
-    pub fn failure(&self) -> Option<String> {
-        self.0.failure.guard().take()
     }
 
     /// Answers a request within this scope. Hyper drops the future of a client that hangs up, which

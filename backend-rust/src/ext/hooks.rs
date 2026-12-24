@@ -7,9 +7,10 @@ use super::{
 use crate::{
     Connection,
     app::App,
-    error::{Result, err, internal, validation},
+    error::{Error, Result, err, internal, validation},
     monitor::message::Message,
-    monitoring, unwind,
+    monitoring::{self, Exception},
+    unwind,
 };
 use axum::{extract::Request, response::Response};
 use std::{
@@ -163,17 +164,17 @@ fn run_alert_hook(tx: &Connection, hook: &AlertHook, alert: &Alert) -> Result<()
     let failure = match unwind::tick(|| hook(tx, alert.clone())) {
         Some(Ok(())) => match run("RELEASE SAVEPOINT") {
             Ok(()) => return Ok(()),
-            Err(e) => e.to_string(),
+            Err(e) => Exception::from(&Error::from(e)),
         },
-        Some(Err(e)) => e.message().to_string(),
-        None => "alert hook panicked".into(),
+        Some(Err(e)) => e.into(),
+        None => Exception::from("alert hook panicked"),
     };
     monitoring::capture_error(
         &format!(
             "alert hook failed (delivery={}, rule={})",
             alert.delivery_id, alert.rule_id
         ),
-        &failure,
+        failure,
     );
     run("ROLLBACK TO SAVEPOINT")?;
     run("RELEASE SAVEPOINT")?;

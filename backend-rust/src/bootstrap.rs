@@ -252,12 +252,8 @@ impl Bootstrap {
             timezone: self.organization.timezone.clone(),
             created_at,
         };
-        ext::organization_created(tx, created, owner, "").map_err(|error| {
-            anyhow!(
-                "registering the bootstrap organization failed: {}",
-                error.message()
-            )
-        })?;
+        ext::organization_created(tx, created, owner, "")
+            .context("registering the bootstrap organization failed")?;
         let mut generated = Vec::new();
         for project in &self.projects {
             let id = project

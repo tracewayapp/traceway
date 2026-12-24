@@ -11,7 +11,7 @@ use axum::{
 use futures_util::FutureExt;
 
 use super::{endpoint::route_of, extract::ClientIp, scope::Scope};
-use crate::{app::App, monitoring};
+use crate::{app::App, error::Error, monitoring};
 
 /// Answers a request within its scope and span. A handler that panics answers 500, and the panic
 /// hook has reported it by then.
@@ -32,9 +32,8 @@ pub async fn observe(State(app): State<Arc<App>>, mut request: Request, next: Ne
     // The pattern and not the path, which can carry a token.
     let route = route_of(&request);
     let started = Instant::now();
-    let scope = Scope::default();
     let answer = monitoring::scoped(span.clone(), next.run(request));
-    let mut response = AssertUnwindSafe(scope.clone().run(answer))
+    let mut response = AssertUnwindSafe(Scope::default().run(answer))
         .catch_unwind()
         .await
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
@@ -50,10 +49,10 @@ pub async fn observe(State(app): State<Arc<App>>, mut request: Request, next: Ne
         }
     }
     if status.is_server_error()
-        && let Some(cause) = scope.failure()
+        && let Some(error) = response.extensions().get::<Error>()
     {
         monitoring::log_local(&format!(
-            "ERROR: {method} {} answered {} after {} ms: {cause}",
+            "ERROR: {method} {} answered {} after {} ms: {error}",
             route.as_deref().unwrap_or("an unknown path"),
             status.as_u16(),
             started.elapsed().as_millis()

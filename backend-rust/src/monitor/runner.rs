@@ -110,7 +110,7 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
                 match unwind::tick(|| run_next(&app, &harness)) {
                     Some(Ok(true)) => continue,
                     Some(Err(error)) => {
-                        monitoring::capture_error("browser check failed", error.message());
+                        monitoring::capture_error("browser check failed", &error);
                     }
                     _ => (),
                 }
@@ -256,7 +256,7 @@ async fn admit(app: &Arc<App>, headers: &HeaderMap) -> Result<String> {
         Ok(())
     });
     if let Err(error) = recorded.await? {
-        monitoring::capture_error("failed to register runner", error.message());
+        monitoring::capture_error("failed to register runner", &error);
     }
     Ok(name)
 }

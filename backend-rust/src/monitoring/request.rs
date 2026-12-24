@@ -4,6 +4,7 @@ use std::{
     env,
     net::{IpAddr, SocketAddr},
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll},
 };
 
@@ -18,7 +19,7 @@ use opentelemetry_proto::tonic::common::v1::KeyValue;
 use percent_encoding::percent_decode_str;
 
 use super::{
-    exception,
+    exception::{self, Exception},
     export::{self, enabled, service_name},
     ingest,
     log::log,
@@ -27,6 +28,7 @@ use super::{
     wire::{boolean, int, string},
 };
 use crate::{
+    error::Error,
     ext,
     http::{endpoint::route_of, extract::text},
 };
@@ -99,6 +101,8 @@ impl Reporter {
 
     /// Ends the span once the body has been sent, with how much that was.
     pub fn record(&self, ctx: Ctx, response: Response) -> Response {
+        let error = response.extensions().get::<Error>();
+        let cause = error.and_then(Error::cause).cloned();
         let stream = text(response.headers(), header::CONTENT_TYPE)
             .to_ascii_lowercase()
             .starts_with("text/event-stream");
@@ -110,7 +114,7 @@ impl Reporter {
             Body::new(Counted {
                 inner,
                 sent: 0,
-                end: End { ctx, status },
+                end: End { ctx, status, cause },
             })
         })
     }
@@ -200,6 +204,7 @@ struct Counted {
 struct End {
     ctx: Ctx,
     status: u16,
+    cause: Option<Arc<Exception>>,
 }
 
 impl End {
@@ -211,9 +216,9 @@ impl End {
         }
         // The panic is on the span already, and it is what the request failed of.
         if self.status >= 500 && !ctx.has_panicked() {
-            match ctx.last_error() {
-                Some(error) => {
-                    ctx.fail(&error);
+            match &self.cause {
+                Some(cause) => {
+                    ctx.fail(cause);
                     ctx.set(string("error.type", "Error"));
                 }
                 None => ctx.update(|span| span.status = Some(failure(""))),

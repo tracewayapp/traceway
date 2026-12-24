@@ -129,7 +129,7 @@ impl Progress {
                                         "recording progress of {} capture stages",
                                         batch.len()
                                     ),
-                                    &e.message(),
+                                    e,
                                 )
                             }
                             written.is_ok()

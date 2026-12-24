@@ -431,7 +431,7 @@ impl Context {
             related_entity: related_entity.unwrap_or_else(|error| {
                 monitoring::capture_error(
                     &format!("failed to find the related entity of exception {}", item.id),
-                    &error.message(),
+                    &error,
                 );
                 None
             }),
@@ -439,7 +439,7 @@ impl Context {
                 |error| {
                     monitoring::capture_error(
                         &format!("failed to load the recording of exception {}", item.id),
-                        &error.message(),
+                        &error,
                     );
                     None
                 },

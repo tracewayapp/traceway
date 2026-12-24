@@ -117,7 +117,7 @@ impl From<Error> for LimitError {
         if e.status() == 422 {
             Self::Exceeded(e.message().to_owned())
         } else {
-            Self::Internal(e.message().to_owned())
+            Self::Internal(e.to_string())
         }
     }
 }

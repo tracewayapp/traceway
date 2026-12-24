@@ -102,6 +102,6 @@ fn flush_metrics(app: &App) {
 
 fn report(failure: &str, result: Result<()>) {
     if let Err(error) = result {
-        monitoring::capture_error(failure, &error.message());
+        monitoring::capture_error(failure, &error);
     }
 }

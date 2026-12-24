@@ -58,8 +58,6 @@ struct Active {
     hold: Option<Arc<Mutex<Hold>>>,
     idle: AtomicBool,
     panicked: AtomicBool,
-    /// Internal errors made under it, the last of which ended it if one did.
-    errors: Mutex<Vec<Exception>>,
 }
 
 /// A span that is still open: a request, a task or a step of one.
@@ -158,7 +156,6 @@ impl Ctx {
                 hold: (root == Root::Task).then(Arc::default),
                 idle: AtomicBool::new(false),
                 panicked: AtomicBool::new(false),
-                errors: Mutex::default(),
             },
             Span {
                 parent_span_id: caller.map(|(_, span)| span.into()).unwrap_or_default(),
@@ -188,7 +185,6 @@ impl Ctx {
                 hold: above.and_then(|above| above.hold.clone()),
                 idle: AtomicBool::new(false),
                 panicked: AtomicBool::new(false),
-                errors: Mutex::default(),
             },
             Span {
                 parent_span_id: above.map(|above| above.id.into()).unwrap_or_default(),
@@ -245,15 +241,6 @@ impl Ctx {
             });
             span.status = Some(failure(&exception.message));
         });
-    }
-
-    /// Notes an internal error, which is only reported if it ends the request or task.
-    pub fn note(&self, exception: Exception) {
-        self.outermost().0.errors.guard().push(exception);
-    }
-
-    pub fn last_error(&self) -> Option<Exception> {
-        self.0.errors.guard().pop()
     }
 
     /// Reports a panic, and whether a request ran into it.

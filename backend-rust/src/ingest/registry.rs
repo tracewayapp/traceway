@@ -110,7 +110,7 @@ impl Registry {
         // A project deleted meanwhile fails its own names only.
         for names in names.chunk_by(|((a, _), _), ((b, _), _)| a == b) {
             if let Some(Err(error)) = tick(|| self.write(app, names)) {
-                monitoring::capture_error("failed to register metrics", &error.message());
+                monitoring::capture_error("failed to register metrics", &error);
             }
         }
         let mut queue = self.queue.guard();

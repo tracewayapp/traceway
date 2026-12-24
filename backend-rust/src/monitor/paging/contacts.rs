@@ -156,14 +156,7 @@ impl ContactMethod {
                 "" => format!("{account} (email)"),
                 own => format!("{} (email)", masked(own)),
             },
-            "sms" => {
-                let number = self.phone().phone_number;
-                let end = number.ceil_char_boundary(number.len().saturating_sub(4));
-                match end {
-                    0 => "*** (sms)".into(),
-                    _ => format!("***{} (sms)", &number[end..]),
-                }
-            }
+            "sms" => format!("{} (sms)", self.phone().masked()),
             kind => format!("{name} ({kind})"),
         }
     }

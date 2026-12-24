@@ -11,6 +11,11 @@ use crate::monitor::message::{Message, Severity};
 pub const UNAVAILABLE: &str =
     "SMS is not available on this Traceway instance because no Twilio credentials are configured.";
 
+/// What Twilio answers about a number that can never be reached: an invalid one, one whose owner
+/// replied STOP, and a landline. A delivery keeps the number it was queued with. Its other codes are
+/// about the account or the load, which can change before the next try.
+const UNREACHABLE: [i64; 3] = [21211, 21610, 21614];
+
 /// A longer subject would cost a second message.
 const MAX_SUBJECT: usize = 110;
 
@@ -71,12 +76,39 @@ impl Sms {
             .form(&form))
     }
 
-    pub(super) fn accept(answer: &Answer) -> Result<(), Failure> {
-        match answer.status {
-            200..300 => Ok(()),
-            _ => Err(answer.refused("Twilio", &[])),
+    pub(super) fn accept(&self, answer: &Answer) -> Result<(), Failure> {
+        let status = answer.status;
+        if (200..300).contains(&status) {
+            return Ok(());
+        }
+        let refusal: Refusal = serde_json::from_slice(&answer.body).unwrap_or_default();
+        let mut reason = format!("Twilio returned status {status}");
+        if !refusal.message.is_empty() {
+            let message = refusal.message.replace(&self.phone_number, &self.masked());
+            reason += &format!(" (code {}): {message}", refusal.code);
+        }
+        Err(Failure {
+            reason,
+            permanent: status == 400 && UNREACHABLE.contains(&refusal.code),
+        })
+    }
+
+    /// The end of the number, for texts that others than its owner read.
+    pub fn masked(&self) -> String {
+        let number = &self.phone_number;
+        match number.ceil_char_boundary(number.len().saturating_sub(4)) {
+            0 => "***".into(),
+            end => format!("***{}", &number[end..]),
         }
     }
+}
+
+/// Why Twilio did not take a message.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Refusal {
+    code: i64,
+    message: String,
 }
 
 fn text(message: &Message) -> String {
@@ -96,4 +128,42 @@ fn text(message: &Message) -> String {
         text += &format!(" Ack: {}", message.url);
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_number_that_cannot_be_reached_is_given_up() {
+        let sms = Sms {
+            phone_number: "+12025550123".into(),
+        };
+        let refused = |status, body: &str| {
+            let body = body.as_bytes().to_vec();
+            sms.accept(&Answer { status, body }).unwrap_err()
+        };
+        let invalid = refused(
+            400,
+            r#"{"code":21211,"message":"Invalid 'To' Phone Number: +12025550123"}"#,
+        );
+        assert!(invalid.permanent);
+        assert_eq!(
+            invalid.reason,
+            "Twilio returned status 400 (code 21211): Invalid 'To' Phone Number: ***0123"
+        );
+        for code in [21610, 21614] {
+            assert!(refused(400, &format!(r#"{{"code":{code}}}"#)).permanent);
+        }
+        for (status, body) in [
+            (400, r#"{"code":21611,"message":"queue is full"}"#),
+            (400, r#"{"code":21608,"message":"unverified"}"#),
+            (400, "<html>bad request</html>"),
+            (401, r#"{"code":20003}"#),
+            (429, r#"{"code":21211}"#),
+            (502, "upstream"),
+        ] {
+            assert!(!refused(status, body).permanent, "{status} {body}");
+        }
+    }
 }

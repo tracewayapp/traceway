@@ -117,7 +117,7 @@ impl Adapter {
             Self::Slack(_) => Slack::accept(&answer),
             Self::Telegram(_) => Telegram::accept(&answer),
             Self::Pushover(_) => Pushover::accept(&answer),
-            Self::Sms(_) => Sms::accept(&answer),
+            Self::Sms(sms) => sms.accept(&answer),
             _ => GitHub::accept(&answer),
         }
     }

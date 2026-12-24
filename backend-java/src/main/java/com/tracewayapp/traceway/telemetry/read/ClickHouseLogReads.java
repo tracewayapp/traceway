@@ -97,7 +97,7 @@ public final class ClickHouseLogReads implements LogReads {
     }
 
     @Override
-    public Page<LogRecord> search(LogSearch search, Page.Request page, SortOrder order) {
+    public Page<ListedLog> search(LogSearch search, Page.Request page, SortOrder order) {
         Sql where = matching(search);
         long total;
         try (TracedSpan _ = Monitoring.startSpan("logs.count")) {
@@ -110,7 +110,7 @@ public final class ClickHouseLogReads implements LogReads {
         try (TracedSpan _ = Monitoring.startSpan("logs.fetch")) {
             return new Page<>(ClickHouseSql.listOrNull(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
                     .add(" ORDER BY " + order.column(SORTABLE, "timestamp") + " " + direction + ", id LIMIT ? OFFSET ?", page.size(),
-                            page.offset()), ClickHouseLogReads::record), total);
+                            page.offset()), row -> ListedLog.of(record(row))), total);
         }
     }
 

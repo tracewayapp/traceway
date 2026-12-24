@@ -1,0 +1,166 @@
+package com.tracewayapp.traceway.db;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.tracewayapp.traceway.config.Config;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class StatementCacheTest {
+    @TempDir
+    Path directory;
+    private Connections.DuckDb duckDb;
+
+    @AfterEach
+    void close() throws Exception {
+        if (duckDb != null) {
+            duckDb.close();
+        }
+    }
+
+    private Database open(Dialect dialect) throws SQLException {
+        Config config = TestDatabases.config(directory.resolve("t.db").toString());
+        Database database;
+        if (dialect == Dialect.DUCKDB) {
+            duckDb = Connections.openDuckDbTelemetry(config);
+            database = duckDb.database();
+        } else {
+            database = Connections.openSqliteTelemetry(config);
+        }
+        database.withHandle(h -> h.execute("CREATE TABLE items (id INTEGER, name VARCHAR, seen TIMESTAMP)"));
+        return database;
+    }
+
+    private static long count(Connection connection, String sql, Object... values) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < values.length; i++) {
+                statement.setObject(i + 1, values[i]);
+            }
+            try (ResultSet rows = statement.executeQuery()) {
+                assertTrue(rows.next());
+                return rows.getLong(1);
+            }
+        }
+    }
+
+    private static void insert(Connection connection, int from, int to) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("INSERT INTO items VALUES (?, ?, ?)")) {
+            for (int i = from; i < to; i++) {
+                statement.setInt(1, i);
+                statement.setString(2, "n" + i);
+                statement.setObject(3, LocalDateTime.of(2026, 1, 1, 0, 0).plusMinutes(i).toString());
+                statement.addBatch();
+            }
+            statement.executeBatch();
+        }
+    }
+
+    /** Fails on DuckDB when its statements are cached. */
+    @ParameterizedTest
+    @EnumSource(names = {"SQLITE", "DUCKDB"})
+    void aReusedStatementSeesLaterRows(Dialect dialect) throws Exception {
+        try (Database database = open(dialect); Connection connection = database.dataSource().getConnection()) {
+            String above = "SELECT COUNT(*) FROM items WHERE id > ?";
+            String constant = "SELECT COUNT(*) FROM items WHERE id > 5000";
+            String largest = "SELECT MAX(id) FROM items WHERE name LIKE ?";
+            assertEquals(0, count(connection, constant));
+            for (int round = 0; round < 6; round++) {
+                insert(connection, round * 3000, (round + 1) * 3000);
+                int rows = (round + 1) * 3000;
+                assertEquals(rows - 101, count(connection, above, 100));
+                assertEquals(Math.max(0, rows - 5001), count(connection, constant));
+                assertEquals(rows - 1, count(connection, largest, "n%"));
+            }
+            try (Connection other = dialect == Dialect.DUCKDB ? database.dataSource().getConnection() : null) {
+                if (other != null) {
+                    insert(other, 18000, 19000);
+                    assertEquals(18899, count(connection, above, 100));
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"SQLITE", "DUCKDB"})
+    void twoReadersOfOneTextDoNotShareAStatement(Dialect dialect) throws Exception {
+        String sql = "SELECT id FROM items WHERE id >= ? ORDER BY id";
+        try (Database database = open(dialect); Connection connection = database.dataSource().getConnection()) {
+            insert(connection, 0, 10);
+            for (int round = 0; round < 2; round++) {
+                try (PreparedStatement outer = connection.prepareStatement(sql); PreparedStatement inner = connection.prepareStatement(sql)) {
+                    outer.setInt(1, 0);
+                    inner.setInt(1, 5);
+                    try (ResultSet a = outer.executeQuery(); ResultSet b = inner.executeQuery()) {
+                        assertTrue(a.next() && b.next() && a.next());
+                        assertEquals(1, a.getInt(1));
+                        assertEquals(5, b.getInt(1));
+                    }
+                }
+            }
+        }
+    }
+
+    /** Rows nobody closed would keep a read transaction open, and a value nobody set must not be the last one's. */
+    @ParameterizedTest
+    @EnumSource(names = {"SQLITE", "DUCKDB"})
+    void aStatementComesBackClean(Dialect dialect) throws Exception {
+        String sql = "SELECT id FROM items WHERE id >= ? ORDER BY id";
+        try (Database database = open(dialect); Connection connection = database.dataSource().getConnection()) {
+            insert(connection, 0, 10);
+            PreparedStatement first = connection.prepareStatement(sql);
+            first.setInt(1, 3);
+            assertTrue(first.executeQuery().next());
+            first.close();
+            assertTrue(first.isClosed());
+            first.close();
+            try (PreparedStatement second = connection.prepareStatement(sql)) {
+                second.setObject(1, null);
+                assertFalse(second.executeQuery().next());
+            }
+            database.withHandle(h -> h.execute("DROP TABLE items"));
+            assertThrows(SQLException.class, () -> count(connection, sql, 1));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"SQLITE", "DUCKDB"})
+    void moreTextsThanItKeeps(Dialect dialect) throws Exception {
+        try (Database database = open(dialect)) {
+            try (Connection connection = database.dataSource().getConnection()) {
+                for (int i : Stream.iterate(0, n -> n < 300, n -> n + 1).toList()) {
+                    assertEquals(i % 150, count(connection, "SELECT " + i % 150));
+                }
+            }
+        }
+        if (dialect == Dialect.DUCKDB) {
+            // The file is free again: another process could open it.
+            duckDb.close();
+            openFromAnotherProcess();
+        }
+    }
+
+    private void openFromAnotherProcess() throws Exception {
+        Process other = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
+                System.getProperty("java.class.path"), OpenFile.class.getName(), directory.resolve("t_telemetry.duckdb").toString())
+                .inheritIO().start();
+        assertEquals(0, other.waitFor());
+    }
+
+    static final class OpenFile {
+        public static void main(String[] args) throws SQLException {
+            java.sql.DriverManager.getConnection("jdbc:duckdb:" + args[0]).close();
+        }
+    }
+}

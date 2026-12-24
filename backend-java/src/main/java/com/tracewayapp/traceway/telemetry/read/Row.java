@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.Database;
+import com.tracewayapp.traceway.json.RawJson;
 import java.sql.Blob;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -65,6 +66,12 @@ public record Row(ResultSet columns) {
     /** An attribute map; one without entries is null, as the Go server reads it. */
     public Map<String, String> map(String column) throws SQLException {
         return attributes(columns.getString(column));
+    }
+
+    /** An attribute map as its stored JSON; null without entries, like {@link #map}. */
+    public RawJson json(String column) throws SQLException {
+        String value = columns.getString(column);
+        return value == null || value.isEmpty() || value.equals("{}") || value.equals("null") ? null : new RawJson(value);
     }
 
     /** A comma-separated list ({@code tool_names}) without its empty entries; null when nothing is left. */

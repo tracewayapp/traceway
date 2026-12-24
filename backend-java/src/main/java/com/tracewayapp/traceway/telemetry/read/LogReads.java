@@ -11,7 +11,7 @@ public interface LogReads extends ChartReads<LogSearch.Charted> {
     }
 
     /** Sorted by timestamp, severity_number or service_name. */
-    Page<LogRecord> search(LogSearch search, Page.Request page, SortOrder order);
+    Page<ListedLog> search(LogSearch search, Page.Request page, SortOrder order);
 
     List<LogHistogram.Counted> histogram(LogSearch search, long stepSeconds);
 

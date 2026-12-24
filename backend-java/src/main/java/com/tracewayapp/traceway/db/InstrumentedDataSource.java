@@ -1,9 +1,11 @@
 package com.tracewayapp.traceway.db;
 
+import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.monitoring.StatementSpans;
 import com.tracewayapp.traceway.monitoring.StatementSpans.Execution;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
+import org.sqlite.SQLiteConnection;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -17,7 +19,9 @@ import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -32,6 +36,8 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
     private final HikariDataSource pool;
     private final StatementSpans.Target target;
     private final Dialect dialect;
+    /** By the driver's connection; null except on SQLite. */
+    private final Map<Connection, StatementCache> statements;
     private final AtomicLong waits = new AtomicLong();
     private final AtomicLong waitedNanos = new AtomicLong();
 
@@ -39,6 +45,7 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         super(pool);
         this.pool = pool;
         this.dialect = dialect;
+        this.statements = dialect == Dialect.SQLITE ? new ConcurrentHashMap<>() : null;
         this.target = new StatementSpans.Target(switch (dialect) {
             case SQLITE -> "sqlite";
             case POSTGRES -> "postgresql";
@@ -103,6 +110,15 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
 
     @Override
     public void close() {
+        if (statements != null) {
+            for (StatementCache cache : statements.values()) {
+                try {
+                    cache.close();
+                } catch (SQLException e) {
+                    Log.error("cannot close the prepared statements of a connection", e);
+                }
+            }
+        }
         pool.close();
     }
 
@@ -122,8 +138,12 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         private final Connection connection;
         private final StatementSpans spans = new StatementSpans(target);
 
-        ConnectionHandler(Connection connection) {
+        private final StatementCache cache;
+
+        ConnectionHandler(Connection connection) throws SQLException {
             this.connection = connection;
+            this.cache = statements == null ? null
+                    : statements.computeIfAbsent(connection.unwrap(SQLiteConnection.class), StatementCache::new);
         }
 
         @Override
@@ -146,15 +166,21 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
                 spans.beginTransaction();
             }
             return switch (result) {
-                case CallableStatement s -> proxy(CallableStatement.class, new StatementHandler(s, self, spans, sql(args)));
-                case PreparedStatement s -> proxy(PreparedStatement.class, new StatementHandler(s, self, spans, sql(args)));
-                case Statement s -> proxy(Statement.class, new StatementHandler(s, self, spans, null));
+                case CallableStatement s -> proxy(CallableStatement.class, new StatementHandler(s, self, spans, sql(args), null));
+                case PreparedStatement s -> proxy(PreparedStatement.class,
+                        new StatementHandler(s, self, spans, sql(args), cached(args) ? cache : null));
+                case Statement s -> proxy(Statement.class, new StatementHandler(s, self, spans, null, null));
                 case null, default -> result;
             };
         }
 
         private static boolean isPrepare(Method method) {
             return method.getName().startsWith("prepare");
+        }
+
+        /** Statements that return generated keys are the driver's to finish. */
+        private boolean cached(Object[] args) {
+            return cache != null && args.length == 1;
         }
 
         private String sql(Object[] args) {
@@ -164,8 +190,11 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         /** SQLite and DuckDB compile a statement here, where Go's drivers do it as part of running it. */
         private Object prepare(Method method, Object[] args) throws Throwable {
             try {
-                return call(connection, method, args);
+                return cached(args) ? cache.take((String) args[0]) : call(connection, method, args);
             } catch (SQLException e) {
+                if (cached(args)) {
+                    e = DriverErrors.translate(e);
+                }
                 spans.start(sql(args), 1).executed(e);
                 throw e;
             }
@@ -204,10 +233,15 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         private final Object connection;
         private final StatementSpans spans;
         private final String prepared;
+        /** Where the statement goes when it is closed; null when it is closed for good. */
+        private StatementCache cache;
+        private boolean closed;
+        private ResultSet rows;
         private int batched;
         private Reading reading;
 
-        StatementHandler(Statement statement, Object connection, StatementSpans spans, String prepared) {
+        StatementHandler(Statement statement, Object connection, StatementSpans spans, String prepared, StatementCache cache) {
+            this.cache = cache;
             this.statement = statement;
             this.connection = connection;
             this.spans = spans;
@@ -226,12 +260,40 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
                 }
                 case "addBatch" -> batched++;
                 case "clearBatch" -> batched = 0;
-                case "close" -> finishReading(null);
+                case "close" -> {
+                    finishReading(null);
+                    if (closed) {
+                        return null;
+                    }
+                    closed = true;
+                    if (cache != null) {
+                        giveBack();
+                        return null;
+                    }
+                }
+                case "isClosed" -> {
+                    return closed || statement.isClosed();
+                }
+                // They would apply to whoever uses the statement next.
+                case "setQueryTimeout", "setMaxRows", "setLargeMaxRows", "setFetchSize", "setFetchDirection", "setMaxFieldSize",
+                        "setEscapeProcessing", "setCursorName", "setPoolable", "closeOnCompletion", "cancel" -> cache = null;
                 default -> { }
             }
             Object result = call(statement, method, args);
             return result instanceof ResultSet rows && name.equals("getResultSet") && reading != null
                     ? proxy(ResultSet.class, new RowsHandler(rows, reading)) : result;
+        }
+
+        private void giveBack() throws SQLException {
+            try {
+                if (rows != null) {
+                    rows.close();
+                }
+                cache.giveBack(prepared, (PreparedStatement) statement);
+            } catch (SQLException e) {
+                statement.close();
+                throw DriverErrors.translate(e);
+            }
         }
 
         private Object execute(String name, Method method, Object[] args) throws Throwable {
@@ -247,14 +309,16 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
             try {
                 result = call(statement, method, args);
             } catch (Throwable e) {
+                cache = null;
                 execution.executed(e);
                 throw e;
             }
+            rows = result instanceof ResultSet opened ? opened : null;
             if (!execution.traced()) {
                 return result;
             }
             // The first row is in; the rest of the result is read, and timed, until the rows are closed.
-            if (result instanceof ResultSet rows) {
+            if (rows != null) {
                 reading = new Reading(execution);
                 return proxy(ResultSet.class, new RowsHandler(rows, reading));
             }

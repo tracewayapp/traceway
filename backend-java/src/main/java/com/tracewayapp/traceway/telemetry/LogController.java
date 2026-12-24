@@ -11,7 +11,7 @@ import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
-import com.tracewayapp.traceway.telemetry.model.LogRecord;
+import com.tracewayapp.traceway.telemetry.read.ListedLog;
 import com.tracewayapp.traceway.telemetry.read.ChartBinning;
 import com.tracewayapp.traceway.telemetry.read.Charts;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
@@ -171,7 +171,7 @@ final class LogController {
         TracedSpan span = span("loading logs", search).set("logs.trace_filter", !request.traceId.isEmpty())
                 .set("logs.body_search", !request.search.isEmpty() && search.searchType().equals("body"))
                 .set("logs.page", page.number()).set("logs.page_size", page.size());
-        Page<LogRecord> found = Failed.within(span, "error loading logs",
+        Page<ListedLog> found = Failed.within(span, "error loading logs",
                 () -> LogReads.get().search(search, page, new SortOrder(request.orderBy, request.sortDirection)));
         c.json(200, Requests.answer(found, page));
     }

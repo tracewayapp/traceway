@@ -1,7 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.monitoring.Monitoring;
-import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import java.sql.SQLException;
 import java.util.List;
@@ -20,23 +18,19 @@ public final class EmbeddedLogReads implements LogReads {
     }
 
     private static LogRecord record(Row row) throws SQLException {
-        return stored(row).decoded();
-    }
-
-    private static Stored stored(Row row) throws SQLException {
-        return new Stored(new LogRecord(row.uuid("id"), row.uuid("project_id"), row.time("timestamp"), row.text("trace_id"),
+        return new LogRecord(row.uuid("id"), row.uuid("project_id"), row.time("timestamp"), row.text("trace_id"),
                 row.text("span_id"), row.integer("trace_flags"), row.text("severity_text"), row.integer("severity_number"),
-                row.text("service_name"), row.text("body"), row.text("resource_schema_url"), null, row.text("scope_schema_url"),
-                row.text("scope_name"), row.text("scope_version"), null, null),
-                row.text("resource_attributes"), row.text("scope_attributes"), row.text("log_attributes"));
+                row.text("service_name"), row.text("body"), row.text("resource_schema_url"), row.map("resource_attributes"),
+                row.text("scope_schema_url"), row.text("scope_name"), row.text("scope_version"), row.map("scope_attributes"),
+                row.map("log_attributes"));
     }
 
-    /** A row whose attributes are still JSON. */
-    private record Stored(LogRecord log, String resourceAttributes, String scopeAttributes, String logAttributes) {
-        LogRecord decoded() {
-            return log.withAttributes(Row.attributes(resourceAttributes), Row.attributes(scopeAttributes),
-                    Row.attributes(logAttributes));
-        }
+    private static ListedLog listed(Row row) throws SQLException {
+        return new ListedLog(row.uuid("id"), row.uuid("project_id"), row.time("timestamp"), row.text("trace_id"),
+                row.text("span_id"), row.integer("trace_flags"), row.text("severity_text"), row.integer("severity_number"),
+                row.text("service_name"), row.text("body"), row.text("resource_schema_url"), row.json("resource_attributes"),
+                row.text("scope_schema_url"), row.text("scope_name"), row.text("scope_version"), row.json("scope_attributes"),
+                row.json("log_attributes"));
     }
 
     private Sql matching(LogSearch search) {
@@ -89,17 +83,11 @@ public final class EmbeddedLogReads implements LogReads {
     }
 
     @Override
-    public Page<LogRecord> search(LogSearch search, Page.Request page, SortOrder order) {
+    public Page<ListedLog> search(LogSearch search, Page.Request page, SortOrder order) {
         Sql source = Sql.of(" FROM log_records WHERE ").add(matching(search));
         String direction = order.direction().equalsIgnoreCase("asc") ? "ASC" : "DESC";
-        Page<Stored> found = dialect.page("logs", COLUMNS, source, source,
-                order.column(SORTABLE, "timestamp") + " " + direction + ", id", page, EmbeddedLogReads::stored);
-        if (found.rows() == null) {
-            return new Page<>(null, found.total());
-        }
-        try (TracedSpan _ = Monitoring.startSpan("logs.decode_rows")) {
-            return new Page<>(found.rows().stream().map(Stored::decoded).toList(), found.total());
-        }
+        return dialect.page("logs", COLUMNS, source, source, order.column(SORTABLE, "timestamp") + " " + direction + ", id", page,
+                EmbeddedLogReads::listed);
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.db;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import org.jdbi.v3.core.Handle;
@@ -11,15 +12,11 @@ import org.jdbi.v3.core.argument.Argument;
 import org.jdbi.v3.core.config.ConfigRegistry;
 import org.jdbi.v3.core.generic.GenericType;
 import org.jdbi.v3.core.mapper.ColumnMapper;
-import org.jdbi.v3.core.mapper.RowMapper;
-import org.jdbi.v3.core.mapper.RowMapperFactory;
-import org.jdbi.v3.core.mapper.reflect.ConstructorMapper;
 import org.jdbi.v3.core.statement.StatementExceptions;
 
 import javax.sql.DataSource;
 import java.io.Closeable;
 import java.io.IOException;
-import java.lang.reflect.Type;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -30,9 +27,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * One SQL database (main or telemetry) behind JDBI, with the value conventions of the Go server's driver for its
@@ -115,6 +110,9 @@ public final class Database implements Closeable {
     /** {@code List<String>} columns hold JSON text ({@code models.StringSlice}). */
     public static final GenericType<List<String>> STRING_LIST = new GenericType<>() {};
 
+    private static final ObjectReader STRINGS = GoJson.MAPPER.readerFor(new TypeReference<List<String>>() {});
+    private static final ObjectReader STRING_MAP = GoJson.MAPPER.readerFor(new TypeReference<Map<String, String>>() {});
+
     private static void configure(Jdbi jdbi, Dialect dialect, TimeText timeText) {
         jdbi.registerArgument(new InstantArgumentFactory(dialect, timeText));
         jdbi.registerArgument(new UuidArgumentFactory(dialect));
@@ -128,7 +126,7 @@ public final class Database implements Closeable {
             String s = rs.getString(col);
             return s == null ? null : new RawJson(s);
         });
-        jdbi.registerRowMapper(new RecordMapperFactory());
+        jdbi.registerRowMapper(RecordMapper.factory());
     }
 
     public static Instant instant(Object v) {
@@ -178,7 +176,7 @@ public final class Database implements Closeable {
             return null;
         }
         try {
-            return GoJson.MAPPER.readValue(json, new TypeReference<List<String>>() {});
+            return json.equals("[]") ? List.of() : STRINGS.readValue(json);
         } catch (IOException e) {
             throw new IllegalStateException("StringSlice.Scan: " + e.getMessage(), e);
         }
@@ -197,7 +195,7 @@ public final class Database implements Closeable {
             return null;
         }
         try {
-            return GoJson.MAPPER.readValue(json, new TypeReference<Map<String, String>>() {});
+            return STRING_MAP.readValue(json);
         } catch (IOException e) {
             throw new IllegalStateException("map scan: " + e.getMessage(), e);
         }
@@ -258,19 +256,6 @@ public final class Database implements Closeable {
                 return (pos, st, ctx) -> st.setBytes(pos, value.bytes());
             }
             return (pos, st, ctx) -> st.setString(pos, value.text());
-        }
-    }
-
-    /** Maps any record from a row through its canonical constructor. */
-    private static final class RecordMapperFactory implements RowMapperFactory {
-        private final Map<Class<?>, RowMapper<?>> cache = new ConcurrentHashMap<>();
-
-        @Override
-        public Optional<RowMapper<?>> build(Type type, ConfigRegistry config) {
-            if (!(type instanceof Class<?> c) || !c.isRecord()) {
-                return Optional.empty();
-            }
-            return Optional.of(cache.computeIfAbsent(c, k -> ConstructorMapper.of(k)));
         }
     }
 

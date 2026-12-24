@@ -32,7 +32,7 @@ record EmbedOptions(Instant from, Instant to, Map<String, String> tagFilters, In
     static EmbedOptions read(Ctx c) {
         c.limitBody(MAX_BYTES);
         String problem = INVALID;
-        try (JsonParser parser = GoJson.MAPPER.createParser(c.body())) {
+        try (JsonParser parser = GoJson.MAPPER.createParser(c.requestBody().bufferJson())) {
             JsonNode options = parser.readValueAsTree();
             if (options == null || options.isMissingNode()) {
                 return NONE;
@@ -49,6 +49,7 @@ record EmbedOptions(Instant from, Instant to, Map<String, String> tagFilters, In
             if (parser.nextToken() != null) {
                 throw new Refusal(400, problem);
             }
+            c.body();
             if (options.getNodeType() == JsonNodeType.NULL) {
                 throw new Refusal(400, "Expected an embed options object");
             }

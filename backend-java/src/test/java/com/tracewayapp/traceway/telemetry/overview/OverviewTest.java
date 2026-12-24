@@ -57,9 +57,9 @@ class OverviewTest {
     @Test
     void remembersAProjectThatFailed() {
         Partial partial = new Partial();
-        assertEquals("read", partial.read("issues", "", () -> "read"));
+        assertEquals("read", partial.read("reading", "issues", "", () -> "read"));
         assertEquals(false, partial.isPartial());
-        assertEquals("none", partial.read("issues", "none", () -> {
+        assertEquals("none", partial.read("reading", "issues", "none", () -> {
             throw new IllegalStateException("broken store");
         }));
         assertTrue(partial.isPartial());

@@ -1,5 +1,8 @@
 package com.tracewayapp.traceway.http;
 
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
+import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
 import java.util.function.Supplier;
 
 /**
@@ -11,12 +14,29 @@ public final class Failed {
 
     /** Runs a step whose errors read {@code failed to <step>: <error>}. A {@link Refusal} passes unchanged. */
     public static <T> T to(String step, Supplier<T> work) {
+        return named("failed to " + step, work);
+    }
+
+    /** Runs a step within a span of its own; its errors read {@code <what>: <error>}. */
+    public static <T> T within(String span, String what, Supplier<T> work) {
+        return within(Monitoring.startSpan(span), what, work);
+    }
+
+    /** As {@link #within(String, String, Supplier)} for a span that is open already, and ends here. */
+    public static <T> T within(TracedSpan span, String what, Supplier<T> work) {
+        try (span) {
+            return named(what, work);
+        }
+    }
+
+    /** A {@link Refusal} and a passed deadline are for a caller that answers them, not failures. */
+    private static <T> T named(String what, Supplier<T> work) {
         try {
             return work.get();
-        } catch (Refusal r) {
-            throw r;
+        } catch (Refusal | DeadlineExceededException e) {
+            throw e;
         } catch (RuntimeException e) {
-            throw at("failed to " + step, e);
+            throw at(what, e);
         }
     }
 

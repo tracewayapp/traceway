@@ -19,6 +19,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -49,6 +50,8 @@ class ClickHouseInsertsLiveTest {
             "alerting.ClickHouseFiredNotificationRepository",
             "monitors.store.ClickHouseCheckResultRepository",
             "slo.ClickHouseSloBucketRepository");
+    /** Their rows carry times the server chose, a few at a time. */
+    private static final Set<String> SERVER_TIMES = Set.of("check_results", "fired_notifications", "slo_buckets");
     private static final List<String> KEYS = List.of("server_name", "host.name", "device", "direction", "os.type", "Zone", "état");
     private static ClickHouseSchema schema;
 
@@ -96,7 +99,9 @@ class ClickHouseInsertsLiveTest {
                         + " AND table = ? AND name = ?", insert.table(), key), row -> row.text("default_expression"));
                 declared = "toDate(" + insert.partition().column() + ")";
             }
-            if (!declared.isEmpty() || key.contains("recorded_at") || key.contains("started_at")) {
+            // A column the insert leaves to its default holds the server's time, so all of its rows share a partition.
+            boolean clientTimes = !SERVER_TIMES.contains(insert.table()) && insert.columns().stream().anyMatch(key::contains);
+            if (insert.partition() != null || clientTimes) {
                 assertEquals(key, declared, insert.table());
             }
         }
@@ -115,7 +120,7 @@ class ClickHouseInsertsLiveTest {
         IntStream.range(0, 30).forEach(i -> {
             List<String> keys = new ArrayList<>(KEYS);
             Collections.rotate(keys, i);
-            Map<String, String> tags = new java.util.LinkedHashMap<>();
+            Map<String, String> tags = new LinkedHashMap<>();
             keys.forEach(key -> tags.put(key, "of " + key));
             points.insert(List.of(new MetricPoint(projectId, "system.network.io", i, tags, hour.plusSeconds(i))));
         });

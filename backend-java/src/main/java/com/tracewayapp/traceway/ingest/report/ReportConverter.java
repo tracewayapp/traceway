@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.ingest.report;
 import com.tracewayapp.traceway.ingest.SourceMapped;
 import com.tracewayapp.traceway.ingest.hash.ExceptionHash;
 import com.tracewayapp.traceway.ingest.recordings.RecordingJob;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.sdkconfig.SdkFrameworks;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
@@ -12,7 +14,8 @@ import com.tracewayapp.traceway.telemetry.model.SessionUpsert;
 import com.tracewayapp.traceway.telemetry.model.Task;
 import com.tracewayapp.traceway.telemetry.store.SpanWrite;
 import com.tracewayapp.traceway.util.Uuids;
-
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -31,18 +34,21 @@ final class ReportConverter {
     private final Project project;
     private final String clientIp;
     private final ReportRequest request;
+    private final Context parent;
     private final ConvertedReport rows = ConvertedReport.empty();
     /** The stored id of each exception by the recording id its sender gave it. */
     private final Map<String, UUID> recordedExceptions = new HashMap<>();
 
-    private ReportConverter(Project project, String clientIp, ReportRequest request) {
+    private ReportConverter(Project project, String clientIp, ReportRequest request, Context parent) {
         this.project = project;
         this.clientIp = clientIp;
         this.request = request;
+        this.parent = parent;
     }
 
-    static ConvertedReport convert(Project project, String clientIp, ReportRequest request) {
-        ReportConverter converter = new ReportConverter(project, clientIp, request);
+    /** @param parent what the spans of resolving stack traces belong to, next to the one of the conversion */
+    static ConvertedReport convert(Project project, String clientIp, ReportRequest request, Context parent) {
+        ReportConverter converter = new ReportConverter(project, clientIp, request, parent);
         request.collectionFrames().forEach(converter::add);
         return converter.rows;
     }
@@ -54,7 +60,9 @@ final class ReportConverter {
                 add(run);
             }
         }
-        frame.stackTraces().forEach(this::add);
+        try (Scope _ = parent.makeCurrent(); TracedSpan _ = Monitoring.startSpan("report.resolve_stack_traces")) {
+            frame.stackTraces().forEach(this::add);
+        }
         frame.metrics().forEach(metric -> rows.points().add(point(metric)));
         for (var segment : frame.sessionRecordings()) {
             if (segment != null) {

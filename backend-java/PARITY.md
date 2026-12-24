@@ -21,10 +21,10 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `contact_method.controller.go` | oncall | done | oncall.ContactMethodController |
 | `dashboard.controller.go` | telemetry | done | HomeController, HomeMetrics, SetupGuide |
 | `dashboard_embed.controller.go` | dashboards | done | EmbedController, EmbedLink (tokens in Go's format), EmbedWidgets |
-| `dashboard_io.controller.go` | dashboards | partial | TransferController, dashboards/grafana; needs LogQuery and WidgetQueries (java/engines) for query sources |
+| `dashboard_io.controller.go` | dashboards | done | TransferController, dashboards/grafana |
 | `dashboard_template.controller.go` | dashboards | done | TemplateController, TemplateInstaller |
-| `dashboard_widgets.controller.go` | dashboards | partial | WidgetController, StarController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
-| `dashboards.controller.go` | dashboards | partial | DashboardController; saving a promql, logql or traceql source needs WidgetQueries (java/engines) |
+| `dashboard_widgets.controller.go` | dashboards | done | WidgetController, StarController |
+| `dashboards.controller.go` | dashboards | done | DashboardController |
 | `device_auth.controller.go` | agentauth | done | agentauth.DeviceAuthController; services/authserver is DeviceFlow, RefreshFlow and AuthorizationFlow |
 | `distributed_trace.controller.go` | telemetry | done | DistributedTraceController, DistributedTrace, SpanParents |
 | `email_preview.controller.go` | alerting | done | alerting.EmailPreviewController |
@@ -42,11 +42,11 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `log.controller.go` | telemetry | done | LogController; read.LogReads, LogSearch, LogHistogram; reads on SQLite, DuckDB and ClickHouse |
 | `loki_api.controller.go` | queries | todo | routes registered, handler is Stub.todo |
 | `member.controller.go` | accounts | done | OrganizationController (members); schedule cleanup on removal is an AccountHooks.MEMBER_REMOVED hook the oncall domain registers |
-| `metric_logql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
-| `metric_promql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
+| `metric_logql.go` | queries | done | metrics/MetricQueries through queries.widget.WidgetQueries |
+| `metric_promql.go` | queries | done | metrics/MetricQueries through queries.widget.WidgetQueries |
 | `metric_query.controller.go` | queries | done | metrics/MetricQueryController, MetricDiscoveryController, MetricQueries |
 | `metric_record.controller.go` | telemetry | done | HomeController.stats |
-| `metric_traceql.go` | queries | partial | called from metrics/MetricQueries; needs WidgetQueries (java/engines) |
+| `metric_traceql.go` | queries | done | metrics/MetricQueries through queries.widget.WidgetQueries |
 | `metrics.controller.go` | queries | done | metrics/MetricsController |
 | `multipart_upload.go` | symbolication.upload | done | UploadForm on http.multipart; a boundary in RFC 2231 continuations is not read |
 | `notification_channel.controller.go` | alerting | done | alerting.NotificationChannelController, one *Adapter per channel type |
@@ -87,7 +87,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | `session_timeline.controller.go` | telemetry | done | SessionTimelineController, SessionTimeline; read.Breadcrumbs; reads on SQLite, DuckDB and ClickHouse |
 | `setup.controller.go` | agentauth | done | agentauth.SetupController, agentauth.SetupPlan |
 | `setup_token.controller.go` | agentauth | done | agentauth.SetupTokenController |
-| `slo.controller.go` | alerting | partial | slo/SloController; LogQL definitions need LogQuery, PromQL ones a registered MetricStore (java/engines) |
+| `slo.controller.go` | alerting | done | slo/SloController |
 | `sourcemap.controller.go` | symbolication.upload | done | SourceMapController, SourceMapUpload |
 | `span_explorer.controller.go` | telemetry | done | SpanController; read.SpanReads, SpanSearch, SpanGraphs; reads on SQLite, DuckDB and ClickHouse |
 | `status_page.controller.go` | monitors | done | monitors.api.StatusPageController, PublicStatusPages (custom domains through app.StatusDomains) |
@@ -147,8 +147,8 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | oncall.StartEscalator (+ RegisterPageOpener, RulePager, PageResolver) | oncall | done | oncall.Escalator, oncall.Pager |
 | notifications.StartEvaluator | alerting | done | alerting.Evaluator (PolledRules, MetricSeries, HistogramSeries, ReleaseRegression, SloRules), EventAlerts, CheckAlerts; AlertReads on SQLite, DuckDB and ClickHouse |
 | synthetics.Start (+ RegisterTransitionWriter) | monitors | done | monitors.engine.Synthetics; the remote runner is monitors.runner.Runner (bin/traceway-java-runner) |
-| slo.Start | alerting | done | slo/SloWorker, started by DashboardsModule; its PostgreSQL shard leases have not run against PostgreSQL |
-| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover on SQLite, DuckDB and ClickHouse. METRIC_ROLLUP_REPAIR, a ClickHouse worker, is not ported |
+| slo.Start | alerting | done | slo/SloWorker, started by DashboardsModule; its shard leases are tested on PostgreSQL by ShardsPostgresTest (TEST_POSTGRES_JDBC) |
+| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover (SQLite; DuckDB and ClickHouse need their own LegacyRepository). METRIC_ROLLUP_REPAIR, a ClickHouse worker, is not ported |
 | recordings.Start (session recording uploader) | ingest | done | ingest.recordings.RecordingUploader |
 | services.StartClientMetrics, metric histogram compaction | ingest | done | ingest.client.ClientMetrics, clientmetrics; MetricHistogramRepository.compact is run by ops.retention |
 | sourcemapbackfill.Start | symbolication.upload | done | SourceMapFlattening; no time limit per object |

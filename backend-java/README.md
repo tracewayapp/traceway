@@ -95,6 +95,7 @@ Found by comparing answers with Go's, and left on purpose.
 **Errors**
 
 - Issues the server reports about itself carry Java's error types and frames, not Go's (`self_monitoring.test_errors_carry_frames`).
+- On SQLite and DuckDB the trace of a log list has no `logs.decode_rows` span: attributes go from the database to the answer as text, so there is no such step (`self_monitoring.ChildSpans.test_handlers`).
 - Lists answer an empty page for a page number near 2^62, where Go's offset overflows and it answers 500.
 - `POST /api/stats` on ClickHouse answers 0 for a metric without points, where Go answers an empty body; a post-mortem created on PostgreSQL has a time rounded to microseconds, like the row. Both are Go bugs.
 

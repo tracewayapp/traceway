@@ -16,8 +16,8 @@ use socket2::Socket;
 use tokio::{
     net::TcpListener,
     signal::unix::{Signal, SignalKind, signal},
-    sync::watch,
-    task::JoinSet,
+    sync::{mpsc::Receiver, watch},
+    task::{JoinHandle, JoinSet},
     time,
 };
 
@@ -156,30 +156,18 @@ async fn serve(
         known: Default::default(),
     });
     auth::start_touches(&app);
-    backfill::run(&app)?;
+    let prepared = app.clone();
+    monitoring::blocking(move || prepare(&prepared)).await??;
     drop(heartbeat);
-    bootstrap::apply(&app)?;
-    #[cfg(feature = "pgch")]
-    unwind::connection(&app.main).share()?;
 
     let listeners = listen(reserved)?;
     // Before the workers take leases and claim runs, which only a clean stop hands back.
     let mut signals = Signals::new()?;
     monitor::runner::start(&app)?;
     start_progress(&app);
-    log_email_mode();
-    // It reads telemetry, which must not hold up a thread of the runtime.
-    let monitored = app.clone();
-    monitoring::blocking(move || monitor::start(&monitored)).await?;
-    ingest::Registry::start(&app);
-    slo::start(&app, wakeups);
-    retention::start(&app);
-    #[cfg(target_env = "gnu")]
-    return_freed_memory()?;
-    moveover::start(&app);
-    let recordings = recordings::start(&app, uploads);
-    client_metrics::start(&app);
-    monitoring::start(&app);
+    let served = app.clone();
+    let recordings =
+        monitoring::blocking(move || start_workers(&served, wakeups, uploads)).await??;
     for hook in startup {
         hook(ext::Context(app.clone()));
     }
@@ -209,6 +197,35 @@ async fn serve(
         end_by(signal);
     }
     Ok(())
+}
+
+/// What must be done before the first request.
+fn prepare(app: &Arc<App>) -> anyhow::Result<()> {
+    backfill::run(app)?;
+    bootstrap::apply(app)?;
+    #[cfg(feature = "pgch")]
+    unwind::connection(&app.main).share()?;
+    Ok(())
+}
+
+/// Most of them read a store first, which must not hold up a thread of the runtime.
+fn start_workers(
+    app: &Arc<App>,
+    wakeups: mpsc::Receiver<()>,
+    uploads: Receiver<recordings::Job>,
+) -> anyhow::Result<Option<JoinHandle<()>>> {
+    log_email_mode();
+    monitor::start(app);
+    ingest::Registry::start(app);
+    slo::start(app, wakeups);
+    retention::start(app);
+    #[cfg(target_env = "gnu")]
+    return_freed_memory()?;
+    moveover::start(app);
+    let recordings = recordings::start(app, uploads);
+    client_metrics::start(app);
+    monitoring::start(app);
+    Ok(recordings)
 }
 
 fn secret() -> anyhow::Result<String> {

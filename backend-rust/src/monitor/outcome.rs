@@ -92,10 +92,10 @@ impl Outcome<'_> {
             old
         };
         tx.execute(
-            "UPDATE synthetic_checks SET last_run_at=?1,consecutive_failures=?2,current_status=?3,
-                last_state_change_at=CASE WHEN current_status<>?3 THEN ?1 ELSE last_state_change_at END
-            WHERE id=?4",
-            params![at, failures, new, check.id],
+            "UPDATE synthetic_checks SET last_run_at=?,consecutive_failures=?,current_status=?,
+                last_state_change_at=coalesce(?,last_state_change_at)
+            WHERE id=?",
+            params![at, failures, new, (new != old).then_some(at), check.id],
         )?;
         if old == new || (old != "down" && new != "down") {
             return Ok(vec![]);

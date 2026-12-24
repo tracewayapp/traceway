@@ -86,8 +86,7 @@ fn start_probes(app: &Arc<App>) {
                 }
                 let ran = unwind::tick(|| {
                     execute(&app).unwrap_or_else(|error| {
-                        let message = error.message();
-                        monitoring::capture_error("failed to execute a synthetic run", message);
+                        monitoring::capture_error("failed to execute a synthetic run", error);
                         false
                     })
                 });

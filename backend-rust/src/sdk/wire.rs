@@ -1,4 +1,15 @@
 use super::*;
+use crate::http::{
+    any_origin,
+    body::{self, Pace},
+    cross_origin,
+    extract::{self, bearer},
+    scope::blocking,
+};
+use axum::{
+    extract::State,
+    http::{HeaderName, Method, header},
+};
 use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value::Value as Field};
 use prost::Message;
 use std::io::Read;
@@ -106,11 +117,8 @@ impl Reply {
             Some(_) => StatusCode::BAD_REQUEST,
             None => StatusCode::OK,
         };
-        gobind::data(
-            status.as_u16(),
-            "application/x-protobuf",
-            self.encode_to_vec(),
-        )
+        let content = [(header::CONTENT_TYPE, "application/x-protobuf")];
+        (status, content, self.encode_to_vec()).into_response()
     }
     fn bad(message: &str) -> Response {
         Self {
@@ -129,7 +137,7 @@ fn scalar(v: &AnyValue) -> Option<String> {
         Field::StringValue(s) => s.clone(),
         Field::BoolValue(b) => b.to_string(),
         Field::IntValue(n) => n.to_string(),
-        Field::DoubleValue(n) => ingest::go_float(*n),
+        Field::DoubleValue(n) => ingest::float_text(*n),
         _ => return None,
     })
 }
@@ -144,9 +152,7 @@ fn attribute(v: &AnyValue) -> Option<String> {
         if out.len() + s.len() + 3 > 1024 {
             return None;
         }
-        let encoded = ingest::go_json(&AnyValue {
-            value: Some(Field::StringValue(s)),
-        });
+        let encoded = crate::json::canonical(&s).ok()?;
         if out.len() > 1 {
             out.push(',');
         }
@@ -182,53 +188,88 @@ fn flatten(d: Description) -> Query {
     add(d.other, Some(&kept), &mut attrs);
     attrs
 }
-pub fn poll(app: &App, c: &Call) -> Result<Response> {
-    let project = c.ingest_project.as_ref().ok_or(err(401, ""))?;
-    let p = &project.id;
-    if !c.protobuf {
+const NOT_CONFIGURABLE: &str =
+    "OpAMP is only available for browser, Flutter, iOS, Android and React Native projects";
+const MAX_MESSAGE: usize = 64 << 10;
+const BAD_UID: &str = "instance_uid must be 16 bytes and match the OpAMP-Instance-UID header";
+
+pub fn routes() -> axum::Router<Arc<App>> {
+    let routes = axum::Router::new().route("/api/otel/v1/opamp", axum::routing::post(receive));
+    let cors = any_origin([Method::POST])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::CONTENT_ENCODING,
+            header::AUTHORIZATION,
+            INSTANCE_UID,
+        ])
+        .expose_headers([header::RETRY_AFTER])
+        .max_age(Duration::from_secs(7200));
+    cross_origin(routes, cors)
+}
+
+const INSTANCE_UID: HeaderName = HeaderName::from_static("opamp-instance-uid");
+
+async fn receive(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    let project = ingest::authorized(&app, bearer(headers)).await?;
+    let slot = app.polls.acquire().await?;
+    let content = extract::text(headers, header::CONTENT_TYPE);
+    if content.split(';').next() != Some("application/x-protobuf") {
         return Err(err(
             415,
             "OpAMP over HTTP needs Content-Type: application/x-protobuf; WebSocket is not supported",
         ));
     }
-    check(&*app.read()?, p).map_err(|e| match e.0 {
-        403 => err(
-            403,
-            "OpAMP is only available for browser, Flutter, iOS, Android and React Native projects",
-        ),
+    if !project.client {
+        return Err(err(403, NOT_CONFIGURABLE));
+    }
+    let body = match body::read(body, MAX_MESSAGE, Pace::POLL).await {
+        Err(error) if error.status() == 400 => return Ok(Reply::bad("unreadable body")),
+        body => body?,
+    };
+    let gzip = extract::text(headers, header::CONTENT_ENCODING).eq_ignore_ascii_case("gzip");
+    let uid = extract::text(headers, INSTANCE_UID).to_owned();
+    blocking(move || {
+        let _slot = slot;
+        poll(&app, &project, &body, gzip, &uid)
+    })
+    .await?
+}
+
+fn poll(
+    app: &App,
+    project: &ingest::Project,
+    body: &[u8],
+    gzip: bool,
+    claimed: &str,
+) -> Result<Response> {
+    let p = &project.id;
+    check(&*app.read()?, p).map_err(|e| match e.status() {
+        403 => err(403, NOT_CONFIGURABLE),
         _ => e,
     })?;
-    if gobind::cut().is_some() {
-        return Ok(Reply::bad("unreadable body"));
-    }
     let mut bytes = vec![];
-    let raw = if c.gzip {
-        if flate2::read::MultiGzDecoder::new(c.body.as_slice())
-            .take(65537)
-            .read_to_end(&mut bytes)
-            .is_err()
-        {
+    let raw = if gzip {
+        let mut message = flate2::read::MultiGzDecoder::new(body).take(MAX_MESSAGE as u64 + 1);
+        if message.read_to_end(&mut bytes).is_err() {
             return Ok(Reply::bad("unreadable body"));
         }
-        if bytes.len() > 65536 {
+        if bytes.len() > MAX_MESSAGE {
             return Err(err(413, ""));
         }
         bytes.as_slice()
     } else {
-        c.body.as_slice()
+        body
     };
     let Ok(msg) = Agent::decode(raw) else {
         return Ok(Reply::bad("body is not an AgentToServer message"));
     };
     let Ok(mut uid) = Uuid::from_slice(&msg.id) else {
-        return Ok(Reply::bad(
-            "instance_uid must be 16 bytes and match the OpAMP-Instance-UID header",
-        ));
+        return Ok(Reply::bad(BAD_UID));
     };
-    if !c.uid.is_empty() && Uuid::parse_str(&c.uid) != Ok(uid) {
-        return Ok(Reply::bad(
-            "instance_uid must be 16 bytes and match the OpAMP-Instance-UID header",
-        ));
+    if !claimed.is_empty() && Uuid::parse_str(claimed) != Ok(uid) {
+        return Ok(Reply::bad(BAD_UID));
     }
     let mut response = Reply {
         id: msg.id,

@@ -78,7 +78,7 @@ fn post_mortems(db: &Connection, c: &Call, p: &Project) -> Result {
     let rows = db.prepare(&format!("SELECT m.id,m.title,m.tags,m.incident_id,m.created_by,m.updated_by,m.created_at,m.updated_at,u.name,v.name
         FROM post_mortems m LEFT JOIN users u ON m.created_by=u.id LEFT JOIN users v ON m.updated_by=v.id
         WHERE {filter} ORDER BY m.updated_at DESC,m.id DESC LIMIT {} OFFSET {}", page.page_size, page.go_offset()))?.query_map(args.as_slice(),|r|{
-        let tags:Vec<String>=crate::go_json::from_str(&r.get::<_,String>(2)?).unwrap_or_default();
+        let tags:Vec<String>=serde_json::from_str(&r.get::<_,String>(2)?).unwrap_or_default();
         Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":p.org,"projectId":p.id,"incidentId":r.get::<_,Option<i64>>(3)?,"title":r.get::<_,String>(1)?,"tags":tags,"createdBy":r.get::<_,Option<i64>>(4)?,"updatedBy":r.get::<_,Option<i64>>(5)?,"createdAt":display_date(r.get(6)?),"updatedAt":display_date(r.get(7)?),"createdByName":r.get::<_,Option<String>>(8)?,"updatedByName":r.get::<_,Option<String>>(9)?}))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let total: i64 = db.query_row(
@@ -119,7 +119,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
         let sql = "SELECT m.id,m.title,m.content_md,m.tags,m.incident_id,m.created_by,m.updated_by,m.created_at,m.updated_at,u.name,v.name
         FROM post_mortems m LEFT JOIN users u ON m.created_by=u.id LEFT JOIN users v ON m.updated_by=v.id WHERE m.project_id=? AND m.id=?";
         Ok(db.query_row(sql,params![p.id,id],|r|{
-            let tags:Vec<String>=crate::go_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
+            let tags:Vec<String>=serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
             Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":p.org,"projectId":p.id,"incidentId":r.get::<_,Option<i64>>(4)?,"title":r.get::<_,String>(1)?,"contentMd":r.get::<_,String>(2)?,"tags":tags,"createdBy":r.get::<_,Option<i64>>(5)?,"updatedBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"updatedAt":display_date(r.get(8)?),"createdByName":r.get::<_,Option<String>>(9)?,"updatedByName":r.get::<_,Option<String>>(10)?}))
         }).optional()?)
     };
@@ -128,7 +128,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
     }
     if let (Some(i), "GET", [_, "activity"]) = (id, method, parts) {
         let events=db.prepare("SELECT e.id,e.user_id,e.action,e.changes,e.created_at,u.name FROM post_mortem_events e JOIN post_mortems m ON m.id=e.post_mortem_id LEFT JOIN users u ON u.id=e.user_id WHERE e.post_mortem_id=? AND m.project_id=? ORDER BY e.created_at DESC,e.id DESC LIMIT 200")?.query_map(params![i,p.id],|r|{
-            let changes:Vec<String>=crate::go_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
+            let changes:Vec<String>=serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
             Ok(json!({"id":r.get::<_,i64>(0)?,"postMortemId":i,"userId":r.get::<_,Option<i64>>(1)?,"action":r.get::<_,String>(2)?,"changes":changes,"createdAt":display_date(r.get(4)?),"userName":r.get::<_,Option<String>>(5)?}))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
         return Ok(json!({"events":events}));

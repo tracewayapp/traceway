@@ -66,7 +66,7 @@ fn opt(s: Option<String>) -> Sql {
     s.map_or(Sql::Null, Sql::Text)
 }
 fn fail(e: Error) -> anyhow::Error {
-    anyhow::anyhow!("{} {}", e.0, e.1)
+    anyhow::anyhow!("{} {}", e.status(), e.message())
 }
 
 // Columns compared, filtered or returned as text the same way on every backend.
@@ -361,7 +361,7 @@ fn read(row: &telemetry::Row, table: &str) -> telemetry::Result<Legacy> {
         Ok(parse_time(&row.get::<_, String>(key(c).as_str())?).unwrap_or_default())
     };
     let raw: String = row.get("attributes")?;
-    let fields = crate::go_json::from_str::<Fields>(&raw).unwrap_or_default();
+    let fields = serde_json::from_str::<Fields>(&raw).unwrap_or_default();
     let at = time("recorded_at")?;
     let string = |c: &str| {
         row.get::<_, Option<String>>(key(c).as_str())

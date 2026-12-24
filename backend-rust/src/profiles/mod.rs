@@ -125,10 +125,10 @@ fn project(app: &App, p: &str) -> Result<(String, BTreeSet<String>)> {
     }
     Ok((name, keys))
 }
-pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
+pub fn ingest(app: &App, c: &ingest::Received, p: &str, data: &[u8]) -> Result<Response> {
     let started = Instant::now();
     let (name, keys) = project(app, p)?;
-    let native = c.path == "profiles/ingest";
+    let native = c.signal == ingest::Signal::Pprof;
     let batches = if native {
         let service = get(&c.query, "service");
         let batch = Batch {

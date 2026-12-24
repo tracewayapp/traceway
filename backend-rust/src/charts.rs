@@ -279,8 +279,7 @@ pub fn query(
         if span {
             spans::unread(e, until)
         } else {
-            overdue(
-                e.into(),
+            Error::from(e).or_overdue(
                 until,
                 err(
                     504,
@@ -301,12 +300,6 @@ pub fn query(
                 let mut stat = r.json();
                 stat["start"] = json!(DateTime::from_timestamp(r.bucket, 0));
                 stat["count"] = json!(r.numeric);
-                crate::go_json::order(
-                    &mut stat,
-                    &[
-                        "start", "count", "sum", "avg", "min", "max", "p50", "p95", "p99",
-                    ],
-                );
                 stat
             })
             .collect::<Vec<_>>();
@@ -342,23 +335,5 @@ pub fn query(
     };
     result["present"] = json!(present);
     result["numeric"] = json!(numeric);
-    crate::go_json::order(
-        &mut result,
-        &[
-            "intervalSeconds",
-            "present",
-            "numeric",
-            "integral",
-            "min",
-            "max",
-            "avg",
-            "sum",
-            "p50",
-            "p95",
-            "p99",
-            "scale",
-            "binWidth",
-        ],
-    );
     Ok(result)
 }

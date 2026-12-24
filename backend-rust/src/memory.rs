@@ -31,7 +31,7 @@ impl<T: Clone> Memory<T> {
             return Ok(value.clone());
         }
         let result = read();
-        *self.failing.guard() = matches!(&result, Err(e) if e.2.is_some()).then(Instant::now);
+        *self.failing.guard() = matches!(&result, Err(e) if e.is_transient()).then(Instant::now);
         let mut known = self.known.guard();
         match result {
             Ok(value) => {
@@ -41,7 +41,7 @@ impl<T: Clone> Memory<T> {
                 known.insert(key.to_owned(), value.clone());
                 Ok(value)
             }
-            Err(e) if e.2.is_some() => known.get(key).cloned().ok_or(e),
+            Err(e) if e.is_transient() => known.get(key).cloned().ok_or(e),
             Err(e) => {
                 known.remove(key);
                 Err(e)
@@ -69,18 +69,21 @@ mod tests {
     #[test]
     fn the_last_answer_stands_in_for_a_failed_read_only() {
         let memory = Memory::default();
-        let down = || Err(Error(500, String::new(), Some(2)));
-        assert_eq!(memory.or_last("a", down).unwrap_err().0, 500);
+        let down = || Err(err(500, "").retry_after(2));
+        assert_eq!(memory.or_last("a", down).unwrap_err().status(), 500);
         assert_eq!(memory.or_last("a", || Ok(1)).unwrap(), 1);
         assert_eq!(memory.or_last("a", down).unwrap(), 1);
-        assert_eq!(memory.or_last("b", down).unwrap_err().0, 500);
+        assert_eq!(memory.or_last("b", down).unwrap_err().status(), 500);
         // Nobody asks a database that has just failed about what is known.
         assert_eq!(memory.or_last("a", || unreachable!()).unwrap(), 1);
         std::thread::sleep(RETRY);
         assert_eq!(
-            memory.or_last("a", || Err(err(401, ""))).unwrap_err().0,
+            memory
+                .or_last("a", || Err(err(401, "")))
+                .unwrap_err()
+                .status(),
             401
         );
-        assert_eq!(memory.or_last("a", down).unwrap_err().0, 500);
+        assert_eq!(memory.or_last("a", down).unwrap_err().status(), 500);
     }
 }

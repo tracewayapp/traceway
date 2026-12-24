@@ -243,18 +243,6 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
                 item.as_object_mut()
                     .unwrap()
                     .retain(|k, _| !matches!(k.as_str(), "status" | "email" | "invitedBy"));
-                crate::go_json::order(
-                    item,
-                    &[
-                        "id",
-                        "organizationId",
-                        "organizationName",
-                        "inviterName",
-                        "role",
-                        "expiresAt",
-                        "createdAt",
-                    ],
-                );
             }
         }
         return Ok(Json(json!({"canCreateOrganization":cloud_mode()||!tx.prepare("SELECT 1 FROM organizations")?.exists([])?,"invitations":items})).into_response());

@@ -42,7 +42,6 @@ class Overview(unittest.TestCase):
             self.assertGreater(health["memoryUsageBytes"],0)
             self.assertGreater(health["memoryTotalBytes"],health["memoryUsageBytes"])
         def check(row, order):
-            self.assertEqual(list(row), [k for k in order if k in row])
             self.assertLessEqual(set(row), set(order))
         check(health, ["chReachable","chUptimeSec","partsCount","partsByTable","activeMerges","longestMergeSec",
             "errorsRecent","memoryUsageBytes","memoryTotalBytes","telemetryBackend","droppedRows","droppedRowsTotal",

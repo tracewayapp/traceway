@@ -44,7 +44,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
     while let Some(r) = rows.next()? {
         records.push((
             date(&display_date(r.get(0)?))?,
-            r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,
+            r.get::<_, Value>(1)?,
             r.get::<_, i64>(2)?,
             r.get::<_, String>(3)?,
         ))
@@ -53,7 +53,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
     let mut rows = stmt.query(telemetry::params![p, stamp(a), stamp(b), id])?;
     while let Some(r) = rows.next()? {
         let at = spans::started(r, "start_time_unix_nano")?;
-        let fields: Value = r.get::<_, crate::go_json::Column>(1)?.0;
+        let fields: Value = r.get::<_, Value>(1)?;
         let value = |k| attr(&fields, k);
         let method = match value("http.request.method") {
             "" => r.get::<_, String>(4)?,
@@ -151,10 +151,10 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
                         data[k] = json!(value(a))
                     }
                 }
-                json!({"type":"custom","timestamp":display_date(stamp(at)),"category":"ui","name":"click","data":crate::go_json::sorted(data)})
+                json!({"type":"custom","timestamp":display_date(stamp(at)),"category":"ui","name":"click","data":data})
             }
             "traceway.action" => {
-                json!({"type":"custom","timestamp":display_date(stamp(at)),"category":value("traceway.action.category"),"name":value("traceway.action.name"),"data":crate::go_json::from_str::<Value>(value("traceway.action.data")).ok().filter(Value::is_object).map(crate::go_json::sorted_all)})
+                json!({"type":"custom","timestamp":display_date(stamp(at)),"category":value("traceway.action.category"),"name":value("traceway.action.name"),"data":serde_json::from_str::<Value>(value("traceway.action.data")).ok().filter(Value::is_object)})
             }
             _ => {
                 let data = fields

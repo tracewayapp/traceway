@@ -1,8 +1,11 @@
 use super::*;
-use crate::ingest::{go_float, go_json_float};
-use crate::query::loki::go_duration;
-use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value::Value as Field};
-use std::collections::BTreeMap;
+use crate::{
+    ingest::{self, float_text},
+    json,
+    query::loki::go_duration,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use opentelemetry_proto::tonic::common::v1::{AnyValue, any_value::Value as Field};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 #[allow(clippy::enum_variant_names)]
@@ -134,38 +137,24 @@ impl Value {
         match self.k {
             Kind::String => self.s.clone(),
             Kind::Int => self.i.to_string(),
-            Kind::Float => go_float(self.f),
+            Kind::Float => float_text(self.f),
             Kind::Bool => self.b.to_string(),
             Kind::Duration => go_duration(self.i),
             Kind::Status => name(&STATUS_NAMES),
             Kind::SpanKind => name(&KIND_NAMES),
-            Kind::Array => {
-                let mut out = String::new();
-                self.json(&mut out);
-                out
-            }
+            Kind::Array => json::canonical(&self.json()).unwrap_or_default(),
             Kind::Nil => "nil".into(),
         }
     }
 
-    /// The value as encoding/json writes it.
-    fn json(&self, out: &mut String) {
+    fn json(&self) -> serde_json::Value {
         match self.k {
-            Kind::Nil => out.push_str("null"),
-            Kind::Array => {
-                out.push('[');
-                for (i, item) in self.arr.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    item.json(out);
-                }
-                out.push(']');
-            }
-            Kind::Int => out.push_str(&self.i.to_string()),
-            Kind::Float if self.f.is_finite() => out.push_str(&go_json_float(self.f)),
-            Kind::Bool => out.push_str(&self.b.to_string()),
-            _ => json_string(out, &self.text()),
+            Kind::Nil => serde_json::Value::Null,
+            Kind::Array => self.arr.iter().map(Value::json).collect(),
+            Kind::Int => self.i.into(),
+            Kind::Float if self.f.is_finite() => self.f.into(),
+            Kind::Bool => self.b.into(),
+            _ => self.text().into(),
         }
     }
 
@@ -200,78 +189,16 @@ impl Value {
             Some(Field::IntValue(i)) => Value::int(*i),
             Some(Field::DoubleValue(f)) => Value::float(*f),
             Some(Field::BoolValue(b)) => Value::bool(*b),
-            Some(Field::BytesValue(b)) => Value::string(base64(b)),
+            Some(Field::BytesValue(b)) => Value::string(STANDARD.encode(b)),
             Some(Field::ArrayValue(a)) => {
                 Value::array(a.values.iter().map(|v| Value::from_any(Some(v))).collect())
             }
-            Some(Field::KvlistValue(list)) => {
-                let mut out = String::new();
-                json_attributes(&mut out, &list.values);
-                Value::string(out)
-            }
+            Some(Field::KvlistValue(list)) => Value::string(
+                json::canonical(&ingest::json_object(&list.values)).unwrap_or_default(),
+            ),
             Some(Field::StringValueStrindex(_)) | None => Value::default(),
         }
     }
-}
-
-fn base64(bytes: &[u8]) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-/// A string as encoding/json writes it, HTML characters escaped.
-fn json_string(out: &mut String, s: &str) {
-    for c in serde_json::to_string(s).unwrap_or_default().chars() {
-        match c {
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            '&' => out.push_str("\\u0026"),
-            '\u{2028}' => out.push_str("\\u2028"),
-            '\u{2029}' => out.push_str("\\u2029"),
-            c => out.push(c),
-        }
-    }
-}
-
-/// Go's shared.JSONAttributes as encoding/json writes it: keys sorted, a number
-/// JSON cannot hold as its text.
-fn json_attributes(out: &mut String, attributes: &[KeyValue]) {
-    fn write(out: &mut String, value: Option<&AnyValue>) {
-        match value.and_then(|v| v.value.as_ref()) {
-            Some(Field::StringValue(s)) => json_string(out, s),
-            Some(Field::IntValue(i)) => out.push_str(&i.to_string()),
-            Some(Field::DoubleValue(f)) if f.is_finite() => out.push_str(&go_json_float(*f)),
-            Some(Field::DoubleValue(f)) => json_string(out, &go_float(*f)),
-            Some(Field::BoolValue(b)) => out.push_str(&b.to_string()),
-            Some(Field::BytesValue(b)) => json_string(out, &base64(b)),
-            Some(Field::ArrayValue(a)) => {
-                out.push('[');
-                for (i, item) in a.values.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    write(out, Some(item));
-                }
-                out.push(']');
-            }
-            Some(Field::KvlistValue(list)) => json_attributes(out, &list.values),
-            Some(Field::StringValueStrindex(_)) | None => out.push_str("null"),
-        }
-    }
-    let fields: BTreeMap<_, _> = attributes
-        .iter()
-        .map(|kv| (&kv.key, kv.value.as_ref()))
-        .collect();
-    out.push('{');
-    for (i, (key, value)) in fields.into_iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        json_string(out, key);
-        out.push(':');
-        write(out, value);
-    }
-    out.push('}');
 }
 
 /// Applies a comparison operator. A missing value matches nothing, an array

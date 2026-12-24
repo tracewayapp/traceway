@@ -1,4 +1,10 @@
 use super::*;
+use crate::http::{
+    body::{Pace, Parts},
+    extract::bearer,
+    scope::blocking,
+};
+use axum::{extract::State, routing::post};
 mod cache;
 mod debug;
 pub mod dwarf;
@@ -38,7 +44,7 @@ fn debug_id(file: &str, bytes: &[u8]) -> Option<String> {
             #[serde(default)]
             debug_id: Option<String>,
         }
-        let ids: Ids = crate::go_json::from_slice(bytes).ok()?;
+        let ids: Ids = serde_json::from_slice(bytes).ok()?;
         return [ids.id, ids.debug_id]
             .into_iter()
             .flatten()
@@ -102,26 +108,15 @@ enum Cut {
     Slow,
     Broken,
 }
-/// The upload body as Go's parseMultipartCapped reads it: at most 250 MiB, 30 seconds idle,
-/// 30 minutes in all, and no slower than 1 KB/s after 20 seconds.
 async fn read_upload(body: axum::body::Body) -> Result<(Spool, Option<Cut>)> {
-    use futures_util::StreamExt;
-    let mut frames = body.into_data_stream();
-    let start = tokio::time::Instant::now();
-    let stop = start + Duration::from_secs(1800);
+    let mut parts = Parts::new(body, Pace::UPLOAD);
     let mut spool = Spool::default();
     loop {
-        let deadline = (tokio::time::Instant::now() + Duration::from_secs(30)).min(stop);
-        http1::set_read_deadline(Some(deadline));
-        let data = match tokio::time::timeout_at(deadline, frames.next()).await {
-            Err(_) => return Ok((spool, Some(Cut::Slow))),
-            Ok(None) => {
-                http1::set_read_deadline(None);
-                return Ok((spool, None));
-            }
-            Ok(Some(Err(e))) if http1::timed_out(&e) => return Ok((spool, Some(Cut::Slow))),
-            Ok(Some(Err(_))) => return Ok((spool, Some(Cut::Broken))),
-            Ok(Some(Ok(data))) => data,
+        let data = match parts.next().await {
+            Ok(Some(data)) => data,
+            Ok(None) => return Ok((spool, None)),
+            Err(error) if error.status() == 408 => return Ok((spool, Some(Cut::Slow))),
+            Err(_) => return Ok((spool, Some(Cut::Broken))),
         };
         let room = UPLOAD_LIMIT - spool.len();
         if data.len() > room {
@@ -130,23 +125,26 @@ async fn read_upload(body: axum::body::Body) -> Result<(Spool, Option<Cut>)> {
         }
         spool.extend(&data);
         if spool.full() {
-            spool = crate::blocking(move || spool.flush().map(|_| spool))
+            spool = blocking(move || spool.flush().map(|_| spool))
                 .await?
                 .map_err(internal)?;
         }
-        let elapsed = start.elapsed();
-        if elapsed > Duration::from_secs(20) && (spool.len() as f64) < 1024. * elapsed.as_secs_f64()
-        {
-            return Ok((spool, Some(Cut::Slow)));
-        }
     }
 }
-pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Response> {
+
+pub fn routes() -> axum::Router<Arc<App>> {
+    axum::Router::new()
+        .route("/api/sourcemaps/upload", post(upload))
+        .route("/api/symbols/upload", post(upload))
+}
+
+async fn upload(State(app): State<Arc<App>>, req: Request) -> Result<Response> {
+    let token = bearer(req.headers()).to_owned();
     if token.is_empty() {
         return Err(err(401, ""));
     }
     let lookup = app.clone();
-    let project = match crate::blocking(move || -> Result<String> {
+    let project = blocking(move || -> Result<String> {
         lookup
             .read()?
             .query_row(
@@ -157,15 +155,8 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
             .optional()?
             .ok_or(err(401, ""))
     })
-    .await?
-    {
-        Ok(project) => project,
-        Err(error) => return Err(error),
-    };
-    let permit = match app.upload_gate.acquire().await {
-        Ok(permit) => permit,
-        Err(error) => return Err(error),
-    };
+    .await??;
+    let permit = app.upload_gate.acquire().await?;
     let native = req.uri().path() == "/api/symbols/upload";
     let (parts, body) = req.into_parts();
     let header = |name| {
@@ -188,7 +179,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         .then(|| monitoring::start_span("reading source map upload"))
         .flatten();
     let (body, cut) = read_upload(body).await?;
-    let (body, parsed) = crate::blocking(move || {
+    let (body, parsed) = blocking(move || {
         let body = body.finish()?;
         let parsed = form::parse(&content_type, &body);
         anyhow::Ok((body, parsed))
@@ -246,7 +237,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         }
         accepted
     };
-    crate::blocking(move || {
+    blocking(move || {
         let _permit = permit;
         // Go's spans of a source map upload (the native symbol upload has none).
         let _storing = (!native).then(|| {
@@ -347,7 +338,7 @@ pub fn ids(sets: &[&[KeyValue]]) -> Option<Ids> {
         .map(|kvs| ingest::string_attr(kvs, "traceway.debug_ids"))
         .find(|s| !s.is_empty())
         .filter(|s| s.len() <= 64 << 10)?;
-    crate::go_json::from_str(raw)
+    serde_json::from_str(raw)
         .ok()
         .filter(|ids: &Ids| ids.len() <= 500)
 }

@@ -74,7 +74,7 @@ impl Form {
     fn time(&self, key: &str, fallback: i64) -> Result<i64> {
         match self.get(key) {
             "" => Ok(fallback),
-            raw => nanos(raw).map_err(|e| err(400, &format!("invalid {key}: {}", e.1))),
+            raw => nanos(raw).map_err(|e| err(400, &format!("invalid {key}: {}", e.message()))),
         }
     }
     fn bounds(&self, default_range: i64) -> Result<(i64, i64)> {
@@ -105,12 +105,12 @@ impl Form {
 pub fn api(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
     let until = Instant::now() + TIMEOUT;
     let result = run(app, c, project, endpoint, until);
-    let result = result.map_err(|e| overdue(e, until, err(504, TIMED_OUT)));
-    result.map_err(|e| match e.0 {
+    let result = result.map_err(|e| e.or_overdue(until, err(504, TIMED_OUT)));
+    result.map_err(|e| match e.status() {
         500 => err(500, "the logs could not be read"),
-        422 => err(400, &e.1),
+        422 => err(400, &e.message()),
         503 => err(504, TIMED_OUT),
-        400 if e.1 == invalid().1 => err(400, "the query could not be read"),
+        400 if e.message() == invalid().message() => err(400, "the query could not be read"),
         _ => e,
     })
 }
@@ -243,7 +243,7 @@ fn query_range(app: &App, form: &Form, project: &str, until: Instant) -> Result 
     }
     let step = match form.get("step") {
         "" => (range / 250 / 1_000_000_000 * 1_000_000_000).max(1_000_000_000),
-        raw => duration_ns(raw).map_err(|e| err(400, &format!("invalid step: {}", e.1)))?,
+        raw => duration_ns(raw).map_err(|e| err(400, &format!("invalid step: {}", e.message())))?,
     };
     if step <= 0 {
         return Err(err(
@@ -363,7 +363,8 @@ fn metadata(app: &App, form: &Form, project: &str, endpoint: &str, until: Instan
             true => split_selector(text.trim()).and_then(|(select, _)| selector(select).map(Some)),
             false => Ok(None),
         });
-        selectors.extend(parsed.map_err(|e| err(400, &format!("invalid {param}: {}", e.1)))?);
+        selectors
+            .extend(parsed.map_err(|e| err(400, &format!("invalid {param}: {}", e.message())))?);
     }
     let db = app.view(Some(until))?;
     Metadata {

@@ -107,9 +107,6 @@ pub fn session(app: &App, c: &Call) -> Result {
     let mut db = app.serve(c)?;
     let tx = db.transaction()?;
     let (user,org,email,name)=tx.query_row("SELECT s.user_id,s.organization_id,u.email,o.name FROM setup_tokens s JOIN users u ON u.id=s.user_id JOIN organizations o ON o.id=s.organization_id JOIN organization_users m ON m.user_id=s.user_id AND m.organization_id=s.organization_id WHERE m.role<>'readonly' AND s.token_hash=? AND s.expires_at>?",params![auth::hash(&c.token),now()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?.ok_or(err(401,""))?;
-    if gobind::cut().is_some() {
-        return Err(err(400, "Could not read request body"));
-    }
     if c.path == "setup/session" {
         let items=tx.prepare("SELECT id,name,framework FROM projects WHERE organization_id=? ORDER BY created_at")?.query_map([org],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"framework":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         return Ok(
@@ -138,14 +135,14 @@ pub fn session(app: &App, c: &Call) -> Result {
             v["projects"] = resolve(
                 &tx,
                 org,
-                &crate::go_json::from_str(result.as_deref().unwrap_or("[]")).map_err(internal)?,
+                &serde_json::from_str(result.as_deref().unwrap_or("[]")).map_err(internal)?,
                 &c.base,
             )?
         }
         "rejected" => v["reason"] = json!(reason),
         _ => {}
     }
-    Ok(crate::go_json::sorted(v))
+    Ok(v)
 }
 
 pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
@@ -154,7 +151,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
     let input = if c.body.is_empty() {
         Value::Null
     } else if c.path.starts_with("setup/drafts") {
-        decode(&c.body).unwrap_or(Value::Null)
+        serde_json::from_slice(&c.body).unwrap_or(Value::Null)
     } else {
         parse(&c.body)?
     };
@@ -188,7 +185,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                 .parse::<i64>()
                 .map_err(|_| err(400, "organizationId is required"))?;
             writable(&tx, user, org)?;
-            let row=tx.query_row("SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=? ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",[org],|r|Ok((json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"payload":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"createdAt":display_date(r.get(3)?),"requestedByEmail":r.get::<_,String>(4)?,"backendUrl":origin::instance(&c.base)}),r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
+            let row=tx.query_row("SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=? ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",[org],|r|Ok((json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"payload":r.get::<_, Value>(2)?,"createdAt":display_date(r.get(3)?),"requestedByEmail":r.get::<_,String>(4)?,"backendUrl":origin::instance(&c.base)}),r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
             let Some((mut draft, reason, result)) = row else {
                 return Ok(json!({"draft":null}));
             };
@@ -199,23 +196,10 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                 draft["projects"] = resolve(
                     &tx,
                     org,
-                    &crate::go_json::from_str(&s).map_err(internal)?,
+                    &serde_json::from_str(&s).map_err(internal)?,
                     &c.base,
                 )?
             }
-            crate::go_json::order(
-                &mut draft,
-                &[
-                    "id",
-                    "status",
-                    "payload",
-                    "createdAt",
-                    "requestedByEmail",
-                    "rejectReason",
-                    "backendUrl",
-                    "projects",
-                ],
-            );
             json!({"draft":draft})
         }
         path => {
@@ -231,7 +215,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                         Ok((
                             r.get::<_, i64>(0)?,
                             r.get::<_, String>(1)?,
-                            r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,
+                            r.get::<_, Value>(2)?,
                         ))
                     },
                 )

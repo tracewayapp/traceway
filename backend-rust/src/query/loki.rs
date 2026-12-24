@@ -269,7 +269,7 @@ fn attributes(raw: String) -> Result<Labels> {
     if raw.is_empty() {
         return Ok(Labels::new());
     }
-    crate::go_json::from_str(&raw).map_err(internal)
+    serde_json::from_str(&raw).map_err(internal)
 }
 
 /// Hands the records a query reads to `each` one at a time, until it answers false.
@@ -988,7 +988,7 @@ pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
         agg.validate().map_err(|e| {
             err(
                 400,
-                &format!("parse error at position {}: {}", position + 1, e.1),
+                &format!("parse error at position {}: {}", position + 1, e.message()),
             )
         })?;
         query.push_str(&placeholder(aggs.len()));
@@ -1593,9 +1593,9 @@ fn evaluate_metric(
         &Query::new(),
         &Registry::new(),
     )
-    .map_err(|e| match e.0 {
+    .map_err(|e| match e.status() {
         503 => err(504, TIMED_OUT),
-        422 => err(400, &e.1),
+        422 => err(400, &e.message()),
         _ => e,
     })?;
     let mut result = Series::new();
@@ -1625,7 +1625,7 @@ pub fn validate_widget(query: &str) -> Result<()> {
     }
     parse_metric(&expand(&expand_auto(query), 60000, 3600000), true)
         .map(|_| ())
-        .map_err(|e| validation(&format!("LogQL: {}", e.1)))
+        .map_err(|e| validation(&format!("LogQL: {}", e.message())))
 }
 
 /// Reads a timestamp the ways Loki does: nanoseconds since the epoch, seconds
@@ -2091,12 +2091,12 @@ mod limits {
             )
         };
         let e = run(r#"count_over_time({service_name="api"}[1m])"#).unwrap_err();
-        assert!(e.1.contains("more than 50000 series"), "{}", e.1);
+        assert!(e.message().contains("more than 50000 series"), "{e}");
         let (sum, _) =
             run(r#"sum by (service_name) (count_over_time({service_name="api"}[1m]))"#).unwrap();
         assert_eq!(sum.values().next().unwrap()[0].1, (MAX_SERIES + 1) as f64);
         let mut stats = Stats::default();
         assert!(stats.add(MAX_LINES, 0).is_ok());
-        assert_eq!(stats.add(1, 0).unwrap_err().0, 400);
+        assert_eq!(stats.add(1, 0).unwrap_err().status(), 400);
     }
 }

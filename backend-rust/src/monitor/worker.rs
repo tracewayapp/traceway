@@ -316,7 +316,7 @@ fn probe(
 ) -> std::result::Result<(), String> {
     let cfg = &check["config"];
     let kind = text(check, "checkType");
-    validate(kind, cfg, false).map_err(|e| e.1)?;
+    validate(kind, cfg, false).map_err(|e| e.message().to_owned())?;
     let timeout = Duration::from_secs(number(check, "timeoutSeconds").clamp(1, 120) as u64);
     let start = Instant::now();
     if kind == "tcp" {
@@ -696,7 +696,7 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     wake();
     for item in history {
         if let Err(e) = item.record(app, project) {
-            monitoring::capture_error("failed to record fired notification", &e.1);
+            monitoring::capture_error("failed to record fired notification", &e.message());
         }
     }
     app.health
@@ -742,7 +742,10 @@ pub fn start(app: &Arc<App>) {
                 }
                 let pass = || {
                     execute(&state, &state.executor.owner).unwrap_or_else(|e| {
-                        monitoring::capture_error("failed to execute a synthetic run", &e.1);
+                        monitoring::capture_error(
+                            "failed to execute a synthetic run",
+                            &e.message(),
+                        );
                         false
                     })
                 };

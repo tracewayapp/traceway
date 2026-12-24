@@ -87,7 +87,7 @@ const CHART: gobind::Fields = filter![
 fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |name: &str| r.get::<_, String>(name);
     let attrs = |name: &str| -> telemetry::Result<Value> {
-        let v: Value = r.get::<_, crate::go_json::Column>(name)?.0;
+        let v: Value = r.get::<_, Value>(name)?;
         // clickhouse-go scans an empty Map into an empty Go map, never nil.
         Ok(if v == json!({}) && !cfg!(feature = "pgch") {
             Value::Null
@@ -108,7 +108,7 @@ fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
 pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
     let chart = c.path.starts_with("logs/attribute-");
     let histogram = c.path.ends_with("/histogram");
-    if let Ok(Value::Object(body)) = decode(&c.body) {
+    if let Ok(Value::Object(body)) = serde_json::from_slice(&c.body) {
         for key in ["distributedTraceId", "excludeTraceId"] {
             if body.contains_key(key) {
                 return Err(err(

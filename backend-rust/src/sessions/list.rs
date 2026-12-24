@@ -33,7 +33,7 @@ fn trigger_ids(app: &App, p: &str, id: i64) -> Result<Vec<String>> {
         .query_row(
             "SELECT settings FROM sdk_config_rules WHERE project_id=? AND id=?",
             params![p, id],
-            |row| row.get::<_, crate::go_json::Column>(0).map(|c| c.0),
+            |row| row.get::<_, Value>(0),
         )
         .optional()?
         .ok_or(validation("The rule to filter by no longer exists"))?;
@@ -145,23 +145,6 @@ pub(super) fn attach_reasons(
         if let Some(reasons) = groups.get(field(item, "id")) {
             item["recordingReasons"] = json!(reasons)
         }
-        crate::go_json::order(
-            item,
-            &[
-                "recordingReasons",
-                "id",
-                "projectId",
-                "startedAt",
-                "endedAt",
-                "duration",
-                "clientIP",
-                "attributes",
-                "appVersion",
-                "serverName",
-                "traceId",
-                "hasRecording",
-            ],
-        );
     }
     Ok(())
 }

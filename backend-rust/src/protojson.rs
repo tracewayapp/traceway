@@ -630,7 +630,7 @@ fn normalize(schema: &Msg, raw: &str) -> Result<Option<String>, String> {
     if !raw.starts_with('{') {
         return refuse(raw, "map[string]jsontext.Value");
     }
-    let Ok(object) = crate::go_json::from_str::<BTreeMap<String, Box<RawValue>>>(raw) else {
+    let Ok(object) = serde_json::from_str::<BTreeMap<String, Box<RawValue>>>(raw) else {
         return Ok(None);
     };
     let mut out = vec![];
@@ -665,7 +665,7 @@ fn normalize(schema: &Msg, raw: &str) -> Result<Option<String>, String> {
                 if !text.starts_with('[') {
                     return refuse(&text, "[]jsontext.Value");
                 }
-                let Ok(items) = crate::go_json::from_str::<Vec<Box<RawValue>>>(&text) else {
+                let Ok(items) = serde_json::from_str::<Vec<Box<RawValue>>>(&text) else {
                     return Ok(None);
                 };
                 let mut parts = vec![];

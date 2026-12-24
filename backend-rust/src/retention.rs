@@ -229,7 +229,7 @@ fn cap_logs(app: &App) -> Result<()> {
                 Ok(false) => t.skip(),
                 Err(e) => monitoring::capture_ctx(format!(
                     "retention: log_records row cap delete failed: {}",
-                    e.1
+                    e.message()
                 )),
                 Ok(true) => {}
             }
@@ -309,7 +309,7 @@ fn prune(app: &App) -> Result<()> {
             Err(e) => {
                 monitoring::capture_ctx(format!(
                     "retention: metric_histograms compaction failed: {}",
-                    e.1
+                    e.message()
                 ));
                 break;
             }
@@ -355,7 +355,7 @@ fn compact(app: &App) -> Result<bool> {
                 min: row.get(3)?,
                 max: row.get(4)?,
                 zero: row.get(5)?,
-                buckets: crate::go_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
+                buckets: serde_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
                 squares: row.get(7)?,
             });
         }
@@ -423,7 +423,7 @@ pub fn start(app: &Arc<App>) {
         every(app, Duration::from_secs(3600), move |app| {
             monitoring::task(name, |_| {
                 if let Err(e) = prune(app) {
-                    monitoring::capture_ctx(format!("retention: {name} failed: {}", e.1))
+                    monitoring::capture_ctx(format!("retention: {name} failed: {}", e.message()))
                 }
             })
         });
@@ -452,7 +452,7 @@ pub fn start(app: &Arc<App>) {
                     Ok(false) => t.skip(),
                     Err(e) => monitoring::capture_ctx(format!(
                         "retention: prune {worker} failed: {}",
-                        e.1
+                        e.message()
                     )),
                     Ok(true) => {}
                 }

@@ -69,8 +69,8 @@ impl Notes {
             };
             notes.push(format!(
                 "PromQL info: input to histogram_quantile needed to be fixed for monotonicity (see https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile), from buckets {} to {}, with a max diff of {}, over {} samples from {} to {} ({})",
-                crate::ingest::go_float(f.lowest),
-                crate::ingest::go_float(f.highest),
+                crate::ingest::float_text(f.lowest),
+                crate::ingest::float_text(f.highest),
                 two_digits(f.most),
                 f.count,
                 time(f.first),
@@ -310,7 +310,7 @@ impl Eval<'_> {
     }
     fn check_quantile(&mut self, q: f64, about: &Expr) {
         if !(0. ..=1.).contains(&q) {
-            let q = crate::ingest::go_float(q);
+            let q = crate::ingest::float_text(q);
             self.note(
                 format!("PromQL warning: quantile value should be between 0 and 1, got {q}"),
                 about,

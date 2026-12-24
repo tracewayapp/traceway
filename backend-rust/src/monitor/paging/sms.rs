@@ -33,11 +33,9 @@ pub fn begin(app: &App, db: &Connection, id: i64, cfg: &Value) -> Result<()> {
         return Err(validation(UNAVAILABLE));
     }
     validate(cfg)?;
-    app.limit_key(
-        format!("sms:{}", auth::hash(text(cfg, "phoneNumber"))),
-        3,
-        3600,
-    )
+    let number = auth::hash(text(cfg, "phoneNumber"));
+    app.limits
+        .check(format!("sms:{number}"), 3, Duration::from_secs(3600))
     .map_err(|_| {
         err(
             429,

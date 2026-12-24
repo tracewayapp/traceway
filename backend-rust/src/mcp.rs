@@ -1,5 +1,17 @@
 use super::*;
-use axum::body::{Body, Bytes};
+use crate::http::scope::blocking;
+use crate::http::{
+    any_origin,
+    body::{self, Pace},
+    cross_origin,
+    extract::BaseUrl,
+};
+use axum::{
+    body::{Body, Bytes},
+    extract::State,
+    http::{HeaderName, Method, Uri, header},
+    routing::get,
+};
 use std::convert::Infallible;
 use tokio::sync::watch;
 use traceway_cli::mcp::Server;
@@ -59,7 +71,7 @@ fn metadata(base: &str, path: &str) -> Result<Response> {
         }
         _ => return Err(err(404, "")),
     };
-    Ok(Json(crate::go_json::sorted(value)).into_response())
+    Ok(Json(value).into_response())
 }
 
 fn plain(status: u16, text: &str) -> Result<Response> {
@@ -405,15 +417,47 @@ fn sse(body: String) -> Body {
     }))
 }
 
-pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
+pub fn routes() -> axum::Router<Arc<App>> {
+    let transport = || get(handle).post(handle).delete(handle);
+    let discovery = axum::Router::new()
+        .route("/.well-known/oauth-{resource}", get(describe))
+        .route(
+            "/.well-known/oauth-protected-resource/{*path}",
+            get(describe),
+        );
+    let transports = axum::Router::new()
+        .route("/mcp", transport())
+        .route("/mcp/", transport())
+        .route("/mcp/write", transport())
+        .route("/mcp/write/", transport());
+    let methods = [Method::GET, Method::POST, Method::DELETE];
+    let transport_cors = cors(methods).expose_headers([SESSION, header::WWW_AUTHENTICATE]);
+    cross_origin(discovery, cors([Method::GET])).merge(cross_origin(transports, transport_cors))
+}
+
+const SESSION: HeaderName = HeaderName::from_static("mcp-session-id");
+
+/// Lets a client that runs in a browser connect.
+pub fn cors<const M: usize>(methods: [Method; M]) -> tower_http::cors::CorsLayer {
+    any_origin(methods)
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            SESSION,
+            HeaderName::from_static("mcp-protocol-version"),
+            HeaderName::from_static("last-event-id"),
+        ])
+        .max_age(Duration::from_secs(600))
+}
+
+async fn describe(BaseUrl(base): BaseUrl, uri: Uri) -> Result<Response> {
+    metadata(&base, uri.path())
+}
+
+async fn handle(State(app): State<Arc<App>>, req: Request) -> Result<Response> {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().trim_end_matches('/');
-    if path.starts_with("/.well-known/oauth-") && parts.method == "GET" {
-        return metadata(&origin::issuer(&app.url, &parts.headers), path);
-    }
-    if !matches!(parts.method.as_str(), "GET" | "POST" | "DELETE") {
-        return Err(err(404, "Not found"));
-    }
     let write = path == "/mcp/write";
     let base = origin::issuer(&app.url, &parts.headers);
     let header = |k: &str| {
@@ -427,7 +471,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     let bearer = fields.len() == 2 && fields[0].eq_ignore_ascii_case("bearer");
     let token = if bearer { fields[1] } else { "" }.to_string();
     let check = app.clone();
-    let (who, token) = crate::blocking(move || (auth::identity(&check, &token), token)).await?;
+    let (who, token) = blocking(move || (auth::identity(&check, &token), token)).await?;
     let challenge = |status: StatusCode, code: &str, text: &'static str| {
         let headers = [("content-type", "text/plain; charset=utf-8")];
         let mut res = (status, headers, text).into_response();
@@ -455,7 +499,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
             );
         }
         Ok(user) => user.id,
-        Err(Error(401, ..)) => {
+        Err(e) if e.status() == 401 => {
             return challenge(StatusCode::UNAUTHORIZED, "invalid_token", "invalid token\n");
         }
         Err(e) => return Err(e),
@@ -637,9 +681,9 @@ async fn post(
     if parts.headers.contains_key("last-event-id") {
         return done(plain(400, "can't send Last-Event-ID for POST request"));
     }
-    let body = match body::read(body, "mcp", BODY_LIMIT, false).await {
+    let body = match body::read(body, BODY_LIMIT, Pace::DASHBOARD).await {
         Ok(body) => body,
-        Err(Error(413, ..)) => {
+        Err(e) if e.status() == 413 => {
             return done(plain(
                 413,
                 &format!("request body exceeds {BODY_LIMIT} bytes"),
@@ -780,7 +824,7 @@ async fn post(
     }
     let local = app.local.clone();
     let base = origin::issuer(&app.url, &parts.headers);
-    let (text, initialized) = crate::blocking(move || {
+    let (text, initialized) = blocking(move || {
         let mut server = Server::bearer(local, base, token, String::new(), write)?;
         let mut ready = existing;
         let mut text = String::new();
@@ -1405,7 +1449,7 @@ impl<'a> Parser<'a> {
             Some(b'-' | b'0'..=b'9') => self
                 .number(i)
                 .ok()
-                .and_then(|end| crate::go_json::from_slice(&self.b[i..end]).ok())
+                .and_then(|end| serde_json::from_slice(&self.b[i..end]).ok())
                 .unwrap_or(Value::Null),
             _ => Value::Null,
         }

@@ -478,7 +478,7 @@ pub fn poll_seconds(key: &str, default: u64) -> u64 {
 }
 pub fn start(app: &Arc<App>) {
     if let Err(e) = seed(app) {
-        monitoring::capture_error("failed to seed notification cooldowns", &e.1)
+        monitoring::capture_error("failed to seed notification cooldowns", &e.message())
     }
     monitoring::log("Starting notification evaluator");
     let weak = Arc::downgrade(app);
@@ -506,13 +506,16 @@ pub fn start(app: &Arc<App>) {
                             if let Err(e) = poll::evaluate(&app, &rule) {
                                 monitoring::capture_error(
                                     &format!("notification evaluator error (rule={})", rule.id),
-                                    &e.1,
+                                    &e.message(),
                                 )
                             }
                         }
                     }
                     Err(e) => {
-                        monitoring::capture_error("failed to load polled notification rules", &e.1);
+                        monitoring::capture_error(
+                            "failed to load polled notification rules",
+                            &e.message(),
+                        );
                     }
                 })
             });

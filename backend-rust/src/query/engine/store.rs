@@ -292,8 +292,8 @@ impl<'a> Store<'a> {
         if let Some(found) = self.cache.borrow().get(&key) {
             return Ok(found.clone());
         }
-        let selected = Rc::new(self.read(all, pick).map_err(|e| match e.0 {
-            422 if !self.series_only => Error(422, format!("expanding series: {}", e.1), e.2),
+        let selected = Rc::new(self.read(all, pick).map_err(|e| match e.status() {
+            422 if !self.series_only => validation(&format!("expanding series: {}", e.message())),
             _ => e,
         })?);
         self.cache.borrow_mut().insert(key, selected.clone());
@@ -507,7 +507,7 @@ impl<'a> Store<'a> {
         }
         let mut groups = indexmap::IndexMap::<Labels, Vec<(bool, Vec<(i64, f64)>)>>::new();
         for ((name, tags), points) in stored {
-            let tags: Labels = crate::go_json::from_str(&tags).map_err(internal)?;
+            let tags: Labels = serde_json::from_str(&tags).map_err(internal)?;
             let labels = self.names.labels(&name, &tags);
             if !match_all(by_label, &labels) {
                 continue;
@@ -714,7 +714,7 @@ mod tests {
             a(r#"a{k="2"}"#)
                 .err()
                 .unwrap()
-                .1
+                .message()
                 .contains("reads more than")
         );
         std::fs::remove_dir_all(dir).unwrap();

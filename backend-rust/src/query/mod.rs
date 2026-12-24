@@ -10,6 +10,7 @@ mod modifiers;
 pub(crate) mod params;
 mod pretty;
 mod promql;
+pub mod protocol;
 mod trace;
 pub use loki::validate_widget as validate_logql_widget;
 
@@ -255,9 +256,9 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
         "query" | "query_range" => run(app, project, &form, endpoint == "query"),
         _ => series(app, project, &form, endpoint, asked.as_deref()),
     };
-    result.map_err(|e| match e.0 {
+    result.map_err(|e| match e.status() {
         503 => err(503, TIMED_OUT),
-        500 if e.1.is_empty() => err(500, "the metrics could not be read"),
+        500 if e.message().is_empty() => err(500, "the metrics could not be read"),
         _ => e,
     })
 }
@@ -270,8 +271,8 @@ fn format_query(query: &str) -> Result {
             .map_err(|e| err(400, &e))
             .and_then(|_| parse_expr(query))
     };
-    let expr = parsed.map_err(|e| match e.0 {
-        400 => parameter("query", e.1),
+    let expr = parsed.map_err(|e| match e.status() {
+        400 => parameter("query", e.message()),
         _ => e,
     })?;
     answer(json!(pretty::format(&expr, query)), vec![])
@@ -346,7 +347,7 @@ fn series(
         sets.push(engine::store::matchers(&selector(r#"{__name__=~".+"}"#)?));
     }
     let deadline = Instant::now() + TIMEOUT;
-    let late = |e| overdue(e, deadline, err(503, TIMED_OUT));
+    let late = |e: Error| e.or_overdue(deadline, err(503, TIMED_OUT));
     let db = app.view(Some(deadline))?;
     let store =
         engine::store::Store::new(&db, project, start, end, 0, &Registry::new(), names, true)
@@ -485,7 +486,7 @@ fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
     crate::monitoring::attr("query", &format!("EVAL {expr}"));
     let (data, hist, notes) =
         engine::evaluate(&db, project, &expr, None, &w, &Query::new(), &registry)
-            .map_err(|e| overdue(e, deadline, err(503, TIMED_OUT)))?;
+            .map_err(|e| e.or_overdue(deadline, err(503, TIMED_OUT)))?;
     drop(span);
     let (mut warnings, infos) = notes.texts(query);
     if instant
@@ -617,7 +618,7 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     };
     if !log {
         let expr = parse_dashboard(query, step, to - from)
-            .map_err(|e| validation(&format!("PromQL: {}", e.1)))?;
+            .map_err(|e| validation(&format!("PromQL: {}", e.message())))?;
         charted(&expr)?;
     }
     let text = if log {
@@ -639,12 +640,12 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     let (data, hist, _) = execute(db, id, &text, log, &w, filters, registry)
         .map_err(|e| {
             let reason = if log { loki::TIMED_OUT } else { TIMED_OUT };
-            overdue(e, until, err(504, reason))
+            e.or_overdue(until, err(504, reason))
         })
-        .map_err(|e| match e.0 {
-            400 if log => validation(&format!("LogQL: {}", e.1)),
-            400 | 422 if !log && !e.1.starts_with("PromQL: ") => {
-                validation(&format!("PromQL: {}", e.1))
+        .map_err(|e| match e.status() {
+            400 if log => validation(&format!("LogQL: {}", e.message())),
+            400 | 422 if !log && !e.message().starts_with("PromQL: ") => {
+                validation(&format!("PromQL: {}", e.message()))
             }
             _ => e,
         })?;
@@ -912,7 +913,7 @@ fn parse_dashboard(query: &str, step: i64, range: i64) -> Result<Expr> {
         .and_then(|_| parse_expr(&expanded))
         .map_err(|e| match VARIABLE.find(&expanded) {
             Some(v) => variable_error(v.as_str()),
-            None => validation(&e.1),
+            None => validation(&e.message()),
         })?;
     if let Some(v) = variable_in(&expr, false) {
         return Err(variable_error(&v));
@@ -925,7 +926,7 @@ pub fn validate_widget(query: &str) -> Result<()> {
         return Err(validation("a PromQL source needs a query"));
     }
     let expr = parse_dashboard(query, 60000, 3600000)
-        .map_err(|e| validation(&format!("PromQL: {}", e.1)))?;
+        .map_err(|e| validation(&format!("PromQL: {}", e.message())))?;
     charted(&expr)
 }
 fn charted(expr: &Expr) -> Result<()> {
@@ -985,8 +986,8 @@ fn relative(e: &Expr) -> bool {
 /// alone, and nothing may refer to the boundaries of the chunk being read.
 pub fn validate_slo(query: &str, log: bool, step: i64) -> Result<()> {
     if log {
-        let parsed =
-            parse_log(query, step, step).map_err(|e| validation(&format!("LogQL: {}", e.1)))?;
+        let parsed = parse_log(query, step, step)
+            .map_err(|e| validation(&format!("LogQL: {}", e.message())))?;
         if parsed.looks_ahead() {
             return Err(validation(
                 "SLO queries cannot look ahead with a negative offset",
@@ -995,8 +996,8 @@ pub fn validate_slo(query: &str, log: bool, step: i64) -> Result<()> {
         return Ok(());
     }
     let expr = parse_dashboard(query, step, step).map_err(|e| {
-        if e.1 != "unclosed left parenthesis" {
-            return validation(&format!("PromQL: {}", e.1));
+        if e.message() != "unclosed left parenthesis" {
+            return validation(&format!("PromQL: {}", e.message()));
         }
         let text = expand(query, step, step);
         let line = text.rsplit('\n').next().unwrap_or("");
@@ -1004,7 +1005,7 @@ pub fn validate_slo(query: &str, log: bool, step: i64) -> Result<()> {
             "PromQL: {}:{}: parse error: {}",
             text.matches('\n').count() + 1,
             line.chars().count() + 1,
-            e.1
+            e.message()
         ))
     })?;
     if !matches!(
@@ -1102,7 +1103,7 @@ fn distinct_counters(
         let mut seen = BTreeSet::new();
         while let Some(row) = rows.next()? {
             let mut labels: Labels =
-                crate::go_json::from_str(&row.get::<_, String>(0)?).map_err(internal)?;
+                serde_json::from_str(&row.get::<_, String>(0)?).map_err(internal)?;
             labels.retain(|_, v| !v.is_empty());
             if !seen.insert(labels) {
                 return Err(validation(

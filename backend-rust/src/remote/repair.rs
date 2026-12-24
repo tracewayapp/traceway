@@ -607,12 +607,12 @@ fn locked(pg: &Connection) -> Outcome<bool> {
 
 // Ends for good after the first pass that leaves nothing behind.
 fn run(app: &crate::App, task: &crate::monitoring::Task) -> Outcome<bool> {
-    let ch = match &*app.store().map_err(|e| anyhow::anyhow!("{}", e.1))? {
+    let ch = match &*app.store()? {
         Connection::Ch(ch) => ch.writer(),
         Connection::Pg(_) => anyhow::bail!("telemetry is not ClickHouse"),
     };
     let held = {
-        let db = app.db().map_err(|e| anyhow::anyhow!("{}", e.1))?;
+        let db = app.db()?;
         let Connection::Pg(pg) = &*db else {
             anyhow::bail!("the main database is not PostgreSQL")
         };
@@ -631,7 +631,7 @@ fn run(app: &crate::App, task: &crate::monitoring::Task) -> Outcome<bool> {
     }
     // The lock lives on the shared main-DB session; a reconnect loses it, which the guard notices.
     let guard = |step: &str| -> Outcome {
-        let db = app.db().map_err(|e| anyhow::anyhow!("{}", e.1))?;
+        let db = app.db()?;
         anyhow::ensure!(
             locked(&db).unwrap_or(false),
             "lost the repair lock before {step}"

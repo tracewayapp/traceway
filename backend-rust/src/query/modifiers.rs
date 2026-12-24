@@ -242,7 +242,7 @@ mod tests {
         let w = &right.selector.vs.matchers.matchers[0];
         assert!(w.is_match("&{") && w.is_match("a{") && !w.is_match("c{"));
         assert_eq!(
-            super::parse(r#"a{x=~"(b"}"#).unwrap_err().1,
+            super::parse(r#"a{x=~"(b"}"#).unwrap_err().message(),
             "error parsing regexp: missing closing ): `(b`"
         );
     }

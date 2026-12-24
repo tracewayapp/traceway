@@ -33,12 +33,7 @@ impl Matcher {
             Ok(app.lookup()?.query_row(
                 "SELECT ai_flagged_languages,ai_flagged_terms FROM projects WHERE id=?",
                 [p],
-                |r| {
-                    Ok((
-                        r.get::<_, crate::go_json::Column>(0).map(|c| c.0)?,
-                        r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,
-                    ))
-                },
+                |r| Ok((r.get::<_, Value>(0)?, r.get::<_, Value>(1)?)),
             )?)
         })?;
         if languages.is_null() {
@@ -134,7 +129,7 @@ fn tool_calls(output: &str, attrs: &Attributes) -> (i64, String) {
         }
     };
     if !output.is_empty() {
-        if let Ok(v) = crate::go_json::from_str::<Option<Object>>(output) {
+        if let Ok(v) = serde_json::from_str::<Option<Object>>(output) {
             let v = v.unwrap_or(Object {
                 choices: None,
                 content: None,
@@ -154,8 +149,7 @@ fn tool_calls(output: &str, attrs: &Attributes) -> (i64, String) {
                     record(part.name);
                 }
             }
-        } else if let Ok(messages) = crate::go_json::from_str::<Option<Vec<Option<Parts>>>>(output)
-        {
+        } else if let Ok(messages) = serde_json::from_str::<Option<Vec<Option<Parts>>>>(output) {
             for message in messages.into_iter().flatten().flatten() {
                 for part in message.parts.into_iter().flatten() {
                     if matches!(part.kind.as_deref(), Some("tool_call" | "tool_use")) {
@@ -238,153 +232,122 @@ impl<'a> Attributes<'a> {
             role: &'a str,
             content: &'a str,
             tool_call_id: &'a str,
-            contents: BTreeMap<i64, Vec<(&'static str, Value)>>,
-            calls: BTreeMap<i64, BTreeMap<&'static str, &'a str>>,
+            contents: BTreeMap<u32, Part<'a>>,
+            calls: BTreeMap<u32, Call<'a>>,
         }
-        fn indexed(field: &str) -> Option<(i64, &str)> {
-            let (index, tail) = field.split_once('.')?;
-            let n: i64 = index.parse().ok().filter(|n| *n >= 0)?;
-            (!index.starts_with('+')).then_some((n, tail))
-        }
-        let mut indexed_messages: BTreeMap<i64, Message> = BTreeMap::new();
-        for (key, v) in &self.0 {
-            let Some(tail) = key.strip_prefix(prefix) else {
+        let mut messages: BTreeMap<u32, Message> = BTreeMap::new();
+        for (key, value) in &self.0 {
+            let Some((n, field)) = key.strip_prefix(prefix).and_then(indexed) else {
                 continue;
             };
-            let Some((n, tail)) = indexed(tail) else {
+            let Some(field) = field.strip_prefix("message.") else {
                 continue;
             };
-            let Some(field) = tail.strip_prefix("message.") else {
-                continue;
-            };
-            let m = indexed_messages.entry(n).or_default();
-            let value = string(Some(v));
+            let message = messages.entry(n).or_default();
+            let value = string(Some(value));
             match field {
-                "role" => m.role = value,
-                "content" => m.content = value,
-                "tool_call_id" => m.tool_call_id = value,
+                "role" => message.role = value,
+                "content" => message.content = value,
+                "tool_call_id" => message.tool_call_id = value,
                 _ => {
-                    let (group, tail) = field.split_once('.').unwrap_or((field, ""));
-                    let Some((i, key)) = indexed(tail) else {
+                    let Some((group, rest)) = field.split_once('.') else {
                         continue;
                     };
-                    match group {
-                        "tool_calls" => {
-                            let slot = match key {
-                                "tool_call.function.name" => "name",
-                                "tool_call.function.arguments" => "arguments",
-                                "tool_call.id" => "id",
-                                _ => continue,
-                            };
-                            m.calls.entry(i).or_default().insert(slot, value);
+                    match (group, indexed(rest)) {
+                        ("tool_calls", Some((i, "tool_call.function.name"))) => {
+                            message.calls.entry(i).or_default().name = value
                         }
-                        "contents" => {
-                            let part = match key {
-                                "message_content.text" => {
-                                    part(&[("type", "text"), ("content", value)])
-                                }
-                                "message_content.image.image.url" => {
-                                    part(&[("type", "uri"), ("uri", value), ("modality", "image")])
-                                }
-                                _ => continue,
-                            };
-                            m.contents.insert(i, part);
+                        ("tool_calls", Some((i, "tool_call.function.arguments"))) => {
+                            message.calls.entry(i).or_default().arguments = value
+                        }
+                        ("tool_calls", Some((i, "tool_call.id"))) => {
+                            message.calls.entry(i).or_default().id = value
+                        }
+                        ("contents", Some((i, "message_content.text"))) => {
+                            message.contents.insert(i, Part::Text { content: value });
+                        }
+                        ("contents", Some((i, "message_content.image.image.url"))) => {
+                            let modality = "image";
+                            message.contents.insert(
+                                i,
+                                Part::Uri {
+                                    uri: value,
+                                    modality,
+                                },
+                            );
                         }
                         _ => {}
                     }
                 }
             }
         }
-        type Part = Vec<(&'static str, Value)>;
-        fn part(fields: &[(&'static str, &str)]) -> Part {
-            fields
-                .iter()
-                .filter(|(k, v)| *k == "type" || !v.is_empty())
-                .map(|(k, v)| (*k, json!(v)))
-                .collect()
-        }
-        fn encode(part: &Part) -> String {
-            const ORDER: [&str; 8] = [
-                "type",
-                "content",
-                "uri",
-                "modality",
-                "id",
-                "name",
-                "arguments",
-                "response",
-            ];
-            let fields: Vec<String> = ORDER
-                .iter()
-                .filter_map(|k| {
-                    let (_, v) = part.iter().find(|(key, _)| key == k)?;
-                    Some(format!("{}:{}", json!(k), go_json_value(v)))
-                })
-                .collect();
-            format!("{{{}}}", fields.join(","))
-        }
-        let mut messages = vec![];
-        for m in indexed_messages.into_values() {
-            let mut parts: Vec<Part> = vec![];
-            if !m.content.is_empty() && m.contents.is_empty() {
-                parts.push(part(&[("type", "text"), ("content", m.content)]));
-            }
-            parts.extend(m.contents.values().cloned());
-            if m.role == "tool" && !m.tool_call_id.is_empty() {
-                let response = if m.contents.is_empty() {
-                    json!(m.content)
-                } else if parts.len() == 1
-                    && parts[0].iter().any(|(k, v)| *k == "type" && v == "text")
-                {
-                    parts[0]
-                        .iter()
-                        .find(|(k, _)| *k == "content")
-                        .map_or(json!(""), |(_, v)| v.clone())
-                } else {
-                    Value::Array(
-                        parts
-                            .iter()
-                            .map(|p| crate::go_json::from_str(&encode(p)).unwrap_or_default())
-                            .collect(),
-                    )
-                };
-                let mut call = part(&[("type", "tool_call_response"), ("id", m.tool_call_id)]);
-                call.push(("response", response));
-                parts = vec![call];
-            }
-            for call in m.calls.values() {
-                let get = |k| call.get(k).copied().unwrap_or_default();
-                parts.push(part(&[
-                    ("type", "tool_call"),
-                    ("id", get("id")),
-                    ("name", get("name")),
-                    ("arguments", get("arguments")),
-                ]));
-            }
-            if !parts.is_empty() && !m.role.is_empty() {
-                messages.push(format!(
-                    "{{\"role\":{},\"parts\":[{}]}}",
-                    go_json_value(&json!(m.role)),
-                    parts.iter().map(encode).collect::<Vec<_>>().join(",")
-                ));
-            }
-        }
+        let messages: Vec<Value> = messages
+            .into_values()
+            .filter_map(|message| {
+                let mut parts: Vec<Part> = message.contents.into_values().collect();
+                if message.role == "tool" && !message.tool_call_id.is_empty() {
+                    let response = match &parts[..] {
+                        [] => json!(message.content),
+                        [Part::Text { content }] => json!(content),
+                        parts => json!(parts),
+                    };
+                    parts = vec![Part::ToolCallResponse {
+                        id: message.tool_call_id,
+                        response,
+                    }];
+                } else if parts.is_empty() && !message.content.is_empty() {
+                    parts.push(Part::Text {
+                        content: message.content,
+                    });
+                }
+                parts.extend(message.calls.into_values().map(Part::ToolCall));
+                (!parts.is_empty() && !message.role.is_empty())
+                    .then(|| json!({"role": message.role, "parts": parts}))
+            })
+            .collect();
         if messages.is_empty() {
             return String::new();
         }
-        format!("[{}]", messages.join(","))
+        crate::json::canonical(&messages).unwrap_or_default()
     }
 }
-// encoding/json escapes HTML characters; the field order above is the struct order Go writes.
-fn go_json_value(v: &Value) -> String {
-    serde_json::to_string(v)
-        .unwrap_or_default()
-        .replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('&', "\\u0026")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029")
+
+/// A part of a message as the GenAI semantic conventions write it.
+#[derive(serde::Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Part<'a> {
+    Text {
+        #[serde(skip_serializing_if = "str::is_empty")]
+        content: &'a str,
+    },
+    Uri {
+        #[serde(skip_serializing_if = "str::is_empty")]
+        uri: &'a str,
+        modality: &'static str,
+    },
+    ToolCall(Call<'a>),
+    ToolCallResponse {
+        id: &'a str,
+        response: Value,
+    },
 }
+
+#[derive(Default, serde::Serialize)]
+struct Call<'a> {
+    #[serde(skip_serializing_if = "str::is_empty")]
+    id: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    name: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    arguments: &'a str,
+}
+
+/// `3.rest` as 3 and `rest`.
+fn indexed(field: &str) -> Option<(u32, &str)> {
+    let (index, rest) = field.split_once('.')?;
+    Some((index.parse().ok()?, rest))
+}
+
 pub struct CallData<'a> {
     pub project: &'a str,
     pub uuid: &'a str,

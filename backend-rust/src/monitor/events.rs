@@ -32,7 +32,7 @@ impl<'a> Events<'a> {
             return app.late_events.add(project, counts);
         }
         let rules = app.lookup().and_then(|db| rules(&db, project));
-        if matches!(&rules, Err(e) if e.2.is_some()) {
+        if matches!(&rules, Err(e) if e.is_transient()) {
             return app.late_events.add(project, counts);
         }
         report(rules.and_then(|rules| evaluate(app, project, rules, counts)));
@@ -43,7 +43,7 @@ static LATE: Signal = Signal(std::sync::Mutex::new(false), std::sync::Condvar::n
 
 fn report(result: Result<()>) {
     if let Err(e) = result {
-        monitoring::capture_error("failed to load event notification rules", &e.1)
+        monitoring::capture_error("failed to load event notification rules", &e.message())
     }
 }
 
@@ -155,9 +155,8 @@ fn evaluate(
             continue;
         }
         let (id,trace,span,stack,recorded,version,server,attributes)=store.query_row("SELECT id,trace_id,span_id,stack_trace,recorded_at,app_version,server_name,attributes FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT 1",telemetry::params![project,hash],
-        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_, crate::go_json::Column>(7).map(|c| c.0)?)))?;
+        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_, Value>(7)?)))?;
         drop(store);
-        let attributes = crate::go_json::sorted(attributes);
         let recorded = display_date(recorded);
         let owner = issues::owner(
             app,
@@ -167,7 +166,7 @@ fn evaluate(
         .unwrap_or_else(|e| {
             monitoring::capture_error(
                 &format!("failed to resolve the entity of exception {id} for a notification"),
-                &e.1,
+                &e.message(),
             );
             None
         })
@@ -294,7 +293,7 @@ fn alert(app: &App, project: &str, rule: &Rule, msg: Value) -> Result<()> {
             error,
         };
         if let Err(e) = history.record(app, project) {
-            monitoring::capture_error("failed to record fired notification", &e.1)
+            monitoring::capture_error("failed to record fired notification", &e.message())
         }
     } else {
         let mut db = app.db()?;

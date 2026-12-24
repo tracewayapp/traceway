@@ -400,16 +400,13 @@ impl Pipeline {
     }
 }
 
-/// The path of a page URL as url.Parse(raw).EscapedPath() reads it: its query and fragment would make
-/// every visit its own series.
+/// The path of a page URL. Its query and fragment would make every visit its own series.
 fn url_path(raw: &str) -> String {
-    use http1::url::{PATH, parse, unescape};
-    let (page, fragment) = raw.split_once('#').unwrap_or((raw, ""));
-    let path = parse(page.as_bytes(), false).map(|url| url.escaped_path());
-    if unescape(fragment.as_bytes(), PATH).is_none() {
-        return String::new();
+    let base = url::Url::parse("http://page.invalid").expect("a valid URL");
+    match base.join(raw) {
+        Ok(page) if !page.cannot_be_a_base() => page.path().to_owned(),
+        _ => String::new(),
     }
-    path.unwrap_or_default()
 }
 
 type Countries = maxminddb::Reader<Vec<u8>>;
@@ -642,7 +639,7 @@ fn store(app: &App, cells: HashMap<Key, Cell>, examples: Vec<Example>) -> Result
     drop(db);
     // The cells are stored: a registry that cannot be written now is written by a later flush.
     if let Err(e) = register(app, names) {
-        monitoring::capture_error("failed to auto-register OTLP metrics", &e.1)
+        monitoring::capture_error("failed to auto-register OTLP metrics", &e.message())
     }
     Ok(())
 }
@@ -784,7 +781,7 @@ pub fn start(app: &Arc<App>) {
     LazyLock::force(&COUNTRIES);
     let sync = |app: &App| {
         if let Some(Err(e)) = crate::unwind::tick(|| sync(app)) {
-            monitoring::capture_error("client metrics caps could not be shared", &e.1)
+            monitoring::capture_error("client metrics caps could not be shared", &e.message())
         }
     };
     sync(app);
@@ -795,7 +792,7 @@ pub fn start(app: &Arc<App>) {
             std::thread::sleep(period);
             let Some(app) = weak.upgrade() else { break };
             if let Some(Err(e)) = crate::unwind::tick(|| flush(&app)) {
-                monitoring::capture_error("client metrics flush failed", &e.1)
+                monitoring::capture_error("client metrics flush failed", &e.message())
             }
             sync(&app)
         }
@@ -805,23 +802,19 @@ pub fn start(app: &Arc<App>) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn page_paths_like_go() {
-        for (raw, want) in [
+    fn a_page_goes_by_its_path() {
+        for (page, path) in [
             ("https://x.io/items/1?secret=x#cart", "/items/1"),
-            ("https://x.io", ""),
+            ("https://x.io", "/"),
             ("/checkout?step=2", "/checkout"),
             ("https://x.io/a%20b", "/a%20b"),
             ("mailto:me@x.io", ""),
             ("https://x.io/café/a b", "/caf%C3%A9/a%20b"),
             ("https://x.io/a%2Fb", "/a%2Fb"),
-            ("https://x.io/a%2Fé", "/a/%C3%A9"),
             ("https://x.io/[id]", "/[id]"),
-            ("https://x.io/50%", ""),
-            ("https://x.io/a#%zz", ""),
             ("//x.io/a", "/a"),
-            ("a/b?c", "a/b"),
         ] {
-            assert_eq!(super::url_path(raw), want, "{raw}");
+            assert_eq!(super::url_path(page), path, "{page}");
         }
     }
 

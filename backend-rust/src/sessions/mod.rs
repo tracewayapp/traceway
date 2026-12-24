@@ -281,7 +281,7 @@ fn playback(p: &str, keys: Vec<String>, merge: bool) -> Value {
             break;
         }
         budget -= file.len();
-        let Ok(mut v) = crate::go_json::from_slice::<Value>(&file) else {
+        let Ok(mut v) = serde_json::from_slice::<Value>(&file) else {
             continue;
         };
         if v.is_array() {
@@ -381,7 +381,7 @@ fn reasons(db: &telemetry::Connection, p: &str) -> Result<Vec<Value>> {
 }
 fn session_row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
-    let mut v = json!({"id":s("id")?,"projectId":s("project_id")?,"startedAt":display_date(s("started_at")?),"duration":r.get::<_,i64>("duration")?,"clientIP":s("client_ip")?,"attributes":r.get::<_, crate::go_json::Column>("attributes").map(|c| c.0)?,"appVersion":s("app_version")?,"serverName":s("server_name")?,"hasRecording":false});
+    let mut v = json!({"id":s("id")?,"projectId":s("project_id")?,"startedAt":display_date(s("started_at")?),"duration":r.get::<_,i64>("duration")?,"clientIP":s("client_ip")?,"attributes":r.get::<_, Value>("attributes")?,"appVersion":s("app_version")?,"serverName":s("server_name")?,"hasRecording":false});
     if let Some(end) = r.get::<_, Option<String>>("ended_at")? {
         v["endedAt"] = json!(display_date(end))
     }

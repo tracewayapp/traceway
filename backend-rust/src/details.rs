@@ -187,7 +187,7 @@ impl Search {
 }
 fn run(r: &telemetry::Row, task: bool, detail: bool) -> telemetry::Result<Value> {
     let s = |name: &str| r.get::<_, String>(name);
-    let mut attrs: Value = r.get::<_, crate::go_json::Column>("attributes")?.0;
+    let mut attrs: Value = r.get::<_, Value>("attributes")?;
     if attrs == json!({}) {
         attrs = Value::Null
     }
@@ -460,7 +460,6 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         };
         let minutes = (to - from).num_milliseconds() as f64 / 60000.;
         result["stats"] = monitoring::spanned(name, &[], || stats(&db, &all, task, minutes))?;
-        crate::go_json::order(&mut result, &["data", "stats"]);
     }
     Ok(result)
 }
@@ -528,8 +527,7 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool, traced:
         let mut value = json!({"exceptionHash":r.get::<_,String>(0)?,"stackTrace":r.get::<_,String>(1)?,"recordedAt":date(&at)?.to_rfc3339_opts(SecondsFormat::Secs,true)});
         if r.get::<_, bool>(3)? {
             value["id"] = json!(r.get::<_, String>(5)?);
-            crate::go_json::order(&mut value, &["id"]);
-            let fields: Value = r.get::<_, crate::go_json::Column>(6)?.0;
+            let fields: Value = r.get::<_, Value>(6)?;
             if fields.as_object().is_some_and(|o| !o.is_empty()) {
                 value["attributes"] = fields
             }
@@ -548,17 +546,6 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool, traced:
     }
     let key = if task { "task" } else { "endpoint" };
     result[key] = row;
-    crate::go_json::order(
-        &mut result,
-        &[
-            key,
-            "spanGraphStatus",
-            "spans",
-            "hasSpans",
-            "exception",
-            "messages",
-        ],
-    );
     Ok(result)
 }
 
@@ -597,7 +584,7 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
     if !spans::valid_trace(&trace) {
         return Err(err(400, "Invalid traceId"));
     }
-    let at = if c.body.iter().all(u8::is_ascii_whitespace) && gobind::cut().is_none() {
+    let at = if c.body.iter().all(u8::is_ascii_whitespace) {
         None
     } else {
         gobind::bind(&c.body, "", &[("recordedAt", Go::Time)])
@@ -715,23 +702,6 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
                 node.as_object_mut().unwrap().extend(data)
             }
         }
-        crate::go_json::order(
-            node,
-            &[
-                "projectId",
-                "projectName",
-                "traceType",
-                "traceId",
-                "spanId",
-                "endpoint",
-                "task",
-                "aiTrace",
-                "spanGraphStatus",
-                "spans",
-                "exception",
-                "parentEntitySpanId",
-            ],
-        );
     }
     Ok(json!({"traceId":trace,"nodes":nodes}))
 }

@@ -24,7 +24,7 @@ pub fn over_limit(text: &str) -> bool {
 pub fn limited(e: &impl std::fmt::Display) -> bool {
     let text = e.to_string();
     let hit = over_limit(&text);
-    if hit && !http1::client().is_some_and(|c| c.gone()) {
+    if hit && !crate::http::scope::abandoned() {
         monitoring::capture_error("otel span graph read hit a limit", &text)
     }
     hit
@@ -119,7 +119,7 @@ impl<'a> Graphs<'a> {
                 } else {
                     self.remaining = self.remaining.saturating_sub(bytes);
                     if fields != "{}" && fields != "null" {
-                        s["attributes"] = crate::go_json::from_str(&fields).map_err(internal)?;
+                        s["attributes"] = serde_json::from_str(&fields).map_err(internal)?;
                     }
                 }
             }

@@ -42,8 +42,7 @@ fn definition(raw: Value) -> Result<Definition> {
     let mut def: Definition = if raw.is_null() {
         Definition::default()
     } else {
-        crate::go_json::from_value(raw)
-            .map_err(|_| validation("Invalid dashboard definition JSON."))?
+        serde_json::from_value(raw).map_err(|_| validation("Invalid dashboard definition JSON."))?
     };
     def.clean(true)?;
     Ok(def)
@@ -122,7 +121,7 @@ struct Board {
 // Go writes JSON as bytes, which SQLite stores as a BLOB even for a TEXT column.
 const COLUMNS: &str = "d.id,d.organization_id,d.name,d.description,d.template_key,d.created_at,d.updated_at,CAST(d.definition AS TEXT) AS definition";
 fn decode(r: &Row) -> rusqlite::Result<Board> {
-    let def: Definition = crate::go_json::from_str(&r.get::<_, String>(7)?)
+    let def: Definition = serde_json::from_str(&r.get::<_, String>(7)?)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     Ok(Board {
         id: r.get(0)?,
@@ -157,7 +156,7 @@ fn org_role(db: &Connection, org: i64, user: i64, write: bool) -> Result<String>
 }
 fn org_write(db: &Connection, org: i64, user: i64) -> Result<()> {
     org_role(db, org, user, true).map_err(|e| {
-        if e.0 == 404 {
+        if e.status() == 404 {
             err(404, "Organization not found")
         } else {
             e
@@ -207,7 +206,7 @@ fn project_boards(db: &Connection, p: &str) -> Result<Vec<Board>> {
     Ok(db.prepare(&format!("SELECT {COLUMNS} FROM dashboards d JOIN project_dashboards a ON a.dashboard_id=d.id WHERE a.project_id=? ORDER BY a.position,a.id"))?.query_map([p],decode)?.collect::<rusqlite::Result<_>>()?)
 }
 fn taken(db: &Connection, org: i64, name: &str, exclude: i64) -> Result<bool> {
-    let same = filters::folded(name);
+    let same = filters::same_name(name);
     Ok(db
         .prepare("SELECT name FROM dashboards WHERE organization_id=? AND id<>?")?
         .query_map(params![org, exclude], |r| r.get::<_, String>(0))?
@@ -320,7 +319,7 @@ fn install(db: &Connection, org: i64, user: i64, key: &str, project: &str) -> Re
         let suffix = format!(" {i}");
         name = stem.chars().take(100 - suffix.len()).collect::<String>() + &suffix;
     }
-    let mut def: Definition = crate::go_json::from_str(&data).map_err(internal)?;
+    let mut def: Definition = serde_json::from_str(&data).map_err(internal)?;
     def.clean(false)?;
     let mut board = Board {
         id: 0,
@@ -367,8 +366,7 @@ fn templates(db: &Connection, c: &Call) -> Result {
         {
             continue;
         }
-        let def: Definition =
-            crate::go_json::from_str(&r.get::<_, String>(4)?).map_err(internal)?;
+        let def: Definition = serde_json::from_str(&r.get::<_, String>(4)?).map_err(internal)?;
         items.push(json!({"key":key,"name":name,"description":desc,"category":cat,"widgetCount":def.widgets.len()}));
     }
     Ok(json!({"templates":items}))
@@ -437,7 +435,7 @@ fn import(
     let mut result = vec![];
     let mut updated = 0;
     for (i, doc) in docs.into_iter().enumerate() {
-        let numbered = |e: Error| validation(&format!("Dashboard {}: {}", i + 1, e.1));
+        let numbered = |e: Error| validation(&format!("Dashboard {}: {}", i + 1, e.message()));
         if !(0..=1).contains(&doc.schema_version) {
             return Err(numbered(validation(UNSUPPORTED)));
         }
@@ -446,10 +444,15 @@ fn import(
             schema_version: 1,
             widgets: doc.widgets,
         };
-        def.clean(true)
-            .map_err(|e| validation(&format!("Dashboard {}: {}", grafana::quote(&name), e.1)))?;
+        def.clean(true).map_err(|e| {
+            validation(&format!(
+                "Dashboard {}: {}",
+                grafana::quote(&name),
+                e.message()
+            ))
+        })?;
         let existing = if upsert {
-            let same = filters::folded(&name);
+            let same = filters::same_name(&name);
             library(db, org)?
                 .into_iter()
                 .find(|b| same.is_match(&b.name))
@@ -506,7 +509,9 @@ pub fn unscoped(app: &App, c: &Call, user: i64) -> bool {
     let applies = c.path == "dashboards" || c.path.ends_with("/install");
     owned
         && (!c.query.contains_key("projectId")
-            || !applies && account::access(app, c, user).is_err_and(|e| matches!(e.0, 400 | 403)))
+            || !applies
+                && account::access(app, c.project_id(), user)
+                    .is_err_and(|e| matches!(e.status(), 400 | 403)))
 }
 pub fn handle(
     db: &Connection,
@@ -528,7 +533,7 @@ pub fn handle(
                 .parse()
                 .map_err(|_| err(400, "organizationId query param is required"))?;
             org_role(db, org, user, false).map_err(|e| {
-                if e.0 == 404 {
+                if e.status() == 404 {
                     err(404, "Organization not found")
                 } else {
                     e
@@ -596,7 +601,7 @@ pub fn handle(
             ["dashboards"] | ["dashboards", "import", "grafana"] | ["dashboards", "import"],
         ) => {
             let raw: Value = parse(&c.body)?;
-            let req: Input = crate::go_json::from_value(raw.clone()).map_err(|_| invalid())?;
+            let req: Input = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
             let docs = match parts {
                 ["dashboards", "import"] => {
                     if raw.get("data").is_none() {
@@ -680,7 +685,7 @@ pub fn handle(
         ("GET", _) | (_, ["widgets", _, "star"]) | ("POST", ["copy"]) | ("DELETE", ["apply", _])
     );
     if let Err(e) = org_role(db, b.org, user, !read) {
-        if method == "DELETE" && tail.is_empty() && e.0 == 404 {
+        if method == "DELETE" && tail.is_empty() && e.status() == 404 {
             return Ok(json!({"deleted":true}));
         }
         return Err(e);

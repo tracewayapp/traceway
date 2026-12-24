@@ -1,4 +1,14 @@
 use super::*;
+use crate::http::{
+    body::{self, Pace},
+    extract::{self, Raw, bearer},
+    scope::blocking,
+};
+use axum::{
+    extract::{FromRequest, Path, State},
+    http::HeaderMap,
+    routing::post,
+};
 use base64::Engine;
 
 use subtle::ConstantTimeEq;
@@ -49,7 +59,7 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
                 }
                 match crate::unwind::tick(|| run_next(&app, &app.executor.owner, &harness)) {
                     Some(Ok(true)) => continue,
-                    Some(Err(e)) => monitoring::capture_error("browser check failed", &e.1),
+                    Some(Err(e)) => monitoring::capture_error("browser check failed", &e.message()),
                     _ => {}
                 }
                 std::thread::sleep(Duration::from_millis(200));
@@ -78,7 +88,7 @@ pub fn require_browser() -> Result<()> {
     }
     Ok(())
 }
-pub fn authorize(token: &str) -> Result<()> {
+fn authorize(token: &str) -> Result<()> {
     let secret = env::var("SYNTHETICS_RUNNER_SECRET").unwrap_or_default();
     if secret.is_empty() {
         return Err(err(
@@ -99,7 +109,7 @@ fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Value>> {
     let tx = db.transaction()?;
     let at = now();
     let candidates=tx.prepare("SELECT r.id,c.id,c.timeout_seconds,c.config FROM check_runs r JOIN synthetic_checks c ON c.id=r.check_id AND c.project_id=r.project_id WHERE r.status='queued' AND c.enabled=true AND r.expires_at>? AND r.check_type='browser' ORDER BY r.scheduled_for,r.id LIMIT ?")?
-        .query_map(params![at,limit],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_, crate::go_json::Column>(3).map(|c| c.0)?)))?
+        .query_map(params![at,limit],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_, Value>(3)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut jobs = vec![];
     for (run, id, timeout, cfg) in candidates {
@@ -111,13 +121,17 @@ fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Value>> {
     Ok(jobs)
 }
 
-pub async fn handle(
-    app: Arc<App>,
-    path: &str,
-    name: &str,
-    version: &str,
-    body: &[u8],
-) -> Result<Response> {
+pub fn routes() -> axum::Router<Arc<App>> {
+    axum::Router::new()
+        .route("/api/runners/poll", post(poll))
+        .route("/api/runners/results/{runId}", post(report))
+}
+
+/// The name a runner goes by, once it proved to know the shared secret and is on record as alive.
+async fn admit(app: &Arc<App>, headers: &HeaderMap) -> Result<String> {
+    authorize(bearer(headers))?;
+    let name = extract::text(headers, "x-traceway-runner-name");
+    let version = extract::text(headers, "x-traceway-runner-version");
     let name = match name.trim() {
         "" => "unnamed",
         other => other,
@@ -126,51 +140,68 @@ pub async fn handle(
     let version = version.to_string();
     let instance = app.clone();
     let runner = name.clone();
-    if let Err(e)=crate::blocking(move||->Result<()>{
+    if let Err(e)=blocking(move||->Result<()>{
         instance.db()?.execute("INSERT INTO synthetic_runners(name,version,first_seen_at,last_seen_at) VALUES(?,?,?3,?3)
         ON CONFLICT(name) DO UPDATE SET last_seen_at=excluded.last_seen_at,version=COALESCE(NULLIF(excluded.version,''),synthetic_runners.version)",params![runner,version,now()])?;
         Ok(())
     }).await?{
-        monitoring::capture_error("failed to register runner", &e.1);
+        monitoring::capture_error("failed to register runner", &e.message());
     }
-    if path == "runners/poll" {
-        if !remote() {
-            return Err(err(
-                403,
-                "This instance is not in remote browser mode (SYNTHETICS_BROWSER_MODE=remote).",
-            ));
-        }
-        let limit = if body.iter().all(u8::is_ascii_whitespace) {
-            1
-        } else {
-            gobind::bind(body, "runnerPollRequest", &[("maxJobs", gobind::Go::Int)])
-                .map_err(|_| invalid())?["maxJobs"]
-                .as_i64()
-                .unwrap_or_default()
-                .clamp(1, 5)
-        };
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
-        loop {
-            let instance = app.clone();
-            let owner = format!("runner:{name}");
-            let jobs = crate::blocking(move || claim(&instance, &owner, limit)).await??;
-            if !jobs.is_empty() || tokio::time::Instant::now() >= deadline {
-                return Ok(Json(json!({"jobs":jobs})).into_response());
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
+    Ok(name)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Poll {
+    max_jobs: i64,
+}
+
+/// Holds the request until there is work, or for 25 seconds.
+async fn poll(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    let name = admit(&app, request.headers()).await?;
+    let Raw(body) = Raw::from_request(request, &app).await?;
+    if !remote() {
+        return Err(err(
+            403,
+            "This instance is not in remote browser mode (SYNTHETICS_BROWSER_MODE=remote).",
+        ));
     }
-    let id = path
-        .strip_prefix("runners/results/")
-        .and_then(|id| id.parse::<i64>().ok())
-        .filter(|n| *n > 0)
-        .ok_or(err(400, "Invalid run id"))?;
-    let result: Report = parse(body)?;
+    let Poll { max_jobs } = match body.is_empty() {
+        true => Poll::default(),
+        false => extract::json(&body)?,
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+    loop {
+        let instance = app.clone();
+        let owner = format!("runner:{name}");
+        let limit = max_jobs.clamp(1, 5);
+        let jobs = blocking(move || claim(&instance, &owner, limit)).await??;
+        if !jobs.is_empty() || tokio::time::Instant::now() >= deadline {
+            return Ok(Json(json!({ "jobs": jobs })).into_response());
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Room for a screenshot in base64.
+const MAX_REPORT: usize = 6 << 20;
+
+async fn report(
+    State(app): State<Arc<App>>,
+    Path(run): Path<i64>,
+    request: Request,
+) -> Result<Response> {
+    let name = admit(&app, request.headers()).await?;
+    let body = body::read(request.into_body(), MAX_REPORT, Pace::DASHBOARD).await?;
+    if run <= 0 {
+        return Err(err(400, "Invalid run id"));
+    }
+    let result: Report = extract::json(&body)?;
     if !matches!(result.status.as_str(), "up" | "down") {
         return Err(validation("Status must be up or down."));
     }
-    let accepted = crate::blocking(move || submit(&app, &name, id, result)).await??;
-    Ok(Json(json!({"accepted":accepted})).into_response())
+    let accepted = blocking(move || submit(&app, &name, run, result)).await??;
+    Ok(Json(json!({ "accepted": accepted })).into_response())
 }
 
 #[derive(Default, Deserialize)]

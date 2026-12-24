@@ -4,8 +4,12 @@
 //! hooks, post-registration hooks, ingest permission & usage report hooks, alert hooks, startup and
 //! shutdown hooks, and custom `/api/*` routes — all compiled into one single Rust binary.
 use super::*;
-/// Go's `url.Parse`, for a decision that must not depend on how another parser normalizes a URL.
-pub use crate::http1::url as go_url;
+pub mod go_url;
+use crate::http::{
+    Bare,
+    endpoint::{Access, Agent, Role, Target},
+    extract::bearer,
+};
 use axum::http::HeaderMap;
 use std::cell::RefCell;
 use std::future::Future;
@@ -148,10 +152,10 @@ impl From<rusqlite::Error> for LimitError {
 
 impl From<Error> for LimitError {
     fn from(e: Error) -> Self {
-        if e.0 == 422 {
-            Self::Exceeded(e.1)
+        if e.status() == 422 {
+            Self::Exceeded(e.message().to_owned())
         } else {
-            Self::Internal(e.1)
+            Self::Internal(e.message().to_owned())
         }
     }
 }
@@ -286,10 +290,6 @@ pub(crate) fn pg_migrations() -> &'static [MigrationSet] {
     get().map_or(&[], |e| e.pg_migrations.as_slice())
 }
 
-pub(crate) fn has_routes() -> bool {
-    get().is_some_and(|e| e.route.is_some())
-}
-
 pub(crate) async fn handle_route(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let Some(handler) = get().and_then(|e| e.route.as_ref()) else {
         return Err(err(404, "Not found"));
@@ -385,7 +385,7 @@ fn run_alert_hook(tx: &Connection, hook: &AlertHook, alert: &Alert) -> Result<()
             Ok(()) => return Ok(()),
             Err(e) => e.to_string(),
         },
-        Some(Err(e)) => e.1.to_string(),
+        Some(Err(e)) => e.message().to_string(),
         None => "alert hook panicked".into(),
     };
     monitoring::capture_error(
@@ -567,26 +567,12 @@ impl Context {
     }
 
     fn identity(&self, headers: &HeaderMap) -> Result<auth::Identity> {
-        let token = headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .unwrap_or_default();
-        auth::identity(&self.0, token)
+        auth::identity(&self.0, bearer(headers))
     }
 
-    /// Reads the first JSON value the way Go's `json.Decoder` and gin's binder read it into a
-    /// struct: null leaves a field at its zero, keys match ignoring case, unpaired surrogates and
-    /// invalid UTF-8 become U+FFFD.
-    pub fn decode_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
-        decode(data)
-    }
-
-    /// `decode_json` that refuses anything after the value, like `json.Unmarshal`.
-    pub fn unmarshal_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
-        let readable = gobind::readable(data);
-        serde_json::from_slice::<serde::de::IgnoredAny>(readable.as_deref().unwrap_or(data))?;
-        decode(data)
+    /// Reads a JSON object, in which a `null` member is one the client left out.
+    pub fn decode_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
+        crate::http::extract::json(data)
     }
 
     /// Runs a write route agents may call: Go's agent gate in front of `handler`, and a row in
@@ -600,49 +586,25 @@ impl Context {
     where
         F: Future<Output = Result<Response>>,
     {
-        let user = self.identity(headers)?;
-        if user.kind == "session" {
-            return handler(user.into()).await;
-        }
-        if user.scope != "traceway:write" {
-            return Err(err(403, auth::SCOPE_REQUIRED));
-        }
-        let project = Uuid::parse_str(write.project)
-            .ok()
-            .filter(|v| !v.is_nil())
-            .ok_or_else(|| err(400, "projectId is required"))?
-            .to_string();
-        let (org, enabled) = {
-            let db = self.read()?;
-            let access = self
-                .check_project_access(&db, &project, user.id)?
-                .ok_or_else(|| err(403, "You do not have access to this project"))?;
-            let enabled: bool = db.query_row(
-                "SELECT agent_write_enabled FROM organizations WHERE id=?",
-                [access.organization_id],
-                |r| r.get(0),
-            )?;
-            (access.organization_id, enabled)
+        let target = Target {
+            method: write.method.into(),
+            route: write.route.into(),
+            path: write.path.into(),
+            project: Some(write.project.into()),
+            organization: Some(write.organization.to_string()),
         };
-        let answer = if write.organization != org {
-            Err(err(403, auth::OTHER_ORGANIZATION))
-        } else if !enabled {
-            Err(err(403, auth::AGENT_WRITES_OFF))
-        } else {
-            handler(user.clone().into()).await
+        let access = Access {
+            agent: Agent::Write,
+            role: Role::User,
         };
-        let status = match &answer {
-            Ok(r) => r.status().as_u16(),
-            Err(e) => e.0,
-        };
-        if let Err(e) = auth::record_agent_write(
-            &self.0,
-            &user,
-            (org, &project),
-            (write.method, write.route, write.path),
-            status,
-        ) {
-            monitoring::capture_error("failed to record agent write", &e.1);
+        let session = auth::admit(&self.0, bearer(headers), &target, access)?;
+        let answer = handler(session.user.clone().into()).await;
+        if session.agent_write {
+            let status = match &answer {
+                Ok(response) => response.status().as_u16(),
+                Err(error) => error.status(),
+            };
+            auth::record_agent_write(&self.0, &session, &target, status);
         }
         answer
     }
@@ -679,8 +641,7 @@ impl Context {
         max: u32,
         window: Duration,
     ) -> Result<()> {
-        self.0
-            .limit_key(format!("{ip} {bucket}"), max, window.as_secs().max(1))
+        self.0.limits.check(format!("{ip} {bucket}"), max, window)
     }
 
     /// Checks a per-user rate limit window.
@@ -691,11 +652,9 @@ impl Context {
         max: u32,
         window: Duration,
     ) -> Result<()> {
-        self.0.limit_key(
-            format!("u:{user_id} {bucket}"),
-            max,
-            window.as_secs().max(1),
-        )
+        self.0
+            .limits
+            .check(format!("u:{user_id} {bucket}"), max, window)
     }
 
     /// Verifies a Cloudflare Turnstile token if `TURNSTILE_SECRET_KEY` is configured.
@@ -817,19 +776,17 @@ impl Context {
         display_date(s)
     }
 
-    /// Marks a response so core's outer security-header wrapper does not alter its headers.
+    /// Leaves the headers of `res` as the extension set them, without the server's security headers.
     pub fn mark_bare(res: &mut Response) {
-        res.extensions_mut().insert(routes::Bare);
+        res.extensions_mut().insert(Bare);
     }
 
-    /// Returns the raw decoded path + raw query from core's HTTP/1 target (if present).
+    /// The path of `req` with its escapes decoded, unless they are not UTF-8, and its query as it
+    /// was sent.
     pub fn raw_target(req: &Request) -> Option<(String, String)> {
-        req.extensions().get::<http1::Target>().map(|t| {
-            (
-                String::from_utf8_lossy(&t.url.path).into_owned(),
-                String::from_utf8_lossy(&t.url.raw_query).into_owned(),
-            )
-        })
+        let path = percent_encoding::percent_decode_str(req.uri().path()).decode_utf8();
+        let query = req.uri().query().unwrap_or_default();
+        Some((path.ok()?.into_owned(), query.to_owned()))
     }
 
     /// Returns the core's `Error` constructors for extension handlers.
@@ -849,8 +806,9 @@ impl Context {
         internal(e)
     }
 
-    pub fn error_body(status: u16, body: Value) -> Error {
-        error_body(status, body)
+    /// An error answered with this JSON document instead of `{"error": message}`.
+    pub fn error_body(status: StatusCode, body: Value) -> Error {
+        Error::json(status, body)
     }
 }
 

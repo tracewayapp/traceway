@@ -51,7 +51,7 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result {
         })
     }
     for raw in &c.visitor_filters {
-        let mut f: Filter = crate::go_json::from_str(raw)
+        let mut f: Filter = serde_json::from_str(raw)
             .ok()
             .filter(|v: &Filter| !v.key.trim().is_empty())
             .ok_or_else(|| err(400, "Each filter needs an attribute key."))?;
@@ -114,7 +114,7 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result {
         let route = route.trim();
         let path = paths.entry(id).or_default();
         if !before && (needs || !filters.is_empty()) {
-            let attrs: Value = crate::go_json::from_str(&raw).map_err(internal)?;
+            let attrs: Value = serde_json::from_str(&raw).map_err(internal)?;
             for (i, f) in filters.iter().enumerate() {
                 let v = if f.key == "event.name" {
                     (!ev.is_empty()).then_some(ev.as_str())

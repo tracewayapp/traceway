@@ -79,7 +79,7 @@ impl<'de> Deserialize<'de> for Doc {
 impl Doc {
     /// The body's first value with every number as written, which serde only keeps as an f64.
     fn read(body: &[u8]) -> serde_json::Result<Doc> {
-        let parse = |b: &[u8]| Doc::deserialize(&mut crate::go_json::reader(b)?);
+        let parse = |b: &[u8]| Doc::deserialize(&mut serde_json::Deserializer::from_slice(b));
         let mut doc = parse(body).or_else(|e| {
             let readable = readable(body);
             match finite(readable.as_deref().unwrap_or(body)).or(readable) {
@@ -674,34 +674,6 @@ pub fn readable(body: &[u8]) -> Option<Vec<u8>> {
     }
     Some(out)
 }
-thread_local! {
-    static CUT: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) };
-}
-/// Runs a handler whose request body ended in `cut`, the error Go's body reader returned, and
-/// says whether the handler read as far as that error.
-pub fn with_cut<R>(cut: Option<String>, f: impl FnOnce() -> R) -> (R, bool) {
-    struct Clear;
-    impl Drop for Clear {
-        fn drop(&mut self) {
-            CUT.with(|c| c.borrow_mut().take());
-        }
-    }
-    CUT.with(|c| *c.borrow_mut() = cut.map(|s| (s, false)));
-    let clear = Clear;
-    let out = f();
-    let reached = CUT.with(|c| c.borrow().as_ref().is_some_and(|c| c.1));
-    drop(clear);
-    (out, reached)
-}
-/// The error the body ended in, for a handler that reads that far.
-pub fn cut() -> Option<String> {
-    CUT.with(|c| {
-        c.borrow_mut().as_mut().map(|c| {
-            c.1 = true;
-            c.0.clone()
-        })
-    })
-}
 pub fn bind(body: &[u8], name: &str, fields: Fields) -> Result {
     bind_as(body, name, name, &format!("controllers.{name}"), fields)
 }
@@ -779,7 +751,6 @@ pub fn unmarshal(raw: &[u8], path: &str, top: &str, fields: Fields) -> Checked {
 }
 pub fn bind_as(body: &[u8], name: &str, path: &str, top: &str, fields: Fields) -> Result {
     let doc = Doc::read(body).map_err(|_| match syntax(body) {
-        Some(m) if m == "EOF" || m == "unexpected EOF" => err(400, &cut().unwrap_or(m)),
         Some(m) => err(400, &m),
         None => invalid(),
     })?;
@@ -840,28 +811,12 @@ pub fn unescape(s: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
-/// gin's c.Data: the body with its Content-Type and, when it is not empty, an explicit Content-Length.
-pub fn data(status: u16, content_type: &str, body: impl Into<axum::body::Bytes>) -> Response {
-    let body: axum::body::Bytes = body.into();
-    let mut response = Response::new(axum::body::Body::from(body.clone()));
-    *response.status_mut() = StatusCode::from_u16(status).unwrap();
-    let headers = response.headers_mut();
-    headers.insert(
-        "content-type",
-        axum::http::HeaderValue::from_str(content_type).unwrap(),
-    );
-    if !body.is_empty() {
-        headers.insert("content-length", body.len().into());
-    }
-    response
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
     fn the_scanner_stops_where_go_does() {
         let scan = std::thread::Builder::new()
-            .stack_size(crate::STACK)
+            .stack_size(crate::server::STACK)
             .spawn(scan);
         scan.unwrap().join().unwrap();
     }

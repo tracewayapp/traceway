@@ -5,7 +5,7 @@ fn scalar(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Array(a) => format!("[{}]", a.iter().map(scalar).collect::<Vec<_>>().join(" ")),
-        Value::Number(n) => ingest::go_float(n.as_f64().unwrap_or_default()),
+        Value::Number(n) => ingest::float_text(n.as_f64().unwrap_or_default()),
         _ => v.to_string(),
     }
 }
@@ -66,7 +66,7 @@ pub fn record(
     if sid.is_nil() || raw.len() > 16384 {
         return Ok(());
     }
-    let Ok(steps) = crate::go_json::from_str::<Value>(raw) else {
+    let Ok(steps) = serde_json::from_str::<Value>(raw) else {
         return Ok(());
     };
     let id = field("traceway.trigger.id");

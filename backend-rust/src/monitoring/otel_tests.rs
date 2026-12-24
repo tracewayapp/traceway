@@ -110,13 +110,11 @@ fn spans_follow_gos_task_request_and_panic_rules() {
         .enable_all()
         .build()
         .unwrap();
-    let response = runtime.block_on(crate::recovered(scoped(Some(handler.clone()), async {
-        crate::blocking(|| -> axum::response::Response { panic!("handler failed") })
-            .await
-            .unwrap()
-    })));
-    assert_eq!(response.status(), 500);
-    assert_eq!(http_body::Body::size_hint(response.body()).exact(), Some(0));
+    let failing = crate::http::scope::blocking(|| panic!("handler failed"));
+    let answer = std::panic::AssertUnwindSafe(scoped(Some(handler.clone()), failing));
+    let answer: Result<crate::Result<()>, _> =
+        runtime.block_on(futures_util::FutureExt::catch_unwind(answer));
+    assert!(answer.is_err());
     respond(handler, 500, Some(0), false);
 
     let all = spans();

@@ -2,7 +2,7 @@ use super::*;
 
 pub fn methods(db: &Connection, user: i64) -> Result<Vec<Value>> {
     Ok(db.prepare("SELECT id,method_type,config,enabled,verified,created_at FROM user_contact_methods WHERE user_id=? ORDER BY id")?.query_map([user],|r|Ok(json!({
-        "id":r.get::<_,i64>(0)?,"userId":user,"methodType":r.get::<_,String>(1)?,"config":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"enabled":r.get::<_,bool>(3)?,"verified":r.get::<_,bool>(4)?,"createdAt":display_date(r.get(5)?)
+        "id":r.get::<_,i64>(0)?,"userId":user,"methodType":r.get::<_,String>(1)?,"config":r.get::<_, Value>(2)?,"enabled":r.get::<_,bool>(3)?,"verified":r.get::<_,bool>(4)?,"createdAt":display_date(r.get(5)?)
     })))?.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -132,7 +132,7 @@ pub fn handle(
     let raw = gobind::member(&c.body, "config");
     let given = raw
         .as_deref()
-        .map(|raw| crate::go_json::from_str::<Value>(raw).unwrap_or_default());
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap_or_default());
     let old = row.clone();
     if path_key.is_none() {
         if kind == "sms" && !sms::enabled() {

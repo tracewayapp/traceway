@@ -53,7 +53,7 @@ pub fn sample(t: i64, h: &Histogram) -> Value {
 }
 /// Go's FloatHistogram.String().
 pub(super) fn text(h: &Histogram) -> String {
-    use crate::ingest::go_float as g;
+    use crate::ingest::float_text as g;
     let mut out = format!("{{count:{}, sum:{}", g(h.count), g(h.total));
     for (lo, hi, n) in buckets(h) {
         let open = if lo < 0. { '[' } else { '(' };

@@ -267,10 +267,8 @@ fn inserts(batch: &ExportTraceServiceRequest) -> HashMap<u64, usize> {
         .collect()
 }
 
-// The JSON columns of a span are written as the Go server writes them: whoever queries the table
-// finds one shape, whichever server stored the span.
 fn column<T: serde::Serialize>(value: &T) -> Result<String> {
-    String::from_utf8(crate::go_json::encode(value).map_err(internal)?).map_err(internal)
+    crate::json::canonical(value).map_err(internal)
 }
 fn metadata(attributes: &[KeyValue], dropped: u32) -> Value {
     let mut out = json!({"attributes":ingest::typed_attrs(attributes)});
@@ -511,7 +509,7 @@ pub fn export(
     captures.commit(app, id);
     issue_events.publish(app, id);
     if let Err(e) = monitor::rules::ai(app, id, ai_calls) {
-        monitoring::capture_error("AI notification failed", &e.1)
+        monitoring::capture_error("AI notification failed", &e.message())
     }
     let mut reasons = vec![];
     if rejected > 0 {
@@ -936,7 +934,7 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         if fields.is_empty() {
             return Ok(json!({"attributes":{},"attributesOmitted":true}));
         }
-        let attributes: Value = crate::go_json::from_str(&fields).map_err(internal)?;
+        let attributes: Value = serde_json::from_str(&fields).map_err(internal)?;
         return Ok(json!({"attributes":attributes}));
     }
     let projects = app

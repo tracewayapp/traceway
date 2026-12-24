@@ -80,25 +80,10 @@ fn window(c: &Call) -> Result<chrono::Duration> {
     Ok(chrono::Duration::minutes(count * factor))
 }
 fn options(body: &[u8]) -> Result<Options> {
-    let mut values = crate::go_json::reader(body)
-        .map_err(|_| err(400, "Invalid embed options"))?
-        .into_iter::<Value>();
-    let Some(first) = values.next() else {
+    if body.trim_ascii().is_empty() {
         return Ok(Options::default());
-    };
-    let first = first.map_err(|_| err(400, "Invalid embed options"))?;
-    let opts = if first.is_null() {
-        None
-    } else {
-        Some(
-            crate::go_json::from_value::<Options>(first)
-                .map_err(|_| err(400, "Invalid embed options"))?,
-        )
-    };
-    if values.next().is_some() {
-        return Err(err(400, "Expected a single embed options object"));
     }
-    opts.ok_or_else(|| err(400, "Expected an embed options object"))
+    serde_json::from_slice(body).map_err(|_| err(400, "Invalid embed options"))
 }
 pub fn issue(app: &App, c: &Call, p: &Project, id: &str) -> Result {
     if p.readonly {
@@ -114,11 +99,7 @@ pub fn issue(app: &App, c: &Call, p: &Project, id: &str) -> Result {
         _ => return Err(validation("theme must be light or dark")),
     };
     if c.body.len() > 2048 {
-        // Go's decoder reads the 2 KB it may: a syntax error inside them is its answer.
-        return Err(match gobind::syntax(&c.body[..2048]) {
-            Some(e) if e != "unexpected EOF" => err(400, "Invalid embed options"),
-            _ => err(413, "Request body too large"),
-        });
+        return Err(err(413, "Request body too large"));
     }
     let opts = options(&c.body)?;
     let now = Utc::now();
@@ -192,7 +173,7 @@ pub fn issue(app: &App, c: &Call, p: &Project, id: &str) -> Result {
         "/embed/dashboard?dashboard={}{theme}#token={token}",
         claims.sub
     ));
-    Ok(crate::go_json::sorted(result))
+    Ok(result)
 }
 pub fn read(app: &App, c: &Call) -> Result {
     let parts = c.path.split('/').collect::<Vec<_>>();
@@ -281,16 +262,7 @@ pub fn read(app: &App, c: &Call) -> Result {
                     "complement" => v == true,
                     _ => false,
                 });
-                let mut source = Value::Object(std::mem::take(obj));
-                crate::go_json::order(
-                    &mut source,
-                    &["type", "aggregation", "groupBy", "label", "complement"],
-                );
-                *s = source;
             }
-        }
-        if w.config.get("sources").is_some() {
-            w.config = crate::go_json::sorted(std::mem::take(&mut w.config))
         }
     }
     let mut result = claims.expiry();

@@ -1,5 +1,11 @@
 use super::*;
+use axum::{extract::State, routing::post};
 use gobind::Go;
+use http::{
+    endpoint::{Role, allow},
+    extract::Body,
+    page::{self as paging, Paginated},
+};
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -49,18 +55,98 @@ impl Page {
         json!({"page":self.page,"pageSize":self.page_size,"total":count,"totalPages":count.div_ceil(self.page_size)})
     }
 }
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct RequestBody {
-    from_date: String,
-    to_date: String,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct List {
+    /// The beginning, when it is left out.
+    #[serde(default)]
+    from_date: DateTime<Utc>,
+    to_date: DateTime<Utc>,
+    #[serde(default)]
     search: String,
+    #[serde(default)]
     root_filter: String,
+    #[serde(default)]
     method_filter: String,
+    #[serde(default)]
     order_by: String,
+    #[serde(default)]
     sort_direction: String,
-    pagination: Page,
+    pagination: paging::Page,
 }
+
+pub fn routes() -> axum::Router<Arc<App>> {
+    use Role::Project;
+    axum::Router::new()
+        .route(
+            "/api/endpoints/grouped",
+            post(allow(Project, endpoints).agents_read()),
+        )
+        .route(
+            "/api/tasks/grouped",
+            post(allow(Project, tasks).agents_read()),
+        )
+}
+
+fn endpoints(
+    State(app): State<Arc<App>>,
+    project: account::Project,
+    Body(mut list): Body<List>,
+) -> Result<Json<Paginated<Value>>> {
+    list.method_filter = details::method(&list.method_filter)?;
+    let _failing = monitoring::error_context("error loading stats");
+    let _loading = monitoring::span("loading grouped endpoints");
+    list.read(&app, &project.id, false)
+}
+
+fn tasks(
+    State(app): State<Arc<App>>,
+    project: account::Project,
+    Body(mut list): Body<List>,
+) -> Result<Json<Paginated<Value>>> {
+    list.method_filter.clear();
+    let _failing = monitoring::error_context("error loading stats by name");
+    let _loading = monitoring::span("loading grouped tasks");
+    list.read(&app, &project.id, true)
+}
+
+impl List {
+    fn read(self, app: &App, project: &str, task: bool) -> Result<Json<Paginated<Value>>> {
+        let page = self.pagination.check()?;
+        let (table, column) = if task {
+            ("tasks_v2", "e.task_name")
+        } else {
+            ("endpoints_v2", "e.endpoint")
+        };
+        let mut scope = Scope::new(table, project, self.from_date, self.to_date);
+        scope.filter(column, &self.search, &self.root_filter, &self.method_filter);
+        let order = match self.order_by.as_str() {
+            known @ ("count" | "last_seen" | "p50_duration" | "p95_duration" | "avg_duration"
+            | "impact") => known,
+            "p99_duration" if !task => "p99_duration",
+            _ => "impact",
+        };
+        let db = app.view(None)?;
+        let ascending = self.sort_direction == "asc";
+        let (groups, mut count) = Stats::page(
+            &db,
+            task,
+            &scope,
+            order,
+            ascending,
+            page.offset(),
+            page.size(),
+        )?;
+        if cfg!(feature = "pgch") {
+            count = scope.count(&db, &format!("uniq({column})"))?
+        }
+        Ok(Json(Paginated {
+            data: groups.into_iter().map(|group| group.result(task)).collect(),
+            pagination: page.of(count),
+        }))
+    }
+}
+
 pub const SEARCH: gobind::Fields = &[
     ("fromDate", Go::Time),
     ("toDate", Go::Time),
@@ -489,73 +575,8 @@ pub fn worst(app: &App, project: &str, from: DateTime<Utc>, to: DateTime<Utc>) -
         }
         .result(false)
     });
-    let rows = rows.collect::<Vec<_>>();
-    Ok(if rows.is_empty() {
-        Value::Null
-    } else {
-        json!(rows)
-    })
+    Ok(rows.collect())
 }
-pub fn list(app: &App, c: &Call, id: &str) -> Result {
-    let task = c.path.starts_with("tasks");
-    let (name, fields) = if task {
-        ("TaskSearchRequest", &SEARCH[..7])
-    } else {
-        ("EndpointSearchRequest", SEARCH)
-    };
-    let mut q: RequestBody = gobind::read(&c.body, name, fields)?;
-    if !task {
-        q.method_filter = details::method(&q.method_filter)?
-    }
-    let offset = q.pagination.offset()?;
-    let (table, column) = if task {
-        ("tasks_v2", "e.task_name")
-    } else {
-        ("endpoints_v2", "e.endpoint")
-    };
-    let mut scope = Scope::new(table, id, date(&q.from_date)?, date(&q.to_date)?);
-    scope.filter(column, &q.search, &q.root_filter, &q.method_filter);
-    let order = match q.order_by.as_str() {
-        known @ ("count" | "last_seen" | "p50_duration" | "p95_duration" | "impact") => known,
-        "p99_duration" if !task => "p99_duration",
-        "avg_duration" if !task || cfg!(feature = "pgch") => "avg_duration",
-        // Only ClickHouse falls back to the impact of a task.
-        _ if task && !cfg!(feature = "pgch") => "count",
-        _ => "impact",
-    };
-    let db = app.view(None)?;
-    let _failing = monitoring::error_context(if task {
-        "error loading stats by name"
-    } else {
-        "error loading stats"
-    });
-    let loading = monitoring::span(if task {
-        "loading grouped tasks"
-    } else {
-        "loading grouped endpoints"
-    });
-    let size = q.pagination.page_size;
-    let ascending = q.sort_direction == "asc";
-    let (groups, mut count) = Stats::page(&db, task, &scope, order, ascending, offset, size)?;
-    if cfg!(feature = "pgch") {
-        count = scope.count(&db, &format!("uniq({column})"))?
-    }
-    drop(loading);
-    // Go returns a nil slice (JSON null) where its repository appended nothing: no groups at all, any empty
-    // page on ClickHouse, and for tasks also a page past the end (SQL-paged orders) or past the length
-    // (orders sorted in Go).
-    let sorted_in_go = matches!(order, "p50_duration" | "p95_duration" | "impact");
-    let null = count == 0
-        || (cfg!(feature = "pgch") && groups.is_empty())
-        || (task && (offset > count || (offset == count && !sorted_in_go)));
-    let items = groups
-        .into_iter()
-        .map(|g| g.result(task))
-        .collect::<Vec<_>>();
-    let items = if null { Value::Null } else { json!(items) };
-    Ok(json!({"data":items,"pagination":q.pagination.response(count)}))
-}
-
 #[cfg(test)]
 mod page_tests {
     use super::*;

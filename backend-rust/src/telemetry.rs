@@ -20,7 +20,7 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
 }
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub fn open_store(path: &str) -> anyhow::Result<Connection> {
-    super::connect(&file(path), true)
+    crate::database::connect(&file(path), true)
 }
 /// Opens further connections of the database for reads.
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
@@ -32,7 +32,7 @@ pub fn reader(
     Ok(move || {
         super::monitoring::sql::before_open();
         let db = Connection::open(&file)?;
-        super::telemetry_settings(&db)?;
+        crate::database::telemetry_settings(&db)?;
         // What must not wait for a writer must not be one.
         db.execute_batch("PRAGMA query_only=ON")?;
         super::monitoring::sql::hook(&db, true);
@@ -45,14 +45,14 @@ fn file(path: &str) -> String {
 }
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
-    super::migrate(db, "sqlite_telemetry", super::SQLITE_TELEMETRY)
+    crate::database::migrate(db, "sqlite_telemetry", super::SQLITE_TELEMETRY)
 }
 
 #[cfg(feature = "duckdb")]
 impl From<duckdb::Error> for super::Error {
     fn from(e: duckdb::Error) -> Self {
         super::monitoring::duck::failed(&e);
-        super::storage_error(e, &["out of memory", "could not set lock on file"])
+        super::Error::storage(e, &["out of memory", "could not set lock on file"])
     }
 }
 

@@ -33,9 +33,7 @@ pub fn row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     let n = |k: &str| r.get::<_, i64>(k);
     let f = |k: &str| r.get::<_, f64>(k);
-    let attrs = r
-        .get::<_, crate::go_json::Column>("attributes")
-        .map(|c| c.0)?;
+    let attrs = r.get::<_, Value>("attributes")?;
     let mut result = json!({"id":s("id")?,"projectId":s("project_id")?,
  "recordedAt":display_date(s("recorded_at")?),"duration":n("duration")?,"statusCode":n("status_code")?,
  "model":s("model")?,"responseModel":s("response_model")?,"provider":s("provider")?,"operation":s("operation")?,
@@ -57,7 +55,7 @@ pub fn row(r: &telemetry::Row) -> telemetry::Result<Value> {
 }
 fn payload(v: &Value) -> Option<Value> {
     let key = Some(text(v, "storageKey")).filter(|key| !key.is_empty())?;
-    crate::go_json::from_slice(&storage::read(key).ok()?).ok()
+    serde_json::from_slice(&storage::read(key).ok()?).ok()
 }
 fn one(app: &App, p: &str, c: &Call) -> Result {
     let id = Uuid::parse_str(&gobind::unescape(&c.path[10..]))
@@ -595,7 +593,6 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         let mut result = q.page(&db, &scope, &orders, row)?;
         let minutes = (to - from).num_milliseconds() as f64 / 60000.;
         result["stats"] = summary(&db, &scope, minutes)?;
-        crate::go_json::order(&mut result, &["data", "stats"]);
         return Ok(result);
     }
     let mut result = json!({"data":null,"pagination":null});

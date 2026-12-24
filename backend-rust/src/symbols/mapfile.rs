@@ -109,9 +109,7 @@ struct Offset {
 }
 
 fn parse(data: &[u8]) -> serde_json::Result<Map<'_>> {
-    let mut de = crate::go_json::reader(data)?;
-    let raw = Option::<Raw>::deserialize(&mut de)?.unwrap_or_default();
-    de.end()?;
+    let raw: Raw = serde_json::from_slice(data)?;
     let mut map = Map::default();
     if let Some(sections) = raw.sections {
         for section in sections {

@@ -160,12 +160,7 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
             }
             let schedules = tx
                 .prepare("SELECT id,definition FROM oncall_schedules WHERE organization_id=?")?
-                .query_map([org], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,
-                    ))
-                })?
+                .query_map([org], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Value>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for (key, mut def) in schedules {
                 let Some(layers) = def["layers"].as_array_mut() else {

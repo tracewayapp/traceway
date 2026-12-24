@@ -590,10 +590,15 @@ fn convert_panel(
             } else {
                 (query::validate_widget(q), "PromQL: ")
             };
-            checked.map_err(|e| err(e.0, e.1.strip_prefix(prefix).unwrap_or(&e.1)))
+            checked.map_err(|e| {
+                err(
+                    e.status(),
+                    e.message().strip_prefix(prefix).unwrap_or(&e.message()),
+                )
+            })
         };
         let mut result = problem(&expr);
-        if result.as_ref().is_err_and(|e| e.0 < 500) && expr.len() <= MAX_QUERY {
+        if result.as_ref().is_err_and(|e| e.status() < 500) && expr.len() <= MAX_QUERY {
             let (trimmed, dropped, pinned) = vars.rewrite(&expr);
             if (!dropped.is_empty() || !pinned.is_empty())
                 && trimmed.len() <= MAX_QUERY
@@ -619,8 +624,8 @@ fn convert_panel(
                 sources.push(source);
                 continue;
             }
-            Err(e) if e.0 >= 500 => return Err(e),
-            Err(e) => e.1,
+            Err(e) if e.status() >= 500 => return Err(e),
+            Err(e) => e.message().to_owned(),
         };
         if log {
             warnings.push(format!("Skipped a Loki query of {label}: {problem}."));
@@ -655,8 +660,7 @@ fn convert_panel(
         8.. => "md",
         _ => "sm",
     };
-    let mut config =
-        json!({"colSpan":span,"size":size,"sources":crate::go_json::sorted_all(json!(sources))});
+    let mut config = json!({"colSpan":span,"size":size,"sources":sources});
     let u = unit(field(&panel["fieldConfig"]["defaults"], "unit"));
     if !u.is_empty() {
         config["unit"] = json!(u)
@@ -709,14 +713,24 @@ pub(super) fn convert(
             def.widgets.push(w);
         }
     }
-    let refused = |message: &str| error_body(422, json!({"error": message, "warnings": warnings}));
+    let refused = |message: &str| {
+        Error::json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": message, "warnings": warnings}),
+        )
+    };
     if def.widgets.is_empty() {
         return Err(refused(
             "No panels could be converted from this Grafana dashboard.",
         ));
     }
-    def.clean(true)
-        .map_err(|e| if e.0 == 422 { refused(&e.1) } else { e })?;
+    def.clean(true).map_err(|e| {
+        if e.status() == 422 {
+            refused(&e.message())
+        } else {
+            e
+        }
+    })?;
     let mut name = field(root, "title")
         .trim()
         .chars()

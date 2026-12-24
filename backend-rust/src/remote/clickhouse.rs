@@ -624,7 +624,7 @@ impl Store {
                 Value::Null => row.extend(b"\\N"),
                 Value::Integer(n) if *field == "stack_hash" => write!(row, "{}", n as u64).unwrap(),
                 Value::Text(s) if *field == "stack" => {
-                    let values: Vec<String> = crate::go_json::from_str(&s).map_err(failure)?;
+                    let values: Vec<String> = serde_json::from_str(&s).map_err(failure)?;
                     row.push(b'[');
                     for (i, v) in values.iter().enumerate() {
                         if i > 0 {
@@ -653,7 +653,7 @@ impl Store {
                         ) =>
                 {
                     let map: BTreeMap<String, String> =
-                        crate::go_json::from_str(&s).map_err(failure)?;
+                        serde_json::from_str(&s).map_err(failure)?;
                     row.push(b'{');
                     for (i, (k, v)) in map.iter().enumerate() {
                         if i > 0 {
@@ -699,7 +699,7 @@ impl Store {
     /// A read of the server, held to its limit.
     pub fn read(&self, sql: &str, args: Vec<Value>) -> Result<Stream> {
         // Nobody waits for the rest of a page whose reader hung up.
-        if crate::http1::client().is_some_and(|c| c.gone()) {
+        if crate::http::scope::abandoned() {
             return Err(failure("context canceled"));
         }
         self.stream(sql, args, Some(self.left()?))
@@ -726,7 +726,7 @@ impl Store {
         if !stream.fill()? {
             return Err(failure("missing metadata"));
         }
-        stream.names = Arc::new(crate::go_json::from_slice(&stream.line).map_err(failure)?);
+        stream.names = Arc::new(serde_json::from_slice(&stream.line).map_err(failure)?);
         Ok(stream)
     }
 }
@@ -1019,7 +1019,7 @@ mod tests {
                 .command("SELECT 1")
                 .unwrap_err();
             server.join().unwrap();
-            crate::Error::from(error).2.is_some()
+            crate::Error::from(error).is_transient()
         };
         assert!(classify(
             "500 Internal Server Error",
@@ -1069,7 +1069,7 @@ mod tests {
         let url = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);
         let refused = store(&url).command("SELECT 1").unwrap_err();
-        assert!(crate::Error::from(refused).2.is_some());
+        assert!(crate::Error::from(refused).is_transient());
         assert_eq!(
             exception_code(None, "Code: 209. DB::NetException: Timeout"),
             Some(209)

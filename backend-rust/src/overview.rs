@@ -107,7 +107,7 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
     }
     #[cfg(feature = "duckdb")]
     {
-        let path = crate::sqlite_path();
+        let path = crate::server::sqlite_path();
         let dbfile = format!(
             "{}_telemetry.duckdb",
             path.strip_suffix(".db").unwrap_or(&path)
@@ -219,80 +219,6 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         data["slo"]["lastTick"] = tick.unwrap_or(Value::Null);
     }
     data["clientMetrics"] = app.client_metrics.guard().health();
-    use crate::go_json::order;
-    order(
-        &mut data,
-        &[
-            "chReachable",
-            "chUptimeSec",
-            "partsCount",
-            "partsByTable",
-            "activeMerges",
-            "longestMergeSec",
-            "errorsRecent",
-            "memoryUsageBytes",
-            "memoryTotalBytes",
-            "telemetryBackend",
-            "droppedRows",
-            "droppedRowsTotal",
-            "insertFailures",
-            "ingestRejected",
-            "spanPartitionTimeFallbacks",
-            "engine",
-            "outbox",
-            "synthetics",
-            "slo",
-            "clientMetrics",
-        ],
-    );
-    if let Some(outbox) = data.get_mut("outbox") {
-        order(
-            outbox,
-            &[
-                "pending",
-                "sending",
-                "oldestPendingAgeSec",
-                "failedRows",
-                "sentTotal",
-                "terminalFailuresTotal",
-            ],
-        );
-    }
-    if let Some(synthetics) = data.get_mut("synthetics") {
-        order(
-            synthetics,
-            &[
-                "browserMode",
-                "queuedRuns",
-                "claimedRuns",
-                "oldestQueuedAgeSec",
-                "checksDown",
-                "runnersOnline",
-                "executedTotal",
-                "missedTotal",
-            ],
-        );
-    }
-    if let Some(slo) = data.get_mut("slo") {
-        order(
-            slo,
-            &[
-                "computedTotal",
-                "errorsTotal",
-                "timeoutsTotal",
-                "lastTickAt",
-                "runningForSec",
-                "ownedShards",
-                "instances",
-                "lastTick",
-                "freshness",
-            ],
-        );
-        order(
-            &mut slo["freshness"],
-            &["enabled", "stale", "maxStalenessSec", "backfillPending"],
-        );
-    }
     Ok((status, Json(data)))
 }
 pub fn home(app: &App, p: &str) -> Result {
@@ -313,7 +239,8 @@ pub fn home(app: &App, p: &str) -> Result {
     let endpoints = monitoring::spanned("loading worst endpoints", &[], || {
         groups::worst(app, p, from, to)
     })?;
-    let mut has_data = recent.as_array().is_some_and(|r| !r.is_empty()) || !endpoints.is_null();
+    let any = |list: &Value| list.as_array().is_some_and(|items| !items.is_empty());
+    let mut has_data = any(&recent) || any(&endpoints);
     if !has_data {
         let _checking = monitoring::span("checking project data");
         let created=app.read()?.query_row("SELECT o.created_at FROM organizations o JOIN projects p ON p.organization_id=o.id WHERE p.id=?",[p],|r|r.get::<_,String>(0))?;
@@ -323,7 +250,7 @@ pub fn home(app: &App, p: &str) -> Result {
             has_data = stored(app, p, to).unwrap_or_else(|e| {
                 monitoring::capture_error(
                     &format!("dashboard overview: checking whether project {p} has data"),
-                    &e.1,
+                    &e.message(),
                 );
                 true
             });
@@ -655,7 +582,7 @@ pub fn incidents(app: &App, c: &Call, user: i64) -> Result<()> {
     if c.method != "POST" || !member {
         return Ok(());
     }
-    let input: Value = decode(&c.body).map_err(|_| invalid())?;
+    let input: Value = parse(&c.body)?;
     if !(input.is_object() || input.is_null()) {
         return Err(invalid());
     }
@@ -703,7 +630,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
                 Err(e) => {
                     monitoring::capture_error(
                         &format!("failed to load server metrics for project {p}"),
-                        &e.1,
+                        &e.message(),
                     );
                     partial = true
                 }
@@ -715,7 +642,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         return Ok(json!({"partial":partial,"refreshedAt":now,"servers":data}));
     }
     use monitor::paging::{instant, string, zero};
-    let input: Value = decode(&c.body).map_err(|_| invalid())?;
+    let input: Value = parse(&c.body)?;
     if !(input.is_object() || input.is_null()) {
         return Err(invalid());
     }
@@ -763,9 +690,12 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
                     data.push(item)
                 }
             }
-            Err(e) if e.0 < 500 => return Err(e),
+            Err(e) if e.status() < 500 => return Err(e),
             Err(e) => {
-                monitoring::capture_error(&format!("failed to load issues for project {p}"), &e.1);
+                monitoring::capture_error(
+                    &format!("failed to load issues for project {p}"),
+                    &e.message(),
+                );
                 partial = true
             }
         }
@@ -815,7 +745,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
             Err(e) => {
                 monitoring::capture_error(
                     &format!("failed to load issue trends for project {p}"),
-                    &e.1,
+                    &e.message(),
                 );
                 partial = true
             }
@@ -881,7 +811,7 @@ fn servers(
     ])?;
     let mut hosts = BTreeMap::<String, Host>::new();
     while let Some(row) = rows.next()? {
-        let tags: Value = row.get::<_, crate::go_json::Column>(2)?.0;
+        let tags: Value = row.get::<_, Value>(2)?;
         let server = field(&tags, "server_name");
         if server.is_empty() {
             continue;

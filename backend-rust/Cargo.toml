@@ -15,7 +15,11 @@ hmac = "0.12"
 reqwest = {version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls", "socks", "stream"]}
 base64 = "0.22"
 anyhow = "1"
-axum = { version = "0.8", features = ["multipart"] }
+axum = { version = "0.8", default-features = false, features = ["json", "matched-path", "original-uri", "query", "tokio", "http1"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["server-graceful", "tokio"] }
+percent-encoding = "2"
+socket2 = "0.6"
 bcrypt = "0.17"
 chrono = { version = "0.4", features = ["serde"] }
 flate2 = "1"
@@ -49,10 +53,13 @@ serde_yaml_ng = "0.10.0"
 indexmap = "2"
 rusty-s3 = { version = "0.12.0", default-features = false, features = ["rustcrypto"] }
 tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "cors"] }
 ruzstd = "0.8"
-matchit = "0.8.4"
 memchr = "2"
 maxminddb = "0.34"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 
 [workspace]
 members = ["cli"]
@@ -65,11 +72,6 @@ mimalloc = { version = "0.1.52", default-features = false }
 [features]
 pgch = ["dep:libpq", "dep:lz4_flex"]
 duckdb = ["dep:duckdb"]
-
-# frontend::redirect builds a Location header with the control bytes Go's http.Redirect sends;
-# http checks such a value only under debug assertions, so debug and test builds keep them off there.
-[profile.dev.package.http]
-debug-assertions = false
 
 # Line tables let self-monitoring report the file and line of each frame, as Go's stacks do.
 [profile.release.package.traceway-rust]

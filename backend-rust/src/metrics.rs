@@ -96,7 +96,10 @@ pub fn query(app: &App, c: &Call, id: &str) -> Result {
 /// distribution, as Go does.
 pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
     run(app, id, body, hidden).map_err(|e| {
-        if hidden && e.0 == 422 && !e.1.contains(" needs a distribution metric, and ") {
+        if hidden
+            && e.status() == 422
+            && !e.message().contains(" needs a distribution metric, and ")
+        {
             validation("This widget's query could not be evaluated.")
         } else {
             e
@@ -183,10 +186,12 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
                 )?);
                 continue;
             }
-            results.push(
-                query::widget(&db, id, &item.query, options)
-                    .map_err(|e| if e.0 == 503 { Error(504, e.1, e.2) } else { e })?,
-            );
+            results.push(query::widget(&db, id, &item.query, options).map_err(
+                |e| match e.status() {
+                    503 => e.with_status(StatusCode::GATEWAY_TIMEOUT),
+                    _ => e,
+                },
+            )?);
             continue;
         }
         if item.name.is_empty() {
@@ -228,7 +233,7 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
             }
             results.push(
                 histogram::query(&db, id, &q, item, interval, &unit, deadline)
-                    .map_err(|e| overdue(e, deadline, too_slow()))?,
+                    .map_err(|e| e.or_overdue(deadline, too_slow()))?,
             );
             continue;
         }
@@ -333,7 +338,7 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
         let sql = format!(
             "SELECT {bucket} AS bucket,{group} AS label,{agg} FROM {source} GROUP BY label,bucket ORDER BY label,bucket LIMIT 402000"
         );
-        let unread = |e: telemetry::Error| overdue(e.into(), deadline, too_slow());
+        let unread = |e: telemetry::Error| Error::from(e).or_overdue(deadline, too_slow());
         let mut stmt = db.prepare_cached(&sql).map_err(unread)?;
         let mut rows = stmt.query(params_from_iter(args)).map_err(unread)?;
         let mut series: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -417,7 +422,7 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
         let mut stmt = db.prepare("SELECT name,groupUniqArrayArray(mapKeys(tags)) FROM metric_points WHERE project_id=? AND recorded_at>=? AND recorded_at<=? GROUP BY name")?;
         let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
         while let Some(row) = rows.next()? {
-            let keys: Value = row.get::<_, crate::go_json::Column>(1)?.0;
+            let keys: Value = row.get::<_, Value>(1)?;
             let keys = keys.as_array().into_iter().flatten();
             names.insert(
                 row.get(0)?,
@@ -433,7 +438,7 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
         let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
         while let Some(row) = rows.next()? {
             let metric: String = row.get(0)?;
-            let fields: Value = row.get::<_, crate::go_json::Column>(1)?.0;
+            let fields: Value = row.get::<_, Value>(1)?;
             if tags || instances {
                 if (instances || name == metric)
                     && let Some(v) = fields[key].as_str()
@@ -468,7 +473,7 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
         }
         monitoring::capture_error(
             &format!("failed to discover distribution metrics for project {id}"),
-            &e.1,
+            &e.message(),
         )
     }
     drop(discovering);
@@ -524,7 +529,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
             Ok(response) => response,
             Err(e) => {
                 let context = format!("failed to discover metrics for project {id}");
-                monitoring::capture_error(&context, &e.1);
+                monitoring::capture_error(&context, &e.message());
                 continue;
             }
         };
@@ -537,7 +542,6 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
             // Go reads the stores here, not the registry: only a distribution has a type.
             if m["metricType"] == "histogram" {
                 entry["metricType"] = json!("histogram");
-                crate::go_json::order(entry, &["name", "tagKeys", "metricType"]);
             }
         }
     }
@@ -609,7 +613,7 @@ pub fn exemplars(app: &App, c: &Call, id: &str) -> Result {
     let mut rows = stmt.query(params_from_iter(args))?;
     let mut items = vec![];
     while let Some(row) = rows.next()? {
-        let mut item = json!({"name":req.name,"recordedAt":display_date(row.get(0)?),"dims":row.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,"value":row.get::<_,f64>(2)?,"sessionId":row.get::<_,String>(3)?});
+        let mut item = json!({"name":req.name,"recordedAt":display_date(row.get(0)?),"dims":row.get::<_, Value>(1)?,"value":row.get::<_,f64>(2)?,"sessionId":row.get::<_,String>(3)?});
         let target: String = row.get(4)?;
         if !target.is_empty() {
             item["target"] = json!(target)
@@ -640,9 +644,12 @@ mod tests {
         );
         assert!(timed_out(Instant::now() + TIMEOUT).is_ok());
         let late = timed_out(Instant::now() - Duration::from_secs(1)).unwrap_err();
-        assert_eq!(late.0, 504);
-        let failed = |until| overdue(err(500, "code: 159"), until, too_slow());
-        assert_eq!(failed(Instant::now() - Duration::from_secs(1)).1, late.1);
-        assert_eq!(failed(Instant::now() + TIMEOUT).0, 500);
+        assert_eq!(late.status(), 504);
+        let failed = |until| err(500, "code: 159").or_overdue(until, too_slow());
+        assert_eq!(
+            failed(Instant::now() - Duration::from_secs(1)).message(),
+            late.message()
+        );
+        assert_eq!(failed(Instant::now() + TIMEOUT).status(), 500);
     }
 }

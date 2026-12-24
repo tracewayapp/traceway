@@ -1121,7 +1121,7 @@ mod tests {
     use super::*;
 
     fn refused(query: &str) -> String {
-        check(query).err().map(|e| e.1).unwrap_or_default()
+        check(query).map_or_else(|e| e.message().to_owned(), |_| String::new())
     }
 
     #[test]

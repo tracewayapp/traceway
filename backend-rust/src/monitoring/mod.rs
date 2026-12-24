@@ -25,8 +25,8 @@ pub use otel::{Task, log_fields};
 /// log names it when it was a request.
 pub fn record_error(message: &str) {
     let message = otel::in_context(message);
-    if let Some(client) = http1::client() {
-        client.failed(Some(message.clone()));
+    if let Some(request) = crate::http::scope::Scope::current() {
+        request.fail(message.clone());
     }
     otel::record_error(message)
 }
@@ -128,14 +128,9 @@ impl Reporter {
         }
         let route = if let Some(route) = crate::ext::monitored_route(method, path) {
             route.to_owned()
-        } else if path.starts_with("/api/") {
-            format!("/api{}", routes::pattern(method, &path[4..])?)
-        } else if matches!(path, "/health" | "/version" | "/mcp" | "/mcp/write")
-            || routes::cors(path).is_some()
-        {
-            path.to_owned()
         } else {
-            return None;
+            // Neither an unknown path nor a file of the dashboard is worth a span.
+            crate::http::endpoint::route_of(req)?
         };
         let header = |k: &str| {
             req.headers()

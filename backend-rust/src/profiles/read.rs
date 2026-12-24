@@ -285,7 +285,7 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
             }
             continue;
         }
-        let attrs: Value = row.get::<_, crate::go_json::Column>(5)?.0;
+        let attrs: Value = row.get::<_, Value>(5)?;
         if op == "labels" {
             for key in &allowed {
                 let value = text(&attrs, key);
@@ -314,7 +314,7 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
                     continue;
                 }
             }
-            let frames: Value = row.get::<_, crate::go_json::Column>(8)?.0;
+            let frames: Value = row.get::<_, Value>(8)?;
             let sum = stacks
                 .entry(serde_json::from_value(frames).map_err(internal)?)
                 .or_default();

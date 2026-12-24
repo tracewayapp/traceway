@@ -108,12 +108,11 @@ impl<T: Session> Pool<T> {
             let left = self.patience.saturating_sub(started.elapsed());
             if left.is_zero() {
                 self.waited(started);
-                let mut e = internal(format!(
+                return Err(internal(format!(
                     "no database session was free for {:?}",
                     self.patience
-                ));
-                e.2 = Some(2);
-                return Err(e);
+                ))
+                .retry_after(2));
             }
             waited = true;
             state = self

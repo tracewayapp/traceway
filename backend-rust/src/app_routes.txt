@@ -16,7 +16,6 @@ Write/Admin DELETE /api/organizations/:organizationId/teams/:teamId
 Dashboard/User DELETE /api/personal-access-tokens/:id
 Dashboard/Write DELETE /api/post-mortems/:id
 Dashboard/Write DELETE /api/projects
-Dashboard/Write DELETE /api/saved-filters/:id
 Dashboard/Write DELETE /api/sdk-config/captures/:id
 Write/Write DELETE /api/sdk-config/rules/:id
 Write/Write DELETE /api/slos/:id
@@ -97,7 +96,6 @@ Read/Project GET /api/prometheus/:projectId/api/v1/query_exemplars
 Read/Project GET /api/prometheus/:projectId/api/v1/query_range
 Read/Project GET /api/prometheus/:projectId/api/v1/series
 Read/Project GET /api/prometheus/:projectId/api/v1/status/buildinfo
-Dashboard/Project GET /api/saved-filters
 Dashboard/Project GET /api/sdk-config/captures
 Read/Project GET /api/sdk-config/rules
 Dashboard/Project GET /api/sessions/:sessionId/recording
@@ -142,7 +140,6 @@ Read/Project POST /api/endpoints
 Read/Project POST /api/endpoints/:endpointId
 Read/Project POST /api/endpoints/chart
 Read/Project POST /api/endpoints/endpoint
-Read/Project POST /api/endpoints/grouped
 Write/Write POST /api/endpoints/slow
 Read/Project POST /api/exception-stack-traces
 Read/Project POST /api/exception-stack-traces/:hash
@@ -209,7 +206,6 @@ Read/Project POST /api/prometheus/:projectId/api/v1/query
 Read/Project POST /api/prometheus/:projectId/api/v1/query_exemplars
 Read/Project POST /api/prometheus/:projectId/api/v1/query_range
 Read/Project POST /api/prometheus/:projectId/api/v1/series
-Dashboard/Write POST /api/saved-filters
 Dashboard/Write POST /api/sdk-config/captures
 Read/Project POST /api/sdk-config/preview
 Write/Write POST /api/sdk-config/rules
@@ -232,7 +228,6 @@ Read/Project POST /api/synthetics/checks/:id/series
 Read/Project POST /api/synthetics/overview
 Read/Project POST /api/tasks
 Read/Project POST /api/tasks/:taskId
-Read/Project POST /api/tasks/grouped
 Read/Project POST /api/tasks/task
 Write/User PUT /api/contact-methods/:id
 Dashboard/User PUT /api/dashboards/:id
@@ -259,7 +254,6 @@ Write/Admin PUT /api/organizations/:organizationId/teams/:teamId/members
 Write/Admin PUT /api/organizations/:organizationId/teams/:teamId/projects
 Write/Write PUT /api/post-mortems/:id
 Dashboard/Write PUT /api/projects
-Dashboard/Write PUT /api/saved-filters/:id
 Write/Write PUT /api/sdk-config/rules/:id
 Write/Write PUT /api/sdk-config/rules/reorder
 Write/Write PUT /api/slos/:id

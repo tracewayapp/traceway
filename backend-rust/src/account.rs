@@ -21,17 +21,13 @@ fn effective(role: String, override_role: Option<String>) -> String {
         override_role.unwrap_or(role)
     }
 }
-pub fn access(app: &App, c: &Call, user: i64) -> Result<Project> {
-    if let Some(p) = &c.project {
-        return Ok(p.clone());
-    }
-    let id = Uuid::parse_str(
-        query::route(&c.path).map_or_else(|| get(&c.query, "projectId"), |(id, _, _)| id),
-    )
-    .ok()
-    .filter(|v| !v.is_nil())
-    .ok_or(err(400, ""))?
-    .to_string();
+/// The project a request names, as far as `user` may see it.
+pub fn access(app: &App, project: Option<&str>, user: i64) -> Result<Project> {
+    let id = project
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .filter(|id| !id.is_nil())
+        .ok_or_else(|| err(400, "projectId is required"))?
+        .to_string();
     app.read()?
         .query_row(
             &format!("SELECT p.organization_id,m.role,r.role {MEMBERSHIP} AND p.id=?"),
@@ -54,7 +50,7 @@ pub fn projects(db: &Connection, user: i64, url: &str) -> Result<Vec<Value>> {
     let rows=stmt.query_map([user],|r|{
         let role=effective(r.get("membership")?,r.get("override_role")?);
         let text=|col:&str|r.get::<_,String>(col);
-        let list=|col:&str|r.get::<_, crate::go_json::Column>(col).map(|c| c.0);
+        let list=|col:&str|r.get::<_, Value>(col);
         let readonly=role=="readonly";
         let mut row=json!({"id":text("id")?,"name":text("name")?,
             "token":if readonly{"read-only-hidden-token".into()}else{text("token")?},"framework":text("framework")?,

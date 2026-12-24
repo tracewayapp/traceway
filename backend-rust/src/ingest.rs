@@ -1,3 +1,5 @@
+mod receive;
+
 use super::*;
 use opentelemetry_proto::tonic::{
     collector::{
@@ -7,6 +9,7 @@ use opentelemetry_proto::tonic::{
     common::v1::{AnyValue, KeyValue, any_value::Value as Field},
     metrics::v1::{metric::Data, number_data_point::Value as Number},
 };
+pub use receive::{Received, Signal, authorized, routes};
 use std::collections::BTreeMap;
 
 // Go writes the OTLP answer itself, so the content type carries no charset.
@@ -20,10 +23,10 @@ fn plain(mut answer: Response, protobuf: bool) -> Response {
     }
     answer
 }
-fn decode<T: prost::Message + Default>(data: &[u8], c: &Call) -> Result<T> {
-    let (schema, hex_ids) = match c.path.as_str() {
-        "otel/v1/traces" => (&protowire::TRACES, true),
-        "otel/v1/logs" => (&protowire::LOGS, true),
+fn decode<T: prost::Message + Default>(data: &[u8], c: &Received) -> Result<T> {
+    let (schema, hex_ids) = match c.signal {
+        Signal::Traces => (&protowire::TRACES, true),
+        Signal::Logs => (&protowire::LOGS, true),
         _ => (&protowire::METRICS, false),
     };
     let fail = |e: &str| err(400, &format!("failed to unmarshal protobuf: {e}"));
@@ -67,14 +70,14 @@ pub fn authorize(app: &App, token: &str, asked: Instant) -> Result<Project> {
 }
 /// A store that is briefly unavailable answers 503, which exporters retry and a 500 they do not.
 fn retryable(e: Error) -> Error {
-    if e.0 == 500 && e.2.is_some() {
-        Error(503, String::new(), e.2)
+    if e.status() == 500 && e.is_transient() {
+        e.with_status(StatusCode::SERVICE_UNAVAILABLE)
     } else {
         e
     }
 }
-pub fn export(app: &App, c: &Call) -> Result<Response> {
-    let project = c.ingest_project.as_ref().ok_or(err(401, ""))?;
+pub fn export(app: &App, c: &Received) -> Result<Response> {
+    let project = &c.project;
     let Project {
         id,
         symbols: enabled,
@@ -82,37 +85,15 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         org,
     } = project;
     let _ingesting = monitoring::ingesting();
-    let limit = if *client && c.path.ends_with("/metrics") {
-        65536
-    } else if matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest") {
-        app.report_limit
-    } else {
-        10 * 1024 * 1024
+    let limit = c.signal.limit(app, project);
+    let oversized = || match c.signal {
+        Signal::Report => Ok(receive::discarded(project)),
+        _ => Err(err(413, "request body exceeds the size limit")),
     };
-    let oversized = || {
-        if c.path == "report" {
-            monitoring::request_attr("ingest.rejection_reason", "body_too_large");
-            monitoring::request_attr("ingest.oversized_discarded", "true");
-            monitoring::count(
-                "traceway.ingest.oversized_discarded",
-                1,
-                &[("project_id", id.as_str())],
-            );
-            Ok((
-                [("x-traceway-discarded", "body_too_large")],
-                Json(json!({"discarded":"body_too_large"})),
-            )
-                .into_response())
-        } else {
-            Err(err(413, "request body exceeds the size limit"))
-        }
-    };
-    if c.body.len() > limit {
-        return oversized();
-    }
-    let native = matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest");
-    let parse = (c.path == "report").then(|| monitoring::span("report.parse_body"));
-    let reading = (c.path == "report").then(|| monitoring::span("report.read_body"));
+    let report = c.signal == Signal::Report;
+    let native = !c.signal.is_otlp();
+    let parse = report.then(|| monitoring::span("report.parse_body"));
+    let reading = report.then(|| monitoring::span("report.read_body"));
     let gunzip = Instant::now();
     let expanded;
     let data = if c.gzip {
@@ -121,7 +102,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             Ok(None) => return oversized(),
             Err((true, _)) if native => return Err(err(400, "Invalid gzip")),
             Err((true, e)) => return Err(err(400, &format!("failed to create gzip reader: {e}"))),
-            Err(_) if c.path == "profiles/ingest" => {
+            Err(_) if c.signal == Signal::Pprof => {
                 return Err(err(400, "failed to read request body"));
             }
             Err((false, e)) => return Err(err(400, &e)),
@@ -138,21 +119,18 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         &c.body
     };
     drop(reading);
-    if matches!(c.path.as_str(), "report" | "recordings") {
-        let recordings = c.path == "recordings";
+    if matches!(c.signal, Signal::Report | Signal::Recordings) {
+        let recordings = c.signal == Signal::Recordings;
         return native::ingest(app, c.ip, (id, *org), data, recordings, *enabled, parse);
     }
-    if matches!(
-        c.path.as_str(),
-        "profiles/ingest" | "otel/v1development/profiles"
-    ) {
+    if matches!(c.signal, Signal::Pprof | Signal::Profiles) {
         return profiles::ingest(app, c, id, data);
     }
     let upload = ext::Upload::new(*org, id);
     let allowed = upload.allowed;
     let retry = retryable;
     let started = Instant::now();
-    if c.path.ends_with("/traces") {
+    if c.signal == Signal::Traces {
         let batch: ExportTraceServiceRequest = decode(data, c)?;
         let rows = batch
             .resource_spans
@@ -173,7 +151,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         upload.stored(data.len());
         return Ok(answer);
     }
-    if c.path.ends_with("/logs") {
+    if c.signal == Signal::Logs {
         let mut batch: ExportLogsServiceRequest = decode(data, c)?;
         let decoded = started.elapsed();
         let n: u64 = batch
@@ -282,106 +260,54 @@ pub fn text(v: &AnyValue) -> String {
     match v.value.as_ref() {
         Some(Field::StringValue(s)) => s.clone(),
         Some(Field::IntValue(x)) => x.to_string(),
-        Some(Field::DoubleValue(x)) => go_float(*x),
+        Some(Field::DoubleValue(x)) => float_text(*x),
         Some(Field::BoolValue(x)) => x.to_string(),
         Some(Field::BytesValue(x)) => String::from_utf8_lossy(x).into_owned(),
-        Some(Field::ArrayValue(_) | Field::KvlistValue(_)) => go_json(v),
+        Some(Field::ArrayValue(_) | Field::KvlistValue(_)) => {
+            crate::json::canonical(&json_value(Some(v))).unwrap_or_default()
+        }
         _ => String::new(),
     }
 }
-/// strconv.FormatFloat(v, 'g', -1, 64)
-pub fn go_float(v: f64) -> String {
-    if v.is_nan() {
+/// A float as the text of an attribute, spelled as in every row stored so far.
+pub fn float_text(value: f64) -> String {
+    if value.is_nan() {
         return "NaN".into();
     }
-    if v.is_infinite() {
-        return if v > 0.0 { "+Inf" } else { "-Inf" }.into();
+    if value.is_infinite() {
+        return if value > 0.0 { "+Inf" } else { "-Inf" }.into();
     }
-    let sci = format!("{v:e}");
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exp: i32 = exp.parse().unwrap_or_default();
-    if (-4..6).contains(&exp) {
-        return format!("{v}");
-    }
-    format!(
-        "{mantissa}e{}{:02}",
-        if exp < 0 { '-' } else { '+' },
-        exp.abs()
-    )
-}
-pub fn go_json_float(v: f64) -> String {
-    let abs = v.abs();
-    if abs != 0.0 && !(1e-6..1e21).contains(&abs) {
-        let sci = format!("{v:e}");
-        let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-        let exp: i32 = exp.parse().unwrap_or_default();
-        format!(
-            "{mantissa}e{}{}",
-            if exp < 0 { '-' } else { '+' },
-            exp.abs()
-        )
-    } else {
-        format!("{v}")
+    let scientific = format!("{value:e}");
+    let (digits, power) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    match power.parse::<i32>() {
+        Ok(-4..6) => value.to_string(),
+        Ok(power) => format!("{digits}e{power:+03}"),
+        Err(_) => scientific,
     }
 }
-/// encoding/json of anyValueToJSON: sorted keys, HTML-safe strings, base64 bytes.
-pub fn go_json(v: &AnyValue) -> String {
-    use base64::Engine;
-    fn string(out: &mut String, s: &str) {
-        let encoded = serde_json::to_string(s).unwrap_or_default();
-        for c in encoded.chars() {
-            match c {
-                '<' => out.push_str("\\u003c"),
-                '>' => out.push_str("\\u003e"),
-                '&' => out.push_str("\\u0026"),
-                '\u{2028}' => out.push_str("\\u2028"),
-                '\u{2029}' => out.push_str("\\u2029"),
-                c => out.push(c),
-            }
-        }
+/// Bytes are base64, and a number JSON does not know is its text.
+pub fn json_value(value: Option<&AnyValue>) -> Value {
+    match value.and_then(|v| v.value.as_ref()) {
+        Some(Field::StringValue(s)) => json!(s),
+        Some(Field::IntValue(x)) => json!(x),
+        Some(Field::DoubleValue(x)) if x.is_finite() => json!(x),
+        Some(Field::DoubleValue(x)) => json!(float_text(*x)),
+        Some(Field::BoolValue(x)) => json!(x),
+        Some(Field::BytesValue(b)) => json!(base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            b
+        )),
+        Some(Field::ArrayValue(a)) => a.values.iter().map(|v| json_value(Some(v))).collect(),
+        Some(Field::KvlistValue(a)) => json_object(&a.values),
+        _ => Value::Null,
     }
-    fn write(out: &mut String, v: Option<&AnyValue>) {
-        match v.and_then(|v| v.value.as_ref()) {
-            Some(Field::StringValue(s)) => string(out, s),
-            Some(Field::IntValue(x)) => out.push_str(&x.to_string()),
-            Some(Field::DoubleValue(x)) if x.is_finite() => out.push_str(&go_json_float(*x)),
-            Some(Field::BoolValue(x)) => out.push_str(&x.to_string()),
-            Some(Field::BytesValue(x)) => {
-                string(out, &base64::engine::general_purpose::STANDARD.encode(x))
-            }
-            Some(Field::ArrayValue(a)) => {
-                out.push('[');
-                for (i, item) in a.values.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    write(out, Some(item));
-                }
-                out.push(']');
-            }
-            Some(Field::KvlistValue(a)) => {
-                let fields: BTreeMap<_, _> = a
-                    .values
-                    .iter()
-                    .map(|kv| (&kv.key, kv.value.as_ref()))
-                    .collect();
-                out.push('{');
-                for (i, (key, value)) in fields.into_iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    string(out, key);
-                    out.push(':');
-                    write(out, value);
-                }
-                out.push('}');
-            }
-            _ => out.push_str("null"),
-        }
-    }
-    let mut out = String::new();
-    write(&mut out, Some(v));
-    out
+}
+pub fn json_object(attributes: &[KeyValue]) -> Value {
+    let fields: BTreeMap<_, _> = attributes
+        .iter()
+        .map(|kv| (kv.key.clone(), json_value(kv.value.as_ref())))
+        .collect();
+    fields.into_iter().collect()
 }
 pub fn attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -411,7 +337,7 @@ pub fn attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
     }
     out
 }
-/// Go's StringAttributes, the span_attributes column: scalars as text, arrays and
+/// The span_attributes column: scalars as text, arrays and
 /// key/value lists as JSON, bytes as base64.
 pub fn stored_attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -422,42 +348,15 @@ pub fn stored_attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
         let value = match typed_attrs(std::slice::from_ref(kv)).get_mut(&kv.key) {
             None | Some(Value::Null) => continue,
             Some(Value::String(s)) => std::mem::take(s),
-            Some(v) => crate::go_json::encode(v)
-                .ok()
-                .and_then(|v| String::from_utf8(v).ok())
-                .unwrap_or_default(),
+            Some(v) => crate::json::canonical(v).unwrap_or_default(),
         };
         out.insert(kv.key.clone(), value);
     }
     out
 }
-/// The attributes in a span's JSON columns keep their types; bytes are base64, and a number JSON does
-/// not know is its text.
+/// The attributes in a span's JSON columns, which keep their types.
 pub fn typed_attrs(kvs: &[KeyValue]) -> Value {
-    fn value(v: Option<&AnyValue>) -> Value {
-        match v.and_then(|v| v.value.as_ref()) {
-            Some(Field::StringValue(s)) => json!(s),
-            Some(Field::IntValue(x)) => json!(x),
-            Some(Field::DoubleValue(x)) if x.is_finite() => json!(x),
-            Some(Field::DoubleValue(x)) => json!(go_float(*x)),
-            Some(Field::BoolValue(x)) => json!(x),
-            Some(Field::BytesValue(b)) => json!(base64::Engine::encode(
-                &base64::engine::general_purpose::STANDARD,
-                b
-            )),
-            Some(Field::ArrayValue(a)) => a.values.iter().map(|v| value(Some(v))).collect(),
-            Some(Field::KvlistValue(a)) => object(&a.values),
-            _ => Value::Null,
-        }
-    }
-    fn object(kvs: &[KeyValue]) -> Value {
-        let fields: BTreeMap<_, _> = kvs
-            .iter()
-            .map(|kv| (kv.key.clone(), value(kv.value.as_ref())))
-            .collect();
-        fields.into_iter().collect()
-    }
-    let mut out = object(kvs);
+    let mut out = json_object(kvs);
     if let Some(fields) = out.as_object_mut() {
         fields.shift_remove("traceway.debug_ids");
         if let Some(Value::String(s)) = fields.get_mut("session.id")
@@ -540,7 +439,7 @@ fn logs(
     app: &App,
     project: &Project,
     batch: ExportLogsServiceRequest,
-    c: &Call,
+    c: &Received,
     outcome: &client_logs::Outcome,
     upload: &ext::Upload,
 ) -> Result<()> {
@@ -621,7 +520,7 @@ fn logs(
                     && event == "traceway.trigger.fired"
                     && let Err(e) = sdk::reasons::record(&tx, id, ts, &fields, &res)
                 {
-                    monitoring::capture_error("replay trigger could not be saved", &e.1)
+                    monitoring::capture_error("replay trigger could not be saved", &e.message())
                 }
                 sessions.record(&event, ts, &fields, &res, &scope.name, &scope.version);
                 source.log(&rows, ts, &event, &body, &mut fields, &log.attributes)?;
@@ -930,7 +829,10 @@ impl Registry {
                 for names in names.chunk_by(|a, b| a.0.0 == b.0.0) {
                     let written = crate::unwind::tick(|| registry.write(&app, names));
                     if let Some(Err(e)) = written {
-                        monitoring::capture_error("failed to auto-register OTLP metrics", &e.1);
+                        monitoring::capture_error(
+                            "failed to auto-register OTLP metrics",
+                            &e.message(),
+                        );
                     }
                 }
                 let mut queue = registry.queue.guard();

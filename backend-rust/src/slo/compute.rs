@@ -195,8 +195,14 @@ impl Window<'_> {
                 ((t + step) * 1000, end * 1000, step * 1000),
                 &registry,
             )
-            .map_err(|e| overdue(e, until, err(504, "the SLO query timed out")))
-            .map_err(|e| if e.0 == 400 { validation(&e.1) } else { e })?;
+            .map_err(|e| e.or_overdue(until, err(504, "the SLO query timed out")))
+            .map_err(|e| {
+                if e.status() == 400 {
+                    validation(&e.message())
+                } else {
+                    e
+                }
+            })?;
             for points in series {
                 for (ms, value) in points {
                     let key = ms.div_euclid(1000) - step;
@@ -344,7 +350,7 @@ pub fn preview(app: &App, p: &str, kind: &str, cfg: &Value, step: i64) -> Result
     }
     .compute(app)
     .map_err(|e| {
-        if e.0 == 503 || e.0 == 504 {
+        if e.status() == 503 || e.status() == 504 {
             err(504, "SLO preview timed out.")
         } else {
             e
@@ -507,7 +513,7 @@ fn update(app: &App, obj: &Value, timeout: Duration, deadline: Instant) -> Resul
             until: Some(until),
         }
         .compute(app)
-        .map_err(|e| overdue(e, until, late()))
+        .map_err(|e| e.or_overdue(until, late()))
     };
     let mut start = align(to - DAY, step);
     let mut gap = time("gapFrom").zip(time("gapTo"));
@@ -570,7 +576,7 @@ fn update(app: &App, obj: &Value, timeout: Duration, deadline: Instant) -> Resul
     let phase = Instant::now();
     let until = phase + timeout;
     let mut points = stored(app, (p, id), (from, to), step, Some(until))
-        .map_err(|e| overdue(e, until, late()))?;
+        .map_err(|e| e.or_overdue(until, late()))?;
     pass.ms[2] = millis(phase);
     let phase = Instant::now();
     if !fresh.is_empty() {
@@ -686,7 +692,7 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
                         }
                         if let Err(e) = &outcome {
                             t.errors += 1;
-                            t.timeouts += (e.0 == 504) as u64;
+                            t.timeouts += (e.status() == 504) as u64;
                         }
                         if t.slowest.as_ref().is_none_or(|s| took > s.0) {
                             t.slowest = Some((
@@ -696,8 +702,8 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
                         }
                     }
                     let counter = if let Err(e) = outcome {
-                        monitoring::capture_error(&format!("failed to compute SLO {} ({})", obj["id"], obj["sliKind"].as_str().unwrap_or_default()), &e.1);
-                        if e.0 == 504 {
+                        monitoring::capture_error(&format!("failed to compute SLO {} ({})", obj["id"], obj["sliKind"].as_str().unwrap_or_default()), &e.message());
+                        if e.status() == 504 {
                             app.health
                                 .slo_timeouts
                                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -718,7 +724,7 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
     let pruned = false;
     #[cfg(not(feature = "pgch"))]
     let pruned = prune(app).unwrap_or_else(|e| {
-        monitoring::capture_error("failed to prune slo buckets", &e.1);
+        monitoring::capture_error("failed to prune slo buckets", &e.message());
         false
     });
     let tick = tick.into_inner().map_err(internal)?;

@@ -34,7 +34,7 @@ fn page(r: &Row) -> rusqlite::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     Ok(
         json!({"id":r.get::<_,i64>("id")?,"organizationId":r.get::<_,i64>("organization_id")?,"slug":s("slug")?,
- "name":s("name")?,"isPublic":r.get::<_,bool>("is_public")?,"checkIds":r.get::<_, crate::go_json::Column>("check_ids").map(|c| c.0)?,
+ "name":s("name")?,"isPublic":r.get::<_,bool>("is_public")?,"checkIds":r.get::<_, Value>("check_ids")?,
  "description":s("description")?,"logoKey":s("logo_key")?,"customDomain":s("custom_domain")?,
  "createdAt":display_date(s("created_at")?),"updatedAt":display_date(s("updated_at")?)}),
     )
@@ -587,7 +587,7 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
             let mut data = aggregated.or_else(|e| {
                 monitoring::capture_error(
                     &format!("failed to aggregate check results for project {p}"),
-                    &e.1,
+                    &e.message(),
                 );
                 partial = true;
                 list(&*app.read()?, CHECKS, &p)

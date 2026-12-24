@@ -166,7 +166,7 @@ impl Admission {
         let busy = || {
             self.rejected
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Error(503, self.message.into(), Some(self.retry))
+            err(503, self.message).retry_after(self.retry)
         };
         if let Ok(permit) = self.slots.clone().try_acquire_owned() {
             return Ok(permit);
@@ -206,9 +206,9 @@ mod tests {
         assert!(gate.prefetch("1", 1).is_some());
         let permit = gate.acquire().await.unwrap();
         let queued = gate.waiters.try_acquire().unwrap();
-        assert_eq!(gate.acquire().await.unwrap_err().0, 503);
+        assert_eq!(gate.acquire().await.unwrap_err().status(), 503);
         drop(queued);
-        assert_eq!(gate.acquire().await.unwrap_err().0, 503);
+        assert_eq!(gate.acquire().await.unwrap_err().status(), 503);
         drop(permit);
         assert!(gate.acquire().await.is_ok());
     }

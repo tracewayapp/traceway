@@ -92,7 +92,7 @@ fn serve(app: &App, c: &Call, user: &auth::Identity) -> Result<std::result::Resu
     let org_route = route.starts_with(ORG);
     let own = matches!(parts[0], "contact-methods" | "user-notification-rules");
     let project = if (!org_route && !own) || (write && user.kind != "session") {
-        Some(account::access(app, c, user.id)?)
+        Some(account::access(app, c.project_id(), user.id)?)
     } else {
         None
     };
@@ -104,14 +104,10 @@ fn serve(app: &App, c: &Call, user: &auth::Identity) -> Result<std::result::Resu
 
     let mut db = app.serve(c)?;
     let tx = db.transaction()?;
-    let data = &Body(
-        decode(&c.body)
-            .ok()
-            .or_else(|| gobind::finite(&c.body).and_then(|b| decode(&b).ok())),
-    );
+    let data = &Body(serde_json::from_slice(&c.body).ok());
     let result = if own {
         let result = contacts::handle(app, &tx, c, &parts, user.id, data);
-        if route == "contact-methods/:id/verify" && matches!(result, Err(Error(422, ..))) {
+        if route == "contact-methods/:id/verify" && matches!(&result, Err(e) if e.status() == 422) {
             // A failed code comparison consumes an attempt even though the response is a 422.
             tx.commit()?;
             return result.map(Ok);
@@ -440,7 +436,7 @@ fn policies(db: &Connection, c: &Call, path: &[&str], org: i64, user: i64, body:
     }
     if c.method == "DELETE" {
         let key = key.unwrap_or(0);
-        let used=db.prepare("SELECT c.name,c.config FROM notification_channels c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND channel_type='escalation' ORDER BY c.name,c.id")?.query_map([org],|r|Ok((r.get::<_,String>(0)?,r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let used=db.prepare("SELECT c.name,c.config FROM notification_channels c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND channel_type='escalation' ORDER BY c.name,c.id")?.query_map([org],|r|Ok((r.get::<_,String>(0)?,r.get::<_, Value>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let used = used
             .into_iter()
             .filter(|(_, cfg)| cfg["policyId"] == key)
@@ -477,7 +473,7 @@ fn policies(db: &Connection, c: &Call, path: &[&str], org: i64, user: i64, body:
             key=Some(db.query_row("INSERT INTO escalation_policies(organization_id,name,definition,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?5) RETURNING id",params![org,name,def,user,now()],|r|r.get(0))?)
         }
     }
-    let mut rows=db.prepare("SELECT id,name,definition,created_by,created_at,updated_at FROM escalation_policies WHERE organization_id=? AND (?2=0 OR id=?2) ORDER BY name")?.query_map([org,key.unwrap_or(0)],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":org,"name":r.get::<_,String>(1)?,"definition":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"createdBy":r.get::<_,Option<i64>>(3)?,"createdAt":display_date(r.get(4)?),"updatedAt":display_date(r.get(5)?)})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rows=db.prepare("SELECT id,name,definition,created_by,created_at,updated_at FROM escalation_policies WHERE organization_id=? AND (?2=0 OR id=?2) ORDER BY name")?.query_map([org,key.unwrap_or(0)],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":org,"name":r.get::<_,String>(1)?,"definition":r.get::<_, Value>(2)?,"createdBy":r.get::<_,Option<i64>>(3)?,"createdAt":display_date(r.get(4)?),"updatedAt":display_date(r.get(5)?)})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     if key.is_none() {
         Ok(json!({"policies":rows}))
     } else {
@@ -540,10 +536,7 @@ fn check_policy_references(
     let mut rows = stmt.query([org])?;
     let mut refs = vec![];
     while let Some(row) = rows.next()? {
-        let def = row
-            .get::<_, crate::go_json::Column>(1)
-            .map(|c| c.0)
-            .unwrap_or_default();
+        let def = row.get::<_, Value>(1).unwrap_or_default();
         let safe = def["steps"].as_array().is_some_and(|steps| {
             steps.iter().all(|s| {
                 s["targets"].as_array().is_some_and(|targets| {

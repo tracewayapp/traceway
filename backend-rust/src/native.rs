@@ -1,4 +1,5 @@
 use super::*;
+use crate::json::or_default;
 use opentelemetry_proto::tonic::{
     common::v1::{AnyValue, InstrumentationScope, KeyValue, any_value::Value as Field},
     resource::v1::Resource,
@@ -12,9 +13,12 @@ type Fields = BTreeMap<String, String>;
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Report {
+    #[serde(deserialize_with = "or_default")]
     proguard_uuid: String,
     collection_frames: Option<Vec<Frame>>,
+    #[serde(deserialize_with = "or_default")]
     server_name: String,
+    #[serde(deserialize_with = "or_default")]
     app_version: String,
 }
 #[derive(Default, Deserialize)]
@@ -32,12 +36,11 @@ struct Run {
     id: String,
     endpoint: String,
     is_task: bool,
-    #[serde(deserialize_with = "time")]
     recorded_at: Option<DateTime<Utc>>,
     duration: i64,
     status_code: i64,
     body_size: i64,
-    #[serde(rename = "clientIP")]
+    #[serde(rename = "clientIP", deserialize_with = "or_default")]
     client_ip: String,
     #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
@@ -47,10 +50,10 @@ struct Run {
 #[serde(default, rename_all = "camelCase")]
 struct Child {
     id: String,
+    #[serde(deserialize_with = "or_default")]
     parent_span_id: String,
     name: String,
     duration: i64,
-    #[serde(deserialize_with = "time")]
     start_time: Option<DateTime<Utc>>,
     #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
@@ -62,7 +65,6 @@ struct Metric {
     value: f64,
     #[serde(deserialize_with = "texts")]
     tags: Option<Fields>,
-    #[serde(deserialize_with = "time")]
     recorded_at: Option<DateTime<Utc>>,
 }
 #[derive(Default, Deserialize)]
@@ -75,7 +77,6 @@ struct Exception {
     debug_ids: Option<Fields>,
     is_task: bool,
     is_message: bool,
-    #[serde(deserialize_with = "time")]
     recorded_at: Option<DateTime<Utc>>,
     #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
@@ -85,9 +86,7 @@ struct Exception {
 #[serde(default, rename_all = "camelCase")]
 struct Session {
     id: String,
-    #[serde(deserialize_with = "time")]
     started_at: Option<DateTime<Utc>>,
-    #[serde(deserialize_with = "time")]
     ended_at: Option<DateTime<Utc>>,
     #[serde(deserialize_with = "texts")]
     attributes: Option<Fields>,
@@ -95,8 +94,12 @@ struct Session {
 #[derive(Default, Deserialize, serde::Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Segment {
+    #[serde(deserialize_with = "or_default")]
     exception_id: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(
+        deserialize_with = "or_default",
+        skip_serializing_if = "String::is_empty"
+    )]
     session_id: String,
     #[serde(skip_serializing_if = "is_zero_index")]
     segment_index: i32,
@@ -168,32 +171,32 @@ fn is_zero_index(index: &i32) -> bool {
 }
 
 #[test]
-fn recording_bytes_match_go_omitempty() {
+fn a_recording_leaves_out_what_it_does_not_have() {
     let mut segment = Segment {
         exception_id: "ex".into(),
         events: Some(to_raw_value(&json!([{"value": "<"}])).unwrap()),
         ..Default::default()
     };
     assert_eq!(
-        go_json::encode(&segment).unwrap(),
-        br#"{"exceptionId":"ex","events":[{"value":"\u003c"}]}"#
+        serde_json::to_vec(&segment).unwrap(),
+        br#"{"exceptionId":"ex","events":[{"value":"<"}]}"#
     );
     segment.session_id = "s".into();
     segment.segment_index = 1;
     segment.actions = Some(to_raw_value(&json!([])).unwrap());
     assert_eq!(
-        go_json::encode(&segment).unwrap(),
-        br#"{"exceptionId":"ex","sessionId":"s","segmentIndex":1,"events":[{"value":"\u003c"}],"actions":[]}"#
+        serde_json::to_vec(&segment).unwrap(),
+        br#"{"exceptionId":"ex","sessionId":"s","segmentIndex":1,"events":[{"value":"<"}],"actions":[]}"#
     );
 }
 
 #[test]
-fn recording_preserves_raw_fields_and_go_timestamp_precision() {
+fn a_recording_keeps_its_events_as_they_came() {
     let input = br#"{"segments":[{"endedAt":"2026-12-19T10:00:00.120Z","startedAt":"2026-12-19T10:00:00+01:00","actions":null,"events":[42, { "id": 1.0, "x": "a \"b\" & <" }, null],"logs":[false]}]}"#;
-    let records: Recordings = payload(input, "RecordingsRequest").unwrap();
+    let records: Recordings = payload(input).unwrap();
     assert_eq!(
-        go_json::encode(&records.segments[0]).unwrap(),
-        br#"{"exceptionId":"","events":[{"id":1.0,"x":"a \"b\" \u0026 \u003c"}],"logs":[],"actions":null,"startedAt":"2026-12-19T10:00:00+01:00","endedAt":"2026-12-19T10:00:00.12Z"}"#
+        serde_json::to_string(&records.segments[0]).unwrap(),
+        r#"{"exceptionId":"","events":[{ "id": 1.0, "x": "a \"b\" & <" }],"logs":[],"actions":null,"startedAt":"2026-12-19T10:00:00+01:00","endedAt":"2026-12-19T10:00:00.12Z"}"#
     );
 }
 #[derive(Default, Deserialize)]
@@ -201,6 +204,7 @@ fn recording_preserves_raw_fields_and_go_timestamp_precision() {
 struct Recordings {
     #[serde(rename = "debugIds", deserialize_with = "texts")]
     debug_ids: Option<Fields>,
+    #[serde(deserialize_with = "or_default")]
     segments: Vec<Option<Segment>>,
 }
 
@@ -216,14 +220,7 @@ fn recorded(t: Option<DateTime<Utc>>) -> String {
     }
     stamp(t)
 }
-fn time<'de, D: serde::Deserializer<'de>>(
-    de: D,
-) -> std::result::Result<Option<DateTime<Utc>>, D::Error> {
-    let text = Option::<String>::deserialize(de)?;
-    text.map(|s| gobind::time(&s).map_err(serde::de::Error::custom))
-        .transpose()
-}
-/// A `map[string]string`, where a null is the empty string.
+/// Attributes, where a null is the empty string.
 fn texts<'de, D: serde::Deserializer<'de>>(de: D) -> std::result::Result<Option<Fields>, D::Error> {
     let fields = Option::<BTreeMap<String, Option<String>>>::deserialize(de)?;
     Ok(fields.map(|f| {
@@ -520,7 +517,7 @@ impl Batch<'_, '_> {
             exception,
             key,
             // Native ingest subtracts this exact size from the data meter.
-            body: go_json::encode(&item).map_err(internal)?,
+            body: serde_json::to_vec(&item).map_err(internal)?,
             recorded: now(),
             session,
             index: item.segment_index,
@@ -564,160 +561,9 @@ pub fn probe(endpoint: &str, custom: &[String]) -> bool {
             }
         })
 }
-fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8], go_type: &str) -> Result<T> {
-    // serde reads a struct from an array as well; Go refuses one.
-    if data.trim_ascii_start().starts_with(b"[") {
-        return Err(refusal(data, go_type));
-    }
-    crate::go_json::reader(data)
-        .and_then(|mut decoder| Option::<T>::deserialize(crate::fold::Fold(&mut decoder)))
-        .map(Option::unwrap_or_default)
-        .or_else(|_| match refusal(data, go_type) {
-            // Go reads it, as with keys that fold to one field: the last of them wins.
-            Error(400, ref m, _) if m == "Invalid request body" => decode::<Option<T>>(data)
-                .map(Option::unwrap_or_default)
-                .map_err(|_| invalid()),
-            e => Err(e),
-        })
-}
-use gobind::Go::{self, Dict, Duration, Flag, Float, Int, Int32, Raw, Text, Time};
-const EXCEPTION: gobind::Fields = &[
-    ("traceId", Text),
-    ("isTask", Flag),
-    ("stackTrace", Text),
-    ("recordedAt", Time),
-    ("attributes", Dict),
-    ("isMessage", Flag),
-    ("sessionRecordingId", Text),
-    ("sessionId", Text),
-    ("debugIds", Dict),
-];
-const METRIC: gobind::Fields = &[
-    ("name", Text),
-    ("value", Float),
-    ("recordedAt", Time),
-    ("tags", Dict),
-];
-const SPAN: gobind::Fields = &[
-    ("parentSpanId", Text),
-    ("attributes", Dict),
-    ("id", Text),
-    ("name", Text),
-    ("startTime", Time),
-    ("duration", Duration),
-];
-const TRACE: gobind::Fields = &[
-    ("id", Text),
-    ("endpoint", Text),
-    ("duration", Duration),
-    ("recordedAt", Time),
-    ("statusCode", Int),
-    ("bodySize", Int),
-    ("clientIP", Text),
-    ("attributes", Dict),
-    ("spans", Go::Rows("*clientmodels.ClientSpan", SPAN)),
-    ("isTask", Flag),
-];
-const SEGMENT: gobind::Fields = &[
-    ("exceptionId", Text),
-    ("sessionId", Text),
-    ("segmentIndex", Int32),
-    ("events", Raw),
-    ("logs", Raw),
-    ("actions", Raw),
-    ("startedAt", Time),
-    ("endedAt", Time),
-];
-const SESSION: gobind::Fields = &[
-    ("id", Text),
-    ("startedAt", Time),
-    ("endedAt", Time),
-    ("clientIP", Text),
-    ("attributes", Dict),
-];
-const FRAME: gobind::Fields = &[
-    (
-        "stackTraces",
-        Go::Rows("*clientmodels.ClientExceptionStackTrace", EXCEPTION),
-    ),
-    (
-        "metrics",
-        Go::Rows("*clientmodels.ClientMetricRecord", METRIC),
-    ),
-    ("traces", Go::Rows("*clientmodels.ClientTrace", TRACE)),
-    (
-        "sessionRecordings",
-        Go::Rows("*clientmodels.ClientSessionRecording", SEGMENT),
-    ),
-    ("sessions", Go::Rows("*clientmodels.ClientSession", SESSION)),
-];
-/// Go's ReportRequest and RecordingsRequest, for the decoder's typed errors.
-const REPORT: gobind::Fields = &[
-    (
-        "collectionFrames",
-        Go::Rows("*clientmodels.CollectionFrame", FRAME),
-    ),
-    ("appVersion", Text),
-    ("serverName", Text),
-    ("proguardUuid", Text),
-];
-const RECORDINGS: gobind::Fields = &[
-    ("debugIds", Dict),
-    (
-        "segments",
-        Go::Rows("*clientmodels.ClientSessionRecording", SEGMENT),
-    ),
-];
-/// Go's answer for a report that does not decode: the decoder's syntax error, a timestamp's
-/// parse error, then `CollectionFrame.Validate`.
-fn refusal(data: &[u8], go_type: &str) -> Error {
-    if let Some(message) = gobind::syntax(data) {
-        return err(400, &message);
-    }
-    let fields = if go_type == "RecordingsRequest" {
-        RECORDINGS
-    } else {
-        REPORT
-    };
-    let top = format!("clientcontrollers.{go_type}");
-    if let Err(e) = gobind::bind_as(data, go_type, go_type, &top, fields) {
-        return e;
-    }
-    let Ok(v) = decode::<Value>(data) else {
-        return invalid();
-    };
-    fn bad_time(v: &Value) -> Option<String> {
-        match v {
-            Value::Object(m) => m.iter().find_map(|(k, v)| match (k.as_str(), v) {
-                ("recordedAt" | "startTime" | "startedAt" | "endedAt", Value::String(s)) => {
-                    gobind::time(s).err()
-                }
-                _ => bad_time(v),
-            }),
-            Value::Array(items) => items.iter().find_map(bad_time),
-            _ => None,
-        }
-    }
-    if let Some(message) = bad_time(&v) {
-        return err(400, &message);
-    }
-    let nulls = |frame: &Value, key: &str| {
-        frame[key]
-            .as_array()
-            .is_some_and(|items| items.iter().any(Value::is_null))
-    };
-    for frame in v["collectionFrames"].as_array().into_iter().flatten() {
-        if frame.is_null() {
-            return err(400, "collection frame must not be null");
-        }
-        if nulls(frame, "stackTraces") {
-            return err(400, "exception must not be null");
-        }
-        if nulls(frame, "sessions") {
-            return err(400, "session must not be null");
-        }
-    }
-    invalid()
+fn payload<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
+    crate::json::from_client(data)
+        .map_err(|error| err(400, &format!("Invalid request body: {error}")))
 }
 /// `parse` is Go's report.parse_body span, open since the body was read; it ends once decoded.
 pub fn ingest(
@@ -734,7 +580,7 @@ pub fn ingest(
         let Recordings {
             segments,
             debug_ids,
-        } = payload(data, "RecordingsRequest")?;
+        } = payload(data)?;
         ids = debug_ids;
         if !(1..=100).contains(&segments.len()) {
             return Err(err(
@@ -753,7 +599,7 @@ pub fn ingest(
         monitoring::spanned(
             "report.decode_json",
             &[("report.body_bytes", &data.len().to_string())],
-            || payload(data, "ReportRequest"),
+            || payload(data),
         )?
     };
     drop(parse);

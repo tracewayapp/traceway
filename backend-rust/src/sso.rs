@@ -222,7 +222,7 @@ impl Provider {
 
 fn role(info: &Value) -> Option<&'static str> {
     let path = setting("OIDC_ROLE_CLAIM");
-    let map: Value = crate::go_json::from_str(&setting("OIDC_ROLE_MAP")).ok()?;
+    let map: Value = serde_json::from_str(&setting("OIDC_ROLE_MAP")).ok()?;
     let claim = path.split('.').fold(info, |v, k| &v[k]);
     let groups = claim
         .as_array()
@@ -236,7 +236,7 @@ fn role(info: &Value) -> Option<&'static str> {
     })
 }
 fn redirect(target: String) -> Response {
-    frontend::redirect("GET", StatusCode::SEE_OTHER, &target)
+    axum::response::Redirect::to(&target).into_response()
 }
 /// Go's url.QueryEscape.
 fn query_escape(s: &str) -> String {
@@ -293,7 +293,7 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
                 .join("&")
         );
         let cookie = pending::start(app, c, name, &url)?;
-        let mut response = frontend::redirect(&c.method, StatusCode::TEMPORARY_REDIRECT, &url);
+        let mut response = axum::response::Redirect::temporary(&url).into_response();
         response
             .headers_mut()
             .insert("set-cookie", cookie.parse().map_err(internal)?);
@@ -509,7 +509,6 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
             result["project"]["healthcheckPaths"] = Value::Null;
             result["project"]["role"] = json!("");
         }
-        crate::go_json::order(&mut result, &["token", "user", "project"]);
     }
     tx.commit()?;
     Ok(result)

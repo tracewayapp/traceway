@@ -211,7 +211,12 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
         owner,
         "",
     )
-    .map_err(|e| anyhow::anyhow!("registering the bootstrap organization failed: {}", e.1))?;
+    .map_err(|e| {
+        anyhow::anyhow!(
+            "registering the bootstrap organization failed: {}",
+            e.message()
+        )
+    })?;
     let mut generated = vec![];
     for p in file.projects {
         let id = account::insert_project(&tx, org, &p.name, &p.framework, owner_id, 422)

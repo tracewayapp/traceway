@@ -1,4 +1,5 @@
 use super::*;
+use crate::http::endpoint::{Access, Agent, Role, Target};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::Serialize;
@@ -121,109 +122,125 @@ pub const OTHER_ORGANIZATION: &str =
     "projectId must belong to the organization in the request path";
 pub const SCOPE_REQUIRED: &str = "This credential is read-only. Writes need a write token: create one in the dashboard, or log in with traceway-write.";
 
-pub fn policy(c: &Call) -> Option<(&'static str, &'static str)> {
-    static POLICY: std::sync::LazyLock<HashMap<&str, (&str, &str)>> =
-        std::sync::LazyLock::new(|| {
-            include_str!("app_routes.txt")
-                .lines()
-                .map(|line| {
-                    let (access, route) = line.split_once(' ').unwrap();
-                    (route, access.split_once('/').unwrap())
-                })
-                .collect()
-        });
-    let template = routes::pattern(&c.method, &format!("/{}", c.path))?;
-    POLICY
-        .get(format!("{} /api{template}", c.method).as_str())
-        .copied()
+/// An admitted caller.
+#[derive(Clone)]
+pub struct Session {
+    pub user: Identity,
+    pub project: Option<account::Project>,
+    /// The caller is an agent that may change something, which its organization can look up.
+    pub agent_write: bool,
 }
 
-pub fn guard(app: &App, c: &mut Call, (scope, role): (&str, &str)) -> Result<()> {
-    let user = identity(app, &c.token)?;
+/// Decides whether `token` may do what `target` asks for.
+pub fn admit(app: &App, token: &str, target: &Target, access: Access) -> Result<Session> {
+    let user = identity(app, token)?;
     let agent = user.kind != "session";
-    let write = agent && scope == "Write";
-    if agent && scope == "Dashboard" {
+    let agent_write = agent && access.agent == Agent::Write;
+    if agent && access.agent == Agent::Forbidden {
         return Err(err(403, AGENT_FORBIDDEN));
     }
-    if write && user.scope != "traceway:write" {
+    if agent_write && user.scope != "traceway:write" {
         return Err(err(403, SCOPE_REQUIRED));
     }
-    if write || matches!(role, "Project" | "Write") {
-        let project = account::access(app, c, user.id).map_err(|e| match (write, e.0) {
-            (true, 400) => err(400, "projectId is required"),
-            (true, 403) => err(403, "You do not have access to this project"),
+    let project = target.project.as_deref();
+    let project = if agent_write {
+        let project = account::access(app, project, user.id);
+        Some(project.map_err(|e| match e.status() {
+            400 => err(400, "projectId is required"),
+            403 => err(403, "You do not have access to this project"),
             _ => e,
-        })?;
-        c.project = Some(project);
+        })?)
+    } else if matches!(access.role, Role::Project | Role::ProjectWriter) {
+        Some(account::access(app, project, user.id)?)
+    } else {
+        None
+    };
+    let session = Session {
+        user,
+        project,
+        agent_write,
+    };
+    if let Err(refused) = check(app, &session, target, access.role) {
+        if agent_write {
+            record_agent_write(app, &session, target, refused.status());
+        }
+        return Err(refused);
     }
-    c.user = Some(user);
-    c.audit = write;
-    let user = c.user()?;
-    if write {
-        let p = c.project.as_ref().ok_or_else(invalid)?;
-        if c.path.starts_with("organizations/")
-            && c.path.split('/').nth(1).and_then(|id| id.parse().ok()) != Some(p.org)
-        {
+    Ok(session)
+}
+
+fn check(app: &App, session: &Session, target: &Target, role: Role) -> Result<()> {
+    let organization = || {
+        let id = target.organization.as_deref().unwrap_or_default();
+        id.parse::<i64>()
+            .map_err(|_| err(400, "Invalid organization ID"))
+    };
+    if session.agent_write
+        && let Some(project) = &session.project
+    {
+        if target.organization.is_some() && organization().ok() != Some(project.org) {
             return Err(err(403, OTHER_ORGANIZATION));
         }
-        if !app.read()?.query_row(
+        let enabled = app.read()?.query_row(
             "SELECT agent_write_enabled FROM organizations WHERE id=?",
-            [p.org],
+            [project.org],
             |r| r.get::<_, bool>(0),
-        )? {
+        )?;
+        if !enabled {
             return Err(err(403, AGENT_WRITES_OFF));
         }
     }
-    if role == "Write" && c.project.as_ref().is_some_and(|p| p.readonly) {
-        return Err(err(
-            403,
-            "Your role in this project is read-only, so write operations are not permitted. An organization owner or admin can change it in Settings > Team Members.",
-        ));
-    }
-    if matches!(role, "Admin" | "Organization") {
-        let org = c
-            .path
-            .split('/')
-            .nth(1)
-            .and_then(|v| v.parse().ok())
-            .ok_or_else(|| err(400, "Invalid organization ID"))?;
-        let member = members::role(&*app.read()?, org, user.id)?;
-        if role == "Admin" && !matches!(member.as_deref(), Some("owner" | "admin")) {
-            return Err(err(403, "Admin or owner access required"));
+    match role {
+        Role::User | Role::Project => Ok(()),
+        Role::ProjectWriter if session.project.as_ref().is_some_and(|p| p.readonly) => {
+            Err(err(403, READONLY))
         }
-        if role == "Organization" && member.is_none() {
-            return Err(err(403, "Organization membership required"));
+        Role::ProjectWriter => Ok(()),
+        Role::Member | Role::Admin => {
+            let member = members::role(&*app.read()?, organization()?, session.user.id)?;
+            match (role, member.as_deref()) {
+                (_, Some("owner" | "admin")) | (Role::Member, Some(_)) => Ok(()),
+                (Role::Admin, _) => Err(err(403, "Admin or owner access required")),
+                _ => Err(err(403, "Organization membership required")),
+            }
         }
     }
-    Ok(())
 }
 
-pub fn audit(app: &App, c: &Call, status: u16) -> Result<()> {
-    let p = c.project.as_ref().ok_or_else(invalid)?;
-    let path = format!("/api/{}", c.path);
-    let route = format!(
-        "/api{}",
-        routes::pattern(&c.method, &path[4..]).ok_or_else(invalid)?
-    );
-    record_agent_write(
-        app,
-        c.user()?,
-        (p.org, &p.id),
-        (&c.method, &route, &path),
-        status,
-    )
+const READONLY: &str = "Your role in this project is read-only, so write operations are not permitted. An organization owner or admin can change it in Settings > Team Members.";
+
+/// Adds a change to the agent activity of its organization. Failing to does not undo the change.
+pub fn record_agent_write(app: &App, session: &Session, target: &Target, status: u16) {
+    let Some(project) = &session.project else {
+        return;
+    };
+    let user = &session.user;
+    let recorded = app.db().and_then(|db| {
+        db.execute(
+            "INSERT INTO agent_write_events(id,organization_id,project_id,user_id,credential_kind,
+                credential_ref,method,route,path,status_code,created_at)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                Uuid::new_v4().to_string(),
+                project.org,
+                project.id,
+                user.id,
+                user.kind,
+                user.reference,
+                target.method,
+                target.route,
+                target.path,
+                status,
+                now()
+            ],
+        )?;
+        Ok(())
+    });
+    if let Err(error) = recorded {
+        monitoring::capture_error("failed to record agent write", &error.to_string());
+    }
 }
-pub fn record_agent_write(
-    app: &App,
-    user: &Identity,
-    (org, project): (i64, &str),
-    (method, route, path): (&str, &str, &str),
-    status: u16,
-) -> Result<()> {
-    app.db()?.execute("INSERT INTO agent_write_events(id,organization_id,project_id,user_id,credential_kind,credential_ref,method,route,path,status_code,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),org,project,user.id,user.kind,user.reference,method,route,path,status,now()])?;
-    Ok(())
-}
+
 pub fn sign_token(
     app: &App,
     id: i64,
@@ -469,10 +486,6 @@ pub fn login(app: &App, c: &Call) -> Result {
         result["project"]["role"] = json!("");
         result["project"]["healthcheckPaths"] = Value::Null;
     }
-    crate::go_json::order(
-        &mut result,
-        &["token", "refreshToken", "expiresIn", "user", "project"],
-    );
     tx.commit()?;
     Ok(result)
 }
@@ -595,6 +608,9 @@ mod captcha_tests {
     #[test]
     fn missing_captcha_token_is_refused_without_a_request() {
         let e = verify_captcha("s3cret", "", "127.0.0.1".parse().unwrap()).unwrap_err();
-        assert_eq!((e.0, e.1.as_str()), (400, "captcha verification required"));
+        assert_eq!(
+            (e.status(), e.message()),
+            (400, "captcha verification required")
+        );
     }
 }

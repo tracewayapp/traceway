@@ -1,6 +1,7 @@
 //! Reads of an embedded telemetry database. Each has a connection of its own, so neither ingest nor
 //! another page waits for it, and one that takes too long or lost its reader is interrupted.
 use super::*;
+use crate::http::scope::Scope;
 use crate::pool::{Leased, Pool, Session};
 use std::{
     collections::BTreeMap,
@@ -56,7 +57,7 @@ type Interrupt = rusqlite::InterruptHandle;
 
 struct Watched {
     until: Instant,
-    client: Option<http1::Client>,
+    request: Option<Scope>,
     interrupt: Interrupt,
 }
 #[derive(Default)]
@@ -83,7 +84,7 @@ impl Limit {
         });
         let watched = Watched {
             until,
-            client: http1::client(),
+            request: Scope::current(),
             #[cfg(feature = "duckdb")]
             interrupt: db.interrupt_handle(),
             #[cfg(not(feature = "duckdb"))]
@@ -113,7 +114,7 @@ fn enforce() {
         }
         // An interrupt ends the statement that is running, so it is repeated until the reader is done.
         for read in watch.running.values() {
-            if Instant::now() > read.until || read.client.as_ref().is_some_and(|c| c.gone()) {
+            if Instant::now() > read.until || read.request.as_ref().is_some_and(Scope::abandoned) {
                 read.interrupt.interrupt();
             }
         }
@@ -141,7 +142,7 @@ mod tests {
             .query_row(LONG, [], |r| r.get::<_, i64>(0))
             .map_err(Error::from)
             .unwrap_err();
-        assert_eq!(error.0, 504, "{}", error.1);
+        assert_eq!(error.status(), 504, "{error}");
         assert!(started.elapsed() < Duration::from_secs(5));
         drop(slow);
         // Another reader sees what is written while it holds its connection.

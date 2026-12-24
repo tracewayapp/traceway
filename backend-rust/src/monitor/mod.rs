@@ -104,7 +104,7 @@ fn row(r: &Row, base: &str) -> rusqlite::Result<Value> {
     let date = |k: &str| r.get::<_, Option<String>>(k).map(|d| d.map(display_date));
     let n = |k: &str| r.get::<_, i64>(k);
     let enabled = r.get::<_, bool>("enabled")?;
-    let config = r.get::<_, crate::go_json::Column>("config").map(|c| c.0)?;
+    let config = r.get::<_, Value>("config")?;
     let created_by = || r.get::<_, Option<i64>>("created_by");
     Ok(match base {
         CHECKS => {
@@ -590,7 +590,7 @@ fn edit(
         let raw = gobind::member(&c.body, "config");
         let cfg = &raw
             .as_deref()
-            .and_then(|raw| crate::go_json::from_str(raw).ok())
+            .and_then(|raw| serde_json::from_str(raw).ok())
             .unwrap_or_default();
         if kind == "escalation" {
             let policy = number(cfg, "policyId");
@@ -650,7 +650,7 @@ fn edit(
         } else {
             if old["ruleType"] != kind
                 || old["channelId"] != channel
-                || !crate::go_json::same(&old["config"], cfg)
+                || !crate::json::same(&old["config"], cfg)
             {
                 resolve_rule(&tx, &old)?;
                 reset = true;

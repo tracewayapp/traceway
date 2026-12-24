@@ -112,7 +112,7 @@ impl Progress {
                                         "recording progress of {} capture stages",
                                         batch.len()
                                     ),
-                                    &e.1,
+                                    &e.message(),
                                 )
                             }
                             written.is_ok()
@@ -140,7 +140,7 @@ impl Captures {
             && let Some(raw) = attrs
                 .get("traceway.capture.ids")
                 .filter(|s| s.len() <= 4096)
-            && let Ok(ids) = crate::go_json::from_str::<Vec<String>>(raw)
+            && let Ok(ids) = serde_json::from_str::<Vec<String>>(raw)
         {
             for value in ids {
                 if let Ok(id) = Uuid::parse_str(&value) {

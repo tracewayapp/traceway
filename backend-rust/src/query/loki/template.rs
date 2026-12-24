@@ -151,8 +151,8 @@ impl Template {
     }
     pub fn try_output(&self, line: &mut Line) -> Result<Option<String>> {
         match self.render(line) {
-            Err(e) if e.0 == 422 || e.1 == invalid().1 => {
-                line.set_err("TemplateFormatErr", &e.1);
+            Err(e) if e.status() == 422 || e.message() == invalid().message() => {
+                line.set_err("TemplateFormatErr", &e.message());
                 Ok(None)
             }
             result => result.map(Some),

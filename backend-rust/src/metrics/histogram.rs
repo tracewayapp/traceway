@@ -383,7 +383,7 @@ pub(crate) fn busy(
         let mut rows = stmt.query(telemetry::params![project, name, stamp(from)])?;
         while let Some(row) = rows.next()? {
             let json: String = row.get(0)?;
-            dims.push(crate::go_json::from_str(&json).map_err(internal)?)
+            dims.push(serde_json::from_str(&json).map_err(internal)?)
         }
         drop(rows);
         out.push((project, name, dims));
@@ -427,13 +427,13 @@ pub(crate) fn rows(
             max: row.get(6)?,
             zero: row.get(7)?,
             squares: row.get(8)?,
-            buckets: crate::go_json::from_str(&json(9)?).map_err(internal)?,
+            buckets: serde_json::from_str(&json(9)?).map_err(internal)?,
         };
         if h.count > 0. {
             each(Row {
                 at: row.get(0)?,
                 grain: row.get(1)?,
-                dims: crate::go_json::from_str(&json(2)?).map_err(internal)?,
+                dims: serde_json::from_str(&json(2)?).map_err(internal)?,
                 h,
             })?
         }

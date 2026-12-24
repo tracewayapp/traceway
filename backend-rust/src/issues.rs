@@ -502,7 +502,7 @@ fn occurrence(r: &telemetry::Row) -> telemetry::Result<Value> {
         "traceId":r.get::<_,String>("trace_id")?, "spanId":r.get::<_,String>("span_id")?,
         "traceType":r.get::<_,String>("trace_type")?, "exceptionHash":r.get::<_,String>("exception_hash")?,
         "stackTrace":r.get::<_,String>("stack_trace")?, "recordedAt":display_date(r.get("recorded_at")?),
-        "attributes":r.get::<_, crate::go_json::Column>("attributes").map(|c| c.0)?, "appVersion":r.get::<_,String>("app_version")?,
+        "attributes":r.get::<_, Value>("attributes")?, "appVersion":r.get::<_,String>("app_version")?,
         "serverName":r.get::<_,String>("server_name")?, "isMessage":r.get::<_,bool>("is_message")?
     });
     if let Some(session) = r.get::<_, Option<String>>("session_id")? {
@@ -533,13 +533,11 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
     if let Some(id) = path.strip_prefix("exception-stack-traces/by-id/") {
         let id =
             Uuid::parse_str(&gobind::unescape(id)).map_err(|_| err(400, "Invalid exception id"))?;
-        let at = crate::go_json::from_slice::<Value>(body)
-            .ok()
-            .and_then(|v| {
-                v["recordedAt"]
-                    .as_str()
-                    .and_then(|at| gobind::time(at).ok())
-            });
+        let at = serde_json::from_slice::<Value>(body).ok().and_then(|v| {
+            v["recordedAt"]
+                .as_str()
+                .and_then(|at| gobind::time(at).ok())
+        });
         let db = app.view(None)?;
         let loading = traced.then(|| monitoring::span("loading exception by id"));
         let _failing = traced.then(|| monitoring::error_context("error loading the exception"));
@@ -556,7 +554,7 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
         let mut reply = json!({"exception":item});
         drop(db);
         attach(app, project, &item, &mut reply);
-        return Ok(crate::go_json::sorted(reply));
+        return Ok(reply);
     }
     if let Some(hash) = path.strip_prefix("exception-stack-traces/") {
         let hash = &gobind::unescape(hash);
@@ -586,17 +584,6 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
             attach(app, project, item, &mut reply);
         }
         reply["occurrences"] = Value::Array(rows);
-        crate::go_json::order(
-            &mut reply,
-            &[
-                "group",
-                "occurrences",
-                "pagination",
-                "sessionRecording",
-                "relatedEntity",
-                "sessionId",
-            ],
-        );
         return Ok(reply);
     }
     let q: Search = if org {
@@ -804,7 +791,7 @@ fn attach(app: &App, p: &str, item: &Value, response: &mut Value) {
                 "failed to find the related entity of exception {}",
                 item["id"].as_str().unwrap_or_default()
             ),
-            &e.1,
+            &e.message(),
         ),
     }
     if let Some(id) = item["id"].as_str()

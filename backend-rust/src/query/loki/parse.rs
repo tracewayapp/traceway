@@ -54,7 +54,7 @@ fn scalar(v: &Value) -> String {
 
 /// Decodes a line that must hold exactly one JSON object, recording why not.
 fn object(line: &mut Line) -> Option<serde_json::Map<String, Value>> {
-    match crate::go_json::from_str::<Value>(&line.body) {
+    match serde_json::from_str::<Value>(&line.body) {
         Ok(Value::Object(obj)) => Some(obj),
         Ok(_) => {
             line.set_err("JSONParserErr", "the line is not a JSON object");
@@ -185,7 +185,7 @@ fn logfmt_pairs(line: &str, strict: bool) -> (Vec<(String, String)>, Option<Stri
             }
             let quoted = &line[i..=end];
             i = end + 1;
-            match crate::go_json::from_str::<String>(quoted) {
+            match serde_json::from_str::<String>(quoted) {
                 Ok(value) => pairs.push((key.to_string(), value)),
                 Err(_) if strict => {
                     return (pairs, Some(format!("invalid quoted value for {key}")));

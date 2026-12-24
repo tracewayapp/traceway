@@ -343,8 +343,16 @@ public final class SegmentJson {
 
         @Override
         public String getMessage() {
-            String into = struct.isEmpty() && field.isEmpty() ? "Go value" : "Go struct field " + struct + "." + field;
-            return "json: cannot unmarshal " + value + " into " + into + " of type " + goType;
+            return "json: cannot unmarshal " + value + " into " + target() + " of type " + goType;
+        }
+
+        /** A path ending in a list index is taken for a list, not for a struct's field. */
+        private String target() {
+            if (struct.isEmpty() && field.isEmpty()) {
+                return "Go value";
+            }
+            boolean element = field.substring(field.lastIndexOf('.') + 1).matches("[0-9]+");
+            return (element ? "" : "Go struct field ") + struct + "." + field;
         }
     }
 

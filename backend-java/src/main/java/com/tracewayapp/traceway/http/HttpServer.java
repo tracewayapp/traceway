@@ -7,10 +7,8 @@ import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.PreEncodedHttpField;
-import org.eclipse.jetty.http.UriCompliance;
 import org.eclipse.jetty.server.ConnectionMetaData;
 import org.eclipse.jetty.server.HttpConfiguration;
-import org.eclipse.jetty.server.HttpConnectionFactory;
 import org.eclipse.jetty.server.LocalConnector;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
@@ -46,6 +44,8 @@ public final class HttpServer {
     public static final int MAX_HEADER_BYTES = (1 << 20) + 4096;
     public static final int MAX_HEADER_FIELDS = 500;
     static final long MAX_POST_HANDLER_READ_BYTES = 256 << 10;
+    /** A longer answer goes out before its length is known to Go's server. */
+    private static final int MAX_BYTES_BEFORE_CHUNKING = 2048;
     private static final List<String> UNCOMPRESSED_PREFIXES =
             List.of("/api/report", "/api/otel/", "/api/profiles/ingest", "/api/runners/", "/mcp");
 
@@ -65,7 +65,7 @@ public final class HttpServer {
         server.setErrorHandler(new GoErrorHandler());
         server.setHandler(new Dispatcher());
         server.setStopTimeout(10_000);
-        this.local = new LocalConnector(server, null, null, null, 1, new HttpConnectionFactory(configuration()));
+        this.local = new LocalConnector(server, null, null, null, 1, new GoConnection.Factory(configuration()));
         server.addConnector(local);
     }
 
@@ -78,8 +78,9 @@ public final class HttpServer {
         config.setSendXPoweredBy(false);
         // Written after the handlers' headers, and left out of the answers to unreadable requests.
         config.setSendDateHeader(false);
-        config.setUriCompliance(UriCompliance.UNSAFE);
-        config.setHttpCompliance(HttpCompliance.RFC9110.with("GO", HttpCompliance.Violation.MULTILINE_FIELD_VALUE));
+        config.setHttpCompliance(HttpCompliance.RFC9110.with("GO", HttpCompliance.Violation.MULTILINE_FIELD_VALUE,
+                HttpCompliance.Violation.MULTIPLE_CONTENT_LENGTHS, HttpCompliance.Violation.TRANSFER_ENCODING_WITH_CONTENT_LENGTH,
+                HttpCompliance.Violation.UNSAFE_HOST_HEADER));
         config.setRelativeRedirectAllowed(true);
         config.setIdleTimeout(Duration.ofMinutes(2).toMillis());
         return config;
@@ -109,7 +110,7 @@ public final class HttpServer {
         HttpConfiguration config = configuration();
         List<String> bound = new ArrayList<>();
         for (String port : ports) {
-            ServerConnector connector = new ServerConnector(server, 1, 1, new HttpConnectionFactory(config));
+            ServerConnector connector = new ServerConnector(server, 1, 1, new GoConnection.Factory(config));
             try {
                 int p = Integer.parseInt(port);
                 connector.setPort(p);
@@ -164,29 +165,23 @@ public final class HttpServer {
     private void serve(Request request, Response response, Callback callback) {
         try {
             if (request.getHeaders().size() > MAX_HEADER_FIELDS) {
-                plainError(response, callback, 431);
+                refuse(request, response, callback, 431);
                 return;
             }
-            String rawPath = request.getHttpURI().getPath();
-            if (rawPath == null || rawPath.isEmpty()) {
-                rawPath = "/";
-            }
-            String query = request.getHttpURI().getQuery();
-            // Go takes "#" in a request target as an ordinary character.
-            String fragment = request.getHttpURI().getFragment();
-            if (fragment != null && query == null) {
-                rawPath += "#" + fragment;
-            } else if (fragment != null) {
-                query += "#" + fragment;
-            }
-            String path;
-            try {
-                path = GoUrl.pathUnescape(rawPath);
-            } catch (GoUrl.EscapeException e) {
-                plainError(response, callback, 400);
+            String method = request.getMethod();
+            GoConnection connection = GoConnection.of(request);
+            RequestTarget target = RequestTarget.parse(method, connection.target());
+            if (target == null) {
+                refuse(request, response, callback, 400);
                 return;
             }
-            Ctx c = new Ctx(this, request, response, request.getMethod(), path, rawPath, query == null ? "" : query);
+            if (method.equals("OPTIONS") && connection.target().equals(RequestTarget.ASTERISK)) {
+                connection.answer(new GoConnection.Verbatim(200, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nDate: "
+                        + server.getDateField().getValue() + "\r\n\r\n", ""));
+                response.write(true, null, callback);
+                return;
+            }
+            Ctx c = new Ctx(this, request, response, target);
             run(c);
             finish(c, callback);
         } catch (Throwable t) {
@@ -257,11 +252,7 @@ public final class HttpServer {
         if (p.length() > 1 && p.endsWith("/")) {
             newPath = p.substring(0, p.length() - 1);
         }
-        String url = GoUrl.escapePath(newPath);
-        if (!c.rawQuery().isEmpty()) {
-            url += "?" + c.rawQuery();
-        }
-        c.redirect(c.method().equals("GET") ? 301 : 307, url);
+        c.redirect(c.method().equals("GET") ? 301 : 307, c.target().withPath(newPath));
     }
 
     void logError(Ctx c, Throwable err) {
@@ -330,10 +321,22 @@ public final class HttpServer {
         response.setStatus(status);
         HttpFields.Mutable headers = response.getHeaders();
         copyHeaders(h, headers);
-        if (Ctx.bodyAllowed(status) && !(head && body.length == 0) && !h.has("Content-Length") && !h.has("Transfer-Encoding")) {
+        boolean declared = h.has("Content-Length");
+        boolean large = !declared && body.length > MAX_BYTES_BEFORE_CHUNKING;
+        if (declared) {
+            GoConnection.of(c.jettyRequest()).place(GoConnection.Length.SORTED);
+        } else if (head && (large || body.length == 0)) {
+            GoConnection.of(c.jettyRequest()).place(GoConnection.Length.OMITTED);
+        } else if (Ctx.bodyAllowed(status) && !large) {
             headers.put(HttpHeader.CONTENT_LENGTH, body.length);
         }
-        response.write(true, head ? ByteBuffer.allocate(0) : ByteBuffer.wrap(body), callback);
+        if (head) {
+            response.write(true, null, callback);
+        } else if (large) {
+            writeUnannounced(response, body, callback);
+        } else {
+            response.write(true, ByteBuffer.wrap(body), callback);
+        }
     }
 
     /**
@@ -359,41 +362,33 @@ public final class HttpServer {
         }
     }
 
-    private static void plainError(Response response, Callback callback, int code) {
-        String text = code + " " + StatusText.of(code);
-        response.setStatus(code);
-        response.getHeaders().put(HttpHeader.CONTENT_TYPE, "text/plain; charset=utf-8");
-        response.getHeaders().put(HttpHeader.CONNECTION, "close");
-        // In two writes, since Jetty adds a Content-Length to an answer written at once and Go has none here.
-        response.write(false, ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)),
-                Callback.from(() -> response.write(true, null, callback), callback::failed));
+    /** In two writes, since Jetty adds a Content-Length to an answer written at once. */
+    private static void writeUnannounced(Response response, byte[] body, Callback callback) {
+        response.write(false, ByteBuffer.wrap(body), Callback.from(() -> response.write(true, null, callback), callback::failed));
     }
 
-    /** Jetty's answer to a request it could not parse, worded like Go's ({@code 431 Request Header Fields Too Large}). */
+    private static void refuse(Request request, Response response, Callback callback, int code) {
+        refuse(request, response, callback, GoConnection.Verbatim.refusal(code, code + " " + StatusText.of(code)));
+    }
+
+    private static void refuse(Request request, Response response, Callback callback, GoConnection.Verbatim refusal) {
+        GoConnection.of(request).answer(refusal);
+        response.getHeaders().clear();
+        response.setStatus(refusal.status());
+        response.getHeaders().put(HttpHeader.CONNECTION, "close");
+        writeUnannounced(response, refusal.body().getBytes(StandardCharsets.UTF_8), callback);
+    }
+
+    /** Answers a request Jetty could not parse in Go's words. */
     private static final class GoErrorHandler extends ErrorHandler {
         @Override
         public boolean handle(Request request, Response response, Callback callback) {
-            int code = response.getStatus();
-            Object attr = request.getAttribute(ErrorHandler.ERROR_STATUS);
-            if (attr instanceof Integer i) {
-                code = i;
+            GoConnection.Verbatim refusal = GoConnection.of(request).verbatim();
+            if (refusal != null) {
+                refuse(request, response, callback, refusal);
+            } else {
+                refuse(request, response, callback, Math.max(response.getStatus(), 400));
             }
-            if (code == 414) {
-                code = 431;
-            }
-            if (code == 426) {
-                code = 505;
-            } else if (code == 505) {
-                code = 400;
-            }
-            if (code < 400) {
-                code = 400;
-            }
-            if (code >= 500 && request.getAttribute(ErrorHandler.ERROR_EXCEPTION) == null) {
-                code = 400;
-            }
-            response.getHeaders().clear();
-            plainError(response, callback, code);
             return true;
         }
     }

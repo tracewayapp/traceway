@@ -8,8 +8,6 @@ import com.tracewayapp.traceway.monitoring.TracedSpan;
 
 import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Caps how many requests of a kind are processed at once, so a burst of fat batches cannot hold decoded copies of all of
@@ -29,8 +27,7 @@ public final class AdmissionGate implements Handler {
 
     private final Map<String, String> tags;
     private final int capacity;
-    private final Semaphore slots;
-    private final Semaphore waiters;
+    private final Slots slots;
     private final Duration wait;
     private final Rejection rejection;
 
@@ -41,8 +38,7 @@ public final class AdmissionGate implements Handler {
     public AdmissionGate(String name, int capacity, int maxWaiters, Duration wait, Rejection rejection) {
         this.tags = Map.of("gate", name);
         this.capacity = capacity;
-        this.slots = new Semaphore(capacity, true);
-        this.waiters = new Semaphore(maxWaiters);
+        this.slots = new Slots(capacity, maxWaiters);
         this.wait = wait;
         this.rejection = rejection;
     }
@@ -57,12 +53,18 @@ public final class AdmissionGate implements Handler {
 
     @Override
     public void handle(Ctx c) throws Exception {
-        if (!acquire()) {
-            rejection.listener().run();
-            c.header("Retry-After", rejection.retryAfterSeconds());
-            c.abortWithStatusJson(503, GoJson.error(rejection.message()));
-            return;
+        switch (acquire(c)) {
+            case TAKEN -> serve(c);
+            case GIVEN_UP -> c.abort();
+            case BUSY -> {
+                rejection.listener().run();
+                c.header("Retry-After", rejection.retryAfterSeconds());
+                c.abortWithStatusJson(503, GoJson.error(rejection.message()));
+            }
         }
+    }
+
+    private void serve(Ctx c) throws Exception {
         try {
             // Time spent parked here is not held against the client's upload rate.
             c.requestBody().restart();
@@ -76,30 +78,17 @@ public final class AdmissionGate implements Handler {
      * Reports, per export interval, the largest share of the slots in use and the longest wait for one. Both rise before the
      * first rejection, which is all the reject counter can show.
      */
-    private boolean acquire() throws InterruptedException {
+    private Slots.Outcome acquire(Ctx c) {
         try (TracedSpan span = Monitoring.startSpan("admission.wait")) {
             span.set("admission.capacity", capacity);
             long start = System.nanoTime();
-            if (!takeSlot()) {
-                return false;
+            // Only a body that was read tells an end of the connection from more of the body.
+            Slots.Outcome outcome = slots.take(wait, () -> c.requestBody().ended() && c.clientGone());
+            if (outcome == Slots.Outcome.TAKEN) {
+                Monitoring.metricMax("traceway.admission.in_use_pcnt", 100.0 * slots.used() / capacity, tags);
+                Monitoring.metricMax("traceway.admission.wait_ms", (System.nanoTime() - start) / 1000 / 1000.0, tags);
             }
-            Monitoring.metricMax("traceway.admission.in_use_pcnt", 100.0 * (capacity - slots.availablePermits()) / capacity, tags);
-            Monitoring.metricMax("traceway.admission.wait_ms", (System.nanoTime() - start) / 1000 / 1000.0, tags);
-            return true;
-        }
-    }
-
-    private boolean takeSlot() throws InterruptedException {
-        if (slots.tryAcquire()) {
-            return true;
-        }
-        if (!waiters.tryAcquire()) {
-            return false;
-        }
-        try {
-            return slots.tryAcquire(wait.toNanos(), TimeUnit.NANOSECONDS);
-        } finally {
-            waiters.release();
+            return outcome;
         }
     }
 }

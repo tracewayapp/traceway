@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { resolveHref } from '$lib/utils/links';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { browser } from '$app/environment';
 	import { page } from '$app/state';
 	import { api } from '$lib/api';
@@ -15,7 +15,6 @@
 	import * as Table from '$lib/components/ui/table';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
-	import PageTabs from '$lib/components/traceway/page-tabs.svelte';
 	import InfoCallout from '$lib/components/traceway/info-callout.svelte';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
@@ -23,7 +22,7 @@
 	import ErrorRetryBox from '$lib/components/traceway/error-retry-box.svelte';
 	import ConfirmDeleteDialog from '$lib/components/traceway/confirm-delete-dialog.svelte';
 	import PageBadges from '$lib/components/traceway/page-badges.svelte';
-	import { Pencil, Trash2, Zap, ZapOff, Clock, Send } from '@lucide/svelte';
+	import { Plus, Pencil, Trash2, Zap, ZapOff, Clock, Send } from '@lucide/svelte';
 	import { FilterBar, type FilterApply } from '$lib/components/traceway/filter-bar';
 	import { TableEmptyState } from '$lib/components/ui/table-empty-state';
 	import HolidayArt from '$lib/components/holiday-art.svelte';
@@ -35,15 +34,14 @@
 		getTimeRangeFromPreset,
 		dateToCalendarDate,
 		dateToTimeString,
-		updateUrl,
-		setTabParam
+		updateUrl
 	} from '$lib/utils/url-params';
 	import { calendarDateTimeToLuxon, toUTCISO } from '$lib/utils/formatters';
 
-	import ChannelDialog from './channel-dialog.svelte';
-	import RuleDialog from './rule-dialog.svelte';
-	import SnoozeDialog from './snooze-dialog.svelte';
-	import { ruleTypeLabels } from './rule-types';
+	import ChannelDialog from '../channel-dialog.svelte';
+	import RuleDialog from '../rule-dialog.svelte';
+	import SnoozeDialog from '../snooze-dialog.svelte';
+	import { ruleTypeLabels } from '../rule-types';
 	import type { NotificationChannelConfig, NotificationRuleConfig } from '$lib/types/notifications';
 	import * as m from '$lib/paraglide/messages';
 
@@ -104,20 +102,24 @@
 		history: m.notif_tab_desc_history()
 	});
 
-	const TABS = $derived([
-		{ value: 'channels', label: m.notif_tab_channels() },
-		{ value: 'rules', label: m.notif_tab_rules() },
-		{ value: 'history', label: m.notif_tab_history() }
-	]);
+	const titles = $derived<Record<string, string>>({
+		channels: m.notif_title_channels(),
+		rules: m.notif_title_rules(),
+		history: m.notif_title_history()
+	});
 
-	const activeTab = $derived(page.url.searchParams.get('tab') || 'channels');
+	const activeTab = $derived(page.params.section ?? 'channels');
 
-	function setTab(tab: string) {
-		setTabParam(tab, { clear: tab !== 'history' ? ['preset', 'from', 'to'] : [] });
-		if (tab === 'history') {
-			loadHistory(false);
-		}
-	}
+	// The sections share this component, so moving between them does not mount it again.
+	let loadedTab = untrack(() => activeTab);
+	$effect(() => {
+		const tab = activeTab;
+		untrack(() => {
+			if (tab === loadedTab) return;
+			loadedTab = tab;
+			if (tab === 'history') loadHistory(false);
+		});
+	});
 
 	let channels = $state<NotificationChannel[]>([]);
 	let channelsLoading = $state(true);
@@ -491,15 +493,16 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title={m.notif_page_title()} />
-
-	<PageTabs
-		tabs={TABS}
-		{activeTab}
-		onTabChange={setTab}
-		actionLabel={newAction?.label}
-		onAction={newAction?.onclick}
-	/>
+	<PageHeader title={titles[activeTab]}>
+		{#snippet actions()}
+			{#if newAction}
+				<Button size="sm" variant="success" onclick={newAction.onclick}>
+					<Plus class="mr-2 h-4 w-4" />
+					{newAction.label}
+				</Button>
+			{/if}
+		{/snippet}
+	</PageHeader>
 
 	<InfoCallout>{tabDescriptions[activeTab]}</InfoCallout>
 

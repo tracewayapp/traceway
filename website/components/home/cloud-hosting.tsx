@@ -36,7 +36,7 @@ export function CloudHosting() {
               alt="Traceway Cloud's Issues page with exception groups, trends, event counts and last seen times"
               width={1800}
               height={1180}
-              sizes="(min-width: 768px) 55vw, 100vw"
+              sizes="(min-width: 1280px) 660px, (min-width: 768px) 55vw, 100vw"
               className="block h-auto w-full rounded-[10px]"
             />
           </div>

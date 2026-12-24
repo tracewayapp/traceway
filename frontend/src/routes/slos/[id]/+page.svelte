@@ -472,7 +472,7 @@
 					<span class="text-sm font-[400] text-muted-foreground">{m.slos_alert_rules_title()}</span>
 				</Card.Title>
 				<div class="flex items-center gap-2">
-					<Button variant="outline" size="sm" href="/notifications?tab=rules">
+					<Button variant="outline" size="sm" href="/notifications/rules">
 						{m.slos_manage_alert_rules()}
 					</Button>
 					<Button variant="outline" size="sm" href={badEventsHref(slo)}>

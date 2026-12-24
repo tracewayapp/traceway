@@ -32,7 +32,6 @@
 		rootFilterValue
 	} from '$lib/components/traceway/filter-bar';
 	import { formatCost, formatCount, formatTokens } from '$lib/utils/ai-format';
-	import AiNavTabs from '$lib/components/ai/ai-nav-tabs.svelte';
 	import {
 		getTimeRangeFromPreset,
 		dateToCalendarDate,
@@ -288,8 +287,6 @@
 			/>
 		{/snippet}
 	</PageHeader>
-
-	<AiNavTabs active="traces" />
 
 	<FilterBar
 		saved="ai-traces"

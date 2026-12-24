@@ -446,7 +446,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title={m.spans_title()} description={m.spans_description()}>
+	<PageHeader title={m.shell_nav_traces()} description={m.spans_description()}>
 		{#snippet actions()}
 			<TimeRangePicker
 				bind:fromDate

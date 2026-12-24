@@ -103,6 +103,9 @@ export default function FrameworkPicker() {
             <img
               src={fw.icon}
               alt=""
+              width={28}
+              height={28}
+              decoding="async"
               className={`framework-picker-icon${fw.iconClassName ? ` ${fw.iconClassName}` : ""}`}
             />
             <span className="framework-picker-label">{fw.label}</span>

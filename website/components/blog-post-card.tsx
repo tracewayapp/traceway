@@ -17,7 +17,7 @@ export function BlogPostCard({
       href={postHref(post)}
       className={`blog-post-card${featured ? " blog-post-card-featured" : ""}`}
     >
-      <BlogCover slug={post.slug} cover={post.cover} />
+      <BlogCover slug={post.slug} cover={post.cover} priority={featured} />
       <div className="blog-post-card-body">
         <div className="blog-post-card-meta">
           {formatPostDate(post.date)} · {post.readingMinutes} min read

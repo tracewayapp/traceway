@@ -18,11 +18,11 @@ export const SLOS_SHOTS = {
     src: "/images/slos/slos-storefront-objectives.webp",
     width: 2880,
     height: 1800,
-    alt: "The Shoply Storefront SLOs page: crash-free sessions for all versions and for release 0.2.0, and INP, LCP and route change objectives, each with its target, window, current SLI, budget left and burn rate",
+    alt: "The Shoply Storefront SLOs page: crash-free sessions for all versions and for release 0.2.0, and interaction, INP, LCP and route change objectives, each with its target, window, current SLI, budget left and burn rate",
   },
   checkoutApiObjectives: {
     src: "/images/slos/slos-checkout-api-objectives.webp",
-    width: 2600,
+    width: 3000,
     height: 1080,
     alt: "The SLOs list of checkout-api: Checkout availability, an endpoint objective at 85.53% against 99.9%, and Storefront availability, a monitor objective at 100.00%",
   },
@@ -66,27 +66,27 @@ type CropDef = { shot: ShotKey; rect: [number, number, number, number]; alt: str
 export const SLOS_CROPS = {
   metricRows: {
     shot: "storefrontObjectives",
-    rect: [544, 958, 1446, 452],
+    rect: [546, 1020, 1446, 438],
     alt: "Three frontend objectives of the Shoply Storefront: INP under 200 ms, LCP under 2.5 s and route changes under 1 s, each a metric objective over 7 days",
   },
   sessionRows: {
     shot: "storefrontObjectives",
-    rect: [544, 597, 1446, 375],
+    rect: [546, 502, 1446, 372],
     alt: "Two crash-free session objectives of the Shoply Storefront: one across all versions and one for release 0.2.0 that is rolling out, both at 99% over 7 days",
   },
   storefrontTable: {
     shot: "storefrontObjectives",
-    rect: [544, 597, 2286, 813],
-    alt: "Every objective of the Shoply Storefront: two crash-free session objectives and three metric objectives on INP, LCP and route changes, with their current SLI, budget left and burn rate",
+    rect: [546, 502, 2284, 1101],
+    alt: "Every objective of the Shoply Storefront: two crash-free session objectives and five metric objectives on interactions, INP, LCP and route changes, with their current SLI, budget left and burn rate",
   },
   checkoutApiRows: {
     shot: "checkoutApiObjectives",
-    rect: [540, 592, 1160, 373],
+    rect: [546, 502, 1290, 371],
     alt: "Two objectives of checkout-api: Checkout availability on an endpoint and Storefront availability on a monitor, both at 99.9% over 30 days",
   },
   checkoutApiRowsWide: {
     shot: "checkoutApiObjectives",
-    rect: [540, 592, 2000, 373],
+    rect: [546, 502, 2404, 371],
     alt: "Two objectives of checkout-api: Checkout availability on an endpoint at 85.53% with its budget overspent, and Storefront availability on a monitor at 100.00%",
   },
   ruleTop: {
@@ -106,12 +106,12 @@ export const SLOS_CROPS = {
   },
   checkoutBreachedTop: {
     shot: "checkoutBreached",
-    rect: [545, 140, 2128, 1070],
+    rect: [540, 28, 2136, 1084],
     alt: "The Checkout availability SLO, breached: 85.53% against a 99.9% target, an error budget overspent at -14,369%, and the SLI under its target line",
   },
   checkoutBreachedTiles: {
     shot: "checkoutBreached",
-    rect: [545, 345, 1059, 267],
+    rect: [545, 265, 1064, 238],
     alt: "A breached objective: current SLI 85.53% against a 99.9% target over 30 days, and an error budget left of -14,369%, overspent",
   },
 } satisfies Record<string, CropDef>;
@@ -202,17 +202,19 @@ export function Shot({
   frame = "light",
   className,
   priority,
+  sizes,
 }: {
   shot: ShotKey;
   frame?: Frame;
   className?: string;
   priority?: boolean;
+  sizes?: string;
 }) {
   const s: ShotDef = SLOS_SHOTS[shot];
   const f = frameOf(frame);
   return (
     <div className={cn("overflow-hidden", f.className, className)} style={f.style}>
-      <Image src={s.src} alt={s.alt} width={s.width} height={s.height} priority={priority} className="block h-auto w-full" />
+      <Image src={s.src} alt={s.alt} width={s.width} height={s.height} sizes={sizes ?? "(min-width: 1024px) 58vw, 100vw"} priority={priority} fetchPriority={priority ? "high" : undefined} className="block h-auto w-full" />
     </div>
   );
 }

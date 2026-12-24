@@ -260,7 +260,7 @@ setInterval(nightlyReport, 60 * 60 * 1000);
 
 The task name in Traceway is the span name, `nightly-report`. To see the row without waiting an hour, call `nightlyReport()` once at startup as well.
 
-> Set `kind: SpanKind.CONSUMER` to list this job under **Tasks**. With the default `INTERNAL` kind, the example remains visible in **Spans** and its logs keep their trace ID.
+> Set `kind: SpanKind.CONSUMER` to list this job under **Tasks**. With the default `INTERNAL` kind, the example remains visible in **Traces** and its logs keep their trace ID.
 
 ## Custom Metrics
 
@@ -315,9 +315,9 @@ With `@hono/otel` and the auto-instrumentations enabled, the following is captur
 |-----------|----------------|
 | Root span with `http.route` or `url.path`, which is what `@hono/otel` emits | **Endpoints**, named `METHOD /route` from `http.route` |
 | Any span with `kind: CONSUMER` | **Tasks**, named after the span |
-| Any non-root span | **Spans**, in the trace waterfall |
+| Any non-root span | **Traces**, in the trace waterfall |
 | An `exception` event on any span, from `span.recordException()` or a throw caught by `@hono/otel` | **Issues**, with the stack trace |
-| Any other root span | **Spans** |
+| Any other root span | **Traces** |
 
 A request that matched no Hono route has no `http.route`, so all such 404s group into a single endpoint named `UNMATCHED` instead of one row per bad URL. That is deliberate. It keeps scanners and typo traffic out of your endpoint list.
 

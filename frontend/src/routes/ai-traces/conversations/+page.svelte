@@ -28,7 +28,6 @@
 		valueOptions
 	} from '$lib/components/traceway/filter-bar';
 	import { formatCost, formatCount, formatTokens } from '$lib/utils/ai-format';
-	import AiNavTabs from '$lib/components/ai/ai-nav-tabs.svelte';
 	import FlaggedBadge from '$lib/components/ai/flagged-badge.svelte';
 	import EditProjectModal from '$lib/components/edit-project-modal.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -389,8 +388,6 @@
 			/>
 		{/snippet}
 	</PageHeader>
-
-	<AiNavTabs active="conversations" />
 
 	<FilterBar
 		saved="ai-conversations"

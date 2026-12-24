@@ -5,7 +5,7 @@ export const prerender = false;
 
 export const load: PageLoad = ({ params }) => {
 	if (params.id === 'new') {
-		throw redirect(301, '/monitors?tab=post-mortems');
+		throw redirect(301, '/monitors/post-mortems');
 	}
 	return { id: params.id };
 };

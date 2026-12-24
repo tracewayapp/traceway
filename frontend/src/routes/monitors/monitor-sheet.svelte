@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { api } from '$lib/api';
 	import * as Sheet from '$lib/components/ui/sheet';
 	import * as Select from '$lib/components/ui/select';
@@ -38,6 +39,7 @@
 	let failureThreshold = $state('2');
 
 	// HTTP fields
+	let initialHttpConfig = '';
 	let requestTab = $state('headers');
 	let httpUrl = $state('');
 	let httpMethod = $state('GET');
@@ -175,6 +177,8 @@ test('page loads', async ({ page }) => {
 			tlsMinDaysRemaining = cfg.assertions?.tlsMinDaysRemaining
 				? String(cfg.assertions.tlsMinDaysRemaining)
 				: '';
+			// The form fills in defaults that older or API-created probes may omit.
+			initialHttpConfig = untrack(() => JSON.stringify(buildConfig()));
 		} else if (c.checkType === 'tcp') {
 			tcpHost = cfg.host ?? '';
 			tcpPort = cfg.port ? String(cfg.port) : '';
@@ -264,6 +268,8 @@ test('page loads', async ({ page }) => {
 		loading = true;
 		error = '';
 		try {
+			const config = buildConfig();
+			const unchanged = check?.checkType === 'http' && JSON.stringify(config) === initialHttpConfig;
 			const payload = {
 				name: name.trim(),
 				checkType,
@@ -271,7 +277,7 @@ test('page loads', async ({ page }) => {
 				intervalSeconds: parseInt(intervalSeconds, 10) || 60,
 				timeoutSeconds: parseInt(timeoutSeconds, 10) || 30,
 				failureThreshold: parseInt(failureThreshold, 10) || 2,
-				config: buildConfig()
+				config: unchanged ? undefined : config
 			};
 			if (isEditing && check) {
 				await api.put(`/synthetics/checks/${check.id}`, payload, {

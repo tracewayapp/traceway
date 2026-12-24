@@ -28,11 +28,11 @@ A monitor is one probe that repeats: a request to a URL, a connection to a port,
 6. Leave **Interval**, **Timeout (seconds)** and **Failures before down** as they are for now.
 7. Click **New Monitor**.
 
-<img src="/monitors/new-monitor.png" alt="The New Monitor panel: Name is Storefront homepage, Type is HTTP, Interval is Every minute, Timeout is 30 seconds, Failures before down is 2, the request is GET https://example.com/, and on the Expected results tab Status codes is 200, Max response time is 2000 ms, Body contains is Example Domain and Min TLS days remaining is 14" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/monitors/new-monitor.png" alt="The New Monitor panel: Name is Storefront homepage, Type is HTTP, Interval is Every minute, Timeout is 30 seconds, Failures before down is 2, the request is GET https://example.com/, and on the Expected results tab Status codes is 200, Max response time is 2000 ms, Body contains is Example Domain and Min TLS days remaining is 14" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px' }} width={1520} height={1420} decoding="async" loading="lazy" />
 
 The first probe runs within about 15 seconds. The monitor is listed as **Pending** until its first result is in, and as **Up** or **Down** after that. **Uptime** and **Avg latency** cover the last 30 days.
 
-<img src="/monitors/monitors-list.png" alt="The Monitors page of the checkout-api project with Monitors selected in the sidebar and a New Monitor button at the top right. The list shows four monitors, Help center, Payments API, Storefront homepage and Storefront TLS port, each with its target, type, status Up, uptime (93.75% for Payments API, 100% for the others), average latency and last run" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/monitors/monitors-list.png" alt="The Monitors page of the checkout-api project with All monitors selected in the sidebar and a New Monitor button at the top right. The list shows four monitors, Help center, Payments API, Storefront homepage and Storefront TLS port, each with its target, type, status Up, uptime (99.56% for Payments API, 100% for the others), average latency and last run" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2600} height={1600} decoding="async" loading="lazy" />
 
 The three settings you left alone decide how fast you hear about an outage:
 
@@ -51,12 +51,12 @@ TCP and browser monitors are created the same way. What each type can check is l
 A monitor that goes down turns red in the dashboard and opens an incident, but it notifies nobody until the project has an alert rule for it.
 
 1. Click **Alerts** in the sidebar. If the project has no channel yet, create one first: [Alerts, step 1](/learn/alerts#step-1-create-a-channel).
-2. Switch to the **Rules** tab and click **New Rule**.
+2. Open **Rules** below it and click **New Rule**.
 3. Enter a **Name** and pick the **Channel**.
 4. Set **Rule Type** to **Monitor Down**. It has no settings of its own.
 5. Click **New Rule**.
 
-<img src="/monitors/monitor-down-rule.png" alt="The New Rule dialog: Name is A checkout-api monitor is down, Channel is Operations email, Rule Type is Monitor Down, with a note that the rule fires when a monitor transitions to down after its failure threshold, sends a recovery notice when it comes back up, and applies to every monitor in this project" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/monitors/monitor-down-rule.png" alt="The New Rule dialog: Name is A checkout-api monitor is down, Channel is Operations email, Rule Type is Monitor Down, with a note that the rule fires when a monitor transitions to down after its failure threshold, sends a recovery notice when it comes back up, and applies to every monitor in this project" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={1236} decoding="async" loading="lazy" />
 
 One rule covers every monitor in the project, including the ones you add later. The notification names the monitor and carries the last probe error, and a recovery notice follows when the monitor is up again.
 
@@ -66,18 +66,18 @@ To wake someone up instead of sending a message, pick an escalation policy chann
 
 A status page shows the uptime of the monitors you pick on a public page, with no login. Skip this step if only your team needs to know.
 
-1. On the **Monitors** page, open the **Status Pages** tab. Only organization owners and admins see it.
+1. Open **Monitors > Status Pages** in the sidebar. Only organization owners and admins see it.
 2. Click **New Status Page**.
 3. Enter a **Title** and a **Slug**. The slug is the last part of the address: 3 to 60 lowercase letters, digits and hyphens.
 4. Optionally add a **Description** and upload a logo (PNG or JPEG, up to 1 MB).
 5. Tick the monitors to show under **Monitors (from this project)**. A page needs at least one and can show up to 50.
 6. Leave **Publicly accessible** ticked and click **New Status Page**.
 
-<img src="/monitors/new-status-page.png" alt="The New Status Page dialog: Title is Acme Status, Slug is acme after the /status/ prefix, Description is Live availability of Acme services, an Upload logo button, an empty Custom domain field, Publicly accessible ticked, and the three monitors of the project ticked" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/monitors/new-status-page.png" alt="The New Status Page dialog: Title is Acme Status, Slug is acme after the /status/ prefix, Description is Live availability of Acme services, an Upload logo button, an empty Custom domain field, Publicly accessible ticked, and the three monitors of the project ticked" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} width={1152} height={1444} decoding="async" loading="lazy" />
 
-The page is live at `/status/<slug>` on your Traceway instance. On Traceway Cloud that is `https://cloud.tracewayapp.com/status/<slug>`. The **Public URL** column of the tab links to it.
+The page is live at `/status/<slug>` on your Traceway instance. On Traceway Cloud that is `https://cloud.tracewayapp.com/status/<slug>`. The **Public URL** column of the list links to it.
 
-<img src="/monitors/public-status-page.png" alt="The public status page Acme Status with the description Live availability of Acme services, a green All systems operational banner, and one card per monitor showing Operational, the uptime of the last 90 days and a bar per day, with a legend for Operational, Partial outage, Major outage and No data" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/monitors/public-status-page.png" alt="The public status page Acme Status with the description Live availability of Acme services, a green All systems operational banner, and one card per monitor showing Operational, the uptime of the last 90 days and a bar per day, with a legend for Operational, Partial outage, Major outage and No data" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1920} height={1520} decoding="async" loading="lazy" />
 
 Each monitor gets one bar per day for the last 90 days: green for operational, amber for a partial outage, red for a major outage, and gray for days without data, such as the days before the monitor existed. Below the monitors, **Past Incidents** lists the incidents of the last 90 days, once there are any. The page refreshes itself every minute.
 
@@ -94,7 +94,7 @@ Run a probe by hand and watch the result arrive.
 
 A few seconds later the run is the first row of **Run history**, with its result, latency and status code. A failed run shows its error in the same row.
 
-<img src="/monitors/monitor-page.png" alt="The page of the Storefront homepage monitor: status Up, buttons Run now, Pause, Edit and Delete, tiles for 100% uptime, average latency, a 1 minute interval and 0 recent incidents, the Availability bar, the Latency chart, and a Run history table with three runs that are all Up with status code 200" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/monitors/monitor-page.png" alt="The page of the Storefront homepage monitor: status Up, buttons Run now, Pause, Edit and Delete, tiles for 100% uptime, average latency, a 1 minute interval and 0 recent incidents, the Availability bar, the Latency chart, and a Run history table with three runs that are all Up with status code 200" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1764} height={1694} decoding="async" loading="lazy" />
 
 To test the alert from step 2 without touching a real monitor, create a throwaway one that is meant to fail: point it at a path on your site that returns 404 and set **Failures before down** to 1. Its first probe turns it **Down**, and the notification arrives on the rule's channel. Delete the monitor afterwards. Deleting a monitor removes its run history and incidents and resolves any on-call page it opened.
 
@@ -114,6 +114,8 @@ Sends one request and judges the answer.
 | **Auth** | **Basic auth**, **Bearer token**, or a **Custom header** such as `X-Api-Key` |
 | **Body** | A request body and its `Content-Type`, for `POST`, `PUT`, `PATCH` and `DELETE` |
 | **Expected results** | What counts as healthy, see below |
+
+To check one site behind a load balancer, enter the load balancer URL, for example `http://192.0.2.10:8080/health`, and set the `Host` header to the site's hostname, such as `shop.example.com`. The URL still determines the connection address, port and TLS server name. With TLS verification enabled, the certificate must cover the hostname or IP address in the URL. A redirect to a different origin uses that destination's own host.
 
 Everything under **Expected results** is optional, and a probe is up only when every expectation you set holds:
 
@@ -272,7 +274,7 @@ Monitors feed a full incident-management workflow, covered in depth in [Incident
 
 - **Incidents open and resolve themselves** from monitor state transitions, with an automatic Investigating and Resolved timeline. Outages your monitors missed can be recorded by hand on a status page, backdated if needed; manual incidents never change uptime numbers.
 - **The public story is yours to tell.** Give incidents public titles and post statuspage-style timeline updates (Investigating, Identified, Monitoring, Update, Resolved). The last 90 days appear in the **Past Incidents** section of the public page; probe error messages stay internal.
-- **Post-mortems** are internal write-ups in the **Post-Mortems** tab, owned by the project like the monitors themselves: a WYSIWYG markdown editor with a raw-markdown toggle, tags, an optional link to the incident (one per incident), a full edit activity log, and search across titles, content, and tags. They never appear on public status pages.
+- **Post-mortems** are internal write-ups under **Monitors > Post-Mortems**, owned by the project like the monitors themselves: a WYSIWYG markdown editor with a raw-markdown toggle, tags, an optional link to the incident (one per incident), a full edit activity log, and search across titles, content, and tags. They never appear on public status pages.
 
 ## Monitors in the CLI and for AI agents
 
@@ -353,6 +355,10 @@ SYNTHETICS_RUNNER_SECRET=               # shared runner credential; required for
 ```
 
 When private targets are allowed (the default), HTTP probes honor the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables, so monitors work on instances that can only reach the internet through an egress proxy. With `SYNTHETICS_ALLOW_PRIVATE_TARGETS=false` the proxy is deliberately ignored: the private-address guard vets the exact address being dialed, and a proxy tunnel would blind it. On Traceway Cloud, monitors can only target public addresses; the guard is always on there.
+
+For an `http://` URL with a different `Host` header, an HTTP or HTTPS proxy must allow `CONNECT` to the URL's host and port. If the proxy refuses the tunnel, the run fails. This keeps the probe from checking a different server by mistake. **Skip TLS verification** also applies to the certificate of an HTTPS proxy.
+
+**Upgrades and rollbacks.** Older backends ignore a custom `Host` and can close an incident if the default site is healthy. Before mixing versions or rolling back, pause monitors that depend on this header and let active probes finish. Resume them only when every backend supports the override. On an older version, use a URL that selects the intended site on its own.
 
 Run results follow the telemetry retention of your deployment (the SQLite/DuckDB retention worker, or a 90-day TTL on ClickHouse).
 

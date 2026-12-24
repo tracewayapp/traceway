@@ -8,6 +8,7 @@ import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
+import imageLoader from "@/lib/image-loader";
 
 export const metadata: Metadata = {
   title: "Real User Monitoring · Traceway",
@@ -60,7 +61,7 @@ function Shot({ src, alt, width, height }: { src: string; alt: string; width: nu
       className="rounded-[12px] overflow-hidden bg-white"
       style={{ border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(15, 23, 42, 0.14)" }}
     >
-      <Image src={src} alt={alt} width={width} height={height} className="w-full h-auto block" />
+      <Image src={src} alt={alt} width={width} height={height} sizes="(min-width: 1024px) 1024px, 100vw" className="w-full h-auto block" />
     </div>
   );
 }
@@ -85,8 +86,16 @@ function StairShot({
       style={{ border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(15, 23, 42, 0.14)" }}
     >
       <picture>
-        {phone && <source media="(max-width: 640px)" srcSet={phone.src} width={phone.width} height={phone.height} />}
-        <Image src={src} alt={alt} width={width} height={height} className="w-full h-auto block" />
+        {phone && (
+          <source
+            media="(max-width: 640px)"
+            srcSet={`${imageLoader({ src: phone.src, width: 640 })} 640w, ${imageLoader({ src: phone.src, width: 750 })} 750w`}
+            sizes="100vw"
+            width={phone.width}
+            height={phone.height}
+          />
+        )}
+        <Image src={src} alt={alt} width={width} height={height} sizes="(min-width: 1024px) 600px, 100vw" className="w-full h-auto block" />
       </picture>
     </div>
   );
@@ -100,6 +109,7 @@ function Partial({ src, alt, width, height, max = 600 }: { src: string; alt: str
         alt={alt}
         width={width}
         height={height}
+        sizes={`(min-width: 768px) ${max}px, 100vw`}
         className="w-full h-auto rounded-[10px]"
         style={{ maxWidth: max, border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(0, 0, 0, 0.25)" }}
       />
@@ -134,10 +144,12 @@ export default function RumPage() {
             <div className="mt-12 lg:mt-0 lg:flex-1">
               <Image
                 src="/images/rum-sessions-triggers.png"
-                alt="Sessions list filtered to one recording rule: five sessions, each tagged with the trigger that recorded it"
+                alt="Sessions list filtered to one recording rule, each session tagged with the trigger that recorded it"
                 width={2880}
                 height={1620}
+                sizes="(min-width: 1024px) 58vw, 100vw"
                 priority
+                fetchPriority="high"
                 className="w-full h-auto rounded-[12px]"
                 style={{ border: "1px solid var(--hair-2)", boxShadow: "0 24px 80px rgba(0, 0, 0, 0.45)" }}
               />
@@ -223,6 +235,7 @@ export default function RumPage() {
                 alt="Session context of the same visit: the ERROR log payment failed: card_declined (order 10482) at 7.5 seconds, and 10 actions"
                 width={2124}
                 height={466}
+                sizes="(min-width: 1024px) 1024px, 100vw"
                 className="w-full h-auto block"
               />
             </div>

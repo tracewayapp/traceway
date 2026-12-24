@@ -41,7 +41,7 @@ What the SDKs cost while your app runs, with and without replay, is on [SDK Perf
 
 ## How it works
 
-<img src="/rum/architecture.png" alt="RUM architecture. In the browser, instrumentation produces every measurement. Each number goes to a device aggregator that keeps one histogram per metric and dimension set and always uploads it to the metrics endpoint, where payloads are merged in memory, written every 10 seconds and stored as histograms per minute that feed the Web Performance dashboard, SLOs and alerts. Each event goes to the telemetry router, which streams it, puts it in the ring buffer (the last 10 minutes or 2 MB, surviving page loads) or drops it; a trigger engine sees every record and flushes the buffer. Streamed and flushed records reach the OTLP logs and traces endpoints and the telemetry store that the session and issue pages read. DOM changes go to a replay buffer whose clip or stream reaches the recordings endpoint, replay files and the replay player. An OpAMP client polls for collection rules and captures edited on the Data Collection page." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/rum/architecture.png" alt="RUM architecture. In the browser, instrumentation produces every measurement. Each number goes to a device aggregator that keeps one histogram per metric and dimension set and always uploads it to the metrics endpoint, where payloads are merged in memory, written every 10 seconds and stored as histograms per minute that feed the Web Performance dashboard, SLOs and alerts. Each event goes to the telemetry router, which streams it, puts it in the ring buffer (the last 10 minutes or 2 MB, surviving page loads) or drops it; a trigger engine sees every record and flushes the buffer. Streamed and flushed records reach the OTLP logs and traces endpoints and the telemetry store that the session and issue pages read. DOM changes go to a replay buffer whose clip or stream reaches the recordings endpoint, replay files and the replay player. An OpAMP client polls for collection rules and captures edited on the Data Collection page." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2338} height={2158} decoding="async" loading="lazy" />
 
 Every measurement in the browser has two outputs:
 
@@ -52,7 +52,7 @@ A third channel, OpAMP, carries your collection rules from the dashboard to each
 
 ### Numbers: aggregated on the device
 
-<img src="/rum/metrics-pipeline.png" alt="One observation, for example an INP of 184 ms on /checkout/:id for release 4.2 on an Android phone, increments a bucket of a histogram cell on the device. The device uploads one small payload of standard OTLP delta histograms when the page is hidden, at session end and every 5 minutes. At ingest, payloads from every device are merged bucket by bucket in memory and written as one batch every 10 seconds. Storage holds one row per metric, dimension set and minute, rolled up to hours and days, so rows grow with dimensions and not with users. Reads merge the buckets first and then compute p75, rating shares, SLO good and total, and release comparisons." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/rum/metrics-pipeline.png" alt="One observation, for example an INP of 184 ms on /checkout/:id for release 4.2 on an Android phone, increments a bucket of a histogram cell on the device. The device uploads one small payload of standard OTLP delta histograms when the page is hidden, at session end and every 5 minutes. At ingest, payloads from every device are merged bucket by bucket in memory and written as one batch every 10 seconds. Storage holds one row per metric, dimension set and minute, rolled up to hours and days, so rows grow with dimensions and not with users. Reads merge the buckets first and then compute p75, rating shares, SLO good and total, and release comparisons." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2338} height={1018} decoding="async" loading="lazy" />
 
 Nobody charts one phone. The question is always about a population: "p75 INP of release 4.2 on Android". So the browser never sends one row per measurement. It keeps a histogram per metric and set of dimensions, and an observation increments a bucket. The page uploads one small payload when it is hidden, at session end, and every five minutes for long sessions.
 
@@ -68,7 +68,7 @@ Names, dimensions, sampling and limits are on [Client Metrics](/learn/client-met
 
 ### Detail: the ring buffer
 
-<img src="/rum/ring-buffer.png" alt="The ring buffer on the device. Breadcrumbs (navigation, clicks, requests, console lines) are held for the last 10 minutes or 2 MB, the oldest evicted first; rrweb replay segments are held in memory up to 8 MB. Nothing from them leaves the device while the session is healthy: only session start and end and the performance aggregates travel. Three things open the buffer: an error (built in), a trigger you define such as three failed requests in a minute or a click sequence, and a capture started from the dashboard. A flush uploads up to 10 minutes of breadcrumbs and a 30 second replay clip under one session id; Traceway shows what led up to the issue and links each request to its backend trace. What stays is saved once when the page is hidden and restored by the next page of the session." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/rum/ring-buffer.png" alt="The ring buffer on the device. Breadcrumbs (navigation, clicks, requests, console lines) are held for the last 10 minutes or 2 MB, the oldest evicted first; rrweb replay segments are held in memory up to 8 MB. Nothing from them leaves the device while the session is healthy: only session start and end and the performance aggregates travel. Three things open the buffer: an error (built in), a trigger you define such as three failed requests in a minute or a click sequence, and a capture started from the dashboard. A flush uploads up to 10 minutes of breadcrumbs and a 30 second replay clip under one session id; Traceway shows what led up to the issue and links each request to its backend trace. What stays is saved once when the page is hidden and restored by the next page of the session." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2338} height={1458} decoding="async" loading="lazy" />
 
 Most sessions are fine, and nobody will ever open their console lines. Uploading them anyway is what makes always-on recording expensive and what puts the most personal data on a server. So the SDK keeps the detail where it was produced:
 
@@ -94,7 +94,7 @@ The modes, triggers and captures are set from the **Data Collection** page in th
 
 Create a React, Vue, Svelte or jQuery project. Traceway assigns **Web Performance** immediately, before the first upload. Connect your [browser SDK](/client/js-sdk) and let it collect traffic; an empty chart on a new project means there is no matching data yet. The aggregated metrics need browser SDK 2.0 or later (`@tracewayapp/frontend`, or the React, Vue, Svelte or jQuery wrapper of the same version); an app on the legacy 1.x SDK sends none, see the [migration guide](/client/js-sdk/migration).
 
-![Web Performance with real browser telemetry from a controlled storefront demo](/rum/dashboard.png)
+![The Web Performance dashboard of a demo storefront](/rum/dashboard.png)
 
 The dashboard brings together:
 
@@ -133,7 +133,7 @@ A page with no interaction has no INP sample, not a zero-millisecond interaction
 
 Open **Slow sessions** on a distribution widget. When an exemplar was retained, it links a poor observation to its session and may name the responsible element. Inspect the session's timeline, errors and network activity, then watch replay if a recording was captured.
 
-![A slow interaction opened in its session investigation](/rum/slow-session.png)
+![The session behind a slow interaction, with its attributes and replay](/rum/slow-session.png)
 
 Browser SDK 2.0.3 and later also say why an interaction was slow. An interaction has three parts: the **input delay**, while the click waited for other work on the main thread; the **processing**, while your event handlers ran; and the **presentation**, while the browser drew the result. The largest of the three is the `phase` of `browser.web_vital.attribution`, so a breakdown of poor INP by `phase` and `target` tells you whether to look at other scripts, at a handler, or at rendering. The INP event in a session's history adds the three durations and the file and function of the longest script that ran. A very long interaction is reported as it was: a paused debugger and a frozen page look the same to the browser, and the phases show which part held it.
 

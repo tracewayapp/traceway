@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,7 +65,7 @@ type checkRequest struct {
 }
 
 // validateCheckRequest returns a 422 message, or an empty string when valid.
-func validateCheckRequest(req *checkRequest) string {
+func validateCheckRequest(req *checkRequest, previous *models.SyntheticCheck) string {
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
 		return "Name is required."
@@ -93,6 +94,15 @@ func validateCheckRequest(req *checkRequest) string {
 		var cfg models.HttpCheckConfig
 		if err := json.Unmarshal(req.Config, &cfg); err != nil {
 			return "The check configuration is not valid JSON."
+		}
+		if _, message := synthetics.HTTPProbeHost(&cfg); message != "" {
+			// A saved probe can predate Host validation. Allow settings edits
+			// and pausing, but require a valid Host to change or resume the probe.
+			resuming := previous != nil && !previous.Enabled && req.Enabled != nil && *req.Enabled
+			var saved models.HttpCheckConfig
+			if previous == nil || resuming || json.Unmarshal(previous.Config, &saved) != nil || !reflect.DeepEqual(saved, cfg) {
+				return message
+			}
 		}
 		return validateHttpCheckConfig(&cfg)
 	case models.CheckTypeTcp:
@@ -230,7 +240,7 @@ func (ctrl *syntheticCheckController) Create(ctx *gin.Context) {
 	if rejectBrowserProbeWrite(ctx, req.CheckType) {
 		return
 	}
-	if message := validateCheckRequest(&req); message != "" {
+	if message := validateCheckRequest(&req, nil); message != "" {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": message})
 		return
 	}
@@ -367,7 +377,7 @@ func (ctrl *syntheticCheckController) Update(ctx *gin.Context) {
 	if req.Config == nil {
 		req.Config = json.RawMessage(check.Config)
 	}
-	if message := validateCheckRequest(&req); message != "" {
+	if message := validateCheckRequest(&req, check); message != "" {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": message})
 		return
 	}

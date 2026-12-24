@@ -8,6 +8,20 @@ export interface UserOrganizationResponse {
 	timezone: string;
 }
 
+export interface CurrentUser {
+	id: number;
+	email: string;
+	name: string;
+}
+
+function readStoredUser(): CurrentUser | null {
+	try {
+		return JSON.parse(dashboardStorage()?.getItem('CURRENT_USER') || 'null');
+	} catch {
+		return null;
+	}
+}
+
 function readStoredToken(): string | null {
 	const token = dashboardStorage()?.getItem('AUTH_TOKEN');
 	if (!token) return null;
@@ -25,6 +39,8 @@ class AuthState {
 	organizations = $state<UserOrganizationResponse[]>(
 		JSON.parse(dashboardStorage()?.getItem('USER_ORGANIZATIONS') || '[]')
 	);
+
+	user = $state<CurrentUser | null>(readStoredUser());
 
 	isAuthenticated = $derived(!!this.token);
 
@@ -44,12 +60,23 @@ class AuthState {
 					dashboardStorage()?.removeItem('USER_ORGANIZATIONS');
 				}
 			});
+			$effect(() => {
+				if (this.user) {
+					dashboardStorage()?.setItem('CURRENT_USER', JSON.stringify(this.user));
+				} else {
+					dashboardStorage()?.removeItem('CURRENT_USER');
+				}
+			});
 		});
 	}
 
 	setToken(token: string) {
 		this.explicitlyLoggedOut = false;
 		this.token = token;
+	}
+
+	setUser(user: CurrentUser | null) {
+		this.user = user ? { id: user.id, email: user.email, name: user.name } : null;
 	}
 
 	setOrganizations(organizations: UserOrganizationResponse[]) {
@@ -87,6 +114,7 @@ class AuthState {
 		this.explicitlyLoggedOut = reason === 'explicit';
 		this.token = null;
 		this.organizations = [];
+		this.user = null;
 		clearNavDepth();
 	}
 }

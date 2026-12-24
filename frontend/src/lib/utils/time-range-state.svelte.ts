@@ -50,6 +50,12 @@ export class TimeRangeState {
 		this.preset = preset;
 	}
 
+	// A range picked on a chart.
+	select(from: Date, to: Date) {
+		this.preset = null;
+		this.setRange(from, to, getTimezone());
+	}
+
 	fromUTC(): string {
 		return toUTCISO(this.toLuxon(this.fromDate, this.fromTime));
 	}

@@ -20,8 +20,8 @@
 		describeTimeRange,
 		issueTypeField
 	} from '$lib/components/traceway/filter-bar';
-	import CountPill from '../count-pill.svelte';
-	import PartialNotice from '../partial-notice.svelte';
+	import CountPill from '$lib/components/organization/count-pill.svelte';
+	import PartialNotice from '$lib/components/organization/partial-notice.svelte';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { formatDateTime } from '$lib/utils/formatters';
 	import { createRowClickHandler } from '$lib/utils/navigation';

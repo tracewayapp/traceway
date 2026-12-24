@@ -7,7 +7,7 @@
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import TableContainer from '$lib/components/traceway/table-container.svelte';
-	import CountPill from '../count-pill.svelte';
+	import CountPill from '$lib/components/organization/count-pill.svelte';
 	import { authState } from '$lib/state/auth.svelte';
 	import { organizationContext } from '$lib/state/organization-context.svelte';
 	import { getFrameworkLabel, type Project } from '$lib/state/projects.svelte';

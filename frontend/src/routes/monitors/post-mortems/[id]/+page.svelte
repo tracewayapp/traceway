@@ -209,7 +209,7 @@
 		try {
 			await api.delete(`/post-mortems/${postMortemId}`, { projectId: projectId ?? undefined });
 			toast.success(m.monitors_pm_toast_deleted());
-			gotoHref('/monitors?tab=post-mortems');
+			gotoHref('/monitors/post-mortems');
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
 				toast.error(getErrorMessage(e) || m.monitors_pm_delete_error());
@@ -219,7 +219,7 @@
 		deleteOpen = false;
 	}
 
-	const backHandler = createSmartBackHandler({ fallbackPath: '/monitors?tab=post-mortems' });
+	const backHandler = createSmartBackHandler({ fallbackPath: '/monitors/post-mortems' });
 </script>
 
 {#if loading}

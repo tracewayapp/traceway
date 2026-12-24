@@ -27,8 +27,8 @@
 	import ErrorRetryBox from '$lib/components/traceway/error-retry-box.svelte';
 	import CheckStatusBadge from '$lib/components/synthetics/check-status-badge.svelte';
 	import MonitorTypeBadge from '$lib/components/synthetics/monitor-type-badge.svelte';
-	import CountPill from '../count-pill.svelte';
-	import PartialNotice from '../partial-notice.svelte';
+	import CountPill from '$lib/components/organization/count-pill.svelte';
+	import PartialNotice from '$lib/components/organization/partial-notice.svelte';
 	import {
 		incidentDisplayTitle,
 		type CheckOverview,

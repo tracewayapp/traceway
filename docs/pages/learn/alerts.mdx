@@ -16,22 +16,22 @@ Channels and rules belong to a project. To create or change them you need write 
 
 A rule has nowhere to send its notification until a channel exists, so the channel comes first.
 
-1. Open the project and click **Alerts** in the sidebar. The page opens on the **Channels** tab.
+1. Open the project and click **Alerts** in the sidebar. It opens on **Channels**, with **Rules** and **History** below it.
 2. Click **New Channel**.
 3. Enter a **Name** and pick the **Type**. The fields below change with the type. Email only needs **Recipients**, up to 10 addresses. What the other types need is listed under [Channels](#channels).
 4. Click **New Channel**.
 
-<img src="/alerts/new-channel-email.png" alt="The Alerts page of the checkout-api project with the New Channel dialog open: Name is Operations email, Type is Email, and Recipients holds ops@acme.dev with an Add Recipient button below it" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/alerts/new-channel-email.png" alt="The Alert Channels page of the checkout-api project with the New Channel dialog open: Name is Operations email, Type is Email, and Recipients holds ops@acme.dev with an Add Recipient button below it" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2200} height={1600} decoding="async" fetchPriority="high" />
 
 The channel is now in the list. The three icons at the end of its row are **Test**, **Edit** and **Delete**. Deleting a channel also deletes every rule attached to it.
 
-<img src="/alerts/channels-list.png" alt="The Channels tab listing three channels, Platform pager of type Escalation policy, #checkout-alerts of type Slack and Operations email of type Email, all enabled, each with Test, Edit and Delete icons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/alerts/channels-list.png" alt="The Alert Channels page listing three channels, Operations email of type Email, #checkout-alerts of type Slack and Platform pager of type Escalation policy, all enabled, each with Test, Edit and Delete icons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2600} height={1280} decoding="async" loading="lazy" />
 
 ## Step 2: Create a rule
 
 A rule watches one condition in this project and notifies its channel when the condition is met.
 
-1. Switch to the **Rules** tab and click **New Rule**.
+1. Open **Alerts > Rules** in the sidebar and click **New Rule**.
 2. Enter a **Name**. It is included in every notification, so say what is wrong: "Checkout p95 above 1 second".
 3. Pick the **Channel** you created in step 1.
 4. Pick the **Rule Type**. The dialog describes the selected type and shows its settings under **Rule Configuration**. **New Issue** is a good first rule: it needs no settings and tells you about every error you have not seen before. All types are described under [Rule types](#rule-types).
@@ -39,20 +39,20 @@ A rule watches one condition in this project and notifies its channel when the c
 6. Leave **Cooldown (minutes)** at 15 and **Severity** at **Auto (default)** for now. [Cooldown and snooze](#cooldown-and-snooze) and [Severity](#severity) explain both.
 7. Click **New Rule**.
 
-<img src="/alerts/new-rule.png" alt="The New Rule dialog: Name is Checkout p95 above 1 second, Channel is Operations email, Rule Type is Endpoint P95, and under Rule Configuration the Endpoint is POST /api/checkout, Threshold (ms) is 1000 and Lookback (minutes) is 10. Cooldown is 15 minutes and Severity is Auto (default)" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/alerts/new-rule.png" alt="The New Rule dialog: Name is Checkout p95 above 1 second, Channel is Operations email, Rule Type is Endpoint P95, and under Rule Configuration the Endpoint is POST /api/checkout, Threshold (ms) is 1000 and Lookback (minutes) is 10. Cooldown is 15 minutes and Severity is Auto (default)" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={1804} decoding="async" loading="lazy" />
 
 The rule is on as soon as you save it. The icons at the end of its row are **Snooze**, **Disable**, **Edit** and **Delete**.
 
-<img src="/alerts/rules-list.png" alt="The Rules tab listing five rules: Checkout availability is burning fast of type SLO Burn Rate, sending to Platform pager; Checkout availability used 80% of its budget of type SLO Budget Consumed, sending to #checkout-alerts; and three that send to Operations email: checkout-api stopped reporting of type No Data, switched Off, Checkout p95 above 1 second of type Endpoint P95, and New issue in checkout-api of type New Issue. The others have status On, and each row ends with Snooze, Disable or Enable, Edit and Delete icons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/alerts/rules-list.png" alt="The Alert Rules page listing five rules: Checkout availability is burning fast of type SLO Burn Rate, sending to Platform pager; Checkout availability used 80% of its budget of type SLO Budget Consumed, sending to #checkout-alerts; and three that send to Operations email: checkout-api stopped reporting of type No Data, switched Off, Checkout p95 above 1 second of type Endpoint P95, and New issue in checkout-api of type New Issue. The others have status On, and each row ends with Snooze, Disable or Enable, Edit and Delete icons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2600} height={1280} decoding="async" loading="lazy" />
 
 ## Check that it works
 
 Send a test through the channel so you know the destination is right before a real alert depends on it.
 
-1. On the **Channels** tab, click the **Test** icon (the paper plane) on the channel's row.
+1. Under **Alerts > Channels**, click the **Test** icon (the paper plane) on the channel's row.
 2. Click **Send Test**.
 
-<img src="/alerts/test-channel.png" alt="The Test Channel dialog asking whether to send a test notification to Operations email, with Cancel and Send Test buttons" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/alerts/test-channel.png" alt="The Test Channel dialog asking whether to send a test notification to Operations email, with Cancel and Send Test buttons" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={356} decoding="async" loading="lazy" />
 
 A message titled "Traceway Test Notification" arrives at the destination. In an email the subject line is "[INFO] Traceway Test Notification". If the destination refuses it, the dialog stays open and shows the reason, for example `Test notification failed: Slack returned status 404`.
 
@@ -60,9 +60,9 @@ A message titled "Traceway Test Notification" arrives at the destination. In an 
   Testing an **Escalation policy** channel is not a dry run. It opens a real [page](/learn/on-call) and notifies whoever is on call. Resolve the test page on the On-Call page when you are done.
 </Callout>
 
-A test proves the channel, not the rule, and it is not recorded. Once a rule fires for real, the notification is listed on the **History** tab with its delivery status:
+A test proves the channel, not the rule, and it is not recorded. Once a rule fires for real, the notification is listed under **Alerts > History** with its delivery status:
 
-<img src="/alerts/history.png" alt="The History tab with one notification: severity Critical, rule checkout-api stopped reporting, a subject that links to the dashboard, channel Operations email, status Sent" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/alerts/history.png" alt="The Alert History page with five notifications from the last 7 days, each with its severity, rule, a subject that links to the dashboard, channel, status Sent and when it was sent" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2600} height={1280} decoding="async" loading="lazy" />
 
 If nothing arrives, see [When no notification arrives](#when-no-notification-arrives).
 
@@ -104,7 +104,7 @@ Then create the channel in Traceway with **Type** set to **Slack**:
 | Channel Override | No | Post to a different channel than the webhook default (e.g. `#incidents`) |
 | Username | No | Override the bot display name (defaults to your Slack app name) |
 
-<img src="/channel-slack.png" alt="Slack channel configuration dialog" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/channel-slack.png" alt="Slack channel configuration dialog" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2430} height={1540} decoding="async" loading="lazy" />
 
 ### Setting up GitHub
 
@@ -127,7 +127,7 @@ Then create the channel in Traceway with **Type** set to **GitHub**:
 | Repository Name | Yes | The repository name, e.g. `backend` |
 | Labels | No | Comma-separated labels to apply to created issues, e.g. `bug, traceway` |
 
-<img src="/channel-github.png" alt="GitHub channel configuration dialog" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/channel-github.png" alt="GitHub channel configuration dialog" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2430} height={1540} decoding="async" loading="lazy" />
 
 Issues opened by this channel can start an AI coding agent in the repository's own GitHub Actions, which investigates the exception with the traceway CLI and opens a pull request or comments its analysis. See [Auto-Fix](/learn/auto-fix).
 
@@ -166,7 +166,7 @@ You need the **User Key** of your Pushover account and the **App Token** of a Pu
 
 A webhook channel takes a **URL**, a **Method** (`POST` or `PUT`), an optional **Secret** and optional **Headers** that are sent with every request.
 
-<img src="/channel-webhook.png" alt="Webhook channel configuration dialog" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/channel-webhook.png" alt="Webhook channel configuration dialog" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2430} height={1540} decoding="async" loading="lazy" />
 
 When a rule fires, Traceway sends a JSON request with the following fields:
 
@@ -452,9 +452,9 @@ Fires when an [SLO](/learn/slos) has consumed at least the configured share of i
 
 Rule-level cooldowns are persisted with the notification history, so a server restart does not cause every rule to re-fire. Per-error cooldown state is held in memory and resets on restart, meaning an already-alerted error can alert once more after a restart. Changing a rule's type, channel or condition resets its cooldown and per-error state so the new configuration takes effect immediately. Renaming it or changing its cooldown or severity keeps them.
 
-**Snooze** mutes a rule for a set time and then turns it back on by itself. Use it during deployments, maintenance windows, or known incidents. On the **Rules** tab, click the **Snooze** icon (the clock) on the rule's row and pick a duration. **Clear snooze** ends it early.
+**Snooze** mutes a rule for a set time and then turns it back on by itself. Use it during deployments, maintenance windows, or known incidents. Under **Alerts > Rules**, click the **Snooze** icon (the clock) on the rule's row and pick a duration. **Clear snooze** ends it early.
 
-<img src="/alerts/snooze-rule.png" alt="The Snooze Rule dialog with the durations 30 minutes, 1 hour, 4 hours, 8 hours and 24 hours, a Clear snooze link and a Cancel button" style={{ maxWidth: '300px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/alerts/snooze-rule.png" alt="The Snooze Rule dialog with the durations 30 minutes, 1 hour, 4 hours, 8 hours and 24 hours, a Clear snooze link and a Cancel button" style={{ maxWidth: '300px', width: '100%', height: 'auto', marginTop: '16px' }} width={768} height={860} decoding="async" loading="lazy" />
 
 A snoozed rule shows **Snoozed** in the Status column and sends no notifications. Recovery cleanup still runs: an on-call page that a Monitor Down rule already opened still resolves when the monitor recovers.
 
@@ -490,7 +490,7 @@ You can override the automatic severity by setting it explicitly on a rule to **
 
 ## History
 
-Every notification a rule sends is recorded on the **History** tab of the Alerts page. The tab shows the last 7 days by default, and you can search it and change the time range. Each entry shows:
+Every notification a rule sends is recorded under **Alerts > History**. The page shows the last 7 days by default, and you can search it and change the time range. Each entry shows:
 
 | Column | Description |
 |--------|-------------|
@@ -624,8 +624,8 @@ The write skill's **alert-configuration.md**, also served as `traceway://knowled
 | What you see | Cause | Fix |
 |---|---|---|
 | The Test dialog shows `Test notification failed: ...` | The destination refused the message. The rest of the line is its answer, such as "Slack returned status 404" | Correct the channel with **Edit** and test again |
-| On a self-hosted instance the email test succeeds, or the History tab shows **Sent**, but no email arrives | The server has no SMTP configured and wrote the email to its log | Configure SMTP on the server, see [Setting up email](#setting-up-email) |
+| On a self-hosted instance the email test succeeds, or the Alert History page shows **Sent**, but no email arrives | The server has no SMTP configured and wrote the email to its log | Configure SMTP on the server, see [Setting up email](#setting-up-email) |
 | The Test dialog shows `A test page for this channel is still open. Resolve it before testing again.` | An earlier test of this escalation channel is still paging | Resolve that page on the On-Call page |
-| The condition is met, but the History tab has no entry | The rule is **Snoozed** or **Off**, it is still in its cooldown, or its window had fewer requests than **Min Requests** | Check the Status column on the **Rules** tab and the rule's settings |
-| The History tab shows **Failed** | Every delivery attempt was refused, or a Monitor Down alert could not be queued. The entry carries the reason | Test the channel to see the reason |
-| The History tab shows **Deduped** | The rule sends to an escalation channel and its page was already open | Nothing. The open page already covers it |
+| The condition is met, but the Alert History page has no entry | The rule is **Snoozed** or **Off**, it is still in its cooldown, or its window had fewer requests than **Min Requests** | Check the Status column on the **Alert Rules** page and the rule's settings |
+| The Alert History page shows **Failed** | Every delivery attempt was refused, or a Monitor Down alert could not be queued. The entry carries the reason | Test the channel to see the reason |
+| The Alert History page shows **Deduped** | The rule sends to an escalation channel and its page was already open | Nothing. The open page already covers it |

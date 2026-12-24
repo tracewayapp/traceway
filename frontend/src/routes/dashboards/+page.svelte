@@ -2,15 +2,13 @@
 	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { resolve } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
-	import * as Select from '$lib/components/ui/select';
-	import * as Tabs from '$lib/components/ui/tabs';
 	import ShareDashboardDialog from '$lib/components/dashboard/share-dashboard-dialog.svelte';
 	import WidgetGrid from '$lib/components/dashboard/widget-grid.svelte';
 	import WidgetConfigPanel from '$lib/components/dashboard/widget-config-panel.svelte';
@@ -50,6 +48,8 @@
 		Pencil,
 		Check,
 		RefreshCw,
+		ArrowDown,
+		ArrowUp,
 		EllipsisVertical,
 		Braces,
 		Download,
@@ -64,6 +64,7 @@
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { ErrorDisplay } from '$lib/components/ui/error-display';
+	import { dashboardsNav } from '$lib/state/dashboards-nav.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import FormField from '$lib/components/traceway/form-field.svelte';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
@@ -98,6 +99,7 @@
 	};
 
 	let dashboards = $state<Dashboard[]>([]);
+	let listLoaded = $state(false);
 	let loading = $state(true);
 	// The scope filters wait until every widget has answered the last change.
 	const widgetLoads = provideWidgetLoads();
@@ -175,14 +177,8 @@
 
 	let lastUpdated = $state<Date | null>(null);
 
-	let tabsListEl = $state<HTMLElement | null>(null);
 	const pageProjectId = projectsState.currentProjectId;
 	const pageProject = $derived(projectsState.findProject(pageProjectId));
-
-	let tabsRowEl = $state<HTMLElement | null>(null);
-	let plusBtnEl = $state<HTMLElement | null>(null);
-	let updatedEl = $state<HTMLElement | null>(null);
-	let hasOverflow = $state(false);
 
 	const initialUrlParams = parseTimeRangeFromUrl(initialTimezone);
 	const initialRange = getResolvedTimeRange(initialUrlParams, initialTimezone);
@@ -327,28 +323,6 @@
 		if (activeTabId) loadDashboardWidgets(activeTabId);
 	}
 
-	function checkOverflow() {
-		if (!tabsRowEl || !tabsListEl) return;
-		const reserved = (plusBtnEl?.offsetWidth ?? 0) + (updatedEl?.offsetWidth ?? 0) + 24;
-		hasOverflow = tabsListEl.scrollWidth > tabsRowEl.clientWidth - reserved;
-	}
-
-	$effect(() => {
-		if (!tabsRowEl) return;
-		const observer = new ResizeObserver(() => checkOverflow());
-		observer.observe(tabsRowEl);
-		checkOverflow();
-		return () => observer.disconnect();
-	});
-
-	$effect(() => {
-		void dashboards;
-		void lastUpdated;
-		if (tabsRowEl) {
-			requestAnimationFrame(() => checkOverflow());
-		}
-	});
-
 	function getFromDateTimeUTC(): string {
 		const [hour, minute] = (fromTime || '00:00').split(':').map(Number);
 		const dt = calendarDateTimeToLuxon(
@@ -375,6 +349,7 @@
 				projectId: pageProjectId ?? undefined
 			});
 			dashboards = response.dashboards || [];
+			listLoaded = true;
 			if (dashboards.length > 0 && !dashboards.some((d) => String(d.id) === activeTabId)) {
 				activeTabId = String(dashboards[0].id);
 			}
@@ -432,39 +407,13 @@
 		editingWidget = null;
 	}
 
-	let tabDragIndex = $state<number | null>(null);
-	let tabDropIndex = $state<number | null>(null);
+	const activeIndex = $derived(dashboards.findIndex((d) => String(d.id) === activeTabId));
 
-	function handleTabDragStart(e: DragEvent, i: number) {
-		tabDragIndex = i;
-		if (e.dataTransfer) {
-			e.dataTransfer.effectAllowed = 'move';
-			e.dataTransfer.setData('text/plain', String(dashboards[i].id));
-		}
-	}
-
-	function handleTabDragOver(e: DragEvent, i: number) {
-		if (tabDragIndex === null) return;
-		e.preventDefault();
-		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-		tabDropIndex = i;
-	}
-
-	function handleTabDrop(e: DragEvent, targetIndex: number) {
-		e.preventDefault();
-		if (tabDragIndex !== null && tabDragIndex !== targetIndex) {
-			const order = dashboards.map((d) => d.id);
-			const [moved] = order.splice(tabDragIndex, 1);
-			order.splice(targetIndex, 0, moved);
-			reorderDashboards(order);
-		}
-		tabDragIndex = null;
-		tabDropIndex = null;
-	}
-
-	function handleTabDragEnd() {
-		tabDragIndex = null;
-		tabDropIndex = null;
+	function moveDashboard(offset: -1 | 1) {
+		const order = dashboards.map((d) => d.id);
+		const [moved] = order.splice(activeIndex, 1);
+		order.splice(activeIndex + offset, 0, moved);
+		reorderDashboards(order);
 	}
 
 	// A client project created before its default dashboard existed (or by a seed) has none assigned.
@@ -1073,6 +1022,15 @@
 		}
 	}
 
+	$effect(() => {
+		dashboardsNav.activeId = activeTabId;
+	});
+
+	$effect(() => {
+		const list = dashboards;
+		if (listLoaded && pageProjectId) untrack(() => dashboardsNav.set(pageProjectId, list));
+	});
+
 	const activeTabName = $derived(dashboards.find((d) => String(d.id) === activeTabId)?.name ?? '');
 
 	let handledSearch = '';
@@ -1116,7 +1074,7 @@
 					if (dashboardParam === activeTabId) {
 						loadDashboardWidgets(activeTabId);
 					} else {
-						activeTabId = dashboardParam;
+						handleTabChange(dashboardParam);
 					}
 				}
 				if (addMetric && dashboards.length > 0) {
@@ -1160,9 +1118,91 @@
 
 <svelte:window onkeydown={handlePageKeydown} />
 
+{#snippet dashboardMenuItems()}
+	<DropdownMenu.Item onclick={openRenameDialog}>
+		<Pencil class="mr-2 h-4 w-4" />
+		{m.dashboards_menu_rename()}
+	</DropdownMenu.Item>
+	{#if dashboards.length > 1}
+		<DropdownMenu.Item disabled={activeIndex <= 0} onclick={() => moveDashboard(-1)}>
+			<ArrowUp class="mr-2 h-4 w-4" />
+			{m.dashboards_menu_move_up()}
+		</DropdownMenu.Item>
+		<DropdownMenu.Item
+			disabled={activeIndex === dashboards.length - 1}
+			onclick={() => moveDashboard(1)}
+		>
+			<ArrowDown class="mr-2 h-4 w-4" />
+			{m.dashboards_menu_move_down()}
+		</DropdownMenu.Item>
+	{/if}
+	<DropdownMenu.Item onclick={openJsonDialog}>
+		<Braces class="mr-2 h-4 w-4" />
+		{m.dashboards_menu_edit_json()}
+	</DropdownMenu.Item>
+	<DropdownMenu.Item onclick={exportDashboard}>
+		<Download class="mr-2 h-4 w-4" />
+		{m.dashboards_menu_export_json()}
+	</DropdownMenu.Item>
+	{#if projectsState.canWriteCurrentProject}
+		<DropdownMenu.Item onclick={() => (showShareDialog = true)}>
+			<Link2 class="mr-2 h-4 w-4" />
+			{m.dashboards_menu_share()}
+		</DropdownMenu.Item>
+	{/if}
+	<DropdownMenu.Item onclick={openApplyDialog}>
+		<Share2 class="mr-2 h-4 w-4" />
+		{m.dashboards_menu_apply_projects()}
+	</DropdownMenu.Item>
+	<DropdownMenu.Separator />
+	<DropdownMenu.Item onclick={() => (showRemoveDialog = true)}>
+		<CircleMinus class="mr-2 h-4 w-4" />
+		{m.dashboards_menu_remove_project()}
+	</DropdownMenu.Item>
+	<DropdownMenu.Item class="text-destructive" onclick={() => (showDeleteDialog = true)}>
+		<Trash2 class="mr-2 h-4 w-4" />
+		{m.dashboards_menu_delete()}
+	</DropdownMenu.Item>
+{/snippet}
+
+{#snippet updated()}
+	{#if lastUpdated}
+		<div class="ml-auto flex w-full shrink-0 items-center justify-end gap-1 sm:w-auto">
+			<span class="text-sm whitespace-nowrap text-muted-foreground">
+				{m.dashboards_updated_at({ time: lastUpdatedFormatted })}
+			</span>
+			<Button
+				variant="ghost"
+				size="sm"
+				onclick={reloadDashboardWidgets}
+				aria-label={m.dashboards_refresh_aria()}
+				disabled={loadingDashboard}
+			>
+				<RefreshCw class="h-4 w-4 {loadingDashboard ? 'animate-spin' : ''}" />
+			</Button>
+		</div>
+	{/if}
+{/snippet}
+
 <div class="space-y-4">
-	<PageHeader title={m.dashboards_title()}>
+	<PageHeader title={activeTabName || m.shell_nav_metrics()}>
+		{#snippet trailing()}
+			{#if activeTabId && dashboards.length > 0}
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger
+						class="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+						data-testid="dashboard-menu"
+					>
+						<EllipsisVertical class="h-4 w-4" />
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="start">
+						{@render dashboardMenuItems()}
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			{/if}
+		{/snippet}
 		{#snippet actions()}
+			{@render updated()}
 			{#if pageProject && isBrowserFramework(pageProject.framework)}
 				<Button variant="outline" href={visitorPathsHref}>
 					<Route class="size-4" />
@@ -1244,218 +1284,36 @@
 				<Search class="h-6 w-6 text-muted-foreground" />
 			{/snippet}
 		</EmptyState>
-	{:else}
-		<Tabs.Root value={activeTabId} onValueChange={handleTabChange}>
-			<div class="flex flex-wrap items-center gap-2" bind:this={tabsRowEl}>
-				{#if hasOverflow}
-					<Select.Root
-						type="single"
-						value={activeTabId}
-						onValueChange={(v) => {
-							if (v) handleTabChange(v);
-						}}
-					>
-						<Select.Trigger size="sm" class="max-w-[70%] min-w-0">
-							<span class="truncate">{activeTabName}</span>
-						</Select.Trigger>
-						<Select.Content>
-							{#each dashboards as dashboard (dashboard.id)}
-								<Select.Item value={String(dashboard.id)}>{dashboard.name}</Select.Item>
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				{/if}
-				<div
-					class="flex min-w-0 items-center overflow-hidden"
-					class:invisible={hasOverflow}
-					class:h-0={hasOverflow}
-					class:w-0={hasOverflow}
-					bind:this={tabsListEl}
-				>
-					<Tabs.List>
-						{#each dashboards as dashboard, i (dashboard.id)}
-							<Tabs.Trigger
-								value={String(dashboard.id)}
-								draggable={dashboards.length > 1}
-								ondragstart={(e) => handleTabDragStart(e, i)}
-								ondragover={(e) => handleTabDragOver(e, i)}
-								ondrop={(e) => handleTabDrop(e, i)}
-								ondragend={handleTabDragEnd}
-								class="transition-opacity {tabDragIndex === i ? 'opacity-40' : ''} {tabDropIndex ===
-									i &&
-								tabDragIndex !== null &&
-								tabDragIndex !== i
-									? 'ring-2 ring-primary'
-									: ''}"
-							>
-								{dashboard.name}
-								{#if String(dashboard.id) === activeTabId}
-									<DropdownMenu.Root>
-										<DropdownMenu.Trigger>
-											{#snippet child({ props })}
-												<span
-													{...props}
-													class="-mr-1 ml-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-													role="button"
-													tabindex={0}
-													onclick={(e) => e.stopPropagation()}
-													onkeydown={(e) => {
-														if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-													}}
-												>
-													<EllipsisVertical class="h-3.5 w-3.5" />
-												</span>
-											{/snippet}
-										</DropdownMenu.Trigger>
-										<DropdownMenu.Content align="start">
-											<DropdownMenu.Item onclick={openRenameDialog}>
-												<Pencil class="mr-2 h-4 w-4" />
-												{m.dashboards_menu_rename()}
-											</DropdownMenu.Item>
-											<DropdownMenu.Item onclick={openJsonDialog}>
-												<Braces class="mr-2 h-4 w-4" />
-												{m.dashboards_menu_edit_json()}
-											</DropdownMenu.Item>
-											<DropdownMenu.Item onclick={exportDashboard}>
-												<Download class="mr-2 h-4 w-4" />
-												{m.dashboards_menu_export_json()}
-											</DropdownMenu.Item>
-											{#if projectsState.canWriteCurrentProject}
-												<DropdownMenu.Item onclick={() => (showShareDialog = true)}>
-													<Link2 class="mr-2 h-4 w-4" />
-													{m.dashboards_menu_share()}
-												</DropdownMenu.Item>
-											{/if}
-											<DropdownMenu.Item onclick={openApplyDialog}>
-												<Share2 class="mr-2 h-4 w-4" />
-												{m.dashboards_menu_apply_projects()}
-											</DropdownMenu.Item>
-											<DropdownMenu.Separator />
-											<DropdownMenu.Item onclick={() => (showRemoveDialog = true)}>
-												<CircleMinus class="mr-2 h-4 w-4" />
-												{m.dashboards_menu_remove_project()}
-											</DropdownMenu.Item>
-											<DropdownMenu.Item
-												class="text-destructive"
-												onclick={() => (showDeleteDialog = true)}
-											>
-												<Trash2 class="mr-2 h-4 w-4" />
-												{m.dashboards_menu_delete()}
-											</DropdownMenu.Item>
-										</DropdownMenu.Content>
-									</DropdownMenu.Root>
-								{/if}
-							</Tabs.Trigger>
-						{/each}
-					</Tabs.List>
-				</div>
-				<button
-					bind:this={plusBtnEl}
-					class="inline-flex items-center justify-center rounded-md px-2 py-1 text-muted-foreground transition-all hover:bg-muted hover:text-foreground"
-					title={m.dashboards_add_tooltip()}
-					onclick={() => (showPalette = true)}
-				>
-					<Plus class="h-4 w-4" />
-				</button>
-				{#if hasOverflow && activeTabId}
-					<DropdownMenu.Root>
-						<DropdownMenu.Trigger
-							class="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-						>
-							<EllipsisVertical class="h-4 w-4" />
-						</DropdownMenu.Trigger>
-						<DropdownMenu.Content align="end">
-							<DropdownMenu.Item onclick={openRenameDialog}>
-								<Pencil class="mr-2 h-4 w-4" />
-								{m.dashboards_menu_rename()}
-							</DropdownMenu.Item>
-							<DropdownMenu.Item onclick={openJsonDialog}>
-								<Braces class="mr-2 h-4 w-4" />
-								{m.dashboards_menu_edit_json()}
-							</DropdownMenu.Item>
-							<DropdownMenu.Item onclick={exportDashboard}>
-								<Download class="mr-2 h-4 w-4" />
-								{m.dashboards_menu_export_json()}
-							</DropdownMenu.Item>
-							{#if projectsState.canWriteCurrentProject}
-								<DropdownMenu.Item onclick={() => (showShareDialog = true)}>
-									<Link2 class="mr-2 h-4 w-4" />
-									{m.dashboards_menu_share()}
-								</DropdownMenu.Item>
-							{/if}
-							<DropdownMenu.Item onclick={openApplyDialog}>
-								<Share2 class="mr-2 h-4 w-4" />
-								{m.dashboards_menu_apply_projects()}
-							</DropdownMenu.Item>
-							<DropdownMenu.Separator />
-							<DropdownMenu.Item onclick={() => (showRemoveDialog = true)}>
-								<CircleMinus class="mr-2 h-4 w-4" />
-								{m.dashboards_menu_remove_project()}
-							</DropdownMenu.Item>
-							<DropdownMenu.Item class="text-destructive" onclick={() => (showDeleteDialog = true)}>
-								<Trash2 class="mr-2 h-4 w-4" />
-								{m.dashboards_menu_delete()}
-							</DropdownMenu.Item>
-						</DropdownMenu.Content>
-					</DropdownMenu.Root>
-				{/if}
-				{#if lastUpdated}
-					<div
-						class="ml-auto flex w-full shrink-0 items-center justify-end gap-1 sm:w-auto"
-						bind:this={updatedEl}
-					>
-						<span class="text-sm whitespace-nowrap text-muted-foreground">
-							{m.dashboards_updated_at({ time: lastUpdatedFormatted })}
-						</span>
-						<Button
-							variant="ghost"
-							size="sm"
-							onclick={reloadDashboardWidgets}
-							aria-label={m.dashboards_refresh_aria()}
-							disabled={loadingDashboard}
-						>
-							<RefreshCw class="h-4 w-4 {loadingDashboard ? 'animate-spin' : ''}" />
-						</Button>
-					</div>
-				{/if}
-			</div>
-
-			{#each dashboards as dashboard (dashboard.id)}
-				<Tabs.Content value={String(dashboard.id)}>
-					{#if loadingDashboard && activeTabId === String(dashboard.id)}
-						<div class="flex items-center justify-center py-20">
-							<LoadingCircle size="xlg" />
-						</div>
-					{:else if loadError && activeTabId === String(dashboard.id)}
-						<div
-							class="flex flex-col items-center justify-center gap-3 rounded-md bg-muted py-20 text-center"
-						>
-							<p class="text-muted-foreground">{loadError}</p>
-							<Button variant="outline" onclick={() => loadDashboardWidgets(activeTabId)}>
-								<RefreshCw class="mr-2 h-4 w-4" />
-								{m.dashboards_retry()}
-							</Button>
-						</div>
-					{:else if activeDashboard && activeDashboard.id === dashboard.id && activeTabId === String(dashboard.id)}
-						<WidgetGrid
-							widgets={activeDashboard.widgets ?? []}
-							fromDateUTC={getFromDateTimeUTC()}
-							toDateUTC={getToDateTimeUTC()}
-							timeDomain={sharedTimeDomain}
-							{scopeTagFilters}
-							onEditWidget={(w) => openEditWidget(w as Widget)}
-							onDeleteWidget={(w) => openDeleteWidgetDialog(w as Widget)}
-							onReorderWidgets={handleReorderWidgets}
-							onDuplicateWidget={(w) => handleDuplicateWidget(w as Widget)}
-							onResizeWidget={(w, layout) => handleResizeWidget(w as Widget, layout)}
-							onAddWidget={openAddWidget}
-							onToggleStar={handleToggleStar}
-							onRangeSelect={handleChartRangeSelect}
-						/>
-					{/if}
-				</Tabs.Content>
-			{/each}
-		</Tabs.Root>
+	{:else if loadingDashboard}
+		<div class="flex items-center justify-center py-20">
+			<LoadingCircle size="xlg" />
+		</div>
+	{:else if loadError}
+		<div
+			class="flex flex-col items-center justify-center gap-3 rounded-md bg-muted py-20 text-center"
+		>
+			<p class="text-muted-foreground">{loadError}</p>
+			<Button variant="outline" onclick={() => loadDashboardWidgets(activeTabId)}>
+				<RefreshCw class="mr-2 h-4 w-4" />
+				{m.dashboards_retry()}
+			</Button>
+		</div>
+	{:else if activeDashboard && String(activeDashboard.id) === activeTabId}
+		<WidgetGrid
+			widgets={activeDashboard.widgets ?? []}
+			fromDateUTC={getFromDateTimeUTC()}
+			toDateUTC={getToDateTimeUTC()}
+			timeDomain={sharedTimeDomain}
+			{scopeTagFilters}
+			onEditWidget={(w) => openEditWidget(w as Widget)}
+			onDeleteWidget={(w) => openDeleteWidgetDialog(w as Widget)}
+			onReorderWidgets={handleReorderWidgets}
+			onDuplicateWidget={(w) => handleDuplicateWidget(w as Widget)}
+			onResizeWidget={(w, layout) => handleResizeWidget(w as Widget, layout)}
+			onAddWidget={openAddWidget}
+			onToggleStar={handleToggleStar}
+			onRangeSelect={handleChartRangeSelect}
+		/>
 	{/if}
 </div>
 

@@ -16,8 +16,6 @@
 		projects: '/organization/projects'
 	};
 
-	const BACKEND_ONLY_PATHS = new Set(['/organization', '/organization/monitors']);
-
 	const redirectHref = $derived.by(() => {
 		const organizationId = organizationContext.organizationId;
 		if (organizationId === null || !projectsState.loaded) return null;
@@ -28,7 +26,7 @@
 		if (
 			projects.length > 0 &&
 			!organizationContext.hasBackendProjects &&
-			BACKEND_ONLY_PATHS.has(page.url.pathname)
+			page.url.pathname === '/organization/monitors'
 		) {
 			return organizationHref('/organization/issues', organizationId);
 		}

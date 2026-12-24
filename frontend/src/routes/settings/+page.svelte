@@ -1,8 +1,14 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import { authState } from '$lib/state/auth.svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import {
+		organizationContext,
+		organizationSettingsHref
+	} from '$lib/state/organization-context.svelte';
+	import { gotoHref } from '$lib/utils/navigation';
 	import { organizationState } from '$lib/state/organization.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import OrgSwitcher from '$lib/components/traceway/org-switcher.svelte';
@@ -34,18 +40,15 @@
 		authState.organizations.filter((o) => o.role === 'owner' || o.role === 'admin')
 	);
 
-	let selectedOrgId = $state<number | null>(null);
-
 	const pageProjectId = projectsState.currentProjectId;
 	const pageProject = $derived(projectsState.findProject(pageProjectId));
 
 	const currentOrganizationId = $derived.by(() => {
-		if (selectedOrgId !== null && manageableOrgs.some((o) => o.id === selectedOrgId)) {
-			return selectedOrgId;
-		}
-		const projectOrgId = pageProject?.organizationId;
-		if (projectOrgId && manageableOrgs.some((o) => o.id === projectOrgId)) {
-			return projectOrgId;
+		const organizationId = organizationContext.active
+			? organizationContext.organizationId
+			: pageProject?.organizationId;
+		if (organizationId && manageableOrgs.some((o) => o.id === organizationId)) {
+			return organizationId;
 		}
 		return manageableOrgs[0]?.id ?? null;
 	});
@@ -60,6 +63,26 @@
 		if (!hasAccess) {
 			goto(resolve('/'));
 		}
+	});
+
+	// A bare /settings (from an email, or back from checkout) and a link that names a project open the
+	// settings where the organization has them, with the rest of the address kept.
+	const settingsHref = $derived.by(() => {
+		if (currentOrganizationId === null || !projectsState.loaded) return null;
+		const wanted = new URL(organizationSettingsHref(currentOrganizationId), page.url);
+		const same = ['organizationId', 'projectId'].every(
+			(name) => wanted.searchParams.get(name) === page.url.searchParams.get(name)
+		);
+		if (same) return null;
+		for (const [name, value] of page.url.searchParams) {
+			if (name !== 'organizationId' && name !== 'projectId')
+				wanted.searchParams.append(name, value);
+		}
+		return wanted.pathname + wanted.search;
+	});
+
+	$effect(() => {
+		if (settingsHref) gotoHref(settingsHref, { replaceState: true });
 	});
 
 	let loadSeq = 0;
@@ -86,7 +109,7 @@
 					organizations={manageableOrgs.map((o) => ({ id: o.id, name: o.name }))}
 					{currentOrganizationId}
 					{currentOrganizationName}
-					onChange={(id) => (selectedOrgId = id)}
+					onChange={(id) => gotoHref(organizationSettingsHref(id))}
 				/>
 			{/if}
 		{/snippet}

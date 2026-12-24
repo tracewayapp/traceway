@@ -201,6 +201,30 @@ func (r *logRecordRepository) Histogram(ctx context.Context, params shared.LogSe
 	return out, rows.Err()
 }
 
+// CountByProject counts the logs Search would match in each project that has any.
+func (r *logRecordRepository) CountByProject(ctx context.Context, params shared.LogSearchParams) (map[uuid.UUID]int64, error) {
+	where, args := r.buildWhere(params)
+	query, positional, err := lit.ParseNamedQuery(db.Driver, `SELECT project_id, CAST(COUNT(*) AS BIGINT) FROM log_records WHERE `+where+` GROUP BY project_id`, args)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.TelemetryDB.QueryContext(ctx, query, positional...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := make(map[uuid.UUID]int64)
+	for rows.Next() {
+		var project uuid.UUID
+		var count int64
+		if err := rows.Scan(&project, &count); err != nil {
+			return nil, err
+		}
+		counts[project] = count
+	}
+	return counts, rows.Err()
+}
+
 // attributeValues is the subquery every attribute chart reads: one row per
 // matching log that carries the attribute, with its bucket and its number
 // (NULL when the value is not one), rendered to positional placeholders. step 0

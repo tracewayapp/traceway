@@ -10,8 +10,7 @@ Send one test error from a development build and follow it into Traceway.
    <img
      src="/session-capture/session-replay.png"
      alt="A session page in Traceway: the replay player showing the page with its URL above it, and the session's clicks, requests and console lines beside it"
-     style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }}
-   />
+     style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }} width={1728} height={1389} decoding="async" fetchPriority="high" />
 
 4. A session that a trigger recorded has a **Recording triggers** card with the trigger's name and steps, and the **Sessions** list filters by it (**Recorded by**).
 5. In **Logs**, the SDK's own events show what it did: `traceway.config.applied` (a settings document was applied), `traceway.trigger.fired` (a trigger fired, with `traceway.trigger.id`) and `traceway.capture.started` (a capture started, with `traceway.capture.id`).

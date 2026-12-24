@@ -374,21 +374,58 @@ func organizationProjects(c *gin.Context, projectId uuid.UUID) ([]*models.Projec
 	return readable, nil
 }
 
-func (s spanExplorerController) GetTrace(c *gin.Context) {
+// traceRequest reads which trace a request is about and the projects it is read from. It answers the request itself and
+// returns false when it must stop.
+func (s spanExplorerController) traceRequest(c *gin.Context) (traceId string, at time.Time, projects []*models.Project, ok bool) {
 	projectId, err := middleware.GetProjectId(c)
 	if err != nil {
 		c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("RequireProjectAccess middleware must be applied: %w", err))
-		return
+		return "", at, nil, false
 	}
-	traceId := strings.ToLower(c.Param("traceId"))
-	at, err := time.Parse(time.RFC3339Nano, c.Query("at"))
+	traceId = strings.ToLower(c.Param("traceId"))
+	at, err = time.Parse(time.RFC3339Nano, c.Query("at"))
 	if !validTraceHex(traceId) || err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "A trace needs a 32 character hexadecimal ID and an RFC 3339 `at` time."})
-		return
+		return "", at, nil, false
 	}
-	readable, err := organizationProjects(c, projectId)
+	projects, err = organizationProjects(c, projectId)
 	if err != nil {
 		c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("error listing the projects a trace is read from: %w", err))
+		return "", at, nil, false
+	}
+	return traceId, at, projects, true
+}
+
+// GetTraceServiceMap draws one trace as the services it passed through and what they called.
+func (s spanExplorerController) GetTraceServiceMap(c *gin.Context) {
+	traceId, at, projects, ok := s.traceRequest(c)
+	if !ok {
+		return
+	}
+	from, to := shared.TraceWindowBounds(at)
+	query := shared.ServiceMapQuery{From: from, To: to, TraceId: traceId}
+	for _, project := range projects {
+		query.ProjectIds = append(query.ProjectIds, project.Id)
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), spanSearchTimeout)
+	defer cancel()
+	spanCtx, span := traceway.StartSpan(ctx, "drawing trace service map")
+	found, err := telemetry.OtelSpanRepository.ServiceMap(spanCtx, query)
+	span.End()
+	if err != nil {
+		if spanSearchTimedOut(ctx, err) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "The service map of this trace took too long to read."})
+			return
+		}
+		c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("error loading the service map of a trace: %w", err))
+		return
+	}
+	c.JSON(http.StatusOK, found)
+}
+
+func (s spanExplorerController) GetTrace(c *gin.Context) {
+	traceId, at, readable, ok := s.traceRequest(c)
+	if !ok {
 		return
 	}
 	projectIds := make([]uuid.UUID, len(readable))

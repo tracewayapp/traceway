@@ -144,8 +144,8 @@ pub(super) fn read(
     if to - from > Duration::hours(3) {
         return Err(validation("the timeline window can span at most 3 hours"));
     }
-    let newest_first = match query.text("anchor") {
-        "" | "start" => false,
+    let newest_first = match query.get("anchor").map_or("start", String::as_str) {
+        "start" => false,
         "end" => true,
         _ => return Err(err(400, "anchor must be start or end")),
     };

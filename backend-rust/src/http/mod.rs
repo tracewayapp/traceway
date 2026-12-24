@@ -32,6 +32,7 @@ pub use connection::{listen, reserve, serve};
 pub use legacy::Call;
 
 use crate::{
+    ai,
     app::App,
     error::{Result, err},
     ext, filters, frontend, groups, ingest, mcp, monitor, sdk, sessions, symbols,
@@ -45,6 +46,7 @@ pub fn router(app: Arc<App>) -> Router {
         .compress_when(SizeAbove::new(1024).and(DefaultPredicate::new()));
     Router::new()
         .merge(legacy::routes())
+        .merge(ai::routes())
         .merge(filters::routes())
         .merge(groups::routes())
         .merge(ingest::routes())

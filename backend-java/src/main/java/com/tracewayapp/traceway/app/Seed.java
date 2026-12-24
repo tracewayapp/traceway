@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.accounts.OrganizationRepository;
 import com.tracewayapp.traceway.accounts.UserRepository;
 import com.tracewayapp.traceway.auth.Passwords;
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.dashboards.TemplateInstaller;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 
@@ -33,8 +34,8 @@ public final class Seed {
             Organization organization = OrganizationRepository.get().create(tx, "Default", "UTC");
             OrganizationRepository.get().addUser(tx, organization.id(), owner.id(), "owner");
             for (Project project : projects) {
-                ProjectRepository.get().createWithTokens(tx, project.name(), project.framework(), organization.id(),
-                        project.token(), project.sourceMapToken());
+                TemplateInstaller.ensureClientDefault(tx, ProjectRepository.get().createWithTokens(tx, project.name(),
+                        project.framework(), organization.id(), project.token(), project.sourceMapToken()));
                 Log.local("Seed: project \"%s\" token: %s, baseUrl: %s", project.name(), project.token(), serverUrl);
             }
             Log.logf("Seed: created user %s, org \"%s\"", user.email(), organization.name());

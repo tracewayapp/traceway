@@ -2,18 +2,44 @@ package com.tracewayapp.traceway.agentauth;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.tracewayapp.traceway.accounts.Models.TokenSet;
+import com.tracewayapp.traceway.accounts.OrganizationRepository;
+import com.tracewayapp.traceway.accounts.UserRepository;
 import com.tracewayapp.traceway.agentauth.DeviceAuthorizationRepository.DeviceAuthorization;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 
 /** {@code device_auth.controller.go}: the device grant, the token endpoint and logout. */
+@Singleton
 final class DeviceAuthController {
-    private DeviceAuthController() {}
+    private final AuthorizationFlow authorizationFlow;
+    private final DeviceAuthorizationRepository deviceAuthorizationRepository;
+    private final DeviceFlow deviceFlow;
+    private final Issuer issuer;
+    private final RefreshFlow refreshFlow;
+    private final Db db;
+    private final UserRepository userRepository;
+    private final OrganizationRepository organizationRepository;
+
+    @Inject
+    DeviceAuthController(AuthorizationFlow authorizationFlow, DeviceAuthorizationRepository deviceAuthorizationRepository,
+            DeviceFlow deviceFlow, Issuer issuer, RefreshFlow refreshFlow, Db db, UserRepository userRepository,
+            OrganizationRepository organizationRepository) {
+        this.authorizationFlow = authorizationFlow;
+        this.deviceAuthorizationRepository = deviceAuthorizationRepository;
+        this.deviceFlow = deviceFlow;
+        this.issuer = issuer;
+        this.refreshFlow = refreshFlow;
+        this.db = db;
+        this.userRepository = userRepository;
+        this.organizationRepository = organizationRepository;
+    }
 
     record DecisionRequest(@JsonProperty("user_code") String userCode) {}
 
@@ -31,16 +57,16 @@ final class DeviceAuthController {
         c.json(400, GoJson.error(e.code()));
     }
 
-    static void authorize(Ctx c) {
+    void authorize(Ctx c) {
         forbidCaching(c);
         try {
-            c.json(200, DeviceFlow.start(TokenRequest.bindLenient(c).clientId(), Issuer.baseUrl(c)));
+            c.json(200, deviceFlow.start(TokenRequest.bindLenient(c).clientId(), issuer.baseUrl(c)));
         } catch (OAuthError e) {
             refuse(c, e);
         }
     }
 
-    static void token(Ctx c) {
+    void token(Ctx c) {
         forbidCaching(c);
         TokenRequest req = TokenRequest.bind(c);
         if (req == null) {
@@ -49,10 +75,10 @@ final class DeviceAuthController {
         }
         try {
             TokenSet tokens = switch (req.grantType()) {
-                case "device_code", "urn:ietf:params:oauth:grant-type:device_code" -> DeviceFlow.poll(req.deviceCode());
-                case "refresh_token" -> RefreshFlow.rotate(req.refreshToken());
-                case "authorization_code" -> AuthorizationFlow.redeem(req.clientId(), req.code(), req.codeVerifier(),
-                        req.redirectUri(), req.resource(), Issuer.baseUrl(c));
+                case "device_code", "urn:ietf:params:oauth:grant-type:device_code" -> deviceFlow.poll(req.deviceCode());
+                case "refresh_token" -> refreshFlow.rotate(req.refreshToken());
+                case "authorization_code" -> authorizationFlow.redeem(req.clientId(), req.code(), req.codeVerifier(),
+                        req.redirectUri(), req.resource(), issuer.baseUrl(c));
                 default -> throw new OAuthError("unsupported_grant_type");
             };
             c.json(200, tokens);
@@ -62,21 +88,22 @@ final class DeviceAuthController {
     }
 
     /** Anonymous (the refresh token is the credential), and it never tells whether the token existed. */
-    static void logout(Ctx c) {
+    void logout(Ctx c) {
         String refreshToken = TokenRequest.bindLenient(c).refreshToken();
         if (!refreshToken.isEmpty()) {
-            RefreshFlow.revokeByToken(refreshToken);
+            refreshFlow.revokeByToken(refreshToken);
         }
         c.json(200, GoJson.h("status", "ok"));
     }
 
-    static void lookup(Ctx c) {
+    void lookup(Ctx c) {
         String userCode = c.query("user_code");
         if (userCode.isEmpty()) {
             c.json(400, GoJson.error("user_code is required"));
             return;
         }
-        DeviceAuthorization auth = Db.main().withHandle(h -> DeviceAuthorizationRepository.get().findByUserCode(h, userCode)).orElse(null);
+        DeviceAuthorization auth = db.main().withHandle(h -> deviceAuthorizationRepository.findByUserCode(h, userCode))
+                .orElse(null);
         if (auth == null) {
             c.json(404, GoJson.error("not_found"));
             return;
@@ -86,20 +113,21 @@ final class DeviceAuthController {
             return;
         }
         c.json(200, new LookupResponse(auth.userCode(), auth.status(), clientName(auth.clientId()),
-                DeviceFlow.scopeOf(auth.clientId()), auth.createdAt(), auth.expiresAt(), Grantee.of(AuthContext.userId(c))));
+                DeviceFlow.scopeOf(auth.clientId()), auth.createdAt(), auth.expiresAt(), Grantee
+                .of(userRepository, organizationRepository, db, AuthContext.userId(c))));
     }
 
-    static void approve(Ctx c) {
+    void approve(Ctx c) {
         String userCode = userCode(c);
         if (userCode != null) {
-            answer(c, DeviceFlow.approve(Db.tx(c), userCode, AuthContext.userId(c)), "approved");
+            answer(c, deviceFlow.approve(Db.tx(c), userCode, AuthContext.userId(c)), "approved");
         }
     }
 
-    static void deny(Ctx c) {
+    void deny(Ctx c) {
         String userCode = userCode(c);
         if (userCode != null) {
-            answer(c, DeviceFlow.deny(Db.tx(c), userCode), "denied");
+            answer(c, deviceFlow.deny(Db.tx(c), userCode), "denied");
         }
     }
 

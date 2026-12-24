@@ -13,6 +13,9 @@ import com.tracewayapp.traceway.alerting.NotificationEmail.EmailException;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailField;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailFlagged;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailTest;
+import com.tracewayapp.traceway.config.Config;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -23,15 +26,21 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /** {@code notifications/messages.go}: the text, severity, link and email payload of every alert. */
+@Singleton
 public final class Messages {
-    private Messages() {}
+    private final Config config;
+
+    @Inject
+    Messages(Config config) {
+        this.config = config;
+    }
 
     /**
      * Makes a dashboard path absolute when APP_BASE_URL is set. Without it the path stays relative: a guessed localhost
      * origin would be wrong for everyone reading a Slack post, whereas the bare path still identifies the page.
      */
-    public static String dashboardUrl(String path) {
-        String base = AlertingModule.config().publicBaseUrl();
+    public String dashboardUrl(String path) {
+        String base = config.publicBaseUrl();
         return base.isEmpty() || !path.startsWith("/") ? path : base + path;
     }
 
@@ -242,17 +251,17 @@ public final class Messages {
         }
     }
 
-    static NotificationMessage newError(ExceptionDetails d, String project) {
+    NotificationMessage newError(ExceptionDetails d, String project) {
         return exception("[" + project + "] New error: " + d.errorType, "A new error has been detected: " + d.errorType,
                 "new_error", d, project);
     }
 
-    static NotificationMessage errorRegression(ExceptionDetails d, String project) {
+    NotificationMessage errorRegression(ExceptionDetails d, String project) {
         return exception("[" + project + "] Resolved error reappeared: " + d.errorType,
                 "A previously resolved error has reappeared: " + d.errorType, "error_regression", d, project);
     }
 
-    private static NotificationMessage exception(String subject, String headline, String template, ExceptionDetails d,
+    private NotificationMessage exception(String subject, String headline, String template, ExceptionDetails d,
                                                  String project) {
         String label = switch (d.traceType) {
             case "task" -> "Task";

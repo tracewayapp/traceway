@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.outbox;
 
 import com.tracewayapp.traceway.db.Rows;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -10,10 +12,15 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 public final class SqlOutboxRepository implements OutboxRepository {
     private static final String SELECT = "SELECT id, kind, status, adapter_type, adapter_config, message, attempts,"
             + " next_attempt_at, claimed_at, cancel_key, page_notification_id, rule_id, project_id, channel_name, last_error,"
             + " created_at, sent_at FROM notification_outbox ";
+
+    @Inject
+    SqlOutboxRepository() {
+}
 
     @Override
     public int enqueue(Handle tx, OutboxDelivery row) {

@@ -1,19 +1,25 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Set;
 
+@Singleton
 public final class EmbeddedLogReads implements LogReads {
     private static final String COLUMNS = "id, project_id, timestamp, trace_id, span_id, trace_flags, severity_text,"
             + " severity_number, service_name, body, resource_schema_url, resource_attributes, scope_schema_url, scope_name,"
             + " scope_version, scope_attributes, log_attributes";
     private static final Set<String> SORTABLE = Set.of("timestamp", "severity_number", "service_name");
 
+    private final EmbeddedSql embeddedSql;
     private final EmbeddedDialect dialect;
 
-    public EmbeddedLogReads(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedLogReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect) {
+        this.embeddedSql = embeddedSql;
         this.dialect = dialect;
     }
 
@@ -92,9 +98,9 @@ public final class EmbeddedLogReads implements LogReads {
 
     @Override
     public List<LogHistogram.Counted> histogram(LogSearch search, long stepSeconds) {
-        return Sql.of("SELECT " + dialect.bucket("timestamp", stepSeconds) + " AS bucket, " + LogHistogram.LEVEL
-                + " AS level, COUNT(*) AS count FROM log_records WHERE ").add(matching(search)).add(" GROUP BY bucket, level")
-                .list(row -> new LogHistogram.Counted(row.number("bucket"), row.integer("level"), row.number("count")));
+        return embeddedSql.list(Sql.of("SELECT " + dialect.bucket("timestamp", stepSeconds) + " AS bucket, " + LogHistogram.LEVEL
+                + " AS level, COUNT(*) AS count FROM log_records WHERE ").add(matching(search)).add(" GROUP BY bucket, level"),
+                row -> new LogHistogram.Counted(row.number("bucket"), row.integer("level"), row.number("count")));
     }
 
     private Sql values(LogSearch.Charted charted, long stepSeconds) {
@@ -120,16 +126,17 @@ public final class EmbeddedLogReads implements LogReads {
      */
     @Override
     public List<LogRecord> ofSession(Breadcrumbs query) {
-        return query.chronological(Sql.of("SELECT " + COLUMNS + " FROM log_records" + dialect.useIndex("idx_log_records_session")
+        return query.chronological(embeddedSql.list(Sql.of("SELECT " + COLUMNS + " FROM log_records" + dialect
+                .useIndex("idx_log_records_session")
                 + " WHERE project_id = ? AND " + dialect.entry("log_attributes", "session.id") + " = ?"
                 + " AND timestamp >= ? AND timestamp <= ? AND COALESCE(" + dialect.entry("log_attributes", "event.name")
                 + ", '') NOT IN ", query.projectId(), query.sessionId(), query.from(), query.to()).addIn(Breadcrumbs.SKIPPED_EVENTS)
-                .add(" ORDER BY timestamp " + query.direction() + " LIMIT ?", query.limit()).list(EmbeddedLogReads::record));
+                .add(" ORDER BY timestamp " + query.direction() + " LIMIT ?", query.limit()), EmbeddedLogReads::record));
     }
 
     @Override
     public VisitorPaths visitorPaths(VisitorPaths.Query query) {
-        return Sql.of("SELECT session_id, event_name, route, CASE WHEN timestamp < ? THEN 1 ELSE 0 END AS before, "
+        return embeddedSql.read(Sql.of("SELECT session_id, event_name, route, CASE WHEN timestamp < ? THEN 1 ELSE 0 END AS before, "
                 + (query.needsAttributes() ? "COALESCE(log_attributes, '')" : "''") + " AS attributes FROM (SELECT id, timestamp, "
                 + dialect.entry("log_attributes", "session.id") + " AS session_id, COALESCE("
                 + dialect.entry("log_attributes", "event.name") + ", '') AS event_name, log_attributes, COALESCE("
@@ -138,8 +145,7 @@ public final class EmbeddedLogReads implements LogReads {
                 WHERE session_id <> '' AND ((event_name = 'page_view' AND trim(route) <> '')
                     OR event_name IN ('session.start', 'session.end')""",
                 query.projectId(), query.from().minus(SessionEnd.MAX_SPAN), query.to()).add(query.filterRows())
-                .add(") ORDER BY timestamp, event_name = 'session.end', id LIMIT ?", VisitorPaths.READ_LIMIT + 1)
-                .read(rows -> {
+                .add(") ORDER BY timestamp, event_name = 'session.end', id LIMIT ?", VisitorPaths.READ_LIMIT + 1), rows -> {
                     Row row = new Row(rows);
                     VisitorPathReader reader = new VisitorPathReader(query);
                     while (rows.next()) {

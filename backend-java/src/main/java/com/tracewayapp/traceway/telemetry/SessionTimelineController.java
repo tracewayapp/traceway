@@ -8,6 +8,8 @@ import com.tracewayapp.traceway.telemetry.read.Breadcrumbs;
 import com.tracewayapp.traceway.telemetry.read.LogReads;
 import com.tracewayapp.traceway.telemetry.read.SpanReads;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -17,13 +19,21 @@ import java.util.UUID;
  * {@code session_timeline.controller.go}: the breadcrumbs of a session in a time window. Its console lines, navigation, clicks
  * and app events come from log records, its requests from CLIENT spans.
  */
+@Singleton
 final class SessionTimelineController {
-    private SessionTimelineController() {}
-
     /** A session lasts at most about an hour; the window leaves room for clock skew. */
     private static final Duration MAX_WINDOW = Duration.ofHours(3);
 
-    static void get(Ctx c) {
+    private final LogReads logReads;
+    private final SpanReads spanReads;
+
+    @Inject
+    SessionTimelineController(LogReads logReads, SpanReads spanReads) {
+        this.logReads = logReads;
+        this.spanReads = spanReads;
+    }
+
+    void get(Ctx c) {
         UUID sessionId = Uuids.parse(c.param("sessionId"));
         if (sessionId == null) {
             c.json(400, GoJson.error("Invalid session id"));
@@ -47,8 +57,8 @@ final class SessionTimelineController {
         }
         Breadcrumbs query = new Breadcrumbs(AuthContext.projectId(c), sessionId.toString(), from, to, Breadcrumbs.LIMIT,
                 anchor.equals("end"));
-        List<LogRecord> records = LogReads.get().ofSession(query);
-        List<SpanReads.SessionRequest> requests = SpanReads.get().sessionRequests(query);
+        List<LogRecord> records = logReads.ofSession(query);
+        List<SpanReads.SessionRequest> requests = spanReads.sessionRequests(query);
         c.json(200, SessionTimeline.of(query, records, requests));
     }
 }

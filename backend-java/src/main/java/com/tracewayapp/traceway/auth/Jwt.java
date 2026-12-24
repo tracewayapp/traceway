@@ -1,10 +1,11 @@
 package com.tracewayapp.traceway.auth;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.json.GoJson;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -14,6 +15,8 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Set;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * {@code services.InitJWT / GenerateToken / ValidateToken}: HS256 tokens byte-compatible with golang-jwt v5, so a
@@ -22,9 +25,8 @@ import java.util.Set;
  * <p>Claims, in Go's field order: {@code userId}, {@code email}, {@code scope} and {@code cid} (omitted when empty),
  * then the registered claims {@code exp}, {@code nbf}, {@code iat} as whole seconds.
  */
+@Singleton
 public final class Jwt {
-    private Jwt() {}
-
     /** SHA-256 of signing keys that once shipped in the repository; they are refused. */
     private static final Set<String> RETIRED_SECRET_DIGESTS = Set.of(
             "87710a3651ef56a2d43bfaafce1ee73dc8228c3c071788c8165bcf313e873127",
@@ -33,14 +35,20 @@ public final class Jwt {
     public static final Duration SESSION_TTL = Duration.ofDays(7);
     private static final String HEADER = b64("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
 
-    private static volatile byte[] secret;
+    private final byte[] secret;
 
     /** The decoded claims of a valid token. */
     public record Claims(int userId, String email, String scope, String clientId, Instant expiresAt, Instant issuedAt,
                          Instant notBefore) {}
 
-    /** {@code InitJWT}: the message is what run.go prints before exiting. */
-    public static void init(String jwtSecret) {
+    @Inject
+    Jwt(Config config) {
+        requireUsable(config.jwtSecret);
+        secret = config.jwtSecret.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** {@code InitJWT}: refuses a secret sessions must not be signed with; the message is what run.go prints before exiting. */
+    public static void requireUsable(String jwtSecret) {
         if (jwtSecret == null || jwtSecret.isEmpty()) {
             throw new IllegalArgumentException("JWT_SECRET environment variable is not set");
         }
@@ -50,7 +58,6 @@ public final class Jwt {
         if (RETIRED_SECRET_DIGESTS.contains(sha256Hex(jwtSecret))) {
             throw new IllegalArgumentException("JWT_SECRET uses a publicly known default; generate a unique secret");
         }
-        secret = jwtSecret.getBytes(StandardCharsets.UTF_8);
     }
 
     static String sha256Hex(String s) {
@@ -62,22 +69,22 @@ public final class Jwt {
     }
 
     /** A dashboard session: 7 days, no scope. */
-    public static String generateToken(int userId, String email) {
+    public String generateToken(int userId, String email) {
         return generate(userId, email, "", "", SESSION_TTL);
     }
 
     /** An agent access token carrying a scope and the OAuth client id. */
-    public static String generateAccessToken(int userId, String email, String scope, String clientId, Duration ttl) {
+    public String generateAccessToken(int userId, String email, String scope, String clientId, Duration ttl) {
         return generate(userId, email, scope, clientId, ttl);
     }
 
-    private static String generate(int userId, String email, String scope, String clientId, Duration ttl) {
+    private String generate(int userId, String email, String scope, String clientId, Duration ttl) {
         Instant now = Instant.now();
         return sign(userId, email, scope, clientId, now, now.plus(ttl));
     }
 
     /** The token golang-jwt signs for these claims (times truncated to seconds). */
-    static String sign(int userId, String email, String scope, String clientId, Instant issued, Instant expires) {
+    String sign(int userId, String email, String scope, String clientId, Instant issued, Instant expires) {
         long now = issued.getEpochSecond();
         StringBuilder payload = new StringBuilder("{\"userId\":").append(userId)
                 .append(",\"email\":").append(GoJson.encodeString(email));
@@ -94,7 +101,7 @@ public final class Jwt {
     }
 
     /** A key of its own for another kind of token, so that such a token never validates as a session, nor the reverse. */
-    public static byte[] derivedKey(String purpose) {
+    public byte[] derivedKey(String purpose) {
         return hmac(secret, "HmacSHA256", purpose);
     }
 
@@ -123,7 +130,7 @@ public final class Jwt {
     }
 
     /** {@code ValidateToken}: null when the token is malformed, badly signed, expired or not yet valid. */
-    public static Claims validate(String token) {
+    public Claims validate(String token) {
         if (secret == null) {
             return null;
         }

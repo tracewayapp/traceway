@@ -3,10 +3,13 @@ package com.tracewayapp.traceway.app;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.http.HttpServer;
 import com.tracewayapp.traceway.http.Router;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 
 /** What a module sees of the running server. */
+@Singleton
 public final class App {
     private final Config config;
     private final Router router;
@@ -14,6 +17,7 @@ public final class App {
     /** {@code System.nanoTime()} at which the shutdown has to be over; null while the server runs. */
     private volatile Long shutdownDeadline;
 
+    @Inject
     public App(Config config, Router router) {
         this.config = config;
         this.router = router;

@@ -4,7 +4,6 @@ import com.tracewayapp.traceway.accounts.Models.AgentGrantOrganization;
 import com.tracewayapp.traceway.accounts.Models.Organization;
 import com.tracewayapp.traceway.accounts.Models.OrganizationMember;
 import com.tracewayapp.traceway.accounts.Models.UserOrganization;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.util.List;
@@ -13,10 +12,6 @@ import java.util.UUID;
 
 /** {@code transactional.OrganizationRepository}. */
 public interface OrganizationRepository {
-    static OrganizationRepository get() {
-        return Repositories.get(OrganizationRepository.class);
-    }
-
     Organization create(Handle tx, String name, String timezone);
 
     boolean hasOrganizations(Handle tx);

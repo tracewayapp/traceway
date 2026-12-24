@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.sdkconfig;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.sdkconfig.CaptureProgressRecorder.Stage;
 import org.jdbi.v3.core.Handle;
 
@@ -11,10 +10,6 @@ import java.util.UUID;
 
 /** The rules and captures of remote SDK config. Every write tells the other replicas when it commits. */
 public interface SdkConfigRepository {
-    static SdkConfigRepository get() {
-        return Repositories.get(SdkConfigRepository.class);
-    }
-
     /** Holds other writers of the project's configuration off until the transaction ends. */
     void lockProject(Handle tx, UUID projectId);
 

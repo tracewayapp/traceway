@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.agentauth.sso;
 
-import com.tracewayapp.traceway.db.Repositories;
+import jakarta.inject.Inject;
 import com.tracewayapp.traceway.json.GoJson;
 import org.jdbi.v3.core.Handle;
 
@@ -9,10 +9,6 @@ import java.util.Optional;
 
 /** {@code transactional.OAuthSessionRepository}: sign-ins that are waiting for the provider's callback. */
 public interface OAuthSessionRepository {
-    static OAuthSessionRepository get() {
-        return Repositories.get(OAuthSessionRepository.class);
-    }
-
     Optional<byte[]> find(Handle tx, String id, Instant now);
 
     void save(Handle tx, String id, byte[] data, Instant expiresAt);
@@ -23,6 +19,9 @@ public interface OAuthSessionRepository {
 
     /** SQLite and PostgreSQL. Times are Go's RFC3339Nano text. */
     final class Sql implements OAuthSessionRepository {
+        @Inject
+        Sql() {}
+
         @Override
         public Optional<byte[]> find(Handle tx, String id, Instant now) {
             return tx.createQuery("SELECT data FROM oauth_sessions WHERE id = :id AND expires_at > :now")

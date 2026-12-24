@@ -11,7 +11,6 @@ import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import com.tracewayapp.traceway.util.GoQuote;
 import java.time.OffsetDateTime;
 import java.util.List;

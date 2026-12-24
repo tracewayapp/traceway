@@ -3,8 +3,8 @@ package com.tracewayapp.traceway.profiling;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.ingest.IngestBody;
-import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.IngestMetrics.Signal;
+import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.IngestMiddleware;
 import com.tracewayapp.traceway.ingest.otlp.OtlpHttp;
 import com.tracewayapp.traceway.json.GoJson;
@@ -14,6 +14,8 @@ import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.telemetry.store.ProfileRepository;
 import io.opentelemetry.proto.collector.profiles.v1development.ExportProfilesServiceRequest;
 import io.opentelemetry.proto.collector.profiles.v1development.ExportProfilesServiceResponse;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -22,10 +24,16 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Takes in profiles: pprof files, and the development signal of OTLP. */
+@Singleton
 public final class ProfileIngestController {
+    private final ProfileRepository profileRepository;
+    private final IngestMetrics ingestMetrics;
     private final ProfileArchive archive;
 
-    public ProfileIngestController(ProfileArchive archive) {
+    @Inject
+    public ProfileIngestController(ProfileRepository profileRepository, IngestMetrics ingestMetrics, ProfileArchive archive) {
+        this.profileRepository = profileRepository;
+        this.ingestMetrics = ingestMetrics;
         this.archive = archive;
     }
 
@@ -82,15 +90,15 @@ public final class ProfileIngestController {
     }
 
     /** Returns false after answering that the rows could not be stored. */
-    private static boolean store(Ctx c, Signal signal, ProfileRows rows, long started, int bytes) {
+    private boolean store(Ctx c, Signal signal, ProfileRows rows, long started, int bytes) {
         long converted = System.nanoTime();
         try {
-            rows.store(ProfileRepository.get());
+            rows.store(profileRepository);
         } catch (RuntimeException e) {
             c.abortWithError(500, new IllegalStateException("error inserting profiles: " + e.getMessage(), e));
             return false;
         }
-        IngestMetrics.get().stored(new IngestMetrics.Batch(signal,
+        ingestMetrics.stored(new IngestMetrics.Batch(signal,
                 signal == Signal.NATIVE ? "profiles" : "profiling_samples", millis(converted - started),
                 millis(System.nanoTime() - converted), rows.samples().size(), bytes));
         return true;

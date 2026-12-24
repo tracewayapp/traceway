@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.monitors.store;
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Like;
 import com.tracewayapp.traceway.monitors.model.PostMortem;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.SqlStatement;
 
@@ -13,12 +15,17 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Post-mortems in SQLite or PostgreSQL. */
+@Singleton
 public final class SqlPostMortemRepository implements PostMortemRepository {
     private static final String LIST_COLUMNS = "pm.id, pm.organization_id, pm.project_id, pm.incident_id, pm.title, pm.tags, "
             + "pm.created_by, pm.updated_by, pm.created_at, pm.updated_at";
     private static final String NAMES = ", cu.name AS created_by_name, uu.name AS updated_by_name FROM post_mortems pm "
             + "LEFT JOIN users cu ON cu.id = pm.created_by LEFT JOIN users uu ON uu.id = pm.updated_by WHERE ";
     private static final String BY_ID = "pm.id = :id AND pm.project_id = :project_id";
+
+    @Inject
+    SqlPostMortemRepository() {
+}
 
     @Override
     public int create(Handle tx, PostMortem p) {

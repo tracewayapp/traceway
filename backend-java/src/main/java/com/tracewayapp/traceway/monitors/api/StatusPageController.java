@@ -1,11 +1,12 @@
 package com.tracewayapp.traceway.monitors.api;
 
-import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.app.StatusDomains;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.auth.BearerIdentity;
+import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.Sniff;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.model.StatusPage;
@@ -15,6 +16,8 @@ import com.tracewayapp.traceway.net.HostPort;
 import com.tracewayapp.traceway.net.Url;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.util.GoBytes;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.io.IOException;
@@ -28,6 +31,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /** Status pages: their settings, their logo, the public view, and the custom domains they are served on. */
+@Singleton
 public final class StatusPageController {
     private static final Pattern SLUG = Pattern.compile("[a-z0-9][a-z0-9-]{1,58}[a-z0-9]");
     private static final String LABEL = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?";
@@ -37,13 +41,23 @@ public final class StatusPageController {
     /** No SVG: it can carry scripts, and anonymous visitors get this file. */
     private static final Set<String> LOGO_TYPES = Set.of("image/png", "image/jpeg");
 
+    private final StatusPageRepository statusPageRepository;
+    private final ObjectStore objectStore;
+    private final Db db;
+    private final SyntheticCheckRepository syntheticCheckRepository;
     private final PublicStatusPages publicPages;
     /** The host of {@code APP_BASE_URL}, or empty. */
     private final String dashboardHost;
 
-    public StatusPageController(PublicStatusPages publicPages, String publicBaseUrl) {
+    @Inject
+    public StatusPageController(StatusPageRepository statusPageRepository, ObjectStore objectStore, Db db,
+            SyntheticCheckRepository syntheticCheckRepository, PublicStatusPages publicPages, Config config) {
+        this.statusPageRepository = statusPageRepository;
+        this.objectStore = objectStore;
+        this.db = db;
+        this.syntheticCheckRepository = syntheticCheckRepository;
         this.publicPages = publicPages;
-        this.dashboardHost = hostOf(publicBaseUrl);
+        this.dashboardHost = hostOf(config.publicBaseUrl());
     }
 
     record StatusPageRequest(String name, String slug, boolean isPublic, List<Integer> checkIds, String description,
@@ -61,7 +75,7 @@ public final class StatusPageController {
 
     public void list(Ctx c) {
         int organizationId = Requests.organizationId(c);
-        c.json(200, Map.of("statusPages", StatusPageRepository.get().listByOrganization(Db.tx(c), organizationId)));
+        c.json(200, Map.of("statusPages", statusPageRepository.listByOrganization(Db.tx(c), organizationId)));
     }
 
     public void create(Ctx c) {
@@ -75,7 +89,7 @@ public final class StatusPageController {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         StatusPage page = new StatusPage(0, organizationId, request.slug(), request.name(), request.isPublic(),
                 RawJson.of(request.checkIds()), request.description(), "", request.customDomain(), now, now);
-        c.json(201, page.withId(StatusPageRepository.get().create(tx, page)));
+        c.json(201, page.withId(statusPageRepository.create(tx, page)));
     }
 
     public void update(Ctx c) {
@@ -95,7 +109,7 @@ public final class StatusPageController {
         StatusPage page = new StatusPage(id, organizationId, request.slug(), request.name(), request.isPublic(),
                 RawJson.of(request.checkIds()), request.description(), saved.logoKey(), request.customDomain(), saved.createdAt(),
                 revisionAfter(saved.updatedAt()));
-        StatusPageRepository.get().update(tx, page);
+        statusPageRepository.update(tx, page);
         Db.onCommit(c, () -> {
             publicPages.refresh(saved.slug());
             publicPages.refresh(page.slug());
@@ -108,7 +122,7 @@ public final class StatusPageController {
         int id = pageId(c);
         Handle tx = Db.tx(c);
         StatusPage page = lock(tx, id, organizationId);
-        StatusPageRepository.get().delete(tx, id, organizationId);
+        statusPageRepository.delete(tx, id, organizationId);
         Db.onCommit(c, () -> publicPages.refresh(page.slug()));
         c.json(200, Map.of("deleted", true));
     }
@@ -123,9 +137,9 @@ public final class StatusPageController {
             throw HttpException.invalid("The logo must be a PNG or JPEG image.");
         }
         String key = "statuspages/" + id + "/logo";
-        ObjectStore.get().write(key, logo);
+        objectStore.write(key, logo);
         StatusPage page = saved.withLogo(key, revisionAfter(saved.updatedAt()));
-        StatusPageRepository.get().update(tx, page);
+        statusPageRepository.update(tx, page);
         Db.onCommit(c, () -> publicPages.refresh(page.slug()));
         c.json(200, page);
     }
@@ -150,10 +164,10 @@ public final class StatusPageController {
 
     public void showLogo(Ctx c) {
         String slug = c.param("slug").toLowerCase(Locale.ROOT);
-        String key = Db.transaction(tx -> StatusPageRepository.get().findPublicBySlug(tx, slug)).map(StatusPage::logoKey).orElse("");
+        String key = db.transaction(tx -> statusPageRepository.findPublicBySlug(tx, slug)).map(StatusPage::logoKey).orElse("");
         byte[] logo;
         try {
-            logo = key.isEmpty() ? null : ObjectStore.get().read(key);
+            logo = key.isEmpty() ? null : objectStore.read(key);
         } catch (IOException e) {
             logo = null;
         }
@@ -170,7 +184,7 @@ public final class StatusPageController {
         if (!DOMAIN.matcher(host).matches() || host.equals(dashboardHost)) {
             return null;
         }
-        return Db.transaction(tx -> StatusPageRepository.get().findPublicByCustomDomain(tx, host))
+        return db.transaction(tx -> statusPageRepository.findPublicByCustomDomain(tx, host))
                 .map(page -> new StatusDomains.StatusPage(page.name(), page.slug(), page.description())).orElse(null);
     }
 
@@ -205,20 +219,21 @@ public final class StatusPageController {
             }
         }
         for (int checkId : request.checkIds()) {
-            if (SyntheticCheckRepository.get().findByIdInOrganization(tx, checkId, organizationId).isEmpty()) {
+            if (syntheticCheckRepository.findByIdInOrganization(tx, checkId, organizationId).isEmpty()) {
                 throw HttpException.invalid("One of the selected checks does not belong to this organization.");
             }
         }
     }
 
-    private static void requireFreeSlug(Handle tx, String slug) {
-        if (StatusPageRepository.get().findBySlug(tx, slug).isPresent()) {
+    private void requireFreeSlug(Handle tx, String slug) {
+        if (statusPageRepository.findBySlug(tx, slug).isPresent()) {
             throw HttpException.invalid("This slug is already taken.");
         }
     }
 
-    private static void requireFreeDomain(Handle tx, String domain, int ownId) {
-        if (!domain.isEmpty() && StatusPageRepository.get().findByCustomDomain(tx, domain).filter(page -> page.id() != ownId).isPresent()) {
+    private void requireFreeDomain(Handle tx, String domain, int ownId) {
+        if (!domain.isEmpty() && statusPageRepository.findByCustomDomain(tx, domain).filter(page -> page.id() != ownId)
+                .isPresent()) {
             throw HttpException.invalid("This custom domain is already used by another status page.");
         }
     }
@@ -248,8 +263,8 @@ public final class StatusPageController {
         return Requests.id(c, "id", "Invalid status page id");
     }
 
-    private static StatusPage lock(Handle tx, int id, int organizationId) {
-        return StatusPageRepository.get().findByIdForUpdate(tx, id, organizationId).orElseThrow(StatusPageController::notFound);
+    private StatusPage lock(Handle tx, int id, int organizationId) {
+        return statusPageRepository.findByIdForUpdate(tx, id, organizationId).orElseThrow(StatusPageController::notFound);
     }
 
     private static HttpException notFound() {

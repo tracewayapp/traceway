@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.ingest.registry;
 
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -12,6 +14,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Registers the metrics uploads carry. Names this process has seen before cost no query. */
+@Singleton
 public final class MetricRegistrar {
     /** A name known as a gauge is looked at again when it arrives as a distribution, which changes its row. */
     private record Key(UUID projectId, String name, boolean histogram) {
@@ -20,16 +23,22 @@ public final class MetricRegistrar {
         }
     }
 
-    private static final Set<Key> KNOWN = ConcurrentHashMap.newKeySet();
+    private final Db db;
+    private final MetricRegistryRepository metricRegistryRepository;
+    private final Set<Key> known = ConcurrentHashMap.newKeySet();
 
-    private MetricRegistrar() {}
+    @Inject
+    MetricRegistrar(Db db, MetricRegistryRepository metricRegistryRepository) {
+        this.db = db;
+        this.metricRegistryRepository = metricRegistryRepository;
+    }
 
     /** Registers in the background names whose type and unit the sender did not say. */
-    public static void registerNames(UUID projectId, Collection<String> names) {
+    public void registerNames(UUID projectId, Collection<String> names) {
         register(projectId, names.stream().map(name -> new MetricRegistration(name, "", "")).toList());
     }
 
-    public static void register(UUID projectId, List<MetricRegistration> metrics) {
+    public void register(UUID projectId, List<MetricRegistration> metrics) {
         List<MetricRegistration> unseen = unseen(projectId, metrics);
         if (!unseen.isEmpty()) {
             Thread.ofVirtual().name("metric-registration").start(() -> store(projectId, unseen));
@@ -37,35 +46,35 @@ public final class MetricRegistrar {
     }
 
     /** For a caller that is off the request already, such as the last flush before the process ends. */
-    public static void registerNow(UUID projectId, List<MetricRegistration> metrics) {
+    public void registerNow(UUID projectId, List<MetricRegistration> metrics) {
         List<MetricRegistration> unseen = unseen(projectId, metrics);
         if (!unseen.isEmpty()) {
             store(projectId, unseen);
         }
     }
 
-    private static List<MetricRegistration> unseen(UUID projectId, List<MetricRegistration> metrics) {
-        return metrics.stream().filter(metric -> !KNOWN.contains(Key.of(projectId, metric))).toList();
+    private List<MetricRegistration> unseen(UUID projectId, List<MetricRegistration> metrics) {
+        return metrics.stream().filter(metric -> !known.contains(Key.of(projectId, metric))).toList();
     }
 
-    private static void store(UUID projectId, List<MetricRegistration> metrics) {
+    private void store(UUID projectId, List<MetricRegistration> metrics) {
         try {
-            Db.transaction(tx -> {
+            db.transaction(tx -> {
                 metrics.forEach(metric -> register(tx, projectId, metric));
                 return null;
             });
-            metrics.forEach(metric -> KNOWN.add(Key.of(projectId, metric)));
+            metrics.forEach(metric -> known.add(Key.of(projectId, metric)));
         } catch (RuntimeException e) {
             Log.error("failed to auto-register metrics", e);
         }
     }
 
-    public static int knownCount() {
-        return KNOWN.size();
+    public int knownCount() {
+        return known.size();
     }
 
-    private static void register(Handle tx, UUID projectId, MetricRegistration metric) {
-        MetricRegistryRepository registry = MetricRegistryRepository.get();
+    private void register(Handle tx, UUID projectId, MetricRegistration metric) {
+        MetricRegistryRepository registry = metricRegistryRepository;
         RegisteredMetric existing = registry.findByProjectAndName(tx, projectId, metric.name());
         if (existing == null) {
             registry.insert(tx, new RegisteredMetric(0, projectId, metric.name(),

@@ -13,12 +13,12 @@ import java.nio.file.Path;
 public record DuckDbStats(long dbSizeBytes, long walSizeBytes, long memoryUsedBytes, int readPoolInUse, long readPoolWaitCount,
         long readPoolWaitMs) {
     /** Null on the other telemetry stores. */
-    public static DuckDbStats read() {
-        Connections.DuckDb duckDb = Db.duckDb();
+    public static DuckDbStats read(Db db) {
+        Connections.DuckDb duckDb = db.duckDb();
         if (duckDb == null) {
             return null;
         }
-        Database telemetry = Db.telemetry();
+        Database telemetry = db.telemetry();
         InstrumentedDataSource.PoolStats pool = ((InstrumentedDataSource) telemetry.dataSource()).stats();
         return new DuckDbStats(size(duckDb.path()), size(duckDb.path() + ".wal"), memoryUsed(telemetry), pool.inUse(),
                 pool.waits(), pool.waitedNanos() / 1_000_000);

@@ -2,14 +2,21 @@ package com.tracewayapp.traceway.oncall;
 
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.oncall.OncallModels.EscalationPolicy;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.util.List;
 import java.util.Optional;
 import org.jdbi.v3.core.Handle;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 final class SqlEscalationPolicyRepository implements EscalationPolicyRepository {
     private static final String SELECT = "SELECT id, organization_id, name, definition, created_by, created_at, updated_at"
             + " FROM escalation_policies ";
+
+    @Inject
+    SqlEscalationPolicyRepository() {
+}
 
     @Override
     public Optional<EscalationPolicy> findById(Handle tx, int id) {

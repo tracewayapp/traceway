@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.queries.text.GoSort;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Comparator;
@@ -12,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
+@Singleton
 public final class EmbeddedAiReads implements AiReads {
     private static final String COLUMNS = "id, project_id, recorded_at, duration, status_code, model, response_model, provider,"
             + " operation, input_tokens, output_tokens, total_tokens, cached_tokens, reasoning_tokens, input_cost, output_cost,"
@@ -20,9 +23,12 @@ public final class EmbeddedAiReads implements AiReads {
     private static final Set<String> SORTABLE = Set.of("recorded_at", "duration", "total_tokens", "total_cost", "input_tokens",
             "output_tokens");
 
+    private final EmbeddedSql embeddedSql;
     private final EmbeddedDialect dialect;
 
-    public EmbeddedAiReads(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedAiReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect) {
+        this.embeddedSql = embeddedSql;
         this.dialect = dialect;
     }
 
@@ -46,11 +52,11 @@ public final class EmbeddedAiReads implements AiReads {
     public Page<Stats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
         Sql where = window.where().add(filter.and("", "trace_name"));
         Map<String, double[]> percentiles = dialect.percentilesByName(select("trace_name AS name, duration", where), 0.5, 0.95);
-        List<Stats> stats = select("""
+        List<Stats> stats = embeddedSql.list(select("""
                 trace_name, COUNT(*) AS count, AVG(duration) AS avg_duration, SUM(total_tokens) AS total_tokens,
                 SUM(total_cost) AS total_cost, AVG(input_tokens) AS avg_input_tokens, AVG(output_tokens) AS avg_output_tokens,
                 MAX(recorded_at) AS last_seen, MAX(is_root) AS has_root,
-                MAX(CASE WHEN is_root = 0 THEN 1 ELSE 0 END) AS has_non_root""", where).add(" GROUP BY trace_name").list(row -> {
+                MAX(CASE WHEN is_root = 0 THEN 1 ELSE 0 END) AS has_non_root""", where).add(" GROUP BY trace_name"), row -> {
                     double[] own = percentiles.getOrDefault(row.text("trace_name"), new double[2]);
                     return new Stats(row.text("trace_name"), row.number("count"), (long) own[0],
                             (long) own[1], (long) row.decimal("avg_duration"), row.number("total_tokens"),
@@ -75,21 +81,20 @@ public final class EmbeddedAiReads implements AiReads {
     @Override
     public Page<AiTrace> ofTraceName(Window window, String traceName, Page.Request page, SortOrder order) {
         Sql where = window.where().add(" AND trace_name = ?", traceName);
-        long total = select("COUNT(*)", where).number();
-        return new Page<>(select(COLUMNS, where)
+        long total = embeddedSql.number(select("COUNT(*)", where));
+        return new Page<>(embeddedSql.list(select(COLUMNS, where)
                 .add(" ORDER BY " + order.column(SORTABLE, "recorded_at") + " " + order.keyword() + " LIMIT ? OFFSET ?",
-                        page.size(), page.offset()).list(EmbeddedAiReads::trace), total);
+                        page.size(), page.offset()), EmbeddedAiReads::trace), total);
     }
 
     @Override
     public DetailStats stats(Window window, String traceName) {
         Sql where = window.where().add(" AND trace_name = ?", traceName);
         double[] percentiles = dialect.percentiles(select("CAST(duration AS DOUBLE) / 1000000.0 AS duration", where), 0.5, 0.95);
-        return select("""
+        return embeddedSql.first(select("""
                 COUNT(*) AS count, COALESCE(AVG(duration) / 1000000.0, 0) AS avg_ms, COALESCE(SUM(total_tokens), 0) AS total_tokens,
                 COALESCE(SUM(total_cost), 0) AS total_cost, COALESCE(AVG(input_tokens), 0) AS avg_input_tokens,
-                COALESCE(AVG(output_tokens), 0) AS avg_output_tokens""", where)
-                .first(row -> new DetailStats(row.number("count"), row.decimal("avg_ms"), percentiles[0],
+                COALESCE(AVG(output_tokens), 0) AS avg_output_tokens""", where), row -> new DetailStats(row.number("count"), row.decimal("avg_ms"), percentiles[0],
                         percentiles[1], row.number("total_tokens"), row.decimal("total_cost"),
                         row.decimal("avg_input_tokens"), row.decimal("avg_output_tokens"), row.number("count") / window.minutes()));
     }
@@ -100,14 +105,14 @@ public final class EmbeddedAiReads implements AiReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return Optional.ofNullable(select(COLUMNS, where).add(" LIMIT 1").first(EmbeddedAiReads::trace));
+        return Optional.ofNullable(embeddedSql.first(select(COLUMNS, where).add(" LIMIT 1"), EmbeddedAiReads::trace));
     }
 
     @Override
     public List<AiTrace> ofTrace(String traceId, List<UUID> projectIds, Instant recordedAt) {
-        return select(COLUMNS, Sql.of("trace_id = ? AND project_id IN ", traceId).addIn(projectIds)
-                .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC")
-                .list(EmbeddedAiReads::trace);
+        return embeddedSql.list(select(COLUMNS, Sql.of("trace_id = ? AND project_id IN ", traceId).addIn(projectIds)
+                .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC"),
+                EmbeddedAiReads::trace);
     }
 
     private static Sql matchingCall(ConversationFilter filter) {
@@ -130,14 +135,14 @@ public final class EmbeddedAiReads implements AiReads {
             // A plain condition would drop the calls that do not match from the conversation's sums.
             where.add(" AND conversation_id IN (").add(select("DISTINCT conversation_id", inConversations)).add(matching).add(")");
         }
-        List<AiConversations.Stats> stats = select("""
+        List<AiConversations.Stats> stats = embeddedSql.list(select("""
                 conversation_id, MAX(user_id) AS user_id, COUNT(*) AS turns, SUM(total_tokens) AS total_tokens,
                 SUM(total_cost) AS total_cost, SUM(tool_call_count) AS tool_call_count,
                 GROUP_CONCAT(DISTINCT tool_names) AS tool_names, GROUP_CONCAT(DISTINCT model) AS models, MAX(flagged) AS flagged,
                 GROUP_CONCAT(DISTINCT flagged_terms) AS flagged_terms, MIN(recorded_at) AS first_seen,
                 MAX(recorded_at) AS last_seen""", where)
-                .add(" GROUP BY conversation_id").addIf(filter.flaggedOnly(), " HAVING MAX(flagged) = 1")
-                .list(row -> new AiConversations.Stats(row.text("conversation_id"), row.text("user_id"), row.number("turns"),
+                .add(" GROUP BY conversation_id").addIf(filter.flaggedOnly(), " HAVING MAX(flagged) = 1"),
+                row -> new AiConversations.Stats(row.text("conversation_id"), row.text("user_id"), row.number("turns"),
                         row.number("total_tokens"), row.decimal("total_cost"), row.number("tool_call_count"),
                         union(row, "tool_names"), union(row, "models"), row.flag("flagged"), union(row, "flagged_terms"),
                         row.time("first_seen"), row.time("last_seen")));
@@ -152,19 +157,19 @@ public final class EmbeddedAiReads implements AiReads {
 
     @Override
     public List<AiTrace> ofConversation(UUID projectId, String conversationId, Instant from, Instant to) {
-        return select(COLUMNS, Sql.of("project_id = ? AND conversation_id = ?", projectId, conversationId)
+        return embeddedSql.list(select(COLUMNS, Sql.of("project_id = ? AND conversation_id = ?", projectId, conversationId)
                 .addIf(from != null, " AND recorded_at >= ?", from).addIf(to != null, " AND recorded_at <= ?", to))
-                .add(" ORDER BY recorded_at ASC LIMIT 1000").list(EmbeddedAiReads::trace);
+                .add(" ORDER BY recorded_at ASC LIMIT 1000"), EmbeddedAiReads::trace);
     }
 
     @Override
     public Page<AiConversations.UserStats> users(Window window, String search, Page.Request page, SortOrder order) {
-        List<AiConversations.UserStats> stats = AiConversations.perUser(select("""
+        List<AiConversations.UserStats> stats = AiConversations.perUser(embeddedSql.list(select("""
                 user_id, COUNT(*) AS turns, SUM(total_cost) AS cost, SUM(total_tokens) AS tokens, MAX(flagged) AS flagged,
                 MAX(recorded_at) AS last_seen""", window.where().add(" AND user_id != '' AND conversation_id != ''")
                 .addIf(!search.isEmpty(), " AND INSTR(LOWER(user_id), LOWER(?)) > 0", search))
-                .add(" GROUP BY user_id, conversation_id")
-                .list(row -> new AiConversations.UserConversation(row.text("user_id"), row.number("turns"), row.decimal("cost"),
+                .add(" GROUP BY user_id, conversation_id"), row -> new AiConversations.UserConversation(row.text("user_id"), row
+                .number("turns"), row.decimal("cost"),
                         row.number("tokens"), row.flag("flagged"), row.time("last_seen"))));
         long total = stats.size();
         return new Page<>(AiConversations.pageUsers(stats, order, page), total);
@@ -172,13 +177,13 @@ public final class EmbeddedAiReads implements AiReads {
 
     @Override
     public List<String> models(Window window) {
-        return select("DISTINCT model", window.where().add(" AND model != ''")).add(" ORDER BY model LIMIT 200")
-                .list(row -> row.text("model"));
+        return embeddedSql.list(select("DISTINCT model", window.where().add(" AND model != ''"))
+                .add(" ORDER BY model LIMIT 200"), row -> row.text("model"));
     }
 
     @Override
     public List<String> toolNames(Window window) {
-        return AiConversations.union(select("DISTINCT tool_names", window.where().add(" AND tool_names != ''")).add(" LIMIT 500")
-                .list(row -> row.text("tool_names")).stream());
+        return AiConversations.union(embeddedSql.list(select("DISTINCT tool_names", window.where().add(" AND tool_names != ''"))
+                .add(" LIMIT 500"), row -> row.text("tool_names")).stream());
     }
 }

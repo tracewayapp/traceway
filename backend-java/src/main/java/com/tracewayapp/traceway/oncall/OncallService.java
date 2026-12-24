@@ -10,6 +10,8 @@ import com.tracewayapp.traceway.oncall.OncallModels.OncallSchedule;
 import com.tracewayapp.traceway.oncall.OncallModels.ScheduleDefinition;
 import com.tracewayapp.traceway.oncall.OncallModels.Team;
 import com.tracewayapp.traceway.util.GoTime;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -25,8 +27,19 @@ import java.util.stream.Collectors;
 import org.jdbi.v3.core.Handle;
 
 /** Who is on call, resolved from the stored schedules and limited to current members of the organization. */
+@Singleton
 public final class OncallService {
-    private OncallService() {}
+    private final OrganizationRepository organizationRepository;
+    private final ScheduleRepository scheduleRepository;
+    private final TeamRepository teamRepository;
+
+    @Inject
+    OncallService(OrganizationRepository organizationRepository, ScheduleRepository scheduleRepository,
+            TeamRepository teamRepository) {
+        this.organizationRepository = organizationRepository;
+        this.scheduleRepository = scheduleRepository;
+        this.teamRepository = teamRepository;
+    }
 
     public record ScheduleRef(int id, String name) {}
 
@@ -40,18 +53,18 @@ public final class OncallService {
         return zone == null ? ZoneOffset.UTC : zone;
     }
 
-    static Map<Integer, OrganizationMember> members(Handle tx, int organizationId) {
-        return OrganizationRepository.get().getMembersWithDetails(tx, organizationId).stream()
+    Map<Integer, OrganizationMember> members(Handle tx, int organizationId) {
+        return organizationRepository.getMembersWithDetails(tx, organizationId).stream()
                 .collect(Collectors.toMap(OrganizationMember::id, Function.identity()));
     }
 
     /** Nobody when the schedule is gone, so a dangling reference never stops an escalation. */
-    static Optional<Integer> onCallForSchedule(Handle tx, int scheduleId, Instant at) {
-        return ScheduleRepository.get().findById(tx, scheduleId).flatMap(schedule -> resolve(tx, schedule, at)
+    Optional<Integer> onCallForSchedule(Handle tx, int scheduleId, Instant at) {
+        return scheduleRepository.findById(tx, scheduleId).flatMap(schedule -> resolve(tx, schedule, at)
                 .filter(members(tx, schedule.organizationId())::containsKey));
     }
 
-    private static Optional<Integer> resolve(Handle tx, OncallSchedule schedule, Instant at) {
+    private Optional<Integer> resolve(Handle tx, OncallSchedule schedule, Instant at) {
         ScheduleDefinition def;
         try {
             def = Definitions.schedule(schedule.definition());
@@ -60,13 +73,13 @@ public final class OncallService {
             Log.error("schedule " + schedule.id() + " definition no longer parses, resolving to nobody on call", e);
             return Optional.empty();
         }
-        List<OncallOverride> overrides = ScheduleRepository.get().overrides(tx, schedule.id(), at, at.plusNanos(1));
+        List<OncallOverride> overrides = scheduleRepository.overrides(tx, schedule.id(), at, at.plusNanos(1));
         return ScheduleResolver.at(def, zone(schedule), overrides, at);
     }
 
     /** The owning team's current on-call over all of its schedules; empty when no team owns the project. */
-    public static Optional<ProjectOnCall> onCallForProject(Handle tx, UUID projectId, Instant at) {
-        Team team = TeamRepository.get().findTeamForProject(tx, projectId).orElse(null);
+    public Optional<ProjectOnCall> onCallForProject(Handle tx, UUID projectId, Instant at) {
+        Team team = teamRepository.findTeamForProject(tx, projectId).orElse(null);
         if (team == null) {
             return Optional.empty();
         }
@@ -74,7 +87,7 @@ public final class OncallService {
         List<ScheduleRef> refs = new ArrayList<>();
         List<OncallUser> users = new ArrayList<>();
         Set<Integer> seen = new HashSet<>();
-        for (OncallSchedule schedule : ScheduleRepository.get().listByTeam(tx, team.id())) {
+        for (OncallSchedule schedule : scheduleRepository.listByTeam(tx, team.id())) {
             refs.add(new ScheduleRef(schedule.id(), schedule.name()));
             resolve(tx, schedule, at).map(members::get).filter(m -> seen.add(m.id()))
                     .ifPresent(m -> users.add(new OncallUser(m.id(), m.name(), m.email())));
@@ -86,8 +99,8 @@ public final class OncallService {
      * Takes a removed member out of the organization's teams, overrides and schedule layers. A layer left without members
      * goes with them, so stored definitions stay valid.
      */
-    static void removeMember(Handle tx, int organizationId, int userId) {
-        ScheduleRepository repo = ScheduleRepository.get();
+    void removeMember(Handle tx, int organizationId, int userId) {
+        ScheduleRepository repo = scheduleRepository;
         repo.deleteOverridesOfUser(tx, organizationId, userId);
         for (OncallSchedule schedule : repo.listByOrganization(tx, organizationId)) {
             ScheduleDefinition def;
@@ -105,6 +118,6 @@ public final class OncallService {
                     .filter(l -> !l.userIds().isEmpty()).toList();
             repo.update(tx, schedule.withDefinition(RawJson.of(new ScheduleDefinition(def.schemaVersion(), layers)), Instant.now()));
         }
-        TeamRepository.get().removeUserFromOrgTeams(tx, organizationId, userId);
+        teamRepository.removeUserFromOrgTeams(tx, organizationId, userId);
     }
 }

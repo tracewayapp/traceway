@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.clientmetrics.ClientMetricsPipeline;
 import com.tracewayapp.traceway.clientmetrics.Observation;
 import com.tracewayapp.traceway.ingest.ClientSide;
 import com.tracewayapp.traceway.projects.Project;
+import com.tracewayapp.traceway.symbolication.Symbolicator;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.model.SessionUpsert;
@@ -39,6 +40,7 @@ final class LogConverter {
         }
     }
 
+    private final Symbolicator symbolicator;
     private final Project project;
     private final String clientIp;
     private final boolean clientSide;
@@ -49,14 +51,15 @@ final class LogConverter {
     private final Map<UUID, SessionUpsert> sessions = new LinkedHashMap<>();
     private final List<Observation> observations = new ArrayList<>();
 
-    private LogConverter(Project project, String clientIp) {
+    private LogConverter(Symbolicator symbolicator, Project project, String clientIp) {
+        this.symbolicator = symbolicator;
         this.project = project;
         this.clientIp = clientIp;
         this.clientSide = ClientSide.is(project);
     }
 
-    static ConvertedLogs convert(Project project, String clientIp, ExportLogsServiceRequest request) {
-        LogConverter converter = new LogConverter(project, clientIp);
+    static ConvertedLogs convert(Symbolicator symbolicator, Project project, String clientIp, ExportLogsServiceRequest request) {
+        LogConverter converter = new LogConverter(symbolicator, project, clientIp);
         request.getResourceLogsList().forEach(converter::add);
         return new ConvertedLogs(converter.records, converter.exceptions, List.copyOf(converter.sessions.values()),
                 converter.observations);
@@ -99,7 +102,7 @@ final class LogConverter {
         ExceptionStackTrace exception = null;
         if (event.equals(Events.EXCEPTION) || event.equals(Events.MESSAGE)) {
             LogIssue issue = new LogIssue(batch.source(), clientSide, sent, record, ingestedAt);
-            exception = event.equals(Events.EXCEPTION) ? issue.exception() : issue.message();
+            exception = event.equals(Events.EXCEPTION) ? issue.exception(symbolicator) : issue.message();
             if (exception != null) {
                 exceptions.add(exception);
             }
@@ -111,7 +114,7 @@ final class LogConverter {
         }
         // The issue retraces its own formatted trace, as on the span path, so the record is retraced only after the issue
         // was built from what the SDK sent: a trace retraced twice can map its frames again.
-        if (LogIssue.retraceAndroid(batch.source(), attributes) && event.equals(Events.EXCEPTION)
+        if (LogIssue.retraceAndroid(symbolicator, batch.source(), attributes) && event.equals(Events.EXCEPTION)
                 && attributes.containsKey(LogIssue.TYPE)) {
             exception.attributes().put(LogIssue.TYPE, attributes.get(LogIssue.TYPE));
         }
@@ -121,15 +124,15 @@ final class LogConverter {
         records.add(record);
     }
 
-    private static void symbolicateInPlace(Batch batch, io.opentelemetry.proto.logs.v1.LogRecord sent, Map<String, String> attributes) {
+    private void symbolicateInPlace(Batch batch, io.opentelemetry.proto.logs.v1.LogRecord sent, Map<String, String> attributes) {
         String trace = attributes.getOrDefault(ExceptionAttributes.STACK_TRACE, "");
         if (trace.isEmpty()) {
             return;
         }
         Source source = batch.source();
-        trace = source.symbolicateJs(trace, batch.scopeName(),
+        trace = source.symbolicateJs(symbolicator, trace, batch.scopeName(),
                 ExceptionAttributes.debugIds(sent.getAttributesList(), source.resource()));
-        attributes.put(ExceptionAttributes.STACK_TRACE, source.symbolicateIos(trace));
+        attributes.put(ExceptionAttributes.STACK_TRACE, source.symbolicateIos(symbolicator, trace));
     }
 
     private LogRecord record(Batch batch, io.opentelemetry.proto.logs.v1.LogRecord sent, Map<String, String> attributes) {

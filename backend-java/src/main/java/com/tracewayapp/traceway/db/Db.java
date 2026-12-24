@@ -16,52 +16,45 @@ import org.jdbi.v3.core.HandleCallback;
  * </ul>
  */
 public final class Db {
-    private Db() {}
-
     public static final String TX_KEY = "dbTx";
 
-    private static Database main;
-    private static Database telemetry;
-    private static Connections.DuckDb duckDb;
-    private static ClickHouse clickhouse;
-    private static Storage storage;
+    private final Database main;
+    private final Database telemetry;
+    private final Connections.DuckDb duckDb;
+    private final ClickHouse clickhouse;
+    private final Storage storage;
 
-    /** {@code db.Init}: opens the main database, then the telemetry store of the storage combination. */
-    public static void init(Config cfg) throws Exception {
-        storage = cfg.storage;
-        duckDb = null;
-        switch (cfg.storage) {
-            case SQLITE -> {
-                main = cfg.dbType.equals("sqlite") ? Connections.openSqliteMain(cfg) : Connections.openPostgres(cfg);
-                if (cfg.dbType.equals("sqlite")) {
-                    telemetry = Connections.openSqliteTelemetry(cfg);
-                }
-            }
-            case DUCKDB -> {
-                main = cfg.dbType.equals("sqlite") ? Connections.openSqliteMain(cfg) : Connections.openPostgres(cfg);
-                if (cfg.dbType.equals("sqlite")) {
-                    duckDb = Connections.openDuckDbTelemetry(cfg);
-                    telemetry = duckDb.database();
-                }
-            }
-            case PGCH -> {
-                main = Connections.openPostgres(cfg);
-                clickhouse = ClickHouse.fromConfig(cfg);
-            }
-        }
+    private Db(Storage storage, Database main, Database telemetry, Connections.DuckDb duckDb, ClickHouse clickhouse) {
+        this.storage = storage;
+        this.main = main;
+        this.telemetry = telemetry;
+        this.duckDb = duckDb;
+        this.clickhouse = clickhouse;
     }
 
-    /** For tests: install databases directly. */
-    public static void install(Database mainDb, Database telemetryDb, ClickHouse ch, Storage s) {
-        main = mainDb;
-        telemetry = telemetryDb;
-        duckDb = null;
-        clickhouse = ch;
-        storage = s;
+    /** Databases that are open already. A main database alone will do for what needs no telemetry. */
+    public static Db of(Storage storage, Database main, Database telemetry, ClickHouse clickhouse) {
+        return new Db(storage, main, telemetry, null, clickhouse);
+    }
+
+    /** {@code db.Init}: opens the main database, then the telemetry store of the storage combination. */
+    public static Db open(Config cfg) throws Exception {
+        if (cfg.storage == Storage.PGCH) {
+            return of(cfg.storage, Connections.openPostgres(cfg), null, ClickHouse.fromConfig(cfg));
+        }
+        if (!cfg.dbType.equals("sqlite")) {
+            return of(cfg.storage, Connections.openPostgres(cfg), null, null);
+        }
+        Database main = Connections.openSqliteMain(cfg);
+        if (cfg.storage == Storage.SQLITE) {
+            return of(cfg.storage, main, Connections.openSqliteTelemetry(cfg), null);
+        }
+        Connections.DuckDb duckDb = Connections.openDuckDbTelemetry(cfg);
+        return new Db(cfg.storage, main, duckDb.database(), duckDb, null);
     }
 
     /** {@code migrations.Run}. */
-    public static void migrate() throws Exception {
+    public void migrate() throws Exception {
         switch (storage) {
             case SQLITE -> {
                 runMain();
@@ -82,7 +75,7 @@ public final class Db {
         }
     }
 
-    private static void runMain() {
+    private void runMain() {
         if (main.dialect() == Dialect.SQLITE) {
             Migrations.runEmbedded(main, "sqlite", Migrations.SQLITE_TRACKING_DDL);
         } else {
@@ -90,31 +83,31 @@ public final class Db {
         }
     }
 
-    public static Database main() {
+    public Database main() {
         return main;
     }
 
-    public static Dialect mainDialect() {
+    public Dialect mainDialect() {
         return main.dialect();
     }
 
-    public static boolean isSqlite() {
+    public boolean isSqlite() {
         return main.dialect() == Dialect.SQLITE;
     }
 
-    public static Database telemetry() {
+    public Database telemetry() {
         return telemetry;
     }
 
-    public static Connections.DuckDb duckDb() {
+    public Connections.DuckDb duckDb() {
         return duckDb;
     }
 
-    public static ClickHouse clickhouse() {
+    public ClickHouse clickhouse() {
         return clickhouse;
     }
 
-    public static Storage storage() {
+    public Storage storage() {
         return storage;
     }
 
@@ -132,7 +125,7 @@ public final class Db {
      * back when it throws. Never call it inside a {@code Transactional} route: on SQLite the request already holds the
      * only connection (use {@link #tx(Ctx)}).
      */
-    public static <T, X extends Exception> T transaction(HandleCallback<T, X> callback) throws X {
+    public <T, X extends Exception> T transaction(HandleCallback<T, X> callback) throws X {
         return main.inTransaction(callback);
     }
 

@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.mcp.text;
 
-
 import com.tracewayapp.traceway.util.GoQuote;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

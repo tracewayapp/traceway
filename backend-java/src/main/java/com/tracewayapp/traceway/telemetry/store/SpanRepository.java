@@ -1,15 +1,9 @@
 package com.tracewayapp.traceway.telemetry.store;
 
-import com.tracewayapp.traceway.db.Repositories;
-
 import java.util.List;
 
 /** spans_v2. */
 public interface SpanRepository {
-    static SpanRepository get() {
-        return Repositories.get(SpanRepository.class);
-    }
-
     SpanInsert prepareInsert(List<SpanWrite> spans);
 
     /** Stores spans of the native protocol, all of them or none. */

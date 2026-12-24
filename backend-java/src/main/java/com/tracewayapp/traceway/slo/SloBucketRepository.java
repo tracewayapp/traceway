@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.slo;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.read.SliBucket;
 import java.time.Instant;
 import java.util.List;
@@ -8,10 +7,6 @@ import java.util.UUID;
 
 /** slo_buckets: the events of every objective per slice, computed from telemetry that is gone long before its window ends. */
 interface SloBucketRepository {
-    static SloBucketRepository get() {
-        return Repositories.get(SloBucketRepository.class);
-    }
-
     record Slice(UUID projectId, int sloId, SliBucket events) {}
 
     /** Replaces the slices that are stored already. */

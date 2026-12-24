@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 class HistogramRulesTest {
     private static final String LCP = "browser.web_vital.lcp";
     private TestServer server;
+    private Parts parts;
     private final Storage storage;
     private int channel;
 
@@ -38,6 +40,7 @@ class HistogramRulesTest {
     @BeforeEach
     void start(@TempDir Path dir) throws Exception {
         server = new TestServer(storage, dir, Map.of());
+        parts = server.parts;
         channel = server.channel("slack", "{\"webhookUrl\":\"https://hooks.example.com/x\"}");
     }
 
@@ -46,7 +49,7 @@ class HistogramRulesTest {
         for (int i = 0; i < n; i++) {
             h.observe(value, 1);
         }
-        MetricHistogramRepository.get().insertCells(
+        parts.get(MetricHistogramRepository.class).insertCells(
                 List.of(new HistogramCell(server.project, metric, at.truncatedTo(ChronoUnit.MINUTES), dims, h)));
     }
 
@@ -58,7 +61,7 @@ class HistogramRulesTest {
     }
 
     private List<NotificationMessage> threshold(String rest) throws Exception {
-        return TestServer.evaluate(server.rule(channel, "metric_threshold", 1,
+        return server.evaluate(server.rule(channel, "metric_threshold", 1,
                 "{\"metricName\":\"" + LCP + "\",\"lookbackMinutes\":15," + rest + "}"), server.project).messages();
     }
 
@@ -67,7 +70,7 @@ class HistogramRulesTest {
     }
 
     private List<NotificationMessage> evaluate(NotificationRule rule) throws Exception {
-        return TestServer.evaluate(rule, server.project).messages();
+        return server.evaluate(rule, server.project).messages();
     }
 
     @Test
@@ -151,7 +154,7 @@ class HistogramRulesTest {
         spread("6.0.0", 40, 12);
         spread("6.1.0", 30, 20);
         ReleaseRegression.Config cfg = RawJson.decode(new RawJson("{\"metricName\":\"" + LCP + "\"}"), ReleaseRegression.Config.class);
-        ReleaseRegression.Mix raw = ReleaseRegression.mix(ReleaseRegression.compare(cfg, server.project, Instant.now()));
+        ReleaseRegression.Mix raw = ReleaseRegression.mix(parts.get(ReleaseRegression.class).compare(cfg, server.project, Instant.now()));
         assertTrue(raw.newest().quantile(0.75) > raw.previous().quantile(0.75) * 1.1);
         assertEquals(List.of(), evaluate(comparison(",\"thresholdPercent\":10")));
     }

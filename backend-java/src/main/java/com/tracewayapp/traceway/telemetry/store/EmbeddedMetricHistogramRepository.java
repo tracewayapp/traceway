@@ -8,6 +8,8 @@ import com.tracewayapp.traceway.telemetry.model.HistogramCell;
 import com.tracewayapp.traceway.telemetry.model.MetricExemplar;
 import com.tracewayapp.traceway.telemetry.model.MetricSeriesSet;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.io.IOException;
@@ -28,6 +30,7 @@ import java.util.UUID;
  * One append-only row per cell per flush, with the dimensions and the buckets as JSON. The build is single-instance, so
  * the in-process aggregator already wrote one row per cell per flush and readers merge the few that are left.
  */
+@Singleton
 final class EmbeddedMetricHistogramRepository implements MetricHistogramRepository {
     private static final int MINUTE = 60;
     private static final int HOUR = 3600;
@@ -47,9 +50,14 @@ final class EmbeddedMetricHistogramRepository implements MetricHistogramReposito
 
     private record Unit(String projectId, String name) {}
 
+    private final Db db;
+    private final EmbeddedInserts embeddedInserts;
     private final RowWriter writer;
 
-    EmbeddedMetricHistogramRepository(RowWriter writer) {
+    @Inject
+    EmbeddedMetricHistogramRepository(Db db, EmbeddedInserts embeddedInserts, RowWriter writer) {
+        this.db = db;
+        this.embeddedInserts = embeddedInserts;
         this.writer = writer;
     }
 
@@ -71,7 +79,7 @@ final class EmbeddedMetricHistogramRepository implements MetricHistogramReposito
 
     @Override
     public List<MetricSeriesSet> hotSeries(Instant from, int minSeries, int limit) {
-        return Db.telemetry().withHandle(handle -> {
+        return db.telemetry().withHandle(handle -> {
             // The grain predicate changes nothing in the result; it lets SQLite use the (grain_seconds, recorded_at) index.
             List<Unit> hot = handle.createQuery("""
                             SELECT project_id, name FROM metric_histograms
@@ -120,8 +128,8 @@ final class EmbeddedMetricHistogramRepository implements MetricHistogramReposito
         return replaced;
     }
 
-    private static int compactOldestHour(Instant cutoff) {
-        Instant oldest = Db.telemetry().withHandle(handle -> handle
+    private int compactOldestHour(Instant cutoff) {
+        Instant oldest = db.telemetry().withHandle(handle -> handle
                 .createQuery("SELECT MIN(recorded_at) FROM metric_histograms WHERE grain_seconds = :grain AND recorded_at < :cutoff")
                 .bind("grain", MINUTE).bind("cutoff", cutoff)
                 .mapTo(Instant.class).findFirst().orElse(null));
@@ -129,7 +137,7 @@ final class EmbeddedMetricHistogramRepository implements MetricHistogramReposito
             return 0;
         }
         Instant from = oldest.truncatedTo(ChronoUnit.HOURS);
-        List<Unit> units = Db.telemetry().withHandle(handle -> handle.createQuery("""
+        List<Unit> units = db.telemetry().withHandle(handle -> handle.createQuery("""
                         SELECT DISTINCT project_id, name FROM metric_histograms
                         WHERE grain_seconds = :grain AND recorded_at >= :from AND recorded_at < :to""")
                 .bind("grain", MINUTE).bind("from", from)
@@ -146,12 +154,12 @@ final class EmbeddedMetricHistogramRepository implements MetricHistogramReposito
      * Replaces the minute rows of one metric in one hour, in one transaction. The rows it merges are the rows it deleted, so
      * one that arrives meanwhile is neither lost nor counted twice: it stays a minute row for the next pass.
      */
-    private static int compact(Unit unit, Instant from) {
+    private int compact(Unit unit, Instant from) {
         UUID projectId = Uuids.parse(unit.projectId());
         if (projectId == null) {
             return 0;
         }
-        return Db.telemetry().inTransaction(handle -> {
+        return db.telemetry().inTransaction(handle -> {
             Map<String, Histogram> merged = new TreeMap<>();
             int count = 0;
             Instant to = from.plus(Duration.ofHours(1));
@@ -160,7 +168,7 @@ final class EmbeddedMetricHistogramRepository implements MetricHistogramReposito
             }
             try (PreparedStatement insert = handle.getConnection().prepareStatement(INSERT)) {
                 for (Map.Entry<String, Histogram> cell : merged.entrySet()) {
-                    EmbeddedInserts.bind(insert, row(new HistogramCell(projectId, unit.name(), from, decodeDims(cell.getKey()),
+                    embeddedInserts.bind(insert, row(new HistogramCell(projectId, unit.name(), from, decodeDims(cell.getKey()),
                             cell.getValue()), HOUR));
                     insert.addBatch();
                 }
@@ -172,10 +180,10 @@ final class EmbeddedMetricHistogramRepository implements MetricHistogramReposito
         });
     }
 
-    private static int takeSlice(Handle handle, Unit unit, Instant start, Map<String, Histogram> merged) {
+    private int takeSlice(Handle handle, Unit unit, Instant start, Map<String, Histogram> merged) {
         int count = 0;
         try (PreparedStatement delete = handle.getConnection().prepareStatement(DELETE_SLICE)) {
-            EmbeddedInserts.bind(delete, new Object[] {unit.projectId(), unit.name(), MINUTE, start, start.plus(COMPACT_SLICE)});
+            embeddedInserts.bind(delete, new Object[] {unit.projectId(), unit.name(), MINUTE, start, start.plus(COMPACT_SLICE)});
             try (ResultSet rows = delete.executeQuery()) {
                 while (rows.next()) {
                     merged.computeIfAbsent(rows.getString(1), dims -> new Histogram())

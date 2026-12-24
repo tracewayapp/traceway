@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.accounts.Models.AgentGrantOrganization;
 import com.tracewayapp.traceway.accounts.Models.Organization;
 import com.tracewayapp.traceway.accounts.Models.OrganizationMember;
 import com.tracewayapp.traceway.accounts.Models.UserOrganization;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -12,7 +14,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 public final class SqlOrganizationRepository implements OrganizationRepository {
+    @Inject
+    SqlOrganizationRepository() {
+}
+
     @Override
     public Organization create(Handle tx, String name, String timezone) {
         Instant now = Instant.now();

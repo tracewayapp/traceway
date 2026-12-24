@@ -1,10 +1,10 @@
 package com.tracewayapp.traceway.monitors.api;
 
-import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.RunnerAuth;
@@ -21,6 +21,8 @@ import com.tracewayapp.traceway.monitors.store.CheckRunRepository;
 import com.tracewayapp.traceway.monitors.store.SyntheticCheckRepository;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.util.GoBytes;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -36,6 +38,7 @@ import java.util.Set;
  * Hands browser runs to remote runners and takes their results. Not under {@code Transactional}: a poll waits for up to
  * 25 seconds, and the SQLite main database has a single connection.
  */
+@Singleton
 public final class SyntheticRunnerController {
     private static final Duration POLL_WINDOW = Duration.ofSeconds(25);
     private static final Duration POLL_RECHECK = Duration.ofSeconds(2);
@@ -43,10 +46,20 @@ public final class SyntheticRunnerController {
     private static final int MAX_RESULT_BYTES = 6 << 20;
     private static final int MAX_OUTPUT_BYTES = 16 << 10;
 
+    private final Db db;
+    private final CheckRunRepository checkRunRepository;
+    private final SyntheticCheckRepository syntheticCheckRepository;
+    private final ObjectStore objectStore;
     private final Synthetics synthetics;
     private final App app;
 
-    public SyntheticRunnerController(Synthetics synthetics, App app) {
+    @Inject
+    public SyntheticRunnerController(Db db, CheckRunRepository checkRunRepository,
+            SyntheticCheckRepository syntheticCheckRepository, ObjectStore objectStore, Synthetics synthetics, App app) {
+        this.db = db;
+        this.checkRunRepository = checkRunRepository;
+        this.syntheticCheckRepository = syntheticCheckRepository;
+        this.objectStore = objectStore;
         this.synthetics = synthetics;
         this.app = app;
     }
@@ -95,15 +108,15 @@ public final class SyntheticRunnerController {
         }
     }
 
-    private static List<Job> claim(String owner, int limit) {
+    private List<Job> claim(String owner, int limit) {
         Instant now = Instant.now();
-        return Db.transaction(tx -> {
+        return db.transaction(tx -> {
             List<Job> jobs = new ArrayList<>();
-            for (CheckRun run : CheckRunRepository.get().findClaimable(tx, Set.of(CheckType.BROWSER), now, limit)) {
-                if (!CheckRunRepository.get().claim(tx, run.id(), owner, now)) {
+            for (CheckRun run : checkRunRepository.findClaimable(tx, Set.of(CheckType.BROWSER), now, limit)) {
+                if (!checkRunRepository.claim(tx, run.id(), owner, now)) {
                     continue;
                 }
-                SyntheticCheck check = SyntheticCheckRepository.get().findById(tx, run.checkId()).orElse(null);
+                SyntheticCheck check = syntheticCheckRepository.findById(tx, run.checkId()).orElse(null);
                 if (check == null) {
                     continue;
                 }
@@ -135,7 +148,7 @@ public final class SyntheticRunnerController {
             throw HttpException.invalid("Status must be up or down.");
         }
         String owner = owner(c);
-        CheckRun run = Db.transaction(tx -> CheckRunRepository.get().findById(tx, runId)).orElse(null);
+        CheckRun run = db.transaction(tx -> checkRunRepository.findById(tx, runId)).orElse(null);
         if (run == null || !owner.equals(run.claimedBy())) {
             c.json(200, Map.of("accepted", false));
             return;
@@ -163,12 +176,12 @@ public final class SyntheticRunnerController {
     }
 
     /** Returns the key, or an empty one when there is nothing to store or it could not be stored. */
-    private static String store(String key, byte[] data, String what, int runId) {
+    private String store(String key, byte[] data, String what, int runId) {
         if (data.length == 0) {
             return "";
         }
         try {
-            ObjectStore.get().write(key, data);
+            objectStore.write(key, data);
             return key;
         } catch (IOException e) {
             Log.error("failed to store runner " + what + " (run=" + runId + ")", e);

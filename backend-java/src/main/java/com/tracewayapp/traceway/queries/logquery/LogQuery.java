@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.promquery.DashboardVariables;
 import com.tracewayapp.traceway.queries.promquery.PromResult;
 import com.tracewayapp.traceway.queries.text.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Function;
@@ -16,6 +18,7 @@ import java.util.regex.Pattern;
  * Evaluates LogQL, the query language of Grafana Loki, over Traceway's logs. A log query is run here; a metric query has
  * its range aggregations evaluated over the logs and everything around them, which is PromQL, by the PromQL engine.
  */
+@Singleton
 public final class LogQuery {
     public static final Duration TIMEOUT = Duration.ofSeconds(30);
     /** In bytes of UTF-8. */
@@ -32,7 +35,12 @@ public final class LogQuery {
     /** Grafana's Loki data source sets it to the interval. The name ends at a word boundary. */
     private static final Pattern AUTO = Pattern.compile("\\$(?:__auto\\b|\\{__auto})");
 
-    private LogQuery() {}
+    private final LogStore logStore;
+
+    @Inject
+    LogQuery(LogStore logStore) {
+        this.logStore = logStore;
+    }
 
     /** Throws {@link QueryError} of type bad_data. */
     public static LogqlQuery parse(String query) {
@@ -101,43 +109,43 @@ public final class LogQuery {
         return DashboardVariables.expand(AUTO.matcher(query).replaceAll("\\$__interval"), interval, range);
     }
 
-    private static LogEngine engine() {
-        return new LogEngine(LogStore.get(), LogLimits.DEFAULT);
+    private LogEngine engine() {
+        return new LogEngine(logStore, LogLimits.DEFAULT);
     }
 
-    public static LogsResult search(LogsRequest request) {
+    public LogsResult search(LogsRequest request) {
         return engine().search(request);
     }
 
-    public static LogMetrics measure(MetricRequest request) {
+    public LogMetrics measure(MetricRequest request) {
         return engine().measure(request);
     }
 
-    public static PromResult runMetric(MetricRequest request) {
+    public PromResult runMetric(MetricRequest request) {
         return measure(request).result();
     }
 
     /** The stream labels of the matching lines and detected_level, sorted. */
-    public static List<String> labelNames(LogLookup lookup) {
+    public List<String> labelNames(LogLookup lookup) {
         return engine().labelNames(lookup);
     }
 
     /** The values of any label of the matching lines, metadata included. */
-    public static List<String> labelValues(LogLookup lookup, String name) {
+    public List<String> labelValues(LogLookup lookup, String name) {
         return engine().labelValues(lookup, name);
     }
 
     /** The distinct streams of the matching lines. */
-    public static List<Labels> series(LogLookup lookup) {
+    public List<Labels> series(LogLookup lookup) {
         return engine().series(lookup);
     }
 
     /** Metadata, and the fields of JSON and logfmt lines. */
-    public static List<DetectedField> detectedFields(LogLookup lookup) {
+    public List<DetectedField> detectedFields(LogLookup lookup) {
         return engine().detectedFields(lookup);
     }
 
-    public static IndexStats estimate(LogLookup lookup) {
+    public IndexStats estimate(LogLookup lookup) {
         return engine().estimate(lookup);
     }
 }

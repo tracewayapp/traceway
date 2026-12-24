@@ -3,7 +3,6 @@ package com.tracewayapp.traceway.mcp.tools;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.mcp.json.Description;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import com.tracewayapp.traceway.util.GoQuote;
 import java.time.DateTimeException;
 import java.time.OffsetDateTime;

@@ -9,6 +9,8 @@ import com.tracewayapp.traceway.telemetry.read.LogReads;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.VisitorPaths;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -16,11 +18,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** {@code visitor_paths.controller.go}: the routes the sessions of a browser project move through. */
+@Singleton
 final class VisitorPathsController {
-    private VisitorPathsController() {}
-
     private static final Duration MAX_PERIOD = Duration.ofDays(90);
     private static final Duration TIMEOUT = Duration.ofSeconds(15);
+
+    private final LogReads logReads;
+
+    @Inject
+    VisitorPathsController(LogReads logReads) {
+        this.logReads = logReads;
+    }
 
     private static final class InvalidQueryException extends Exception {
         final int status;
@@ -31,10 +39,10 @@ final class VisitorPathsController {
         }
     }
 
-    static void get(Ctx c) {
+    void get(Ctx c) {
         try {
             VisitorPaths.Query query = query(c);
-            c.json(200, ReadDeadline.within(TIMEOUT, () -> LogReads.get().visitorPaths(query)));
+            c.json(200, ReadDeadline.within(TIMEOUT, () -> logReads.visitorPaths(query)));
         } catch (InvalidQueryException e) {
             c.json(e.status, GoJson.error(e.getMessage()));
         } catch (VisitorPaths.TooMuchDataException | DeadlineExceededException e) {

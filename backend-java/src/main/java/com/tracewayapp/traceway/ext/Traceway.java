@@ -31,17 +31,11 @@ public final class Traceway {
      * and when its configuration is wrong.
      */
     public static Traceway standalone(Extension... extensions) throws Exception {
-        return new Traceway(Server.standalone(List.of(module(List.of(extensions)))));
+        return new Traceway(Server.standalone(Extensions.of(List.of(extensions))));
     }
 
     public static Embedded embedded() {
         return new Embedded();
-    }
-
-    static com.tracewayapp.traceway.app.Module module(List<Extension> extensions) {
-        Extensions all = new Extensions();
-        extensions.forEach(extension -> extension.extend(all));
-        return all.module();
     }
 
     /** The first port it listens on. */

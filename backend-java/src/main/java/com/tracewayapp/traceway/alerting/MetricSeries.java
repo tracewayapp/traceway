@@ -6,8 +6,13 @@ import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleFiring;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleWithChannel;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.json.RawJson;
+import com.tracewayapp.traceway.oncall.Escalator;
+import com.tracewayapp.traceway.oncall.Pager;
+import com.tracewayapp.traceway.outbox.Drain;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -23,15 +28,44 @@ import org.jdbi.v3.core.Handle;
  * {@code metric_series.go}: what a {@code metric_threshold} rule does with the series it read. A grouped rule keeps each
  * open alert in {@code notification_rule_firing}, keyed by series name, so it is closed after a restart too.
  */
+@Singleton
 final class MetricSeries {
-    private MetricSeries() {}
-
     static final int MAX_NOTIFIED = 50;
     /** Series are read in group key order; a metric with more has the rest left unevaluated. */
     static final int MAX_SCANNED = 5000;
     /** A firing series silent this long, while others still report, is gone (a replaced pod, a removed host). */
     private static final Duration SILENCE_LIMIT = Duration.ofHours(1);
     static final String KEY_SEPARATOR = "\u001f";
+
+    private final Cooldowns cooldowns;
+    private final NotificationRuleRepository notificationRuleRepository;
+    private final NotificationChannelRepository notificationChannelRepository;
+    private final ProjectRepository projectRepository;
+    private final NotificationRuleFiringRepository notificationRuleFiringRepository;
+    private final ProjectNames projectNames;
+    private final Db db;
+    private final Dispatch dispatch;
+    private final Drain drain;
+    private final Escalator escalator;
+    private final Pager pager;
+
+    @Inject
+    MetricSeries(Cooldowns cooldowns, NotificationRuleRepository notificationRuleRepository,
+            NotificationChannelRepository notificationChannelRepository, ProjectRepository projectRepository,
+            NotificationRuleFiringRepository notificationRuleFiringRepository, ProjectNames projectNames, Db db,
+            Dispatch dispatch, Drain drain, Escalator escalator, Pager pager) {
+        this.cooldowns = cooldowns;
+        this.notificationRuleRepository = notificationRuleRepository;
+        this.notificationChannelRepository = notificationChannelRepository;
+        this.projectRepository = projectRepository;
+        this.notificationRuleFiringRepository = notificationRuleFiringRepository;
+        this.projectNames = projectNames;
+        this.db = db;
+        this.dispatch = dispatch;
+        this.drain = drain;
+        this.escalator = escalator;
+        this.pager = pager;
+    }
 
     /**
      * @param minCount      for distributions: the observations a series needs before it is judged
@@ -49,7 +83,7 @@ final class MetricSeries {
         }
 
         static Config parse(RawJson raw) throws IOException {
-            return PolledRules.config(raw, Config.class, "metric_threshold");
+            return RuleConfig.read(raw, Config.class, "metric_threshold");
         }
 
         boolean breaches(Series s) {
@@ -111,12 +145,12 @@ final class MetricSeries {
         return metricName + ":overflow";
     }
 
-    static EvalResult evaluate(NotificationRule rule, Config cfg, Scan scan, UUID projectId) throws Exception {
+    EvalResult evaluate(NotificationRule rule, Config cfg, Scan scan, UUID projectId) throws Exception {
         if (cfg.groupBy.isEmpty()) {
             for (Series s : scan.series) {
                 if (cfg.breaches(s)) {
                     return EvalResult.fired(Messages.metricThreshold(cfg.metricName, s.value, cfg.operator, cfg.thresholdValue,
-                            cfg.aggregation, cfg.lookbackMinutes, PolledRules.projectName(projectId)));
+                            cfg.aggregation, cfg.lookbackMinutes, projectNames.of(projectId)));
                 }
             }
             return EvalResult.NOTHING;
@@ -128,12 +162,12 @@ final class MetricSeries {
         return EvalResult.NOTHING;
     }
 
-    private static void grouped(NotificationRule rule, Config cfg, Scan scan, UUID projectId) throws Exception {
+    private void grouped(NotificationRule rule, Config cfg, Scan scan, UUID projectId) throws Exception {
         List<Series> series = scan.series.stream()
                 .map(s -> new Series(s.key, s.value, s.insufficient, cfg.metricName + label(cfg.groupBy, s.key))).toList();
         Duration cooldown = Minutes.of(rule.cooldownMinutes());
         List<Series> fresh = series.stream()
-                .filter(s -> cfg.breaches(s) && !Cooldowns.isDuplicate(dedupKey(rule.id(), s.key), cooldown))
+                .filter(s -> cfg.breaches(s) && !cooldowns.isDuplicate(dedupKey(rule.id(), s.key), cooldown))
                 .sorted(Comparator.comparingDouble((Series s) -> -Math.abs(s.value - cfg.thresholdValue)).thenComparing(Series::key))
                 .toList();
         RuleDelivery[] delivery = new RuleDelivery[1];
@@ -141,13 +175,13 @@ final class MetricSeries {
         // An edit, a failed enqueue or a restart must never separate a page or outbox row from the state that will close it.
         Transitions done;
         try {
-            done = Db.transaction(tx -> {
-                NotificationRule current = NotificationRuleRepository.get().findByIdForUpdate(tx, rule.id()).orElse(null);
+            done = db.transaction(tx -> {
+                NotificationRule current = notificationRuleRepository.findByIdForUpdate(tx, rule.id()).orElse(null);
                 if (current == null || !current.enabled() || !current.updatedAt().equals(rule.updatedAt())
                         || (current.snoozedUntil() != null && current.snoozedUntil().isAfter(Instant.now()))) {
                     return null;
                 }
-                NotificationChannel channel = NotificationChannelRepository.get().findById(tx, current.channelId()).orElse(null);
+                NotificationChannel channel = notificationChannelRepository.findById(tx, current.channelId()).orElse(null);
                 if (channel == null || !channel.enabled()) {
                     return null;
                 }
@@ -155,13 +189,14 @@ final class MetricSeries {
                 if (t.isEmpty()) {
                     return null;
                 }
-                Project project = ProjectRepository.get().findById(tx, projectId).orElseThrow(
+                Project project = projectRepository.findById(tx, projectId).orElseThrow(
                         () -> new IllegalStateException("project " + projectId + " for rule " + rule.id() + " is missing"));
-                delivery[0] = new RuleDelivery(new NotificationRuleWithChannel(current.id(), projectId, channel.id(),
+                delivery[0] = new RuleDelivery(dispatch, drain, escalator, pager,
+                        new NotificationRuleWithChannel(current.id(), projectId, channel.id(),
                         current.name(), current.ruleType(), current.config(), true, current.cooldownMinutes(),
                         current.severity(), null, null, null, null, channel.name(), channel.channelType()));
                 for (NotificationMessage raw : t.messages(cfg, project.name())) {
-                    NotificationMessage msg = Dispatch.prepare(delivery[0].rule, raw);
+                    NotificationMessage msg = dispatch.prepare(delivery[0].rule, raw);
                     sending[0] = msg;
                     delivery[0].persist(tx, channel, msg);
                     sending[0] = null;
@@ -170,12 +205,12 @@ final class MetricSeries {
             });
         } catch (Exception e) {
             if (sending[0] != null) {
-                Dispatch.record(delivery[0].rule, sending[0], "failed", Dispatch.message(e));
+                dispatch.record(delivery[0].rule, sending[0], "failed", Dispatch.message(e));
             }
             throw e;
         }
         if (done != null) {
-            done.due.forEach(s -> Cooldowns.record(dedupKey(rule.id(), s.key)));
+            done.due.forEach(s -> cooldowns.record(dedupKey(rule.id(), s.key)));
             delivery[0].afterCommit();
         }
     }
@@ -228,9 +263,9 @@ final class MetricSeries {
      *
      * @param fresh the breaching series, most severe first
      */
-    static Transitions transition(Handle tx, int ruleId, Config cfg, List<Series> series, List<Series> fresh,
+    Transitions transition(Handle tx, int ruleId, Config cfg, List<Series> series, List<Series> fresh,
                                   Duration cooldown, boolean truncated, Instant now) {
-        NotificationRuleFiringRepository repo = NotificationRuleFiringRepository.get();
+        NotificationRuleFiringRepository repo = notificationRuleFiringRepository;
         Transitions t = new Transitions();
         List<NotificationRuleFiring> rows = repo.findByRule(tx, ruleId);
         Map<String, NotificationRuleFiring> firing = new HashMap<>();
@@ -308,12 +343,12 @@ final class MetricSeries {
         return row != null && Duration.between(row.notifiedAt(), now).compareTo(cooldown) < 0;
     }
 
-    private static boolean open(Handle tx, int ruleId, String token, Map<String, NotificationRuleFiring> firing, Instant now) {
+    private boolean open(Handle tx, int ruleId, String token, Map<String, NotificationRuleFiring> firing, Instant now) {
         if (firing.containsKey(token)) {
-            NotificationRuleFiringRepository.get().markNotified(tx, ruleId, token, now);
+            notificationRuleFiringRepository.markNotified(tx, ruleId, token, now);
             return true;
         }
-        if (!NotificationRuleFiringRepository.get().insert(tx, ruleId, token, now)) {
+        if (!notificationRuleFiringRepository.insert(tx, ruleId, token, now)) {
             return false;
         }
         firing.put(token, new NotificationRuleFiring(0, ruleId, token, now, null, now));

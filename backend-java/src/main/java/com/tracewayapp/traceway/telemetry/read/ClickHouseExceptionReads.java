@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.telemetry.read;
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+@Singleton
 public final class ClickHouseExceptionReads implements ExceptionReads {
     private static final String TRACE_COLUMNS = "id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace,"
             + " recorded_at, attributes, app_version, server_name, is_message";
@@ -22,6 +25,15 @@ public final class ClickHouseExceptionReads implements ExceptionReads {
     private static final String ASCENDING = "_asc";
     private static final InsertStatement ARCHIVED =
             InsertStatement.of("archived_exceptions", "project_id, exception_hash", null);
+
+    private final ClickHouseSql clickHouseSql;
+    private final ClickHouseConditions clickHouseConditions;
+
+    @Inject
+    ClickHouseExceptionReads(ClickHouseSql clickHouseSql, ClickHouseConditions clickHouseConditions) {
+        this.clickHouseSql = clickHouseSql;
+        this.clickHouseConditions = clickHouseConditions;
+    }
 
     private static ExceptionStackTrace exception(ResultRows row, UUID sessionId) {
         return new ExceptionStackTrace(row.uuid("id"), row.uuid("project_id"), row.text("trace_id"), row.text("span_id"),
@@ -44,13 +56,13 @@ public final class ClickHouseExceptionReads implements ExceptionReads {
 
     @Override
     public long count(Window window) {
-        return ClickHouseSql.number(select("count()", window.where()));
+        return clickHouseSql.number(select("count()", window.where()));
     }
 
     /** The LIMIT stops the read at the first matching row, where a count reads every row of the project in the window. */
     @Override
     public boolean exists(Window window) {
-        return ClickHouseSql.number(Sql.of("SELECT count() FROM (").add(select("1", window.where())).add(" LIMIT 1)")) > 0;
+        return clickHouseSql.number(Sql.of("SELECT count() FROM (").add(select("1", window.where())).add(" LIMIT 1)")) > 0;
     }
 
     /** An archived issue is back once it occurs again. */
@@ -72,8 +84,8 @@ public final class ClickHouseExceptionReads implements ExceptionReads {
                 .addIf(search.type().equals("messages"), " AND e.is_message = 1")
                 .add(" GROUP BY e.exception_hash")
                 .addIf(!search.includeArchived(), " HAVING any(a.archived_at) IS NULL OR max(e.recorded_at) > any(a.archived_at)");
-        long total = ClickHouseSql.number(Sql.of("SELECT count() FROM (SELECT e.exception_hash").add(groups).add(")"));
-        return new Page<>(ClickHouseSql.listOrNull(Sql.of("SELECT e.exception_hash AS exception_hash, any(e.stack_trace) AS trace,"
+        long total = clickHouseSql.number(Sql.of("SELECT count() FROM (SELECT e.exception_hash").add(groups).add(")"));
+        return new Page<>(clickHouseSql.listOrNull(Sql.of("SELECT e.exception_hash AS exception_hash, any(e.stack_trace) AS trace,"
                 + " max(e.recorded_at) AS last_seen, min(e.recorded_at) AS first_seen, count() AS count").add(groups)
                 .add(" ORDER BY " + (SORTABLE.contains(by) ? by : "count") + (ascending ? " ASC" : " DESC")
                         + ", e.exception_hash LIMIT ? OFFSET ?", page.size(), page.offset()), ClickHouseExceptionReads::group), total);
@@ -82,20 +94,20 @@ public final class ClickHouseExceptionReads implements ExceptionReads {
     @Override
     public Optional<Occurrences> ofHash(UUID projectId, String hash, Page.Request page) {
         Sql where = Sql.of("project_id = ? AND exception_hash = ?", projectId, hash);
-        Group group = ClickHouseSql.first(select("exception_hash, any(stack_trace) AS trace, max(recorded_at) AS last_seen,"
+        Group group = clickHouseSql.first(select("exception_hash, any(stack_trace) AS trace, max(recorded_at) AS last_seen,"
                 + " min(recorded_at) AS first_seen, count() AS count", where).add(" GROUP BY exception_hash"),
                 ClickHouseExceptionReads::group);
         if (group == null) {
             return Optional.empty();
         }
-        return Optional.of(new Occurrences(group, ClickHouseSql.listOrNull(select(COLUMNS, where)
+        return Optional.of(new Occurrences(group, clickHouseSql.listOrNull(select(COLUMNS, where)
                 .add(" ORDER BY recorded_at DESC LIMIT ? OFFSET ?", page.size(), page.offset()),
                 ClickHouseExceptionReads::exception)));
     }
 
     @Override
     public List<TimePoint> countOverTime(Window window, int intervalMinutes) {
-        return ClickHouseConditions.series(select(ClickHouseConditions.bucket(intervalMinutes) + ", count() AS value",
+        return clickHouseConditions.series(select(ClickHouseConditions.bucket(intervalMinutes) + ", count() AS value",
                 window.where()).add(" GROUP BY bucket ORDER BY bucket ASC"));
     }
 
@@ -105,7 +117,7 @@ public final class ClickHouseExceptionReads implements ExceptionReads {
         if (hashes.isEmpty()) {
             return trends;
         }
-        ClickHouseSql.list(select("exception_hash, toStartOfHour(recorded_at) AS hour, count() AS count",
+        clickHouseSql.list(select("exception_hash, toStartOfHour(recorded_at) AS hour, count() AS count",
                 window.where().add(" AND exception_hash IN (?)", hashes))
                 .add(" GROUP BY exception_hash, hour ORDER BY exception_hash, hour ASC"), row ->
                 trends.computeIfAbsent(row.text("exception_hash"), hash -> new ArrayList<>())
@@ -115,14 +127,14 @@ public final class ClickHouseExceptionReads implements ExceptionReads {
 
     @Override
     public void archive(UUID projectId, Collection<String> hashes) {
-        ClickHouseSql.insert(ARCHIVED, List.copyOf(hashes), hash -> new Object[] {projectId, hash});
+        clickHouseSql.insert(ARCHIVED, List.copyOf(hashes), hash -> new Object[] {projectId, hash});
     }
 
     /** The mutation is waited for, so the list that is read next already shows the issues. */
     @Override
     public void unarchive(UUID projectId, Collection<String> hashes) {
         if (!hashes.isEmpty()) {
-            ClickHouseSql.execute(Sql.of("ALTER TABLE archived_exceptions DELETE WHERE project_id = ? AND exception_hash IN (?)"
+            clickHouseSql.execute(Sql.of("ALTER TABLE archived_exceptions DELETE WHERE project_id = ? AND exception_hash IN (?)"
                     + " SETTINGS mutations_sync = 1", projectId, hashes));
         }
     }
@@ -133,12 +145,12 @@ public final class ClickHouseExceptionReads implements ExceptionReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return ClickHouseSql.list(select(TRACE_COLUMNS, where).add(" ORDER BY recorded_at ASC"), row -> exception(row, null));
+        return clickHouseSql.list(select(TRACE_COLUMNS, where).add(" ORDER BY recorded_at ASC"), row -> exception(row, null));
     }
 
     @Override
     public List<ExceptionStackTrace> errorsOfTrace(String traceId, List<UUID> projectIds, Instant recordedAt) {
-        return ClickHouseSql.list(select(TRACE_COLUMNS, Sql.of("trace_id = ? AND project_id IN (?) AND is_message = 0",
+        return clickHouseSql.list(select(TRACE_COLUMNS, Sql.of("trace_id = ? AND project_id IN (?) AND is_message = 0",
                 traceId, projectIds).add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC"),
                 row -> exception(row, null));
     }
@@ -149,12 +161,13 @@ public final class ClickHouseExceptionReads implements ExceptionReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return Optional.ofNullable(ClickHouseSql.first(select(COLUMNS, where).add(" LIMIT 1"), ClickHouseExceptionReads::exception));
+        return Optional.ofNullable(clickHouseSql.first(select(COLUMNS, where).add(" LIMIT 1"),
+                ClickHouseExceptionReads::exception));
     }
 
     @Override
     public List<ExceptionStackTrace> ofSession(UUID projectId, UUID sessionId, Instant startedAt) {
-        return ClickHouseSql.list(select(COLUMNS, Sql.of("project_id = ? AND session_id = ?", projectId, sessionId)
+        return clickHouseSql.list(select(COLUMNS, Sql.of("project_id = ? AND session_id = ?", projectId, sessionId)
                 .add(Window.around(startedAt, Window.TRACE))).add(" ORDER BY recorded_at ASC"), ClickHouseExceptionReads::exception);
     }
 }

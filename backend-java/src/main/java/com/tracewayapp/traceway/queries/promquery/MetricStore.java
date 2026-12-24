@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.queries.promquery;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import java.time.Instant;
 import java.util.List;
@@ -11,10 +10,6 @@ import java.util.UUID;
  * read throws {@link com.tracewayapp.traceway.queries.sql.StoreException}.
  */
 public interface MetricStore {
-    static MetricStore get() {
-        return Repositories.get(MetricStore.class);
-    }
-
     /** The point metrics with a sample in the range, sorted. */
     List<String> pointMetrics(UUID projectId, Instant from, Instant to, Interruption interruption);
 

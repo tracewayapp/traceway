@@ -15,6 +15,8 @@ import com.tracewayapp.traceway.oncall.OncallModels.Page;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.Pagination;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -25,12 +27,30 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** {@code page.controller.go}. Acknowledging and resolving need no write role: a paged responder must never be blocked. */
+@Singleton
 public final class PageController {
-    private PageController() {}
-
     private static final int MAX_BULK = 100;
     private static final Set<String> STATUSES =
             Set.of("", "active", OncallModels.OPEN, OncallModels.ACKNOWLEDGED, OncallModels.RESOLVED);
+
+    private final PageRepository pageRepository;
+    private final OncallService oncallService;
+    private final PageNotificationRepository pageNotificationRepository;
+    private final ProjectRepository projectRepository;
+    private final IssueArchive issueArchive;
+    private final Pager pager;
+
+    @Inject
+    PageController(PageRepository pageRepository, OncallService oncallService,
+            PageNotificationRepository pageNotificationRepository, ProjectRepository projectRepository,
+            IssueArchive issueArchive, Pager pager) {
+        this.pageRepository = pageRepository;
+        this.oncallService = oncallService;
+        this.pageNotificationRepository = pageNotificationRepository;
+        this.projectRepository = projectRepository;
+        this.issueArchive = issueArchive;
+        this.pager = pager;
+    }
 
     record ListRequest(String status, @Required Pagination.Body pagination) {}
 
@@ -50,9 +70,9 @@ public final class PageController {
         }
 
         /** Reads the names only when somebody handled one of the pages. */
-        public static List<PageResponse> of(Handle tx, int organizationId, List<Page> pages) {
+        public static List<PageResponse> of(OncallService oncallService, Handle tx, int organizationId, List<Page> pages) {
             boolean handled = pages.stream().anyMatch(page -> page.acknowledgedBy() != null || page.resolvedBy() != null);
-            Map<Integer, OrganizationMember> members = handled ? OncallService.members(tx, organizationId) : Map.of();
+            Map<Integer, OrganizationMember> members = handled ? oncallService.members(tx, organizationId) : Map.of();
             return pages.stream().map(page -> of(page, members)).toList();
         }
 
@@ -62,7 +82,7 @@ public final class PageController {
         }
     }
 
-    static void list(Ctx c) {
+    void list(Ctx c) {
         ListRequest request = Bodies.bind(c, ListRequest.class, "Invalid request body");
         if (request == null) {
             return;
@@ -75,44 +95,44 @@ public final class PageController {
         UUID projectId = AuthContext.projectId(c);
         long page = request.pagination.page();
         int size = request.pagination.pageSize();
-        int total = PageRepository.get().countByProject(tx, projectId, request.status);
-        List<Page> pages = PageRepository.get().findByProject(tx, projectId, request.status, size, request.pagination.offset());
+        int total = pageRepository.countByProject(tx, projectId, request.status);
+        List<Page> pages = pageRepository.findByProject(tx, projectId, request.status, size, request.pagination.offset());
         Map<Integer, OrganizationMember> members = pages.stream()
                 .filter(p -> p.acknowledgedBy() != null || p.resolvedBy() != null).findFirst()
-                .map(p -> OncallService.members(tx, p.organizationId())).orElse(Map.of());
+                .map(p -> oncallService.members(tx, p.organizationId())).orElse(Map.of());
         c.json(200, new Pagination.Response<>(pages.stream().map(p -> PageResponse.of(p, members)).toList(),
                 Pagination.of(page, size, total)));
     }
 
-    static void get(Ctx c) {
+    void get(Ctx c) {
         Page page = load(c);
         if (page == null) {
             return;
         }
         Handle tx = Db.tx(c);
-        Map<Integer, OrganizationMember> members = OncallService.members(tx, page.organizationId());
+        Map<Integer, OrganizationMember> members = oncallService.members(tx, page.organizationId());
         Map<String, String> users = new TreeMap<>();
         members.forEach((id, m) -> users.put(Integer.toString(id), m.name()));
         c.json(200, GoJson.h("page", PageResponse.of(page, members),
-                "notifications", PageNotificationRepository.get().findByPage(tx, page.id()), "users", users));
+                "notifications", pageNotificationRepository.findByPage(tx, page.id()), "users", users));
     }
 
-    static void acknowledge(Ctx c) {
+    void acknowledge(Ctx c) {
         Page page = load(c);
         if (page == null) {
             return;
         }
         Handle tx = Db.tx(c);
-        if (Pager.acknowledge(tx, page.id(), AuthContext.userId(c), "dashboard", Instant.now())) {
+        if (pager.acknowledge(tx, page.id(), AuthContext.userId(c), "dashboard", Instant.now())) {
             c.json(200, GoJson.h("message", "Page acknowledged"));
             return;
         }
-        c.json(409, PageRepository.get().findById(tx, page.id())
+        c.json(409, pageRepository.findById(tx, page.id())
                 .map(p -> GoJson.h("error", "Page is not open", "status", p.status()))
                 .orElseGet(() -> GoJson.error("Page is not open")));
     }
 
-    static void resolve(Ctx c) throws Exception {
+    void resolve(Ctx c) throws Exception {
         Page page = load(c);
         if (page == null) {
             return;
@@ -124,7 +144,7 @@ public final class PageController {
             // The body is optional: without one nothing is archived.
         }
         Handle tx = Db.tx(c);
-        if (!Pager.resolve(tx, page.id(), AuthContext.userId(c), Instant.now())) {
+        if (!pager.resolve(tx, page.id(), AuthContext.userId(c), Instant.now())) {
             c.json(409, GoJson.h("error", "Page is already resolved", "status", OncallModels.RESOLVED));
             return;
         }
@@ -142,19 +162,19 @@ public final class PageController {
     }
 
     /** Archiving is a write, unlike resolving. A refusal rolls the resolve back with it. */
-    private static boolean archive(Ctx c, Handle tx, UUID projectId, Set<String> hashes, String noun) {
-        String role = ProjectRepository.get().getEffectiveRole(tx, projectId, AuthContext.userId(c));
+    private boolean archive(Ctx c, Handle tx, UUID projectId, Set<String> hashes, String noun) {
+        String role = projectRepository.getEffectiveRole(tx, projectId, AuthContext.userId(c));
         if (role == null || role.isEmpty() || role.equals("readonly")) {
             c.abortWithStatusJson(403, GoJson.error("Your role in this project is read-only, so archiving the " + noun
                     + " is not permitted."));
             return false;
         }
-        IssueArchive.get().archive(projectId, hashes);
+        issueArchive.archive(projectId, hashes);
         return true;
     }
 
     /** Pages of another project or in another state are skipped: a bulk action races the escalator and other responders. */
-    static void bulkAcknowledge(Ctx c) {
+    void bulkAcknowledge(Ctx c) {
         AcknowledgeRequest request = bulk(c, AcknowledgeRequest.class);
         List<Long> ids = bulkIds(c, request == null ? null : request.ids, "acknowledged");
         if (ids == null) {
@@ -164,7 +184,7 @@ public final class PageController {
         Instant now = Instant.now();
         int acknowledged = 0;
         for (Page page : ofProject(c, ids)) {
-            if (Pager.acknowledge(tx, page.id(), AuthContext.userId(c), "dashboard", now)) {
+            if (pager.acknowledge(tx, page.id(), AuthContext.userId(c), "dashboard", now)) {
                 acknowledged++;
             }
         }
@@ -172,7 +192,7 @@ public final class PageController {
     }
 
     /** Archives the issues of the whole selection: a page someone else resolved a moment ago was still meant. */
-    static void bulkResolve(Ctx c) {
+    void bulkResolve(Ctx c) {
         BulkResolveRequest request = bulk(c, BulkResolveRequest.class);
         List<Long> ids = bulkIds(c, request == null ? null : request.ids, "resolved");
         if (ids == null) {
@@ -183,7 +203,7 @@ public final class PageController {
         int resolved = 0;
         Set<String> hashes = new LinkedHashSet<>();
         for (Page page : ofProject(c, ids)) {
-            if (Pager.resolve(tx, page.id(), AuthContext.userId(c), now)) {
+            if (pager.resolve(tx, page.id(), AuthContext.userId(c), now)) {
                 resolved++;
             }
             if (request.archiveIssues && !page.issueHash().isEmpty()) {
@@ -216,15 +236,15 @@ public final class PageController {
         return ids;
     }
 
-    private static List<Page> ofProject(Ctx c, List<Long> ids) {
+    private List<Page> ofProject(Ctx c, List<Long> ids) {
         UUID projectId = AuthContext.projectId(c);
         return ids.stream().filter(id -> id != null && id == id.intValue()).distinct()
-                .flatMap(id -> PageRepository.get().findById(Db.tx(c), id.intValue()).stream())
+                .flatMap(id -> pageRepository.findById(Db.tx(c), id.intValue()).stream())
                 .filter(p -> p.projectId().equals(projectId)).toList();
     }
 
     /** How many unresolved pages the issues opened, so the archive dialog can offer resolving them. */
-    static void unresolvedForIssues(Ctx c) {
+    void unresolvedForIssues(Ctx c) {
         IssuesRequest request = Bodies.bind(c, IssuesRequest.class, "Invalid request body");
         if (request == null) {
             return;
@@ -235,21 +255,21 @@ public final class PageController {
         }
         UUID projectId = AuthContext.projectId(c);
         c.json(200, GoJson.h("count", request.hashes.stream()
-                .mapToInt(h -> PageRepository.get().findUnresolvedByIssueHash(Db.tx(c), projectId, OncallModels.nz(h)).size()).sum()));
+                .mapToInt(h -> pageRepository.findUnresolvedByIssueHash(Db.tx(c), projectId, OncallModels.nz(h)).size()).sum()));
     }
 
-    static void openCount(Ctx c) {
-        c.json(200, GoJson.h("count", PageRepository.get().countByProject(Db.tx(c), AuthContext.projectId(c), OncallModels.OPEN)));
+    void openCount(Ctx c) {
+        c.json(200, GoJson.h("count", pageRepository.countByProject(Db.tx(c), AuthContext.projectId(c), OncallModels.OPEN)));
     }
 
-    private static Page load(Ctx c) {
+    private Page load(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
             c.json(400, GoJson.error("Invalid page ID"));
             return null;
         }
         UUID projectId = AuthContext.projectId(c);
-        Page page = PageRepository.get().findById(Db.tx(c), id).filter(p -> p.projectId().equals(projectId)).orElse(null);
+        Page page = pageRepository.findById(Db.tx(c), id).filter(p -> p.projectId().equals(projectId)).orElse(null);
         if (page == null) {
             c.json(404, GoJson.error("Page not found"));
         }

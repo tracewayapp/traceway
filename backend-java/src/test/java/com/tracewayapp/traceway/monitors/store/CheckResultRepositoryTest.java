@@ -20,7 +20,7 @@ class CheckResultRepositoryTest {
     @Test
     void countsResultsInTheFirstSecondOfARange(@TempDir Path dir) {
         try (MonitorDatabase db = new MonitorDatabase(dir)) {
-            CheckResultRepository results = CheckResultRepository.get();
+            CheckResultRepository results = db.parts.get(CheckResultRepository.class);
             Instant from = Instant.now().truncatedTo(ChronoUnit.MINUTES).minusSeconds(600);
             Instant to = from.plusSeconds(60);
             results.insert(result(db, 1, from.plusMillis(500), "down", 10), Duration.ofSeconds(5));

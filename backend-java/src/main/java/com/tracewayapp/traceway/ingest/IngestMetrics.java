@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.ingest;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.projects.Project;
 
-/** What ingest tells the server's monitoring of itself. The default listens to nothing. */
+/** What ingest tells the server's monitoring of itself. Its methods do nothing by default. */
 public interface IngestMetrics {
     enum Signal { TRACES, METRICS, LOGS, PROFILES, NATIVE }
 
@@ -34,37 +34,22 @@ public interface IngestMetrics {
 
     default void recordingUploads(Uploads uploads) {}
 
-    final class Installed {
-        private static volatile IngestMetrics metrics = new IngestMetrics() {};
-
-        private Installed() {}
-    }
-
-    static IngestMetrics get() {
-        return Installed.metrics;
-    }
-
-    static void install(IngestMetrics metrics) {
-        Installed.metrics = metrics;
-    }
-
     /** Counts the uploads being handled. */
-    static Handler counted(Handler upload) {
+    default Handler counted(Handler upload) {
         return c -> {
-            IngestMetrics metrics = get();
-            metrics.started();
+            started();
             try {
                 upload.handle(c);
             } finally {
-                metrics.finished();
+                finished();
             }
         };
     }
 
     /** Reports the upload as plan limited when the project's organization may not store all of it. */
-    static void reportPlan(Project project, IngestPermission permission) {
+    default void reportPlan(Project project, IngestPermission permission) {
         if (project.organizationId() != null && !(permission.data() && permission.exceptions())) {
-            get().planLimited(project.organizationId());
+            planLimited(project.organizationId());
         }
     }
 }

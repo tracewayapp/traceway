@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.accounts;
 import com.tracewayapp.traceway.accounts.Models.Invitation;
 import com.tracewayapp.traceway.accounts.Models.InvitationWithInviter;
 import com.tracewayapp.traceway.accounts.Models.PendingInvitation;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -11,8 +13,13 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 public final class SqlInvitationRepository implements InvitationRepository {
     private static final String COLUMNS = "id, organization_id, email, role, token, invited_by, status, expires_at, accepted_at, created_at";
+
+    @Inject
+    SqlInvitationRepository() {
+}
 
     @Override
     public Invitation create(Handle tx, int organizationId, String email, String role, int invitedBy, Instant expiresAt) {

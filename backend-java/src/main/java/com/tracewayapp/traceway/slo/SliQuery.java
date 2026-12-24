@@ -18,6 +18,8 @@ import com.tracewayapp.traceway.queries.promquery.PromRequest;
 import com.tracewayapp.traceway.queries.widget.WidgetQueries;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -32,8 +34,20 @@ import java.util.stream.Collectors;
  * <p>The worker computes the same slices again in ranges of different lengths. So the slice alone decides what the
  * variables of a query stand for, and a selector must not refer to the ends of the range.
  */
+@Singleton
 final class SliQuery {
-    private SliQuery() {}
+    private final LogQuery logQuery;
+    private final PromQuery promQuery;
+    private final Db db;
+    private final MetricRegistryRepository metricRegistryRepository;
+
+    @Inject
+    SliQuery(LogQuery logQuery, PromQuery promQuery, Db db, MetricRegistryRepository metricRegistryRepository) {
+        this.logQuery = logQuery;
+        this.promQuery = promQuery;
+        this.db = db;
+        this.metricRegistryRepository = metricRegistryRepository;
+    }
 
     /** A query without an answer, in words its author can act on. */
     static final class ProblemException extends RuntimeException {
@@ -77,7 +91,7 @@ final class SliQuery {
     }
 
     /** The finite values by the start of their slice, in Unix seconds. */
-    static Map<Long, Double> slices(Slo slo, SliConfig.Metric config, Instant from, Instant to) {
+    Map<Long, Double> slices(Slo slo, SliConfig.Metric config, Instant from, Instant to) {
         if (!from.isBefore(to)) {
             return Map.of();
         }
@@ -94,23 +108,23 @@ final class SliQuery {
         });
     }
 
-    private static QueryValue evaluate(Slo slo, SliConfig.Metric config, Instant start, Instant end) {
+    private QueryValue evaluate(Slo slo, SliConfig.Metric config, Instant start, Instant end) {
         Duration slice = slo.slice();
         Interruption timeout = ReadDeadline.interruption(PromQuery.TIMEOUT);
         if (config.type().equals(WidgetQueries.LOGQL)) {
-            return LogQuery.runMetric(new MetricRequest(slo.projectId(), LogQuery.parseDashboard(config.query(), slice, slice),
+            return logQuery.runMetric(new MetricRequest(slo.projectId(), LogQuery.parseDashboard(config.query(), slice, slice),
                     config.query(), start, end, slice, Map.of(), timeout)).value();
         }
         Set<String> counters = counters(slo.projectId());
         // The total of counters that share a label set depends on where the read starts, and these values are stored.
-        return PromQuery.run(new PromRequest(slo.projectId(), PromQuery.expandVariables(config.query(), slice, slice),
+        return promQuery.run(new PromRequest(slo.projectId(), PromQuery.expandVariables(config.query(), slice, slice),
                 PromQuery.parseDashboard(config.query(), slice, slice), start, end, slice, Map.of(), counters, true, null,
                 timeout)).value();
     }
 
-    private static Set<String> counters(UUID projectId) {
+    private Set<String> counters(UUID projectId) {
         try {
-            return Db.transaction(tx -> MetricRegistryRepository.get().findByProject(tx, projectId)).stream()
+            return db.transaction(tx -> metricRegistryRepository.findByProject(tx, projectId)).stream()
                     .filter(metric -> metric.metricType().equals("counter")).map(RegisteredMetric::name)
                     .collect(Collectors.toSet());
         } catch (RuntimeException e) {

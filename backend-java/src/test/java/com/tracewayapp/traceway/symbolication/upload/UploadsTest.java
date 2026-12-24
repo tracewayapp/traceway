@@ -48,7 +48,7 @@ class UploadsTest {
     private static void store(ObjectStore store, int count, IntFunction<String> name, IntFunction<String> content) throws IOException {
         byte[] body = body(count, name, content).getBytes(StandardCharsets.UTF_8);
         try (MultipartForm form = MultipartForm.parse(TYPE, new ByteArrayInputStream(body), 8 << 20)) {
-            new SourceMapUpload(PROJECT, store).store(form.files("files"));
+            new SourceMapUpload(new UploadListener() {}, PROJECT, store).store(form.files("files"));
         }
     }
 

@@ -6,28 +6,36 @@ import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
 /** Holds the messages of a client-side project's report to the log allowance of its sender. */
+@Singleton
 final class MessageThrottle {
+    private final IngestMetrics ingestMetrics;
+
+    @Inject
+    MessageThrottle(IngestMetrics ingestMetrics) {
+        this.ingestMetrics = ingestMetrics;
+    }
+
     /** @param review the issue about the sender's volume, or null */
     record Result(ReportRequest request, int dropped, ExceptionStackTrace review) {}
 
-    private MessageThrottle() {}
-
-    static Result apply(ClientLogLimiter limiter, Project project, String clientIp, ReportRequest request, Instant now) {
+    Result apply(ClientLogLimiter limiter, Project project, String clientIp, ReportRequest request, Instant now) {
         int sent = (int) request.collectionFrames().stream().flatMap(frame -> frame.stackTraces().stream())
                 .filter(ReportRequest.StackTrace::isMessage).count();
-        IngestMetrics.get().logsReceived(sent);
+        ingestMetrics.logsReceived(sent);
         if (!ClientSide.is(project)) {
             return new Result(request, 0, null);
         }
         ClientLogLimiter.Admission admission = limiter.admit(project.id(), clientIp, sent, 0, now);
         int dropped = sent - admission.ordinary();
-        IngestMetrics.get().logsDropped(dropped, admission.saturated());
+        ingestMetrics.logsDropped(dropped, admission.saturated());
         if (dropped == 0) {
             return new Result(request, 0, null);
         }

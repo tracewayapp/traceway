@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.telemetry.model.AiTrace;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.model.Task;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -22,8 +24,16 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import org.jdbi.v3.core.mapper.RowMapper;
 
+@Singleton
 public final class EmbeddedLegacyRepository implements LegacyRepository {
     private static final int IDS_PER_QUERY = 500;
+
+    private final Db db;
+
+    @Inject
+    EmbeddedLegacyRepository(Db db) {
+        this.db = db;
+    }
 
     @Override
     public List<Endpoint> findEndpoints(Page page) {
@@ -50,9 +60,9 @@ public final class EmbeddedLegacyRepository implements LegacyRepository {
         return read(LegacyTable.SPANS, page, EmbeddedLegacyRepository::span);
     }
 
-    private static <T> List<T> read(LegacyTable table, Page page, Reader<T> reader) {
+    private <T> List<T> read(LegacyTable table, Page page, Reader<T> reader) {
         String order = page.offset() == null ? "" : " ORDER BY " + table.columns();
-        return Db.telemetry().withHandle(handle -> {
+        return db.telemetry().withHandle(handle -> {
             var query = handle.createQuery("SELECT " + table.columns() + " FROM " + table.source()
                             + " WHERE recorded_at >= :from AND recorded_at < :to" + order + " LIMIT :limit OFFSET :offset")
                     .bind("from", page.slice().from())
@@ -74,13 +84,13 @@ public final class EmbeddedLegacyRepository implements LegacyRepository {
         return owners;
     }
 
-    private static <T> List<T> byIds(LegacyTable table, List<UUID> ids, Slice slice, Reader<T> reader) {
+    private <T> List<T> byIds(LegacyTable table, List<UUID> ids, Slice slice, Reader<T> reader) {
         return within(table.columns(), table.source(), "id", ids, slice, reader);
     }
 
     @Override
     public Optional<Slice> findBounds(LegacyTable table) {
-        return Db.telemetry().withHandle(handle ->
+        return db.telemetry().withHandle(handle ->
                 handle.createQuery("SELECT MIN(recorded_at) AS oldest, MAX(recorded_at) AS newest FROM " + table.source())
                         .map((row, _) -> {
                             Instant oldest = time(row, "oldest");
@@ -106,8 +116,8 @@ public final class EmbeddedLegacyRepository implements LegacyRepository {
         return moved;
     }
 
-    private static <T> List<T> within(String columns, String table, String key, List<?> values, Slice slice, Reader<T> reader) {
-        return Db.telemetry().withHandle(handle -> handle.createQuery("SELECT " + columns + " FROM " + table
+    private <T> List<T> within(String columns, String table, String key, List<?> values, Slice slice, Reader<T> reader) {
+        return db.telemetry().withHandle(handle -> handle.createQuery("SELECT " + columns + " FROM " + table
                         + " WHERE recorded_at >= :from AND recorded_at < :to AND " + key + " IN (<values>)")
                 .bind("from", slice.from())
                 .bind("to", slice.to())
@@ -125,7 +135,7 @@ public final class EmbeddedLegacyRepository implements LegacyRepository {
     /** DuckDB keeps microseconds. */
     @Override
     public Instant stored(LegacyTable table, Instant time) {
-        return Db.telemetry().dialect() == Dialect.DUCKDB ? time.truncatedTo(ChronoUnit.MICROS) : time;
+        return db.telemetry().dialect() == Dialect.DUCKDB ? time.truncatedTo(ChronoUnit.MICROS) : time;
     }
 
     private interface Reader<T> {

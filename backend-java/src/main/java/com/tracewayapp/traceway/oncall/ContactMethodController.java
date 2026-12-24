@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.accounts.AuthTokens;
 import com.tracewayapp.traceway.accounts.Models.User;
 import com.tracewayapp.traceway.accounts.UserRepository;
 import com.tracewayapp.traceway.alerting.Adapter;
+import com.tracewayapp.traceway.alerting.Adapters;
 import com.tracewayapp.traceway.alerting.Egress;
 import com.tracewayapp.traceway.alerting.Messages;
 import com.tracewayapp.traceway.alerting.NotificationMessage;
@@ -22,6 +23,8 @@ import com.tracewayapp.traceway.outbox.Outbox;
 import com.tracewayapp.traceway.outbox.OutboxDelivery;
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -30,9 +33,8 @@ import java.util.Set;
 import org.jdbi.v3.core.Handle;
 
 /** {@code contact_method.controller.go}: how a user is paged, and the code that proves a phone number. */
+@Singleton
 final class ContactMethodController {
-    private ContactMethodController() {}
-
     private static final Set<String> TYPES = Set.of("email", "slack", "pushover", "telegram", "sms");
     private static final Duration CODE_TTL = Duration.ofMinutes(10);
     private static final int MAX_ATTEMPTS = 5;
@@ -46,10 +48,28 @@ final class ContactMethodController {
      */
     private static final FixedWindowLimiter SENDS = new FixedWindowLimiter(3, Duration.ofHours(1));
 
-    private static Config config;
 
-    static void init(Config cfg) {
-        config = cfg;
+
+    private final Config config;
+    private final ContactMethodRepository contactMethodRepository;
+    private final Db db;
+    private final UserRepository userRepository;
+    private final Egress egress;
+    private final Outbox outbox;
+    private final Drain drain;
+    private final Adapters adapters;
+
+    @Inject
+    ContactMethodController(Config config, ContactMethodRepository contactMethodRepository, Db db, UserRepository userRepository,
+            Egress egress, Outbox outbox, Drain drain, Adapters adapters) {
+        this.config = config;
+        this.contactMethodRepository = contactMethodRepository;
+        this.db = db;
+        this.userRepository = userRepository;
+        this.egress = egress;
+        this.outbox = outbox;
+        this.drain = drain;
+        this.adapters = adapters;
     }
 
     record Request(String methodType, RawJson config, Boolean enabled) {}
@@ -60,16 +80,16 @@ final class ContactMethodController {
      * SMS that could not be delivered at all. It stops a phone number from being set up, not plain edits or deletes, so a
      * method left behind by a removed Twilio configuration can still be cleaned up.
      */
-    private static boolean smsUnavailable(String type) {
+    private boolean smsUnavailable(String type) {
         return type.equals("sms") && !config.twilioEnabled();
     }
 
-    static void list(Ctx c) {
-        c.json(200, GoJson.h("methods", ContactMethodRepository.get().findByUser(Db.tx(c), AuthContext.userId(c)),
+    void list(Ctx c) {
+        c.json(200, GoJson.h("methods", contactMethodRepository.findByUser(Db.tx(c), AuthContext.userId(c)),
                 "smsEnabled", config.twilioEnabled()));
     }
 
-    static void create(Ctx c) {
+    void create(Ctx c) {
         Request request = Bodies.bind(c, Request.class, "Invalid request body");
         if (request == null) {
             return;
@@ -77,7 +97,7 @@ final class ContactMethodController {
         Handle tx = Db.tx(c);
         int userId = AuthContext.userId(c);
         String problem = smsUnavailable(request.methodType) ? SMS_UNAVAILABLE : problem(request.methodType, request.config);
-        if (problem == null && ContactMethodRepository.get().findByUser(tx, userId).stream()
+        if (problem == null && contactMethodRepository.findByUser(tx, userId).stream()
                 .anyMatch(m -> m.methodType().equals(request.methodType) && RawJson.sameValue(m.config(), request.config))) {
             problem = "You already have this contact method.";
         }
@@ -90,15 +110,15 @@ final class ContactMethodController {
         UserContactMethod method = new UserContactMethod(0, userId, request.methodType,
                 request.config == null ? new RawJson("") : request.config, request.enabled == null || request.enabled, !sms,
                 "", null, 0, Instant.now());
-        method = method.withId(ContactMethodRepository.get().create(tx, method));
+        method = method.withId(contactMethodRepository.create(tx, method));
         if (!sms || beginVerification(c, tx, method)) {
             c.json(201, method);
         }
     }
 
-    static void update(Ctx c) {
+    void update(Ctx c) {
         Handle tx = Db.tx(c);
-        UserContactMethod method = load(c, id -> ContactMethodRepository.get().findById(tx, id).orElse(null));
+        UserContactMethod method = load(c, id -> contactMethodRepository.findById(tx, id).orElse(null));
         Request request = method == null ? null : Bodies.bind(c, Request.class, "Invalid request body");
         if (request == null) {
             return;
@@ -124,34 +144,34 @@ final class ContactMethodController {
         UserContactMethod updated = new UserContactMethod(method.id(), method.userId(), type, cfg,
                 request.enabled == null ? method.enabled() : request.enabled, verified, method.verificationCodeHash(),
                 method.verificationExpiresAt(), method.verificationAttempts(), method.createdAt());
-        ContactMethodRepository.get().update(tx, updated);
+        contactMethodRepository.update(tx, updated);
         if (!reverify || beginVerification(c, tx, updated)) {
             c.json(200, updated);
         }
     }
 
     /** Stores a fresh hashed code and queues its SMS. False when the number got too many codes, which is then answered. */
-    private static boolean beginVerification(Ctx c, Handle tx, UserContactMethod method) {
+    private boolean beginVerification(Ctx c, Handle tx, UserContactMethod method) {
         if (SENDS.take(Escalator.phoneNumber(method.config())) != 0) {
             c.json(429, GoJson.error("Too many verification codes were sent to this number recently. Try again in an hour."));
             return false;
         }
         String code = String.format("%06d", RANDOM.nextInt(1_000_000));
         String cancelKey = Outbox.verificationCancelKey(method.id());
-        Outbox.cancelByKey(tx, cancelKey);
-        ContactMethodRepository.get().setVerification(tx, method.id(), AuthTokens.hash(code), Instant.now().plus(CODE_TTL));
-        Outbox.enqueue(tx, new Outbox.Delivery(OutboxDelivery.KIND_VERIFICATION, "sms", method.config(),
+        outbox.cancelByKey(tx, cancelKey);
+        contactMethodRepository.setVerification(tx, method.id(), AuthTokens.hash(code), Instant.now().plus(CODE_TTL));
+        outbox.enqueue(tx, new Outbox.Delivery(OutboxDelivery.KIND_VERIFICATION, "sms", method.config(),
                 NotificationMessage.of("Your Traceway verification code is " + code, "", NotificationMessage.INFO, "", null),
                 null, cancelKey, null, null, null, ""));
         // Not before the commit: the worker would find nothing and sleep out its interval.
-        Db.onCommit(c, Drain::wake);
+        Db.onCommit(c, drain::wake);
         return true;
     }
 
     /** Runs without the transactional middleware: using up an attempt must survive the 422 a wrong code is answered with. */
-    static void verify(Ctx c) {
-        ContactMethodRepository repo = ContactMethodRepository.get();
-        UserContactMethod method = load(c, id -> Db.transaction(tx -> repo.findById(tx, id)).orElse(null));
+    void verify(Ctx c) {
+        ContactMethodRepository repo = contactMethodRepository;
+        UserContactMethod method = load(c, id -> db.transaction(tx -> repo.findById(tx, id)).orElse(null));
         VerifyRequest request = method == null ? null : Bodies.bind(c, VerifyRequest.class, "Invalid request body");
         if (request == null) {
             return;
@@ -163,7 +183,7 @@ final class ContactMethodController {
         String problem = null;
         if (method.verificationExpiresAt() == null || Instant.now().isAfter(method.verificationExpiresAt())) {
             problem = "The code has expired. Request a new one.";
-        } else if (!Db.transaction(tx -> repo.incrementVerificationAttempts(tx, method.id(), MAX_ATTEMPTS))) {
+        } else if (!db.transaction(tx -> repo.incrementVerificationAttempts(tx, method.id(), MAX_ATTEMPTS))) {
             problem = "Too many attempts. Request a new code.";
         } else if (!AuthTokens.hash(GoStrings.trimSpace(request.code)).equals(method.verificationCodeHash())) {
             problem = "The code is not correct.";
@@ -172,17 +192,17 @@ final class ContactMethodController {
             c.json(422, GoJson.error(problem));
             return;
         }
-        Db.transaction(tx -> {
+        db.transaction(tx -> {
             repo.markVerified(tx, method.id());
-            Outbox.cancelByKey(tx, Outbox.verificationCancelKey(method.id()));
+            outbox.cancelByKey(tx, Outbox.verificationCancelKey(method.id()));
             return null;
         });
         c.json(200, GoJson.h("verified", true));
     }
 
-    static void resendCode(Ctx c) {
+    void resendCode(Ctx c) {
         Handle tx = Db.tx(c);
-        UserContactMethod method = load(c, id -> ContactMethodRepository.get().findById(tx, id).orElse(null));
+        UserContactMethod method = load(c, id -> contactMethodRepository.findById(tx, id).orElse(null));
         if (method == null) {
             return;
         }
@@ -203,20 +223,20 @@ final class ContactMethodController {
         }
     }
 
-    static void delete(Ctx c) {
+    void delete(Ctx c) {
         Handle tx = Db.tx(c);
-        UserContactMethod method = load(c, id -> ContactMethodRepository.get().findById(tx, id).orElse(null));
+        UserContactMethod method = load(c, id -> contactMethodRepository.findById(tx, id).orElse(null));
         if (method != null) {
-            ContactMethodRepository.get().delete(tx, method.id());
+            contactMethodRepository.delete(tx, method.id());
             c.json(200, GoJson.h("message", "Contact method deleted"));
         }
     }
 
     /** Sends a test message through one method, without a transaction held open. */
-    static void test(Ctx c) {
-        User user = Db.transaction(tx -> UserRepository.get().findById(tx, AuthContext.userId(c))).orElse(null);
+    void test(Ctx c) {
+        User user = db.transaction(tx -> userRepository.findById(tx, AuthContext.userId(c))).orElse(null);
         UserContactMethod method = load(c, id -> user == null ? null
-                : Db.transaction(tx -> ContactMethodRepository.get().findById(tx, id)).orElse(null));
+                : db.transaction(tx -> contactMethodRepository.findById(tx, id)).orElse(null));
         if (method == null) {
             return;
         }
@@ -230,7 +250,7 @@ final class ContactMethodController {
         }
         RawJson cfg = method.methodType().equals("email")
                 ? Escalator.email(user.email(), Escalator.emailOverride(method.config())).config() : method.config();
-        String error = Adapter.test(method.methodType(), cfg, Messages.testContactMethod());
+        String error = adapters.test(method.methodType(), cfg, Messages.testContactMethod());
         if (error == null) {
             c.json(200, GoJson.h("success", true));
         } else {
@@ -258,7 +278,7 @@ final class ContactMethodController {
     }
 
     /** What is wrong with a method, or null. */
-    private static String problem(String type, RawJson cfg) {
+    private String problem(String type, RawJson cfg) {
         if (!TYPES.contains(type)) {
             return "Method type must be one of: email, slack, pushover, telegram, sms.";
         }
@@ -277,11 +297,11 @@ final class ContactMethodController {
             }
             return GoStrings.utf8Length(email) > MAX_EMAIL_LENGTH ? "The email address is too long." : null;
         }
-        String problem = Adapter.problem(type, cfg);
+        String problem = adapters.problem(type, cfg);
         if (problem == null && type.equals("slack")) {
             record Slack(String webhookUrl) {}
             try {
-                problem = Egress.validateUrl(RawJson.decode(cfg, Slack.class).webhookUrl);
+                problem = egress.validateUrl(RawJson.decode(cfg, Slack.class).webhookUrl);
             } catch (IOException e) {
                 // Adapter.problem decoded it already.
             }

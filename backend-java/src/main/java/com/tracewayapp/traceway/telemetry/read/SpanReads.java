@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.Repositories;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -13,10 +12,6 @@ import java.util.UUID;
  * everywhere. Reads of a trace that stay within limits are in {@link SpanGraphs}.
  */
 public interface SpanReads extends ChartReads<SpanReads.Charted> {
-    static SpanReads get() {
-        return Repositories.get(SpanReads.class);
-    }
-
     /** What a span chart measures: an attribute, or the duration in milliseconds when {@code attribute} is empty. */
     record Charted(SpanSearch search, String attribute) {}
 

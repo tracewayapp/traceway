@@ -10,6 +10,8 @@ import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.middleware.Bodies;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.util.ArrayList;
@@ -19,13 +21,33 @@ import java.util.Set;
 import java.util.UUID;
 
 /** {@code project.controller.go} and {@code project_batch.go}. */
+@Singleton
 public final class ProjectController {
-    private ProjectController() {}
-
     static final String LABEL_ENDPOINT = "endpoint";
 
     /** The language packs of {@code services/contentflag/terms}. */
     static final Set<String> LANGUAGES = loadLanguages();
+
+    private final InstanceUrl instanceUrl;
+    private final Db db;
+    private final ProjectRepository projectRepository;
+    private final OrganizationRepository organizationRepository;
+    private final ProjectCache projectCache;
+    private final ProjectBatch projectBatch;
+    private final ProjectHooks projectHooks;
+
+    @Inject
+    ProjectController(InstanceUrl instanceUrl, Db db, ProjectRepository projectRepository,
+            OrganizationRepository organizationRepository, ProjectCache projectCache, ProjectBatch projectBatch,
+            ProjectHooks projectHooks) {
+        this.instanceUrl = instanceUrl;
+        this.db = db;
+        this.projectRepository = projectRepository;
+        this.organizationRepository = organizationRepository;
+        this.projectCache = projectCache;
+        this.projectBatch = projectBatch;
+        this.projectHooks = projectHooks;
+    }
 
     private static Set<String> loadLanguages() {
         Set<String> out = new java.util.HashSet<>();
@@ -58,12 +80,12 @@ public final class ProjectController {
         }
     }
 
-    public static void listProjects(Ctx c) {
+    public void listProjects(Ctx c) {
         int userId = AuthContext.userId(c);
-        c.json(200, InstanceUrl.apply(c, Db.transaction(tx -> ProjectRepository.get().findAllViewsByUserId(tx, userId))));
+        c.json(200, instanceUrl.apply(c, db.transaction(tx -> projectRepository.findAllViewsByUserId(tx, userId))));
     }
 
-    public static void createProject(Ctx c) throws Exception {
+    public void createProject(Ctx c) throws Exception {
         CreateProjectRequest request;
         try {
             request = c.bindJson(CreateProjectRequest.class);
@@ -85,20 +107,20 @@ public final class ProjectController {
         String[] role = {""};
         Project project;
         try {
-            project = Db.transaction(tx -> {
-                Project current = ProjectRepository.get().findById(tx, projectId).orElse(null);
+            project = db.transaction(tx -> {
+                Project current = projectRepository.findById(tx, projectId).orElse(null);
                 if (current == null || current.organizationId() == null) {
                     throw new IllegalStateException("current project has no organization");
                 }
                 int target = request.organizationId() != null ? request.organizationId() : current.organizationId();
-                String r = OrganizationRepository.get().getUserRole(tx, target, userId);
+                String r = organizationRepository.getUserRole(tx, target, userId);
                 if (r.isEmpty() || r.equals("readonly")) {
                     throw new NoAccess();
                 }
                 role[0] = r;
-                ProjectHooks.checkLimit(tx, target);
-                Project p = ProjectRepository.get().createWithOrganization(tx, request.name(), request.framework(), target);
-                ProjectHooks.populateDashboards(tx, p, userId);
+                projectHooks.checkLimit(tx, target);
+                Project p = projectRepository.createWithOrganization(tx, request.name(), request.framework(), target);
+                projectHooks.populateDashboards(tx, p, userId);
                 return p;
             });
         } catch (NoAccess e) {
@@ -108,8 +130,8 @@ public final class ProjectController {
             c.json(422, GoJson.error(e.getMessage()));
             return;
         }
-        ProjectCache.addProject(project);
-        ProjectView view = InstanceUrl.apply(c, List.of(ProjectView.of(project, "", role[0]))).getFirst();
+        projectCache.addProject(project);
+        ProjectView view = instanceUrl.apply(c, List.of(ProjectView.of(project, "", role[0]))).getFirst();
         c.json(201, view);
     }
 
@@ -119,7 +141,7 @@ public final class ProjectController {
         }
     }
 
-    public static void updateProject(Ctx c) {
+    public void updateProject(Ctx c) {
         UpdateProjectRequest request;
         try {
             request = c.bindJson(UpdateProjectRequest.class);
@@ -154,10 +176,10 @@ public final class ProjectController {
             return;
         }
         UUID projectId = AuthContext.projectId(c);
-        Project project = Db.transaction(tx -> ProjectRepository.get().update(tx, projectId, request.name(), request.framework(),
+        Project project = db.transaction(tx -> projectRepository.update(tx, projectId, request.name(), request.framework(),
                 request.dropHealthyHealthchecks(), healthcheckPaths, labels, terms, languages));
-        ProjectCache.updateProject(project);
-        c.json(200, InstanceUrl.apply(c, List.of(project.view(""))).getFirst());
+        projectCache.updateProject(project);
+        c.json(200, instanceUrl.apply(c, List.of(project.view(""))).getFirst());
     }
 
     static List<String> cleanHealthcheckPaths(List<String> in) throws Unprocessable {
@@ -245,7 +267,7 @@ public final class ProjectController {
         return new ArrayList<>(out);
     }
 
-    public static void deleteProject(Ctx c) {
+    public void deleteProject(Ctx c) {
         DeleteProjectRequest request;
         try {
             request = c.bindJson(DeleteProjectRequest.class);
@@ -254,40 +276,40 @@ public final class ProjectController {
             return;
         }
         UUID projectId = AuthContext.projectId(c);
-        boolean matched = Db.transaction(tx -> {
-            Project p = ProjectRepository.get().findById(tx, projectId)
+        boolean matched = db.transaction(tx -> {
+            Project p = projectRepository.findById(tx, projectId)
                     .orElseThrow(() -> new IllegalStateException("project not found: " + projectId));
             if (!p.name().equals(request.name())) {
                 return false;
             }
             try {
-                ProjectHooks.runBeforeDelete(tx, projectId);
+                projectHooks.runBeforeDelete(tx, projectId);
             } catch (RuntimeException e) {
                 throw e;
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
-            ProjectRepository.get().delete(tx, projectId);
+            projectRepository.delete(tx, projectId);
             return true;
         });
         if (!matched) {
             c.json(422, GoJson.error("Project name does not match"));
             return;
         }
-        ProjectCache.removeProject(projectId);
+        projectCache.removeProject(projectId);
         c.json(200, GoJson.h());
     }
 
-    public static void generateSourceMapToken(Ctx c) {
+    public void generateSourceMapToken(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
-        String token = Db.transaction(tx -> ProjectRepository.get().generateSourceMapToken(tx, projectId));
-        ProjectCache.updateSourceMapToken(projectId, token);
+        String token = db.transaction(tx -> projectRepository.generateSourceMapToken(tx, projectId));
+        projectCache.updateSourceMapToken(projectId, token);
         c.json(200, GoJson.h("sourceMapToken", token));
     }
 
     // ---- batch ---------------------------------------------------------------------------------------------
 
-    public static void batchCreateProjects(Ctx c) throws Exception {
+    public void batchCreateProjects(Ctx c) throws Exception {
         BatchCreateProjectsRequest request;
         try {
             request = c.bindJson(BatchCreateProjectsRequest.class);
@@ -300,17 +322,18 @@ public final class ProjectController {
             return;
         }
         try {
-            List<ProjectBatch.Result> results = ProjectBatch.create(tx, request.organizationId(), AuthContext.userId(c), request.projects());
-            ProjectBatch.cacheOnCommit(c, results);
-            c.json(201, GoJson.h("projects", ProjectBatch.response(c, results)));
+            List<ProjectBatch.Result> results = projectBatch.create(tx, request.organizationId(), AuthContext.userId(c), request
+                    .projects());
+            projectBatch.cacheOnCommit(c, results);
+            c.json(201, GoJson.h("projects", projectBatch.response(c, results)));
         } catch (ProjectBatch.RejectedException e) {
             c.json(422, GoJson.error(e.getMessage()));
         }
     }
 
     /** {@code requireOrgWrite} (dashboards.controller.go): a member above readonly of the organization; false when it answered. */
-    public static boolean requireOrgWrite(Ctx c, Handle tx, int organizationId) {
-        String role = OrganizationRepository.get().getUserRole(tx, organizationId, AuthContext.userId(c));
+    public boolean requireOrgWrite(Ctx c, Handle tx, int organizationId) {
+        String role = organizationRepository.getUserRole(tx, organizationId, AuthContext.userId(c));
         if (role.isEmpty()) {
             c.json(404, GoJson.error("Organization not found"));
             return false;

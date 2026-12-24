@@ -1,5 +1,7 @@
 package com.tracewayapp.traceway.telemetry.read;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -11,10 +13,18 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 /** Reads metric_points and, for longer ranges, its rollups per minute, hour and day. */
+@Singleton
 public final class ClickHouseMetricReads implements MetricReads {
     /** How far before the range a rate looks for the sample its first increase is counted from. */
     private static final Duration RATE_LOOKBACK = Duration.ofMinutes(10);
     private static final String HAS_SERVER = " AND tags['server_name'] != ''";
+
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseMetricReads(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
 
     enum Table {
         RAW("metric_points", 0), MINUTE("metric_points_1m", 1), HOUR("metric_points_1h", 60), DAY("metric_points_1d", 24 * 60);
@@ -67,19 +77,19 @@ public final class ClickHouseMetricReads implements MetricReads {
     public double average(Window window, String metric) {
         Table table = Table.of(window);
         // Without points the average is NaN, not NULL.
-        return ClickHouseSql.first(Sql.of("SELECT ifNotFinite(" + table.aggregate("avg") + ", 0) AS average FROM " + table.table
+        return clickHouseSql.first(Sql.of("SELECT ifNotFinite(" + table.aggregate("avg") + ", 0) AS average FROM " + table.table
                 + " WHERE ").add(named(window, metric)), row -> row.decimal("average"));
     }
 
     @Override
     public List<String> servers(Window window) {
-        return ClickHouseSql.list(Sql.of("SELECT DISTINCT tags['server_name'] AS server FROM metric_points WHERE ")
+        return clickHouseSql.list(Sql.of("SELECT DISTINCT tags['server_name'] AS server FROM metric_points WHERE ")
                 .add(window.where()).add(HAS_SERVER + " ORDER BY server ASC"), row -> row.text("server"));
     }
 
     @Override
     public List<ServerSample> latestPerServer(UUID projectId, String metric, Instant since) {
-        return ClickHouseSql.list(Sql.of("""
+        return clickHouseSql.list(Sql.of("""
                 SELECT tags['server_name'] AS server, argMax(value, recorded_at) AS latest, max(recorded_at) AS reported_at,
                     argMax(tags, recorded_at) AS latest_tags
                 FROM metric_points WHERE project_id = ? AND name = ? AND recorded_at >= ?""" + HAS_SERVER
@@ -98,7 +108,7 @@ public final class ClickHouseMetricReads implements MetricReads {
         } else {
             query.add(" AND tags['server_name'] IN (?)", servers);
         }
-        return ClickHouseSql.read(query.add(" GROUP BY bucket, server ORDER BY bucket ASC, server ASC"), rows -> {
+        return clickHouseSql.read(query.add(" GROUP BY bucket, server ORDER BY bucket ASC, server ASC"), rows -> {
             Map<String, List<TimePoint>> points = new LinkedHashMap<>();
             while (rows.next()) {
                 points.computeIfAbsent(rows.text("server"), server -> new ArrayList<>())
@@ -123,7 +133,7 @@ public final class ClickHouseMetricReads implements MetricReads {
             groups.append(", group_").append(i);
         }
         query.add(" FROM " + table.table + " WHERE ").add(named(series.window(), series.metric())).add(tagged(series.tags()));
-        return ClickHouseSql.read(query.add(" GROUP BY bucket" + groups + " ORDER BY bucket ASC"), rows -> {
+        return clickHouseSql.read(query.add(" GROUP BY bucket" + groups + " ORDER BY bucket ASC"), rows -> {
             Map<List<String>, List<TimePoint>> points = new LinkedHashMap<>();
             while (rows.next()) {
                 List<String> key = new ArrayList<>(series.groupBy().size());
@@ -169,7 +179,7 @@ public final class ClickHouseMetricReads implements MetricReads {
         sql.add(" GROUP BY bucket").add(grouped ? ", group_key ORDER BY group_key ASC, bucket ASC" : " ORDER BY bucket ASC");
         // One group more than asked for, so that a cut is noticed.
         sql.addIf(grouped && q.maxGroups() > 0, " LIMIT ?", (q.maxGroups() + 1) * MAX_BUCKETS);
-        return ClickHouseSql.read(sql, rows -> {
+        return clickHouseSql.read(sql, rows -> {
             Map<String, List<TimePoint>> groups = new TreeMap<>();
             while (rows.next()) {
                 String stored = grouped ? rows.text("group_key") : MetricGroups.ALL;
@@ -205,14 +215,14 @@ public final class ClickHouseMetricReads implements MetricReads {
 
     @Override
     public List<DiscoveredMetric> discover(Window window) {
-        return ClickHouseSql.list(Sql.of("SELECT name, groupUniqArrayArray(mapKeys(tags)) AS tag_keys FROM metric_points WHERE ")
+        return clickHouseSql.list(Sql.of("SELECT name, groupUniqArrayArray(mapKeys(tags)) AS tag_keys FROM metric_points WHERE ")
                 .add(window.where()).add(" GROUP BY name ORDER BY name ASC"),
                 row -> new DiscoveredMetric(row.text("name"), row.texts("tag_keys"), "", ""));
     }
 
     @Override
     public List<String> tagValues(Window window, String metric, String tagKey) {
-        return ClickHouseSql.list(Sql.of("SELECT DISTINCT tags[?] AS tag_value FROM metric_points WHERE ", tagKey)
+        return clickHouseSql.list(Sql.of("SELECT DISTINCT tags[?] AS tag_value FROM metric_points WHERE ", tagKey)
                 .add(named(window, metric)).add(" AND tags[?] != '' ORDER BY tag_value ASC", tagKey), row -> row.text("tag_value"));
     }
 }

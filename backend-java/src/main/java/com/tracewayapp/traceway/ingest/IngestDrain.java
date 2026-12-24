@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.ingest;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.json.GoJson;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -10,43 +12,46 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * Turns new uploads away once the server is stopping, and lets the stop wait for the ones already admitted, so their report
  * hooks have run. The exports of the server's own monitoring still pass: they carry what the shutdown itself reports.
  */
+@Singleton
 public final class IngestDrain {
-    private static final ReentrantReadWriteLock ACTIVE = new ReentrantReadWriteLock();
-    private static volatile boolean stopping;
-    private static volatile String selfAuthorization = "";
+    private final ReentrantReadWriteLock active = new ReentrantReadWriteLock();
+    private volatile boolean stopping;
+    private volatile String selfAuthorization = "";
 
-    private IngestDrain() {}
+    @Inject
+    IngestDrain() {
+}
 
     /** The project token the server reports itself with ({@code middleware.InitIngestDrain}). */
-    public static void exempt(String selfMonitoringToken) {
+    public void exempt(String selfMonitoringToken) {
         selfAuthorization = selfMonitoringToken.isEmpty() ? "" : "Bearer " + selfMonitoringToken;
     }
 
     /** Refuses new uploads and returns when the admitted ones are done. */
-    public static void stop() {
-        ACTIVE.writeLock().lock();
+    public void stop() {
+        active.writeLock().lock();
         try {
             stopping = true;
         } finally {
-            ACTIVE.writeLock().unlock();
+            active.writeLock().unlock();
         }
     }
 
-    static void run(Ctx c, Handler gate) throws Exception {
+    void run(Ctx c, Handler gate) throws Exception {
         if (!selfAuthorization.isEmpty() && c.fullPath().startsWith("/api/otel/v1/")
                 && c.header("Authorization").equals(selfAuthorization)) {
             gate.handle(c);
             return;
         }
         // The plain tryLock fails while a stop is waiting for the write lock.
-        if (!ACTIVE.hasQueuedThreads() && ACTIVE.readLock().tryLock()) {
+        if (!active.hasQueuedThreads() && active.readLock().tryLock()) {
             try {
                 if (!stopping) {
                     gate.handle(c);
                     return;
                 }
             } finally {
-                ACTIVE.readLock().unlock();
+                active.readLock().unlock();
             }
         }
         c.header("Retry-After", "2");

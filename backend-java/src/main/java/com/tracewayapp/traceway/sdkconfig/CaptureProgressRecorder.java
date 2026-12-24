@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.sdkconfig;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.monitoring.Monitoring;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -17,6 +19,7 @@ import java.util.concurrent.Semaphore;
  * written once per process and never on the request: a poll or an upload only notes it, and one thread writes what was
  * noted. A write on the request would hold its admission slot while it waits for the single SQLite connection.
  */
+@Singleton
 public final class CaptureProgressRecorder {
     public enum Stage { DELIVERED, APPLIED, RECEIVED }
 
@@ -35,7 +38,6 @@ public final class CaptureProgressRecorder {
     private static final Duration PRUNE_INTERVAL = Duration.ofHours(1);
     private static final Duration ERROR_REPORT_INTERVAL = Duration.ofMinutes(1);
 
-    public static final CaptureProgressRecorder SHARED = new CaptureProgressRecorder(CaptureProgressRecorder::store, Clock.systemUTC());
 
     private final Writer writer;
     private final Clock clock;
@@ -44,6 +46,11 @@ public final class CaptureProgressRecorder {
     private final Semaphore wake = new Semaphore(0);
     private Instant lastPrune = Instant.EPOCH;
     private Instant lastError = Instant.EPOCH;
+
+    @Inject
+    CaptureProgressRecorder(Db db, SdkConfigRepository repository) {
+        this(batch -> store(db, repository, batch), Clock.systemUTC());
+    }
 
     CaptureProgressRecorder(Writer writer, Clock clock) {
         this.writer = writer;
@@ -123,10 +130,9 @@ public final class CaptureProgressRecorder {
         return true;
     }
 
-    private static void store(Map<Key, Instant> batch) {
-        Db.transaction(tx -> {
-            batch.forEach((key, at) ->
-                    SdkConfigRepository.get().markCaptureProgress(tx, key.projectId, key.captureId, key.stage, at));
+    private static void store(Db db, SdkConfigRepository repository, Map<Key, Instant> batch) {
+        db.transaction(tx -> {
+            batch.forEach((key, at) -> repository.markCaptureProgress(tx, key.projectId, key.captureId, key.stage, at));
             return null;
         });
     }

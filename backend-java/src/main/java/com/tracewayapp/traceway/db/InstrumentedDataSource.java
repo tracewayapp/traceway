@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.db;
 
 import com.tracewayapp.traceway.config.Log;
-import com.tracewayapp.traceway.monitoring.StatementSpans;
 import com.tracewayapp.traceway.monitoring.StatementSpans.Execution;
+import com.tracewayapp.traceway.monitoring.StatementSpans;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
 import org.sqlite.SQLiteConnection;

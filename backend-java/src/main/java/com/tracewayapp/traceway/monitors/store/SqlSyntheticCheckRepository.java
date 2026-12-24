@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.monitors.store;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.monitors.model.SyntheticCheck;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -11,12 +13,20 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Synthetic checks in SQLite or PostgreSQL. */
+@Singleton
 public final class SqlSyntheticCheckRepository implements SyntheticCheckRepository {
     private static final String TABLE = "synthetic_checks";
     private static final String SELECT = "SELECT c.id, c.project_id, c.name, c.check_type, c.enabled, c.interval_seconds, "
             + "c.timeout_seconds, c.config, c.failure_threshold, c.current_status, c.consecutive_failures, c.last_run_at, "
             + "c.last_state_change_at, c.next_run_at, c.created_at, c.updated_at FROM synthetic_checks c";
     private static final String IN_ORGANIZATION = " JOIN projects p ON p.id = c.project_id WHERE p.organization_id = :organization_id";
+
+    private final Db db;
+
+    @Inject
+    SqlSyntheticCheckRepository(Db db) {
+        this.db = db;
+    }
 
     @Override
     public int create(Handle tx, SyntheticCheck check) {
@@ -54,7 +64,7 @@ public final class SqlSyntheticCheckRepository implements SyntheticCheckReposito
 
     @Override
     public Optional<SyntheticCheck> findByIdForUpdate(Handle tx, int id) {
-        return findById(tx, id, Db.isSqlite() ? "" : " FOR NO KEY UPDATE");
+        return findById(tx, id, db.isSqlite() ? "" : " FOR NO KEY UPDATE");
     }
 
     private static Optional<SyntheticCheck> findById(Handle tx, int id, String lock) {

@@ -24,7 +24,12 @@ final class WindowSums {
     /** @param full whether the whole window was read */
     record Read(Snapshot.Sums sums, Kept kept, boolean full) {}
 
+    private final SloBucketRepository sloBucketRepository;
     private final Map<Integer, Kept> kept = new ConcurrentHashMap<>();
+
+    WindowSums(SloBucketRepository sloBucketRepository) {
+        this.sloBucketRepository = sloBucketRepository;
+    }
 
     Read read(Slo slo, Computation computed, Instant now) {
         Instant lastClosed = computed.progress().lastClosed();
@@ -41,7 +46,7 @@ final class WindowSums {
             stable = windowStart.isAfter(before.windowStart)
                     ? before.stable.minus(sum(slo, before.windowStart, windowStart)) : before.stable;
         }
-        Snapshot.Sums recent = SloBucketRepository.get().sums(slo.projectId(), slo.id(), anchor, lastClosed,
+        Snapshot.Sums recent = sloBucketRepository.sums(slo.projectId(), slo.id(), anchor, lastClosed,
                 lastClosed.minus(SIX_HOURS), lastClosed.minus(Duration.ofHours(1)));
         return new Read(new Snapshot.Sums(stable.plus(recent.window()), recent.lastSixHours(), recent.lastHour()),
                 new Kept(slo.revision(), now, anchor, windowStart, stable), full);
@@ -69,8 +74,8 @@ final class WindowSums {
         return slo.sliKind().equals("session") ? Schedule.CRASH_HORIZON.plusHours(1) : Duration.ofHours(7);
     }
 
-    private static Events sum(Slo slo, Instant from, Instant to) {
-        return SloBucketRepository.get().sum(slo.projectId(), slo.id(), from, to);
+    private Events sum(Slo slo, Instant from, Instant to) {
+        return sloBucketRepository.sum(slo.projectId(), slo.id(), from, to);
     }
 
     void keep(int sloId, Kept sums) {

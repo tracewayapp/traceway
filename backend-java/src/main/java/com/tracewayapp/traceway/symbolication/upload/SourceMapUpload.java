@@ -33,13 +33,15 @@ final class SourceMapUpload {
         private int index = -1;
     }
 
+    private final UploadListener uploadListener;
     private final UUID projectId;
     private final ObjectStore store;
     private final Map<String, Written> writes = new ConcurrentHashMap<>();
     private final List<String> stored = Collections.synchronizedList(new ArrayList<>());
     private volatile boolean failed;
 
-    SourceMapUpload(UUID projectId, ObjectStore store) {
+    SourceMapUpload(UploadListener uploadListener, UUID projectId, ObjectStore store) {
+        this.uploadListener = uploadListener;
         this.projectId = projectId;
         this.store = store;
     }
@@ -65,7 +67,7 @@ final class SourceMapUpload {
             throw new IOException("interrupted while storing source maps", e);
         } finally {
             if (!stored.isEmpty()) {
-                UploadListener.get().sourceMapsUploaded(projectId, List.copyOf(stored));
+                uploadListener.sourceMapsUploaded(projectId, List.copyOf(stored));
             }
         }
     }
@@ -118,7 +120,7 @@ final class SourceMapUpload {
             }
             written.index = index;
             try (TracedSpan _ = Monitoring.startSpan("sourcemap.invalidate_cache")) {
-                UploadListener.get().sourceMapStored(projectId, name);
+                uploadListener.sourceMapStored(projectId, name);
             }
             stored.add(name);
         }

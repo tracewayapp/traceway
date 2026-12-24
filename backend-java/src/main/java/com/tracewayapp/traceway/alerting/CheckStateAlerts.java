@@ -3,8 +3,13 @@ package com.tracewayapp.traceway.alerting;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationChannel;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleWithChannel;
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.oncall.Escalator;
+import com.tracewayapp.traceway.oncall.Pager;
+import com.tracewayapp.traceway.outbox.Drain;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,17 +24,37 @@ import org.jdbi.v3.core.Handle;
  * <p>There is no cooldown: a transition happens once per outage edge. A snooze mutes notices, but never the resolve of the
  * page an outage opened.
  */
+@Singleton
 final class CheckStateAlerts {
-    private CheckStateAlerts() {}
+    private final NotificationRuleRepository notificationRuleRepository;
+    private final ProjectRepository projectRepository;
+    private final NotificationChannelRepository notificationChannelRepository;
+    private final Dispatch dispatch;
+    private final Drain drain;
+    private final Escalator escalator;
+    private final Pager pager;
+
+    @Inject
+    CheckStateAlerts(NotificationRuleRepository notificationRuleRepository, ProjectRepository projectRepository,
+            NotificationChannelRepository notificationChannelRepository, Dispatch dispatch, Drain drain, Escalator escalator,
+            Pager pager) {
+        this.notificationRuleRepository = notificationRuleRepository;
+        this.projectRepository = projectRepository;
+        this.notificationChannelRepository = notificationChannelRepository;
+        this.dispatch = dispatch;
+        this.drain = drain;
+        this.escalator = escalator;
+        this.pager = pager;
+    }
 
     private record Failure(NotificationRuleWithChannel rule, NotificationMessage msg, Exception error) {}
 
-    static Runnable persist(Handle tx, CheckAlerts.Transition transition) throws Exception {
+    Runnable persist(Handle tx, CheckAlerts.Transition transition) throws Exception {
         Instant now = Instant.now();
         Project project = null;
         List<RuleDelivery> deliveries = new ArrayList<>();
         List<Failure> failures = new ArrayList<>();
-        for (NotificationRuleWithChannel rule : NotificationRuleRepository.get().findEnabledEventRules(tx, transition.projectId())) {
+        for (NotificationRuleWithChannel rule : notificationRuleRepository.findEnabledEventRules(tx, transition.projectId())) {
             if (!rule.ruleType().equals("check_down")) {
                 continue;
             }
@@ -38,17 +63,17 @@ final class CheckStateAlerts {
                 continue;
             }
             if (project == null) {
-                project = ProjectRepository.get().findById(tx, transition.projectId()).orElseThrow(() -> new IllegalStateException(
+                project = projectRepository.findById(tx, transition.projectId()).orElseThrow(() -> new IllegalStateException(
                         "monitor " + transition.checkId() + " belongs to missing project " + transition.projectId()));
             }
-            NotificationMessage msg = Dispatch.prepare(rule, transition.recovered()
+            NotificationMessage msg = dispatch.prepare(rule, transition.recovered()
                     ? Messages.checkRecovered(transition, project.name()) : Messages.checkDown(transition, project.name()));
-            NotificationChannel channel = NotificationChannelRepository.get().findById(tx, rule.channelId()).orElse(null);
+            NotificationChannel channel = notificationChannelRepository.findById(tx, rule.channelId()).orElse(null);
             // A channel disabled since the rules were read stops new notices, but an outage's page must still close.
             if (channel == null || (!channel.enabled() && !resolvesPage)) {
                 continue;
             }
-            RuleDelivery delivery = new RuleDelivery(rule);
+            RuleDelivery delivery = new RuleDelivery(dispatch, drain, escalator, pager, rule);
             try {
                 delivery.persist(tx, channel, msg);
             } catch (Exception e) {
@@ -64,7 +89,7 @@ final class CheckStateAlerts {
         return () -> {
             deliveries.forEach(RuleDelivery::afterCommit);
             for (Failure f : failures) {
-                Dispatch.record(f.rule, f.msg, "failed", Dispatch.message(f.error));
+                dispatch.record(f.rule, f.msg, "failed", Dispatch.message(f.error));
                 Log.error("monitor " + transition.checkId() + " alert for rule " + f.rule.id() + " was not scheduled", f.error);
             }
         };

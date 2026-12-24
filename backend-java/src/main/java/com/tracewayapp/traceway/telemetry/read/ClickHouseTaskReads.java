@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.telemetry.model.Task;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.util.List;
@@ -9,12 +11,20 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+@Singleton
 public final class ClickHouseTaskReads implements TaskReads {
     private static final String COLUMNS = "id, project_id, task_name, duration, recorded_at, client_ip, attributes, app_version,"
             + " server_name, trace_id, span_id, parent_span_id";
     private static final Set<String> SORTABLE = Set.of("recorded_at", "duration");
     private static final Set<String> GROUPS_SORTABLE = Set.of("count", "p50_duration", "p95_duration", "avg_duration", "last_seen");
     private static final String IMPACT = "count * (p95_duration - p50_duration)";
+
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseTaskReads(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
 
     private static Task task(ResultRows row, boolean isRoot) {
         return new Task(row.uuid("id"), row.uuid("project_id"), row.text("task_name"), row.number("duration"),
@@ -26,9 +36,9 @@ public final class ClickHouseTaskReads implements TaskReads {
         return Sql.of("SELECT " + columns + " FROM tasks_v2 WHERE ").add(where);
     }
 
-    private static Page<Task> page(Sql where, Page.Request page, String orderBy) {
-        long total = ClickHouseSql.number(select("count()", where));
-        return new Page<>(ClickHouseSql.listOrNull(select(COLUMNS, where)
+    private Page<Task> page(Sql where, Page.Request page, String orderBy) {
+        long total = clickHouseSql.number(select("count()", where));
+        return new Page<>(clickHouseSql.listOrNull(select(COLUMNS, where)
                 .add(" ORDER BY " + orderBy + " LIMIT ? OFFSET ?", page.size(), page.offset()), row -> task(row, false)), total);
     }
 
@@ -46,8 +56,8 @@ public final class ClickHouseTaskReads implements TaskReads {
     @Override
     public Page<Stats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
         Sql where = window.where().add(ClickHouseConditions.named(filter, "", "task_name"));
-        long total = ClickHouseSql.number(select("uniq(task_name)", where));
-        return new Page<>(ClickHouseSql.listOrNull(select("task_name, count() AS count, quantile(0.5)(duration) AS p50_duration,"
+        long total = clickHouseSql.number(select("uniq(task_name)", where));
+        return new Page<>(clickHouseSql.listOrNull(select("task_name, count() AS count, quantile(0.5)(duration) AS p50_duration,"
                 + " quantile(0.95)(duration) AS p95_duration, avg(duration) AS avg_duration, max(recorded_at) AS last_seen,"
                 + " max(is_root) AS has_root, max(if(is_root = 0, 1, 0)) AS has_non_root", where)
                 .add(" GROUP BY task_name ORDER BY " + order.column(GROUPS_SORTABLE, IMPACT) + " " + order.keyword()
@@ -59,7 +69,7 @@ public final class ClickHouseTaskReads implements TaskReads {
     @Override
     public DetailStats stats(Window window, String task) {
         // Without runs the average and the quantiles are NaN, which JSON cannot hold: Go answers an empty body.
-        return ClickHouseSql.first(select("""
+        return clickHouseSql.first(select("""
                 count() AS total, ifNotFinite(avg(duration) / 1000000, 0) AS avg_ms,
                 ifNotFinite(quantile(0.5)(duration) / 1000000, 0) AS p50_ms,
                 ifNotFinite(quantile(0.95)(duration) / 1000000, 0) AS p95_ms,
@@ -75,13 +85,13 @@ public final class ClickHouseTaskReads implements TaskReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return Optional.ofNullable(ClickHouseSql.first(select(COLUMNS + ", is_root", where).add(" LIMIT 1"),
+        return Optional.ofNullable(clickHouseSql.first(select(COLUMNS + ", is_root", where).add(" LIMIT 1"),
                 row -> task(row, row.flag("is_root"))));
     }
 
     @Override
     public List<Task> ofTrace(String traceId, List<UUID> projectIds, Instant recordedAt) {
-        return ClickHouseSql.list(select(COLUMNS + ", is_root", Sql.of("trace_id = ? AND project_id IN (?)", traceId, projectIds)
+        return clickHouseSql.list(select(COLUMNS + ", is_root", Sql.of("trace_id = ? AND project_id IN (?)", traceId, projectIds)
                 .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC"),
                 row -> task(row, row.flag("is_root")));
     }

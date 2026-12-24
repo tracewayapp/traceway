@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.tracewayapp.traceway.db.Repositories;
 
 import java.time.Instant;
 import java.util.List;
@@ -47,10 +46,6 @@ public interface ProfileReads {
 
     /** @param stack root first */
     record StackValue(List<String> stack, long value) {}
-
-    static ProfileReads get() {
-        return Repositories.get(ProfileReads.class);
-    }
 
     /** @param search a part of the service's name, whatever its case; empty for every service */
     Page<Group> grouped(Window window, String search, Page.Request page, SortOrder order);

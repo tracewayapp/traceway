@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.accounts;
 
-import com.tracewayapp.traceway.db.Repositories;
+import jakarta.inject.Inject;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Duration;
@@ -16,10 +16,6 @@ import java.util.Set;
  * token and adds the next one, so presenting a consumed token again is how theft shows.
  */
 public interface RefreshTokenRepository {
-    static RefreshTokenRepository get() {
-        return Repositories.get(RefreshTokenRepository.class);
-    }
-
     void insert(Handle tx, String token, String familyId, int userId, String clientId, String scope, Instant expiresAt);
 
     Optional<RefreshToken> findByToken(Handle h, String token);
@@ -44,6 +40,9 @@ public interface RefreshTokenRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements RefreshTokenRepository {
+        @Inject
+        Sql() {}
+
         private static final Duration USED_RETENTION = Duration.ofDays(30);
 
         @Override

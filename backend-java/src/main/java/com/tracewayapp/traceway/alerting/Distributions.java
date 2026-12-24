@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.telemetry.histogram.HistogramPoint;
 import com.tracewayapp.traceway.telemetry.histogram.HistogramSeries;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,23 +18,29 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 /** {@code metric_histogram.go}: a {@code metric_threshold} rule over a metric stored as a distribution. */
+@Singleton
 final class Distributions {
-    private Distributions() {}
-
     /** Clients upload when their page is hidden or every few minutes, so the last minutes are still filling. */
     static final Duration LAG = Duration.ofMinutes(2);
     /** The p95 of three page views is not a p95. */
     private static final int DEFAULT_MIN_COUNT = 10;
     static final Map<String, Double> QUANTILES = Map.of("p50", 0.5, "p75", 0.75, "p90", 0.9, "p95", 0.95, "p99", 0.99);
 
+    private final HistogramReads histogramReads;
+
+    @Inject
+    Distributions(HistogramReads histogramReads) {
+        this.histogramReads = histogramReads;
+    }
+
     /** Null when the metric is not stored as a distribution; its points are read then. */
-    static MetricSeries.Scan scan(MetricSeries.Config cfg, UUID projectId, Instant now) {
+    MetricSeries.Scan scan(MetricSeries.Config cfg, UUID projectId, Instant now) {
         if (cfg.aggregation().equals("last")) {
             return null;
         }
         Instant to = now.minus(LAG);
         Instant from = to.minus(Minutes.of(cfg.lookbackMinutes()));
-        HistogramSeries.Result read = HistogramReads.get().query(new Window(projectId, from, to), cfg.metricName(),
+        HistogramSeries.Result read = histogramReads.query(new Window(projectId, from, to), cfg.metricName(),
                 (int) Math.min(Integer.MAX_VALUE, cfg.lookbackMinutes() + 1L), cfg.tags(), cfg.groupBy(), MetricSeries.MAX_SCANNED);
         Map<String, Histogram> merged = new TreeMap<>();
         read.groups().forEach((key, points) -> {

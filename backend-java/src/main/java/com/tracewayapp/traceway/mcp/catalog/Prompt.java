@@ -3,7 +3,6 @@ package com.tracewayapp.traceway.mcp.catalog;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.text.Knowledge;
-
 import com.tracewayapp.traceway.util.GoQuote;
 import java.util.List;
 import java.util.function.UnaryOperator;

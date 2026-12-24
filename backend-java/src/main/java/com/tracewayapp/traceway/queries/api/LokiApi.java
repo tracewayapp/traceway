@@ -27,6 +27,8 @@ import com.tracewayapp.traceway.queries.promql.labels.LabelsBuilder;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.text.GoDuration;
 import com.tracewayapp.traceway.queries.text.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -42,6 +44,7 @@ import java.util.function.Function;
  * The read side of Grafana Loki's HTTP API over one project's logs, so that Grafana and other LogQL clients can use
  * Traceway as a Loki data source at {@code /api/loki/<projectId>}.
  */
+@Singleton
 public final class LokiApi {
     /** The release whose API this follows. Grafana reads it to decide which features to offer. */
     private static final String VERSION = "3.4.0";
@@ -51,7 +54,12 @@ public final class LokiApi {
     private static final String CATEGORIZE = "categorize-labels";
     private static final int CLIENT_CLOSED_REQUEST = 499;
 
-    private LokiApi() {}
+    private final LogQuery logQuery;
+
+    @Inject
+    LokiApi(LogQuery logQuery) {
+        this.logQuery = logQuery;
+    }
 
     private record Response(String status, Object data) {}
 
@@ -160,7 +168,7 @@ public final class LokiApi {
         return LogQuery.parse(text);
     }
 
-    public static void query(Ctx c) throws BodyErrors.MaxBytesException {
+    public void query(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         Instant at = time(form, "time", Instant.now());
         switch (parse(form)) {
@@ -171,7 +179,7 @@ public final class LokiApi {
         }
     }
 
-    public static void queryRange(Ctx c) throws BodyErrors.MaxBytesException {
+    public void queryRange(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         Range range = Range.of(form, DEFAULT_QUERY_RANGE);
         if (range.length().compareTo(LogQuery.MAX_RANGE) > 0) {
@@ -235,7 +243,7 @@ public final class LokiApi {
         };
     }
 
-    private static void search(Ctx c, QueryForm form, LoggedLines query, Range range) {
+    private void search(Ctx c, QueryForm form, LoggedLines query, Range range) {
         int limit = limit(form);
         boolean forward = isForward(form);
         Duration interval = duration(form, "interval");
@@ -244,7 +252,7 @@ public final class LokiApi {
         try (TracedSpan _ = Monitoring.startSpan("logql log query")) {
             LogsRequest request = new LogsRequest(projectId, query, range.start, range.end, limit, interval, forward,
                 Interruption.after(LogQuery.TIMEOUT));
-            result = ClientWatch.during(c::clientGone, request.interruption(), () -> LogQuery.search(request));
+            result = ClientWatch.during(c::clientGone, request.interruption(), () -> logQuery.search(request));
         }
         boolean categorize = Arrays.stream(c.header("X-Loki-Response-Encoding-Flags").split(","))
             .anyMatch(flag -> com.tracewayapp.traceway.util.GoStrings.trimSpace(flag).equals(CATEGORIZE));
@@ -269,10 +277,10 @@ public final class LokiApi {
         return merged.build();
     }
 
-    private static void measure(Ctx c, MetricRequest request) {
+    private void measure(Ctx c, MetricRequest request) {
         LogMetrics metrics;
         try (TracedSpan _ = Monitoring.startSpan("logql metric query")) {
-            metrics = ClientWatch.during(c::clientGone, request.interruption(), () -> LogQuery.measure(request));
+            metrics = ClientWatch.during(c::clientGone, request.interruption(), () -> logQuery.measure(request));
         }
         QueryValue value = metrics.result().value();
         int returned = switch (value) {
@@ -314,30 +322,30 @@ public final class LokiApi {
             Interruption.after(LogQuery.TIMEOUT));
     }
 
-    public static void labels(Ctx c) throws BodyErrors.MaxBytesException {
-        succeed(c, valid(look(c, LogQuery::labelNames, "query")));
+    public void labels(Ctx c) throws BodyErrors.MaxBytesException {
+        succeed(c, valid(look(c, logQuery::labelNames, "query")));
     }
 
-    public static void labelValues(Ctx c) throws BodyErrors.MaxBytesException {
+    public void labelValues(Ctx c) throws BodyErrors.MaxBytesException {
         String name = c.param("name");
-        succeed(c, valid(look(c, lookup -> LogQuery.labelValues(lookup, name), "query")));
+        succeed(c, valid(look(c, lookup -> logQuery.labelValues(lookup, name), "query")));
     }
 
     private static List<String> valid(List<String> texts) {
         return texts.stream().map(GoStrings::toValidUtf8).toList();
     }
 
-    public static void series(Ctx c) throws BodyErrors.MaxBytesException {
-        succeed(c, look(c, LogQuery::series, "match[]", "match").stream().map(ResultJson::object).toList());
+    public void series(Ctx c) throws BodyErrors.MaxBytesException {
+        succeed(c, look(c, logQuery::series, "match[]", "match").stream().map(ResultJson::object).toList());
     }
 
     /** Estimates what a query reads, which Grafana shows before running it. */
-    public static void indexStats(Ctx c) throws BodyErrors.MaxBytesException {
-        c.json(200, look(c, LogQuery::estimate, "query"));
+    public void indexStats(Ctx c) throws BodyErrors.MaxBytesException {
+        c.json(200, look(c, logQuery::estimate, "query"));
     }
 
-    public static void detectedFields(Ctx c) throws BodyErrors.MaxBytesException {
-        List<DetectedField> fields = look(c, LogQuery::detectedFields, "query");
+    public void detectedFields(Ctx c) throws BodyErrors.MaxBytesException {
+        List<DetectedField> fields = look(c, logQuery::detectedFields, "query");
         c.json(200, GoJson.h("fields", fields, "limit", fields.size()));
     }
 

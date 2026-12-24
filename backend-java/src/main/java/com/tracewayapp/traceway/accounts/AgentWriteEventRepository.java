@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.accounts;
 
+import jakarta.inject.Inject;
 import com.tracewayapp.traceway.accounts.Models.AgentWriteEvent;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -10,10 +10,6 @@ import java.util.List;
 
 /** {@code transactional.AgentWriteEventRepository}: the audit log of agent writes. */
 public interface AgentWriteEventRepository {
-    static AgentWriteEventRepository get() {
-        return Repositories.get(AgentWriteEventRepository.class);
-    }
-
     void insert(Handle tx, AgentWriteEvent e);
 
     record Page(List<AgentWriteEvent> events, int total) {}
@@ -24,6 +20,9 @@ public interface AgentWriteEventRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements AgentWriteEventRepository {
+        @Inject
+        Sql() {}
+
         @Override
         public void insert(Handle tx, AgentWriteEvent e) {
             tx.createUpdate("""

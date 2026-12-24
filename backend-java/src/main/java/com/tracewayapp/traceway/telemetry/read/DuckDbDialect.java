@@ -6,11 +6,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-final class DuckDbDialect implements EmbeddedDialect {
+final class DuckDbDialect extends EmbeddedDialect {
     /** RE2 would take {@code "1."} or {@code " 12"} from a cast, so the text must look like a JSON number first. */
     private static final String CHART_NUMBER = "CASE WHEN regexp_full_match(raw,"
             + " '^-{0,1}(0|[1-9][0-9]*)([.][0-9]+){0,1}([eE][-+]{0,1}[0-9]+){0,1}$')"
             + " AND abs(TRY_CAST(raw AS DOUBLE)) <= 1.7976931348623157e308 THEN TRY_CAST(raw AS DOUBLE) END";
+
+    DuckDbDialect(EmbeddedSql sql) {
+        super(sql);
+    }
 
     /** DuckDB counts buckets of less than a day from 2000-01-03 unless it is told where to start. */
     @Override
@@ -117,13 +121,12 @@ final class DuckDbDialect implements EmbeddedDialect {
 
     @Override
     public List<ChartStats> chartStats(Sql values) {
-        return Sql.of("""
+        return sql.list(Sql.of("""
                 SELECT bucket, COUNT(*) AS present, COUNT(v) AS numeric, COUNT(CASE WHEN v = floor(v) THEN 1 END) AS integral,
                     COALESCE(SUM(v), 0) AS sum, COALESCE(MIN(v), 0) AS min, COALESCE(MAX(v), 0) AS max,
                     COALESCE(quantile_cont(v, 0.5), 0) AS p50, COALESCE(quantile_cont(v, 0.95), 0) AS p95,
                     COALESCE(quantile_cont(v, 0.99), 0) AS p99
-                FROM (""").add(values).add(") AS chart GROUP BY bucket")
-                .list(row -> new ChartStats(row.number("bucket"), row.number("present"), row.number("numeric"),
+                FROM (""").add(values).add(") AS chart GROUP BY bucket"), row -> new ChartStats(row.number("bucket"), row.number("present"), row.number("numeric"),
                         row.number("integral"), row.decimal("sum"), row.decimal("min"), row.decimal("max"), row.decimal("p50"),
                         row.decimal("p95"), row.decimal("p99")));
     }
@@ -133,14 +136,14 @@ final class DuckDbDialect implements EmbeddedDialect {
     public <T> Page<T> page(String spans, String columns, Sql counted, Sql source, String order, Page.Request page,
             Sql.Mapper<T> mapper) {
         long[] total = {0};
-        List<T> rows = EmbeddedDialect.step(spans, "fetch_and_count", () -> Sql.of("SELECT " + columns
-                + ", COUNT(*) OVER () AS total").add(source).add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset())
-                .list(row -> {
+        List<T> rows = EmbeddedDialect.step(spans, "fetch_and_count", () -> sql.list(Sql.of("SELECT " + columns
+                + ", COUNT(*) OVER () AS total").add(source).add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page
+                .offset()), row -> {
                     total[0] = row.number("total");
                     return mapper.map(row);
                 }));
         return new Page<>(rows, rows.isEmpty() && page.number() > 1
-                ? EmbeddedDialect.step(spans, "count", () -> Sql.of("SELECT COUNT(*)").add(counted).number()) : total[0]);
+                ? EmbeddedDialect.step(spans, "count", () -> sql.number(Sql.of("SELECT COUNT(*)").add(counted))) : total[0]);
     }
 
     @Override
@@ -149,7 +152,8 @@ final class DuckDbDialect implements EmbeddedDialect {
         for (int i = 0; i < quantiles.length; i++) {
             query.add((i == 0 ? "" : ", ") + "quantile_cont(duration, " + quantiles[i] + ") AS q" + i);
         }
-        return query.add(" FROM (").add(rows).add(") AS durations" + (keys.isEmpty() ? "" : " GROUP BY " + keys)).read(result -> {
+        return sql.read(query.add(" FROM (").add(rows).add(") AS durations" + (keys.isEmpty() ? "" : " GROUP BY " + keys)),
+                result -> {
             Row row = new Row(result);
             Map<K, double[]> percentiles = new HashMap<>();
             while (result.next()) {

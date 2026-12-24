@@ -2,15 +2,22 @@ package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationChannel;
 import com.tracewayapp.traceway.db.Rows;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 final class SqlNotificationChannelRepository implements NotificationChannelRepository {
     private static final String SELECT = "SELECT id, project_id, name, channel_type, config, enabled, created_by, created_at,"
             + " updated_at FROM notification_channels ";
+
+    @Inject
+    SqlNotificationChannelRepository() {
+}
 
     @Override
     public List<NotificationChannel> findByProject(Handle tx, UUID projectId) {

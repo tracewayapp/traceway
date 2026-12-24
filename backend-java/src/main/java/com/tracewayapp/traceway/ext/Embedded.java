@@ -129,7 +129,7 @@ public final class Embedded {
         Log.setEnabled(logging);
         Map<String, String> settings = settings();
         return new Traceway(Server.embedded(new Config(storage, name -> setting(settings, name)),
-                () -> Seed.run(user, projects, settings.get("APP_BASE_URL")), List.of(Traceway.module(extensions))));
+                seed -> seed.run(user, projects, settings.get("APP_BASE_URL")), Extensions.of(extensions)));
     }
 
     private static String setting(Map<String, String> settings, String name) {

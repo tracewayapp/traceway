@@ -47,6 +47,9 @@ final class Executor {
         }
     }
 
+    private final Db db;
+    private final CheckRunRepository checkRunRepository;
+    private final SyntheticCheckRepository syntheticCheckRepository;
     final String owner = "backend:" + UUID.randomUUID();
     private final Map<String, Probe> probes;
     private final RunFinisher finisher;
@@ -57,7 +60,11 @@ final class Executor {
     private boolean hasClaimed;
     private volatile boolean stopping;
 
-    Executor(Map<String, Probe> probes, RunFinisher finisher, Runnable wake) {
+    Executor(Db db, CheckRunRepository checkRunRepository, SyntheticCheckRepository syntheticCheckRepository, Map<String,
+            Probe> probes, RunFinisher finisher, Runnable wake) {
+        this.db = db;
+        this.checkRunRepository = checkRunRepository;
+        this.syntheticCheckRepository = syntheticCheckRepository;
         this.probes = probes;
         this.finisher = finisher;
         this.wake = wake;
@@ -115,7 +122,7 @@ final class Executor {
         }
         Batch batch = Batch.NONE;
         try {
-            batch = Db.transaction(tx -> claim(tx, now, types));
+            batch = db.transaction(tx -> claim(tx, now, types));
             return batch;
         } catch (RuntimeException e) {
             if (stopping) {
@@ -138,7 +145,7 @@ final class Executor {
     }
 
     private Batch claim(Handle tx, Instant now, Set<String> types) {
-        List<CheckRun> waiting = CheckRunRepository.get().findClaimable(tx, types, now, CLAIM_BATCH);
+        List<CheckRun> waiting = checkRunRepository.findClaimable(tx, types, now, CLAIM_BATCH);
         List<Claimed> won = new ArrayList<>();
         for (CheckRun run : waiting) {
             if (stopping) {
@@ -147,10 +154,10 @@ final class Executor {
             synchronized (this) {
                 hasClaimed = true;
             }
-            if (!CheckRunRepository.get().claim(tx, run.id(), owner, now)) {
+            if (!checkRunRepository.claim(tx, run.id(), owner, now)) {
                 continue;
             }
-            SyntheticCheckRepository.get().findById(tx, run.checkId()).ifPresent(check -> won.add(new Claimed(run, check)));
+            syntheticCheckRepository.findById(tx, run.checkId()).ifPresent(check -> won.add(new Claimed(run, check)));
         }
         return new Batch(won, waiting.size() == CLAIM_BATCH);
     }
@@ -176,7 +183,7 @@ final class Executor {
     /** False when the run must not be executed: its claim is gone, or it could not be protected from a second run. */
     private boolean closePickupWindow(CheckRun run) {
         try {
-            return Db.main().withHandle(h -> CheckRunRepository.get().closePickupWindow(h, run.id(), owner));
+            return db.main().withHandle(h -> checkRunRepository.closePickupWindow(h, run.id(), owner));
         } catch (RuntimeException e) {
             if (!stopping) {
                 Log.error("protect synthetic run " + run.id() + " from replay", e);
@@ -252,8 +259,8 @@ final class Executor {
     private void release(long deadline) {
         Thread release = Thread.ofVirtual().start(() -> {
             try {
-                Db.main().inTransaction(tx -> {
-                    CheckRunRepository.get().releaseClaimedBy(tx, owner, Instant.now(), timeLeft(deadline));
+                db.main().inTransaction(tx -> {
+                    checkRunRepository.releaseClaimedBy(tx, owner, Instant.now(), timeLeft(deadline));
                     return timeLeft(deadline);
                 });
             } catch (RuntimeException e) {

@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.mcp.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.json.GoJson;
-
 import com.tracewayapp.traceway.util.GoStrings;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

@@ -3,26 +3,34 @@ package com.tracewayapp.traceway.ops;
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.auth.ServiceAuth;
-import com.tracewayapp.traceway.config.Storage;
-import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Router;
-import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.client.ClientMetrics;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.ops.health.HealthDeepController;
-import com.tracewayapp.traceway.ops.moveover.ClickHouseLegacyRepository;
-import com.tracewayapp.traceway.ops.moveover.EmbeddedLegacyRepository;
-import com.tracewayapp.traceway.ops.moveover.LegacyRepository;
-import com.tracewayapp.traceway.ops.report.IngestTelemetry;
 import com.tracewayapp.traceway.ops.report.Reporters;
 import com.tracewayapp.traceway.ops.retention.Retention;
-import com.tracewayapp.traceway.slo.Slos;
+import com.tracewayapp.traceway.slo.SloWorker;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 /** Runs the server: its health for operators, its metrics about itself, and the upkeep of its databases and files. */
+@Singleton
 public final class OpsModule implements Module {
-    private Reporters reporters;
-    private Retention retention;
+    private final ClientMetrics clientMetrics;
+    private final SloWorker sloWorker;
+    private final Reporters reporters;
+    private final Retention retention;
+    private final HealthDeepController healthDeepController;
+
+    @Inject
+    OpsModule(ClientMetrics clientMetrics, SloWorker sloWorker, Reporters reporters, Retention retention,
+            HealthDeepController healthDeepController) {
+        this.clientMetrics = clientMetrics;
+        this.sloWorker = sloWorker;
+        this.reporters = reporters;
+        this.retention = retention;
+        this.healthDeepController = healthDeepController;
+    }
 
     @Override
     public String name() {
@@ -31,35 +39,25 @@ public final class OpsModule implements Module {
 
     @Override
     public void init(App app) {
-        ClientMetrics.countInstancesWith(Slos::instances);
-        IngestMetrics.install(new IngestTelemetry());
-        if (Db.storage() != Storage.PGCH) {
-            Repositories.register(LegacyRepository.class, new EmbeddedLegacyRepository());
-        } else {
-            Repositories.register(LegacyRepository.class, new ClickHouseLegacyRepository());
-        }
+        clientMetrics.countInstancesWith(sloWorker::instances);
     }
 
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
-        api.get("/health/deep", ServiceAuth.useHealthDeepToken(app.config()), HealthDeepController::get);
+        api.get("/health/deep", ServiceAuth.useHealthDeepToken(app.config()), healthDeepController::get);
     }
 
     @Override
     public void start(App app) {
         if (Monitoring.enabled()) {
-            reporters = Reporters.start();
+            reporters.start();
         }
-        retention = Retention.start(app.config());
+        retention.start();
     }
 
     @Override
     public void stop(App app) {
-        if (reporters != null) {
-            reporters.close();
-        }
-        if (retention != null) {
-            retention.close();
-        }
+        reporters.close();
+        retention.close();
     }
 }

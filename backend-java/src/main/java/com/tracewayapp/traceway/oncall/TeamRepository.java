@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.oncall;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.oncall.OncallModels.ProjectTeam;
 import com.tracewayapp.traceway.oncall.OncallModels.Team;
 import com.tracewayapp.traceway.oncall.OncallModels.TeamMemberWithUser;
@@ -12,10 +11,6 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 public interface TeamRepository {
-    static TeamRepository get() {
-        return Repositories.get(TeamRepository.class);
-    }
-
     Optional<Team> findById(Handle tx, int id);
 
     Optional<Team> findByName(Handle tx, int organizationId, String name);

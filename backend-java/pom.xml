@@ -19,9 +19,15 @@
     <opentelemetry.version>1.69.1</opentelemetry.version>
     <junit.version>6.1.3</junit.version>
     <main.class>com.tracewayapp.traceway.Main</main.class>
+    <dagger.version>2.59.1</dagger.version>
   </properties>
 
   <dependencies>
+    <dependency>
+      <groupId>com.google.dagger</groupId>
+      <artifactId>dagger</artifactId>
+      <version>${dagger.version}</version>
+    </dependency>
     <dependency>
       <groupId>org.eclipse.jetty</groupId>
       <artifactId>jetty-server</artifactId>
@@ -201,6 +207,13 @@
           <compilerArgs>
             <arg>-parameters</arg>
           </compilerArgs>
+          <annotationProcessorPaths>
+            <path>
+              <groupId>com.google.dagger</groupId>
+              <artifactId>dagger-compiler</artifactId>
+              <version>${dagger.version}</version>
+            </path>
+          </annotationProcessorPaths>
         </configuration>
       </plugin>
       <plugin>

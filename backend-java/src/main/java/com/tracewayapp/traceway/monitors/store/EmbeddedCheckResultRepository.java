@@ -1,12 +1,13 @@
 package com.tracewayapp.traceway.monitors.store;
 
-import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
 import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
 import com.tracewayapp.traceway.telemetry.store.RowWriter;
 import com.tracewayapp.traceway.telemetry.store.TableRows;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -16,6 +17,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.statement.SqlStatement;
 
 /** The run history in an embedded telemetry database. */
+@Singleton
 public final class EmbeddedCheckResultRepository implements CheckResultRepository {
     private static final String IN_RANGE = " FROM check_results WHERE project_id = :project_id AND recorded_at >= :from AND recorded_at <= :to";
 
@@ -25,20 +27,25 @@ public final class EmbeddedCheckResultRepository implements CheckResultRepositor
                 r.projectId(), r.checkId(), r.runId(), r.checkType(), r.recordedAt(), r.executedAt(), r.status(), r.latencyMs(),
                 r.statusCode(), r.errorMessage(), r.executedBy(), r.screenshotKey(), r.outputKey(), r.tlsDaysRemaining()});
 
+    private final Db db;
+    private final RowWriter rowWriter;
     private final EmbeddedDialect dialect;
 
-    public EmbeddedCheckResultRepository(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedCheckResultRepository(Db db, RowWriter rowWriter, EmbeddedDialect dialect) {
+        this.db = db;
+        this.rowWriter = rowWriter;
         this.dialect = dialect;
     }
 
     /** Only SQLite makes a writer wait for another one, and only its statements take a limit. */
     @Override
     public void insert(CheckResult r, Duration limit) {
-        if (Db.telemetry().dialect() == Dialect.DUCKDB) {
-            RowWriter.of(Storage.DUCKDB).writeAll(ROWS, List.of(r));
+        if (db.telemetry().dialect() == Dialect.DUCKDB) {
+            rowWriter.writeAll(ROWS, List.of(r));
             return;
         }
-        Db.telemetry().withHandle(h -> h.createUpdate("""
+        db.telemetry().withHandle(h -> h.createUpdate("""
                         INSERT INTO check_results (project_id, check_id, run_id, check_type, recorded_at, executed_at, status, latency_ms,
                             status_code, error_message, executed_by, screenshot_key, output_key, tls_days_remaining)
                         VALUES (:project_id, :check_id, :run_id, :check_type, :recorded_at, :executed_at, :status, :latency_ms,
@@ -60,7 +67,7 @@ public final class EmbeddedCheckResultRepository implements CheckResultRepositor
     @Override
     public Page findByCheck(UUID projectId, int checkId, Instant from, Instant to, String status, int page, int pageSize) {
         String where = IN_RANGE + " AND check_id = :check_id" + (status.isEmpty() ? "" : " AND status = :status");
-        return Db.telemetry().withHandle(h -> {
+        return db.telemetry().withHandle(h -> {
             var count = inRange(h.createQuery("SELECT COUNT(*)" + where), projectId, from, to).bind("check_id", checkId);
             var rows = inRange(h.createQuery("""
                     SELECT run_id, check_type, recorded_at, executed_at, status, latency_ms, status_code, error_message,
@@ -78,7 +85,7 @@ public final class EmbeddedCheckResultRepository implements CheckResultRepositor
     @Override
     public Map<Integer, CheckResult.Aggregates> aggregatesByProject(UUID projectId, Instant from, Instant to) {
         Map<Integer, CheckResult.Aggregates> out = new HashMap<>();
-        Db.telemetry().withHandle(h -> inRange(h.createQuery("""
+        db.telemetry().withHandle(h -> inRange(h.createQuery("""
                 SELECT check_id, COUNT(*) AS total,
                     SUM(CASE WHEN status = 'up' THEN 1 ELSE 0 END) AS up,
                     SUM(CASE WHEN status = 'down' THEN 1 ELSE 0 END) AS down,
@@ -92,7 +99,7 @@ public final class EmbeddedCheckResultRepository implements CheckResultRepositor
 
     @Override
     public List<CheckResult.SeriesPoint> seriesByCheck(UUID projectId, int checkId, Instant from, Instant to, int intervalMinutes) {
-        return Db.telemetry().withHandle(h -> inRange(h.createQuery("SELECT "
+        return db.telemetry().withHandle(h -> inRange(h.createQuery("SELECT "
                 + dialect.bucket("recorded_at", intervalMinutes * 60L) + """
                 \sAS bucket, COUNT(*) AS total,
                     SUM(CASE WHEN status = 'up' THEN 1 ELSE 0 END) AS up,

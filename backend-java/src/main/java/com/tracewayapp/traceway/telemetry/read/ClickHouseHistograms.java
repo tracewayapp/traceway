@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.telemetry.read;
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.store.HistogramDimensions;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -15,12 +17,18 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /** Merges the rows of metric_histograms, or of its rollups per hour and day, in ClickHouse. */
+@Singleton
 public final class ClickHouseHistograms {
     /** How long the tables keep their rows, less a margin for parts the TTL has yet to drop. */
     private static final Duration MINUTE_TTL = Duration.ofDays(7);
     private static final Duration HOUR_TTL = Duration.ofDays(90);
 
-    private ClickHouseHistograms() {}
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseHistograms(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
 
     /** Merges the histograms of each group and interval of a read. */
     public interface Collector {
@@ -58,7 +66,7 @@ public final class ClickHouseHistograms {
      * Nearly every read has fewer groups than it may, so the plain query runs first. Only one that comes back with more is
      * repeated for the busiest groups: cut off by key, a breakdown would show the first pages of the alphabet.
      */
-    public static <C extends Collector> C collect(Query query, Supplier<C> collectors) {
+    public <C extends Collector> C collect(Query query, Supplier<C> collectors) {
         C collector = collectors.get();
         int groups = read(query, false, collector);
         if (query.groupBy().isEmpty() || query.maxGroups() <= 0 || groups <= query.maxGroups()) {
@@ -69,7 +77,7 @@ public final class ClickHouseHistograms {
         return busiest;
     }
 
-    private static int read(Query query, boolean busiest, Collector collector) {
+    private int read(Query query, boolean busiest, Collector collector) {
         List<Sql> dimensions = query.groupBy().stream().map(ClickHouseHistograms::dimension).toList();
         int keys = dimensions.size();
         Table table = table(query.window().from(), query.window().to());
@@ -88,7 +96,7 @@ public final class ClickHouseHistograms {
         String groups = keys == 0 ? "bucket" : aliases("g", keys) + ", bucket";
         sql.add(" GROUP BY " + groups + " ORDER BY " + groups)
                 .addIf(keys > 0 && query.maxGroups() > 0, " LIMIT ?", (query.maxGroups() + 1) * MetricReads.MAX_BUCKETS);
-        return ClickHouseSql.read(sql, rows -> {
+        return clickHouseSql.read(sql, rows -> {
             Set<List<String>> seen = new HashSet<>();
             while (rows.next()) {
                 List<String> values = new ArrayList<>(keys);

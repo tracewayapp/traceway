@@ -26,9 +26,10 @@ class ReadDeadlineTest {
         this.storage = storage;
     }
 
-    private static List<Long> count(long rows) {
-        return Sql.of("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) SELECT COUNT(*) AS c FROM n", rows)
-                .list(row -> row.number("c"));
+    private static List<Long> count(TelemetryDatabase database, long rows) {
+        return database.parts.get(EmbeddedSql.class).list(
+                Sql.of("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) SELECT COUNT(*) AS c FROM n", rows),
+                row -> row.number("c"));
     }
 
     /** Interrupted more often than the pool has connections: each has to come back, or a later read would wait for good. */
@@ -38,10 +39,10 @@ class ReadDeadlineTest {
             assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
                 for (int i = 0; i < 12; i++) {
                     assertThrows(DeadlineExceededException.class,
-                            () -> ReadDeadline.within(Duration.ofMillis(50), () -> count(1_000_000_000_000L)));
+                            () -> ReadDeadline.within(Duration.ofMillis(50), () -> count(database, 1_000_000_000_000L)));
                 }
-                assertEquals(List.of(5L), ReadDeadline.within(Duration.ofSeconds(5), () -> count(5)));
-                assertEquals(List.of(5L), count(5));
+                assertEquals(List.of(5L), ReadDeadline.within(Duration.ofSeconds(5), () -> count(database, 5)));
+                assertEquals(List.of(5L), count(database, 5));
             });
         }
     }
@@ -51,7 +52,7 @@ class ReadDeadlineTest {
         try (TelemetryDatabase database = new TelemetryDatabase(dir, storage)) {
             assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertThrows(DeadlineExceededException.class,
                     () -> ReadDeadline.within(Duration.ofMillis(100),
-                            () -> ReadDeadline.within(Duration.ofMinutes(5), () -> count(1_000_000_000_000L)))));
+                            () -> ReadDeadline.within(Duration.ofMinutes(5), () -> count(database, 1_000_000_000_000L)))));
         }
     }
 
@@ -74,9 +75,9 @@ class ReadDeadlineTest {
     void aCanceledQueryStopsItsStatement(@TempDir Path dir) {
         try (TelemetryDatabase database = new TelemetryDatabase(dir, storage)) {
             assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
-                assertCanceled(() -> count(1_000_000_000_000L));
-                assertCanceled(() -> ReadDeadline.within(Duration.ofMinutes(5), () -> count(1_000_000_000_000L)));
-                assertEquals(List.of(5L), count(5));
+                assertCanceled(() -> count(database, 1_000_000_000_000L));
+                assertCanceled(() -> ReadDeadline.within(Duration.ofMinutes(5), () -> count(database, 1_000_000_000_000L)));
+                assertEquals(List.of(5L), count(database, 5));
             });
         }
     }

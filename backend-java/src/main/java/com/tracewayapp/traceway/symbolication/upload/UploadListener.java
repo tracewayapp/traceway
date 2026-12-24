@@ -2,23 +2,12 @@ package com.tracewayapp.traceway.symbolication.upload;
 
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Told about every symbol file an upload stored, so the symbolicator drops what it had cached or built from the file it
  * replaces. The default does nothing.
  */
 public interface UploadListener {
-    AtomicReference<UploadListener> INSTALLED = new AtomicReference<>(new UploadListener() {});
-
-    static UploadListener get() {
-        return INSTALLED.get();
-    }
-
-    static void install(UploadListener listener) {
-        INSTALLED.set(listener);
-    }
-
     /** {@code InvalidateSourceMap}: a map or bundle was written under {@code name} (a file name or a debug id alias). */
     default void sourceMapStored(UUID projectId, String name) {}
 

@@ -8,6 +8,8 @@ import com.tracewayapp.traceway.dashboards.DashboardRepository;
 import com.tracewayapp.traceway.dashboards.Definitions;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.util.GoFormat;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,10 +22,16 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** Turns the widget groups of early releases, which belonged to one project, into dashboards of its organization. */
+@Singleton
 final class WidgetGroups {
     private static final int MAX_NAME_LENGTH = 100;
 
-    private WidgetGroups() {}
+    private final DashboardRepository dashboardRepository;
+
+    @Inject
+    WidgetGroups(DashboardRepository dashboardRepository) {
+        this.dashboardRepository = dashboardRepository;
+    }
 
     record Group(int id, UUID projectId, String name, String description, Integer createdBy, Instant createdAt,
                  Instant updatedAt, int organizationId, String projectName) {}
@@ -32,7 +40,7 @@ final class WidgetGroups {
 
     record Star(int widgetId, int position, int colSpan, String size, Instant createdAt) {}
 
-    static int convert(Handle tx) {
+    int convert(Handle tx) {
         if (count(tx, "SELECT COUNT(*) FROM dashboards") > 0) {
             return 0;
         }
@@ -65,7 +73,7 @@ final class WidgetGroups {
         return tx.createQuery(query).mapTo(Integer.class).one();
     }
 
-    private static void convert(Handle tx, Group group, String name, int position) {
+    private void convert(Handle tx, Group group, String name, int position) {
         List<GroupWidget> stored = tx.createQuery("""
                         SELECT id, title, widget_type, config FROM widget_group_widgets
                         WHERE widget_group_id = :group ORDER BY position ASC""")
@@ -78,7 +86,7 @@ final class WidgetGroups {
             boolean empty = w.config == null || w.config.isEmpty();
             widgets.add(new Widget(id, w.title, w.widgetType, empty ? RawJson.EMPTY_OBJECT : new RawJson(w.config)));
         }
-        DashboardRepository dashboards = DashboardRepository.get();
+        DashboardRepository dashboards = dashboardRepository;
         int dashboardId = dashboards.create(tx, new Dashboard(0, group.organizationId, name, group.description,
                 Definitions.write(widgets), null, group.createdBy, group.createdAt, group.updatedAt));
         dashboards.assign(tx, group.projectId, dashboardId, position, group.createdAt);

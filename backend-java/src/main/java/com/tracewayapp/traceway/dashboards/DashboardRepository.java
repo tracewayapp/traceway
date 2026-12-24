@@ -4,7 +4,6 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.Dashboard;
 import com.tracewayapp.traceway.dashboards.DashboardModels.DashboardAssignment;
 import com.tracewayapp.traceway.dashboards.DashboardModels.ProjectDashboard;
 import com.tracewayapp.traceway.dashboards.DashboardModels.StarredWidget;
-import com.tracewayapp.traceway.db.Repositories;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -13,10 +12,6 @@ import org.jdbi.v3.core.Handle;
 
 /** Dashboards, the projects that show them, and the widgets starred for a project's home page. */
 public interface DashboardRepository {
-    static DashboardRepository get() {
-        return Repositories.get(DashboardRepository.class);
-    }
-
     Optional<Dashboard> findById(Handle tx, int id);
 
     /** The dashboard, when the project shows it. */

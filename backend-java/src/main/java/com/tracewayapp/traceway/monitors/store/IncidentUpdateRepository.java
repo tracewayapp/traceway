@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.monitors.store;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.monitors.model.IncidentUpdate;
 import org.jdbi.v3.core.Handle;
 
@@ -10,10 +9,6 @@ import java.util.Optional;
 
 /** {@code incident_updates}, the public timeline of an incident. */
 public interface IncidentUpdateRepository {
-    static IncidentUpdateRepository get() {
-        return Repositories.get(IncidentUpdateRepository.class);
-    }
-
     int create(Handle tx, IncidentUpdate update);
 
     /** Newest first. */

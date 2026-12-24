@@ -1,13 +1,16 @@
 package com.tracewayapp.traceway.monitors.engine;
 
 import com.sun.net.httpserver.HttpServer;
-import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.monitors.MonitorDatabase;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings.BrowserMode;
 import com.tracewayapp.traceway.monitors.model.CheckRun;
 import com.tracewayapp.traceway.monitors.model.SyntheticCheck;
 import com.tracewayapp.traceway.monitors.store.CheckIncidentRepository;
+import com.tracewayapp.traceway.monitors.store.CheckResultRepository;
 import com.tracewayapp.traceway.monitors.store.CheckRunRepository;
+import com.tracewayapp.traceway.monitors.store.IncidentUpdateRepository;
+import com.tracewayapp.traceway.monitors.store.SyntheticCheckRepository;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,15 +55,20 @@ class MonitorEngineTest {
     private static final Duration LONG = Duration.ofSeconds(5);
 
     private final Instant now = Instant.now();
-    private final RunFinisher quiet = new RunFinisher((tx, transition) -> null);
-    private final Scheduler scheduler = new Scheduler(BrowserMode.OFF, () -> { });
+    private final Artifacts artifacts = new Artifacts();
+    private RunFinisher quiet;
+    private Scheduler scheduler;
     private MonitorDatabase db;
+    private Parts parts;
     private HttpServer server;
 
     @BeforeEach
     void open(@TempDir Path dir) throws IOException {
         db = new MonitorDatabase(dir);
-        ObjectStore.install(new Artifacts());
+        parts = db.parts;
+        parts.with(ObjectStore.class, artifacts);
+        quiet = finisher((tx, transition) -> null);
+        scheduler = scheduler(BrowserMode.OFF);
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.setExecutor(task -> Thread.ofVirtual().start(task));
         server.start();
@@ -88,7 +96,7 @@ class MonitorEngineTest {
     @Test
     void neverQueuesPausedChecks() {
         SyntheticCheck check = http(NOWHERE, 60, now.minusSeconds(60));
-        Db.transaction(tx -> tx.execute("UPDATE synthetic_checks SET enabled = 0 WHERE id = ?", check.id()));
+        db.db.transaction(tx -> tx.execute("UPDATE synthetic_checks SET enabled = 0 WHERE id = ?", check.id()));
         scheduler.tick(now);
         assertEquals(List.of(), db.runs());
     }
@@ -99,7 +107,7 @@ class MonitorEngineTest {
         scheduler.tick(now);
         assertEquals(List.of(), db.runs());
         assertEquals(now.plusSeconds(60), db.reload(check).nextRunAt());
-        new Scheduler(BrowserMode.REMOTE, () -> { }).tick(now.plusSeconds(61));
+        scheduler(BrowserMode.REMOTE).tick(now.plusSeconds(61));
         assertEquals("browser", onlyRun().checkType());
     }
 
@@ -141,7 +149,7 @@ class MonitorEngineTest {
             exchange.close();
         });
         List<String> transitions = new ArrayList<>();
-        RunFinisher finisher = new RunFinisher((tx, t) -> {
+        RunFinisher finisher = finisher((tx, t) -> {
             transitions.add(t.toString());
             return null;
         });
@@ -162,10 +170,10 @@ class MonitorEngineTest {
         assertEquals(2, transitions.size(), transitions::toString);
         assertEquals(5, db.results(check).size());
         assertEquals("status code 500", db.results(check).getLast().errorMessage());
-        List<?> incidents = Db.transaction(tx -> tx.createQuery("SELECT resolved_at FROM check_incidents").mapToMap().list());
+        List<?> incidents = db.db.transaction(tx -> tx.createQuery("SELECT resolved_at FROM check_incidents").mapToMap().list());
         assertEquals(1, incidents.size());
-        assertTrue(Db.transaction(tx -> CheckIncidentRepository.get().findOpenByCheck(tx, check.id())).isEmpty());
-        assertEquals(List.of("investigating", "resolved"), Db.transaction(tx -> tx.createQuery(
+        assertTrue(db.db.transaction(tx -> parts.get(CheckIncidentRepository.class).findOpenByCheck(tx, check.id())).isEmpty());
+        assertEquals(List.of("investigating", "resolved"), db.db.transaction(tx -> tx.createQuery(
                 "SELECT status FROM incident_updates ORDER BY id").mapTo(String.class).list()));
     }
 
@@ -174,20 +182,18 @@ class MonitorEngineTest {
         SyntheticCheck check = http(NOWHERE, 60, now.plusSeconds(3600));
         CheckRun run = db.enqueue(check, now, now.plusSeconds(60));
         db.claim(run, "owner-a", now);
-        Artifacts store = new Artifacts();
-        store.beforeWrite = () -> assertEquals(1, db.results(check).size(), "the history row comes before the artifacts");
-        ObjectStore.install(store);
+        artifacts.beforeWrite = () -> assertEquals(1, db.results(check).size(), "the history row comes before the artifacts");
         Outcome down = new Outcome(ProbeResult.down(1, "boom").withArtifacts(new byte[]{1, 2}, "output"), "owner-a", now);
 
         assertFalse(quiet.finish(run, "owner-b", down));
         assertEquals("unknown", db.reload(check).currentStatus());
         assertEquals(List.of(), db.results(check));
         assertEquals(1, db.runs().size());
-        assertEquals(Map.of(), store.objects);
+        assertEquals(Map.of(), artifacts.objects);
 
         assertTrue(quiet.finish(run, "owner-a", down));
-        assertArrayEquals(new byte[]{1, 2}, store.read(onlyResult(check).screenshotKey()));
-        assertEquals("output", new String(store.read(onlyResult(check).outputKey()), StandardCharsets.UTF_8));
+        assertArrayEquals(new byte[]{1, 2}, artifacts.read(onlyResult(check).screenshotKey()));
+        assertEquals("output", new String(artifacts.read(onlyResult(check).outputKey()), StandardCharsets.UTF_8));
         assertEquals(List.of(), db.runs());
     }
 
@@ -198,7 +204,7 @@ class MonitorEngineTest {
         db.claim(run, "owner", now);
         AtomicBoolean fails = new AtomicBoolean(true);
         AtomicInteger afterCommit = new AtomicInteger();
-        RunFinisher finisher = new RunFinisher((tx, transition) -> {
+        RunFinisher finisher = finisher((tx, transition) -> {
             if (fails.get()) {
                 throw new IOException("main DB unavailable");
             }
@@ -395,8 +401,24 @@ class MonitorEngineTest {
         }
     }
 
-    private static Executor executor(RunFinisher finisher) {
-        return new Executor(Map.of("http", new HttpProbe(true), "tcp", new TcpProbe(true)), finisher, () -> { });
+    private Scheduler scheduler(BrowserMode browsers) {
+        return new Scheduler(db.db, parts.get(CheckResultRepository.class), parts.get(CheckRunRepository.class),
+                parts.get(SyntheticCheckRepository.class), browsers, () -> { });
+    }
+
+    private RunFinisher finisher(RunFinisher.TransitionWriter alerts) {
+        return finisher(parts, alerts);
+    }
+
+    static RunFinisher finisher(Parts parts, RunFinisher.TransitionWriter alerts) {
+        return new RunFinisher(parts.db(), parts.get(SyntheticCheckRepository.class), parts.get(CheckRunRepository.class),
+                parts.get(CheckIncidentRepository.class), parts.get(IncidentUpdateRepository.class), parts.get(CheckResultRepository.class),
+                parts.get(ObjectStore.class), alerts);
+    }
+
+    private Executor executor(RunFinisher finisher) {
+        return new Executor(db.db, parts.get(CheckRunRepository.class), parts.get(SyntheticCheckRepository.class),
+                Map.of("http", new HttpProbe(true), "tcp", new TcpProbe(true)), finisher, () -> { });
     }
 
     private static CompletableFuture<Void> async(Runnable task) {
@@ -445,8 +467,8 @@ class MonitorEngineTest {
     }
 
     private void pause(SyntheticCheck check) {
-        Db.transaction(tx -> {
-            CheckRunRepository.get().pauseCheck(tx, check.id());
+        db.db.transaction(tx -> {
+            parts.get(CheckRunRepository.class).pauseCheck(tx, check.id());
             return null;
         });
     }

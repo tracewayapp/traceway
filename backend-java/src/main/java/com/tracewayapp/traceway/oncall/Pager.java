@@ -13,17 +13,38 @@ import com.tracewayapp.traceway.oncall.OncallModels.Page;
 import com.tracewayapp.traceway.outbox.Outbox;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.util.GoQuote;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.List;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** Opens, acknowledges and resolves on-call pages. The {@link Escalator} does all notifying. */
+@Singleton
 public final class Pager {
-    private Pager() {}
+    private final Db db;
+    private final Escalator escalator;
+    private final PageRepository pageRepository;
+    private final EscalationPolicyRepository escalationPolicyRepository;
+    private final ProjectRepository projectRepository;
+    private final AlertHooks alertHooks;
+    private final Outbox outbox;
+
+    @Inject
+    Pager(Db db, Escalator escalator, PageRepository pageRepository, EscalationPolicyRepository escalationPolicyRepository,
+            ProjectRepository projectRepository, AlertHooks alertHooks, Outbox outbox) {
+        this.db = db;
+        this.escalator = escalator;
+        this.pageRepository = pageRepository;
+        this.escalationPolicyRepository = escalationPolicyRepository;
+        this.projectRepository = projectRepository;
+        this.alertHooks = alertHooks;
+        this.outbox = outbox;
+    }
 
     private record Opening(String issueHash, int policyId, UUID projectId, Integer ruleId, String ruleName, String ruleType,
                            String subject, String body, String url, String severity, String dedupKey) {}
@@ -39,12 +60,12 @@ public final class Pager {
     }
 
     /** Opens the page of a rule on an escalation channel; false when it joined one that is still unresolved. */
-    public static boolean openPage(RawJson channelConfig, NotificationRuleWithChannel rule, NotificationMessage msg) throws Exception {
+    public boolean openPage(RawJson channelConfig, NotificationRuleWithChannel rule, NotificationMessage msg) throws Exception {
         return open(opening(channelConfig, rule, msg));
     }
 
     /** Opens a rule's page, or resolves it for a recovery, in the caller's transaction. Wake the escalator after it. */
-    public static boolean applyRulePage(Handle tx, RawJson channelConfig, NotificationRuleWithChannel rule,
+    public boolean applyRulePage(Handle tx, RawJson channelConfig, NotificationRuleWithChannel rule,
                                         NotificationMessage msg) throws Exception {
         return msg.recovered() ? resolveRulePage(tx, rule.id(), msg.dedupToken())
                 : open(tx, opening(channelConfig, rule, msg));
@@ -60,43 +81,43 @@ public final class Pager {
     }
 
     /** Opens a real page for the channel test button; false when the previous test page is still unresolved. */
-    public static boolean openTestPage(int policyId, UUID projectId, int channelId, String channelName) throws Exception {
+    public boolean openTestPage(int policyId, UUID projectId, int channelId, String channelName) throws Exception {
         return open(new Opening("", policyId, projectId, null, "Channel test", "test",
                 "Test page from channel " + GoQuote.quote(channelName),
                 "This is a test page sent from the escalation channel test button. Acknowledge or resolve it from the On-Call page.",
                 "", NotificationMessage.INFO, "test|channel:" + channelId));
     }
 
-    private static boolean open(Opening o) throws Exception {
+    private boolean open(Opening o) throws Exception {
         boolean opened;
         try {
-            opened = Db.transaction(tx -> open(tx, o));
+            opened = db.transaction(tx -> open(tx, o));
         } catch (Exception e) {
             if (!Database.isUniqueViolation(e)) {
                 throw e;
             }
             // A concurrent fire with the same key created the page, so this one is another event of it.
-            Db.transaction(tx -> open(tx, o));
+            db.transaction(tx -> open(tx, o));
             return false;
         }
         if (opened) {
-            Escalator.wake();
+            escalator.wake();
         }
         return opened;
     }
 
-    private static boolean open(Handle tx, Opening o) throws Exception {
+    private boolean open(Handle tx, Opening o) throws Exception {
         Instant now = Instant.now();
-        PageRepository pages = PageRepository.get();
+        PageRepository pages = pageRepository;
         Optional<Page> existing = pages.findUnresolvedByDedupKey(tx, o.dedupKey);
         if (existing.isPresent()) {
             // Neither resets the escalation clock nor notifies again.
             pages.bumpEvent(tx, existing.get().id(), now);
             return false;
         }
-        EscalationPolicy policy = EscalationPolicyRepository.get().findById(tx, o.policyId)
+        EscalationPolicy policy = escalationPolicyRepository.findById(tx, o.policyId)
                 .orElseThrow(() -> new Exception("escalation policy " + o.policyId + " not found"));
-        if (ProjectRepository.get().findById(tx, o.projectId)
+        if (projectRepository.findById(tx, o.projectId)
                 .filter(p -> Objects.equals(p.organizationId(), policy.organizationId())).isEmpty()) {
             throw new Exception("escalation policy " + o.policyId + " does not belong to the project's organization");
         }
@@ -112,45 +133,46 @@ public final class Pager {
                 o.ruleName, o.ruleType, o.subject, o.body, o.url, o.severity, urgency, OncallModels.OPEN, o.dedupKey, 1, now, -1, 0,
                 now, null, null, "", null, null, null, now, now));
         if (o.ruleId != null) {
-            AlertHooks.fired(tx, new AlertHooks.Alert(o.projectId, o.ruleId, "page-" + id, o.ruleType, o.issueHash, o.subject, o.body));
+            alertHooks.fired(tx, new AlertHooks.Alert(o.projectId, o.ruleId, "page-" + id, o.ruleType, o.issueHash, o.subject,
+                    o.body));
         }
         return true;
     }
 
     /** Resolves the unresolved page a rule opened for a token, in a transaction of its own. */
-    public static void resolveRulePage(int ruleId, String dedupToken) {
-        Db.transaction(tx -> resolveRulePage(tx, ruleId, dedupToken));
+    public void resolveRulePage(int ruleId, String dedupToken) {
+        db.transaction(tx -> resolveRulePage(tx, ruleId, dedupToken));
     }
 
     /** A system resolve; false when no page was open. */
-    public static boolean resolveRulePage(Handle tx, int ruleId, String dedupToken) {
-        return PageRepository.get().findUnresolvedByDedupKey(tx, rulePageDedupKey(ruleId, dedupToken))
+    public boolean resolveRulePage(Handle tx, int ruleId, String dedupToken) {
+        return pageRepository.findUnresolvedByDedupKey(tx, rulePageDedupKey(ruleId, dedupToken))
                 .map(page -> resolve(tx, page.id(), null, Instant.now())).orElse(false);
     }
 
     /** open to acknowledged, which cancels every queued delivery. False when the page was not open. */
-    static boolean acknowledge(Handle tx, int pageId, Integer userId, String via, Instant now) {
-        if (!PageRepository.get().acknowledge(tx, pageId, userId, via, now)) {
+    boolean acknowledge(Handle tx, int pageId, Integer userId, String via, Instant now) {
+        if (!pageRepository.acknowledge(tx, pageId, userId, via, now)) {
             return false;
         }
-        Outbox.cancelByKey(tx, Outbox.pageCancelKey(pageId));
+        outbox.cancelByKey(tx, Outbox.pageCancelKey(pageId));
         return true;
     }
 
     /** open or acknowledged to resolved; false when it was resolved already. */
-    static boolean resolve(Handle tx, int pageId, Integer userId, Instant now) {
-        if (!PageRepository.get().resolve(tx, pageId, userId, now)) {
+    boolean resolve(Handle tx, int pageId, Integer userId, Instant now) {
+        if (!pageRepository.resolve(tx, pageId, userId, now)) {
             return false;
         }
-        Outbox.cancelByKey(tx, Outbox.pageCancelKey(pageId));
+        outbox.cancelByKey(tx, Outbox.pageCancelKey(pageId));
         return true;
     }
 
     /** Resolves, as the user, every unresolved page the issues opened; returns how many. */
-    public static int resolveIssuePages(Handle tx, UUID projectId, List<String> issueHashes, Integer userId) {
+    public int resolveIssuePages(Handle tx, UUID projectId, List<String> issueHashes, Integer userId) {
         Instant now = Instant.now();
         return (int) issueHashes.stream()
-                .flatMap(hash -> PageRepository.get().findUnresolvedByIssueHash(tx, projectId, hash).stream())
+                .flatMap(hash -> pageRepository.findUnresolvedByIssueHash(tx, projectId, hash).stream())
                 .filter(page -> resolve(tx, page.id(), userId, now)).count();
     }
 }

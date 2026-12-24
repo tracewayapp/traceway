@@ -13,25 +13,45 @@ import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** {@code notification_channel.controller.go}. */
+@Singleton
 final class NotificationChannelController {
-    private NotificationChannelController() {}
-
     private static final Set<String> TYPES =
             Set.of("email", "webhook", "slack", "github", "pushover", "telegram", Dispatch.ESCALATION);
 
-    record Request(String name, Boolean enabled, String channelType, RawJson config) {}
+    private final NotificationChannelRepository notificationChannelRepository;
+    private final ProjectRepository projectRepository;
+    private final EscalationPolicyRepository escalationPolicyRepository;
+    private final Db db;
+    private final Adapters adapters;
+    private final Pager pager;
 
-    static void list(Ctx c) {
-        c.json(200, GoJson.h("channels", NotificationChannelRepository.get().findByProject(Db.tx(c), AuthContext.projectId(c))));
+    @Inject
+    NotificationChannelController(NotificationChannelRepository notificationChannelRepository,
+            ProjectRepository projectRepository, EscalationPolicyRepository escalationPolicyRepository, Db db, Adapters adapters,
+            Pager pager) {
+        this.notificationChannelRepository = notificationChannelRepository;
+        this.projectRepository = projectRepository;
+        this.escalationPolicyRepository = escalationPolicyRepository;
+        this.db = db;
+        this.adapters = adapters;
+        this.pager = pager;
     }
 
-    static void create(Ctx c) {
+    record Request(String name, Boolean enabled, String channelType, RawJson config) {}
+
+    void list(Ctx c) {
+        c.json(200, GoJson.h("channels", notificationChannelRepository.findByProject(Db.tx(c), AuthContext.projectId(c))));
+    }
+
+    void create(Ctx c) {
         Request request = bind(c);
         if (request == null) {
             return;
@@ -40,12 +60,12 @@ final class NotificationChannelController {
         Instant now = Instant.now();
         NotificationChannel channel = new NotificationChannel(0, AuthContext.projectId(c), request.name, request.channelType,
                 request.config, request.enabled == null || request.enabled, userId > 0 ? userId : null, now, now);
-        int id = NotificationChannelRepository.get().create(Db.tx(c), channel);
+        int id = notificationChannelRepository.create(Db.tx(c), channel);
         c.json(201, new NotificationChannel(id, channel.projectId(), channel.name(), channel.channelType(), channel.config(),
                 channel.enabled(), channel.createdBy(), now, now));
     }
 
-    static void update(Ctx c) {
+    void update(Ctx c) {
         Integer id = id(c);
         Request request = id == null ? null : bind(c);
         if (request == null) {
@@ -60,30 +80,30 @@ final class NotificationChannelController {
         NotificationChannel channel = new NotificationChannel(existing.id(), existing.projectId(), request.name,
                 request.channelType, request.config, request.enabled == null ? existing.enabled() : request.enabled,
                 existing.createdBy(), existing.createdAt(), Instant.now());
-        NotificationChannelRepository.get().update(tx, channel);
+        notificationChannelRepository.update(tx, channel);
         c.json(200, channel);
     }
 
-    static void delete(Ctx c) {
+    void delete(Ctx c) {
         Integer id = id(c);
         if (id == null) {
             return;
         }
         Handle tx = Db.tx(c);
         if (find(tx, id, AuthContext.projectId(c)) != null) {
-            NotificationChannelRepository.get().delete(tx, id);
+            notificationChannelRepository.delete(tx, id);
         }
         c.json(200, GoJson.h("deleted", true));
     }
 
     /** Sends a test message now. An escalation channel opens a real page, so the whole loop is exercised. */
-    static void test(Ctx c) throws Exception {
+    void test(Ctx c) throws Exception {
         Integer id = id(c);
         if (id == null) {
             return;
         }
         UUID projectId = AuthContext.projectId(c);
-        NotificationChannel channel = Db.transaction(tx -> find(tx, id, projectId));
+        NotificationChannel channel = db.transaction(tx -> find(tx, id, projectId));
         if (channel == null) {
             c.json(404, GoJson.error("channel not found"));
             return;
@@ -94,11 +114,11 @@ final class NotificationChannelController {
             if (policyId == 0) {
                 error = "An escalation policy is required.";
             } else {
-                error = Pager.openTestPage(policyId, projectId, id, channel.name()) ? null
+                error = pager.openTestPage(policyId, projectId, id, channel.name()) ? null
                         : "A test page for this channel is still open. Resolve it before testing again.";
             }
         } else {
-            error = Adapter.test(channel.channelType(), channel.config(), Messages.testChannel());
+            error = adapters.test(channel.channelType(), channel.config(), Messages.testChannel());
         }
         if (error == null) {
             c.json(200, GoJson.h("success", true));
@@ -115,12 +135,12 @@ final class NotificationChannelController {
         return id;
     }
 
-    static NotificationChannel find(Handle tx, int id, UUID projectId) {
-        return NotificationChannelRepository.get().findById(tx, id).filter(ch -> ch.projectId().equals(projectId)).orElse(null);
+    NotificationChannel find(Handle tx, int id, UUID projectId) {
+        return notificationChannelRepository.findById(tx, id).filter(ch -> ch.projectId().equals(projectId)).orElse(null);
     }
 
     /** The valid request, or null when it was answered. */
-    private static Request bind(Ctx c) {
+    private Request bind(Ctx c) {
         Request r = Bodies.bind(c, Request.class, "Invalid request body");
         if (r == null) {
             return null;
@@ -132,7 +152,7 @@ final class NotificationChannelController {
         }
         if (problem == null) {
             problem = r.channelType.equals(Dispatch.ESCALATION) ? policyProblem(Db.tx(c), AuthContext.projectId(c), r.config)
-                    : Adapter.problem(r.channelType, r.config);
+                    : adapters.problem(r.channelType, r.config);
         }
         if (problem != null) {
             c.json(422, GoJson.error(problem));
@@ -148,13 +168,13 @@ final class NotificationChannelController {
         return GoStrings.utf8Length(name) > 200 ? "Name must be 200 characters or fewer." : null;
     }
 
-    private static String policyProblem(Handle tx, UUID projectId, RawJson config) {
+    private String policyProblem(Handle tx, UUID projectId, RawJson config) {
         int policyId = Pager.policyId(config);
         if (policyId == 0) {
             return "An escalation policy is required.";
         }
-        Integer organizationId = ProjectRepository.get().findById(tx, projectId).map(Project::organizationId).orElse(null);
-        boolean found = organizationId != null && EscalationPolicyRepository.get().findById(tx, policyId)
+        Integer organizationId = projectRepository.findById(tx, projectId).map(Project::organizationId).orElse(null);
+        boolean found = organizationId != null && escalationPolicyRepository.findById(tx, policyId)
                 .filter(p -> p.organizationId() == organizationId).isPresent();
         return found ? null : "Escalation policy not found in this project's organization.";
     }

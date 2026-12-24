@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.profiling.DecodedProfile.Sample;
 import com.tracewayapp.traceway.profiling.DecodedProfile.SampleType;
 import com.tracewayapp.traceway.telemetry.model.Profile;
@@ -72,7 +74,7 @@ class ProfileRowsTest {
     @ParameterizedTest
     @CsvSource({"true, true", "1, true", "TRUE, true", "'', false", "false, false", "0, false", "nonsense, false"})
     void theArchiveIsOffUnlessAskedFor(String setting, boolean enabled) {
-        assertEquals(enabled, new ProfileArchive(setting).enabled());
+        assertEquals(enabled, new ProfileArchive(null, new Config(Storage.SQLITE, _ -> setting)).enabled());
     }
 
     @Test

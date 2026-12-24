@@ -90,6 +90,7 @@ final class RollupRepair {
         long rows;
     }
 
+    private final ClickHouseSql clickHouseSql;
     private final Guard guard;
     private final Map<RollupTable, Pending> pending = new EnumMap<>(RollupTable.class);
     private final List<String> skipped = new ArrayList<>();
@@ -99,7 +100,8 @@ final class RollupRepair {
     /** The server's date: the newest day a pass reads. */
     private LocalDate today;
 
-    RollupRepair(Guard guard) {
+    RollupRepair(ClickHouseSql clickHouseSql, Guard guard) {
+        this.clickHouseSql = clickHouseSql;
         this.guard = guard;
     }
 
@@ -145,7 +147,7 @@ final class RollupRepair {
     }
 
     private List<Work> plan() {
-        today = LocalDate.parse(ClickHouseSql.first(Sql.of("SELECT toString(today()) AS today"), row -> row.text("today")));
+        today = LocalDate.parse(clickHouseSql.first(Sql.of("SELECT toString(today()) AS today"), row -> row.text("today")));
         List<Work> work = new ArrayList<>();
         for (RollupTable table : RollupTable.values()) {
             requireSortedView(table);
@@ -163,8 +165,8 @@ final class RollupRepair {
         return work;
     }
 
-    private static void requireSortedView(RollupTable table) {
-        if (ClickHouseSql.number(Sql.of("SELECT count() AS views FROM system.tables WHERE database = currentDatabase() AND name = ?"
+    private void requireSortedView(RollupTable table) {
+        if (clickHouseSql.number(Sql.of("SELECT count() AS views FROM system.tables WHERE database = currentDatabase() AND name = ?"
                 + " AND position(as_select, 'mapSort(') > 0", table.view())) == 0) {
             throw new IllegalStateException(table.view() + " does not sort tags, so rows of " + table.table()
                     + " cannot be merged safely");
@@ -179,7 +181,7 @@ final class RollupRepair {
     /** The partitions with work in them: those left staged, and those with unsorted rows in the last year, the newest first. */
     private List<Work> scan(RollupTable table) {
         Map<String, Work> found = new LinkedHashMap<>();
-        for (String name : ClickHouseSql.list(Sql.of("SELECT name FROM system.tables WHERE database = currentDatabase()"
+        for (String name : clickHouseSql.list(Sql.of("SELECT name FROM system.tables WHERE database = currentDatabase()"
                 + " AND startsWith(name, ?) ORDER BY name", table.stagedPrefix()), row -> row.text("name"))) {
             RollupTable.Staged staged = table.staged(name);
             Work item = found.computeIfAbsent(staged.partition(), partition -> new Work(table, partition));
@@ -195,7 +197,7 @@ final class RollupRepair {
         for (int i = 0; i < days.size(); i++) {
             LocalDate day = days.get(i);
             guard.pause(Duration.ZERO);
-            total += ClickHouseSql.list(Sql.of("SELECT _partition_id AS partition, count() AS unsorted FROM " + table.table()
+            total += clickHouseSql.list(Sql.of("SELECT _partition_id AS partition, count() AS unsorted FROM " + table.table()
                     + " WHERE " + RollupTable.ON_DAY + " AND " + RollupTable.UNSORTED + " GROUP BY partition ORDER BY partition DESC"
                     + UNHURRIED, day.toString()), row -> {
                 found.computeIfAbsent(row.text("partition"), partition -> new Work(table, partition)).days
@@ -251,7 +253,7 @@ final class RollupRepair {
         long moveMillis = total.millis() - stageMillis;
         guard.before("delete");
         try {
-            new UnsortedDelete(table, staged, days, guard).run();
+            new UnsortedDelete(clickHouseSql, table, staged, days, guard).run();
         } catch (CancellationException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -261,7 +263,7 @@ final class RollupRepair {
         guard.before("drop");
         // Once more, now that the delete has given every replica time to see the copies.
         move(table, staged);
-        ClickHouseSql.execute(Sql.of("DROP TABLE IF EXISTS " + staged.name() + " SYNC"));
+        clickHouseSql.execute(Sql.of("DROP TABLE IF EXISTS " + staged.name() + " SYNC"));
 
         partitions++;
         Map<String, String> tags = Map.of("table", table.table());
@@ -280,12 +282,12 @@ final class RollupRepair {
     private void move(RollupTable table, RollupTable.Staged staged) {
         for (int attempt = 1; ; attempt++) {
             try {
-                ClickHouseSql.execute(Sql.of("ALTER TABLE " + staged.name() + " MOVE PARTITION ID '" + staged.partition()
+                clickHouseSql.execute(Sql.of("ALTER TABLE " + staged.name() + " MOVE PARTITION ID '" + staged.partition()
                         + "' TO TABLE " + table.table()));
             } catch (RuntimeException e) {
                 throw new IllegalStateException("moving the merged rows in: " + e.getMessage(), e);
             }
-            long left = ClickHouseSql.number(Sql.of("SELECT count() AS copies FROM " + staged.name() + CONSISTENT));
+            long left = clickHouseSql.number(Sql.of("SELECT count() AS copies FROM " + staged.name() + CONSISTENT));
             if (left == 0) {
                 return;
             }
@@ -298,8 +300,8 @@ final class RollupRepair {
     }
 
     /** Names the disk that is too full to rewrite the partition's parts, or null. Object storage reports no limit. */
-    private static String lackOfSpace(RollupTable table, String partition) {
-        return ClickHouseSql.list(Sql.of("SELECT parts.disk_name AS disk, max(parts.bytes_on_disk) AS largest,"
+    private String lackOfSpace(RollupTable table, String partition) {
+        return clickHouseSql.list(Sql.of("SELECT parts.disk_name AS disk, max(parts.bytes_on_disk) AS largest,"
                 + " any(disks.unreserved_space) AS unreserved FROM system.parts AS parts"
                 + " INNER JOIN system.disks AS disks ON disks.name = parts.disk_name WHERE parts.database = currentDatabase()"
                 + " AND parts.table = ? AND parts.partition_id = ? AND parts.active GROUP BY parts.disk_name", table.table(), partition),
@@ -315,8 +317,8 @@ final class RollupRepair {
     /** Builds the merged copies of the partition's unsorted rows, a day per INSERT, which bounds the GROUP BY. */
     private long stage(Work item, RollupTable.Staged staged) {
         RollupTable table = item.table;
-        ClickHouseSql.execute(Sql.of("DROP TABLE IF EXISTS " + table.build() + " SYNC"));
-        ClickHouseSql.execute(Sql.of("CREATE TABLE " + table.build() + " AS " + table.table()));
+        clickHouseSql.execute(Sql.of("DROP TABLE IF EXISTS " + table.build() + " SYNC"));
+        clickHouseSql.execute(Sql.of("CREATE TABLE " + table.build() + " AS " + table.table()));
         Map<String, String> tags = Map.of("table", table.table());
         long after = 0;
         for (int i = 0; i < item.days.size(); i++) {
@@ -324,11 +326,11 @@ final class RollupRepair {
             guard.before("stage");
             Stopwatch batch = new Stopwatch();
             try {
-                ClickHouseSql.execute(Sql.of(table.merge(), item.partition, day.day().toString()), MERGE_SETTINGS);
+                clickHouseSql.execute(Sql.of(table.merge(), item.partition, day.day().toString()), MERGE_SETTINGS);
             } catch (RuntimeException e) {
                 throw new IllegalStateException("merging " + day.day() + ": " + e.getMessage(), e);
             }
-            long written = ClickHouseSql.number(Sql.of("SELECT count() AS copies FROM " + table.build() + CONSISTENT));
+            long written = clickHouseSql.number(Sql.of("SELECT count() AS copies FROM " + table.build() + CONSISTENT));
             Monitoring.count("traceway.rollup_repair.batches", 1, tags);
             Monitoring.metricMax("traceway.rollup_repair.batch_ms", batch.millis(), tags);
             reportPending(table);
@@ -337,7 +339,7 @@ final class RollupRepair {
             after = written;
         }
         guard.before("publish");
-        ClickHouseSql.execute(Sql.of("RENAME TABLE " + table.build() + " TO " + staged.name()));
+        clickHouseSql.execute(Sql.of("RENAME TABLE " + table.build() + " TO " + staged.name()));
         return after;
     }
 }

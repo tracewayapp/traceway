@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
@@ -34,6 +35,7 @@ class VisitorPathsTest {
     private final List<LogRecord> logs = new ArrayList<>();
     private final Storage storage;
     private TelemetryDatabase database;
+    private Parts parts;
 
     VisitorPathsTest(Storage storage) {
         this.storage = storage;
@@ -42,6 +44,7 @@ class VisitorPathsTest {
     @BeforeEach
     void open(@TempDir Path dir) {
         database = new TelemetryDatabase(dir, storage);
+        parts = database.parts;
     }
 
     @AfterEach
@@ -73,11 +76,11 @@ class VisitorPathsTest {
     }
 
     private void store() {
-        LogRecordRepository.get().insert(logs);
+        parts.get(LogRecordRepository.class).insert(logs);
     }
 
     private VisitorPaths read(int steps, VisitorPaths.Suggest suggest, AttributeFilter... filters) {
-        return LogReads.get().visitorPaths(new VisitorPaths.Query(project, from, to, List.of(filters), steps, suggest));
+        return parts.get(LogReads.class).visitorPaths(new VisitorPaths.Query(project, from, to, List.of(filters), steps, suggest));
     }
 
     private static AttributeFilter equal(String key, String value) {

@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.ingest.client;
 
 import com.tracewayapp.traceway.clientmetrics.GuardEntry;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -9,10 +8,6 @@ import java.util.List;
 
 /** client_metric_guard_entries: what the client metrics guard has admitted, shared by the backend instances. */
 public interface GuardEntryRepository {
-    static GuardEntryRepository get() {
-        return Repositories.get(GuardEntryRepository.class);
-    }
-
     /** An entry another instance already wrote is left as it is. */
     void insert(Handle tx, List<GuardEntry> entries, Instant now);
 

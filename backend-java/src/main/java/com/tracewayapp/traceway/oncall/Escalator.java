@@ -28,6 +28,8 @@ import com.tracewayapp.traceway.outbox.OutboxDelivery;
 import com.tracewayapp.traceway.util.GoQuote;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Worker;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -44,9 +46,8 @@ import org.jdbi.v3.core.Handle;
  * Advances due pages level by level until someone acknowledges them. A tick only writes: the deliveries go to the outbox,
  * which owns sending and retries, and an acknowledge cancels the ones still queued.
  */
+@Singleton
 public final class Escalator {
-    private Escalator() {}
-
     private static final int ADVISORY_LOCK = 824737002;
     /** {@code page_notifications.target_desc} on PostgreSQL. */
     private static final int MAX_DESC_BYTES = 300;
@@ -61,31 +62,59 @@ public final class Escalator {
         }
     }
 
-    private static Config config;
-    private static final Worker WORKER = new Worker("oncall.escalate",
+    private final Config config;
+    private final Db db;
+    private final PageRepository pageRepository;
+    private final TeamRepository teamRepository;
+    private final OrganizationRepository organizationRepository;
+    private final UserRepository userRepository;
+    private final ContactMethodRepository contactMethodRepository;
+    private final PageNotificationRepository pageNotificationRepository;
+    private final NotificationChannelRepository notificationChannelRepository;
+    private final Drain drain;
+    private final OncallService oncallService;
+    private final Outbox outbox;
+    private final Worker worker = new Worker("oncall.escalate",
             () -> Monitoring.runTask("oncall.escalate", () -> tick(Instant.now())));
 
-    static void init(Config cfg) {
-        config = cfg;
+
+    @Inject
+    Escalator(Config config, Db db, PageRepository pageRepository, TeamRepository teamRepository,
+            OrganizationRepository organizationRepository, UserRepository userRepository,
+            ContactMethodRepository contactMethodRepository, PageNotificationRepository pageNotificationRepository,
+            NotificationChannelRepository notificationChannelRepository, Drain drain, OncallService oncallService,
+            Outbox outbox) {
+        this.config = config;
+        this.db = db;
+        this.pageRepository = pageRepository;
+        this.teamRepository = teamRepository;
+        this.organizationRepository = organizationRepository;
+        this.userRepository = userRepository;
+        this.contactMethodRepository = contactMethodRepository;
+        this.pageNotificationRepository = pageNotificationRepository;
+        this.notificationChannelRepository = notificationChannelRepository;
+        this.drain = drain;
+        this.oncallService = oncallService;
+        this.outbox = outbox;
     }
 
-    static void start() {
-        WORKER.start(Config.pollSeconds(config.oncallPollSeconds, 30));
+    void start() {
+        worker.start(Config.pollSeconds(config.oncallPollSeconds, 30));
     }
 
-    static void stop() {
-        WORKER.stop();
+    void stop() {
+        worker.stop();
     }
 
     /** A freshly opened page notifies its first level now instead of at the next poll. */
-    public static void wake() {
-        WORKER.wake();
+    public void wake() {
+        worker.wake();
     }
 
-    static void tick(Instant now) {
+    void tick(Instant now) {
         List<Integer> due;
         try {
-            due = Db.transaction(tx -> PageRepository.get().findDue(tx, now)).stream().map(Page::id).toList();
+            due = db.transaction(tx -> pageRepository.findDue(tx, now)).stream().map(Page::id).toList();
         } catch (RuntimeException e) {
             Log.errorOnSpan("escalator tick failed", e);
             return;
@@ -98,11 +127,11 @@ public final class Escalator {
         // One transaction per page, so a page that fails does not hold back the others.
         for (int pageId : due) {
             try {
-                enqueued += Db.transaction(tx -> {
-                    if (!Db.isSqlite()) {
+                enqueued += db.transaction(tx -> {
+                    if (!db.isSqlite()) {
                         tx.execute("SELECT pg_advisory_xact_lock(" + ADVISORY_LOCK + ")");
                     }
-                    Page page = PageRepository.get().findDueById(tx, pageId, now).orElse(null);
+                    Page page = pageRepository.findDueById(tx, pageId, now).orElse(null);
                     return page == null ? 0 : escalate(tx, page, now);
                 });
             } catch (ClaimLost e) {
@@ -112,12 +141,12 @@ public final class Escalator {
             }
         }
         if (enqueued > 0) {
-            Drain.wake();
+            drain.wake();
         }
     }
 
     /** Moves the page to its next level and queues the deliveries; returns how many. */
-    private static int escalate(Handle tx, Page page, Instant now) {
+    private int escalate(Handle tx, Page page, Instant now) {
         PolicyDefinition def;
         try {
             def = Definitions.policy(page.policySnapshot());
@@ -163,31 +192,31 @@ public final class Escalator {
         return enqueued;
     }
 
-    private static void advance(Handle tx, Page page, int level, int iteration, Instant next, Instant now) {
-        if (!PageRepository.get().updateEscalationState(tx, page.id(), level, iteration, next, now)) {
+    private void advance(Handle tx, Page page, int level, int iteration, Instant next, Instant now) {
+        if (!pageRepository.updateEscalationState(tx, page.id(), level, iteration, next, now)) {
             throw new ClaimLost();
         }
     }
 
     /** The people a target means now. A target that is gone is reported and means nobody. */
-    private static List<Integer> users(Handle tx, int organizationId, StepTarget target, Instant now) {
+    private List<Integer> users(Handle tx, int organizationId, StepTarget target, Instant now) {
         switch (target.type()) {
             case "schedule" -> {
-                List<Integer> users = OncallService.onCallForSchedule(tx, target.id(), now).stream().toList();
+                List<Integer> users = oncallService.onCallForSchedule(tx, target.id(), now).stream().toList();
                 if (users.isEmpty()) {
                     Log.error("escalation target schedule " + target.id() + " resolved to nobody on call", null);
                 }
                 return users;
             }
             case "team" -> {
-                if (TeamRepository.get().findById(tx, target.id()).filter(t -> t.organizationId() == organizationId).isEmpty()) {
+                if (teamRepository.findById(tx, target.id()).filter(t -> t.organizationId() == organizationId).isEmpty()) {
                     Log.error("escalation target team " + target.id() + " no longer exists", null);
                     return List.of();
                 }
-                return TeamRepository.get().memberUserIds(tx, target.id());
+                return teamRepository.memberUserIds(tx, target.id());
             }
             default -> {
-                if (OrganizationRepository.get().getUserRole(tx, organizationId, target.id()).isEmpty()) {
+                if (organizationRepository.getUserRole(tx, organizationId, target.id()).isEmpty()) {
                     Log.error("escalation target user " + target.id() + " is no longer an organization member", null);
                     return List.of();
                 }
@@ -205,18 +234,18 @@ public final class Escalator {
      * Queues the user's notification rules for the page's urgency, all at once and staggered by their delays. Without a
      * usable rule every enabled method is notified now, and without any method the account email.
      */
-    private static int notifyUser(Handle tx, Page page, int level, int userId, Instant now) {
-        User user = UserRepository.get().findById(tx, userId).orElse(null);
+    private int notifyUser(Handle tx, Page page, int level, int userId, Instant now) {
+        User user = userRepository.findById(tx, userId).orElse(null);
         if (user == null) {
             return 0;
         }
         // Dropped here and not at delivery, so a user whose only method is an SMS left over from Twilio is still paged.
-        List<UserContactMethod> methods = ContactMethodRepository.get().findEnabledByUser(tx, userId).stream()
+        List<UserContactMethod> methods = contactMethodRepository.findEnabledByUser(tx, userId).stream()
                 .filter(m -> !m.methodType().equals("sms") || config.twilioEnabled()).toList();
         Map<Integer, UserContactMethod> byId = methods.stream()
                 .collect(Collectors.toMap(UserContactMethod::id, Function.identity()));
         String urgency = page.urgency().isEmpty() ? Definitions.urgency("", page.severity()) : page.urgency();
-        List<UserNotificationRule> rules = ContactMethodRepository.get().findRules(tx, userId, urgency);
+        List<UserNotificationRule> rules = contactMethodRepository.findRules(tx, userId, urgency);
         List<ChainStep> chain = new ArrayList<>();
         boolean droppedFirst = false;
         for (UserNotificationRule rule : rules) {
@@ -261,34 +290,34 @@ public final class Escalator {
         };
     }
 
-    private static void send(Handle tx, Page page, int level, int userId, Destination to, Duration delay, Instant now) {
+    private void send(Handle tx, Page page, int level, int userId, Destination to, Duration delay, Instant now) {
         String token = AuthTokens.opaque("twk_");
         Instant at = now.plus(delay);
         boolean later = delay.isPositive();
         String desc = later ? to.desc + ", +" + delay.toMinutes() + "m" : to.desc;
-        int id = PageNotificationRepository.get().create(tx, new PageNotification(0, page.id(), level, page.repeatIteration(),
+        int id = pageNotificationRepository.create(tx, new PageNotification(0, page.id(), level, page.repeatIteration(),
                 userId, truncate(desc), to.type, OutboxDelivery.PENDING, "", at, AuthTokens.hash(token), now, null));
-        Outbox.enqueue(tx, new Outbox.Delivery(OutboxDelivery.KIND_PAGE, to.type, to.config,
+        outbox.enqueue(tx, new Outbox.Delivery(OutboxDelivery.KIND_PAGE, to.type, to.config,
                 message(page, level, config.publicBaseUrlOrDev() + "/ack/" + token), later ? at : null,
                 Outbox.pageCancelKey(page.id()), id, null, null, ""));
     }
 
     /** The log keeps {@code channel} as the method. The message links to the dashboard: a token in a shared room names nobody. */
-    private static int notifyChannel(Handle tx, Page page, int level, int channelId, Instant now) {
-        NotificationChannel channel = NotificationChannelRepository.get().findById(tx, channelId).orElse(null);
+    private int notifyChannel(Handle tx, Page page, int level, int channelId, Instant now) {
+        NotificationChannel channel = notificationChannelRepository.findById(tx, channelId).orElse(null);
         if (channel == null || channel.channelType().equals("escalation")) {
             Log.error("escalation target channel " + channelId + " no longer exists or is not deliverable", null);
             return 0;
         }
-        int id = PageNotificationRepository.get().create(tx, new PageNotification(0, page.id(), level, page.repeatIteration(),
+        int id = pageNotificationRepository.create(tx, new PageNotification(0, page.id(), level, page.repeatIteration(),
                 null, "Channel: " + channel.name(), "channel", OutboxDelivery.PENDING, "", now, "", now, null));
-        Outbox.enqueue(tx, new Outbox.Delivery(OutboxDelivery.KIND_PAGE, channel.channelType(), channel.config(),
+        outbox.enqueue(tx, new Outbox.Delivery(OutboxDelivery.KIND_PAGE, channel.channelType(), channel.config(),
                 message(page, level, dashboardLink(page)), null, Outbox.pageCancelKey(page.id()), id, null, null, ""));
         return 1;
     }
 
     /** Where the dashboard shows the page; the project id lets it switch to the page's project. */
-    static String dashboardLink(Page page) {
+    String dashboardLink(Page page) {
         return config.publicBaseUrlOrDev() + "/on-call?page=" + page.id() + "&projectId=" + page.projectId();
     }
 

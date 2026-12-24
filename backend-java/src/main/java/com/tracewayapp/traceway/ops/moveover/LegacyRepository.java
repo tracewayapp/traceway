@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.ops.moveover;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.model.Task;
@@ -18,10 +17,6 @@ import java.util.UUID;
  * V2 ids, in one place for every store.
  */
 public interface LegacyRepository {
-    static LegacyRepository get() {
-        return Repositories.get(LegacyRepository.class);
-    }
-
     /** A page of a slice. Without an offset the rows come in any order, which is cheap and enough for a slice that fits. */
     record Page(Slice slice, int limit, Integer offset) {}
 

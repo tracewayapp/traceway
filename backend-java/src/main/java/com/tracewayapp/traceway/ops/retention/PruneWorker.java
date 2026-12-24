@@ -23,15 +23,15 @@ public final class PruneWorker implements AutoCloseable {
     }
 
     /** @param prune returns how many rows it deleted */
-    public static PruneWorker start(String name, ToIntFunction<Handle> prune) {
+    public static PruneWorker start(Db db, String name, ToIntFunction<Handle> prune) {
         Log.logf("Starting %s prune worker (interval: 24h0m0s)", name);
-        return new PruneWorker(Periodic.start("prune " + name, INTERVAL, () -> run(name, prune)));
+        return new PruneWorker(Periodic.start("prune " + name, INTERVAL, () -> run(db, name, prune)));
     }
 
-    static void run(String name, ToIntFunction<Handle> prune) {
+    static void run(Db db, String name, ToIntFunction<Handle> prune) {
         Monitoring.runTask("retention." + name, () -> {
             try {
-                if (Db.transaction(prune::applyAsInt) == 0) {
+                if (db.transaction(prune::applyAsInt) == 0) {
                     Monitoring.skipTask();
                 }
             } catch (RuntimeException e) {

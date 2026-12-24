@@ -22,11 +22,13 @@ final class LogFixture implements AutoCloseable {
     final UUID project = UUID.randomUUID();
     final LogStore store;
     private final TelemetryDatabase databases;
+    private final Db db;
     private final Database database;
 
     LogFixture(Path directory, Storage storage) {
         databases = new TelemetryDatabase(directory, storage);
-        database = Db.telemetry();
+        db = databases.db;
+        database = db.telemetry();
         store = EmbeddedLogStore.of(database);
     }
 

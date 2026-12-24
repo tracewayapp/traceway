@@ -1,11 +1,19 @@
 package com.tracewayapp.traceway.alerting;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** Alerts of a monitor's state change ({@code notifications.PersistCheckStateChange}). */
+@Singleton
 public final class CheckAlerts {
-    private CheckAlerts() {}
+    private final CheckStateAlerts checkStateAlerts;
+
+    @Inject
+    CheckAlerts(CheckStateAlerts checkStateAlerts) {
+        this.checkStateAlerts = checkStateAlerts;
+    }
 
     /**
      * A recorded state change of a synthetic check.
@@ -30,7 +38,7 @@ public final class CheckAlerts {
      *
      * @return what to run once the transaction has committed (wakes the workers, writes history rows)
      */
-    public static Runnable persistStateChange(Handle tx, Transition transition) throws Exception {
-        return CheckStateAlerts.persist(tx, transition);
+    public Runnable persistStateChange(Handle tx, Transition transition) throws Exception {
+        return checkStateAlerts.persist(tx, transition);
     }
 }

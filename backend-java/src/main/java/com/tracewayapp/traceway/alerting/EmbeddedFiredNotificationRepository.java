@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.db.Like;
 import com.tracewayapp.traceway.telemetry.store.RowWriter;
 import com.tracewayapp.traceway.telemetry.store.TableRows;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.jdbi.v3.core.statement.Query;
 
+@Singleton
 final class EmbeddedFiredNotificationRepository implements FiredNotificationRepository {
     private static final TableRows<FiredNotification> ROWS = new TableRows<>("fired_notifications", """
             project_id, rule_id, rule_type, rule_name, channel_type, channel_name, severity, subject, body, status, \
@@ -23,9 +26,14 @@ final class EmbeddedFiredNotificationRepository implements FiredNotificationRepo
     private static final String MATCHES = "LOWER(rule_name) LIKE %1$s" + Like.ESCAPE + " OR LOWER(channel_name) LIKE %1$s"
             + Like.ESCAPE + " OR LOWER(subject) LIKE %1$s" + Like.ESCAPE;
 
+    private final Db db;
+    private final EmbeddedAlertReads embeddedAlertReads;
     private final RowWriter writer;
 
-    EmbeddedFiredNotificationRepository(RowWriter writer) {
+    @Inject
+    EmbeddedFiredNotificationRepository(Db db, EmbeddedAlertReads embeddedAlertReads, RowWriter writer) {
+        this.db = db;
+        this.embeddedAlertReads = embeddedAlertReads;
         this.writer = writer;
     }
 
@@ -39,7 +47,7 @@ final class EmbeddedFiredNotificationRepository implements FiredNotificationRepo
         StringBuilder where = new StringBuilder("WHERE project_id = :project_id");
         Map<String, Object> args = new HashMap<>();
         args.put("project_id", projectId.toString());
-        if (!search.isEmpty() && Db.telemetry().dialect() == Dialect.DUCKDB) {
+        if (!search.isEmpty() && db.telemetry().dialect() == Dialect.DUCKDB) {
             where.append(" AND (").append(MATCHES.formatted("LOWER(:search)")).append(')');
             args.put("search", like(search));
         } else if (!search.isEmpty()) {
@@ -54,13 +62,13 @@ final class EmbeddedFiredNotificationRepository implements FiredNotificationRepo
         }
         if (from != null) {
             where.append(" AND fired_at >= :from");
-            args.put("from", EmbeddedAlertReads.bound(from));
+            args.put("from", embeddedAlertReads.bound(from));
         }
         if (to != null) {
             where.append(" AND fired_at <= :to");
-            args.put("to", EmbeddedAlertReads.bound(to));
+            args.put("to", embeddedAlertReads.bound(to));
         }
-        return Db.telemetry().withHandle(h -> {
+        return db.telemetry().withHandle(h -> {
             long total = bind(h.createQuery("SELECT COUNT(*) FROM fired_notifications " + where), args).mapTo(Long.class).one();
             List<NotificationHistoryEntry> items = bind(h.createQuery("SELECT rule_id, rule_type, rule_name, channel_type,"
                     + " channel_name, severity, subject, body, status, error_message, url, fired_at AS created_at"
@@ -88,7 +96,7 @@ final class EmbeddedFiredNotificationRepository implements FiredNotificationRepo
     public Map<Integer, Instant> findLastFiredPerRule() {
         record Last(int ruleId, Instant firedAt) {}
         Map<Integer, Instant> out = new HashMap<>();
-        Db.telemetry().useHandle(h -> h.createQuery("SELECT rule_id, MAX(fired_at) AS fired_at FROM fired_notifications"
+        db.telemetry().useHandle(h -> h.createQuery("SELECT rule_id, MAX(fired_at) AS fired_at FROM fired_notifications"
                 + " WHERE status = 'sent' GROUP BY rule_id").mapTo(Last.class).forEach(l -> out.put(l.ruleId, l.firedAt)));
         return out;
     }

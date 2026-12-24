@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.telemetry.store;
 
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.db.clickhouse.Partition;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -9,6 +11,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /** spans_v2. The OTLP payload is kept in three parts, because all spans of a group share two of them. */
+@Singleton
 public final class ClickHouseSpanRepository implements SpanRepository {
     private static final InsertStatement INSERT = InsertStatement.of("spans_v2", """
             project_id, trace_id, span_id, parent_span_id, name, span_kind, status_code, status_message, service_name, \
@@ -18,6 +21,13 @@ public final class ClickHouseSpanRepository implements SpanRepository {
     private static final long SECONDS_PER_DAY = 86_400;
     /** How many inserts one request may cause when its spans are spread over more partitions than one insert may touch. */
     static final int MAX_INSERTS = 8;
+
+    private final ClickHouseInserts clickHouseInserts;
+
+    @Inject
+    ClickHouseSpanRepository(ClickHouseInserts clickHouseInserts) {
+        this.clickHouseInserts = clickHouseInserts;
+    }
 
     /** The spans of a request in inserts that each stay within the partition limit, and the ones that are too many. */
     record Batches(List<List<SpanRow>> inserts, List<SpanRow> overflow) {
@@ -77,7 +87,7 @@ public final class ClickHouseSpanRepository implements SpanRepository {
                     + Partition.MAX_PER_INSERT * MAX_INSERTS + " daily partitions"), rejected);
         }
         return new SpanInsert(rejected, () -> {
-            batches.inserts().forEach(insert -> ClickHouseInserts.insert(INSERT, insert, ClickHouseSpanRepository::values));
+            batches.inserts().forEach(insert -> clickHouseInserts.insert(INSERT, insert, ClickHouseSpanRepository::values));
             return List.of();
         });
     }

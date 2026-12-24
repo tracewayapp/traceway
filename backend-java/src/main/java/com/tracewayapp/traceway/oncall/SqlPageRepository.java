@@ -1,8 +1,10 @@
 package com.tracewayapp.traceway.oncall;
 
+import com.tracewayapp.traceway.db.Like;
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.oncall.OncallModels.Page;
-import com.tracewayapp.traceway.db.Like;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -11,12 +13,17 @@ import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.Query;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 final class SqlPageRepository implements PageRepository {
     private static final String SELECT = "SELECT id, organization_id, project_id, policy_id, policy_snapshot, rule_id,"
             + " rule_name, rule_type, subject, body, url, severity, urgency, status, dedup_key, event_count, last_event_at,"
             + " escalation_level, repeat_iteration, next_escalation_at, last_escalated_at, acknowledged_by, acknowledged_via,"
             + " acknowledged_at, resolved_by, resolved_at, created_at, updated_at FROM pages ";
     private static final String DUE = "status = 'open' AND next_escalation_at IS NOT NULL AND next_escalation_at <= :now";
+
+    @Inject
+    SqlPageRepository() {
+}
 
     @Override
     public Optional<Page> findById(Handle tx, int id) {

@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.histogram.HistogramSeries;
 import com.tracewayapp.traceway.telemetry.model.MetricExemplar;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.sql.SQLException;
@@ -15,16 +17,20 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /** The embedded stores keep dimensions and buckets as JSON, so rows are merged here and not in SQL. */
+@Singleton
 public final class EmbeddedHistogramReads implements HistogramReads {
     private static final int MAX_EXEMPLARS = 50;
     /** Rows older than the weight column have no weights, so they are read as sampled at the largest weight. */
     private static final String SELECT = "SELECT grain_seconds, recorded_at, dims, cnt, total, min_val, max_val, zero_cnt, buckets, "
             + "CASE WHEN weight_squares > 0 THEN weight_squares ELSE cnt * 1000 END AS weight_squares FROM metric_histograms WHERE ";
 
+    private final EmbeddedSql embeddedSql;
     /** The value of a dimension; the key is a parameter. */
     private final String dim;
 
-    public EmbeddedHistogramReads(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedHistogramReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect) {
+        this.embeddedSql = embeddedSql;
         dim = dialect.entry("dims");
     }
 
@@ -33,7 +39,7 @@ public final class EmbeddedHistogramReads implements HistogramReads {
                                         List<String> groupBy, int maxGroups) {
         HistogramSeries series = new HistogramSeries(intervalMinutes, maxGroups);
         Map<String, String> groups = new HashMap<>();
-        Sql.of(SELECT).add(named(window, name)).add(matching(tagFilters)).list(row -> {
+        embeddedSql.list(Sql.of(SELECT).add(named(window, name)).add(matching(tagFilters)), row -> {
             String key = groups.computeIfAbsent(row.text("dims"), dims -> MetricGroups.key(dims(dims), groupBy));
             series.add(row.time("recorded_at"), key, histogram(row), row.integer("grain_seconds"));
             return null;
@@ -74,7 +80,7 @@ public final class EmbeddedHistogramReads implements HistogramReads {
     @Override
     public List<DiscoveredMetric> discover(Window window) {
         Map<String, TreeSet<String>> keys = new TreeMap<>();
-        Sql.of("SELECT DISTINCT name, dims FROM metric_histograms WHERE ").add(window.where()).list(row ->
+        embeddedSql.list(Sql.of("SELECT DISTINCT name, dims FROM metric_histograms WHERE ").add(window.where()), row ->
                 keys.computeIfAbsent(row.text("name"), n -> new TreeSet<>()).addAll(dims(row.text("dims")).keySet()));
         return keys.entrySet().stream()
                 .map(e -> new DiscoveredMetric(e.getKey(), new ArrayList<>(e.getValue()), "histogram", "")).toList();
@@ -82,16 +88,17 @@ public final class EmbeddedHistogramReads implements HistogramReads {
 
     @Override
     public List<String> tagValues(Window window, String metricName, String tagKey) {
-        return Sql.of("SELECT DISTINCT " + dim + " AS v FROM metric_histograms WHERE ", tagKey).add(named(window, metricName))
-                .add(" ORDER BY v ASC").list(row -> row.text("v").isEmpty() ? null : row.text("v"));
+        return embeddedSql.list(Sql.of("SELECT DISTINCT " + dim + " AS v FROM metric_histograms WHERE ", tagKey)
+                .add(named(window, metricName))
+                .add(" ORDER BY v ASC"), row -> row.text("v").isEmpty() ? null : row.text("v"));
     }
 
     @Override
     public List<MetricExemplar> exemplars(Window window, String metricName, Map<String, String> tagFilters, int limit) {
-        return Sql.of("SELECT recorded_at, dims, value, session_id, target FROM metric_exemplars WHERE ")
+        return embeddedSql.list(Sql.of("SELECT recorded_at, dims, value, session_id, target FROM metric_exemplars WHERE ")
                 .add(named(window, metricName)).add(matching(tagFilters))
-                .add(" ORDER BY value DESC LIMIT ?", limit <= 0 || limit > MAX_EXEMPLARS ? MAX_EXEMPLARS : limit)
-                .list(row -> new MetricExemplar(window.projectId(), metricName, row.time("recorded_at"), dims(row.text("dims")),
+                .add(" ORDER BY value DESC LIMIT ?", limit <= 0 || limit > MAX_EXEMPLARS ? MAX_EXEMPLARS : limit),
+                row -> new MetricExemplar(window.projectId(), metricName, row.time("recorded_at"), dims(row.text("dims")),
                         row.decimal("value"), row.text("session_id"), row.text("target")));
     }
 }

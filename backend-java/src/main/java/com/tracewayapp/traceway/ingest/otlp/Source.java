@@ -51,25 +51,25 @@ record Source(Project project, List<KeyValue> resource, String serviceName, Stri
         return project.sourceMapToken() != null;
     }
 
-    String symbolicateJs(String stackTrace, String scopeName, Map<String, String> debugIds) {
+    String symbolicateJs(Symbolicator symbolicator, String stackTrace, String scopeName, Map<String, String> debugIds) {
         if (!isJsScope(scopeName)) {
             return stackTrace;
         }
         String canonical = JsStack.canonicalize(stackTrace);
-        return hasUploads() ? Symbolicator.get().resolveJs(project, canonical, debugIds) : canonical;
+        return hasUploads() ? symbolicator.resolveJs(project, canonical, debugIds) : canonical;
     }
 
-    String symbolicateAndroid(String stackTrace) {
-        return isAndroid() && hasUploads() ? Symbolicator.get().resolveAndroid(project, stackTrace, proguardUuid) : stackTrace;
+    String symbolicateAndroid(Symbolicator symbolicator, String stackTrace) {
+        return isAndroid() && hasUploads() ? symbolicator.resolveAndroid(project, stackTrace, proguardUuid) : stackTrace;
     }
 
-    String symbolicateDart(String stackTrace) {
+    String symbolicateDart(Symbolicator symbolicator, String stackTrace) {
         return normalizedLanguage().equals("dart") && hasUploads()
-                ? Symbolicator.get().resolveDart(project, stackTrace) : stackTrace;
+                ? symbolicator.resolveDart(project, stackTrace) : stackTrace;
     }
 
-    String symbolicateIos(String stackTrace) {
+    String symbolicateIos(Symbolicator symbolicator, String stackTrace) {
         return IOS_LANGUAGES.contains(normalizedLanguage()) && hasUploads()
-                ? Symbolicator.get().resolveIos(project, stackTrace) : stackTrace;
+                ? symbolicator.resolveIos(project, stackTrace) : stackTrace;
     }
 }

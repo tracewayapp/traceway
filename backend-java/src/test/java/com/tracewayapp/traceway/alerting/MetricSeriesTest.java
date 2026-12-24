@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRule;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleFiring;
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
@@ -30,12 +31,16 @@ class MetricSeriesTest {
     private static final Duration SILENT = Duration.ofMinutes(61);
 
     private TestServer server;
+    private Parts parts;
+    private Db db;
     private int channel;
     private NotificationRule rule;
 
     @BeforeEach
     void start(@TempDir Path dir) throws Exception {
         server = new TestServer(dir, Map.of());
+        parts = server.parts;
+        db = server.db;
         channel = server.channel("slack", "{\"webhookUrl\":\"https://hooks.example.com/x\"}");
         rule = rule("last", "[\"site\"]");
     }
@@ -46,7 +51,7 @@ class MetricSeriesTest {
     }
 
     private void insert(double value, String tags, int minutesAgo) {
-        Db.telemetry().useHandle(h -> h.execute("INSERT INTO metric_points (project_id, name, value, tags, recorded_at)"
+        db.telemetry().useHandle(h -> h.execute("INSERT INTO metric_points (project_id, name, value, tags, recorded_at)"
                 + " VALUES (?, ?, ?, ?, ?)", server.project.toString(), "radius.freshness", value, tags,
                 GoJson.formatTime(Instant.now().minus(Duration.ofMinutes(minutesAgo)))));
     }
@@ -56,7 +61,7 @@ class MetricSeriesTest {
     }
 
     private void stopReporting(String site) {
-        Db.telemetry().useHandle(h -> h.execute("DELETE FROM metric_points WHERE tags = ?", "{\"site\":\"" + site + "\"}"));
+        db.telemetry().useHandle(h -> h.execute("DELETE FROM metric_points WHERE tags = ?", "{\"site\":\"" + site + "\"}"));
     }
 
     private List<NotificationMessage> evaluate() throws Exception {
@@ -64,17 +69,17 @@ class MetricSeriesTest {
     }
 
     private List<NotificationMessage> evaluate(NotificationRule r) throws Exception {
-        TestServer.evaluate(r, server.project);
-        return TestServer.takeQueued();
+        server.evaluate(r, server.project);
+        return server.takeQueued();
     }
 
     private NotificationRuleFiring firing(String token) {
-        return Db.transaction(tx -> NotificationRuleFiringRepository.get().findByRule(tx, rule.id())).stream()
+        return db.transaction(tx -> parts.get(NotificationRuleFiringRepository.class).findByRule(tx, rule.id())).stream()
                 .filter(f -> f.token().equals(token)).findFirst().orElse(null);
     }
 
     private void set(String column, Duration ago) {
-        Db.transaction(tx -> tx.createUpdate("UPDATE notification_rule_firing SET " + column + " = :at WHERE rule_id = :id")
+        db.transaction(tx -> tx.createUpdate("UPDATE notification_rule_firing SET " + column + " = :at WHERE rule_id = :id")
                 .bind("at", Instant.now().minus(ago)).bind("id", rule.id()).execute());
     }
 
@@ -99,14 +104,14 @@ class MetricSeriesTest {
     void openAlertsSurviveARestart() throws Exception {
         report("RUINS", 22166, 2);
         assertEquals(1, evaluate().size());
-        Cooldowns.clearRule(rule.id());
+        parts.get(Cooldowns.class).clearRule(rule.id());
         assertEquals(List.of(), evaluate());
         set("last_notified_at", Duration.ofMinutes(31));
-        Cooldowns.clearRule(rule.id());
+        parts.get(Cooldowns.class).clearRule(rule.id());
         assertEquals(1, evaluate().size());
         assertTrue(Duration.between(firing(RUINS).notifiedAt(), Instant.now()).toSeconds() < 60);
         report("RUINS", 100, 1);
-        Cooldowns.clearRule(rule.id());
+        parts.get(Cooldowns.class).clearRule(rule.id());
         assertTrue(evaluate().getFirst().recovered());
     }
 
@@ -150,15 +155,15 @@ class MetricSeriesTest {
     private List<NotificationMessage> scan(double threshold, double[] values, boolean truncated) throws Exception {
         MetricSeries.Config cfg = MetricSeries.Config.parse(new RawJson("{\"metricName\":\"radius.freshness\",\"operator\":\"gt\","
                 + "\"thresholdValue\":" + threshold + ",\"groupBy\":[\"site\"]}"));
-        MetricSeries.evaluate(rule, cfg, new MetricSeries.Scan(IntStream.range(0, values.length)
+        parts.get(MetricSeries.class).evaluate(rule, cfg, new MetricSeries.Scan(IntStream.range(0, values.length)
                 .mapToObj(i -> new MetricSeries.Series(String.format("h%03d", i), values[i])).toList(), truncated), server.project);
-        return TestServer.takeQueued();
+        return server.takeQueued();
     }
 
     @Test
     void aTruncatedScanSilencesNothing() throws Exception {
         String unread = "radius.freshness{site=zzz}";
-        Db.transaction(tx -> NotificationRuleFiringRepository.get().insert(tx, rule.id(), unread, Instant.now()));
+        db.transaction(tx -> parts.get(NotificationRuleFiringRepository.class).insert(tx, rule.id(), unread, Instant.now()));
         set("silent_since", SILENT);
         assertEquals(List.of(), scan(900, new double[] {1}, true));
         assertEquals(1, scan(900, new double[] {1}, false).size());
@@ -205,7 +210,7 @@ class MetricSeriesTest {
         assertTrue(evaluate(rule("max", "[\"site\",\"nas\"]")).getFirst().subject().contains("{site=RUINS, nas=10.0.0.1}"));
 
         NotificationRule ungrouped = rule("max", "[]");
-        EvalResult result = TestServer.evaluate(ungrouped, server.project);
+        EvalResult result = server.evaluate(ungrouped, server.project);
         assertTrue(result.messages().getFirst().subject().contains("Metric radius.freshness is 22166.00"));
         assertFalse(MetricSeries.isPerSeries(ungrouped.ruleType(), ungrouped.config()));
         assertTrue(MetricSeries.isPerSeries(rule.ruleType(), rule.config()));
@@ -214,15 +219,15 @@ class MetricSeriesTest {
     @Test
     void anAlertIsRetriedAfterAFailedTransaction() throws Exception {
         report("RUINS", 22166, 2);
-        Db.transaction(tx -> tx.execute("ALTER TABLE notification_rule_firing RENAME TO moved"));
+        db.transaction(tx -> tx.execute("ALTER TABLE notification_rule_firing RENAME TO moved"));
         assertThrows(Exception.class, this::evaluate);
-        Db.transaction(tx -> tx.execute("ALTER TABLE moved RENAME TO notification_rule_firing"));
+        db.transaction(tx -> tx.execute("ALTER TABLE moved RENAME TO notification_rule_firing"));
         assertEquals(1, evaluate().size());
     }
 
     @Test
     void aRecoveryResolvesThePageTheAlertOpened() throws Exception {
-        Db.transaction(tx -> tx.execute("INSERT INTO escalation_policies (organization_id, name, definition, created_at, updated_at)"
+        db.transaction(tx -> tx.execute("INSERT INTO escalation_policies (organization_id, name, definition, created_at, updated_at)"
                 + " VALUES (?, 'p', '{\"schemaVersion\":1,\"steps\":[]}', ?, ?)", server.organization, Instant.now(), Instant.now()));
         channel = server.channel("escalation", "{\"policyId\":1}");
         rule = rule("last", "[\"site\"]");
@@ -234,15 +239,15 @@ class MetricSeriesTest {
         assertEquals(List.of(rule.id() + "|" + RUINS + " resolved"), pages());
     }
 
-    private static List<String> pages() {
-        return Db.transaction(tx -> tx.createQuery("SELECT dedup_key || ' ' || status FROM pages").mapTo(String.class).list());
+    private List<String> pages() {
+        return db.transaction(tx -> tx.createQuery("SELECT dedup_key || ' ' || status FROM pages").mapTo(String.class).list());
     }
 
     @Test
     void anEditedRuleSendsNothing() throws Exception {
         report("RUINS", 22166, 2);
-        Db.transaction(tx -> {
-            NotificationRuleRepository.get().updateEnabled(tx, rule.id(), false);
+        db.transaction(tx -> {
+            parts.get(NotificationRuleRepository.class).updateEnabled(tx, rule.id(), false);
             return null;
         });
         assertEquals(List.of(), evaluate());

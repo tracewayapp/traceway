@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
 import com.tracewayapp.traceway.json.GoJson;
-
 import com.tracewayapp.traceway.util.GoQuote;
 import com.tracewayapp.traceway.util.GoStrings;
 import java.util.List;

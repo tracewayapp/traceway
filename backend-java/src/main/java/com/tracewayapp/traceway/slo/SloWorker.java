@@ -10,6 +10,8 @@ import com.tracewayapp.traceway.telemetry.read.SliBucket;
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Worker;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -24,7 +26,8 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /** Computes the objectives this instance owns: reads their slices, stores them and writes the snapshots. */
-final class SloWorker {
+@Singleton
+public final class SloWorker {
     /** Looking back is what a tick does with the time it has left. */
     private static final Duration BACKFILL_BUDGET = Duration.ofSeconds(5);
     /** Slices are stored and leases renewed after every group. */
@@ -33,11 +36,15 @@ final class SloWorker {
     private static final Duration RETENTION = Duration.ofDays(120);
     private static final Duration PRUNE_INTERVAL = Duration.ofHours(24);
 
+    private final Db db;
+    private final SloRepository sloRepository;
+    private final SloBucketRepository sloBucketRepository;
+    private final SliceReader sliceReader;
     private final Duration poll;
     private final int threads;
     private final Duration timeout;
     private final Shards shards;
-    private final WindowSums windows = new WindowSums();
+    private final WindowSums windows;
     private final Worker loop = new Worker("slo", this::tick);
 
     private final AtomicLong computed = new AtomicLong();
@@ -48,16 +55,25 @@ final class SloWorker {
     private Instant lastPrune = Instant.EPOCH;
     private int ticks;
 
-    SloWorker(Config config) {
-        this(config, Duration.ofSeconds(setting(config.sloComputeTimeoutSecs, 30, 3600)));
+    @Inject
+    SloWorker(Db db, SloRepository sloRepository, SloBucketRepository sloBucketRepository, SliceReader sliceReader,
+            Config config) {
+        this(db, sloRepository, sloBucketRepository, sliceReader, config, Duration
+                .ofSeconds(setting(config.sloComputeTimeoutSecs, 30, 3600)));
     }
 
     /** @param timeout how long one objective may take */
-    SloWorker(Config config, Duration timeout) {
+    SloWorker(Db db, SloRepository sloRepository, SloBucketRepository sloBucketRepository, SliceReader sliceReader,
+            Config config, Duration timeout) {
+        this.db = db;
+        this.sloRepository = sloRepository;
+        this.sloBucketRepository = sloBucketRepository;
+        this.sliceReader = sliceReader;
         poll = Config.pollSeconds(config.sloPollSeconds, 60);
         threads = setting(config.sloComputeWorkers, 4, 64);
         this.timeout = timeout;
-        shards = new Shards(poll);
+        shards = new Shards(db, poll);
+        windows = new WindowSums(sloBucketRepository);
     }
 
     private static int setting(String value, int fallback, int max) {
@@ -65,16 +81,17 @@ final class SloWorker {
         return parsed == null || parsed < 1 ? fallback : Math.min(parsed, max);
     }
 
-    void start() {
+    public void start() {
         loop.wake();
         loop.start(poll);
     }
 
+    /** Computes now instead of at the next poll. */
     void wake() {
         loop.wake();
     }
 
-    void stop() {
+    public void stop() {
         try {
             shards.stop();
         } catch (RuntimeException e) {
@@ -145,8 +162,8 @@ final class SloWorker {
         }
     }
 
-    private static List<Slo> mine(Set<Integer> owned) {
-        return Db.transaction(tx -> SloRepository.get().findEnabled(tx)).stream()
+    private List<Slo> mine(Set<Integer> owned) {
+        return db.transaction(tx -> sloRepository.findEnabled(tx)).stream()
                 .filter(slo -> owned.contains(Shards.of(slo.id()))).collect(Collectors.toCollection(ArrayList::new));
     }
 
@@ -155,7 +172,7 @@ final class SloWorker {
             return false;
         }
         try {
-            SloBucketRepository.get().pruneBefore(now.minus(RETENTION));
+            sloBucketRepository.pruneBefore(now.minus(RETENTION));
             lastPrune = now;
             return true;
         } catch (RuntimeException e) {
@@ -207,7 +224,8 @@ final class SloWorker {
     private void compute(ExecutorService pool, List<Run> group, Instant now, long backfillUntil, long[] phases) {
         long began = System.nanoTime();
         each(pool, group, run -> {
-            run.computed = Computation.of(run.slo, now, Schedule.horizon(run.slo, now), backfillUntil);
+            run.computed = Computation.of(sloBucketRepository, sliceReader, run.slo, now, Schedule.horizon(run.slo, now),
+                    backfillUntil);
             run.timedOut = Run.isTimeout(run.computed.backfillError());
         });
         long read = System.nanoTime();
@@ -250,7 +268,7 @@ final class SloWorker {
         }
     }
 
-    private static void store(List<Run> group) {
+    private void store(List<Run> group) {
         List<SloBucketRepository.Slice> batch = new ArrayList<>();
         for (Run run : group) {
             if (run.error != null) {
@@ -259,12 +277,12 @@ final class SloWorker {
             for (SliBucket slice : run.computed.slices()) {
                 batch.add(new SloBucketRepository.Slice(run.slo.projectId(), run.slo.id(), slice));
                 if (batch.size() == INSERT_BATCH) {
-                    SloBucketRepository.get().upsert(batch, Instant.now());
+                    sloBucketRepository.upsert(batch, Instant.now());
                     batch.clear();
                 }
             }
         }
-        SloBucketRepository.get().upsert(batch, Instant.now());
+        sloBucketRepository.upsert(batch, Instant.now());
     }
 
     private void writeSnapshot(Run run, Instant now) throws Exception {
@@ -274,7 +292,7 @@ final class SloWorker {
             WindowSums.Read read = windows.read(slo, run.computed, now);
             run.full = read.full();
             Snapshot snapshot = Snapshot.of(read.sums(), slo.target(), now, run.computed.progress());
-            written = Db.transaction(tx -> SloRepository.get().updateSnapshot(tx, slo.id(), slo.revision(), snapshot));
+            written = db.transaction(tx -> sloRepository.updateSnapshot(tx, slo.id(), slo.revision(), snapshot));
             if (written) {
                 windows.keep(slo.id(), read.kept());
             }
@@ -285,8 +303,8 @@ final class SloWorker {
         }
         if (!written) {
             // Edited meanwhile, which the next tick computes, or deleted: then these slices belong to nothing.
-            if (Db.transaction(tx -> SloRepository.get().findById(tx, slo.id())).isEmpty()) {
-                SloBucketRepository.get().deleteBySlo(slo.projectId(), slo.id());
+            if (db.transaction(tx -> sloRepository.findById(tx, slo.id())).isEmpty()) {
+                sloBucketRepository.deleteBySlo(slo.projectId(), slo.id());
             }
         } else if (run.computed.backfillError() != null) {
             throw run.computed.backfillError();
@@ -307,14 +325,15 @@ final class SloWorker {
                 : "failed to compute " + name, run.error);
     }
 
-    int instances() {
-        return shards.instances();
+    /** How many backend instances are alive, at least this one. */
+    public int instances() {
+        return Math.max(1, shards.instances());
     }
 
-    SloHealth health() {
+    public SloHealth health() {
         SloHealth.Freshness freshness = null;
         try {
-            freshness = SloHealth.Freshness.read(Instant.now());
+            freshness = SloHealth.Freshness.read(db, sloRepository, Instant.now());
         } catch (RuntimeException e) {
             Log.error("failed to load slo health", e);
         }

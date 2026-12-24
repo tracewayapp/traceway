@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.auth.BearerIdentity;
 import com.tracewayapp.traceway.auth.Scopes;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,12 +18,20 @@ import java.util.List;
  * The MCP mounts' authentication: go-sdk's {@code auth.RequireBearerToken} over {@code middleware.AuthenticateBearer},
  * with the RFC 9728 {@code resource_metadata} challenge. {@code /mcp/write} also needs an agent write scope.
  */
+@Singleton
 public final class McpAuth {
-    private McpAuth() {}
+    private final Issuer issuer;
+    private final AppAuth appAuth;
 
-    public static Handler requireBearer(String path, boolean write) {
+    @Inject
+    McpAuth(Issuer issuer, AppAuth appAuth) {
+        this.issuer = issuer;
+        this.appAuth = appAuth;
+    }
+
+    public Handler requireBearer(String path, boolean write) {
         return c -> {
-            String metadata = Issuer.baseUrl(c) + "/.well-known/oauth-protected-resource" + path;
+            String metadata = issuer.baseUrl(c) + "/.well-known/oauth-protected-resource" + path;
             String[] fields = c.header("Authorization").trim().split("\\s+");
             if (fields.length != 2 || !fields[0].equalsIgnoreCase("bearer")) {
                 reject(c, 401, "no bearer token", "", metadata, write);
@@ -29,7 +39,7 @@ public final class McpAuth {
             }
             BearerIdentity identity;
             try {
-                identity = AppAuth.authenticateBearer(fields[1]);
+                identity = appAuth.authenticateBearer(fields[1]);
             } catch (RuntimeException e) {
                 reject(c, 500, e.getMessage(), "", metadata, write);
                 return;

@@ -15,6 +15,8 @@ import com.tracewayapp.traceway.oncall.OncallModels.Restriction;
 import com.tracewayapp.traceway.oncall.OncallModels.ScheduleDefinition;
 import com.tracewayapp.traceway.oncall.OncallModels.StepTarget;
 import com.tracewayapp.traceway.projects.ProjectRepository;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -26,9 +28,8 @@ import java.util.Set;
 import org.jdbi.v3.core.Handle;
 
 /** Parses and validates the JSON documents of schedules and escalation policies ({@code validate.go}, {@code policy.go}). */
+@Singleton
 final class Definitions {
-    private Definitions() {}
-
     private static final int SCHEMA_VERSION = 1;
     private static final int MAX_LAYERS = 20;
     private static final int MAX_USERS = 50;
@@ -38,6 +39,25 @@ final class Definitions {
     private static final int MAX_TARGETS = 10;
     private static final int MAX_DELAY_MINUTES = 1440;
     private static final int MAX_REPEATS = 5;
+
+    private final ScheduleRepository scheduleRepository;
+    private final TeamRepository teamRepository;
+    private final OrganizationRepository organizationRepository;
+    private final NotificationChannelRepository notificationChannelRepository;
+    private final ProjectRepository projectRepository;
+    private final EscalationPolicyRepository escalationPolicyRepository;
+
+    @Inject
+    Definitions(ScheduleRepository scheduleRepository, TeamRepository teamRepository,
+            OrganizationRepository organizationRepository, NotificationChannelRepository notificationChannelRepository,
+            ProjectRepository projectRepository, EscalationPolicyRepository escalationPolicyRepository) {
+        this.scheduleRepository = scheduleRepository;
+        this.teamRepository = teamRepository;
+        this.organizationRepository = organizationRepository;
+        this.notificationChannelRepository = notificationChannelRepository;
+        this.projectRepository = projectRepository;
+        this.escalationPolicyRepository = escalationPolicyRepository;
+    }
 
     private static <T> T decode(RawJson raw, Class<T> type, String what) throws InvalidException {
         try {
@@ -150,7 +170,7 @@ final class Definitions {
     }
 
     /** Parses and validates a policy, its targets included. */
-    static PolicyDefinition validPolicy(Handle tx, int organizationId, RawJson raw) throws InvalidException {
+    PolicyDefinition validPolicy(Handle tx, int organizationId, RawJson raw) throws InvalidException {
         PolicyDefinition def = policy(raw);
         List<PolicyStep> steps = def.steps() == null ? List.of() : def.steps();
         if (steps.isEmpty()) {
@@ -184,30 +204,30 @@ final class Definitions {
         return def;
     }
 
-    private static void validate(Handle tx, int organizationId, String step, StepTarget target) throws InvalidException {
+    private void validate(Handle tx, int organizationId, String step, StepTarget target) throws InvalidException {
         switch (target.type()) {
             case "schedule" -> {
-                if (ScheduleRepository.get().findById(tx, target.id()).filter(s -> s.organizationId() == organizationId).isEmpty()) {
+                if (scheduleRepository.findById(tx, target.id()).filter(s -> s.organizationId() == organizationId).isEmpty()) {
                     throw new InvalidException(step + " references a schedule that does not exist in this organization.");
                 }
             }
             case "team" -> {
-                if (TeamRepository.get().findById(tx, target.id()).filter(t -> t.organizationId() == organizationId).isEmpty()) {
+                if (teamRepository.findById(tx, target.id()).filter(t -> t.organizationId() == organizationId).isEmpty()) {
                     throw new InvalidException(step + " references a team that does not exist in this organization.");
                 }
             }
             case "user" -> {
-                if (OrganizationRepository.get().getUserRole(tx, organizationId, target.id()).isEmpty()) {
+                if (organizationRepository.getUserRole(tx, organizationId, target.id()).isEmpty()) {
                     throw new InvalidException(step + " references a user who is not a member of this organization.");
                 }
             }
             case "channel" -> {
-                NotificationChannel channel = NotificationChannelRepository.get().findById(tx, target.id()).orElseThrow(
+                NotificationChannel channel = notificationChannelRepository.findById(tx, target.id()).orElseThrow(
                         () -> new InvalidException(step + " references a notification channel that does not exist."));
                 if (channel.channelType().equals("escalation")) {
                     throw new InvalidException(step + " cannot target an escalation channel.");
                 }
-                if (ProjectRepository.get().findById(tx, channel.projectId())
+                if (projectRepository.findById(tx, channel.projectId())
                         .filter(p -> Objects.equals(p.organizationId(), organizationId)).isEmpty()) {
                     throw new InvalidException(step + " references a notification channel outside this organization.");
                 }
@@ -217,12 +237,12 @@ final class Definitions {
     }
 
     /** The organization's policies that target any of the ids, which guards deleting them. */
-    static List<String> policiesReferencing(Handle tx, int organizationId, String targetType, Collection<Integer> ids) {
+    List<String> policiesReferencing(Handle tx, int organizationId, String targetType, Collection<Integer> ids) {
         List<String> names = new ArrayList<>();
         if (ids.isEmpty()) {
             return names;
         }
-        for (EscalationPolicy policy : EscalationPolicyRepository.get().findByOrganization(tx, organizationId)) {
+        for (EscalationPolicy policy : escalationPolicyRepository.findByOrganization(tx, organizationId)) {
             boolean references;
             try {
                 List<PolicyStep> steps = policy(policy.definition()).steps();

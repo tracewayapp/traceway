@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.telemetry.read;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
@@ -40,6 +41,7 @@ class EmbeddedProfileReadsTest {
 
     private final Storage storage;
     private TelemetryDatabase database;
+    private Parts parts;
     private ProfileReads reads;
     private ProfileRepository store;
 
@@ -55,8 +57,9 @@ class EmbeddedProfileReadsTest {
     @BeforeEach
     void open(@TempDir Path directory) {
         database = new TelemetryDatabase(directory, storage);
-        reads = ProfileReads.get();
-        store = ProfileRepository.get();
+        parts = database.parts;
+        reads = parts.get(ProfileReads.class);
+        store = parts.get(ProfileRepository.class);
         store.insertStacks(List.of(new ProfileStack(PROJECT, "checkout", AB, List.of("a", "b"), NOON),
                 new ProfileStack(PROJECT, "checkout", AC, List.of("a", "c"), NOON)));
     }

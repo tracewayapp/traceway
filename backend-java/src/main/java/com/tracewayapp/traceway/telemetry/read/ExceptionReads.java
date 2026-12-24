@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import java.time.Instant;
@@ -12,10 +11,6 @@ import java.util.UUID;
 
 /** The reads over exceptions_v2, and the archive flags of its issues. */
 public interface ExceptionReads {
-    static ExceptionReads get() {
-        return Repositories.get(ExceptionReads.class);
-    }
-
     record TrendPoint(Instant timestamp, long count) {}
 
     /** The occurrences that share a hash: an issue. */

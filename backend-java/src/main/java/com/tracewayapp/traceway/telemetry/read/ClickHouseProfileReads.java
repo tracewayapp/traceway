@@ -1,11 +1,14 @@
 package com.tracewayapp.traceway.telemetry.read;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+@Singleton
 public final class ClickHouseProfileReads implements ProfileReads {
     private static final Set<String> SORTABLE = Set.of("total_value", "sample_count", "profile_count", "last_seen");
     private static final Duration LABEL_DEADLINE = Duration.ofSeconds(10);
@@ -15,13 +18,20 @@ public final class ClickHouseProfileReads implements ProfileReads {
     private static final int MAX_SERIES = 20;
     private static final String LABEL_DIMENSION = "label:";
 
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseProfileReads(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
+
     @Override
     public Page<Group> grouped(Window window, String search, Page.Request page, SortOrder order) {
         Sql where = window.where().addIf(!search.isEmpty(), " AND positionCaseInsensitive(service_name, ?) > 0", search);
-        long total = ClickHouseSql.number(Sql.of("SELECT count() FROM (SELECT service_name, profile_type FROM profiles WHERE ")
+        long total = clickHouseSql.number(Sql.of("SELECT count() FROM (SELECT service_name, profile_type FROM profiles WHERE ")
                 .add(where).add(" GROUP BY service_name, profile_type)"));
         ProfileSparklines sparklines = new ProfileSparklines(window);
-        List<Group> groups = ClickHouseSql.listOrNull(Sql.of("""
+        List<Group> groups = clickHouseSql.listOrNull(Sql.of("""
                 SELECT service_name, profile_type, any(unit) AS unit, max(is_gauge) AS is_gauge, count() AS profile_count,
                     sum(sample_count) AS sample_count, sum(total_value) AS total_value, max(recorded_at) AS last_seen
                 FROM profiles WHERE\s""").add(where).add(" GROUP BY service_name, profile_type ORDER BY "
@@ -30,7 +40,7 @@ public final class ClickHouseProfileReads implements ProfileReads {
                         row.flag("is_gauge"), row.number("profile_count"), row.number("sample_count"), row.number("total_value"),
                         row.time("last_seen"), sparklines.of(row.text("service_name"), row.text("profile_type"))));
         if (groups != null) {
-            ClickHouseSql.list(Sql.of("SELECT service_name, profile_type, "
+            clickHouseSql.list(Sql.of("SELECT service_name, profile_type, "
                     + ClickHouseConditions.epochBucket("recorded_at", sparklines.bucketSeconds())
                     + " AS bucket, toFloat64(sum(total_value)) AS measured FROM profiles WHERE ").add(window.where())
                     .add(" GROUP BY service_name, profile_type, bucket"), row -> {
@@ -44,7 +54,7 @@ public final class ClickHouseProfileReads implements ProfileReads {
 
     @Override
     public List<Type> types(Window window, String service) {
-        return ClickHouseSql.list(Sql.of("SELECT type, any(unit) AS unit, max(is_gauge) AS is_gauge FROM profiling_samples"
+        return clickHouseSql.list(Sql.of("SELECT type, any(unit) AS unit, max(is_gauge) AS is_gauge FROM profiling_samples"
                 + " WHERE project_id = ? AND service_name = ? AND start_time >= ? AND start_time <= ? GROUP BY type ORDER BY type ASC",
                 window.projectId(), service, window.from(), window.to()),
                 row -> new Type(row.text("type"), row.text("unit"), row.flag("is_gauge")));
@@ -55,9 +65,9 @@ public final class ClickHouseProfileReads implements ProfileReads {
         return series(selection, buckets, Sql.of(""));
     }
 
-    private static List<TimePoint> series(Selection selection, Buckets buckets, Sql condition) {
+    private List<TimePoint> series(Selection selection, Buckets buckets, Sql condition) {
         boolean perSecond = buckets.perSecond() && !selection.gauge();
-        return ClickHouseSql.list(Sql.of("SELECT toStartOfInterval(start_time, INTERVAL " + buckets.minutes()
+        return clickHouseSql.list(Sql.of("SELECT toStartOfInterval(start_time, INTERVAL " + buckets.minutes()
                 + " MINUTE) AS bucket, " + value(selection) + " AS measured FROM profiling_samples WHERE ").add(where(selection, ""))
                 .add(condition).add(" GROUP BY bucket ORDER BY bucket ASC"), row -> new TimePoint(row.time("bucket"),
                 perSecond ? row.decimal("measured") / buckets.seconds() : row.decimal("measured")));
@@ -84,7 +94,7 @@ public final class ClickHouseProfileReads implements ProfileReads {
     @Override
     public List<Series> breakdown(Selection selection, Buckets buckets, String dimension, int limit) {
         int count = limit <= 0 ? USUAL_SERIES : Math.min(limit, MAX_SERIES);
-        List<String> keys = ClickHouseSql.list(Sql.of("SELECT ").add(dimension(dimension)).add(" AS k, " + value(selection)
+        List<String> keys = clickHouseSql.list(Sql.of("SELECT ").add(dimension(dimension)).add(" AS k, " + value(selection)
                 + " AS measured FROM profiling_samples WHERE ").add(where(selection, "")).add(" AND ").add(dimension(dimension))
                 .add(" != '' GROUP BY k ORDER BY measured DESC LIMIT ?", count), row -> row.text("k"));
         return keys.stream().map(key -> new Series(key,
@@ -106,8 +116,9 @@ public final class ClickHouseProfileReads implements ProfileReads {
         return new Dimensions(dimensionValues(range, "app_version"), dimensionValues(range, "server_name"));
     }
 
-    private static List<String> dimensionValues(Range range, String column) {
-        return ClickHouseSql.list(Sql.of("SELECT DISTINCT " + column + " AS v FROM profiling_samples WHERE ").add(where(range, ""))
+    private List<String> dimensionValues(Range range, String column) {
+        return clickHouseSql.list(Sql.of("SELECT DISTINCT " + column + " AS v FROM profiling_samples WHERE ")
+                .add(where(range, ""))
                 .add(" AND " + column + " != '' ORDER BY v ASC LIMIT ?", MAX_DIMENSION_VALUES), row -> row.text("v"));
     }
 
@@ -116,7 +127,8 @@ public final class ClickHouseProfileReads implements ProfileReads {
         return ReadDeadline.within(LABEL_DEADLINE, () -> {
             Map<String, List<String>> labels = new TreeMap<>();
             for (String key : keys) {
-                List<String> values = ClickHouseSql.list(Sql.of("SELECT DISTINCT labels[?] AS v FROM profiling_samples WHERE ", key)
+                List<String> values = clickHouseSql.list(Sql.of("SELECT DISTINCT labels[?] AS v FROM profiling_samples WHERE ",
+                        key)
                         .add(where(range, "")).add(" AND labels[?] != '' ORDER BY v ASC LIMIT ?", key, MAX_LABEL_VALUES),
                         row -> row.text("v"));
                 if (!values.isEmpty()) {
@@ -136,7 +148,7 @@ public final class ClickHouseProfileReads implements ProfileReads {
                     .add(where(selection, "")).add(" GROUP BY server_name) ");
         }
         // A stack is stored again whenever it is referenced, until the parts are merged, and would count once for every row.
-        return ClickHouseSql.list(query.add("SELECT st.stack AS stack, sum(s.value) AS v FROM profiling_samples s ")
+        return clickHouseSql.list(query.add("SELECT st.stack AS stack, sum(s.value) AS v FROM profiling_samples s ")
                 .addIf(selection.gauge(), "INNER JOIN latest l ON l.pid = s.profile_id ")
                 .add("INNER JOIN (SELECT project_id, service_name, stack_hash, any(stack) AS stack FROM profiling_stacks"
                         + " WHERE project_id = ? AND service_name = ? GROUP BY project_id, service_name, stack_hash) st"

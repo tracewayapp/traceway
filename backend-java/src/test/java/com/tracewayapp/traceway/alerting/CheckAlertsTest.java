@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationHistoryEntry;
 import com.tracewayapp.traceway.alerting.CheckAlerts.Transition;
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.db.Db;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -23,10 +24,14 @@ class CheckAlertsTest {
     private static final String UP = "[HS API] Check \"api health\" recovered";
 
     private TestServer server;
+    private Parts parts;
+    private Db db;
 
     @BeforeEach
     void start(@TempDir Path dir) throws Exception {
         server = new TestServer(dir, Map.of());
+        parts = server.parts;
+        db = server.db;
     }
 
     private int slackRule() {
@@ -38,13 +43,13 @@ class CheckAlertsTest {
     }
 
     private void policy() {
-        Db.transaction(tx -> tx.execute("INSERT INTO escalation_policies (organization_id, name, definition, created_at, updated_at)"
+        db.transaction(tx -> tx.execute("INSERT INTO escalation_policies (organization_id, name, definition, created_at, updated_at)"
                 + " VALUES (?, 'p', ?, ?, ?)", server.organization, "{\"schemaVersion\":1,\"steps\":[{\"targets\":[{\"type\":\"user\",\"id\":"
                 + server.alice + "}],\"delayMinutes\":5}],\"repeatCount\":0}", Instant.now(), Instant.now()));
     }
 
     private void went(int id, String name, String to) throws Exception {
-        Db.<Runnable, Exception>transaction(tx -> CheckAlerts.persistStateChange(tx,
+        db.<Runnable, Exception>transaction(tx -> parts.get(CheckAlerts.class).persistStateChange(tx,
                 new Transition(id, server.project, name, 1, to, "connection refused"))).run();
     }
 
@@ -52,16 +57,16 @@ class CheckAlertsTest {
         went(7, "api health", to);
     }
 
-    private static void snooze(int rule, Instant until) {
-        Db.transaction(tx -> tx.execute("UPDATE notification_rules SET snoozed_until = ? WHERE id = ?", until, rule));
+    private void snooze(int rule, Instant until) {
+        db.transaction(tx -> tx.execute("UPDATE notification_rules SET snoozed_until = ? WHERE id = ?", until, rule));
     }
 
-    private static List<String> queued() throws Exception {
-        return TestServer.takeQueued().stream().map(NotificationMessage::subject).toList();
+    private List<String> queued() throws Exception {
+        return server.takeQueued().stream().map(NotificationMessage::subject).toList();
     }
 
-    private static List<String> pages() {
-        return Db.transaction(tx -> tx.createQuery("SELECT dedup_key || ' ' || status || ' ' || event_count FROM pages ORDER BY id")
+    private List<String> pages() {
+        return db.transaction(tx -> tx.createQuery("SELECT dedup_key || ' ' || status || ' ' || event_count FROM pages ORDER BY id")
                 .mapTo(String.class).list());
     }
 
@@ -97,7 +102,7 @@ class CheckAlertsTest {
         went("down");
         assertEquals(List.of(DOWN), queued());
         List<NotificationHistoryEntry> history =
-                FiredNotificationRepository.get().findByProject(server.project, 1, 10, "", null, null).items();
+                parts.get(FiredNotificationRepository.class).findByProject(server.project, 1, 10, "", null, null).items();
         assertEquals(1, history.size());
         assertEquals(broken, history.getFirst().ruleId());
         assertEquals("failed", history.getFirst().status());
@@ -126,7 +131,7 @@ class CheckAlertsTest {
         policy();
         pagingRule(1);
         went("down");
-        Db.transaction(tx -> tx.execute("CREATE TRIGGER stuck BEFORE UPDATE ON pages BEGIN SELECT RAISE(ABORT, 'stuck'); END"));
+        db.transaction(tx -> tx.execute("CREATE TRIGGER stuck BEFORE UPDATE ON pages BEGIN SELECT RAISE(ABORT, 'stuck'); END"));
         assertThrows(Exception.class, () -> went("up"));
         assertTrue(pages().getFirst().contains(" open "));
     }

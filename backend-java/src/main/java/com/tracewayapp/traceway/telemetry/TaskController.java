@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.telemetry.model.Task;
+import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
 import com.tracewayapp.traceway.telemetry.read.GraphStatus;
 import com.tracewayapp.traceway.telemetry.read.NameFilter;
 import com.tracewayapp.traceway.telemetry.read.Page;
@@ -18,14 +19,26 @@ import com.tracewayapp.traceway.telemetry.read.TaskReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.Pagination;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 /** {@code task.controller.go}, {@code task_detail.controller.go}. */
+@Singleton
 final class TaskController {
-    private TaskController() {}
+    private final TaskReads taskReads;
+    private final ExceptionReads exceptionReads;
+    private final SpanGraphs spanGraphs;
+
+    @Inject
+    TaskController(TaskReads taskReads, ExceptionReads exceptionReads, SpanGraphs spanGraphs) {
+        this.taskReads = taskReads;
+        this.exceptionReads = exceptionReads;
+        this.spanGraphs = spanGraphs;
+    }
 
     record TaskSearchRequest(Instant fromDate, Instant toDate, String orderBy, String sortDirection, Pagination.Body pagination,
                              String search, String rootFilter) {
@@ -50,7 +63,7 @@ final class TaskController {
     record Detail(Task task, GraphStatus spanGraphStatus, List<Span> spans, boolean hasSpans,
                   @OmitEmpty OccurrenceErrors.ThrownException exception, List<OccurrenceErrors.Message> messages) {}
 
-    static void list(Ctx c) {
+    void list(Ctx c) {
         TaskSearchRequest request = Requests.bind(c, TaskSearchRequest.class);
         if (request == null) {
             return;
@@ -58,10 +71,10 @@ final class TaskController {
         Page.Request page = Requests.page(request.pagination);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         c.json(200, Requests.answer(Failed.within("loading tasks", "error loading tasks",
-                () -> TaskReads.get().list(window, page, request.orderBy)), page));
+                () -> taskReads.list(window, page, request.orderBy)), page));
     }
 
-    static void grouped(Ctx c) {
+    void grouped(Ctx c) {
         TaskSearchRequest request = Requests.bind(c, TaskSearchRequest.class);
         if (request == null) {
             return;
@@ -69,11 +82,11 @@ final class TaskController {
         Page.Request page = Requests.page(request.pagination);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         c.json(200, Requests.answer(Failed.within("loading grouped tasks", "error loading stats by name",
-                () -> TaskReads.get().grouped(window, new NameFilter(request.search, request.rootFilter, ""), page,
+                () -> taskReads.grouped(window, new NameFilter(request.search, request.rootFilter, ""), page,
                         new SortOrder(request.orderBy, request.sortDirection))), page));
     }
 
-    static void ofTask(Ctx c) {
+    void ofTask(Ctx c) {
         String task = Requests.requiredName(c, "task");
         TaskInstancesRequest request = task == null ? null : Requests.bind(c, TaskInstancesRequest.class);
         if (request == null) {
@@ -82,10 +95,10 @@ final class TaskController {
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         Page.Request page = Requests.page(request.pagination);
         Page<Task> found = Failed.within("loading task instances", "error loading tasks by name",
-                () -> TaskReads.get().ofTask(window, task, page, new SortOrder(request.orderBy, request.sortDirection)));
+                () -> taskReads.ofTask(window, task, page, new SortOrder(request.orderBy, request.sortDirection)));
         TaskReads.DetailStats stats;
         try {
-            stats = Failed.within("loading task stats", "error loading task stats", () -> TaskReads.get().stats(window, task));
+            stats = Failed.within("loading task stats", "error loading task stats", () -> taskReads.stats(window, task));
         } catch (IllegalStateException e) {
             c.error(e);
             stats = null;
@@ -93,7 +106,7 @@ final class TaskController {
         c.json(200, new Instances(found.rows(), stats, Requests.pagination(page, found.total())));
     }
 
-    static void detail(Ctx c) {
+    void detail(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         UUID id = Uuids.parse(c.param("taskId"));
         if (id == null) {
@@ -101,16 +114,16 @@ final class TaskController {
             return;
         }
         Optional<Task> found = Failed.within("loading task", "error loading task",
-                () -> Requests.findNear(c, at -> TaskReads.get().find(projectId, id, at)));
+                () -> Requests.findNear(c, at -> taskReads.find(projectId, id, at)));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Task not found"));
             return;
         }
         Task task = found.get();
         SpanLookup lookup = SpanLookup.under(projectId, task.traceId(), task.spanId(), task.recordedAt());
-        SpanGraph graph = Failed.within("loading spans", "error loading spans", () -> SpanGraphs.under(lookup));
+        SpanGraph graph = Failed.within("loading spans", "error loading spans", () -> spanGraphs.under(lookup));
         OccurrenceErrors errors = Failed.within("loading exceptions", "error loading allExceptions",
-                () -> OccurrenceErrors.under(lookup, graph.spans()));
+                () -> OccurrenceErrors.under(exceptionReads, lookup, graph.spans()));
         c.json(200, new Detail(task, graph.status(), graph.spans(), !graph.spans().isEmpty(), errors.exception(),
                 errors.messages()));
     }

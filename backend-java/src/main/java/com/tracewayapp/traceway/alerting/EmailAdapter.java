@@ -5,7 +5,15 @@ import com.tracewayapp.traceway.email.MailAddress;
 import com.tracewayapp.traceway.util.GoQuote;
 import java.util.List;
 
-record EmailAdapter(List<String> recipients) implements Adapter {
+final class EmailAdapter implements Adapter {
+    private final EmailService emailService;
+    private final List<String> recipients;
+
+    EmailAdapter(EmailService emailService, List<String> recipients) {
+        this.emailService = emailService;
+        this.recipients = recipients;
+    }
+
     @Override
     public String type() {
         return "email";
@@ -28,11 +36,11 @@ record EmailAdapter(List<String> recipients) implements Adapter {
 
     @Override
     public void send(NotificationMessage msg) throws Exception {
-        EmailService.send(email(msg, recipients));
+        emailService.send(email(msg, recipients));
     }
 
     /** {@code services.NotificationEmail}: severity chip, absolute link and the "why you got this" footer. */
-    static EmailService.Email email(NotificationMessage msg, List<String> recipients) {
+    EmailService.Email email(NotificationMessage msg, List<String> recipients) {
         NotificationEmail payload = msg.email() != null ? msg.email()
                 : NotificationEmail.of(new NotificationEmail.EmailAlert("", msg.body(), "", "", "", "", 0));
         String badge = "";
@@ -54,7 +62,7 @@ record EmailAdapter(List<String> recipients) implements Adapter {
             }
         }
         String subject = badge.isEmpty() ? msg.subject() : "[" + badge + "] " + msg.subject();
-        String url = msg.url().startsWith("/") ? EmailService.baseUrl() + msg.url() : msg.url();
+        String url = msg.url().startsWith("/") ? emailService.baseUrl() + msg.url() : msg.url();
         String footer = msg.ruleType().equals("test") || msg.ruleName().isEmpty() ? ""
                 : "You are receiving this because the notification rule " + GoQuote.quote(msg.ruleName()) + " fired.";
         return new EmailService.Email(recipients, subject, plaintext(msg.body(), url, footer), payload.template(), payload,

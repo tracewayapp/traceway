@@ -32,13 +32,16 @@ final class UnsortedDelete {
     private static final String MINE = "database = currentDatabase() AND table = ? AND position(command, ?) > 0"
             + " AND position(command, 'mapSort(tags)') > 0";
 
+    private final ClickHouseSql clickHouseSql;
     private final RollupTable table;
     private final RollupTable.Staged staged;
     private final List<LocalDate> days;
     private final RollupRepair.Guard guard;
     private final String marker;
 
-    UnsortedDelete(RollupTable table, RollupTable.Staged staged, List<LocalDate> days, RollupRepair.Guard guard) {
+    UnsortedDelete(ClickHouseSql clickHouseSql, RollupTable table, RollupTable.Staged staged, List<LocalDate> days,
+            RollupRepair.Guard guard) {
+        this.clickHouseSql = clickHouseSql;
         this.table = table;
         this.staged = staged;
         this.days = days;
@@ -74,7 +77,8 @@ final class UnsortedDelete {
                     throw new IllegalStateException("%d unsorted rows are left after %d deletes: something still writes them"
                             .formatted(left, TRIES));
                 }
-                ClickHouseSql.execute(Sql.of("ALTER TABLE " + table.table() + " DELETE " + marker + " WHERE " + RollupTable.UNSORTED
+                clickHouseSql.execute(Sql.of("ALTER TABLE " + table
+                        .table() + " DELETE " + marker + " WHERE " + RollupTable.UNSORTED
                         + " AND toDate(recorded_at) >= toDate('" + staged.since() + "') SETTINGS mutations_sync = 0"));
                 lastParts = 0;
                 sinceProgress = new Stopwatch();
@@ -100,7 +104,7 @@ final class UnsortedDelete {
     }
 
     private Progress progress() {
-        return ClickHouseSql.first(Sql.of("SELECT countIf(NOT is_done) AS running, toUInt64(sumIf(parts_to_do, NOT is_done)) AS parts,"
+        return clickHouseSql.first(Sql.of("SELECT countIf(NOT is_done) AS running, toUInt64(sumIf(parts_to_do, NOT is_done)) AS parts,"
                 + " anyIf(latest_fail_reason, NOT is_done AND latest_fail_reason != '') AS failure FROM system.mutations WHERE "
                 + MINE, table.table(), marker), row -> new Progress(row.number("running"), row.number("parts"), row.text("failure")));
     }
@@ -108,7 +112,7 @@ final class UnsortedDelete {
     /** A mutation that cannot finish would hold up every later one on the table. */
     private void kill() {
         try {
-            ClickHouseSql.execute(Sql.of("KILL MUTATION WHERE " + MINE, table.table(), marker));
+            clickHouseSql.execute(Sql.of("KILL MUTATION WHERE " + MINE, table.table(), marker));
         } catch (RuntimeException e) {
             // What stopped the repair is reported by the caller.
         }
@@ -117,7 +121,8 @@ final class UnsortedDelete {
     private long unsorted() {
         long left = 0;
         for (LocalDate day : days) {
-            left += ClickHouseSql.number(Sql.of("SELECT count() AS unsorted FROM " + table.table() + " WHERE _partition_id = ? AND "
+            left += clickHouseSql.number(Sql.of("SELECT count() AS unsorted FROM " + table
+                    .table() + " WHERE _partition_id = ? AND "
                     + RollupTable.ON_DAY + " AND " + RollupTable.UNSORTED
                     + " SETTINGS max_execution_time = 0, select_sequential_consistency = 1", staged.partition(), day.toString()));
         }

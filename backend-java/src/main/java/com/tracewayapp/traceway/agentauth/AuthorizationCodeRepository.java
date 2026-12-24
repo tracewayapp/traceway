@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.agentauth;
 
+import jakarta.inject.Inject;
 import com.tracewayapp.traceway.accounts.AuthTokens;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -9,10 +9,6 @@ import java.util.Optional;
 
 /** {@code transactional.AuthorizationCodeRepository}: single-use codes of the authorization-code grant. */
 interface AuthorizationCodeRepository {
-    static AuthorizationCodeRepository get() {
-        return Repositories.get(AuthorizationCodeRepository.class);
-    }
-
     void create(Handle tx, String code, AuthorizationCode grant);
 
     Optional<AuthorizationCode> findByCode(Handle tx, String code);
@@ -27,6 +23,9 @@ interface AuthorizationCodeRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements AuthorizationCodeRepository {
+        @Inject
+        Sql() {}
+
         @Override
         public void create(Handle tx, String code, AuthorizationCode grant) {
             tx.createUpdate("""

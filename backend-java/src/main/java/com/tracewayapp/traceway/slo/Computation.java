@@ -32,9 +32,10 @@ record Computation(List<SliBucket> slices, Instant windowStart, Progress progres
      * @param horizon how far before the last computed slice the recent ones start
      * @param backfillUntil when to stop looking back, by {@link System#nanoTime}
      */
-    static Computation of(Slo slo, Instant now, Duration horizon, long backfillUntil) throws IOException {
+    static Computation of(SloBucketRepository sloBucketRepository, SliceReader sliceReader, Slo slo, Instant now,
+            Duration horizon, long backfillUntil) throws IOException {
         if (slo.lastBucketAt() == null) {
-            SloBucketRepository.get().deleteBySlo(slo.projectId(), slo.id());
+            sloBucketRepository.deleteBySlo(slo.projectId(), slo.id());
         }
         Instant lastClosed = floor(now, slo.slice());
         Instant windowStart = lastClosed.minus(slo.window());
@@ -52,10 +53,10 @@ record Computation(List<SliBucket> slices, Instant windowStart, Progress progres
         }
         List<SliBucket> slices = new ArrayList<>();
         for (Instant start = from; start.isBefore(lastClosed); start = start.plus(CHUNK)) {
-            slices.addAll(SliceReader.read(slo, start, earlier(start.plus(CHUNK), lastClosed)));
+            slices.addAll(sliceReader.read(slo, start, earlier(start.plus(CHUNK), lastClosed)));
         }
 
-        Backfill backfill = new Backfill(slo, slices, backfillUntil);
+        Backfill backfill = new Backfill(sliceReader, slo, slices, backfillUntil);
         if (gapFrom != null && gapTo != null) {
             gapFrom = later(gapFrom, windowStart);
             gapTo = backfill.down(gapTo, gapFrom);
@@ -69,12 +70,14 @@ record Computation(List<SliBucket> slices, Instant windowStart, Progress progres
 
     /** Reads backwards, the newest slices first, as far as the time of a tick allows. */
     private static final class Backfill {
+    private final SliceReader sliceReader;
         private final Slo slo;
         private final List<SliBucket> slices;
         private final long until;
         private Exception error;
 
-        Backfill(Slo slo, List<SliBucket> slices, long until) {
+        Backfill(SliceReader sliceReader, Slo slo, List<SliBucket> slices, long until) {
+        this.sliceReader = sliceReader;
             this.slo = slo;
             this.slices = slices;
             this.until = until;
@@ -88,7 +91,7 @@ record Computation(List<SliBucket> slices, Instant windowStart, Progress progres
                     && System.nanoTime() - until < 0; i++) {
                 Instant start = later(reached.minus(chunk), bottom);
                 try {
-                    slices.addAll(SliceReader.read(slo, start, reached));
+                    slices.addAll(sliceReader.read(slo, start, reached));
                     reached = start;
                 } catch (IOException | RuntimeException e) {
                     error = e;

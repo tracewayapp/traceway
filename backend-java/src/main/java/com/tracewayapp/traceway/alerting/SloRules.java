@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.oncall.Pager;
 import com.tracewayapp.traceway.util.GoFormat;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
@@ -14,10 +16,30 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** {@code slo_rules.go}: burn rate and budget rules, whose firing state lives in {@code notification_rule_states}. */
+@Singleton
 final class SloRules {
-    private SloRules() {}
-
     static final Set<String> TYPES = Set.of("slo_burn_rate", "slo_budget_consumed");
+
+    private final SloAlertSource sloAlertSource;
+    private final ProjectNames projectNames;
+    private final NotificationRuleStateRepository notificationRuleStateRepository;
+    private final Cooldowns cooldowns;
+    private final Dispatch dispatch;
+    private final Db db;
+    private final Pager pager;
+
+    @Inject
+    SloRules(SloAlertSource sloAlertSource, ProjectNames projectNames,
+            NotificationRuleStateRepository notificationRuleStateRepository, Cooldowns cooldowns, Dispatch dispatch, Db db,
+            Pager pager) {
+        this.sloAlertSource = sloAlertSource;
+        this.projectNames = projectNames;
+        this.notificationRuleStateRepository = notificationRuleStateRepository;
+        this.cooldowns = cooldowns;
+        this.dispatch = dispatch;
+        this.db = db;
+        this.pager = pager;
+    }
 
     private record BurnConfig(long sloId, long longWindowMinutes, long shortWindowMinutes, double burnRateThreshold) {}
 
@@ -25,8 +47,8 @@ final class SloRules {
 
     private enum Change { NONE, FIRE, RECOVER }
 
-    static EvalResult burnRate(NotificationRule rule, UUID projectId) throws Exception {
-        BurnConfig cfg = PolledRules.config(rule.config(), BurnConfig.class, "slo_burn_rate");
+    EvalResult burnRate(NotificationRule rule, UUID projectId) throws Exception {
+        BurnConfig cfg = RuleConfig.read(rule.config(), BurnConfig.class, "slo_burn_rate");
         double threshold = cfg.burnRateThreshold <= 0 ? 14.4 : cfg.burnRateThreshold;
         SloAlertSource.Slo slo = load(cfg.sloId, projectId);
         Instant now = Instant.now();
@@ -38,24 +60,24 @@ final class SloRules {
         }
         long longMinutes = aligned(cfg.longWindowMinutes <= 0 ? 60 : cfg.longWindowMinutes, slo.bucketMinutes());
         long shortMinutes = aligned(cfg.shortWindowMinutes <= 0 ? 5 : cfg.shortWindowMinutes, slo.bucketMinutes());
-        SloAlertSource.Sums longSums = SloAlertSource.current().windowSums(slo, Minutes.of(longMinutes), now);
-        SloAlertSource.Sums shortSums = SloAlertSource.current().windowSums(slo, Minutes.of(shortMinutes), now);
+        SloAlertSource.Sums longSums = sloAlertSource.windowSums(slo, Minutes.of(longMinutes), now);
+        SloAlertSource.Sums shortSums = sloAlertSource.windowSums(slo, Minutes.of(shortMinutes), now);
         double longBurn = burn(longSums, slo);
         double shortBurn = burn(shortSums, slo);
         boolean met = longSums.total() > 0 && longBurn >= threshold && shortBurn >= threshold;
         boolean clear = longBurn < threshold || shortBurn < threshold;
         return switch (transition(rule, met, clear, now)) {
             case FIRE -> EvalResult.fired(Messages.sloBurnRate(slo, longBurn, shortBurn, longMinutes, shortMinutes, threshold,
-                    PolledRules.projectName(projectId)));
+                    projectNames.of(projectId)));
             case RECOVER -> EvalResult.recovered(Messages.sloRecovered(slo, "The burn rate is back to " + rate(longBurn)
                     + " over the last " + windowLabel(longMinutes) + " and " + rate(shortBurn) + " over the last "
-                    + windowLabel(shortMinutes) + " (threshold " + rate(threshold) + ").", PolledRules.projectName(projectId)));
+                    + windowLabel(shortMinutes) + " (threshold " + rate(threshold) + ").", projectNames.of(projectId)));
             case NONE -> EvalResult.NOTHING;
         };
     }
 
-    static EvalResult budgetConsumed(NotificationRule rule, UUID projectId) throws Exception {
-        BudgetConfig cfg = PolledRules.config(rule.config(), BudgetConfig.class, "slo_budget_consumed");
+    EvalResult budgetConsumed(NotificationRule rule, UUID projectId) throws Exception {
+        BudgetConfig cfg = RuleConfig.read(rule.config(), BudgetConfig.class, "slo_budget_consumed");
         double threshold = cfg.consumedPercent <= 0 ? 80 : cfg.consumedPercent;
         SloAlertSource.Slo slo = load(cfg.sloId, projectId);
         Instant now = Instant.now();
@@ -68,22 +90,22 @@ final class SloRules {
         boolean known = slo.budgetRemaining() != null;
         double consumed = known ? 100 - slo.budgetRemaining() : 0;
         return switch (transition(rule, known && consumed >= threshold, !known || consumed < threshold, now)) {
-            case FIRE -> EvalResult.fired(Messages.sloBudgetConsumed(slo, consumed, threshold, PolledRules.projectName(projectId)));
+            case FIRE -> EvalResult.fired(Messages.sloBudgetConsumed(slo, consumed, threshold, projectNames.of(projectId)));
             case RECOVER -> EvalResult.recovered(Messages.sloRecovered(slo, known
                     ? GoFormat.fixed(consumed, 1) + "% of the " + slo.windowDays() + "-day error budget is consumed, below the "
                             + GoFormat.fixed(threshold, 0) + "% line again."
-                    : "The SLO has no data in its " + slo.windowDays() + "-day window.", PolledRules.projectName(projectId)));
+                    : "The SLO has no data in its " + slo.windowDays() + "-day window.", projectNames.of(projectId)));
             case NONE -> EvalResult.NOTHING;
         };
     }
 
     /** An id past the column's range names no SLO. */
-    static Optional<SloAlertSource.Slo> find(Handle tx, long sloId, UUID projectId) {
-        return sloId != (int) sloId ? Optional.empty() : SloAlertSource.current().find(tx, (int) sloId, projectId);
+    Optional<SloAlertSource.Slo> find(Handle tx, long sloId, UUID projectId) {
+        return sloId != (int) sloId ? Optional.empty() : sloAlertSource.find(tx, (int) sloId, projectId);
     }
 
-    private static SloAlertSource.Slo load(long sloId, UUID projectId) throws Exception {
-        Optional<SloAlertSource.Slo> slo = Db.transaction(tx -> find(tx, sloId, projectId));
+    private SloAlertSource.Slo load(long sloId, UUID projectId) throws Exception {
+        Optional<SloAlertSource.Slo> slo = db.transaction(tx -> find(tx, sloId, projectId));
         return slo.orElseThrow(() -> new Exception("SLO " + sloId + " not found in project"));
     }
 
@@ -102,42 +124,42 @@ final class SloRules {
         return bucketMinutes <= 1 ? minutes : (minutes + bucketMinutes - 1) / bucketMinutes * bucketMinutes;
     }
 
-    private static EvalResult recoverDisabled(NotificationRule rule, SloAlertSource.Slo slo, UUID projectId, Instant now) {
+    private EvalResult recoverDisabled(NotificationRule rule, SloAlertSource.Slo slo, UUID projectId, Instant now) {
         return transition(rule, false, true, now) == Change.RECOVER
-                ? EvalResult.recovered(Messages.sloRecovered(slo, "The SLO was disabled.", PolledRules.projectName(projectId)))
+                ? EvalResult.recovered(Messages.sloRecovered(slo, "The SLO was disabled.", projectNames.of(projectId)))
                 : EvalResult.NOTHING;
     }
 
-    private static Change transition(NotificationRule rule, boolean met, boolean clear, Instant now) {
-        NotificationRuleStateRepository repo = NotificationRuleStateRepository.get();
-        boolean firing = Db.transaction(tx -> repo.find(tx, rule.id())).map(NotificationRuleState::firing).orElse(false);
+    private Change transition(NotificationRule rule, boolean met, boolean clear, Instant now) {
+        NotificationRuleStateRepository repo = notificationRuleStateRepository;
+        boolean firing = db.transaction(tx -> repo.find(tx, rule.id())).map(NotificationRuleState::firing).orElse(false);
         Change change;
-        if (!firing && met && Cooldowns.canFire(rule.id(), rule.cooldownMinutes())) {
+        if (!firing && met && cooldowns.canFire(rule.id(), rule.cooldownMinutes())) {
             change = Change.FIRE;
         } else if (firing && clear) {
             change = Change.RECOVER;
         } else {
             return Change.NONE;
         }
-        return Db.transaction(tx -> repo.transition(tx, rule.id(), change == Change.FIRE, now)) ? change : Change.NONE;
+        return db.transaction(tx -> repo.transition(tx, rule.id(), change == Change.FIRE, now)) ? change : Change.NONE;
     }
 
     /** An alert that could not be scheduled must fire again at the next evaluation. */
-    static void rollBack(int ruleId) {
+    void rollBack(int ruleId) {
         try {
-            Db.transaction(tx -> NotificationRuleStateRepository.get().transition(tx, ruleId, false, Instant.now()));
+            db.transaction(tx -> notificationRuleStateRepository.transition(tx, ruleId, false, Instant.now()));
         } catch (RuntimeException e) {
             Log.error("failed to roll back the state of rule " + ruleId + " after a failed send", e);
         }
     }
 
-    static void sendRecovery(NotificationRuleWithChannel rule, NotificationMessage msg) {
+    void sendRecovery(NotificationRuleWithChannel rule, NotificationMessage msg) {
         if (!rule.channelType().equals(Dispatch.ESCALATION)) {
-            Dispatch.dispatch(rule, msg);
+            dispatch.dispatch(rule, msg);
             return;
         }
         try {
-            Pager.resolveRulePage(rule.id(), msg.dedupToken());
+            pager.resolveRulePage(rule.id(), msg.dedupToken());
         } catch (RuntimeException e) {
             Log.error("failed to auto-resolve page for recovered rule " + rule.id(), e);
         }

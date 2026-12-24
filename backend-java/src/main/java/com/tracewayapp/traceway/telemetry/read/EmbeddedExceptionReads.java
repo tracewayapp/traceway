@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.store.EmbeddedInserts;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -13,15 +15,21 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+@Singleton
 public final class EmbeddedExceptionReads implements ExceptionReads {
     private static final String COLUMNS = "id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace,"
             + " recorded_at, attributes, app_version, server_name, is_message, session_id";
     private static final Set<String> SORTABLE = Set.of("last_seen", "first_seen", "count");
     private static final String ASCENDING = "_asc";
 
+    private final EmbeddedSql embeddedSql;
+    private final EmbeddedInserts embeddedInserts;
     private final EmbeddedDialect dialect;
 
-    public EmbeddedExceptionReads(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedExceptionReads(EmbeddedSql embeddedSql, EmbeddedInserts embeddedInserts, EmbeddedDialect dialect) {
+        this.embeddedSql = embeddedSql;
+        this.embeddedInserts = embeddedInserts;
         this.dialect = dialect;
     }
 
@@ -43,12 +51,12 @@ public final class EmbeddedExceptionReads implements ExceptionReads {
 
     @Override
     public long count(Window window) {
-        return select("COUNT(*)", window.where()).number();
+        return embeddedSql.number(select("COUNT(*)", window.where()));
     }
 
     @Override
     public boolean exists(Window window) {
-        return Sql.of("SELECT COUNT(*) FROM (").add(select("1", window.where())).add(" LIMIT 1)").number() > 0;
+        return embeddedSql.number(Sql.of("SELECT COUNT(*) FROM (").add(select("1", window.where())).add(" LIMIT 1)")) > 0;
     }
 
     @Override
@@ -80,19 +88,21 @@ public final class EmbeddedExceptionReads implements ExceptionReads {
     @Override
     public Optional<Occurrences> ofHash(UUID projectId, String hash, Page.Request page) {
         Sql where = Sql.of("project_id = ? AND exception_hash = ?", projectId, hash);
-        Group group = select("exception_hash, " + dialect.any("stack_trace") + " AS stack_trace, MAX(recorded_at) AS last_seen, MIN(recorded_at) AS first_seen,"
-                + " COUNT(*) AS count", where).add(" GROUP BY exception_hash").first(EmbeddedExceptionReads::group);
+        Group group = embeddedSql.first(select("exception_hash, " + dialect
+                .any("stack_trace") + " AS stack_trace, MAX(recorded_at) AS last_seen, MIN(recorded_at) AS first_seen,"
+                + " COUNT(*) AS count", where).add(" GROUP BY exception_hash"), EmbeddedExceptionReads::group);
         if (group == null) {
             return Optional.empty();
         }
-        return Optional.of(new Occurrences(group, select(COLUMNS, where)
-                .add(" ORDER BY recorded_at DESC LIMIT ? OFFSET ?", page.size(), page.offset())
-                .list(EmbeddedExceptionReads::exception)));
+        return Optional.of(new Occurrences(group, embeddedSql.list(select(COLUMNS, where)
+                .add(" ORDER BY recorded_at DESC LIMIT ? OFFSET ?", page.size(), page.offset()),
+                EmbeddedExceptionReads::exception)));
     }
 
     @Override
     public List<TimePoint> countOverTime(Window window, int intervalMinutes) {
-        return TimePoint.read(select(dialect.bucket("recorded_at", intervalMinutes * 60L) + " AS bucket, COUNT(*) AS value", window.where())
+        return TimePoint.read(embeddedSql,
+                select(dialect.bucket("recorded_at", intervalMinutes * 60L) + " AS bucket, COUNT(*) AS value", window.where())
                 .add(" GROUP BY bucket ORDER BY bucket ASC"));
     }
 
@@ -102,9 +112,9 @@ public final class EmbeddedExceptionReads implements ExceptionReads {
         if (hashes.isEmpty()) {
             return trends;
         }
-        return select("exception_hash, " + dialect.bucket("recorded_at", 3600) + " AS bucket, COUNT(*) AS count",
+        return embeddedSql.read(select("exception_hash, " + dialect.bucket("recorded_at", 3600) + " AS bucket, COUNT(*) AS count",
                 window.where().add(" AND exception_hash IN ").addIn(hashes))
-                .add(" GROUP BY exception_hash, bucket ORDER BY exception_hash, bucket ASC").read(rows -> {
+                .add(" GROUP BY exception_hash, bucket ORDER BY exception_hash, bucket ASC"), rows -> {
                     Row row = new Row(rows);
                     while (rows.next()) {
                         trends.computeIfAbsent(row.text("exception_hash"), hash -> new ArrayList<>())
@@ -117,14 +127,15 @@ public final class EmbeddedExceptionReads implements ExceptionReads {
     @Override
     public void archive(UUID projectId, Collection<String> hashes) {
         Instant now = Instant.now();
-        EmbeddedInserts.run("INSERT OR REPLACE INTO archived_exceptions (project_id, exception_hash, archived_at) VALUES (?, ?, ?)",
+        embeddedInserts.run("INSERT OR REPLACE INTO archived_exceptions (project_id, exception_hash, archived_at) VALUES (?, ?, ?)",
                 hashes, hash -> new Object[] {projectId, hash, now});
     }
 
     @Override
     public void unarchive(UUID projectId, Collection<String> hashes) {
         if (!hashes.isEmpty()) {
-            Sql.of("DELETE FROM archived_exceptions WHERE project_id = ? AND exception_hash IN ", projectId).addIn(hashes).execute();
+            embeddedSql.execute(Sql.of("DELETE FROM archived_exceptions WHERE project_id = ? AND exception_hash IN ", projectId)
+                    .addIn(hashes));
         }
     }
 
@@ -134,14 +145,15 @@ public final class EmbeddedExceptionReads implements ExceptionReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return select(COLUMNS, where).add(" ORDER BY recorded_at ASC").list(EmbeddedExceptionReads::exception);
+        return embeddedSql.list(select(COLUMNS, where).add(" ORDER BY recorded_at ASC"), EmbeddedExceptionReads::exception);
     }
 
     @Override
     public List<ExceptionStackTrace> errorsOfTrace(String traceId, List<UUID> projectIds, Instant recordedAt) {
-        return select(COLUMNS, Sql.of("trace_id = ? AND project_id IN ", traceId).addIn(projectIds).add(" AND is_message = 0")
-                .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC")
-                .list(EmbeddedExceptionReads::exception);
+        return embeddedSql.list(select(COLUMNS, Sql.of("trace_id = ? AND project_id IN ", traceId).addIn(projectIds)
+                .add(" AND is_message = 0")
+                .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC"),
+                EmbeddedExceptionReads::exception);
     }
 
     @Override
@@ -150,7 +162,7 @@ public final class EmbeddedExceptionReads implements ExceptionReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return Optional.ofNullable(select(COLUMNS, where).add(" LIMIT 1").first(EmbeddedExceptionReads::exception));
+        return Optional.ofNullable(embeddedSql.first(select(COLUMNS, where).add(" LIMIT 1"), EmbeddedExceptionReads::exception));
     }
 
     /**
@@ -159,8 +171,8 @@ public final class EmbeddedExceptionReads implements ExceptionReads {
      */
     @Override
     public List<ExceptionStackTrace> ofSession(UUID projectId, UUID sessionId, Instant startedAt) {
-        return select(COLUMNS, Sql.of("project_id = ? AND session_id = ?", projectId, sessionId)
-                .add(Window.around(startedAt, Window.TRACE))).add(" ORDER BY recorded_at ASC")
-                .list(EmbeddedExceptionReads::exception);
+        return embeddedSql.list(select(COLUMNS, Sql.of("project_id = ? AND session_id = ?", projectId, sessionId)
+                .add(Window.around(startedAt, Window.TRACE))).add(" ORDER BY recorded_at ASC"),
+                EmbeddedExceptionReads::exception);
     }
 }

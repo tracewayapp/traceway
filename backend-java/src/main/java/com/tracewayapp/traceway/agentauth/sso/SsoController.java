@@ -29,6 +29,8 @@ import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.projects.ProjectValidation;
 import com.tracewayapp.traceway.projects.ProjectView;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -38,18 +40,36 @@ import java.util.List;
 import java.util.Map;
 
 /** {@code oauth.controller.go}: signing in through GitHub, Google or an OpenID Connect provider. */
+@Singleton
 public final class SsoController {
+    private final UserRepository userRepository;
+    private final OrganizationRepository organizationRepository;
+    private final InvitationRepository invitationRepository;
+    private final AccountHooks accountHooks;
+    private final ProjectRepository projectRepository;
+    private final InstanceUrl instanceUrl;
+    private final ProjectHooks projectHooks;
+    private final ProjectCache projectCache;
+    private final Jwt jwt;
     private final Config config;
     private final SsoService sso;
 
-    SsoController(Config config, SsoService sso) {
+    @Inject
+    SsoController(UserRepository userRepository, OrganizationRepository organizationRepository,
+            InvitationRepository invitationRepository, AccountHooks accountHooks, ProjectRepository projectRepository,
+            InstanceUrl instanceUrl, ProjectHooks projectHooks, ProjectCache projectCache, Jwt jwt, Config config,
+            SsoService sso) {
+        this.userRepository = userRepository;
+        this.organizationRepository = organizationRepository;
+        this.invitationRepository = invitationRepository;
+        this.accountHooks = accountHooks;
+        this.projectRepository = projectRepository;
+        this.instanceUrl = instanceUrl;
+        this.projectHooks = projectHooks;
+        this.projectCache = projectCache;
+        this.jwt = jwt;
         this.config = config;
         this.sso = sso;
-    }
-
-    /** Reads the providers from the configuration; with OIDC that asks its discovery endpoint. */
-    public static SsoController create(Config config) {
-        return new SsoController(config, SsoService.fromConfig(config));
     }
 
     record ProvidersResponse(List<String> providers, Map<String, String> providerLabels, boolean passwordLoginEnabled) {}
@@ -111,10 +131,11 @@ public final class SsoController {
         }
         // Only an account without a password: whoever registered the address first could still know one.
         if ((user.password() == null || user.password().isEmpty()) && provider.vouchesForEmail(person)) {
-            UserRepository.get().markEmailVerified(tx, user.id(), person.email());
+            userRepository.markEmailVerified(tx, user.id(), person.email());
         }
         boolean needsSetup = !joinOrganizations(tx, provider, person, user);
-        c.redirect(303, appUrl() + "/auth/callback#token=" + GoUrl.queryEscape(Jwt.generateToken(user.id(), user.email())) + "&needsSetup=" + needsSetup);
+        c.redirect(303, appUrl() + "/auth/callback#token=" + GoUrl.queryEscape(jwt
+                .generateToken(user.id(), user.email())) + "&needsSetup=" + needsSetup);
     }
 
     private static Map<String, String> firstValues(Ctx c) {
@@ -137,7 +158,7 @@ public final class SsoController {
 
     /** The account this login belongs to, linked by address or created; null when the person needs an invitation first. */
     private User findOrCreateUser(Handle tx, SsoProvider provider, SsoUser person) {
-        UserRepository users = UserRepository.get();
+        UserRepository users = userRepository;
         User linked = users.findByOAuth(tx, provider.name(), person.id()).orElse(null);
         if (linked != null) {
             return linked;
@@ -147,7 +168,7 @@ public final class SsoController {
             users.linkOAuth(tx, sameAddress.id(), provider.name(), person.id(), person.avatarUrl());
             return sameAddress;
         }
-        boolean open = config.cloudMode() || autoCreates(provider) || !OrganizationRepository.get().hasOrganizations(tx);
+        boolean open = config.cloudMode() || autoCreates(provider) || !organizationRepository.hasOrganizations(tx);
         // An invited person who signs in instead of following the emailed link still gets an account, as long as the
         // provider vouches for the address: otherwise anyone who can type an invited address there would get in.
         if (!open && !(provider.vouchesForEmail(person) && hasPendingInvitation(tx, person.email()))) {
@@ -156,14 +177,14 @@ public final class SsoController {
         return users.createOAuth(tx, person.email(), person.displayName(), provider.name(), person.id(), person.avatarUrl());
     }
 
-    private static boolean hasPendingInvitation(Handle tx, String email) {
+    private boolean hasPendingInvitation(Handle tx, String email) {
         Instant now = Instant.now();
-        return InvitationRepository.get().findPendingByEmail(tx, email).stream().anyMatch(i -> now.isBefore(i.expiresAt()));
+        return invitationRepository.findPendingByEmail(tx, email).stream().anyMatch(i -> now.isBefore(i.expiresAt()));
     }
 
     /** Joins an auto-created account to its organization and applies mapped roles; false when it still has none. */
     private boolean joinOrganizations(Handle tx, SsoProvider provider, SsoUser person, User user) {
-        OrganizationRepository organizations = OrganizationRepository.get();
+        OrganizationRepository organizations = organizationRepository;
         String role = provider.name().equals("oidc") && sso.oidcRoles().enabled() ? sso.oidcRoles().resolve(person.claims()) : "";
         List<UserOrganization> memberships = organizations.findByUserIdWithRoles(tx, user.id());
         if (!memberships.isEmpty()) {
@@ -186,7 +207,7 @@ public final class SsoController {
 
     /** The organization OIDC_ORG_CLAIM names, else the instance's first one. */
     private Organization claimedOrganization(Handle tx, SsoUser person) {
-        OrganizationRepository organizations = OrganizationRepository.get();
+        OrganizationRepository organizations = organizationRepository;
         if (!config.oidcOrgClaim.isEmpty() && person.claims().get(config.oidcOrgClaim) instanceof String name && !name.isEmpty()) {
             Organization named = organizations.findByName(tx, name).orElse(null);
             if (named != null) {
@@ -215,12 +236,12 @@ public final class SsoController {
             return;
         }
         Handle tx = Db.tx(c);
-        User user = UserRepository.get().findById(tx, AuthContext.userId(c)).orElse(null);
+        User user = userRepository.findById(tx, AuthContext.userId(c)).orElse(null);
         if (user == null) {
             c.abortWithStatus(401);
             return;
         }
-        OrganizationRepository organizations = OrganizationRepository.get();
+        OrganizationRepository organizations = organizationRepository;
         if (!organizations.findByUserIdWithRoles(tx, user.id()).isEmpty()) {
             c.json(409, GoJson.error("Setup already complete"));
             return;
@@ -231,17 +252,18 @@ public final class SsoController {
         }
         Organization org = organizations.create(tx, request.organizationName(), request.timezone());
         organizations.addUser(tx, org.id(), user.id(), "owner");
-        AccountHooks.runPostRegistration(c, tx, org, user);
+        accountHooks.runPostRegistration(c, tx, org, user);
         ProjectView created = wantsProject ? createProject(c, tx, request, org, user) : null;
-        List<ProjectView> projects = InstanceUrl.apply(c, ProjectRepository.get().findAllViewsByUserId(tx, user.id()));
-        c.json(201, new RegisterResponse(Jwt.generateToken(user.id(), user.email()), user.toResponse(), created, projects,
+        List<ProjectView> projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, user.id()));
+        c.json(201, new RegisterResponse(jwt.generateToken(user.id(), user.email()), user.toResponse(), created, projects,
                 organizations.findByUserIdWithRoles(tx, user.id())));
     }
 
-    private static ProjectView createProject(Ctx c, Handle tx, FinishSetupRequest request, Organization org, User user) throws Exception {
-        Project project = ProjectRepository.get().createWithOrganization(tx, request.projectName(), request.framework(), org.id());
-        ProjectHooks.populateDashboards(tx, project, user.id());
-        Db.onCommit(c, () -> ProjectCache.addProject(project));
-        return InstanceUrl.apply(c, List.of(project.view(""))).getFirst();
+    private ProjectView createProject(Ctx c, Handle tx, FinishSetupRequest request, Organization org,
+            User user) throws Exception {
+        Project project = projectRepository.createWithOrganization(tx, request.projectName(), request.framework(), org.id());
+        projectHooks.populateDashboards(tx, project, user.id());
+        Db.onCommit(c, () -> projectCache.addProject(project));
+        return instanceUrl.apply(c, List.of(project.view(""))).getFirst();
     }
 }

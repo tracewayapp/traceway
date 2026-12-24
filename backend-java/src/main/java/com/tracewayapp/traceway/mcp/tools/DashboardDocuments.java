@@ -6,7 +6,6 @@ import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
-
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoQuote;
 import com.tracewayapp.traceway.util.GoStrings;

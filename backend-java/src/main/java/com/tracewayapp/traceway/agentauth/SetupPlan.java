@@ -4,7 +4,6 @@ import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.projects.ProjectBatch;
 import com.tracewayapp.traceway.projects.ProjectValidation;
-
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoStrings;
 import java.util.ArrayList;

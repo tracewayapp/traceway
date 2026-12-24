@@ -6,6 +6,8 @@ import com.tracewayapp.traceway.telemetry.store.AttributeText;
 import com.tracewayapp.traceway.telemetry.store.SessionReasonRepository;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -22,11 +24,21 @@ import java.util.UUID;
  * Notes why a session was recorded, from the event a remote config trigger emits when it fires. It is the client's own
  * account, not proof that a replay arrived, and keeps the trigger's steps as they were then.
  */
+@Singleton
 public final class RecordingReasons {
     private static final int MAX_STEPS_BYTES = 16384;
     private static final int MAX_NAME_LENGTH = 128;
     private static final Duration MAX_AGE = Duration.ofHours(72);
     private static final Duration MAX_AHEAD = Duration.ofMinutes(5);
+
+    private final SessionReasonRepository sessionReasonRepository;
+    private final RecordingReasons.StepReader stepReader;
+
+    @Inject
+    RecordingReasons(SessionReasonRepository sessionReasonRepository, RecordingReasons.StepReader stepReader) {
+        this.sessionReasonRepository = sessionReasonRepository;
+        this.stepReader = stepReader;
+    }
 
     /** The steps of a trigger: their JSON as the server writes it, and a label for each. */
     public record Steps(String canonicalJson, List<String> labels) {}
@@ -37,16 +49,7 @@ public final class RecordingReasons {
         Steps read(String triggerId, String stepsJson);
     }
 
-    private static volatile StepReader reader = (triggerId, stepsJson) -> null;
-
-    private RecordingReasons() {}
-
-    /** Until a reader is registered no reasons are stored. */
-    public static void readStepsWith(StepReader stepReader) {
-        reader = stepReader;
-    }
-
-    public static void store(List<LogRecord> records) {
+    public void store(List<LogRecord> records) {
         List<SessionReason> reasons = new ArrayList<>();
         Instant now = Instant.now();
         for (LogRecord record : records) {
@@ -56,11 +59,11 @@ public final class RecordingReasons {
             }
         }
         if (!reasons.isEmpty()) {
-            SessionReasonRepository.get().upsert(reasons);
+            sessionReasonRepository.upsert(reasons);
         }
     }
 
-    private static SessionReason read(LogRecord record, Instant now) {
+    private SessionReason read(LogRecord record, Instant now) {
         Map<String, String> attributes = record.logAttributes();
         if (!"traceway.trigger.fired".equals(attributes.get("event.name")) || !"true".equals(attributes.get("traceway.trigger.replay"))) {
             return null;
@@ -72,7 +75,7 @@ public final class RecordingReasons {
             return null;
         }
         String triggerId = attributes.getOrDefault("traceway.trigger.id", "");
-        Steps steps = reader.read(triggerId, json);
+        Steps steps = stepReader.read(triggerId, json);
         if (steps == null) {
             return null;
         }

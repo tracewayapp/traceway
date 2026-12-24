@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.monitors.store;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.monitors.model.StatusPage;
 import org.jdbi.v3.core.Handle;
 
@@ -9,10 +8,6 @@ import java.util.Optional;
 
 /** {@code status_pages}. */
 public interface StatusPageRepository {
-    static StatusPageRepository get() {
-        return Repositories.get(StatusPageRepository.class);
-    }
-
     int create(Handle tx, StatusPage page);
 
     void update(Handle tx, StatusPage page);

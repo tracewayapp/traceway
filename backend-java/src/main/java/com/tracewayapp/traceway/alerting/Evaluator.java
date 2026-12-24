@@ -7,49 +7,73 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.outbox.OutboxRepository;
 import com.tracewayapp.traceway.util.Worker;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
 /** {@code notifications.StartEvaluator}: polls the threshold rules and keeps the cooldowns. */
+@Singleton
 final class Evaluator {
-    private Evaluator() {}
+    private final Cooldowns cooldowns;
+    private final FiredNotificationRepository firedNotificationRepository;
+    private final OutboxRepository outboxRepository;
+    private final NotificationRuleRepository notificationRuleRepository;
+    private final Dispatch dispatch;
+    private final Db db;
+    private final SloRules sloRules;
+    private final PolledRules polledRules;
+    private final Worker worker = new Worker("notifications.evaluate",
+            () -> Monitoring.runTask("notifications.evaluate", this::evaluate));
+    private final Worker purge;
 
-    private static final Worker WORKER = new Worker("notifications.evaluate",
-            () -> Monitoring.runTask("notifications.evaluate", Evaluator::evaluate));
-    private static final Worker PURGE = new Worker("notifications.purge", () -> Cooldowns.purge(Duration.ofHours(24)));
+    @Inject
+    Evaluator(Cooldowns cooldowns, FiredNotificationRepository firedNotificationRepository, OutboxRepository outboxRepository,
+            NotificationRuleRepository notificationRuleRepository, Dispatch dispatch, Db db, SloRules sloRules,
+            PolledRules polledRules) {
+        this.cooldowns = cooldowns;
+        this.firedNotificationRepository = firedNotificationRepository;
+        this.outboxRepository = outboxRepository;
+        this.notificationRuleRepository = notificationRuleRepository;
+        this.dispatch = dispatch;
+        this.db = db;
+        this.sloRules = sloRules;
+        this.polledRules = polledRules;
+        purge = new Worker("notifications.purge", () -> cooldowns.purge(Duration.ofHours(24)));
+    }
 
-    static void start(Duration poll) {
+    void start(Duration poll) {
         Log.logf("Starting notification evaluator");
         seedCooldowns();
-        PURGE.start(Duration.ofMinutes(10));
-        WORKER.start(poll);
+        purge.start(Duration.ofMinutes(10));
+        worker.start(poll);
     }
 
-    static void stop() {
-        WORKER.stop();
-        PURGE.stop();
+    void stop() {
+        worker.stop();
+        purge.stop();
     }
 
-    private static void seedCooldowns() {
+    private void seedCooldowns() {
         try {
-            Cooldowns.seed(FiredNotificationRepository.get().findLastFiredPerRule());
+            cooldowns.seed(firedNotificationRepository.findLastFiredPerRule());
         } catch (RuntimeException e) {
             Log.error("failed to seed notification cooldowns", e);
         }
         // History rows are written once an outcome is final, so a crash in between would let the rule fire again at boot
         // while its outbox row still exists.
         try {
-            Cooldowns.seed(Db.transaction(tx -> OutboxRepository.get().lastEnqueuedPerRule(tx)));
+            cooldowns.seed(db.transaction(tx -> outboxRepository.lastEnqueuedPerRule(tx)));
         } catch (RuntimeException e) {
             Log.error("failed to seed notification cooldowns from outbox", e);
         }
     }
 
-    static void evaluate() {
+    void evaluate() {
         List<NotificationRuleWithChannel> rules;
         try {
-            rules = Db.transaction(tx -> NotificationRuleRepository.get().findEnabledPolledRules(tx));
+            rules = db.transaction(tx -> notificationRuleRepository.findEnabledPolledRules(tx));
         } catch (RuntimeException e) {
             Log.errorOnSpan("failed to load polled notification rules", e);
             return;
@@ -60,9 +84,9 @@ final class Evaluator {
         }
         for (NotificationRuleWithChannel rule : rules) {
             boolean stateful = SloRules.TYPES.contains(rule.ruleType());
-            PolledRules.Rule type = PolledRules.TYPES.get(rule.ruleType());
+            PolledRules.Rule type = polledRules.types.get(rule.ruleType());
             if (type == null || rule.snoozed(Instant.now()) || (!stateful && !MetricSeries.isPerSeries(rule.ruleType(), rule.config())
-                    && !Cooldowns.canFire(rule.id(), rule.cooldownMinutes()))) {
+                    && !cooldowns.canFire(rule.id(), rule.cooldownMinutes()))) {
                 continue;
             }
             EvalResult result;
@@ -75,11 +99,11 @@ final class Evaluator {
                 continue;
             }
             if (result.recovered() != null) {
-                SloRules.sendRecovery(rule, result.recovered());
+                sloRules.sendRecovery(rule, result.recovered());
             }
             for (NotificationMessage msg : result.messages()) {
-                if (!Dispatch.dispatch(rule, msg) && stateful) {
-                    SloRules.rollBack(rule.id());
+                if (!dispatch.dispatch(rule, msg) && stateful) {
+                    sloRules.rollBack(rule.id());
                 }
             }
         }

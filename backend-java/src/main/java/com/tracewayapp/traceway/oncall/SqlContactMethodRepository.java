@@ -3,17 +3,24 @@ package com.tracewayapp.traceway.oncall;
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.oncall.OncallModels.UserContactMethod;
 import com.tracewayapp.traceway.oncall.OncallModels.UserNotificationRule;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.jdbi.v3.core.Handle;
 
 /** Contact methods and the notification rules over them, on SQLite and PostgreSQL. */
+@Singleton
 final class SqlContactMethodRepository implements ContactMethodRepository {
     private static final String SELECT = "SELECT id, user_id, method_type, config, enabled, verified, verification_code_hash,"
             + " verification_expires_at, verification_attempts, created_at FROM user_contact_methods ";
     private static final String RULES = "SELECT id, user_id, urgency, position, delay_minutes, contact_method_id, created_at"
             + " FROM user_notification_rules WHERE user_id = :user_id ";
+
+    @Inject
+    SqlContactMethodRepository() {
+}
 
     @Override
     public Optional<UserContactMethod> findById(Handle tx, int id) {

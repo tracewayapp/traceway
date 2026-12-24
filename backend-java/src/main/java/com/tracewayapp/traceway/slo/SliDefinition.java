@@ -33,7 +33,8 @@ record SliDefinition(String kind, RawJson config, int bucketMinutes) {
      * @param tx where the monitors of the definition are looked up, null to take their ids as they are
      * @param bucketMinutes the slice of a metric; every other kind is computed by the minute
      */
-    static SliDefinition checked(Handle tx, UUID projectId, String kind, RawJson raw, int bucketMinutes) {
+    static SliDefinition checked(SyntheticCheckRepository syntheticCheckRepository, Handle tx, UUID projectId, String kind,
+            RawJson raw, int bucketMinutes) {
         if (!SliConfig.isKind(kind)) {
             throw refused("SLI kind must be one of: endpoint, span, task, monitor, metric, session.");
         }
@@ -51,7 +52,7 @@ record SliDefinition(String kind, RawJson config, int bucketMinutes) {
                     latencyThreshold(c.good(), c.latencyThresholdMs()));
             case SliConfig.Span c -> span(c);
             case SliConfig.Task c -> new SliConfig.Task(GoStrings.trimSpace(c.taskName()));
-            case SliConfig.Monitor c -> monitors(tx, projectId, c);
+            case SliConfig.Monitor c -> monitors(syntheticCheckRepository, tx, projectId, c);
             case SliConfig.Metric c -> metric(c, bucketMinutes);
             case SliConfig.Session c -> new SliConfig.Session(GoStrings.trimSpace(c.appVersion()), c.includeMessages());
         };
@@ -59,9 +60,10 @@ record SliDefinition(String kind, RawJson config, int bucketMinutes) {
     }
 
     /** Whether a stored objective measures the same thing. */
-    boolean sameAs(Slo stored) {
+    boolean sameAs(SyntheticCheckRepository syntheticCheckRepository, Slo stored) {
         try {
-            return equals(checked(null, stored.projectId(), stored.sliKind(), stored.sliConfig(), stored.bucketMinutes()))
+            return equals(checked(syntheticCheckRepository, null, stored.projectId(), stored.sliKind(), stored.sliConfig(), stored
+                    .bucketMinutes()))
                     && bucketMinutes == stored.bucketMinutes();
         } catch (HttpException e) {
             return false;
@@ -108,7 +110,8 @@ record SliDefinition(String kind, RawJson config, int bucketMinutes) {
                 c.good(), latencyThreshold(c.good(), c.latencyThresholdMs()));
     }
 
-    private static SliConfig.Monitor monitors(Handle tx, UUID projectId, SliConfig.Monitor c) {
+    private static SliConfig.Monitor monitors(SyntheticCheckRepository syntheticCheckRepository, Handle tx, UUID projectId,
+            SliConfig.Monitor c) {
         List<Integer> given = c.checkIds() == null ? List.of() : c.checkIds();
         if (given.size() > MAX_MONITORS) {
             throw refused("At most " + MAX_MONITORS + " monitors are allowed.");
@@ -118,7 +121,7 @@ record SliDefinition(String kind, RawJson config, int bucketMinutes) {
             if (id == null || id < 1 || !ids.add(id)) {
                 continue;
             }
-            if (tx != null && SyntheticCheckRepository.get().findByIdForProject(tx, id, projectId).isEmpty()) {
+            if (tx != null && syntheticCheckRepository.findByIdForProject(tx, id, projectId).isEmpty()) {
                 throw refused("Monitor " + id + " was not found in this project.");
             }
         }

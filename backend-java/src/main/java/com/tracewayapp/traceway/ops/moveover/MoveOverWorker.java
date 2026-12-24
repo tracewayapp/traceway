@@ -2,8 +2,11 @@ package com.tracewayapp.traceway.ops.moveover;
 
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.ops.Periodic;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -15,17 +18,27 @@ import java.util.concurrent.CancellationException;
  * Repeats the move-over an hour after each pass, since a failed pass is continued and a finished one costs little. It is off
  * unless an operator turns it on, on one instance: copying history competes with live ingest.
  */
+@Singleton
 public final class MoveOverWorker {
     private static final Duration PAUSE = Duration.ofHours(1);
     private static final int MAX_WORKERS = 16;
 
-    private MoveOverWorker() {}
+    private final LegacyRepository legacyRepository;
+    private final V2Repositories v2Repositories;
+    private final Db db;
+
+    @Inject
+    MoveOverWorker(LegacyRepository legacyRepository, V2Repositories v2Repositories, Db db) {
+        this.legacyRepository = legacyRepository;
+        this.v2Repositories = v2Repositories;
+        this.db = db;
+    }
 
     /**
      * @param retentionDays how long the embedded store keeps rows, 0 for ever; older history is not worth copying
      * @return null when the move-over is off
      */
-    public static Periodic start(Config cfg, int retentionDays) {
+    public Periodic start(Config cfg, int retentionDays) {
         if (!GoStrings.parseBool(cfg.v2MoveOver.trim())) {
             return null;
         }
@@ -40,7 +53,8 @@ public final class MoveOverWorker {
         int workers = workers(cfg.v2MoveOverWorkers);
         return Periodic.startSpaced("move-over", PAUSE, worker -> {
             try {
-                new MoveOver(workers, oldest(oldest, retentionDays, Clock.systemUTC())).run(worker::stopping);
+                new MoveOver(legacyRepository, v2Repositories, new MoveOverProgress.Sql(db), Clock.systemUTC(),
+                        MoveOver.PAGE_SIZE, workers, oldest(oldest, retentionDays, Clock.systemUTC())).run(worker::stopping);
             } catch (CancellationException e) {
                 // The server is stopping.
             } catch (RuntimeException e) {

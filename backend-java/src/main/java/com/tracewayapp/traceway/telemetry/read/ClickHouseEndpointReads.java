@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.telemetry.Impact;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -12,6 +14,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+@Singleton
 public final class ClickHouseEndpointReads implements EndpointReads {
     private static final String COLUMNS = "id, project_id, endpoint, duration, recorded_at, status_code, body_size, client_ip,"
             + " attributes, app_version, server_name, trace_id, span_id, parent_span_id";
@@ -51,6 +54,15 @@ public final class ClickHouseEndpointReads implements EndpointReads {
                     FROM endpoints_v2 e
                     LEFT JOIN (SELECT * FROM slow_endpoints FINAL) AS s ON e.endpoint = s.endpoint AND e.project_id = s.project_id
                     WHERE e.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?""";
+
+    private final ClickHouseSql clickHouseSql;
+    private final ClickHouseConditions clickHouseConditions;
+
+    @Inject
+    ClickHouseEndpointReads(ClickHouseSql clickHouseSql, ClickHouseConditions clickHouseConditions) {
+        this.clickHouseSql = clickHouseSql;
+        this.clickHouseConditions = clickHouseConditions;
+    }
 
     private static String rateScore(String errors) {
         return "multiIf(" + errors + " / total > 0.33, 0.75, " + errors + " / total > 0.20, 0.50, "
@@ -104,18 +116,18 @@ public final class ClickHouseEndpointReads implements EndpointReads {
 
     @Override
     public long count(Window window) {
-        return ClickHouseSql.number(select("count()", window.where()));
+        return clickHouseSql.number(select("count()", window.where()));
     }
 
     /** The LIMIT stops the read at the first matching row, where a count reads every row of the project in the window. */
     @Override
     public boolean exists(Window window) {
-        return ClickHouseSql.number(Sql.of("SELECT count() FROM (").add(select("1", window.where())).add(" LIMIT 1)")) > 0;
+        return clickHouseSql.number(Sql.of("SELECT count() FROM (").add(select("1", window.where())).add(" LIMIT 1)")) > 0;
     }
 
-    private static Page<Endpoint> page(Sql where, Page.Request page, String orderBy) {
-        long total = ClickHouseSql.number(select("count()", where));
-        return new Page<>(ClickHouseSql.listOrNull(select(COLUMNS, where)
+    private Page<Endpoint> page(Sql where, Page.Request page, String orderBy) {
+        long total = clickHouseSql.number(select("count()", where));
+        return new Page<>(clickHouseSql.listOrNull(select(COLUMNS, where)
                 .add(" ORDER BY " + orderBy + " LIMIT ? OFFSET ?", page.size(), page.offset()), row -> endpoint(row, false)), total);
     }
 
@@ -137,9 +149,9 @@ public final class ClickHouseEndpointReads implements EndpointReads {
 
     @Override
     public Page<Stats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
-        long total = ClickHouseSql.number(select("uniq(endpoint)",
+        long total = clickHouseSql.number(select("uniq(endpoint)",
                 window.where().add(ClickHouseConditions.named(filter, "", "endpoint"))));
-        return new Page<>(ClickHouseSql.listOrNull(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
+        return new Page<>(clickHouseSql.listOrNull(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
                 .add(ClickHouseConditions.named(filter, "e.", "endpoint"))
                 .add(") GROUP BY endpoint, offset_ms, is_stream) ORDER BY " + order.column(GROUPS_SORTABLE, "impact") + " "
                         + order.keyword() + " LIMIT ? OFFSET ?", page.size(), page.offset()), ClickHouseEndpointReads::stats), total);
@@ -147,7 +159,7 @@ public final class ClickHouseEndpointReads implements EndpointReads {
 
     @Override
     public List<Stats> worst(Window window, int limit) {
-        return ClickHouseSql.listOrNull(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
+        return clickHouseSql.listOrNull(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
                 .add(" AND e.is_stream = 0) GROUP BY endpoint, offset_ms, is_stream) ORDER BY impact DESC LIMIT ?", limit), row -> {
                     Stats s = stats(row);
                     // The dashboard's list does not say which spans are roots.
@@ -158,7 +170,7 @@ public final class ClickHouseEndpointReads implements EndpointReads {
 
     @Override
     public DetailStats stats(Window window, String endpoint) {
-        return ClickHouseSql.first(select("""
+        return clickHouseSql.first(select("""
                 count() AS total,
                 if(count() > 0, avg(if(is_stream = 0, duration, NULL)) / 1000000, 0) AS avg_ms,
                 if(count() > 0, quantile(0.5)(if(is_stream = 0, duration, NULL)) / 1000000, 0) AS p50_ms,
@@ -191,14 +203,14 @@ public final class ClickHouseEndpointReads implements EndpointReads {
             default -> "quantile(0.5)(duration) / 1000000";
         } + " AS value";
         Sql where = window.where().add(" AND is_stream = 0").add(ClickHouseConditions.named(filter, "", "endpoint"));
-        List<String> top = ClickHouseSql.list(select("endpoint, " + value, where)
+        List<String> top = clickHouseSql.list(select("endpoint, " + value, where)
                 .add(" GROUP BY endpoint ORDER BY value DESC LIMIT " + CHARTED_ENDPOINTS), row -> row.text("endpoint"));
         if (top.isEmpty()) {
             return new StackedChart(List.of(), List.of());
         }
         Sql query = Sql.of("SELECT " + ClickHouseConditions.bucket(intervalMinutes) + ", multiIf(");
         top.forEach(endpoint -> query.add("endpoint = ?, ?, ", endpoint, endpoint));
-        List<ChartPoint> series = ClickHouseSql.listOrNull(query.add("'" + OTHER + "') AS category, " + value
+        List<ChartPoint> series = clickHouseSql.listOrNull(query.add("'" + OTHER + "') AS category, " + value
                 + " FROM endpoints_v2 WHERE ").add(where).add(" GROUP BY bucket, category ORDER BY bucket ASC, category ASC"),
                 row -> new ChartPoint(row.time("bucket"), row.text("category"), row.decimal("value")));
         List<String> endpoints = new ArrayList<>(top);
@@ -214,19 +226,20 @@ public final class ClickHouseEndpointReads implements EndpointReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return Optional.ofNullable(ClickHouseSql.first(select(COLUMNS + ", is_root", where).add(" LIMIT 1"),
+        return Optional.ofNullable(clickHouseSql.first(select(COLUMNS + ", is_root", where).add(" LIMIT 1"),
                 row -> endpoint(row, row.flag("is_root"))));
     }
 
     @Override
     public List<Endpoint> ofTrace(String traceId, List<UUID> projectIds, Instant recordedAt) {
-        return ClickHouseSql.list(select(COLUMNS + ", is_root", Sql.of("trace_id = ? AND project_id IN (?)", traceId, projectIds)
+        return clickHouseSql.list(select(COLUMNS + ", is_root", Sql.of("trace_id = ? AND project_id IN (?)", traceId, projectIds)
                 .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC"),
                 row -> endpoint(row, row.flag("is_root")));
     }
 
-    private static List<TimePoint> overTime(int intervalMinutes, String value, Sql where) {
-        return ClickHouseConditions.series(select(ClickHouseConditions.bucket(intervalMinutes) + ", " + value + " AS value", where)
+    private List<TimePoint> overTime(int intervalMinutes, String value, Sql where) {
+        return clickHouseConditions.series(select(ClickHouseConditions.bucket(intervalMinutes) + ", " + value + " AS value",
+                where)
                 .add(" GROUP BY bucket ORDER BY bucket ASC"));
     }
 
@@ -247,15 +260,16 @@ public final class ClickHouseEndpointReads implements EndpointReads {
 
     @Override
     public Optional<SlowThreshold> slowThreshold(UUID projectId, String endpoint) {
-        return Optional.ofNullable(ClickHouseSql.first(Sql.of("SELECT offset_ms, reason FROM slow_endpoints FINAL"
+        return Optional.ofNullable(clickHouseSql.first(Sql.of("SELECT offset_ms, reason FROM slow_endpoints FINAL"
                 + " WHERE project_id = ? AND endpoint = ?", projectId, endpoint),
                 row -> new SlowThreshold(row.number("offset_ms"), row.text("reason"))));
     }
 
     @Override
     public void setSlowThreshold(UUID projectId, String endpoint, long offsetMs, String reason) {
-        ClickHouseSql.execute(Sql.of("ALTER TABLE slow_endpoints DELETE WHERE project_id = ? AND endpoint = ?", projectId, endpoint));
-        ClickHouseSql.insert(SLOW_ENDPOINT, List.of(new SlowThreshold(offsetMs, reason)),
+        clickHouseSql.execute(Sql.of("ALTER TABLE slow_endpoints DELETE WHERE project_id = ? AND endpoint = ?", projectId,
+                endpoint));
+        clickHouseSql.insert(SLOW_ENDPOINT, List.of(new SlowThreshold(offsetMs, reason)),
                 slow -> new Object[] {projectId, endpoint, slow.offsetMs(), slow.reason()});
     }
 }

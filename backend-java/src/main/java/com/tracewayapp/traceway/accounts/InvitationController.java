@@ -24,6 +24,8 @@ import com.tracewayapp.traceway.projects.InstanceUrl;
 import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.util.GoFormat;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Duration;
@@ -32,16 +34,38 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** {@code invitation.controller.go}. */
+@Singleton
 public final class InvitationController {
-    private InvitationController() {}
-
     static final int MAX_MEMBERS_PER_ORG = 10;
     static final Duration EXPIRY = Duration.ofDays(7);
 
-    private static volatile Config config;
 
-    static void init(Config cfg) {
-        config = cfg;
+
+    private final OrganizationRepository organizationRepository;
+    private final InvitationRepository invitationRepository;
+    private final AccountHooks accountHooks;
+    private final UserRepository userRepository;
+    private final ProjectRepository projectRepository;
+    private final Config config;
+    private final EmailService emailService;
+    private final Db db;
+    private final InstanceUrl instanceUrl;
+    private final Jwt jwt;
+
+    @Inject
+    InvitationController(OrganizationRepository organizationRepository, InvitationRepository invitationRepository,
+            AccountHooks accountHooks, UserRepository userRepository, ProjectRepository projectRepository, Config config,
+            EmailService emailService, Db db, InstanceUrl instanceUrl, Jwt jwt) {
+        this.organizationRepository = organizationRepository;
+        this.invitationRepository = invitationRepository;
+        this.accountHooks = accountHooks;
+        this.userRepository = userRepository;
+        this.projectRepository = projectRepository;
+        this.config = config;
+        this.emailService = emailService;
+        this.db = db;
+        this.instanceUrl = instanceUrl;
+        this.jwt = jwt;
     }
 
     public record InviteUserRequest(@Required @Email String email, @Required @OneOf({"admin", "user", "readonly"}) String role) {}
@@ -50,7 +74,7 @@ public final class InvitationController {
 
     public record InvitationInfoResponse(String email, String organizationName, String inviterName, boolean existsAsUser, String role) {}
 
-    public static void inviteUser(Ctx c) throws Exception {
+    public void inviteUser(Ctx c) throws Exception {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         int userId = AuthContext.userId(c);
@@ -61,44 +85,44 @@ public final class InvitationController {
             Bodies.rejectBindError(c, e, "Invalid request body");
             return;
         }
-        if (OrganizationRepository.get().isUserMemberByEmail(tx, organizationId, request.email())) {
+        if (organizationRepository.isUserMemberByEmail(tx, organizationId, request.email())) {
             c.json(409, GoJson.error("User is already a member of this organization"));
             return;
         }
-        if (InvitationRepository.get().hasPendingInvitation(tx, request.email(), organizationId)) {
+        if (invitationRepository.hasPendingInvitation(tx, request.email(), organizationId)) {
             c.json(409, GoJson.error("User already has a pending invitation"));
             return;
         }
-        int total = OrganizationRepository.get().countMembers(tx, organizationId)
-                + InvitationRepository.get().findByOrganization(tx, organizationId).size();
+        int total = organizationRepository.countMembers(tx, organizationId)
+                + invitationRepository.findByOrganization(tx, organizationId).size();
         if (total >= MAX_MEMBERS_PER_ORG) {
             c.json(409, GoJson.error("Organization has reached the maximum number of members"));
             return;
         }
-        if (AccountHooks.memberLimit != null) {
+        if (accountHooks.memberLimit != null) {
             try {
-                AccountHooks.memberLimit.check(tx, organizationId);
+                accountHooks.memberLimit.check(tx, organizationId);
             } catch (ProjectHooks.LimitExceededException e) {
                 c.json(422, GoJson.error(e.getMessage()));
                 return;
             }
         }
-        User inviter = UserRepository.get().findById(tx, userId).orElse(null);
-        Organization org = OrganizationRepository.get().findById(tx, organizationId).orElse(null);
+        User inviter = userRepository.findById(tx, userId).orElse(null);
+        Organization org = organizationRepository.findById(tx, organizationId).orElse(null);
         if (inviter == null || org == null) {
             c.abortWithError(500, new IllegalStateException("Failed to get inviter or organization info"));
             return;
         }
-        Invitation invitation = InvitationRepository.get().create(tx, organizationId, request.email(), request.role(), userId,
+        Invitation invitation = invitationRepository.create(tx, organizationId, request.email(), request.role(), userId,
                 Instant.now().plus(EXPIRY));
         Thread.ofVirtual().start(() -> sendInvitation(request.email(), inviter.name(), org.name(), invitation.token()));
         c.json(201, GoJson.h("message", "Invitation sent"));
     }
 
-    static void sendInvitation(String to, String inviterName, String orgName, String token) {
-        String url = EmailService.baseUrl() + "/accept-invitation?token=" + token;
+    void sendInvitation(String to, String inviterName, String orgName, String token) {
+        String url = emailService.baseUrl() + "/accept-invitation?token=" + token;
         try {
-            EmailService.send(EmailService.Email.of(List.of(to), "You've been invited to join " + orgName + " on Traceway",
+            emailService.send(EmailService.Email.of(List.of(to), "You've been invited to join " + orgName + " on Traceway",
                     """
                             Hello,
 
@@ -125,12 +149,12 @@ public final class InvitationController {
     /** {@code invitationData}. */
     public record InvitationData(String inviterName, String orgName) {}
 
-    public static void listInvitations(Ctx c) {
+    public void listInvitations(Ctx c) {
         int organizationId = AuthContext.organizationId(c);
-        c.json(200, Db.transaction(tx -> InvitationRepository.get().findByOrganization(tx, organizationId)));
+        c.json(200, db.transaction(tx -> invitationRepository.findByOrganization(tx, organizationId)));
     }
 
-    public static void revokeInvitation(Ctx c) {
+    public void revokeInvitation(Ctx c) {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         Integer id = GoFormat.atoi(c.param("id"));
@@ -138,7 +162,7 @@ public final class InvitationController {
             c.json(400, GoJson.error("Invalid invitation ID"));
             return;
         }
-        Invitation invitation = InvitationRepository.get().findById(tx, id).orElse(null);
+        Invitation invitation = invitationRepository.findById(tx, id).orElse(null);
         if (invitation == null) {
             c.json(404, GoJson.error("Invitation not found"));
             return;
@@ -147,7 +171,7 @@ public final class InvitationController {
             c.json(403, GoJson.error("Access denied"));
             return;
         }
-        if (!InvitationRepository.get().deletePending(tx, id)) {
+        if (!invitationRepository.deletePending(tx, id)) {
             c.json(409, GoJson.error("The invitation has already been accepted. Remove the member instead."));
             return;
         }
@@ -165,17 +189,17 @@ public final class InvitationController {
         return null;
     }
 
-    public static void getInvitationInfo(Ctx c) {
+    public void getInvitationInfo(Ctx c) {
         String token = c.param("token");
         record Info(Invitation invitation, Organization org, User inviter, boolean exists) {}
-        Info info = Db.transaction(tx -> {
-            Invitation inv = InvitationRepository.get().findByToken(tx, token).orElse(null);
+        Info info = db.transaction(tx -> {
+            Invitation inv = invitationRepository.findByToken(tx, token).orElse(null);
             if (inv == null) {
                 return null;
             }
-            return new Info(inv, OrganizationRepository.get().findById(tx, inv.organizationId()).orElse(null),
-                    UserRepository.get().findById(tx, inv.invitedBy()).orElse(null),
-                    UserRepository.get().emailExists(tx, inv.email()));
+            return new Info(inv, organizationRepository.findById(tx, inv.organizationId()).orElse(null),
+                    userRepository.findById(tx, inv.invitedBy()).orElse(null),
+                    userRepository.emailExists(tx, inv.email()));
         });
         if (info == null) {
             c.json(404, GoJson.error("Invitation not found"));
@@ -190,7 +214,7 @@ public final class InvitationController {
                 info.exists(), info.invitation().role()));
     }
 
-    public static void acceptInvitation(Ctx c) {
+    public void acceptInvitation(Ctx c) {
         Handle tx = Db.tx(c);
         String token = c.param("token");
         AcceptInvitationRequest request;
@@ -200,7 +224,7 @@ public final class InvitationController {
             Bodies.rejectBindError(c, e, "Invalid request body");
             return;
         }
-        Invitation invitation = InvitationRepository.get().findByToken(tx, token).orElse(null);
+        Invitation invitation = invitationRepository.findByToken(tx, token).orElse(null);
         if (invitation == null) {
             c.json(404, GoJson.error("Invitation not found"));
             return;
@@ -210,7 +234,7 @@ public final class InvitationController {
             c.json(410, GoJson.error(gone));
             return;
         }
-        if (UserRepository.get().findByEmail(tx, invitation.email()).isPresent()) {
+        if (userRepository.findByEmail(tx, invitation.email()).isPresent()) {
             c.json(409, GoJson.error("User already exists. Please log in and accept the invitation."));
             return;
         }
@@ -221,22 +245,22 @@ public final class InvitationController {
             c.abortWithError(500, e);
             return;
         }
-        User user = UserRepository.get().create(tx, invitation.email(), request.name(), hashed);
-        UserRepository.get().markEmailVerified(tx, user.id(), invitation.email());
+        User user = userRepository.create(tx, invitation.email(), request.name(), hashed);
+        userRepository.markEmailVerified(tx, user.id(), invitation.email());
         if (!join(c, tx, invitation, user.id())) {
             return;
         }
-        String jwt = Jwt.generateToken(user.id(), user.email());
-        var projects = InstanceUrl.apply(c, ProjectRepository.get().findAllViewsByUserId(tx, user.id()));
+        String jwt = this.jwt.generateToken(user.id(), user.email());
+        var projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, user.id()));
         c.json(201, new LoginResponse(jwt, "", 0, user.toResponse(), projects, null));
     }
 
-    public static void acceptExistingUser(Ctx c) {
+    public void acceptExistingUser(Ctx c) {
         Handle tx = Db.tx(c);
         String token = c.param("token");
         int userId = AuthContext.userId(c);
         String email = AuthContext.userEmail(c);
-        Invitation invitation = InvitationRepository.get().findByToken(tx, token).orElse(null);
+        Invitation invitation = invitationRepository.findByToken(tx, token).orElse(null);
         if (invitation == null) {
             c.json(404, GoJson.error("Invitation not found"));
             return;
@@ -253,31 +277,31 @@ public final class InvitationController {
         if (!join(c, tx, invitation, userId)) {
             return;
         }
-        var projects = InstanceUrl.apply(c, ProjectRepository.get().findAllViewsByUserId(tx, userId));
+        var projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, userId));
         c.json(200, GoJson.h("message", "You have joined the organization", "projects", projects));
     }
 
     /** {@code joinInvitedOrganization}: false when it answered. */
-    private static boolean join(Ctx c, Handle tx, Invitation invitation, int userId) {
-        if (OrganizationRepository.get().isUserMember(tx, invitation.organizationId(), userId)) {
+    private boolean join(Ctx c, Handle tx, Invitation invitation, int userId) {
+        if (organizationRepository.isUserMember(tx, invitation.organizationId(), userId)) {
             c.json(409, GoJson.error("You are already a member of this organization"));
             return false;
         }
-        OrganizationRepository.get().addUser(tx, invitation.organizationId(), userId, invitation.role());
-        if (!InvitationRepository.get().markAccepted(tx, invitation.id())) {
+        organizationRepository.addUser(tx, invitation.organizationId(), userId, invitation.role());
+        if (!invitationRepository.markAccepted(tx, invitation.id())) {
             c.json(410, GoJson.error("Invitation has already been used or revoked"));
             return false;
         }
         return true;
     }
 
-    private static boolean canCreateOrganization(Handle tx) {
-        return config.cloudMode() || !OrganizationRepository.get().hasOrganizations(tx);
+    private boolean canCreateOrganization(Handle tx) {
+        return config.cloudMode() || !organizationRepository.hasOrganizations(tx);
     }
 
-    public static void listMine(Ctx c) {
+    public void listMine(Ctx c) {
         Handle tx = Db.tx(c);
-        User user = UserRepository.get().findById(tx, AuthContext.userId(c)).orElse(null);
+        User user = userRepository.findById(tx, AuthContext.userId(c)).orElse(null);
         if (user == null) {
             c.abortWithStatus(401);
             return;
@@ -286,7 +310,7 @@ public final class InvitationController {
         List<PendingInvitation> invitations = new ArrayList<>();
         if (user.emailVerifiedAt() != null) {
             Instant now = Instant.now();
-            for (PendingInvitation p : InvitationRepository.get().findPendingByEmail(tx, user.email())) {
+            for (PendingInvitation p : invitationRepository.findPendingByEmail(tx, user.email())) {
                 if (now.isBefore(p.expiresAt())) {
                     invitations.add(p);
                 }
@@ -295,7 +319,7 @@ public final class InvitationController {
         c.json(200, GoJson.h("invitations", invitations, "canCreateOrganization", canCreate));
     }
 
-    public static void acceptMine(Ctx c) {
+    public void acceptMine(Ctx c) {
         Handle tx = Db.tx(c);
         int userId = AuthContext.userId(c);
         Integer id = GoFormat.atoi(c.param("id"));
@@ -303,12 +327,12 @@ public final class InvitationController {
             c.json(400, GoJson.error("Invalid invitation ID"));
             return;
         }
-        User user = UserRepository.get().findById(tx, userId).orElse(null);
+        User user = userRepository.findById(tx, userId).orElse(null);
         if (user == null) {
             c.abortWithStatus(401);
             return;
         }
-        Invitation invitation = InvitationRepository.get().findById(tx, id).orElse(null);
+        Invitation invitation = invitationRepository.findById(tx, id).orElse(null);
         if (invitation == null || !invitation.email().equalsIgnoreCase(user.email()) || user.emailVerifiedAt() == null) {
             c.json(404, GoJson.error("Invitation not found"));
             return;
@@ -321,8 +345,8 @@ public final class InvitationController {
         if (!join(c, tx, invitation, userId)) {
             return;
         }
-        var projects = InstanceUrl.apply(c, ProjectRepository.get().findAllViewsByUserId(tx, userId));
-        var organizations = OrganizationRepository.get().findByUserIdWithRoles(tx, userId);
+        var projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, userId));
+        var organizations = organizationRepository.findByUserIdWithRoles(tx, userId);
         c.json(200, GoJson.h("organizationId", invitation.organizationId(), "organizations", organizations, "projects", projects));
     }
 }

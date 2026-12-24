@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.util.GoPath;
 import com.tracewayapp.traceway.util.GoQuote;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.util.List;
@@ -14,9 +16,21 @@ import java.util.Map;
 import java.util.UUID;
 
 /** {@code symbols.controller.go}: dSYMs, R8 mappings and Dart symbol files, told apart by what is in them. */
+@Singleton
 public final class SymbolsController {
     private static final long MAX_FILE_BYTES = 200 << 20;
     private static final String DART_EXTENSION = ".symbols";
+
+    private final SymbolFileReader symbolFileReader;
+    private final ObjectStore objectStore;
+    private final UploadListener uploadListener;
+
+    @Inject
+    SymbolsController(SymbolFileReader symbolFileReader, ObjectStore objectStore, UploadListener uploadListener) {
+        this.symbolFileReader = symbolFileReader;
+        this.objectStore = objectStore;
+        this.uploadListener = uploadListener;
+    }
 
     /** Why a file is refused, and with which status. */
     private static final class RefusedException extends Exception {
@@ -28,10 +42,8 @@ public final class SymbolsController {
         }
     }
 
-    private SymbolsController() {}
-
     /** Files of other kinds are skipped. The ones before a refused file stay stored. */
-    public static void upload(Ctx c) {
+    public void upload(Ctx c) {
         try (MultipartForm form = UploadForm.read(c, UploadForm.MAX_BYTES)) {
             if (form == null) {
                 return;
@@ -54,7 +66,7 @@ public final class SymbolsController {
     }
 
     /** Whether the file is one of the kinds that are kept. */
-    private static boolean store(UUID projectId, MultipartForm form, MultipartForm.File file) throws RefusedException, IOException {
+    private boolean store(UUID projectId, MultipartForm form, MultipartForm.File file) throws RefusedException, IOException {
         if (file.size() > MAX_FILE_BYTES) {
             throw new RefusedException(400, "File " + file.name() + " exceeds 200MB limit");
         }
@@ -83,21 +95,21 @@ public final class SymbolsController {
         };
     }
 
-    private static void storeIos(UUID projectId, String name, byte[] data) throws RefusedException, IOException {
+    private void storeIos(UUID projectId, String name, byte[] data) throws RefusedException, IOException {
         List<String> uuids;
         try {
-            uuids = SymbolFileReader.get().machOUuids(data);
+            uuids = symbolFileReader.machOUuids(data);
         } catch (IOException e) {
             throw new RefusedException(422, name + " is not a valid dSYM: " + e.getMessage());
         }
         for (String uuid : uuids) {
             String key = SymbolKeys.iosSymbols(projectId, uuid);
-            ObjectStore.get().write(key, data);
-            UploadListener.get().iosSymbolsStored(key);
+            objectStore.write(key, data);
+            uploadListener.iosSymbolsStored(key);
         }
     }
 
-    private static void storeAndroid(UUID projectId, MultipartForm form, String name, byte[] data)
+    private void storeAndroid(UUID projectId, MultipartForm form, String name, byte[] data)
             throws RefusedException, IOException {
         String uuid = form.value("proguard_uuid");
         if (uuid.isEmpty()) {
@@ -110,11 +122,11 @@ public final class SymbolsController {
             throw new RefusedException(422, name + " is not a valid R8/ProGuard mapping");
         }
         String key = SymbolKeys.androidMapping(projectId, uuid);
-        ObjectStore.get().write(key, data);
-        UploadListener.get().androidMappingStored(key);
+        objectStore.write(key, data);
+        uploadListener.androidMappingStored(key);
     }
 
-    private static void storeDart(UUID projectId, MultipartForm form, String name, byte[] data) throws RefusedException, IOException {
+    private void storeDart(UUID projectId, MultipartForm form, String name, byte[] data) throws RefusedException, IOException {
         String arch = form.value("arch").isEmpty() ? archOf(name) : form.value("arch");
         if (arch.isEmpty()) {
             throw new RefusedException(400, "cannot determine arch for " + name + "; pass an 'arch' field");
@@ -124,15 +136,15 @@ public final class SymbolsController {
                     + "; expected an architecture token like arm64, x64, arm, or ia32");
         }
         String key = SymbolKeys.dartSymbols(projectId, dartDebugId(form, name, data), arch);
-        ObjectStore.get().write(key, data);
-        UploadListener.get().dartSymbolsStored(key);
+        objectStore.write(key, data);
+        uploadListener.dartSymbolsStored(key);
     }
 
     /** The build id in the file, else the one sent with it: iOS builds of Flutter have none in the file. */
-    private static String dartDebugId(MultipartForm form, String name, byte[] data) throws RefusedException {
+    private String dartDebugId(MultipartForm form, String name, byte[] data) throws RefusedException {
         String note;
         try {
-            note = SymbolKeys.normalizeDebugId(SymbolFileReader.get().dartBuildId(data));
+            note = SymbolKeys.normalizeDebugId(symbolFileReader.dartBuildId(data));
         } catch (IOException e) {
             throw new RefusedException(422, name + " is not a valid Dart symbols file: " + e.getMessage());
         }

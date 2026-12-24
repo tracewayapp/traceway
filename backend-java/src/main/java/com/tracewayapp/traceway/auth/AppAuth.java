@@ -6,6 +6,8 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.middleware.Bodies;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -16,14 +18,26 @@ import java.util.Optional;
  * token ({@code twp_}/{@code tww_}) or an agent access JWT; agent credentials go through {@link AgentGate}.
  * The body of every dashboard route is capped at 8 MB here.
  */
+@Singleton
 public final class AppAuth {
-    private AppAuth() {}
-
     static final Duration PAT_TOUCH_INTERVAL = Duration.ofMinutes(1);
     /** An unscoped JWT that lives this long or less predates scopes and is held to read access. */
     static final Duration LEGACY_AGENT_TOKEN_LIFETIME = Duration.ofHours(1);
 
-    public static void authenticate(Ctx c) throws Exception {
+    private final AgentGate agentGate;
+    private final PersonalAccessTokenRepository personalAccessTokenRepository;
+    private final Db db;
+    private final Jwt jwt;
+
+    @Inject
+    AppAuth(AgentGate agentGate, PersonalAccessTokenRepository personalAccessTokenRepository, Db db, Jwt jwt) {
+        this.agentGate = agentGate;
+        this.personalAccessTokenRepository = personalAccessTokenRepository;
+        this.db = db;
+        this.jwt = jwt;
+    }
+
+    public void authenticate(Ctx c) throws Exception {
         c.limitBody(Bodies.MAX_TRANSACTIONAL_BODY_BYTES);
         String header = c.header("Authorization");
         if (!header.startsWith("Bearer ")) {
@@ -45,16 +59,16 @@ public final class AppAuth {
         c.set(AuthContext.USER_EMAIL, identity.email());
         c.set(AuthContext.BEARER_IDENTITY, identity);
         if (identity.isAgent()) {
-            AgentGate.authorize(c, identity);
+            agentGate.authorize(c, identity);
             return;
         }
         c.next();
     }
 
     /** {@code AuthenticateBearer}: null for an invalid credential. Also used by the MCP mounts. */
-    public static BearerIdentity authenticateBearer(String token) {
+    public BearerIdentity authenticateBearer(String token) {
         if (token.startsWith("twp_") || token.startsWith("tww_")) {
-            Optional<ActivePat> pat = Db.main().withHandle(h -> PersonalAccessTokenRepository.get().findActiveByToken(h, token));
+            Optional<ActivePat> pat = db.main().withHandle(h -> personalAccessTokenRepository.findActiveByToken(h, token));
             if (pat.isEmpty()) {
                 return null;
             }
@@ -62,7 +76,7 @@ public final class AppAuth {
             ActivePat p = pat.get();
             return new BearerIdentity(p.userId(), p.email(), null, p.scope(), BearerIdentity.PAT, p.id());
         }
-        Jwt.Claims claims = Jwt.validate(token);
+        Jwt.Claims claims = jwt.validate(token);
         if (claims == null) {
             return null;
         }
@@ -79,15 +93,15 @@ public final class AppAuth {
     }
 
     /** last_used_at, at most once a minute per token and off the request path. */
-    private static void touch(ActivePat pat) {
+    private void touch(ActivePat pat) {
         Instant now = Instant.now();
         if (pat.lastUsedAt() != null && Duration.between(pat.lastUsedAt(), now).compareTo(PAT_TOUCH_INTERVAL) < 0) {
             return;
         }
         Thread.ofVirtual().name("pat-touch").start(() -> {
             try {
-                Db.transaction(tx -> {
-                    PersonalAccessTokenRepository.get().touchLastUsed(tx, pat.id(), now);
+                db.transaction(tx -> {
+                    personalAccessTokenRepository.touchLastUsed(tx, pat.id(), now);
                     return null;
                 });
             } catch (RuntimeException e) {

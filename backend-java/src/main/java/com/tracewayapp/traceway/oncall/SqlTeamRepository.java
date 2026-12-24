@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.oncall.OncallModels.TeamMember;
 import com.tracewayapp.traceway.oncall.OncallModels.TeamMemberWithUser;
 import com.tracewayapp.traceway.oncall.OncallModels.TeamProjectRow;
 import com.tracewayapp.traceway.oncall.OncallModels.TeamWithCounts;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -14,9 +16,14 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 final class SqlTeamRepository implements TeamRepository {
     private static final String SELECT = "SELECT t.id, t.organization_id, t.name, t.description, t.created_at, t.updated_at"
             + " FROM teams t ";
+
+    @Inject
+    SqlTeamRepository() {
+}
 
     @Override
     public Optional<Team> findById(Handle tx, int id) {

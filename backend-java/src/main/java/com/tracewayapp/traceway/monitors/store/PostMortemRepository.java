@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.monitors.store;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.monitors.model.PostMortem;
 import org.jdbi.v3.core.Handle;
 
@@ -11,10 +10,6 @@ import java.util.UUID;
 
 /** {@code post_mortems} and their edit log. */
 public interface PostMortemRepository {
-    static PostMortemRepository get() {
-        return Repositories.get(PostMortemRepository.class);
-    }
-
     /** Documents of a project; {@code search} is empty for all, every tag must be on the document. */
     record Filter(UUID projectId, String search, List<String> tags) {}
 

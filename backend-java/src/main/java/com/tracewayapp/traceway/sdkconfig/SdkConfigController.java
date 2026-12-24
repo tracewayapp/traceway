@@ -3,10 +3,12 @@ package com.tracewayapp.traceway.sdkconfig;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.auth.BearerIdentity;
+import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.ingest.IngestPermission;
+import com.tracewayapp.traceway.ingest.IngestPermissions;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -21,6 +23,8 @@ import com.tracewayapp.traceway.sdkconfig.document.RenderedSettings;
 import com.tracewayapp.traceway.sdkconfig.document.Settings;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.nio.charset.StandardCharsets;
@@ -36,6 +40,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /** The dashboard's side of remote SDK config: rules, their preview and on-demand captures. */
+@Singleton
 final class SdkConfigController {
     private static final int MAX_RULES = 50;
     private static final int MAX_ACTIVE_CAPTURES = 20;
@@ -48,10 +53,20 @@ final class SdkConfigController {
     private static final int MAX_TARGET_VALUE_BYTES = 256;
     private static final String INSTANCE_ID = "service.instance.id";
 
+    private final SdkConfigRepository sdkConfigRepository;
+    private final IngestPermissions ingestPermissions;
+    private final ProjectRepository projectRepository;
+    private final SdkConfigCache sdkConfigCache;
     private final long heartbeatSeconds;
 
-    SdkConfigController(long heartbeatSeconds) {
-        this.heartbeatSeconds = heartbeatSeconds;
+    @Inject
+    SdkConfigController(SdkConfigRepository sdkConfigRepository, IngestPermissions ingestPermissions,
+            ProjectRepository projectRepository, SdkConfigCache sdkConfigCache, Config config) {
+        this.sdkConfigRepository = sdkConfigRepository;
+        this.ingestPermissions = ingestPermissions;
+        this.projectRepository = projectRepository;
+        this.sdkConfigCache = sdkConfigCache;
+        this.heartbeatSeconds = config.opampHeartbeatSeconds();
     }
 
     // ---- requests and responses ----------------------------------------------------------------------------
@@ -110,7 +125,7 @@ final class SdkConfigController {
         if (project == null) {
             return;
         }
-        List<SdkConfigRule> rules = SdkConfigRepository.get().listRules(Db.tx(c), project.id());
+        List<SdkConfigRule> rules = sdkConfigRepository.listRules(Db.tx(c), project.id());
         c.json(200, GoJson.h("data", rules, "heartbeatIntervalSeconds", heartbeatSeconds));
     }
 
@@ -122,7 +137,7 @@ final class SdkConfigController {
             return;
         }
         Handle tx = Db.tx(c);
-        SdkConfigRepository repository = SdkConfigRepository.get();
+        SdkConfigRepository repository = sdkConfigRepository;
         repository.lockProject(tx, project.id());
         List<SdkConfigRule> existing = repository.listRules(tx, project.id());
         if (existing.size() >= MAX_RULES) {
@@ -146,7 +161,7 @@ final class SdkConfigController {
             return;
         }
         Handle tx = Db.tx(c);
-        SdkConfigRepository repository = SdkConfigRepository.get();
+        SdkConfigRepository repository = sdkConfigRepository;
         repository.lockProject(tx, project.id());
         SdkConfigRule rule = repository.findRule(tx, project.id(), id).orElse(null);
         if (rule == null) {
@@ -195,11 +210,11 @@ final class SdkConfigController {
             return;
         }
         Handle tx = Db.tx(c);
-        if (SdkConfigRepository.get().findRule(tx, project.id(), id).isEmpty()) {
+        if (sdkConfigRepository.findRule(tx, project.id(), id).isEmpty()) {
             c.json(404, GoJson.error("Rule not found"));
             return;
         }
-        SdkConfigRepository.get().deleteRule(tx, project.id(), id);
+        sdkConfigRepository.deleteRule(tx, project.id(), id);
         invalidateOnCommit(c, project.id());
         c.json(200, Map.of());
     }
@@ -211,7 +226,7 @@ final class SdkConfigController {
             return;
         }
         Handle tx = Db.tx(c);
-        SdkConfigRepository repository = SdkConfigRepository.get();
+        SdkConfigRepository repository = sdkConfigRepository;
         repository.lockProject(tx, project.id());
         List<Long> ids = Objects.requireNonNullElse(request.ids, List.of());
         Set<Long> known = repository.listRules(tx, project.id()).stream().map(SdkConfigRule::id).collect(Collectors.toSet());
@@ -245,11 +260,11 @@ final class SdkConfigController {
         }
         Handle tx = Db.tx(c);
         Instant now = Instant.now();
-        List<SdkConfigRule> rules = SdkConfigRepository.get().listRules(tx, project.id());
-        List<SdkCapture> captures = SdkConfigRepository.get().listActiveCaptures(tx, project.id(), now);
+        List<SdkConfigRule> rules = sdkConfigRepository.listRules(tx, project.id());
+        List<SdkCapture> captures = sdkConfigRepository.listActiveCaptures(tx, project.id(), now);
         attributes.values().removeIf(Objects::isNull);
         Evaluation result = SdkConfigCompiler.compile(rules, captures, now).evaluate(attributes, Uuids.bytes(instance), now);
-        IngestPermission plan = IngestPermission.of(project);
+        IngestPermission plan = ingestPermissions.of(project);
         RenderedSettings document =
                 RenderedSettings.of(result.settings().limitedTo(plan.exceptions(), plan.data(), plan.replay()));
         Map<String, MatchedRule> byKey = rules.stream().collect(Collectors.toMap(
@@ -269,7 +284,7 @@ final class SdkConfigController {
         if (project == null) {
             return;
         }
-        List<SdkCapture> captures = SdkConfigRepository.get().listCaptures(Db.tx(c), project.id(), CAPTURE_LIST_LIMIT);
+        List<SdkCapture> captures = sdkConfigRepository.listCaptures(Db.tx(c), project.id(), CAPTURE_LIST_LIMIT);
         Instant now = Instant.now();
         c.json(200, GoJson.h("data", captures.stream().map(capture -> CaptureView.of(capture, now)).toList(),
                 "heartbeatIntervalSeconds", heartbeatSeconds));
@@ -299,7 +314,7 @@ final class SdkConfigController {
             return;
         }
         Handle tx = Db.tx(c);
-        SdkConfigRepository repository = SdkConfigRepository.get();
+        SdkConfigRepository repository = sdkConfigRepository;
         repository.lockProject(tx, project.id());
         Instant now = Instant.now();
         if (repository.listActiveCaptures(tx, project.id(), now).size() >= MAX_ACTIVE_CAPTURES) {
@@ -327,7 +342,7 @@ final class SdkConfigController {
             c.json(400, GoJson.error("Invalid capture id"));
             return;
         }
-        SdkConfigRepository.get().cancelCapture(Db.tx(c), project.id(), id, Instant.now());
+        sdkConfigRepository.cancelCapture(Db.tx(c), project.id(), id, Instant.now());
         invalidateOnCommit(c, project.id());
         c.json(200, Map.of());
     }
@@ -335,8 +350,8 @@ final class SdkConfigController {
     // ---- shared --------------------------------------------------------------------------------------------
 
     /** The project of the request, or null once a 403 says that its SDK takes no remote configuration. */
-    private static Project project(Ctx c) {
-        Project project = ProjectRepository.get().findById(Db.tx(c), AuthContext.projectId(c)).orElse(null);
+    private Project project(Ctx c) {
+        Project project = projectRepository.findById(Db.tx(c), AuthContext.projectId(c)).orElse(null);
         if (project == null || !SdkFrameworks.supportsRemoteConfig(project.framework())) {
             c.json(403, GoJson.error("Remote SDK configuration is only available for browser, Flutter, iOS, Android and React Native projects"));
             return null;
@@ -380,7 +395,7 @@ final class SdkConfigController {
         return Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
 
-    private static void invalidateOnCommit(Ctx c, UUID projectId) {
-        Db.onCommit(c, () -> SdkConfigCache.SHARED.invalidate(projectId));
+    private void invalidateOnCommit(Ctx c, UUID projectId) {
+        Db.onCommit(c, () -> sdkConfigCache.invalidate(projectId));
     }
 }

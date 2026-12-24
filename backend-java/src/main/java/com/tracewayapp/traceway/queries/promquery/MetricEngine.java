@@ -13,8 +13,10 @@ import com.tracewayapp.traceway.queries.promql.labels.Label;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.promql.parser.Expr;
-import com.tracewayapp.traceway.queries.text.GoStrings;
 import com.tracewayapp.traceway.queries.sql.StoreException;
+import com.tracewayapp.traceway.queries.text.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +26,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /** Runs PromQL queries and lookups against a {@link MetricStore}. */
+@Singleton
 final class MetricEngine {
     static final long DEFAULT_LOOKBACK = Duration.ofMinutes(5).toMillis();
 
@@ -31,13 +34,14 @@ final class MetricEngine {
     private final MetricStore store;
     private final ReadLimits limits;
 
+    @Inject
+    MetricEngine(MetricStore store) {
+        this(store, ReadLimits.DEFAULT);
+    }
+
     MetricEngine(MetricStore store, ReadLimits limits) {
         this.store = store;
         this.limits = limits;
-    }
-
-    static MetricEngine current() {
-        return new MetricEngine(MetricStore.get(), ReadLimits.DEFAULT);
     }
 
     PromResult run(PromRequest request) {

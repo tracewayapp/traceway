@@ -18,13 +18,15 @@ final class Shards {
     static final int COUNT = 64;
     private static final Set<Integer> ALL = IntStream.range(0, COUNT).boxed().collect(Collectors.toUnmodifiableSet());
 
+    private final Db db;
     private final String owner = UUID.randomUUID().toString();
     private final double leaseSeconds;
     private volatile int owned;
     private volatile int instances;
     private volatile boolean stopping;
 
-    Shards(Duration poll) {
+    Shards(Db db, Duration poll) {
+        this.db = db;
         this.leaseSeconds = Math.max(poll.multipliedBy(3).toSeconds(), Duration.ofMinutes(5).toSeconds());
     }
 
@@ -47,11 +49,11 @@ final class Shards {
             return Set.of();
         }
         Set<Integer> shards;
-        if (Db.isSqlite()) {
+        if (db.isSqlite()) {
             shards = ALL;
             instances = 1;
         } else {
-            shards = Db.main().withHandle(this::claim);
+            shards = db.main().withHandle(this::claim);
         }
         owned = shards.size();
         return shards;
@@ -103,8 +105,8 @@ final class Shards {
 
     /** Keeps the leases through a tick that takes long. */
     void renew() {
-        if (!Db.isSqlite()) {
-            Db.main().useHandle(this::renew);
+        if (!db.isSqlite()) {
+            db.main().useHandle(this::renew);
         }
     }
 
@@ -115,10 +117,10 @@ final class Shards {
     void stop() {
         stopping = true;
         synchronized (this) {
-            if (Db.isSqlite()) {
+            if (this.db.isSqlite()) {
                 return;
             }
-            Db.main().useHandle(db -> {
+            this.db.main().useHandle(db -> {
                 db.createUpdate("DELETE FROM slo_shard_leases WHERE owner = :owner").bind("owner", owner).execute();
                 db.createUpdate("DELETE FROM slo_workers WHERE owner = :owner").bind("owner", owner).execute();
             });

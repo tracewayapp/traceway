@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.schema;
 
 import com.tracewayapp.traceway.mcp.json.JsonNumber;
-
 import com.tracewayapp.traceway.util.GoQuote;
 import java.math.BigDecimal;
 import java.math.BigInteger;

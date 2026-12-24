@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.ingest;
 
 import com.tracewayapp.traceway.config.Log;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.util.List;
@@ -8,27 +10,30 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /** Tells the rest of the server about stored uploads. Hooks run on the request, so they hand longer work to a thread. */
+@Singleton
 public final class ReportHooks {
-    private static final List<Consumer<ReportEvent>> HOOKS = new CopyOnWriteArrayList<>();
+    private final List<Consumer<ReportEvent>> hooks = new CopyOnWriteArrayList<>();
 
-    private static final List<Consumer<Duration>> LAST = new CopyOnWriteArrayList<>();
+    private final List<Consumer<Duration>> last = new CopyOnWriteArrayList<>();
 
-    private ReportHooks() {}
+    @Inject
+    ReportHooks() {
+}
 
-    public static void register(Consumer<ReportEvent> hook) {
-        HOOKS.add(hook);
+    public void register(Consumer<ReportEvent> hook) {
+        hooks.add(hook);
     }
 
     /**
      * Runs the hook on shutdown, once no upload can be reported any more, so it can save its last counts. It gets the time
      * that is left. Recordings are still being stored meanwhile: slow storage must not take that time away.
      */
-    public static void afterLastReport(Consumer<Duration> hook) {
-        LAST.add(hook);
+    public void afterLastReport(Consumer<Duration> hook) {
+        last.add(hook);
     }
 
-    static void ended(Duration timeLeft) {
-        for (Consumer<Duration> hook : LAST) {
+    void ended(Duration timeLeft) {
+        for (Consumer<Duration> hook : last) {
             try {
                 hook.accept(timeLeft);
             } catch (RuntimeException | Error e) {
@@ -37,7 +42,7 @@ public final class ReportHooks {
         }
     }
 
-    public static void broadcast(ReportEvent event) {
-        HOOKS.forEach(hook -> hook.accept(event));
+    public void broadcast(ReportEvent event) {
+        hooks.forEach(hook -> hook.accept(event));
     }
 }

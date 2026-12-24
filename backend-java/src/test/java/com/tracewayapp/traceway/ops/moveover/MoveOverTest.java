@@ -36,6 +36,7 @@ class MoveOverTest {
     Path directory;
     private final Storage storage;
     private TelemetryDatabase database;
+    private Db db;
     private final UUID project = UUID.randomUUID();
 
     MoveOverTest(Storage storage) {
@@ -45,6 +46,7 @@ class MoveOverTest {
     @BeforeEach
     void open() {
         database = new TelemetryDatabase(directory, storage);
+        db = database.db;
     }
 
     @AfterEach
@@ -52,9 +54,9 @@ class MoveOverTest {
         database.close();
     }
 
-    private static void insert(String table, Map<String, Object> row) {
+    private void insert(String table, Map<String, Object> row) {
         List<String> columns = List.copyOf(row.keySet());
-        Db.telemetry().useHandle(handle -> {
+        db.telemetry().useHandle(handle -> {
             var update = handle.createUpdate("INSERT INTO " + table + " (" + String.join(", ", columns) + ") VALUES (:"
                     + String.join(", :", columns) + ")");
             row.forEach((column, value) -> update.bind(column, value instanceof UUID id ? id.toString() : value));
@@ -91,16 +93,16 @@ class MoveOverTest {
                 "duration", 1_000_000L, "recorded_at", at, "parent_span_id", parent, "attributes", "{\"db.system\":\"postgresql\"}"));
     }
 
-    private static void assertRows(Map<String, Integer> expected, int days) {
+    private void assertRows(Map<String, Integer> expected, int days) {
         expected.forEach((table, rows) -> {
-            int found = Db.telemetry().withHandle(handle ->
+            int found = db.telemetry().withHandle(handle ->
                     handle.createQuery("SELECT COUNT(*) FROM " + table).mapTo(Integer.class).one());
             assertEquals(rows * days, found, table);
         });
     }
 
-    private static MoveOver moveOver(MoveOverProgress progress, int workers, LocalDate oldest) {
-        return new MoveOver(new EmbeddedLegacyRepository(), progress, Clock.systemUTC(), 2, workers, oldest);
+    private MoveOver moveOver(MoveOverProgress progress, int workers, LocalDate oldest) {
+        return new MoveOver(new EmbeddedLegacyRepository(db), database.parts.get(V2Repositories.class), progress, Clock.systemUTC(), 2, workers, oldest);
     }
 
     private static LocalDate day(Instant time) {
@@ -113,7 +115,7 @@ class MoveOverTest {
         for (int age = 0; age < 3; age++) {
             seedDay(TODAY.minusSeconds(age * 86_400L));
         }
-        MoveOverProgress progress = new MoveOverProgress.Sql();
+        MoveOverProgress progress = new MoveOverProgress.Sql(db);
         LocalDate yesterday = day(TODAY).minusDays(1);
         moveOver(progress, workers, yesterday).run(() -> false);
         assertRows(ONE_DAY, 2);
@@ -128,7 +130,7 @@ class MoveOverTest {
         for (Day done : progress.find()) {
             progress.save(new Day(done.table(), done.day(), State.STARTED, 0));
         }
-        Db.telemetry().useHandle(handle -> handle.execute("DELETE FROM spans_v2 WHERE name = 'UPDATE ledger'"));
+        db.telemetry().useHandle(handle -> handle.execute("DELETE FROM spans_v2 WHERE name = 'UPDATE ledger'"));
         moveOver(progress, workers, null).run(() -> false);
         assertRows(ONE_DAY, 3);
     }
@@ -138,7 +140,7 @@ class MoveOverTest {
         for (int i = 0; i < 7; i++) {
             seedSpan(UUID.randomUUID(), UUID.randomUUID(), padded(1), "same second", TODAY);
         }
-        moveOver(new MoveOverProgress.Sql(), 1, null).run(() -> false);
+        moveOver(new MoveOverProgress.Sql(db), 1, null).run(() -> false);
         assertRows(Map.of("spans_v2", 7), 1);
     }
 
@@ -146,7 +148,7 @@ class MoveOverTest {
     @EnumSource(State.class)
     void aFailureToSaveProgressIsResumable(State failing) {
         seedDay(TODAY);
-        MoveOverProgress saved = new MoveOverProgress.Sql();
+        MoveOverProgress saved = new MoveOverProgress.Sql(db);
         MoveOverProgress broken = new MoveOverProgress() {
             @Override
             public List<Day> find() {

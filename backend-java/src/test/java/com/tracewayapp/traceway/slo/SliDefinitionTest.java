@@ -15,7 +15,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class SliDefinitionTest {
     private static SliDefinition check(String kind, String config) {
-        return SliDefinition.checked(null, UUID.randomUUID(), kind, new RawJson(config), 5);
+        return SliDefinition.checked(null, null, UUID.randomUUID(), kind, new RawJson(config), 5);
     }
 
     private static String problem(String kind, String config) {

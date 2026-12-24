@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.Repositories;
 import java.time.Duration;
 import java.util.List;
 
@@ -13,10 +12,6 @@ public interface SliReads {
     Duration TASK_EXCEPTION_SLACK = Duration.ofHours(6);
     /** How long after the start of a session its exceptions still count against it. */
     Duration SESSION_EXCEPTION_SLACK = Duration.ofHours(2);
-
-    static SliReads get() {
-        return Repositories.get(SliReads.class);
-    }
 
     /**
      * Requests: good without a server error, or no slower than {@code maxDuration} (streams have no latency).

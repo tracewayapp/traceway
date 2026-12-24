@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.monitors.store;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.monitors.model.SyntheticCheck;
 import org.jdbi.v3.core.Handle;
 
@@ -11,10 +10,6 @@ import java.util.UUID;
 
 /** {@code synthetic_checks}. */
 public interface SyntheticCheckRepository {
-    static SyntheticCheckRepository get() {
-        return Repositories.get(SyntheticCheckRepository.class);
-    }
-
     int create(Handle tx, SyntheticCheck check);
 
     /**

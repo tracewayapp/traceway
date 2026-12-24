@@ -4,12 +4,18 @@ import com.tracewayapp.traceway.clientmetrics.HealthStats;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.ingest.client.ClientMetrics;
+import com.tracewayapp.traceway.ingest.registry.MetricRegistrar;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsHealth;
 import com.tracewayapp.traceway.ops.Periodic;
 import com.tracewayapp.traceway.ops.health.DuckDbStats;
+import com.tracewayapp.traceway.ops.health.SymbolCacheStats;
 import com.tracewayapp.traceway.outbox.Outbox;
+import com.tracewayapp.traceway.projects.ProjectCache;
+import com.tracewayapp.traceway.slo.SloWorker;
 import com.tracewayapp.traceway.telemetry.store.IngestCounters;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -17,31 +23,53 @@ import java.util.List;
 import java.util.Map;
 
 /** The gauges the server reports about itself while self-monitoring is on. */
+@Singleton
 public final class Reporters implements AutoCloseable {
     private static final Duration FAST = Duration.ofSeconds(10);
 
+    private final Db db;
+    private final SymbolCacheStats.Source symbolCacheStatsSource;
+    private final MetricRegistrar metricRegistrar;
+    private final SyntheticsHealth syntheticsHealth;
+    private final ClientMetrics clientMetrics;
+    private final ProjectCache projectCache;
+    private final SloWorker sloWorker;
+    private final Outbox outbox;
     private final List<Periodic> running = new ArrayList<>();
 
-    public static Reporters start() {
-        Reporters reporters = new Reporters();
-        reporters.running.add(Periodic.start("process metrics", Duration.ofSeconds(30), new ProcessReporter()));
-        if (Db.storage() == Storage.PGCH) {
-            reporters.running.add(Periodic.start("clickhouse metrics", Duration.ofMinutes(1), new ClickHouseReporter(Db.clickhouse())));
-        }
-        if (Db.duckDb() != null) {
-            reporters.running.add(Periodic.start("telemetry database metrics", FAST, duckDb()));
-        }
-        reporters.running.add(Periodic.start("outbox metrics", FAST, outbox()));
-        reporters.running.add(Periodic.start("synthetics metrics", FAST, synthetics()));
-        reporters.running.add(Periodic.start("slo metrics", Duration.ofSeconds(30), new SloReporter()));
-        reporters.running.add(Periodic.start("client metrics metrics", FAST, clientMetrics()));
-        return reporters;
+    @Inject
+    Reporters(Db db, SymbolCacheStats.Source symbolCacheStatsSource, MetricRegistrar metricRegistrar,
+            SyntheticsHealth syntheticsHealth, ClientMetrics clientMetrics, ProjectCache projectCache, SloWorker sloWorker,
+            Outbox outbox) {
+        this.db = db;
+        this.symbolCacheStatsSource = symbolCacheStatsSource;
+        this.metricRegistrar = metricRegistrar;
+        this.syntheticsHealth = syntheticsHealth;
+        this.clientMetrics = clientMetrics;
+        this.projectCache = projectCache;
+        this.sloWorker = sloWorker;
+        this.outbox = outbox;
     }
 
-    private static Runnable duckDb() {
+    public void start() {
+        running.add(Periodic.start("process metrics", Duration.ofSeconds(30), new ProcessReporter(db, symbolCacheStatsSource,
+                metricRegistrar, projectCache)));
+        if (db.storage() == Storage.PGCH) {
+            running.add(Periodic.start("clickhouse metrics", Duration.ofMinutes(1), new ClickHouseReporter(db.clickhouse())));
+        }
+        if (db.duckDb() != null) {
+            running.add(Periodic.start("telemetry database metrics", FAST, duckDb()));
+        }
+        running.add(Periodic.start("outbox metrics", FAST, outbox()));
+        running.add(Periodic.start("synthetics metrics", FAST, synthetics()));
+        running.add(Periodic.start("slo metrics", Duration.ofSeconds(30), new SloReporter(sloWorker)));
+        running.add(Periodic.start("client metrics metrics", FAST, clientMetrics()));
+    }
+
+    private Runnable duckDb() {
         Totals totals = new Totals();
         return () -> {
-            DuckDbStats engine = DuckDbStats.read();
+            DuckDbStats engine = DuckDbStats.read(db);
             totals.report("traceway.duckdb.rows_dropped.delta",
                     IngestCounters.droppedRows().values().stream().mapToLong(Long::longValue).sum());
             totals.report("traceway.duckdb.insert_failures.delta", IngestCounters.insertFailures());
@@ -54,10 +82,10 @@ public final class Reporters implements AutoCloseable {
         };
     }
 
-    private static Runnable outbox() {
+    private Runnable outbox() {
         Totals totals = new Totals();
         return () -> {
-            Outbox.HealthStats stats = Outbox.healthSnapshot();
+            Outbox.HealthStats stats = outbox.healthSnapshot();
             Monitoring.metric("traceway.outbox.pending", stats.pending());
             Monitoring.metric("traceway.outbox.sending", stats.sending());
             Monitoring.metric("traceway.outbox.oldest_pending_sec", stats.oldestPendingAgeSec());
@@ -67,10 +95,10 @@ public final class Reporters implements AutoCloseable {
         };
     }
 
-    private static Runnable synthetics() {
+    private Runnable synthetics() {
         Totals totals = new Totals();
         return () -> {
-            SyntheticsHealth.Stats stats = SyntheticsHealth.get().snapshot();
+            SyntheticsHealth.Stats stats = syntheticsHealth.snapshot();
             Monitoring.metric("traceway.synthetics.queued", stats.queuedRuns());
             Monitoring.metric("traceway.synthetics.claimed", stats.claimedRuns());
             Monitoring.metric("traceway.synthetics.oldest_queued_sec", stats.oldestQueuedAgeSec());
@@ -82,10 +110,10 @@ public final class Reporters implements AutoCloseable {
     }
 
     /** What arrived, how many cells are held (the cap on them is what bounds memory), the last flush and what was dropped. */
-    private static Runnable clientMetrics() {
+    private Runnable clientMetrics() {
         HealthStats[] previous = new HealthStats[1];
         return () -> {
-            HealthStats now = ClientMetrics.pipeline().snapshot();
+            HealthStats now = clientMetrics.pipeline().snapshot();
             HealthStats before = previous[0];
             previous[0] = now;
             if (before == null) {

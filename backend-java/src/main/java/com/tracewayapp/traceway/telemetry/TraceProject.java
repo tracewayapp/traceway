@@ -15,9 +15,9 @@ record TraceProject(UUID id, String name) {
      * Every project of the current project's organization: services of one trace usually report to different projects, and
      * membership of the organization grants read access to each. Other organizations of the same user stay out.
      */
-    static List<TraceProject> readable(Ctx c) {
+    static List<TraceProject> readable(Db db, ProjectRepository projectRepository, Ctx c) {
         UUID current = AuthContext.projectId(c);
-        List<Project> projects = Db.transaction(tx -> ProjectRepository.get().findByUserId(tx, AuthContext.userId(c)));
+        List<Project> projects = db.transaction(tx -> projectRepository.findByUserId(tx, AuthContext.userId(c)));
         Integer organization = projects.stream().filter(project -> project.id().equals(current)).map(Project::organizationId)
                 .filter(Objects::nonNull).findFirst().orElse(null);
         List<TraceProject> readable = projects.stream()

@@ -13,19 +13,27 @@ import org.jdbi.v3.core.Handle;
 final class RuleDelivery {
     private record PageOutcome(NotificationMessage message, String status) {}
 
+    private final Dispatch dispatch;
+    private final Drain drain;
+    private final Escalator escalator;
+    private final Pager pager;
     final NotificationRuleWithChannel rule;
     private final List<PageOutcome> pages = new ArrayList<>();
 
-    RuleDelivery(NotificationRuleWithChannel rule) {
+    RuleDelivery(Dispatch dispatch, Drain drain, Escalator escalator, Pager pager, NotificationRuleWithChannel rule) {
+        this.dispatch = dispatch;
+        this.drain = drain;
+        this.escalator = escalator;
+        this.pager = pager;
         this.rule = rule;
     }
 
     void persist(Handle tx, NotificationChannel channel, NotificationMessage msg) throws Exception {
         if (!channel.channelType().equals(Dispatch.ESCALATION)) {
-            Dispatch.enqueue(tx, rule, channel, msg);
+            dispatch.enqueue(tx, rule, channel, msg);
             return;
         }
-        boolean opened = Pager.applyRulePage(tx, channel.config(), rule, msg);
+        boolean opened = pager.applyRulePage(tx, channel.config(), rule, msg);
         if (!msg.recovered()) {
             pages.add(new PageOutcome(msg, opened ? "sent" : "deduped"));
         }
@@ -33,12 +41,12 @@ final class RuleDelivery {
 
     void afterCommit() {
         if (!rule.channelType().equals(Dispatch.ESCALATION)) {
-            Drain.wake();
+            drain.wake();
             return;
         }
-        Escalator.wake();
+        escalator.wake();
         for (PageOutcome page : pages) {
-            Dispatch.record(rule, page.message, page.status, "");
+            dispatch.record(rule, page.message, page.status, "");
         }
     }
 }

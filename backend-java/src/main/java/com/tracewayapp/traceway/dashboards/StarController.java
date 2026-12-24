@@ -16,6 +16,8 @@ import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.GoFormat;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -29,10 +31,18 @@ import java.util.stream.Collectors;
 import org.jdbi.v3.core.Handle;
 
 /** The widgets a project starred for its home page, and how they are laid out there. */
+@Singleton
 final class StarController {
-    private StarController() {}
-
     private static final Set<String> SIZES = Set.of("sm", "md", "lg");
+
+    private final DashboardRepository dashboardRepository;
+    private final DashboardAccess dashboardAccess;
+
+    @Inject
+    StarController(DashboardRepository dashboardRepository, DashboardAccess dashboardAccess) {
+        this.dashboardRepository = dashboardRepository;
+        this.dashboardAccess = dashboardAccess;
+    }
 
     record ReorderStarredRequest(@Required @Min(1) List<Integer> ids) {}
 
@@ -55,11 +65,11 @@ final class StarController {
     private record StarredView(int id, int dashboardId, String widgetId, String title, String widgetType, RawJson config,
                                int homePosition, int homeColSpan, String homeSize) {}
 
-    static void toggle(Ctx c) {
+    void toggle(Ctx c) {
         Handle tx = Db.tx(c);
-        DashboardRepository dashboards = DashboardRepository.get();
+        DashboardRepository dashboards = dashboardRepository;
         UUID projectId = AuthContext.projectId(c);
-        Dashboard dashboard = DashboardAccess.readable(c);
+        Dashboard dashboard = dashboardAccess.readable(c);
         if (Failed.to("check dashboard assignment", () -> dashboards.findApplied(tx, projectId, dashboard.id())).isEmpty()) {
             throw HttpException.notFound("Dashboard is not applied to this project");
         }
@@ -70,8 +80,8 @@ final class StarController {
     }
 
     /** Whether the widget has a star now. */
-    private static boolean toggle(Handle tx, UUID projectId, int dashboardId, Widget widget) {
-        DashboardRepository dashboards = DashboardRepository.get();
+    private boolean toggle(Handle tx, UUID projectId, int dashboardId, Widget widget) {
+        DashboardRepository dashboards = dashboardRepository;
         if (dashboards.findStarred(tx, projectId, dashboardId, widget.id()).isPresent()) {
             dashboards.unstar(tx, projectId, dashboardId, widget.id());
             return false;
@@ -83,14 +93,14 @@ final class StarController {
         return true;
     }
 
-    static void list(Ctx c) {
+    void list(Ctx c) {
         Handle tx = Db.tx(c);
         UUID projectId = AuthContext.projectId(c);
         List<StarredWidget> starred = Failed.to("list starred widgets",
-                () -> DashboardRepository.get().findStarred(tx, projectId));
+                () -> dashboardRepository.findStarred(tx, projectId));
         Map<Integer, Definition> definitions = new HashMap<>();
         for (Dashboard d : Failed.to("load starred dashboards",
-                () -> DashboardRepository.get().findStarredDashboards(tx, projectId))) {
+                () -> dashboardRepository.findStarredDashboards(tx, projectId))) {
             try {
                 definitions.put(d.id(), Definitions.parse(d.definition()));
             } catch (IOException e) {
@@ -110,28 +120,28 @@ final class StarController {
         c.json(200, views);
     }
 
-    static void reorder(Ctx c) {
+    void reorder(Ctx c) {
         ReorderStarredRequest req = Bodies.bind(c, ReorderStarredRequest.class, "Invalid request body");
         if (req == null) {
             return;
         }
         Handle tx = Db.tx(c);
         Map<Integer, StarredWidget> byId = Failed.to("reorder starred widgets",
-                        () -> DashboardRepository.get().findStarred(tx, AuthContext.projectId(c))).stream()
+                        () -> dashboardRepository.findStarred(tx, AuthContext.projectId(c))).stream()
                 .collect(Collectors.toMap(StarredWidget::id, Function.identity()));
         DashboardController.requireSameIds(req.ids, byId.keySet(), WidgetController.STALE);
         Failed.to("reorder starred widgets", () -> {
             for (int position = 0; position < req.ids.size(); position++) {
                 StarredWidget s = byId.get(req.ids.get(position));
                 if (s.position() != position) {
-                    DashboardRepository.get().updateStarred(tx, s.at(position));
+                    dashboardRepository.updateStarred(tx, s.at(position));
                 }
             }
         });
         c.json(200, GoJson.h("reordered", true));
     }
 
-    static void updateLayout(Ctx c) {
+    void updateLayout(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
             throw HttpException.badRequest("Invalid starred widget id");
@@ -148,9 +158,9 @@ final class StarController {
         }
         Handle tx = Db.tx(c);
         StarredWidget updated = Failed.to("update starred widget layout", () -> {
-            StarredWidget sized = DashboardRepository.get().findStarredById(tx, AuthContext.projectId(c), id)
+            StarredWidget sized = dashboardRepository.findStarredById(tx, AuthContext.projectId(c), id)
                     .orElseThrow(() -> HttpException.notFound("Starred widget not found")).sized(req.colSpan, req.size);
-            DashboardRepository.get().updateStarred(tx, sized);
+            dashboardRepository.updateStarred(tx, sized);
             return sized;
         });
         c.json(200, updated);

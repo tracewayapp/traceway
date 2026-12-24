@@ -8,6 +8,8 @@ import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.telemetry.Impact;
 import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -24,23 +26,27 @@ import org.jdbi.v3.core.result.ResultIterator;
 import org.jdbi.v3.core.statement.Query;
 import org.jdbi.v3.core.statement.SqlStatement;
 
+@Singleton
 final class EmbeddedAlertReads implements AlertReads {
     private static final Map<String, Double> QUANTILES = Map.of("p50", 0.5, "p75", 0.75, "p90", 0.9, "p95", 0.95, "p99", 0.99);
     private static final String IN_WINDOW = " WHERE project_id = :project_id AND recorded_at >= :from AND recorded_at <= :to";
 
+    private final Db db;
     private final EmbeddedDialect dialect;
 
-    EmbeddedAlertReads(EmbeddedDialect dialect) {
+    @Inject
+    EmbeddedAlertReads(Db db, EmbeddedDialect dialect) {
+        this.db = db;
         this.dialect = dialect;
     }
 
-    private static Query in(Query q, Window w) {
+    private Query in(Query q, Window w) {
         return q.bind("project_id", w.projectId().toString()).bind("from", bound(w.from())).bind("to", bound(w.to()));
     }
 
     /** On SQLite the trimmed RFC 3339 text the Go server compares with, on DuckDB the time itself. */
-    static Object bound(Instant time) {
-        return Db.telemetry().dialect() == Dialect.SQLITE ? GoJson.formatTime(time) : time;
+    Object bound(Instant time) {
+        return db.telemetry().dialect() == Dialect.SQLITE ? GoJson.formatTime(time) : time;
     }
 
     private static String named(String column, String value) {
@@ -53,14 +59,14 @@ final class EmbeddedAlertReads implements AlertReads {
 
     @Override
     public Requests requests(Window w, String endpoint) {
-        return Db.telemetry().withHandle(h -> name(in(h.createQuery("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN"
+        return db.telemetry().withHandle(h -> name(in(h.createQuery("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN"
                 + " status_code >= 500 THEN 1 ELSE 0 END), 0) AS errors FROM endpoints_v2" + IN_WINDOW + named("endpoint", endpoint)),
                 w), endpoint).mapTo(Requests.class).one());
     }
 
     @Override
     public ApdexCounts apdex(Window w) {
-        return Db.telemetry().withHandle(h -> in(h.createQuery("SELECT COUNT(*) AS total,"
+        return db.telemetry().withHandle(h -> in(h.createQuery("SELECT COUNT(*) AS total,"
                 + " COALESCE(SUM(CASE WHEN duration <= 750000000 AND status_code < 500 THEN 1 ELSE 0 END), 0) AS satisfied,"
                 + " COALESCE(SUM(CASE WHEN duration > 750000000 AND duration <= 1500000000 AND status_code < 500 THEN 1 ELSE 0 END), 0)"
                 + " AS tolerating FROM endpoints_v2" + IN_WINDOW), w).mapTo(ApdexCounts.class).one());
@@ -76,8 +82,8 @@ final class EmbeddedAlertReads implements AlertReads {
         return durationMs("tasks_v2", "task_name", w, task, quantile);
     }
 
-    private static double durationMs(String table, String column, Window w, String value, double quantile) {
-        double[] sorted = Db.telemetry().withHandle(h -> name(in(h.createQuery("SELECT duration FROM " + table + IN_WINDOW
+    private double durationMs(String table, String column, Window w, String value, double quantile) {
+        double[] sorted = db.telemetry().withHandle(h -> name(in(h.createQuery("SELECT duration FROM " + table + IN_WINDOW
                 + named(column, value) + " ORDER BY duration ASC"), w), value).mapTo(Long.class).stream()
                 .mapToDouble(ns -> ns / 1e6).toArray());
         return percentile(sorted, sorted.length, quantile);
@@ -93,8 +99,8 @@ final class EmbeddedAlertReads implements AlertReads {
         return lower + 1 >= n ? sorted[lower] : sorted[lower] * (1 - fraction) + sorted[lower + 1] * fraction;
     }
 
-    private static long count(String sql, Window w, String value) {
-        return Db.telemetry().withHandle(h -> name(in(h.createQuery(sql), w), value).mapTo(Long.class).one());
+    private long count(String sql, Window w, String value) {
+        return db.telemetry().withHandle(h -> name(in(h.createQuery(sql), w), value).mapTo(Long.class).one());
     }
 
     @Override
@@ -122,7 +128,7 @@ final class EmbeddedAlertReads implements AlertReads {
             case "metrics" -> "metric_points";
             default -> "tasks_v2";
         };
-        return Db.telemetry().withHandle(h -> h.createQuery("SELECT MAX(recorded_at) FROM " + table
+        return db.telemetry().withHandle(h -> h.createQuery("SELECT MAX(recorded_at) FROM " + table
                 + " WHERE project_id = :project_id").bind("project_id", projectId.toString())
                 .mapTo(Instant.class).findOne()).orElse(null);
     }
@@ -139,7 +145,7 @@ final class EmbeddedAlertReads implements AlertReads {
         record Counts(String endpoint, long total, long offsetMs, long satisfied, long tolerating, long bad, long clientErrors) {}
         record P99(String endpoint, long duration) {}
         Window w = new Window(projectId, now.minus(Duration.ofHours(24)), now);
-        return Db.telemetry().withHandle(h -> {
+        return db.telemetry().withHandle(h -> {
             List<Counts> counts = in(h.createQuery("SELECT e.endpoint, COUNT(*) AS total, COALESCE(s.offset_ms, 0) AS offset_ms,"
                     + " COALESCE(SUM(CASE WHEN e.duration <= (750000000 + COALESCE(s.offset_ms, 0) * 1000000) AND e.status_code < 500"
                     + " THEN 1 ELSE 0 END), 0) AS satisfied,"
@@ -157,7 +163,7 @@ final class EmbeddedAlertReads implements AlertReads {
                 return List.of();
             }
             Map<String, Long> p99 = new HashMap<>();
-            in(h.createQuery(Db.telemetry().dialect() == Dialect.DUCKDB ? INTERPOLATED_P99 : NEAREST_P99), w).mapTo(P99.class)
+            in(h.createQuery(db.telemetry().dialect() == Dialect.DUCKDB ? INTERPOLATED_P99 : NEAREST_P99), w).mapTo(P99.class)
                     .forEach(p -> p99.put(p.endpoint, p.duration));
             return counts.stream().map(c -> new Impact.Input(c.endpoint, c.total, c.satisfied, c.tolerating, c.bad,
                     c.clientErrors, p99.getOrDefault(c.endpoint, 0L), c.offsetMs)).toList();
@@ -204,7 +210,7 @@ final class EmbeddedAlertReads implements AlertReads {
                         + (last ? "recorded_at DESC" : "value ASC")
                 : "SELECT " + key + " AS group_key, COALESCE(" + fn + "(value), 0) AS value FROM metric_points" + where
                         + " GROUP BY group_key ORDER BY group_key LIMIT :limit";
-        return Db.telemetry().withHandle(h -> {
+        return db.telemetry().withHandle(h -> {
             Query q = in(h.createQuery(sql), w).bind("name", cfg.metricName());
             args.forEach(q::bind);
             if (!byValue) {
@@ -252,8 +258,8 @@ final class EmbeddedAlertReads implements AlertReads {
 
     private static final String OF_HASH = " WHERE project_id = :project_id AND exception_hash = :hash";
 
-    private static long countHash(String sql, UUID projectId, String hash) {
-        return Db.telemetry().withHandle(h -> h.createQuery(sql).bind("project_id", projectId.toString()).bind("hash", hash)
+    private long countHash(String sql, UUID projectId, String hash) {
+        return db.telemetry().withHandle(h -> h.createQuery(sql).bind("project_id", projectId.toString()).bind("hash", hash)
                 .mapTo(Long.class).one());
     }
 
@@ -275,7 +281,7 @@ final class EmbeddedAlertReads implements AlertReads {
 
     @Override
     public Optional<ReportedException> latestException(UUID projectId, String hash) {
-        return Db.telemetry().withHandle(h -> h.createQuery("SELECT id, trace_id, span_id, stack_trace, attributes, app_version,"
+        return db.telemetry().withHandle(h -> h.createQuery("SELECT id, trace_id, span_id, stack_trace, attributes, app_version,"
                         + " server_name, recorded_at FROM exceptions_v2" + OF_HASH + " ORDER BY recorded_at DESC LIMIT 1")
                 .bind("project_id", projectId.toString()).bind("hash", hash)
                 .map((rs, ctx) -> new ReportedException(UUID.fromString(rs.getString("id")), projectId, rs.getString("trace_id"),
@@ -302,7 +308,7 @@ final class EmbeddedAlertReads implements AlertReads {
         record Cost(String conversationId, double totalCost) {}
         Map<String, Double> out = new HashMap<>();
         if (!conversationIds.isEmpty()) {
-            Db.telemetry().useHandle(h -> h.createQuery("SELECT conversation_id, SUM(total_cost) AS total_cost FROM ai_traces_v2"
+            db.telemetry().useHandle(h -> h.createQuery("SELECT conversation_id, SUM(total_cost) AS total_cost FROM ai_traces_v2"
                             + " WHERE project_id = :project_id AND recorded_at >= :since AND conversation_id IN (<ids>)"
                             + " GROUP BY conversation_id").bind("project_id", projectId.toString())
                     .bind("since", since).bindList("ids", conversationIds).mapTo(Cost.class)

@@ -8,8 +8,8 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.DashboardExport;
 import com.tracewayapp.traceway.dashboards.DashboardModels.ListItem;
 import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
 import com.tracewayapp.traceway.dashboards.Definitions.InvalidWidgetException;
-import com.tracewayapp.traceway.dashboards.grafana.GrafanaConverter;
 import com.tracewayapp.traceway.dashboards.grafana.GrafanaConverter.Converted;
+import com.tracewayapp.traceway.dashboards.grafana.GrafanaConverter;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
@@ -22,6 +22,8 @@ import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoQuote;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,28 +31,39 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** Dashboards as JSON files: export, import and the Grafana importer. */
+@Singleton
 final class TransferController {
-    private TransferController() {}
+    private final DashboardAccess dashboardAccess;
+    private final DashboardRepository dashboardRepository;
+    private final DashboardController dashboardController;
+
+    @Inject
+    TransferController(DashboardAccess dashboardAccess, DashboardRepository dashboardRepository,
+            DashboardController dashboardController) {
+        this.dashboardAccess = dashboardAccess;
+        this.dashboardRepository = dashboardRepository;
+        this.dashboardController = dashboardController;
+    }
 
     record ImportDashboardsRequest(Integer organizationId, String mode, @Required RawJson data,
                                    List<UUID> applyToProjectIds) {}
 
     record ImportGrafanaRequest(Integer organizationId, @Required RawJson grafana, List<UUID> applyToProjectIds) {}
 
-    static void export(Ctx c) {
-        c.json(200, exported(DashboardAccess.readable(c)));
+    void export(Ctx c) {
+        c.json(200, exported(dashboardAccess.readable(c)));
     }
 
     private static DashboardExport exported(Dashboard d) {
         return new DashboardExport(Definitions.SCHEMA_VERSION, d.name(), d.description(), Definitions.stored(d).widgets());
     }
 
-    static void exportOrganization(Ctx c) {
+    void exportOrganization(Ctx c) {
         Integer organizationId = GoFormat.atoi(c.query("organizationId"));
         if (organizationId == null) {
             throw HttpException.badRequest("organizationId query param is required");
         }
-        if (DashboardAccess.organizationRole(c, organizationId).isEmpty()) {
+        if (dashboardAccess.organizationRole(c, organizationId).isEmpty()) {
             throw HttpException.notFound("Organization not found");
         }
         List<DashboardExport> dashboards = listed(Db.tx(c), organizationId).stream()
@@ -58,11 +71,11 @@ final class TransferController {
         c.json(200, new BundleExport(Definitions.SCHEMA_VERSION, dashboards));
     }
 
-    private static List<Dashboard> listed(Handle tx, int organizationId) {
-        return Failed.to("list dashboards", () -> DashboardRepository.get().findByOrganization(tx, organizationId));
+    private List<Dashboard> listed(Handle tx, int organizationId) {
+        return Failed.to("list dashboards", () -> dashboardRepository.findByOrganization(tx, organizationId));
     }
 
-    static void importDashboards(Ctx c) {
+    void importDashboards(Ctx c) {
         c.limitBody(DashboardAccess.MAX_BODY_BYTES);
         ImportDashboardsRequest req = Bodies.bind(c, ImportDashboardsRequest.class, "Invalid request body");
         if (req == null) {
@@ -74,8 +87,8 @@ final class TransferController {
         }
         List<DashboardExport> docs = documents(req.data);
         requireAgentScope(c, req);
-        int organizationId = DashboardAccess.targetOrganization(c, req.organizationId);
-        DashboardAccess.requireOrganizationWrite(c, organizationId);
+        int organizationId = dashboardAccess.targetOrganization(c, req.organizationId);
+        dashboardAccess.requireOrganizationWrite(c, organizationId);
         List<UUID> projects = DashboardAccess.targetProjects(c, req.applyToProjectIds);
 
         int created = 0;
@@ -83,7 +96,7 @@ final class TransferController {
         for (int i = 0; i < docs.size(); i++) {
             Imported imported = importOne(c, organizationId, i + 1, docs.get(i), upsert);
             created += imported.created ? 1 : 0;
-            DashboardAccess.applyToProjects(c, imported.dashboard, projects);
+            dashboardAccess.applyToProjects(c, imported.dashboard, projects);
             items.add(ListItem.of(imported.dashboard));
         }
         c.json(201, GoJson.h("dashboards", items, "created", created, "updated", items.size() - created));
@@ -115,7 +128,7 @@ final class TransferController {
     }
 
     /** Agent policy and auditing are scoped to the query project, never a body override. */
-    private static void requireAgentScope(Ctx c, ImportDashboardsRequest req) {
+    private void requireAgentScope(Ctx c, ImportDashboardsRequest req) {
         BearerIdentity identity = AuthContext.identity(c);
         if (identity == null || !identity.isAgent()) {
             return;
@@ -128,12 +141,12 @@ final class TransferController {
         if (projectId == null) {
             throw HttpException.badRequest("projectId is required");
         }
-        DashboardAccess.requireProjectWrite(c, projectId);
+        dashboardAccess.requireProjectWrite(c, projectId);
     }
 
     private record Imported(Dashboard dashboard, boolean created) {}
 
-    private static Imported importOne(Ctx c, int organizationId, int number, DashboardExport doc, boolean upsert) {
+    private Imported importOne(Ctx c, int organizationId, int number, DashboardExport doc, boolean upsert) {
         if (doc == null || !Definitions.supportedVersion(doc.schemaVersion())) {
             throw HttpException.invalid("Dashboard " + number + ": "
                     + (doc == null ? "Name is required." : Definitions.VERSION_PROBLEM));
@@ -157,13 +170,14 @@ final class TransferController {
         Dashboard target = upsert
                 ? existing.stream().filter(d -> d.name().equalsIgnoreCase(name)).findFirst().orElse(null) : null;
         if (target != null) {
-            DashboardController.forgetRemovedWidgets(tx, target, Definitions.stored(target), widgets);
+            dashboardController.forgetRemovedWidgets(tx, target, Definitions.stored(target), widgets);
             Dashboard updated = target.edited(target.name(), doc.description(), definition);
-            DashboardAccess.update(tx, updated, alreadyExists(name));
+            dashboardAccess.update(tx, updated, alreadyExists(name));
             return new Imported(updated, false);
         }
         String free = DashboardController.freeName(existing, name, " (imported)", alreadyExists(name));
-        Dashboard dashboard = DashboardAccess.create("import dashboard", tx, Dashboard.draft(organizationId, free, doc.description(),
+        Dashboard dashboard = dashboardAccess.create("import dashboard", tx, Dashboard
+                .draft(organizationId, free, doc.description(),
                 definition, null, DashboardAccess.createdBy(c)), alreadyExists(free));
         return new Imported(dashboard, true);
     }
@@ -172,14 +186,14 @@ final class TransferController {
         return "A dashboard named " + GoQuote.quote(name) + " already exists.";
     }
 
-    static void importGrafana(Ctx c) {
+    void importGrafana(Ctx c) {
         c.limitBody(DashboardAccess.MAX_BODY_BYTES);
         ImportGrafanaRequest req = Bodies.bind(c, ImportGrafanaRequest.class, "Invalid request body");
         if (req == null) {
             return;
         }
-        int organizationId = DashboardAccess.targetOrganization(c, req.organizationId);
-        DashboardAccess.requireOrganizationWrite(c, organizationId);
+        int organizationId = dashboardAccess.targetOrganization(c, req.organizationId);
+        dashboardAccess.requireOrganizationWrite(c, organizationId);
 
         Converted converted;
         try {
@@ -201,9 +215,9 @@ final class TransferController {
         String name = DashboardController.freeName(listed(tx, organizationId),
                 GoFormat.truncateRunes(converted.name(), Definitions.MAX_NAME_LENGTH), " (imported)",
                 alreadyExists(converted.name()));
-        Dashboard dashboard = DashboardAccess.create("import Grafana dashboard", tx, Dashboard.draft(organizationId, name,
+        Dashboard dashboard = dashboardAccess.create("import Grafana dashboard", tx, Dashboard.draft(organizationId, name,
                 converted.description(), Definitions.write(widgets), null, DashboardAccess.createdBy(c)), DashboardAccess.NAME_TAKEN);
-        DashboardAccess.applyToProjects(c, dashboard, DashboardAccess.targetProjects(c, req.applyToProjectIds));
+        dashboardAccess.applyToProjects(c, dashboard, DashboardAccess.targetProjects(c, req.applyToProjectIds));
         c.json(201, GoJson.h("dashboard", ListItem.of(dashboard), "warnings", converted.warnings()));
     }
 

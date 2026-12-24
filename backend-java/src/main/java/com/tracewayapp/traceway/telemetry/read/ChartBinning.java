@@ -91,13 +91,12 @@ public record ChartBinning(double start, double width, int count, boolean log) {
                 : Sql.of("floor((" + value + " - ?) / ?)", start, width);
     }
 
-    /** Counts the numbers of a query of {@code (bucket, v)} rows per bin. */
-    List<Counted> count(Sql values, EmbeddedDialect dialect) {
+    /** The numbers of a query of {@code (bucket, v)} rows, counted per {@code bin}. */
+    Sql counts(Sql values, EmbeddedDialect dialect) {
         Sql index = index("v", dialect.greatest("v", "?"));
         String clamped = dialect.greatest("0", dialect.least("CAST(" + index.text() + " AS BIGINT)", "?"));
         return Sql.of("SELECT " + clamped + " AS bin, COUNT(*) AS count FROM (", index.args().toArray())
-                .add("", count - 1).add(values).add(") AS chart WHERE v IS NOT NULL GROUP BY bin")
-                .list(row -> new Counted(row.integer("bin"), row.number("count")));
+                .add("", count - 1).add(values).add(") AS chart WHERE v IS NOT NULL GROUP BY bin");
     }
 
     /** Every bin, empty ones included, so the axis is continuous. */

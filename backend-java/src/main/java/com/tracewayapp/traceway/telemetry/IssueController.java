@@ -14,6 +14,8 @@ import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.Pagination;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -23,12 +25,26 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 /** {@code exception_stack_trace.controller.go}: issues and their occurrences. */
+@Singleton
 final class IssueController {
-    private IssueController() {}
-
     private static final int MAX_BULK = 100;
     private static final long MAX_BODY_BYTES = 256 << 10;
     private static final Page.Request DEFAULT_PAGE = new Page.Request(1, 20);
+
+    private final ExceptionReads exceptionReads;
+    private final Db db;
+    private final Pager pager;
+    private final Recordings recordings;
+    private final ExceptionOwners exceptionOwners;
+
+    @Inject
+    IssueController(ExceptionReads exceptionReads, Db db, Pager pager, Recordings recordings, ExceptionOwners exceptionOwners) {
+        this.exceptionReads = exceptionReads;
+        this.db = db;
+        this.pager = pager;
+        this.recordings = recordings;
+        this.exceptionOwners = exceptionOwners;
+    }
 
     record ExceptionSearchRequest(Instant fromDate, Instant toDate, String orderBy, Pagination.Body pagination, String search,
                                   String searchType, boolean includeArchived) {
@@ -52,7 +68,7 @@ final class IssueController {
                   @OmitEmpty Recordings.Recording sessionRecording, @OmitEmpty ExceptionOwner relatedEntity,
                   @OmitEmpty UUID sessionId) {}
 
-    static void grouped(Ctx c) {
+    void grouped(Ctx c) {
         ExceptionSearchRequest request = Requests.bind(c, ExceptionSearchRequest.class);
         if (request == null) {
             return;
@@ -60,7 +76,7 @@ final class IssueController {
         UUID projectId = AuthContext.projectId(c);
         Page.Request page = Requests.page(request.pagination);
         Page<ExceptionReads.Group> issues = Failed.within("loading grouped exceptions", "error loading exceptions",
-                () -> ExceptionReads.get().grouped(new Window(projectId, request.fromDate, request.toDate),
+                () -> exceptionReads.grouped(new Window(projectId, request.fromDate, request.toDate),
                         new ExceptionReads.Search(request.search, request.searchType, request.includeArchived), page,
                         request.orderBy));
         List<ExceptionReads.Group> rows = issues.rows();
@@ -68,13 +84,13 @@ final class IssueController {
             Instant now = Instant.now();
             List<String> hashes = rows.stream().map(ExceptionReads.Group::exceptionHash).toList();
             Map<String, List<ExceptionReads.TrendPoint>> trends = Failed.within("loading hourly trends", "error loading trends",
-                    () -> ExceptionReads.get().hourlyTrends(new Window(projectId, now.minus(Duration.ofHours(24)), now), hashes));
+                    () -> exceptionReads.hourlyTrends(new Window(projectId, now.minus(Duration.ofHours(24)), now), hashes));
             rows = rows.stream().map(issue -> issue.withTrend(trends.getOrDefault(issue.exceptionHash(), List.of()))).toList();
         }
         c.json(200, new Pagination.Response<>(rows, Requests.pagination(page, issues.total())));
     }
 
-    static void byHash(Ctx c) {
+    void byHash(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         String hash = c.param("hash");
         if (hash.isEmpty()) {
@@ -83,7 +99,7 @@ final class IssueController {
         }
         Page.Request page = detailPage(c);
         Optional<ExceptionReads.Occurrences> found = Failed.within("loading exception by hash", "error loading the group",
-                () -> ExceptionReads.get().ofHash(projectId, hash, page));
+                () -> exceptionReads.ofHash(projectId, hash, page));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Exception not found"));
             return;
@@ -96,7 +112,8 @@ final class IssueController {
             return;
         }
         ExceptionStackTrace newest = rows.getFirst();
-        c.json(200, new Detail(group, rows, pagination, Recordings.ofException(projectId, newest.id()), ExceptionOwner.of(newest),
+        c.json(200, new Detail(group, rows, pagination, recordings.ofException(projectId, newest.id()), exceptionOwners
+                .of(newest),
                 newest.sessionId()));
     }
 
@@ -108,7 +125,7 @@ final class IssueController {
         }
     }
 
-    static void byId(Ctx c) {
+    void byId(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         UUID id = Uuids.parse(c.param("exceptionId"));
         if (id == null) {
@@ -116,15 +133,15 @@ final class IssueController {
             return;
         }
         Optional<ExceptionStackTrace> found = Failed.within("loading exception by id", "error loading the exception",
-                () -> Requests.findNear(c, at -> ExceptionReads.get().find(projectId, id, at)));
+                () -> Requests.findNear(c, at -> exceptionReads.find(projectId, id, at)));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Exception not found"));
             return;
         }
         ExceptionStackTrace exception = found.get();
         Map<String, Object> response = new TreeMap<>(Map.of("exception", exception));
-        putIfPresent(response, "relatedEntity", ExceptionOwner.of(exception));
-        putIfPresent(response, "sessionRecording", Recordings.ofException(projectId, id));
+        putIfPresent(response, "relatedEntity", exceptionOwners.of(exception));
+        putIfPresent(response, "sessionRecording", recordings.ofException(projectId, id));
         putIfPresent(response, "sessionId", exception.sessionId());
         c.json(200, response);
     }
@@ -153,22 +170,22 @@ final class IssueController {
         return request;
     }
 
-    static void archive(Ctx c) {
+    void archive(Ctx c) {
         ArchiveRequest request = bulkRequest(c, "archived");
         if (request == null) {
             return;
         }
         UUID projectId = AuthContext.projectId(c);
-        ExceptionReads.get().archive(projectId, request.hashes);
+        exceptionReads.archive(projectId, request.hashes);
         int resolved = request.resolvePages
-                ? Db.transaction(tx -> Pager.resolveIssuePages(tx, projectId, request.hashes, AuthContext.userId(c))) : 0;
+                ? db.transaction(tx -> pager.resolveIssuePages(tx, projectId, request.hashes, AuthContext.userId(c))) : 0;
         c.json(200, GoJson.h("archived", request.hashes.size(), "resolvedPages", resolved));
     }
 
-    static void unarchive(Ctx c) {
+    void unarchive(Ctx c) {
         ArchiveRequest request = bulkRequest(c, "unarchived");
         if (request != null) {
-            ExceptionReads.get().unarchive(AuthContext.projectId(c), request.hashes);
+            exceptionReads.unarchive(AuthContext.projectId(c), request.hashes);
             c.json(200, GoJson.h("unarchived", request.hashes.size()));
         }
     }

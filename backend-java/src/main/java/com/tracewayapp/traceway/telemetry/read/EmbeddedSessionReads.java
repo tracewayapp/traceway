@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -11,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+@Singleton
 public final class EmbeddedSessionReads implements SessionReads {
     private static final long SPAN_MINUTES = SessionEnd.MAX_SPAN.toMinutes();
     private static final int REASONS_PER_PAGE = 2000;
@@ -24,11 +27,14 @@ public final class EmbeddedSessionReads implements SessionReads {
 
     private static final String LAST_SEGMENT = "COALESCE(r.ended_at, r.recorded_at)";
 
+    private final EmbeddedSql embeddedSql;
     private final EmbeddedDialect dialect;
     private final String activity;
     private final String duration;
 
-    public EmbeddedSessionReads(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedSessionReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect) {
+        this.embeddedSql = embeddedSql;
         this.dialect = dialect;
         activity = """
                  LEFT JOIN (
@@ -95,45 +101,47 @@ public final class EmbeddedSessionReads implements SessionReads {
     @Override
     public Page<Session> list(Window window, String search, List<AttributeFilter> filters, Page.Request page, SortOrder order) {
         Sql where = where(window, search, filters);
-        long total = Sql.of("SELECT COUNT(*) FROM sessions WHERE ").add(where).number();
+        long total = embeddedSql.number(Sql.of("SELECT COUNT(*) FROM sessions WHERE ").add(where));
         Instant now = Instant.now();
-        return new Page<>(Sql.of("SELECT " + COLUMNS + ", activity.last_activity, activity.span_activity, activity.last_received"
+        return new Page<>(embeddedSql.list(Sql.of("SELECT " + COLUMNS + ", activity.last_activity, activity.span_activity, activity.last_received"
                 + " FROM sessions" + activity, window.projectId(), window.from().minus(Window.TRACE), window.to().plus(Window.TRACE))
                 .add(" WHERE ").add(where)
                 .add(" ORDER BY " + ("duration".equals(order.by()) ? duration : "sessions.started_at") + " " + order.keyword()
-                        + " LIMIT ? OFFSET ?", page.size(), page.offset())
-                .list(row -> SessionEnd.resolve(session(row), activity(row), now)), total);
+                        + " LIMIT ? OFFSET ?", page.size(), page.offset()), row -> SessionEnd
+                        .resolve(session(row), activity(row), now)), total);
     }
 
     @Override
     public Optional<Session> find(UUID projectId, UUID id, Instant startedAt) {
-        Session session = Sql.of("SELECT " + COLUMNS + " FROM sessions WHERE project_id = ? AND id = ?", projectId, id)
+        Session session = embeddedSql.first(Sql.of("SELECT " + COLUMNS + " FROM sessions WHERE project_id = ? AND id = ?",
+                projectId, id)
                 .addIf(startedAt != null, " AND started_at >= ? AND started_at <= ?",
                         startedAt == null ? null : startedAt.minus(Window.TRACE), startedAt == null ? null : startedAt.plus(Window.TRACE))
-                .add(" LIMIT 1").first(EmbeddedSessionReads::session);
+                .add(" LIMIT 1"), EmbeddedSessionReads::session);
         if (session == null) {
             return Optional.empty();
         }
-        SessionEnd.Activity activity = Sql.of("SELECT MAX(COALESCE(ended_at, recorded_at)) AS last_activity,"
+        SessionEnd.Activity activity = embeddedSql.first(Sql.of("SELECT MAX(COALESCE(ended_at, recorded_at)) AS last_activity,"
                 + " MAX(CASE WHEN " + dialect.within("COALESCE(ended_at, recorded_at)", "?", 0) + " THEN COALESCE(ended_at, recorded_at) END)"
                 + " AS span_activity, MAX(recorded_at) AS last_received FROM session_recordings"
                 + " WHERE project_id = ? AND session_id = ?", session.startedAt().plus(SessionEnd.MAX_SPAN), projectId, id)
-                .add(Window.around(session.startedAt(), Window.TRACE)).first(EmbeddedSessionReads::activity);
+                .add(Window.around(session.startedAt(), Window.TRACE)), EmbeddedSessionReads::activity);
         return Optional.of(SessionEnd.resolve(session, activity, Instant.now()));
     }
 
     @Override
     public List<SessionRecording> recordingOfException(UUID projectId, UUID exceptionId) {
-        return ExceptionRecording.segments(Sql.of("SELECT " + RECORDING_COLUMNS + " FROM session_recordings WHERE project_id = ?"
-                + " AND exception_id = ? ORDER BY recorded_at DESC LIMIT ?", projectId, exceptionId, ExceptionRecording.ROW_LIMIT)
-                .list(EmbeddedSessionReads::recording));
+        return ExceptionRecording.segments(embeddedSql.list(Sql
+                .of("SELECT " + RECORDING_COLUMNS + " FROM session_recordings WHERE project_id = ?"
+                + " AND exception_id = ? ORDER BY recorded_at DESC LIMIT ?", projectId, exceptionId,
+                ExceptionRecording.ROW_LIMIT), EmbeddedSessionReads::recording));
     }
 
     @Override
     public List<SessionRecording> recordingOfSession(UUID projectId, UUID sessionId, Instant startedAt) {
-        return Sql.of("SELECT " + RECORDING_COLUMNS + " FROM session_recordings WHERE project_id = ? AND session_id = ?", projectId,
-                sessionId).add(Window.around(startedAt, Window.TRACE)).add(" ORDER BY segment_index ASC, recorded_at ASC")
-                .list(EmbeddedSessionReads::recording);
+        return embeddedSql.list(Sql.of("SELECT " + RECORDING_COLUMNS + " FROM session_recordings WHERE project_id = ? AND session_id = ?", projectId,
+                sessionId).add(Window.around(startedAt, Window.TRACE)).add(" ORDER BY segment_index ASC, recorded_at ASC"),
+                EmbeddedSessionReads::recording);
     }
 
     @Override
@@ -142,9 +150,9 @@ public final class EmbeddedSessionReads implements SessionReads {
         if (sessionIds.isEmpty()) {
             return reasons;
         }
-        return Sql.of("SELECT session_id, trigger_id, revision, MIN(name) AS name, MIN(sequence) AS sequence, MIN(fired_at) AS fired"
+        return embeddedSql.read(Sql.of("SELECT session_id, trigger_id, revision, MIN(name) AS name, MIN(sequence) AS sequence, MIN(fired_at) AS fired"
                 + " FROM session_recording_reasons WHERE project_id = ? AND session_id IN ", projectId).addIn(sessionIds)
-                .add(" GROUP BY session_id, trigger_id, revision ORDER BY MIN(fired_at) LIMIT " + REASONS_PER_PAGE).read(rows -> {
+                .add(" GROUP BY session_id, trigger_id, revision ORDER BY MIN(fired_at) LIMIT " + REASONS_PER_PAGE), rows -> {
                     Row row = new Row(rows);
                     while (rows.next()) {
                         reasons.computeIfAbsent(row.uuid("session_id"), id -> new ArrayList<>()).add(reason(row));
@@ -155,9 +163,9 @@ public final class EmbeddedSessionReads implements SessionReads {
 
     @Override
     public List<RecordingReason> reasons(UUID projectId) {
-        return Sql.of("SELECT trigger_id, name, sequence, revision, MAX(fired_at) AS fired FROM session_recording_reasons"
+        return embeddedSql.list(Sql.of("SELECT trigger_id, name, sequence, revision, MAX(fired_at) AS fired FROM session_recording_reasons"
                 + " WHERE project_id = ? GROUP BY trigger_id, name, sequence, revision ORDER BY MAX(fired_at) DESC LIMIT "
-                + KNOWN_REASONS, projectId).list(EmbeddedSessionReads::reason);
+                + KNOWN_REASONS, projectId), EmbeddedSessionReads::reason);
     }
 
     private static RecordingReason reason(Row row) throws SQLException {

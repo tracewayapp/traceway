@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.telemetry.histogram;
 
-import com.tracewayapp.traceway.util.GoMath;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.util.GoMath;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

@@ -9,16 +9,31 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.projects.Project;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.util.List;
 import org.jdbi.v3.core.Handle;
 
 /** Copies marketplace templates into an organization, and the default one of a framework into a new project. */
+@Singleton
 public final class TemplateInstaller {
-    private TemplateInstaller() {}
-
     static final String BROWSER_TEMPLATE = "browser-performance";
     static final String OTEL_AGENT_TEMPLATE = "traceway-otel-agent";
+
+    private final DashboardRepository dashboardRepository;
+    private final DashboardAccess dashboardAccess;
+    private final DashboardTemplateRepository dashboardTemplateRepository;
+    private final Db db;
+
+    @Inject
+    TemplateInstaller(DashboardRepository dashboardRepository, DashboardAccess dashboardAccess,
+            DashboardTemplateRepository dashboardTemplateRepository, Db db) {
+        this.dashboardRepository = dashboardRepository;
+        this.dashboardAccess = dashboardAccess;
+        this.dashboardTemplateRepository = dashboardTemplateRepository;
+        this.db = db;
+    }
 
     static final class InvalidTemplateException extends Exception {
         InvalidTemplateException(String message, Throwable cause) {
@@ -44,14 +59,15 @@ public final class TemplateInstaller {
      * The copy is named after {@code projectName} when the template's name is taken in the organization; without one (a
      * gallery install for any number of projects) it is numbered.
      */
-    static Dashboard install(Handle tx, DashboardTemplate template, int organizationId, Integer createdBy,
+    Dashboard install(Handle tx, DashboardTemplate template, int organizationId, Integer createdBy,
                              String projectName) throws InvalidTemplateException {
         List<Widget> widgets = Definitions.withIds(widgets(template));
         List<Dashboard> existing = Failed.to("list dashboards",
-                () -> DashboardRepository.get().findByOrganization(tx, organizationId));
+                () -> dashboardRepository.findByOrganization(tx, organizationId));
         String name = Definitions.uniqueName(n -> DashboardAccess.nameTaken(existing, n), template.name(), projectName,
                 Definitions.MAX_NAME_LENGTH);
-        return DashboardAccess.create("install template " + template.key(), tx, Dashboard.draft(organizationId, name, template.description(),
+        return dashboardAccess.create("install template " + template.key(), tx, Dashboard
+                .draft(organizationId, name, template.description(),
                 Definitions.write(widgets), template.key(), createdBy), DashboardAccess.NAME_TAKEN);
     }
 
@@ -78,21 +94,21 @@ public final class TemplateInstaller {
      * Dashboard names are unique per organization: the lock keeps two projects created at the same moment from picking
      * the same free name and failing the second creation.
      */
-    private static void lockNames(Handle tx, int organizationId) {
-        if (!Db.isSqlite()) {
+    private void lockNames(Handle tx, int organizationId) {
+        if (!db.isSqlite()) {
             tx.execute("SELECT pg_advisory_xact_lock(824738, ?)", organizationId);
         }
     }
 
     /** Gives a browser project its Web Performance dashboard, whichever way the project was created. */
-    public static void ensureBrowserDefault(Handle tx, Project project) throws InvalidTemplateException {
+    public void ensureBrowserDefault(Handle tx, Project project) throws InvalidTemplateException {
         if (BROWSER_TEMPLATE.equals(defaultTemplate(project.framework()))) {
             ensureDefault(tx, project, BROWSER_TEMPLATE);
         }
     }
 
     /** The same for a mobile project too: {@code Seed} creates projects without a person. */
-    public static void ensureClientDefault(Handle tx, Project project) {
+    public void ensureClientDefault(Handle tx, Project project) {
         try {
             switch (project.framework()) {
                 case "flutter", "react-native", "android", "ios" -> ensureDefault(tx, project, defaultTemplate(project.framework()));
@@ -103,16 +119,16 @@ public final class TemplateInstaller {
         }
     }
 
-    private static void ensureDefault(Handle tx, Project project, String key) throws InvalidTemplateException {
+    private void ensureDefault(Handle tx, Project project, String key) throws InvalidTemplateException {
         if (project.organizationId() == null) {
             return;
         }
         lockNames(tx, project.organizationId());
-        DashboardRepository dashboards = DashboardRepository.get();
+        DashboardRepository dashboards = dashboardRepository;
         if (dashboards.findByProject(tx, project.id()).stream().anyMatch(d -> key.equals(d.templateKey()))) {
             return;
         }
-        DashboardTemplate template = DashboardTemplateRepository.get().findByKey(tx, key)
+        DashboardTemplate template = dashboardTemplateRepository.findByKey(tx, key)
                 .orElseThrow(() -> new IllegalStateException(key + " dashboard template is not seeded"));
         Dashboard dashboard = install(tx, template, project.organizationId(), null, project.name());
         int next = dashboards.findAssignmentsByProject(tx, project.id()).stream()
@@ -121,23 +137,23 @@ public final class TemplateInstaller {
     }
 
     /** Installs the defaults of a project a person creates; a broken or missing template is only reported. */
-    static void populateDefaults(Handle tx, Project project, Integer createdBy) {
+    void populateDefaults(Handle tx, Project project, Integer createdBy) {
         String key = defaultTemplate(project.framework());
         if (project.organizationId() == null || key == null) {
             return;
         }
         lockNames(tx, project.organizationId());
-        if (!DashboardRepository.get().findAssignmentsByProject(tx, project.id()).isEmpty()) {
+        if (!dashboardRepository.findAssignmentsByProject(tx, project.id()).isEmpty()) {
             return;
         }
-        DashboardTemplate template = DashboardTemplateRepository.get().findByKey(tx, key).orElse(null);
+        DashboardTemplate template = dashboardTemplateRepository.findByKey(tx, key).orElse(null);
         if (template == null) {
             reportUnseeded(key);
             return;
         }
         try {
             Dashboard dashboard = install(tx, template, project.organizationId(), createdBy, project.name());
-            DashboardRepository.get().assign(tx, project.id(), dashboard.id(), 0);
+            dashboardRepository.assign(tx, project.id(), dashboard.id(), 0);
         } catch (InvalidTemplateException e) {
             Log.localError("default dashboards of project " + project.id(), e);
             Monitoring.captureException(e);

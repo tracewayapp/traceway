@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -13,6 +15,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+@Singleton
 public final class ClickHouseLogReads implements LogReads {
     private static final String COLUMNS = "id, project_id, timestamp, trace_id, span_id, trace_flags, severity_text,"
             + " severity_number, service_name, body, resource_schema_url, resource_attributes, scope_schema_url, scope_name,"
@@ -23,6 +26,15 @@ public final class ClickHouseLogReads implements LogReads {
     private static final DateTimeFormatter NANOS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSSSSS")
             .withZone(ZoneOffset.UTC);
     private static final String INSTANT = "toDateTime64(?, 9, 'UTC')";
+
+    private final ClickHouseSql clickHouseSql;
+    private final ClickHouseCharts clickHouseCharts;
+
+    @Inject
+    ClickHouseLogReads(ClickHouseSql clickHouseSql, ClickHouseCharts clickHouseCharts) {
+        this.clickHouseSql = clickHouseSql;
+        this.clickHouseCharts = clickHouseCharts;
+    }
 
     static LogRecord record(ResultRows row) {
         return new LogRecord(row.uuid("id"), row.uuid("project_id"), row.time("timestamp"), row.text("trace_id"),
@@ -101,14 +113,14 @@ public final class ClickHouseLogReads implements LogReads {
         Sql where = matching(search);
         long total;
         try (TracedSpan _ = Monitoring.startSpan("logs.count")) {
-            total = ClickHouseSql.number(Sql.of("SELECT count() FROM log_records WHERE ").add(where));
+            total = clickHouseSql.number(Sql.of("SELECT count() FROM log_records WHERE ").add(where));
         }
         if (total == 0) {
             return new Page<>(null, 0);
         }
         String direction = order.direction().equalsIgnoreCase("asc") ? "ASC" : "DESC";
         try (TracedSpan _ = Monitoring.startSpan("logs.fetch")) {
-            return new Page<>(ClickHouseSql.listOrNull(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
+            return new Page<>(clickHouseSql.listOrNull(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
                     .add(" ORDER BY " + order.column(SORTABLE, "timestamp") + " " + direction + ", id LIMIT ? OFFSET ?", page.size(),
                             page.offset()), row -> ListedLog.of(record(row))), total);
         }
@@ -116,7 +128,7 @@ public final class ClickHouseLogReads implements LogReads {
 
     @Override
     public List<LogHistogram.Counted> histogram(LogSearch search, long stepSeconds) {
-        return ClickHouseSql.list(Sql.of("SELECT " + ClickHouseConditions.epochBucket("timestamp", stepSeconds)
+        return clickHouseSql.list(Sql.of("SELECT " + ClickHouseConditions.epochBucket("timestamp", stepSeconds)
                 + " AS bucket, toUInt8(" + LogHistogram.LEVEL + ") AS level, count() AS count FROM log_records WHERE ")
                 .add(matching(search)).add(" GROUP BY bucket, level"),
                 row -> new LogHistogram.Counted(row.number("bucket"), row.integer("level"), row.number("count")));
@@ -131,17 +143,17 @@ public final class ClickHouseLogReads implements LogReads {
 
     @Override
     public List<ChartStats> chartStats(LogSearch.Charted charted, long stepSeconds) {
-        return ClickHouseCharts.stats(values(charted, stepSeconds), "");
+        return clickHouseCharts.stats(values(charted, stepSeconds), "");
     }
 
     @Override
     public List<ChartBinning.Counted> chartBins(LogSearch.Charted charted, ChartBinning binning) {
-        return ClickHouseCharts.bins(values(charted, 0), binning, "");
+        return clickHouseCharts.bins(values(charted, 0), binning, "");
     }
 
     @Override
     public List<LogRecord> ofSession(Breadcrumbs query) {
-        return query.chronological(ClickHouseSql.list(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE project_id = ?"
+        return query.chronological(clickHouseSql.list(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE project_id = ?"
                 + " AND session_id = ?", query.projectId(), query.sessionId()).add(dates(query.from(), query.to()))
                 .add(" AND timestamp >= ? AND timestamp <= ? AND log_attributes['event.name'] NOT IN (?) ORDER BY timestamp "
                         + query.direction() + " LIMIT ?", query.from(), query.to(), Breadcrumbs.SKIPPED_EVENTS, query.limit()),
@@ -152,7 +164,7 @@ public final class ClickHouseLogReads implements LogReads {
     public VisitorPaths visitorPaths(VisitorPaths.Query query) {
         String from = NANOS.format(query.from());
         Instant lookback = query.from().minus(SessionEnd.MAX_SPAN);
-        return ClickHouseSql.read(Sql.of("SELECT session_id, log_attributes['event.name'] AS event_name,"
+        return clickHouseSql.read(Sql.of("SELECT session_id, log_attributes['event.name'] AS event_name,"
                 + " log_attributes['http.route'] AS route, timestamp < " + INSTANT + " AS before, "
                 + (query.needsAttributes() ? "toJSONString(log_attributes)" : "''")
                 + " AS attributes FROM log_records WHERE project_id = ?", from, query.projectId()).add(dates(lookback, query.to()))

@@ -15,6 +15,8 @@ import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoQuote;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.nio.charset.StandardCharsets;
@@ -32,14 +34,29 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /** {@code authserver/authcode.go}: client registration (RFC 7591) and the authorization-code grant with PKCE. */
+@Singleton
 final class AuthorizationFlow {
-    private AuthorizationFlow() {}
-
     static final Duration CODE_TTL = Duration.ofMinutes(5);
     private static final int MAX_URL_BYTES = 2048;
     private static final Pattern PKCE = Pattern.compile("[A-Za-z0-9._~-]{43,128}");
     private static final Set<String> FORBIDDEN_SCHEMES = Set.of("javascript", "data", "vbscript", "file", "blob", "about");
     private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "::1");
+
+    private final OauthClientRepository oauthClientRepository;
+    private final AuthorizationCodeRepository authorizationCodeRepository;
+    private final UserRepository userRepository;
+    private final Db db;
+    private final AuthController authController;
+
+    @Inject
+    AuthorizationFlow(OauthClientRepository oauthClientRepository, AuthorizationCodeRepository authorizationCodeRepository,
+            UserRepository userRepository, Db db, AuthController authController) {
+        this.oauthClientRepository = oauthClientRepository;
+        this.authorizationCodeRepository = authorizationCodeRepository;
+        this.userRepository = userRepository;
+        this.db = db;
+        this.authController = authController;
+    }
 
     /** {@code models.AuthorizeApproveRequest}. */
     record ApproveRequest(@JsonProperty("client_id") String clientId,
@@ -50,7 +67,7 @@ final class AuthorizationFlow {
                           String resource,
                           String scope) {}
 
-    static OauthClient register(Handle tx, String clientName, List<String> redirectUris) throws OAuthError {
+    OauthClient register(Handle tx, String clientName, List<String> redirectUris) throws OAuthError {
         String name = GoStrings.trimSpace(clientName);
         if (name.isEmpty() || GoFormat.runeCount(name) > 100) {
             throw invalidMetadata("client_name is required and must be at most 100 characters");
@@ -65,7 +82,7 @@ final class AuthorizationFlow {
             }
         }
         OauthClient client = new OauthClient(UUID.randomUUID().toString(), name, redirectUris, Instant.now());
-        OauthClientRepository.get().create(tx, client);
+        oauthClientRepository.create(tx, client);
         return client;
     }
 
@@ -135,13 +152,13 @@ final class AuthorizationFlow {
     }
 
     /** Mints a code for the approving user and returns where to send the browser. */
-    static String approve(Handle tx, int userId, ApproveRequest req, String issuer) throws OAuthError {
+    String approve(Handle tx, int userId, ApproveRequest req, String issuer) throws OAuthError {
         requireTarget(tx, req.clientId(), req.redirectUri());
         if (!req.codeChallengeMethod().equals("S256") || !PKCE.matcher(req.codeChallenge()).matches() || utf8Length(req.state()) > MAX_URL_BYTES) {
             throw new OAuthError(OAuthError.INVALID_REQUEST);
         }
         checkResource(req.resource(), issuer);
-        AuthorizationCodeRepository codes = AuthorizationCodeRepository.get();
+        AuthorizationCodeRepository codes = authorizationCodeRepository;
         codes.pruneExpired(tx, Instant.now());
         String code = AuthTokens.opaque("twa_");
         codes.create(tx, code, new AuthorizationCode(req.clientId(), userId, req.redirectUri(), req.codeChallenge(),
@@ -149,13 +166,13 @@ final class AuthorizationFlow {
         return redirect(req.redirectUri(), "code", code, req.state());
     }
 
-    static String deny(Handle h, String clientId, String redirectUri, String state) throws OAuthError {
+    String deny(Handle h, String clientId, String redirectUri, String state) throws OAuthError {
         requireTarget(h, clientId, redirectUri);
         return redirect(redirectUri, "error", OAuthError.ACCESS_DENIED, state);
     }
 
-    private static void requireTarget(Handle h, String clientId, String redirectUri) throws OAuthError {
-        OauthClient client = clientId.isEmpty() ? null : OauthClientRepository.get().findById(h, clientId).orElse(null);
+    private void requireTarget(Handle h, String clientId, String redirectUri) throws OAuthError {
+        OauthClient client = clientId.isEmpty() ? null : oauthClientRepository.findById(h, clientId).orElse(null);
         if (client == null) {
             throw new OAuthError(OAuthError.INVALID_CLIENT);
         }
@@ -173,13 +190,14 @@ final class AuthorizationFlow {
     }
 
     /** Exchanges a code for tokens. Once found, the code is spent whether or not the exchange succeeds. */
-    static TokenSet redeem(String clientId, String code, String verifier, String redirectUri, String resource, String issuer) throws OAuthError {
+    TokenSet redeem(String clientId, String code, String verifier, String redirectUri, String resource,
+            String issuer) throws OAuthError {
         checkResource(resource, issuer);
         if (clientId.isEmpty() || code.isEmpty() || verifier.isEmpty() || redirectUri.isEmpty()) {
             throw new OAuthError(OAuthError.INVALID_GRANT);
         }
-        TokenSet tokens = Db.transaction(tx -> {
-            AuthorizationCodeRepository codes = AuthorizationCodeRepository.get();
+        TokenSet tokens = db.transaction(tx -> {
+            AuthorizationCodeRepository codes = authorizationCodeRepository;
             AuthorizationCode grant = codes.findByCode(tx, code).orElse(null);
             if (grant == null || codes.delete(tx, code) == 0) {
                 return null;
@@ -188,8 +206,8 @@ final class AuthorizationFlow {
                     || !grant.redirectUri().equals(redirectUri) || !verifierMatches(grant.codeChallenge(), verifier)) {
                 return null;
             }
-            User user = UserRepository.get().findById(tx, grant.userId()).orElse(null);
-            return user == null ? null : AuthController.issueTokenSet(tx, user.id(), user.email(), clientId, grant.scope());
+            User user = userRepository.findById(tx, grant.userId()).orElse(null);
+            return user == null ? null : authController.issueTokenSet(tx, user.id(), user.email(), clientId, grant.scope());
         });
         if (tokens == null) {
             throw new OAuthError(OAuthError.INVALID_GRANT);

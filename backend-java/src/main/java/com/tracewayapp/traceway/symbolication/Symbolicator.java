@@ -3,7 +3,6 @@ package com.tracewayapp.traceway.symbolication;
 import com.tracewayapp.traceway.projects.Project;
 
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Rewrites the stack traces ingest receives into source positions. Every method returns the trace unchanged when nothing
@@ -11,16 +10,6 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public interface Symbolicator {
     Symbolicator PASS_THROUGH = new Symbolicator() {};
-
-    AtomicReference<Symbolicator> INSTALLED = new AtomicReference<>(PASS_THROUGH);
-
-    static Symbolicator get() {
-        return INSTALLED.get();
-    }
-
-    static void install(Symbolicator symbolicator) {
-        INSTALLED.set(symbolicator);
-    }
 
     /**
      * @param stackTrace a trace in the form {@link JsStack#canonicalize} writes, which the native SDKs also send

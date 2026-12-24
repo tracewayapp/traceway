@@ -2,15 +2,15 @@ package com.tracewayapp.traceway.agentauth.sso;
 
 import com.tracewayapp.traceway.accounts.AuthTokens;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.Optional;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /** Encrypts and authenticates short texts with AES-256-GCM, each bound to the purpose it was sealed for. */
 final class Sealer {

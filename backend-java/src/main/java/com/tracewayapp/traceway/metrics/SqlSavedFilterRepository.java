@@ -1,13 +1,20 @@
 package com.tracewayapp.traceway.metrics;
 
 import com.tracewayapp.traceway.db.Rows;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
+@Singleton
 public final class SqlSavedFilterRepository implements SavedFilterRepository {
     private static final String TABLE = "saved_filters";
+
+    @Inject
+    SqlSavedFilterRepository() {
+}
 
     @Override
     public List<SavedFilter.Listed> list(Handle tx, UUID projectId, String page) {

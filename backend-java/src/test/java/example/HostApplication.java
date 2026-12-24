@@ -12,6 +12,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** An application with a purpose of its own that brings a server for its telemetry. */
 public final class HostApplication {
@@ -20,6 +21,7 @@ public final class HostApplication {
     public static void main(String[] args) throws Exception {
         int port = freePort();
         AtomicBoolean stopped = new AtomicBoolean();
+        AtomicReference<Db> db = new AtomicReference<>();
         Traceway traceway = Traceway.embedded()
                 .port(port)
                 .sqlitePath("traceway.db")
@@ -27,7 +29,7 @@ public final class HostApplication {
                 .defaultProject("Android App", "android", "android-token")
                 .defaultProject("iOS App", "ios", "ios-token")
                 .disableLogging()
-                .extension(server -> server.onShutdown(_ -> stopped.set(true)))
+                .extension(server -> server.onShutdown(_ -> stopped.set(true)).afterStartup(running -> db.set(running.db())))
                 .start();
         HttpRequest login = HttpRequest.newBuilder(URI.create("http://localhost:" + traceway.port() + "/api/login"))
                 .header("Content-Type", "application/json")
@@ -35,7 +37,7 @@ public final class HostApplication {
         try (HttpClient client = HttpClient.newHttpClient()) {
             System.out.println("signed in: " + client.send(login, HttpResponse.BodyHandlers.discarding()).statusCode());
         }
-        List<String> dashboards = Db.transaction(tx -> tx.createQuery("SELECT name FROM dashboards ORDER BY id").mapTo(String.class).list());
+        List<String> dashboards = db.get().transaction(tx -> tx.createQuery("SELECT name FROM dashboards ORDER BY id").mapTo(String.class).list());
         System.out.println("dashboards: " + String.join(", ", dashboards));
         traceway.shutdown(Duration.ofSeconds(10));
         System.out.println("stopped: " + stopped.get());

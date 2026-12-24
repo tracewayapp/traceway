@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.sdkconfig.SdkFrameworks;
+import com.tracewayapp.traceway.symbolication.Symbolicator;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.model.MetricPoint;
@@ -31,6 +32,8 @@ final class ReportConverter {
     private static final int KIND_SERVER = 2;
     private static final int STATUS_ERROR = 2;
 
+    private final SourceMapped sourceMapped;
+    private final Symbolicator symbolicator;
     private final Project project;
     private final String clientIp;
     private final ReportRequest request;
@@ -39,7 +42,10 @@ final class ReportConverter {
     /** The stored id of each exception by the recording id its sender gave it. */
     private final Map<String, UUID> recordedExceptions = new HashMap<>();
 
-    private ReportConverter(Project project, String clientIp, ReportRequest request, Context parent) {
+    private ReportConverter(SourceMapped sourceMapped, Symbolicator symbolicator, Project project, String clientIp,
+            ReportRequest request, Context parent) {
+        this.sourceMapped = sourceMapped;
+        this.symbolicator = symbolicator;
         this.project = project;
         this.clientIp = clientIp;
         this.request = request;
@@ -47,8 +53,9 @@ final class ReportConverter {
     }
 
     /** @param parent what the spans of resolving stack traces belong to, next to the one of the conversion */
-    static ConvertedReport convert(Project project, String clientIp, ReportRequest request, Context parent) {
-        ReportConverter converter = new ReportConverter(project, clientIp, request, parent);
+    static ConvertedReport convert(SourceMapped sourceMapped, Symbolicator symbolicator, Project project, String clientIp,
+            ReportRequest request, Context parent) {
+        ReportConverter converter = new ReportConverter(sourceMapped, symbolicator, project, clientIp, request, parent);
         request.collectionFrames().forEach(converter::add);
         return converter.rows;
     }
@@ -67,7 +74,7 @@ final class ReportConverter {
         for (var segment : frame.sessionRecordings()) {
             if (segment != null) {
                 UUID exceptionId = recordedExceptions.get(segment.exceptionId());
-                RecordingJob.of(project, segment, exceptionId, null).ifPresent(rows.recordings()::add);
+                RecordingJob.of(symbolicator, project, segment, exceptionId, null).ifPresent(rows.recordings()::add);
             }
         }
     }
@@ -124,7 +131,7 @@ final class ReportConverter {
     }
 
     private void add(ReportRequest.StackTrace sent) {
-        String trace = SourceMapped.resolve(project, sent.stackTrace(), sent.debugIds(), request.proguardUuid());
+        String trace = sourceMapped.resolve(project, sent.stackTrace(), sent.debugIds(), request.proguardUuid());
         UUID run = usable(sent.traceId());
         String runId = run == null ? "" : hex(run);
         ExceptionStackTrace exception = new ExceptionStackTrace(Uuids.random(), project.id(), runId, runId,

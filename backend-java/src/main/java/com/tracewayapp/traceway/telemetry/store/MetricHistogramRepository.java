@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.store;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.model.HistogramCell;
 import com.tracewayapp.traceway.telemetry.model.MetricExemplar;
 import com.tracewayapp.traceway.telemetry.model.MetricSeriesSet;
@@ -10,10 +9,6 @@ import java.util.List;
 
 /** metric_histograms and metric_exemplars. */
 public interface MetricHistogramRepository {
-    static MetricHistogramRepository get() {
-        return Repositories.get(MetricHistogramRepository.class);
-    }
-
     void insertCells(List<HistogramCell> cells);
 
     void insertExemplars(List<MetricExemplar> exemplars);

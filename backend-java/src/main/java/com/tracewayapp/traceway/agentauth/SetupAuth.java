@@ -4,23 +4,33 @@ import com.tracewayapp.traceway.agentauth.SetupTokenRepository.ActiveSetupToken;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 /** {@code UseSetupAuth}: accepts only {@code tws_} setup tokens, which are bound to one user and organization. */
+@Singleton
 public final class SetupAuth {
-    private SetupAuth() {}
-
     static final String TOKEN_PREFIX = "tws_";
     private static final String BEARER = "Bearer ";
     private static final String ORGANIZATION_ID = "setupOrganizationId";
 
-    public static void requireSetupToken(Ctx c) throws Exception {
+    private final SetupTokenRepository setupTokenRepository;
+    private final Db db;
+
+    @Inject
+    SetupAuth(SetupTokenRepository setupTokenRepository, Db db) {
+        this.setupTokenRepository = setupTokenRepository;
+        this.db = db;
+    }
+
+    public void requireSetupToken(Ctx c) throws Exception {
         String header = c.header("Authorization");
         if (!header.startsWith(BEARER + TOKEN_PREFIX)) {
             c.abortWithStatus(401);
             return;
         }
         String token = header.substring(BEARER.length());
-        ActiveSetupToken active = Db.main().withHandle(h -> SetupTokenRepository.get().findActiveByToken(h, token)).orElse(null);
+        ActiveSetupToken active = db.main().withHandle(h -> setupTokenRepository.findActiveByToken(h, token)).orElse(null);
         if (active == null) {
             c.abortWithStatus(401);
             return;

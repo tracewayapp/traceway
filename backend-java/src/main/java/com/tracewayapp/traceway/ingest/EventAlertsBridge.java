@@ -1,16 +1,24 @@
 package com.tracewayapp.traceway.ingest;
 
 import com.tracewayapp.traceway.alerting.EventAlerts;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 /** Hands what an upload stored to the alert rules that react to single events. */
+@Singleton
 final class EventAlertsBridge {
-    private EventAlertsBridge() {}
+    private final EventAlerts eventAlerts;
 
-    static void onReport(ReportEvent event) {
+    @Inject
+    EventAlertsBridge(EventAlerts eventAlerts) {
+        this.eventAlerts = eventAlerts;
+    }
+
+    void onReport(ReportEvent event) {
         if (event.exceptions().isEmpty() && event.aiTraces().isEmpty()) {
             return;
         }
-        EventAlerts.onReport(new EventAlerts.Report(event.projectId(), event.exceptionHashes(),
+        eventAlerts.onReport(new EventAlerts.Report(event.projectId(), event.exceptionHashes(),
                 event.exceptions().stream().map(row -> new EventAlerts.ReportedException(row.id(), row.projectId(), row.traceId(),
                         row.spanId(), row.exceptionHash(), row.stackTrace(), row.recordedAt(), row.attributes(), row.appVersion(),
                         row.serverName())).toList(),

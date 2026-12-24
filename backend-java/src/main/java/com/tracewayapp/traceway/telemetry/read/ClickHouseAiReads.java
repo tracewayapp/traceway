@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.util.List;
@@ -10,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
+@Singleton
 public final class ClickHouseAiReads implements AiReads {
     private static final String COLUMNS = "id, project_id, recorded_at, duration, status_code, model, response_model, provider,"
             + " operation, input_tokens, output_tokens, total_tokens, cached_tokens, reasoning_tokens, input_cost, output_cost,"
@@ -23,6 +26,13 @@ public final class ClickHouseAiReads implements AiReads {
             "user_id", "first_seen", "last_seen");
     private static final Set<String> USERS_SORTABLE = Set.of("conversation_count", "total_calls", "avg_turns", "min_turns",
             "median_turns", "avg_conversation_cost", "total_cost", "flagged_conversation_count", "total_tokens", "last_seen");
+
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseAiReads(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
 
     private static AiTrace trace(ResultRows row) {
         return new AiTrace(row.uuid("id"), row.uuid("project_id"), row.time("recorded_at"), row.number("duration"),
@@ -43,8 +53,8 @@ public final class ClickHouseAiReads implements AiReads {
     @Override
     public Page<Stats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
         Sql where = window.where().add(ClickHouseConditions.named(filter, "", "trace_name"));
-        long total = ClickHouseSql.number(select("uniq(trace_name)", where));
-        return new Page<>(ClickHouseSql.listOrNull(select("""
+        long total = clickHouseSql.number(select("uniq(trace_name)", where));
+        return new Page<>(clickHouseSql.listOrNull(select("""
                 trace_name, count() AS count, quantile(0.5)(duration) AS p50_duration, quantile(0.95)(duration) AS p95_duration,
                 avg(duration) AS avg_duration, sum(total_tokens) AS total_tokens, sum(total_cost) AS total_cost,
                 avg(input_tokens) AS avg_input_tokens, avg(output_tokens) AS avg_output_tokens, max(recorded_at) AS last_seen,
@@ -60,15 +70,15 @@ public final class ClickHouseAiReads implements AiReads {
     @Override
     public Page<AiTrace> ofTraceName(Window window, String traceName, Page.Request page, SortOrder order) {
         Sql where = window.where().add(" AND trace_name = ?", traceName);
-        long total = ClickHouseSql.number(select("count()", where));
-        return new Page<>(ClickHouseSql.listOrNull(select(COLUMNS, where)
+        long total = clickHouseSql.number(select("count()", where));
+        return new Page<>(clickHouseSql.listOrNull(select(COLUMNS, where)
                 .add(" ORDER BY " + order.column(SORTABLE, "recorded_at") + " " + order.keyword() + " LIMIT ? OFFSET ?",
                         page.size(), page.offset()), ClickHouseAiReads::trace), total);
     }
 
     @Override
     public DetailStats stats(Window window, String traceName) {
-        return ClickHouseSql.first(select("""
+        return clickHouseSql.first(select("""
                 count() AS count, if(count() > 0, avg(duration) / 1000000, 0) AS avg_ms,
                 if(count() > 0, quantile(0.5)(duration) / 1000000, 0) AS p50_ms,
                 if(count() > 0, quantile(0.95)(duration) / 1000000, 0) AS p95_ms,
@@ -87,12 +97,12 @@ public final class ClickHouseAiReads implements AiReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return Optional.ofNullable(ClickHouseSql.first(select(COLUMNS, where).add(" LIMIT 1"), ClickHouseAiReads::trace));
+        return Optional.ofNullable(clickHouseSql.first(select(COLUMNS, where).add(" LIMIT 1"), ClickHouseAiReads::trace));
     }
 
     @Override
     public List<AiTrace> ofTrace(String traceId, List<UUID> projectIds, Instant recordedAt) {
-        return ClickHouseSql.list(select(COLUMNS, Sql.of("trace_id = ? AND project_id IN (?)", traceId, projectIds)
+        return clickHouseSql.list(select(COLUMNS, Sql.of("trace_id = ? AND project_id IN (?)", traceId, projectIds)
                 .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC"), ClickHouseAiReads::trace);
     }
 
@@ -135,11 +145,11 @@ public final class ClickHouseAiReads implements AiReads {
     @Override
     public Conversations conversations(Window window, ConversationFilter filter, Page.Request page, SortOrder order) {
         Sql grouped = conversationStats(window, filter);
-        long total = ClickHouseSql.number(Sql.of("SELECT count() FROM (").add(grouped).add(")"));
-        AiConversations.Thresholds thresholds = ClickHouseSql.first(Sql.of("SELECT if(count() > 0, quantile(0.95)(total_cost), 0)"
+        long total = clickHouseSql.number(Sql.of("SELECT count() FROM (").add(grouped).add(")"));
+        AiConversations.Thresholds thresholds = clickHouseSql.first(Sql.of("SELECT if(count() > 0, quantile(0.95)(total_cost), 0)"
                 + " AS cost, if(count() > 0, quantile(0.95)(turns), 0) AS turns_p95 FROM (").add(grouped).add(")"),
                 row -> new AiConversations.Thresholds(row.decimal("cost"), row.decimal("turns_p95")));
-        List<AiConversations.Stats> stats = ClickHouseSql.listOrNull(grouped.add(" ORDER BY "
+        List<AiConversations.Stats> stats = clickHouseSql.listOrNull(grouped.add(" ORDER BY "
                 + order.column(CONVERSATIONS_SORTABLE, "last_seen") + " " + order.keyword() + " LIMIT ? OFFSET ?",
                 page.size(), page.offset()), row ->
                 new AiConversations.Stats(row.text("conversation_id"), row.text("user_id"), row.number("turns"),
@@ -162,15 +172,15 @@ public final class ClickHouseAiReads implements AiReads {
         if (to != null) {
             where.add(" AND recorded_at <= ?", to);
         }
-        return ClickHouseSql.list(select(COLUMNS, where).add(" ORDER BY recorded_at ASC LIMIT 1000"), ClickHouseAiReads::trace);
+        return clickHouseSql.list(select(COLUMNS, where).add(" ORDER BY recorded_at ASC LIMIT 1000"), ClickHouseAiReads::trace);
     }
 
     @Override
     public Page<AiConversations.UserStats> users(Window window, String search, Page.Request page, SortOrder order) {
         Sql where = window.where().add(" AND user_id != '' AND conversation_id != ''")
                 .addIf(!search.isEmpty(), " AND positionCaseInsensitive(user_id, ?) > 0", search);
-        long total = ClickHouseSql.number(select("uniq(user_id)", where));
-        return new Page<>(ClickHouseSql.listOrNull(Sql.of("""
+        long total = clickHouseSql.number(select("uniq(user_id)", where));
+        return new Page<>(clickHouseSql.listOrNull(Sql.of("""
                 SELECT user_id, count() AS conversation_count, sum(turns) AS total_calls, avg(turns) AS avg_turns,
                     min(turns) AS min_turns, quantile(0.5)(turns) AS median_turns, avg(conv_cost) AS avg_conversation_cost,
                     sum(conv_cost) AS total_cost, sum(conv_flagged) AS flagged_conversation_count,
@@ -188,13 +198,13 @@ public final class ClickHouseAiReads implements AiReads {
     /** Null without any. */
     @Override
     public List<String> models(Window window) {
-        return ClickHouseSql.listOrNull(select("DISTINCT model", window.where().add(" AND model != ''"))
+        return clickHouseSql.listOrNull(select("DISTINCT model", window.where().add(" AND model != ''"))
                 .add(" ORDER BY model LIMIT 200"), row -> row.text("model"));
     }
 
     @Override
     public List<String> toolNames(Window window) {
-        return AiConversations.union(ClickHouseSql.list(select("DISTINCT tool_names", window.where()
+        return AiConversations.union(clickHouseSql.list(select("DISTINCT tool_names", window.where()
                 .add(" AND tool_names != ''")).add(" LIMIT 500"), row -> row.text("tool_names")).stream());
     }
 }

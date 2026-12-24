@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.telemetry.overview;
 
-import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.MetricReads.Aggregation;
 import com.tracewayapp.traceway.telemetry.read.MetricReads.ServerSample;
+import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.TimePoint;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import java.time.Duration;
@@ -46,18 +46,19 @@ final class Servers {
         }
     }
 
-    private final MetricReads metrics = MetricReads.get();
+    private final MetricReads metrics;
     private final OverviewProject project;
     private final Window window;
 
-    private Servers(OverviewProject project, Instant now) {
+    private Servers(MetricReads metricReads, OverviewProject project, Instant now) {
+        this.metrics = metricReads;
         this.project = project;
         this.window = new Window(project.id(), now.minus(REPORTED_WITHIN), now);
     }
 
     /** @param dashboardId the host dashboard the project shows, or null */
-    static List<Row> of(OverviewProject project, Integer dashboardId, Instant now) {
-        return new Servers(project, now).rows(dashboardId);
+    static List<Row> of(MetricReads metricReads, OverviewProject project, Integer dashboardId, Instant now) {
+        return new Servers(metricReads, project, now).rows(dashboardId);
     }
 
     private List<Row> rows(Integer dashboardId) {

@@ -7,8 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.tracewayapp.traceway.alerting.ClosesDatabases;
 import com.tracewayapp.traceway.alerting.TestServer;
 import com.tracewayapp.traceway.app.App;
-import com.tracewayapp.traceway.config.Config;
-import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.dashboards.DashboardModels.Dashboard;
 import com.tracewayapp.traceway.dashboards.DashboardModels.ProjectDashboard;
 import com.tracewayapp.traceway.dashboards.DashboardModels.StarredWidget;
@@ -17,7 +16,6 @@ import com.tracewayapp.traceway.dashboards.DashboardRepository;
 import com.tracewayapp.traceway.dashboards.DashboardsModule;
 import com.tracewayapp.traceway.dashboards.Definitions;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.http.Router;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import java.nio.file.Path;
@@ -39,26 +37,30 @@ class DashboardBackfillsTest {
     private static final Instant CREATED = Instant.now().truncatedTo(ChronoUnit.MILLIS);
 
     private TestServer server;
+    private Parts parts;
+    private Db db;
 
     @BeforeEach
     void start(@TempDir Path directory) throws Exception {
         server = new TestServer(directory, Map.of());
-        new DashboardsModule().init(new App(new Config(Storage.SQLITE, name -> ""), new Router()));
+        parts = server.parts;
+        db = server.db;
+        parts.get(DashboardsModule.class).init(parts.get(App.class));
     }
 
     private UUID project(String name, String framework) {
-        return Db.transaction(tx -> ProjectRepository.get().createWithOrganization(tx, name, framework, server.organization).id());
+        return db.transaction(tx -> parts.get(ProjectRepository.class).createWithOrganization(tx, name, framework, server.organization).id());
     }
 
-    private static void change(String sql, Object... values) {
-        Db.transaction(tx -> tx.execute(sql, values));
+    private void change(String sql, Object... values) {
+        db.transaction(tx -> tx.execute(sql, values));
     }
 
-    private static int number(String sql, Object... values) {
-        return Db.transaction(tx -> tx.select(sql, values).mapTo(Integer.class).one());
+    private int number(String sql, Object... values) {
+        return db.transaction(tx -> tx.select(sql, values).mapTo(Integer.class).one());
     }
 
-    private static List<Integer> group(UUID project, String name, boolean isDefault, String... titles) {
+    private List<Integer> group(UUID project, String name, boolean isDefault, String... titles) {
         change("""
                 INSERT INTO widget_groups (project_id, name, description, is_default, created_at, updated_at)
                 VALUES (?, ?, NULL, ?, ?, ?)""", project, name, isDefault, CREATED, CREATED);
@@ -73,11 +75,11 @@ class DashboardBackfillsTest {
         return widgets;
     }
 
-    private static List<Dashboard> dashboards(UUID project) {
-        return Db.transaction(tx -> DashboardRepository.get().findByProject(tx, project));
+    private List<Dashboard> dashboards(UUID project) {
+        return db.transaction(tx -> parts.get(DashboardRepository.class).findByProject(tx, project));
     }
 
-    private static List<String> names(UUID project) {
+    private List<String> names(UUID project) {
         return dashboards(project).stream().map(Dashboard::name).toList();
     }
 
@@ -88,7 +90,7 @@ class DashboardBackfillsTest {
         change("INSERT INTO starred_widgets (widget_id, position, col_span, size, created_at) VALUES (?, 3, 2, 'md', ?)",
                 custom.get(1), CREATED);
 
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
 
         assertEquals(List.of("CPU / Mem", "Custom"), names(server.project), "the default group is the first tab");
         Dashboard converted = dashboards(server.project).get(1);
@@ -101,25 +103,25 @@ class DashboardBackfillsTest {
         for (Widget w : widgets) {
             assertTrue(w.id().matches("w_[0-9a-f]{8}"), w.id());
         }
-        List<StarredWidget> starred = Db.transaction(tx -> DashboardRepository.get().findStarred(tx, server.project));
+        List<StarredWidget> starred = db.transaction(tx -> parts.get(DashboardRepository.class).findStarred(tx, server.project));
         assertEquals(1, starred.size());
         StarredWidget star = starred.get(0);
         assertEquals(new StarredWidget(star.id(), server.project, converted.id(), widgets.get(1).id(), 3, 2, "md", CREATED), star);
 
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
         assertEquals(2, dashboards(server.project).size());
 
         change("DELETE FROM starred_dashboard_widgets");
         change("DELETE FROM project_dashboards");
         change("DELETE FROM dashboards");
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
         assertEquals(0, number("SELECT COUNT(*) FROM dashboards"), "deleted dashboards stay deleted");
         assertEquals(1, number("SELECT COUNT(*) FROM backfill_runs WHERE name = 'dashboards'"));
     }
 
     @Test
     void aDatabaseWithoutGroupsIsMarkedToo() throws Exception {
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
         assertEquals(0, number("SELECT COUNT(*) FROM dashboards"));
         assertEquals(1, number("SELECT COUNT(*) FROM backfill_runs WHERE name = 'dashboards'"));
     }
@@ -127,7 +129,7 @@ class DashboardBackfillsTest {
     @Test
     void longNamesAreCut() throws Exception {
         group(server.project, "x".repeat(150), false, "W");
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
         assertEquals(List.of("x".repeat(100)), names(server.project));
     }
 
@@ -145,7 +147,7 @@ class DashboardBackfillsTest {
         group(projects.get(1), "cpu / mem", false, "B");
         group(projects.get(2), "CPU / Mem", false, "C");
 
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
 
         assertEquals(List.of("CPU / Mem"), names(projects.get(0)));
         assertEquals(List.of("cpu / mem (Beta)"), names(projects.get(1)));
@@ -153,16 +155,16 @@ class DashboardBackfillsTest {
     }
 
     private Dashboard installed(String templateKey, List<Widget> widgets) {
-        return Db.transaction(tx -> {
-            DashboardRepository dashboards = DashboardRepository.get();
+        return db.transaction(tx -> {
+            DashboardRepository dashboards = parts.get(DashboardRepository.class);
             int id = dashboards.create(tx, new Dashboard(0, server.organization, "Installed", "", Definitions.write(widgets),
                     templateKey, null, CREATED, CREATED));
             return dashboards.findById(tx, id).orElseThrow();
         });
     }
 
-    private static List<Widget> widgets(Dashboard dashboard) throws Exception {
-        return Definitions.parse(Db.transaction(tx -> DashboardRepository.get().findById(tx, dashboard.id())).orElseThrow()
+    private List<Widget> widgets(Dashboard dashboard) throws Exception {
+        return Definitions.parse(db.transaction(tx -> parts.get(DashboardRepository.class).findById(tx, dashboard.id())).orElseThrow()
                 .definition()).widgets();
     }
 
@@ -179,7 +181,7 @@ class DashboardBackfillsTest {
                 new Widget("w_text", "Notes", "text", new RawJson("{\"text\":\"hello\"}")));
         Dashboard dashboard = installed("traceway-otel-agent", before);
 
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
 
         List<Widget> after = widgets(dashboard);
         String cpu = RawJson.treeOrNull(after.get(0).config()).toString();
@@ -204,7 +206,7 @@ class DashboardBackfillsTest {
         all.add(edited);
         Dashboard dashboard = installed("traceway-otel-agent", all);
 
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
 
         for (Widget w : widgets(dashboard)) {
             String config = RawJson.treeOrNull(w.config()).toString();
@@ -228,7 +230,7 @@ class DashboardBackfillsTest {
         change("UPDATE dashboards SET template_key = NULL, definition = '{\"schemaVersion\":1,\"widgets\":[]}' WHERE id = ?",
                 dashboards(react).get(0).id());
 
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
 
         List<Dashboard> tabs = dashboards(react);
         assertEquals(2, tabs.size());
@@ -236,13 +238,13 @@ class DashboardBackfillsTest {
         assertEquals("browser-performance", tabs.get(1).templateKey());
         assertEquals(5, number("SELECT COUNT(*) FROM project_dashboards"));
 
-        for (ProjectDashboard a : Db.transaction(tx -> DashboardRepository.get().findAssignmentsByProject(tx, react))) {
-            Db.transaction(tx -> {
-                DashboardRepository.get().unassign(tx, react, a.dashboardId());
+        for (ProjectDashboard a : db.transaction(tx -> parts.get(DashboardRepository.class).findAssignmentsByProject(tx, react))) {
+            db.transaction(tx -> {
+                parts.get(DashboardRepository.class).unassign(tx, react, a.dashboardId());
                 return null;
             });
         }
-        DashboardBackfills.run();
+        parts.get(DashboardBackfills.class).run();
         assertEquals(3, number("SELECT COUNT(*) FROM project_dashboards"), "a removed default stays removed");
     }
 }

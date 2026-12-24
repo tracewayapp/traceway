@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.monitors.store;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
 
 import java.time.Duration;
@@ -11,10 +10,6 @@ import java.util.UUID;
 
 /** The run history, {@code check_results} in the telemetry store. */
 public interface CheckResultRepository {
-    static CheckResultRepository get() {
-        return Repositories.get(CheckResultRepository.class);
-    }
-
     /** One page of a check's results. */
     record Page(List<CheckResult.Entry> entries, long total) {}
 

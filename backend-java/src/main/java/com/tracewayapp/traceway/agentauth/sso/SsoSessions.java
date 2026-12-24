@@ -30,8 +30,10 @@ final class SsoSessions {
 
     private final Sealer sealer;
     private final String cookieAttributes;
+    private final OAuthSessionRepository repository;
 
-    SsoSessions(String secret, boolean secureCookies) {
+    SsoSessions(String secret, boolean secureCookies, OAuthSessionRepository repository) {
+        this.repository = repository;
         this.sealer = new Sealer(secret);
         this.cookieAttributes = "; HttpOnly" + (secureCookies ? "; Secure" : "") + "; SameSite=Lax";
     }
@@ -42,7 +44,7 @@ final class SsoSessions {
     /** The browser's session, empty when there is none or it has expired. */
     Optional<Session> find(Ctx c, Handle tx) {
         return cookie(c).flatMap(v -> sealer.open("cookie", v)).flatMap(id ->
-                OAuthSessionRepository.get().find(tx, id, Instant.now())
+                repository.find(tx, id, Instant.now())
                         .flatMap(data -> sealer.open("session", new String(data, StandardCharsets.UTF_8)))
                         .map(json -> new Session(id, states(json))));
     }
@@ -53,12 +55,12 @@ final class SsoSessions {
         states.put(provider, state);
         Instant expires = Instant.now().plus(TTL);
         String data = sealer.seal("session", GoJson.encodeString(states));
-        OAuthSessionRepository.get().save(tx, session.id(), data.getBytes(StandardCharsets.UTF_8), expires);
+        repository.save(tx, session.id(), data.getBytes(StandardCharsets.UTF_8), expires);
         setCookie(c, sealer.seal("cookie", session.id()), expires, TTL.toSeconds());
     }
 
     void forget(Ctx c, Handle tx, Session session) {
-        OAuthSessionRepository.get().delete(tx, session.id());
+        repository.delete(tx, session.id());
         setCookie(c, "", Instant.ofEpochSecond(1), 0);
     }
 

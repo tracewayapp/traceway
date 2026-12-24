@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.oncall.PageNotificationRepository;
 import com.tracewayapp.traceway.util.Worker;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,9 +28,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * transaction of its own. All state lives in {@code notification_outbox}, so a crash at any point is recovered: unclaimed
  * rows stay due, stale sending rows are reclaimed, and the guarded status changes let a cancel win every race.
  */
+@Singleton
 public final class Drain {
-    private Drain() {}
-
     private static final int ADVISORY_LOCK = 824737003;
     private static final int BATCH = 50;
     private static final int CONCURRENCY = 8;
@@ -38,8 +39,11 @@ public final class Drain {
     static final int MAX_ATTEMPTS = 5;
     private static final int[] BACKOFF_MINUTES = {1, 5, 15, 60};
 
-    static final AtomicLong SENT = new AtomicLong();
-    static final AtomicLong TERMINAL_FAILURES = new AtomicLong();
+    private final OutboxRepository outboxRepository;
+    private final Db db;
+    private final PageNotificationRepository pageNotificationRepository;
+    final AtomicLong sent = new AtomicLong();
+    final AtomicLong terminalFailures = new AtomicLong();
 
     /** One delivery attempt through a channel adapter. */
     public interface Sender {
@@ -51,37 +55,44 @@ public final class Drain {
         void finished(OutboxDelivery row, String status, String error);
     }
 
-    private static volatile Sender sender;
-    private static volatile TerminalHook terminalHook = (row, status, error) -> {};
-    private static final Worker WORKER = new Worker("outbox.drain",
+    private volatile Sender sender;
+    private volatile TerminalHook terminalHook = (row, status, error) -> {};
+    private final Worker worker = new Worker("outbox.drain",
             () -> Monitoring.runTask("outbox.drain", () -> drainOnce(Instant.now())));
 
-    public static void configure(Sender send, TerminalHook hook) {
+    @Inject
+    Drain(OutboxRepository outboxRepository, Db db, PageNotificationRepository pageNotificationRepository) {
+        this.outboxRepository = outboxRepository;
+        this.db = db;
+        this.pageNotificationRepository = pageNotificationRepository;
+    }
+
+    public void configure(Sender send, TerminalHook hook) {
         sender = send;
         terminalHook = hook;
     }
 
-    public static void start(Duration poll) {
-        WORKER.start(poll);
+    public void start(Duration poll) {
+        worker.start(poll);
     }
 
-    public static void stop() {
-        WORKER.stop();
+    public void stop() {
+        worker.stop();
     }
 
     /** Sends what was just queued now instead of at the next poll. */
-    public static void wake() {
-        WORKER.wake();
+    public void wake() {
+        worker.wake();
     }
 
     /** One tick; tests drive it with a time of their own. */
-    public static void drainOnce(Instant now) {
-        OutboxRepository repo = OutboxRepository.get();
+    public void drainOnce(Instant now) {
+        OutboxRepository repo = outboxRepository;
         int[] due = new int[1];
         List<OutboxDelivery> claimed;
         try {
-            claimed = Db.transaction(tx -> {
-                if (!Db.isSqlite()) {
+            claimed = db.transaction(tx -> {
+                if (!db.isSqlite()) {
                     tx.execute("SELECT pg_advisory_xact_lock(" + ADVISORY_LOCK + ")");
                 }
                 repo.reclaimStaleSending(tx, now.minus(STALE_SENDING), now);
@@ -123,7 +134,7 @@ public final class Drain {
         }
     }
 
-    private static void send(OutboxDelivery row) {
+    private void send(OutboxDelivery row) {
         NotificationMessage msg;
         try {
             msg = RawJson.decode(row.message(), NotificationMessage.class);
@@ -152,7 +163,7 @@ public final class Drain {
     }
 
     /** Bounds one attempt in time: an adapter past its deadline is abandoned and the row retries. */
-    private static void attempt(OutboxDelivery row, NotificationMessage msg) throws Exception {
+    private void attempt(OutboxDelivery row, NotificationMessage msg) throws Exception {
         if (sender == null) {
             throw new Exception("outbox sender not registered");
         }
@@ -181,17 +192,17 @@ public final class Drain {
         }
     }
 
-    private static void sent(OutboxDelivery row) {
+    private void sent(OutboxDelivery row) {
         Instant now = Instant.now();
         boolean finalized;
         try {
-            finalized = Db.transaction(tx -> {
+            finalized = db.transaction(tx -> {
                 // False is a cancel that won while the send was in flight; it already mirrored the page notification.
-                if (!OutboxRepository.get().markSent(tx, row.id(), now)) {
+                if (!outboxRepository.markSent(tx, row.id(), now)) {
                     return false;
                 }
                 if (row.pageNotificationId() != null) {
-                    PageNotificationRepository.get().markSent(tx, row.pageNotificationId(), now);
+                    pageNotificationRepository.markSent(tx, row.pageNotificationId(), now);
                 }
                 return true;
             });
@@ -200,16 +211,16 @@ public final class Drain {
             return;
         }
         if (finalized) {
-            SENT.incrementAndGet();
+            sent.incrementAndGet();
             terminalHook.finished(row, OutboxDelivery.SENT, "");
         }
     }
 
-    private static void retry(OutboxDelivery row, Exception failure) {
+    private void retry(OutboxDelivery row, Exception failure) {
         Instant now = Instant.now();
         Instant next = now.plus(Duration.ofMinutes(BACKOFF_MINUTES[Math.clamp(row.attempts() - 1, 0, BACKOFF_MINUTES.length - 1)]));
         try {
-            Db.transaction(tx -> OutboxRepository.get().markFailed(tx, row.id(), text(failure), next, now));
+            db.transaction(tx -> outboxRepository.markFailed(tx, row.id(), text(failure), next, now));
         } catch (RuntimeException e) {
             Log.errorOnSpan("failed to finalize outbox row " + row.id(), e);
             return;
@@ -219,16 +230,16 @@ public final class Drain {
                 + row.attempts() + " failed, will retry", failure);
     }
 
-    private static void terminal(OutboxDelivery row, String error) {
+    private void terminal(OutboxDelivery row, String error) {
         Instant now = Instant.now();
         boolean finalized;
         try {
-            finalized = Db.transaction(tx -> {
-                if (!OutboxRepository.get().markFailed(tx, row.id(), error, null, now)) {
+            finalized = db.transaction(tx -> {
+                if (!outboxRepository.markFailed(tx, row.id(), error, null, now)) {
                     return false;
                 }
                 if (row.pageNotificationId() != null) {
-                    PageNotificationRepository.get().markFailed(tx, row.pageNotificationId(), error, now);
+                    pageNotificationRepository.markFailed(tx, row.pageNotificationId(), error, now);
                 }
                 return true;
             });
@@ -239,7 +250,7 @@ public final class Drain {
         if (!finalized) {
             return;
         }
-        TERMINAL_FAILURES.incrementAndGet();
+        terminalFailures.incrementAndGet();
         Log.errorOnSpan("outbox delivery " + row.id() + " (" + row.kind() + " via " + row.adapterType() + ") permanently failed after "
                 + row.attempts() + " attempts: " + error, null);
         terminalHook.finished(row, OutboxDelivery.FAILED, error);

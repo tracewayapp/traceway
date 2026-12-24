@@ -2,8 +2,8 @@ package com.tracewayapp.traceway.ingest.otlp;
 
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.util.GoFloat;
-import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.AnyValue.ValueCase;
+import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.KeyValue;
 
 import java.util.ArrayList;

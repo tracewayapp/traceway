@@ -4,7 +4,6 @@ import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Message;
 import com.tracewayapp.traceway.http.BodyErrors;
-import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.RequestBody;
 import com.tracewayapp.traceway.ingest.IngestBody;

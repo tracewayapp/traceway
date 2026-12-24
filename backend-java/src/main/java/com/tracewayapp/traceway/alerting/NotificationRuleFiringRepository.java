@@ -1,16 +1,11 @@
 package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleFiring;
-import com.tracewayapp.traceway.db.Repositories;
 import java.time.Instant;
 import java.util.List;
 import org.jdbi.v3.core.Handle;
 
 public interface NotificationRuleFiringRepository {
-    static NotificationRuleFiringRepository get() {
-        return Repositories.get(NotificationRuleFiringRepository.class);
-    }
-
     List<NotificationRuleFiring> findByRule(Handle tx, int ruleId);
 
     /** True when this call opened the alert, so of two instances only one sends it. Opening starts its cooldown. */

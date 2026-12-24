@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.accounts;
 
+import jakarta.inject.Inject;
 import com.tracewayapp.traceway.accounts.Models.MemberProjectRole;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -10,10 +10,6 @@ import java.util.UUID;
 
 /** {@code transactional.ProjectUserRoleRepository}: per-project role overrides (one implementation, SQL shared). */
 public interface ProjectUserRoleRepository {
-    static ProjectUserRoleRepository get() {
-        return Repositories.get(ProjectUserRoleRepository.class);
-    }
-
     List<MemberProjectRole> findByOrganizationAndUser(Handle tx, int organizationId, int userId);
 
     void upsert(Handle tx, UUID projectId, int userId, String role);
@@ -24,6 +20,9 @@ public interface ProjectUserRoleRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements ProjectUserRoleRepository {
+        @Inject
+        Sql() {}
+
         @Override
         public List<MemberProjectRole> findByOrganizationAndUser(Handle tx, int organizationId, int userId) {
             return tx.createQuery("""

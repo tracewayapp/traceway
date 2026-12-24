@@ -28,12 +28,13 @@ class ShardsPostgresTest {
 
     private final String schema = "slo_shards_" + UUID.randomUUID().toString().replace("-", "");
     private final HikariDataSource pool = new HikariDataSource();
+    private Db db;
 
     @BeforeEach
     void migrate() throws Exception {
         pool.setJdbcUrl(System.getenv("TEST_POSTGRES_JDBC"));
         pool.setConnectionInitSql("SET search_path TO " + schema);
-        Db.install(new Database("main", Dialect.POSTGRES, pool, Database.TimeText.NATIVE), null, null, Storage.PGCH);
+        db = Db.of(Storage.PGCH, new Database("main", Dialect.POSTGRES, pool, Database.TimeText.NATIVE), null, null);
         execute("CREATE SCHEMA " + schema);
         for (String file : List.of("0157_create_slo_workers.up.sql", "0158_create_slo_shard_leases.up.sql")) {
             execute(new String(ResourceFiles.read("migrations/pg/" + file), StandardCharsets.UTF_8));
@@ -46,20 +47,20 @@ class ShardsPostgresTest {
         pool.close();
     }
 
-    private static void execute(String sql) {
-        Db.main().useHandle(db -> db.execute(sql));
+    private void execute(String sql) {
+        db.main().useHandle(handle -> handle.execute(sql));
     }
 
-    private static int count(String sql) {
-        return Db.main().withHandle(db -> db.createQuery(sql).mapTo(Integer.class).one());
+    private int count(String sql) {
+        return db.main().withHandle(handle -> handle.createQuery(sql).mapTo(Integer.class).one());
     }
 
     @Test
     void instancesShareTheShardsAndTakeOverFromOneThatIsGone() {
-        Shards first = new Shards(POLL);
+        Shards first = new Shards(db, POLL);
         assertEquals(Shards.COUNT, first.claim().size());
-        String firstOwner = Db.main().withHandle(db -> db.createQuery("SELECT owner FROM slo_workers").mapTo(String.class).one());
-        Shards second = new Shards(POLL);
+        String firstOwner = db.main().withHandle(handle -> handle.createQuery("SELECT owner FROM slo_workers").mapTo(String.class).one());
+        Shards second = new Shards(db, POLL);
         assertEquals(Set.of(), second.claim(), "a new instance waits until shards are given up");
 
         Set<Integer> a = first.claim();
@@ -80,8 +81,8 @@ class ShardsPostgresTest {
 
     @Test
     void stoppingHandsTheShardsToTheNextInstanceAtOnce() {
-        Shards old = new Shards(POLL);
-        Shards next = new Shards(POLL);
+        Shards old = new Shards(db, POLL);
+        Shards next = new Shards(db, POLL);
         assertEquals(Shards.COUNT, old.claim().size());
         assertEquals(Set.of(), next.claim());
 
@@ -95,7 +96,7 @@ class ShardsPostgresTest {
 
     @Test
     void renewingKeepsTheLeasesOfALongTick() {
-        Shards shards = new Shards(POLL);
+        Shards shards = new Shards(db, POLL);
         shards.claim();
         execute("UPDATE slo_shard_leases SET expires_at = now() + interval '1 second'");
         shards.renew();

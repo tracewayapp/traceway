@@ -37,21 +37,21 @@ class DuckDbDialectTest {
                 SpanContext.ofNative(Resource.getDefaultInstance(), InstrumentationScope.getDefaultInstance()));
     }
 
-    private static String plan(Sql condition) {
-        return String.join("\n", Sql.of("EXPLAIN ANALYZE SELECT span_id FROM spans_v2 WHERE ").add(condition)
-                .list(row -> row.text("explain_value")));
+    private static String plan(EmbeddedSql sql, Sql condition) {
+        return String.join("\n", sql.list(Sql.of("EXPLAIN ANALYZE SELECT span_id FROM spans_v2 WHERE ").add(condition),
+                row -> row.text("explain_value")));
     }
 
     @Test
     void findsATraceByItsIndex(@TempDir Path directory) {
-        try (TelemetryDatabase _ = new TelemetryDatabase(directory, Storage.DUCKDB)) {
+        try (TelemetryDatabase database = new TelemetryDatabase(directory, Storage.DUCKDB)) {
             UUID project = UUID.randomUUID();
-            SpanRepository.get().insertNative(IntStream.range(0, SPANS).mapToObj(i -> span(project, i)).toList());
-            EmbeddedDialect dialect = EmbeddedDialect.of(Storage.DUCKDB);
+            database.parts.get(SpanRepository.class).insertNative(IntStream.range(0, SPANS).mapToObj(i -> span(project, i)).toList());
+            EmbeddedDialect dialect = database.parts.get(EmbeddedDialect.class);
             String traceId = "%032x".formatted(17);
             for (Sql condition : List.of(dialect.inTrace(project, traceId),
                     dialect.inTraces(List.of(SpanLookup.trace(project, traceId, START))))) {
-                String plan = plan(condition);
+                String plan = plan(database.parts.get(EmbeddedSql.class), condition);
                 assertTrue(plan.contains("Index Scan"), plan);
             }
         }

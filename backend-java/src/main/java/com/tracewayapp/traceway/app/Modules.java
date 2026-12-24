@@ -1,27 +1,36 @@
 package com.tracewayapp.traceway.app;
 
+import com.tracewayapp.traceway.accounts.AccountsModule;
+import com.tracewayapp.traceway.agentauth.AgentAuthModule;
+import com.tracewayapp.traceway.alerting.AlertingModule;
+import com.tracewayapp.traceway.dashboards.DashboardsModule;
+import com.tracewayapp.traceway.ingest.IngestModule;
+import com.tracewayapp.traceway.mcp.McpModule;
+import com.tracewayapp.traceway.monitors.MonitorsModule;
+import com.tracewayapp.traceway.oncall.OncallModule;
+import com.tracewayapp.traceway.ops.OpsModule;
+import com.tracewayapp.traceway.projects.ProjectsModule;
+import com.tracewayapp.traceway.queries.QueriesModule;
+import com.tracewayapp.traceway.sdkconfig.SdkConfigModule;
+import com.tracewayapp.traceway.symbolication.SymbolicationModule;
+import com.tracewayapp.traceway.telemetry.TelemetryModule;
+import jakarta.inject.Inject;
 import java.util.List;
 
-/**
- * Every module of the server, in startup order. Each domain registers its routes, repositories and workers in its
- * own {@code *Module} class; this list is the only shared registration point.
- */
-public final class Modules {
-    private Modules() {}
+/** Every module of the server, in startup order. Extensions come after them. */
+final class Modules {
+    private final List<Module> all;
 
-    public static final List<Module> ALL = List.of(
-            new com.tracewayapp.traceway.accounts.AccountsModule(),
-            new com.tracewayapp.traceway.projects.ProjectsModule(),
-            new com.tracewayapp.traceway.agentauth.AgentAuthModule(),
-            new com.tracewayapp.traceway.symbolication.SymbolicationModule(),
-            new com.tracewayapp.traceway.ingest.IngestModule(),
-            new com.tracewayapp.traceway.telemetry.TelemetryModule(),
-            new com.tracewayapp.traceway.queries.QueriesModule(),
-            new com.tracewayapp.traceway.dashboards.DashboardsModule(),
-            new com.tracewayapp.traceway.alerting.AlertingModule(),
-            new com.tracewayapp.traceway.oncall.OncallModule(),
-            new com.tracewayapp.traceway.monitors.MonitorsModule(),
-            new com.tracewayapp.traceway.sdkconfig.SdkConfigModule(),
-            new com.tracewayapp.traceway.mcp.McpModule(),
-            new com.tracewayapp.traceway.ops.OpsModule());
+    @Inject
+    Modules(CoreModule core, AccountsModule accounts, ProjectsModule projects, AgentAuthModule agentAuth,
+            SymbolicationModule symbolication, IngestModule ingest, TelemetryModule telemetry, QueriesModule queries,
+            DashboardsModule dashboards, AlertingModule alerting, OncallModule oncall, MonitorsModule monitors,
+            SdkConfigModule sdkConfig, McpModule mcp, OpsModule ops) {
+        all = List.of(core, accounts, projects, agentAuth, symbolication, ingest, telemetry, queries, dashboards, alerting,
+                oncall, monitors, sdkConfig, mcp, ops);
+    }
+
+    List<Module> all() {
+        return all;
+    }
 }

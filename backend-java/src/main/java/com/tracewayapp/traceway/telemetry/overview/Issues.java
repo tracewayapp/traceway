@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.telemetry.overview;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
-import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads.Group;
+import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
 import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import java.time.Duration;
@@ -30,6 +30,7 @@ final class Issues {
         }
     }
 
+    private final ExceptionReads exceptionReads;
     private final Instant from;
     private final Instant to;
     private final ExceptionReads.Search search;
@@ -37,7 +38,9 @@ final class Issues {
     private final String orderBy;
     private final Partial partial;
 
-    Issues(Instant from, Instant to, ExceptionReads.Search search, Page.Request page, String orderBy, Partial partial) {
+    Issues(ExceptionReads exceptionReads, Instant from, Instant to, ExceptionReads.Search search, Page.Request page,
+            String orderBy, Partial partial) {
+        this.exceptionReads = exceptionReads;
         this.from = from;
         this.to = to;
         this.search = search;
@@ -56,7 +59,7 @@ final class Issues {
         for (OverviewProject project : projects) {
             Page<Group> found = partial.read("org overview issues: project " + project.id(),
                     "issues of project " + project.id(), new Page<>(List.of(), 0),
-                    () -> ExceptionReads.get().grouped(new Window(project.id(), from, to), search,
+                    () -> exceptionReads.grouped(new Window(project.id(), from, to), search,
                             new Page.Request(1, (int) page.number() * page.size()), orderBy));
             total += found.total();
             if (found.rows() != null) {
@@ -83,7 +86,8 @@ final class Issues {
         Map<UUID, Map<String, List<ExceptionReads.TrendPoint>>> trends = new HashMap<>();
         rows.stream().collect(Collectors.groupingBy(Row::projectId, Collectors.mapping(row -> row.issue.exceptionHash(),
                 Collectors.toList()))).forEach((project, hashes) -> trends.put(project, partial.read(
-                        "org overview issue trends: project " + project, "issue trends of project " + project, Map.of(), () -> ExceptionReads.get().hourlyTrends(
+                        "org overview issue trends: project " + project, "issue trends of project " + project, Map.of(),
+                        () -> exceptionReads.hourlyTrends(
                                 new Window(project, now.minus(Duration.ofHours(24)), now), hashes))));
         return rows.stream().map(row -> row.withTrend(
                 trends.get(row.projectId).getOrDefault(row.issue.exceptionHash(), List.of()))).toList();

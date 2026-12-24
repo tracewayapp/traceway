@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.sql.ClickHouseRead;
 import com.tracewayapp.traceway.queries.sql.SqlRead;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -15,8 +17,16 @@ import java.util.Map;
 import java.util.function.Predicate;
 
 /** Logs in ClickHouse, which keeps attributes as maps. */
+@Singleton
 public final class ClickHouseLogStore implements LogStore {
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
+
+    private final ClickHouseRead clickHouseRead;
+
+    @Inject
+    ClickHouseLogStore(ClickHouseRead clickHouseRead) {
+        this.clickHouseRead = clickHouseRead;
+    }
 
     /** The key of an attribute is alphanumeric, so it is written into the query as it is. A missing key reads as ''. */
     private static String expression(LogField field) {
@@ -61,7 +71,7 @@ public final class ClickHouseLogStore implements LogStore {
         if (select.limit() > 0) {
             read.add(" LIMIT " + select.limit());
         }
-        ClickHouseRead.run(read, interruption, row -> reader.test(line(row)));
+        clickHouseRead.run(read, interruption, row -> reader.test(line(row)));
     }
 
     private static LogLine line(ResultRows row) {
@@ -92,7 +102,8 @@ public final class ClickHouseLogStore implements LogStore {
         read.add(" LIMIT " + count.maxLines());
         List<LogCount.Row> rows = new ArrayList<>();
         long[] left = {count.maxGroupBytes()};
-        ClickHouseRead.run(new SqlRead().add("SELECT " + keys + ", count() AS lines, sum(line_bytes) AS size FROM (SELECT ").add(read)
+        clickHouseRead.run(new SqlRead().add("SELECT " + keys + ", count() AS lines, sum(line_bytes) AS size FROM (SELECT ")
+                .add(read)
             .add(") AS matched GROUP BY " + keys + " LIMIT " + count.maxRows()), interruption, row -> {
                 List<String> values = new ArrayList<>();
                 for (int i = 0; i < count.groupBy().size(); i++) {

@@ -9,20 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tracewayapp.traceway.alerting.ClosesDatabases;
 import com.tracewayapp.traceway.alerting.TestServer;
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.Repositories;
-import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
-import com.tracewayapp.traceway.ingest.registry.SqlMetricRegistryRepository;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
 import com.tracewayapp.traceway.monitors.store.CheckResultRepository;
-import com.tracewayapp.traceway.monitors.store.EmbeddedCheckResultRepository;
-import com.tracewayapp.traceway.queries.logquery.LogStore;
-import com.tracewayapp.traceway.queries.logquery.EmbeddedLogStore;
-import com.tracewayapp.traceway.queries.promquery.EmbeddedMetricStore;
-import com.tracewayapp.traceway.queries.promquery.MetricStore;
 import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.histogram.HistogramPoint;
@@ -32,11 +25,7 @@ import com.tracewayapp.traceway.telemetry.model.HistogramCell;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.model.MetricPoint;
 import com.tracewayapp.traceway.telemetry.model.SessionUpsert;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedMetricReads;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
-import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.SliBucket;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
@@ -67,6 +56,8 @@ class SloWorkerTest {
 
     private UUID project;
     private SloWorker worker;
+    private Parts parts;
+    private Db db;
     private final Instant minute = Instant.now().truncatedTo(ChronoUnit.MINUTES);
     private final Storage storage;
     private final Instant now = minute.plusSeconds(30);
@@ -77,31 +68,25 @@ class SloWorkerTest {
 
     @BeforeEach
     void start(@TempDir Path directory) throws Exception {
-        project = new TestServer(storage, directory, Map.of()).project;
-        Config config = new Config(storage, name -> "");
-        Slos.init(config);
-        EmbeddedDialect dialect = EmbeddedDialect.of(storage);
-        Repositories.register(MetricReads.class, new EmbeddedMetricReads(dialect));
-        Repositories.register(HistogramReads.class, new EmbeddedHistogramReads(dialect));
-        Repositories.register(CheckResultRepository.class, new EmbeddedCheckResultRepository(dialect));
-        Repositories.register(MetricRegistryRepository.class, new SqlMetricRegistryRepository());
-        Repositories.register(MetricStore.class, EmbeddedMetricStore.of(Db.telemetry()));
-        Repositories.register(LogStore.class, EmbeddedLogStore.of(Db.telemetry()));
-        worker = new SloWorker(config);
+        TestServer server = new TestServer(storage, directory, Map.of());
+        project = server.project;
+        parts = server.parts;
+        db = server.db;
+        worker = parts.get(SloWorker.class);
     }
 
     private Slo create(String kind, String config, double target, int sliceMinutes) {
         SliDefinition sli = new SliDefinition(kind, new RawJson(config), sliceMinutes);
         Slo slo = Slo.created(project, "test", "", sli, target, 7, true, null);
-        return load(Db.transaction(tx -> SloRepository.get().create(tx, slo)));
+        return load(db.transaction(tx -> parts.get(SloRepository.class).create(tx, slo)));
     }
 
-    private static Slo load(int id) {
-        return Db.transaction(tx -> SloRepository.get().findById(tx, id)).orElseThrow();
+    private Slo load(int id) {
+        return db.transaction(tx -> parts.get(SloRepository.class).findById(tx, id)).orElseThrow();
     }
 
-    private static void change(String sql, Object... values) {
-        Db.transaction(tx -> tx.execute(sql, values));
+    private void change(String sql, Object... values) {
+        db.transaction(tx -> tx.execute(sql, values));
     }
 
     private Endpoint request(String endpoint, int status, Instant at) {
@@ -113,12 +98,12 @@ class SloWorkerTest {
         return request("GET /users", status, at);
     }
 
-    private static void store(List<Endpoint> requests) {
-        EndpointRepository.get().insert(requests);
+    private void store(List<Endpoint> requests) {
+        parts.get(EndpointRepository.class).insert(requests);
     }
 
     private Events sum(Slo slo, Instant from, Instant to) {
-        return SloBucketRepository.get().sum(project, slo.id(), from, to);
+        return parts.get(SloBucketRepository.class).sum(project, slo.id(), from, to);
     }
 
     @Test
@@ -151,13 +136,13 @@ class SloWorkerTest {
     @Test
     void metricSlicesWithoutAValueCountOnlySinceTheDefinition() {
         Instant closed = Computation.floor(now, Duration.ofMinutes(5));
-        MetricPointRepository.get().insert(List.of(point("cpu.used_pcnt", 40, closed.minusSeconds(290)),
+        parts.get(MetricPointRepository.class).insert(List.of(point("cpu.used_pcnt", 40, closed.minusSeconds(290)),
                 point("cpu.used_pcnt", 95, closed.minusSeconds(590)), point("cpu.used_pcnt", 10, closed.minusSeconds(890))));
         String config = "{\"metricName\":\"cpu.used_pcnt\",\"tags\":{},\"aggregation\":\"avg\",\"operator\":\"lt\","
                 + "\"threshold\":90,\"missingIsBad\":%s}";
         Slo strict = create("metric", config.formatted(true), 99, 5);
         Slo lenient = create("metric", config.formatted(false), 50, 5);
-        Db.transaction(tx -> tx.createUpdate("UPDATE slos SET sli_since = :since WHERE id = :id")
+        db.transaction(tx -> tx.createUpdate("UPDATE slos SET sli_since = :since WHERE id = :id")
                 .bind("since", closed.minus(Duration.ofMinutes(30))).bind("id", strict.id()).execute());
 
         worker.run(now);
@@ -180,7 +165,7 @@ class SloWorkerTest {
     @Test
     void countsEveryObservationOfADistribution() throws Exception {
         Instant closed = Computation.floor(now, Duration.ofMinutes(5));
-        MetricHistogramRepository.get().insertCells(List.of(cell(closed.minusSeconds(240), 1200, 60),
+        parts.get(MetricHistogramRepository.class).insertCells(List.of(cell(closed.minusSeconds(240), 1200, 60),
                 cell(closed.minusSeconds(180), 5000, 20), cell(closed.minusSeconds(720), 1900, 15),
                 cell(closed.minusSeconds(780), 8000, 5)));
         Slo slo = create("metric", distribution("lte"), 75, 5);
@@ -194,11 +179,11 @@ class SloWorkerTest {
     @Test
     void anHourlyRowIsSpreadOverAChartOnly() {
         Instant hour = now.truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(48));
-        MetricHistogramRepository repository = MetricHistogramRepository.get();
+        MetricHistogramRepository repository = parts.get(MetricHistogramRepository.class);
         repository.insertCells(List.of(cell(hour.plusSeconds(600), 8, 60)));
         assertEquals(1, repository.compact(now.minus(Duration.ofHours(24))));
         Instant end = hour.plusSeconds(3599);
-        List<HistogramPoint> points = new EmbeddedHistogramReads(EmbeddedDialect.of(storage)).query(new Window(project, hour, end), "browser.web_vital.lcp", 30,
+        List<HistogramPoint> points = parts.get(HistogramReads.class).query(new Window(project, hour, end), "browser.web_vital.lcp", 30,
                 Map.of(), List.of(), 1).groups().values().iterator().next();
         assertEquals(List.of(60.0), points.stream().map(p -> p.histogram().count()).toList());
         assertEquals(List.of(30.0, 30.0), HistogramPoint.spread(points, 30, hour, end).stream()
@@ -213,10 +198,10 @@ class SloWorkerTest {
     @Test
     void anObservationOnTheThresholdFollowsTheOperator() throws Exception {
         Instant at = minute.minusSeconds(60);
-        MetricHistogramRepository.get().insertCells(List.of(cell(at, 2500, 10)));
+        parts.get(MetricHistogramRepository.class).insertCells(List.of(cell(at, 2500, 10)));
         for (var expected : Map.of("lt", 0L, "lte", 10L, "gt", 0L, "gte", 10L).entrySet()) {
             Slo slo = create("metric", distribution(expected.getKey()), 75, 1);
-            assertEquals(List.of(new SliBucket(at, expected.getValue(), 10)), SliceReader.read(slo, at, minute), expected.getKey());
+            assertEquals(List.of(new SliBucket(at, expected.getValue(), 10)), parts.get(SliceReader.class).read(slo, at, minute), expected.getKey());
         }
     }
 
@@ -237,7 +222,7 @@ class SloWorkerTest {
     }
 
     private void probe(int check, int run, String status, Instant at) {
-        CheckResultRepository.get().insert(new CheckResult(project, check, run, "http", at, at, status, 12, 0, "", "", "", "",
+        parts.get(CheckResultRepository.class).insert(new CheckResult(project, check, run, "http", at, at, status, 12, 0, "", "", "", "",
                 -1), Duration.ofSeconds(5));
     }
 
@@ -252,9 +237,9 @@ class SloWorkerTest {
         Slo old = create("endpoint", "{\"endpoint\":\"GET /old\",\"good\":\"availability\"}", 99, 1);
         SliDefinition replacement = new SliDefinition("endpoint",
                 new RawJson("{\"endpoint\":\"GET /new\",\"good\":\"availability\"}"), 1);
-        Db.transaction(tx -> {
-            SloRepository.get().update(tx, old.edited("test", "", replacement, 99, 7, true));
-            SloRepository.get().resetHistory(tx, old.id(), now);
+        db.transaction(tx -> {
+            parts.get(SloRepository.class).update(tx, old.edited("test", "", replacement, 99, 7, true));
+            parts.get(SloRepository.class).resetHistory(tx, old.id(), now);
             return null;
         });
 
@@ -269,8 +254,8 @@ class SloWorkerTest {
     void slicesStayWhenOnlyTheTargetChanged() {
         store(List.of(request(200, now.minusSeconds(120))));
         Slo slo = create("endpoint", AVAILABILITY, 99, 1);
-        Db.transaction(tx -> {
-            SloRepository.get().update(tx, slo.edited("test", "", new SliDefinition("endpoint", slo.sliConfig(), 1), 95, 7, true));
+        db.transaction(tx -> {
+            parts.get(SloRepository.class).update(tx, slo.edited("test", "", new SliDefinition("endpoint", slo.sliConfig(), 1), 95, 7, true));
             return null;
         });
 
@@ -305,13 +290,13 @@ class SloWorkerTest {
 
     private List<UUID> sessions(Instant start) {
         List<UUID> ids = IntStream.range(0, 10).mapToObj(i -> UUID.randomUUID()).toList();
-        SessionRepository.get().upsert(IntStream.range(0, 10).mapToObj(i -> new SessionUpsert(ids.get(i), project,
+        parts.get(SessionRepository.class).upsert(IntStream.range(0, 10).mapToObj(i -> new SessionUpsert(ids.get(i), project,
                 start.plusSeconds(i), null, 0, "", Map.of(), "", "", "")).toList());
         return ids;
     }
 
     private void crash(UUID session, Instant at) {
-        ExceptionRepository.get().insert(List.of(new ExceptionStackTrace(UUID.randomUUID(), project, "", "", "", "crash",
+        parts.get(ExceptionRepository.class).insert(List.of(new ExceptionStackTrace(UUID.randomUUID(), project, "", "", "", "crash",
                 "SIGSEGV", at, Map.of(), "", "", false, session)));
     }
 
@@ -366,7 +351,7 @@ class SloWorkerTest {
             }
             if (i == 91) {
                 Instant resume = at.minus(Duration.ofHours(21)).truncatedTo(ChronoUnit.MINUTES);
-                Db.transaction(tx -> tx.createUpdate("UPDATE slos SET last_bucket_at = :at WHERE id = :id").bind("at", resume)
+                db.transaction(tx -> tx.createUpdate("UPDATE slos SET last_bucket_at = :at WHERE id = :id").bind("at", resume)
                         .bind("id", slo.id()).execute());
             }
             worker.run(at);
@@ -381,7 +366,8 @@ class SloWorkerTest {
     void reportsTimeoutsAndTheSlowest() {
         Slo first = create("endpoint", AVAILABILITY, 99, 1);
         Slo second = create("task", "{}", 99, 1);
-        worker = new SloWorker(new Config(storage, name -> ""), Duration.ZERO);
+        worker = new SloWorker(db, parts.get(SloRepository.class), parts.get(SloBucketRepository.class), parts.get(SliceReader.class),
+                parts.get(Config.class), Duration.ZERO);
         SloHealth.Tick tick = worker.compute(List.of(first, second), now, System.nanoTime());
         assertEquals(2, tick.timeouts());
         assertEquals(2, tick.errors());
@@ -396,11 +382,11 @@ class SloWorkerTest {
         Slo stale = create("endpoint", AVAILABILITY, 99, 1);
         create("endpoint", AVAILABILITY, 99, 1);
         worker.run(now);
-        Db.transaction(tx -> tx.createUpdate("UPDATE slos SET computed_at = :at WHERE id = :id")
+        db.transaction(tx -> tx.createUpdate("UPDATE slos SET computed_at = :at WHERE id = :id")
                 .bind("at", now.minus(Duration.ofMinutes(10))).bind("id", stale.id()).execute());
         change("UPDATE slos SET computed_at = NULL, history_from = NULL WHERE id NOT IN (?, ?)", fresh.id(), stale.id());
 
-        SloHealth.Freshness freshness = SloHealth.Freshness.read(now);
+        SloHealth.Freshness freshness = SloHealth.Freshness.read(db, parts.get(SloRepository.class), now);
         assertEquals(3, freshness.enabled());
         assertEquals(2, freshness.stale());
         assertEquals(1, freshness.backfillPending());
@@ -416,14 +402,14 @@ class SloWorkerTest {
     void aQueryGivesOneNumberPerSlice() throws Exception {
         Instant end = Computation.floor(now, Duration.ofMinutes(5));
         Instant start = end.minus(Duration.ofMinutes(15));
-        MetricPointRepository.get().insert(IntStream.of(1, 5, 12)
+        parts.get(MetricPointRepository.class).insert(IntStream.of(1, 5, 12)
                 .mapToObj(m -> point("queue.depth", 1, start.plus(Duration.ofMinutes(m)))).toList());
         Slo slo = create("metric", promql("sum(sum_over_time(queue_depth[$__range]))", 2), 99, 5);
-        Db.transaction(tx -> tx.createUpdate("UPDATE slos SET sli_since = :at WHERE id = :id").bind("at", start)
+        db.transaction(tx -> tx.createUpdate("UPDATE slos SET sli_since = :at WHERE id = :id").bind("at", start)
                 .bind("id", slo.id()).execute());
 
         assertEquals(List.of(new SliBucket(start, 0, 1), new SliBucket(start.plusSeconds(300), 0, 1),
-                new SliBucket(start.plusSeconds(600), 1, 1)), SliceReader.read(load(slo.id()), start, end));
+                new SliBucket(start.plusSeconds(600), 1, 1)), parts.get(SliceReader.class).read(load(slo.id()), start, end));
         worker.run(end.plusSeconds(1));
         assertEquals(100 / 3.0, load(slo.id()).currentSli(), 1e-9);
         assertEquals("breached", load(slo.id()).status());
@@ -443,31 +429,31 @@ class SloWorkerTest {
         change("UPDATE slos SET sli_since = ? WHERE id = ?", start, slo.id());
 
         assertEquals(List.of(new SliBucket(start, 0, 1), new SliBucket(start.plusSeconds(300), 0, 1),
-                new SliBucket(start.plusSeconds(600), 1, 1)), SliceReader.read(load(slo.id()), start, end));
+                new SliBucket(start.plusSeconds(600), 1, 1)), parts.get(SliceReader.class).read(load(slo.id()), start, end));
     }
 
     @Test
     void aCounterReadsTheSameWhereverTheReadStarts() throws Exception {
         change("INSERT INTO metric_registry (project_id, name, metric_type, unit, description, created_at)"
                 + " VALUES (?, 'requests', 'counter', '', '', ?)", project, now);
-        MetricPointRepository points = MetricPointRepository.get();
+        MetricPointRepository points = parts.get(MetricPointRepository.class);
         points.insert(List.of(point("requests", 100, minute.minusSeconds(40 * 60)), point("requests", 150, minute.minusSeconds(30 * 60)),
                 point("requests", 10, minute.minusSeconds(20 * 60)), point("requests", 30, minute.minusSeconds(60))));
         Slo slo = create("metric", promql("requests", 100), 99, 1);
         List<Duration> windows = List.of(Duration.ofHours(1), Duration.ofMinutes(1));
         for (Duration window : windows) {
-            assertEquals(1, SliceReader.read(slo, minute.minus(window), minute).getLast().good(), window::toString);
+            assertEquals(1, parts.get(SliceReader.class).read(slo, minute.minus(window), minute).getLast().good(), window::toString);
         }
 
         // PromQL drops empty labels, which would merge these two counters into a total that depends on where the read starts.
         points.insert(List.of(new MetricPoint(project, "requests", 30, Map.of("node", ""), minute.minusSeconds(60))));
         for (Duration window : windows) {
-            assertThrows(SliQuery.ProblemException.class, () -> SliceReader.read(slo, minute.minus(window), minute), window::toString);
+            assertThrows(SliQuery.ProblemException.class, () -> parts.get(SliceReader.class).read(slo, minute.minus(window), minute), window::toString);
         }
     }
 
-    private static void log(UUID project, Instant at) {
-        LogRecordRepository.get().insert(List.of(new LogRecord(UUID.randomUUID(), project, at, "", "", 0, "", 0, "api", "failed",
+    private void log(UUID project, Instant at) {
+        parts.get(LogRecordRepository.class).insert(List.of(new LogRecord(UUID.randomUUID(), project, at, "", "", 0, "", 0, "api", "failed",
                 "", Map.of(), "", "", "", Map.of(), Map.of())));
     }
 
@@ -475,7 +461,7 @@ class SloWorkerTest {
     void aQueryWithSeveralValuesIsRefused() {
         Slo slo = create("metric",
                 promql("vector(1) or label_replace(vector(2), \\\"job\\\", \\\"b\\\", \\\"job\\\", \\\".*\\\")", 0), 99, 1);
-        assertThrows(SliQuery.ProblemException.class, () -> SliceReader.read(slo, minute.minusSeconds(60), minute));
+        assertThrows(SliQuery.ProblemException.class, () -> parts.get(SliceReader.class).read(slo, minute.minusSeconds(60), minute));
     }
 
     @Test
@@ -486,16 +472,16 @@ class SloWorkerTest {
         assertThrows(java.io.IOException.class, () -> SliConfig.parse("metric_query", slo.sliConfig()));
         SliDefinition named = new SliDefinition("metric",
                 new RawJson("{\"metricName\":\"queue\",\"aggregation\":\"avg\",\"operator\":\"gt\",\"threshold\":0}"), 5);
-        Db.transaction(tx -> {
-            SloRepository.get().update(tx, slo.edited("test", "", named, 99, 7, true));
+        db.transaction(tx -> {
+            parts.get(SloRepository.class).update(tx, slo.edited("test", "", named, 99, 7, true));
             return null;
         });
         assertEquals("metric", storedKind(slo));
         assertEquals(1, load(slo.id()).revision());
     }
 
-    private static String storedKind(Slo slo) {
-        return Db.transaction(tx -> tx.createQuery("SELECT sli_kind FROM slos WHERE id = :id").bind("id", slo.id())
+    private String storedKind(Slo slo) {
+        return db.transaction(tx -> tx.createQuery("SELECT sli_kind FROM slos WHERE id = :id").bind("id", slo.id())
                 .mapTo(String.class).one());
     }
 }

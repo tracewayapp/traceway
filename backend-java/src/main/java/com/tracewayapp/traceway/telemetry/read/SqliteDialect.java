@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.DoubleUnaryOperator;
 
-final class SqliteDialect implements EmbeddedDialect {
+final class SqliteDialect extends EmbeddedDialect {
     private static final double[] CHART_QUANTILES = {0.5, 0.95, 0.99};
     /**
      * {@code json_valid} alone would accept the whitespace JSON allows around a value, and a number too large for a double
@@ -17,6 +17,10 @@ final class SqliteDialect implements EmbeddedDialect {
     private static final String CHART_NUMBER = "CASE WHEN raw NOT GLOB '*[^0-9eE.+-]*' AND json_valid(raw)"
             + " AND json_type(raw) IN ('integer', 'real') AND abs(CAST(raw AS REAL)) <= 1.7976931348623157e308"
             + " THEN CAST(raw AS REAL) END";
+
+    SqliteDialect(EmbeddedSql sql) {
+        super(sql);
+    }
 
     @Override
     public String bucket(String timeColumn, long seconds) {
@@ -124,12 +128,11 @@ final class SqliteDialect implements EmbeddedDialect {
 
     @Override
     public List<ChartStats> chartStats(Sql values) {
-        List<ChartStats> stats = Sql.of("""
+        List<ChartStats> stats = sql.list(Sql.of("""
                 SELECT bucket, COUNT(*) AS present, COUNT(v) AS numeric,
                     COUNT(CASE WHEN v = CAST(v AS INTEGER) THEN 1 END) AS integral, COALESCE(SUM(v), 0) AS sum,
                     COALESCE(MIN(v), 0) AS min, COALESCE(MAX(v), 0) AS max
-                FROM (""").add(values).add(") GROUP BY bucket")
-                .list(row -> new ChartStats(row.number("bucket"), row.number("present"), row.number("numeric"),
+                FROM (""").add(values).add(") GROUP BY bucket"), row -> new ChartStats(row.number("bucket"), row.number("present"), row.number("numeric"),
                         row.number("integral"), row.decimal("sum"), row.decimal("min"), row.decimal("max"), 0, 0, 0));
         Map<Long, SortedValues> sorted = sortedValues(values);
         return stats.stream().map(row -> row.numeric() == 0 || !sorted.containsKey(row.bucket()) ? row
@@ -153,19 +156,18 @@ final class SqliteDialect implements EmbeddedDialect {
         }
     }
 
-    private static Map<Long, SortedValues> sortedValues(Sql values) {
+    private Map<Long, SortedValues> sortedValues(Sql values) {
         List<String> positions = new ArrayList<>();
         for (double quantile : CHART_QUANTILES) {
             String lower = "CAST((n - 1) * " + quantile + " AS INTEGER)";
             positions.add(lower);
             positions.add(lower + " + 1");
         }
-        return Sql.of("""
+        return sql.read(Sql.of("""
                 SELECT bucket, n, rn, v FROM (
                     SELECT bucket, v, ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY v) - 1 AS rn,
                         COUNT(*) OVER (PARTITION BY bucket) AS n
-                    FROM (""").add(values).add(") WHERE v IS NOT NULL) WHERE rn IN (" + String.join(", ", positions) + ")")
-                .read(rows -> {
+                    FROM (""").add(values).add(") WHERE v IS NOT NULL) WHERE rn IN (" + String.join(", ", positions) + ")"), rows -> {
                     Row row = new Row(rows);
                     Map<Long, SortedValues> sorted = new HashMap<>();
                     while (rows.next()) {
@@ -181,15 +183,16 @@ final class SqliteDialect implements EmbeddedDialect {
     @Override
     public <T> Page<T> page(String spans, String columns, Sql counted, Sql source, String order, Page.Request page,
             Sql.Mapper<T> mapper) {
-        long total = EmbeddedDialect.step(spans, "count", () -> Sql.of("SELECT COUNT(*)").add(counted).number());
-        return new Page<>(total == 0 ? null : EmbeddedDialect.step(spans, "fetch", () -> Sql.of("SELECT " + columns).add(source)
-                .add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset()).list(mapper)), total);
+        long total = EmbeddedDialect.step(spans, "count", () -> sql.number(Sql.of("SELECT COUNT(*)").add(counted)));
+        return new Page<>(total == 0 ? null : EmbeddedDialect.step(spans, "fetch", () -> sql
+                .list(Sql.of("SELECT " + columns).add(source)
+                .add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset()), mapper)), total);
     }
 
     /** SQLite has no quantile aggregate, so every value is read and sorted here. */
     @Override
     public <K> Map<K, double[]> percentiles(Sql rows, String keys, Sql.Mapper<K> key, double... quantiles) {
-        return rows.read(result -> {
+        return sql.read(rows, result -> {
             Row row = new Row(result);
             Percentiles.Grouped<K> grouped = new Percentiles.Grouped<>();
             while (result.next()) {

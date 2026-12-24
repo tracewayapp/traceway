@@ -8,6 +8,8 @@ import com.tracewayapp.traceway.telemetry.model.MetricExemplar;
 import com.tracewayapp.traceway.telemetry.model.MetricSeriesSet;
 import com.tracewayapp.traceway.telemetry.read.ClickHouseSql;
 import com.tracewayapp.traceway.telemetry.read.Sql;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -20,6 +22,7 @@ import java.util.UUID;
  * One row per cell and flush. Rows of the same cell, from another flush or another instance, are merged by the table engine,
  * and materialized views on this insert fill the hourly and daily rollups.
  */
+@Singleton
 public final class ClickHouseMetricHistogramRepository implements MetricHistogramRepository {
     private static final String DIMENSIONS = String.join(", ", HistogramDimensions.COLUMNS);
     private static final InsertStatement CELLS = InsertStatement.of("metric_histograms", "project_id, name, recorded_at, "
@@ -28,11 +31,20 @@ public final class ClickHouseMetricHistogramRepository implements MetricHistogra
             "project_id, name, recorded_at, dims, value, session_id, target", Partition.monthly("recorded_at"));
     private static final int MAX_HOT_METRICS = 200;
 
+    private final ClickHouseInserts clickHouseInserts;
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseMetricHistogramRepository(ClickHouseInserts clickHouseInserts, ClickHouseSql clickHouseSql) {
+        this.clickHouseInserts = clickHouseInserts;
+        this.clickHouseSql = clickHouseSql;
+    }
+
     private record Unit(UUID projectId, String name) {}
 
     @Override
     public void insertCells(List<HistogramCell> cells) {
-        ClickHouseInserts.insert(CELLS, cells, ClickHouseMetricHistogramRepository::values);
+        clickHouseInserts.insert(CELLS, cells, ClickHouseMetricHistogramRepository::values);
     }
 
     private static Object[] values(HistogramCell cell) {
@@ -47,7 +59,7 @@ public final class ClickHouseMetricHistogramRepository implements MetricHistogra
 
     @Override
     public void insertExemplars(List<MetricExemplar> exemplars) {
-        ClickHouseInserts.insert(EXEMPLARS, exemplars, e -> new Object[] {
+        clickHouseInserts.insert(EXEMPLARS, exemplars, e -> new Object[] {
             e.projectId(), e.name(), e.recordedAt(), e.dims(), e.value(), e.sessionId(), e.target(),
         });
     }
@@ -59,12 +71,12 @@ public final class ClickHouseMetricHistogramRepository implements MetricHistogra
     @Override
     public List<MetricSeriesSet> hotSeries(Instant from, int minSeries, int limit) {
         Instant hour = from.truncatedTo(ChronoUnit.HOURS);
-        List<Unit> hot = ClickHouseSql.list(Sql.of("SELECT project_id, name FROM metric_histograms_1h WHERE recorded_at >= ?"
+        List<Unit> hot = clickHouseSql.list(Sql.of("SELECT project_id, name FROM metric_histograms_1h WHERE recorded_at >= ?"
                 + " GROUP BY project_id, name HAVING uniq(" + DIMENSIONS + ", mapSort(tags)) >= ? LIMIT " + MAX_HOT_METRICS,
                 hour, minSeries), row -> new Unit(row.uuid("project_id"), row.text("name")));
         List<MetricSeriesSet> sets = new ArrayList<>(hot.size());
         for (Unit unit : hot) {
-            sets.add(new MetricSeriesSet(unit.projectId(), unit.name(), ClickHouseSql.list(Sql.of("SELECT DISTINCT " + DIMENSIONS
+            sets.add(new MetricSeriesSet(unit.projectId(), unit.name(), clickHouseSql.list(Sql.of("SELECT DISTINCT " + DIMENSIONS
                     + ", mapSort(tags) AS sorted FROM metric_histograms_1h WHERE project_id = ? AND name = ? AND recorded_at >= ?"
                     + " LIMIT " + limit, unit.projectId(), unit.name(), hour), row -> {
                         List<String> columns = HistogramDimensions.COLUMNS.stream().map(row::text).toList();

@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.alerting.AlertModels.NotificationRule;
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleWithChannel;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Rows;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -11,6 +13,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 final class SqlNotificationRuleRepository implements NotificationRuleRepository {
     private static final String EVENT_TYPES = "('new_error', 'error_regression', 'ai_trace_cost', 'ai_conversation_cost',"
             + " 'ai_flagged_content', 'check_down')";
@@ -21,6 +24,13 @@ final class SqlNotificationRuleRepository implements NotificationRuleRepository 
     private static final String SELECT = "SELECT id, project_id, channel_id, name, rule_type, config, enabled,"
             + " cooldown_minutes, severity, snoozed_until, created_by, created_at, updated_at FROM notification_rules"
             + " WHERE id = :id";
+
+    private final Db db;
+
+    @Inject
+    SqlNotificationRuleRepository(Db db) {
+        this.db = db;
+    }
 
     @Override
     public List<NotificationRuleWithChannel> findByProjectWithChannel(Handle tx, UUID projectId) {
@@ -35,7 +45,7 @@ final class SqlNotificationRuleRepository implements NotificationRuleRepository 
 
     @Override
     public Optional<NotificationRule> findByIdForUpdate(Handle tx, int id) {
-        return tx.createQuery(SELECT + (Db.isSqlite() ? "" : " FOR UPDATE")).bind("id", id)
+        return tx.createQuery(SELECT + (db.isSqlite() ? "" : " FOR UPDATE")).bind("id", id)
                 .mapTo(NotificationRule.class).findFirst();
     }
 

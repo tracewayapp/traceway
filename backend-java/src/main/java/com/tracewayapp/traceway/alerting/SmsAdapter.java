@@ -16,9 +16,17 @@ import java.util.regex.Pattern;
  * Delivers through the Twilio Messages API. Without Twilio credentials SMS is not offered at all, so {@link #send} only
  * has to fail loudly for deliveries queued before the credentials were removed.
  */
-public record SmsAdapter(String phoneNumber) implements Adapter {
+public final class SmsAdapter implements Adapter {
     private static final Pattern E164 = Pattern.compile("\\+[1-9][0-9]{1,14}");
     private static final int SUBJECT_LIMIT = 110;
+
+    private final Config config;
+    private final String phoneNumber;
+
+    SmsAdapter(Config config, String phoneNumber) {
+        this.config = config;
+        this.phoneNumber = phoneNumber;
+    }
 
     @Override
     public String type() {
@@ -34,7 +42,7 @@ public record SmsAdapter(String phoneNumber) implements Adapter {
 
     @Override
     public void send(NotificationMessage msg) throws Exception {
-        Config cfg = AlertingModule.config();
+        Config cfg = config;
         if (!cfg.twilioEnabled()) {
             // Success here would mark the row sent for a phone that got nothing. The number is masked: errors reach logs.
             throw new Exception("sms delivery to " + mask(phoneNumber) + " is not configured: no Twilio credentials");

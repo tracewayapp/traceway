@@ -23,6 +23,8 @@ import com.tracewayapp.traceway.telemetry.read.TelemetryReadException;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.Pagination;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -36,12 +38,22 @@ import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
 /** {@code ai_trace.controller.go}: LLM calls, and the conversations and users they belong to. */
+@Singleton
 final class AiTraceController {
-    private AiTraceController() {}
-
     /** A stored prompt can hold the whole history of a conversation, so only the first turns get theirs attached. */
     private static final int MAX_PAYLOADS = 200;
     private static final int CONCURRENT_READS = 8;
+
+    private final AiReads aiReads;
+    private final ObjectStore objectStore;
+    private final SpanGraphs spanGraphs;
+
+    @Inject
+    AiTraceController(AiReads aiReads, ObjectStore objectStore, SpanGraphs spanGraphs) {
+        this.aiReads = aiReads;
+        this.objectStore = objectStore;
+        this.spanGraphs = spanGraphs;
+    }
 
     record AiTraceSearchRequest(Instant fromDate, Instant toDate, String orderBy, String sortDirection, Pagination.Body pagination,
                                 String search, String rootFilter) {
@@ -99,18 +111,18 @@ final class AiTraceController {
         static final Payload NONE = new Payload("", "");
     }
 
-    static void grouped(Ctx c) {
+    void grouped(Ctx c) {
         AiTraceSearchRequest request = Requests.bind(c, AiTraceSearchRequest.class);
         if (request == null) {
             return;
         }
         Page.Request page = Requests.page(request.pagination);
-        c.json(200, Requests.answer(AiReads.get().grouped(new Window(AuthContext.projectId(c), request.fromDate, request.toDate),
+        c.json(200, Requests.answer(aiReads.grouped(new Window(AuthContext.projectId(c), request.fromDate, request.toDate),
                 new NameFilter(request.search, request.rootFilter, ""), page,
                 new SortOrder(request.orderBy, request.sortDirection)), page));
     }
 
-    static void ofTraceName(Ctx c) {
+    void ofTraceName(Ctx c) {
         String traceName = Requests.requiredName(c, "traceName");
         AiTraceInstancesRequest request = traceName == null ? null : Requests.bind(c, AiTraceInstancesRequest.class);
         if (request == null) {
@@ -119,8 +131,8 @@ final class AiTraceController {
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         Page.Request page = Requests.page(request.pagination);
         Page<AiTrace> found =
-                AiReads.get().ofTraceName(window, traceName, page, new SortOrder(request.orderBy, request.sortDirection));
-        c.json(200, new Instances(found.rows(), orNull(c, () -> AiReads.get().stats(window, traceName)),
+                aiReads.ofTraceName(window, traceName, page, new SortOrder(request.orderBy, request.sortDirection));
+        c.json(200, new Instances(found.rows(), orNull(c, () -> aiReads.stats(window, traceName)),
                 Requests.pagination(page, found.total())));
     }
 
@@ -134,29 +146,29 @@ final class AiTraceController {
         }
     }
 
-    static void detail(Ctx c) {
+    void detail(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         UUID id = Uuids.parse(c.param("traceId"));
         if (id == null) {
             c.json(400, GoJson.error("Invalid traceId"));
             return;
         }
-        Optional<AiTrace> found = Requests.findNear(c, at -> AiReads.get().find(projectId, id, at));
+        Optional<AiTrace> found = Requests.findNear(c, at -> aiReads.find(projectId, id, at));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("AI trace not found"));
             return;
         }
         AiTrace call = found.get();
-        SpanGraph graph = SpanGraphs.under(SpanLookup.under(projectId, call.traceId(), call.spanId(), call.recordedAt()));
+        SpanGraph graph = spanGraphs.under(SpanLookup.under(projectId, call.traceId(), call.spanId(), call.recordedAt()));
         c.json(200, new Detail(graph.status(), graph.spans(), call, conversation(call.storageKey())));
     }
 
-    private static RawJson conversation(String key) {
+    private RawJson conversation(String key) {
         if (key.isEmpty()) {
             return null;
         }
         try {
-            String text = new String(ObjectStore.get().read(key), StandardCharsets.UTF_8);
+            String text = new String(objectStore.read(key), StandardCharsets.UTF_8);
             return text.isEmpty() ? null : new RawJson(text);
         } catch (IOException e) {
             Log.error("failed to read AI trace conversation (key=" + key + ")", e);
@@ -164,21 +176,21 @@ final class AiTraceController {
         }
     }
 
-    static void conversations(Ctx c) {
+    void conversations(Ctx c) {
         AiConversationSearchRequest request = Requests.bind(c, AiConversationSearchRequest.class);
         if (request == null) {
             return;
         }
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         Page.Request page = Requests.page(request.pagination);
-        AiReads.Conversations found = AiReads.get().conversations(window, new AiReads.ConversationFilter(request.search,
+        AiReads.Conversations found = aiReads.conversations(window, new AiReads.ConversationFilter(request.search,
                 request.userId, request.model, request.toolName, request.flaggedOnly), page,
                 new SortOrder(request.orderBy, request.sortDirection));
         c.json(200, new Conversations(found.page().rows(), Requests.pagination(page, found.page().total()), found.thresholds(),
-                new Facets(orNull(c, () -> AiReads.get().models(window)), orNull(c, () -> AiReads.get().toolNames(window)))));
+                new Facets(orNull(c, () -> aiReads.models(window)), orNull(c, () -> aiReads.toolNames(window)))));
     }
 
-    static void conversation(Ctx c) {
+    void conversation(Ctx c) {
         AiConversationDetailRequest request = Requests.bind(c, AiConversationDetailRequest.class);
         if (request == null) {
             return;
@@ -187,7 +199,7 @@ final class AiTraceController {
             c.json(400, GoJson.error("conversationId is required"));
             return;
         }
-        List<AiTrace> calls = AiReads.get().ofConversation(AuthContext.projectId(c), request.conversationId, request.fromDate,
+        List<AiTrace> calls = aiReads.ofConversation(AuthContext.projectId(c), request.conversationId, request.fromDate,
                 request.toDate);
         if (calls.isEmpty()) {
             c.json(404, GoJson.error("Conversation not found"));
@@ -196,7 +208,7 @@ final class AiTraceController {
         c.json(200, new Conversation(turns(calls), AiConversations.detail(calls)));
     }
 
-    private static List<Turn> turns(List<AiTrace> calls) {
+    private List<Turn> turns(List<AiTrace> calls) {
         try (ExecutorService readers = Executors.newFixedThreadPool(CONCURRENT_READS, Thread.ofVirtual().factory())) {
             List<CompletableFuture<Payload>> payloads = IntStream.range(0, calls.size()).mapToObj(i -> i < MAX_PAYLOADS
                     ? CompletableFuture.supplyAsync(() -> payload(calls.get(i).storageKey()), readers)
@@ -207,25 +219,25 @@ final class AiTraceController {
     }
 
     /** Ingest writes payloads on a best effort, so a turn without one still shows from its row. */
-    private static Payload payload(String key) {
+    private Payload payload(String key) {
         if (key.isEmpty()) {
             return Payload.NONE;
         }
         try {
-            Payload payload = GoJson.decode(ObjectStore.get().read(key), Payload.class);
+            Payload payload = GoJson.decode(objectStore.read(key), Payload.class);
             return payload == null ? Payload.NONE : payload;
         } catch (IOException e) {
             return Payload.NONE;
         }
     }
 
-    static void users(Ctx c) {
+    void users(Ctx c) {
         AiUserSearchRequest request = Requests.bind(c, AiUserSearchRequest.class);
         if (request == null) {
             return;
         }
         Page.Request page = Requests.page(request.pagination);
-        c.json(200, Requests.answer(AiReads.get().users(new Window(AuthContext.projectId(c), request.fromDate, request.toDate),
+        c.json(200, Requests.answer(aiReads.users(new Window(AuthContext.projectId(c), request.fromDate, request.toDate),
                 request.search, page, new SortOrder(request.orderBy, request.sortDirection)), page));
     }
 }

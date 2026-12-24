@@ -1,8 +1,11 @@
 package com.tracewayapp.traceway.profiling;
 
+import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -12,13 +15,17 @@ import java.util.Set;
 import java.util.UUID;
 
 /** The original bytes of native uploads, kept to download or read again. Off unless {@code PROFILE_ARCHIVE_RAW} is true. */
+@Singleton
 public final class ProfileArchive {
     private static final Set<String> TRUE = Set.of("1", "t", "T", "true", "TRUE", "True");
 
+    private final ObjectStore objectStore;
     private final boolean enabled;
 
-    public ProfileArchive(String setting) {
-        this.enabled = TRUE.contains(GoStrings.trimSpace(setting));
+    @Inject
+    public ProfileArchive(ObjectStore objectStore, Config config) {
+        this.objectStore = objectStore;
+        this.enabled = TRUE.contains(GoStrings.trimSpace(config.profileArchiveRaw));
     }
 
     boolean enabled() {
@@ -34,7 +41,7 @@ public final class ProfileArchive {
     void write(String key, byte[] upload) {
         Thread.ofVirtual().name("profile-archive").start(() -> {
             try {
-                ObjectStore.get().write(key, upload);
+                objectStore.write(key, upload);
             } catch (IOException | RuntimeException e) {
                 Log.error("failed to write profile archive (key=" + key + ")", e);
             }

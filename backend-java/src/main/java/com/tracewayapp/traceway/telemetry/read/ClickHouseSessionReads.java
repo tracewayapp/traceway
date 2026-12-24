@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** A session is stored again with every update, so the table is read {@code FINAL}. */
+@Singleton
 public final class ClickHouseSessionReads implements SessionReads {
     private static final long SPAN_MINUTES = SessionEnd.MAX_SPAN.toMinutes();
     private static final int REASONS_PER_PAGE = 2000;
@@ -46,6 +49,13 @@ public final class ClickHouseSessionReads implements SessionReads {
                     s.ended_at > %4$s AND s.ended_at < %4$s + INTERVAL %2$d MINUTE,
                     toDateTime64(assumeNotNull(s.ended_at), 3), %4$s))), %1$d))""".formatted(SessionEnd.MAX_SPAN.toMillis(),
             SessionEnd.IDLE.toMinutes(), START, LAST);
+
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseSessionReads(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
 
     private static Session session(ResultRows row) {
         return new Session(null, row.uuid("id"), row.uuid("project_id"), row.time("started_at"), row.time("ended_at"),
@@ -85,9 +95,9 @@ public final class ClickHouseSessionReads implements SessionReads {
     @Override
     public Page<Session> list(Window window, String search, List<AttributeFilter> filters, Page.Request page, SortOrder order) {
         Sql where = matching(window, search, filters);
-        long total = ClickHouseSql.number(Sql.of("SELECT count() FROM sessions FINAL WHERE ").add(where));
+        long total = clickHouseSql.number(Sql.of("SELECT count() FROM sessions FINAL WHERE ").add(where));
         Instant now = Instant.now();
-        return new Page<>(ClickHouseSql.listOrNull(Sql.of("""
+        return new Page<>(clickHouseSql.listOrNull(Sql.of("""
                 SELECT s.id AS id, s.project_id AS project_id, s.started_at AS started_at, s.ended_at AS ended_at,
                     s.duration AS duration, s.client_ip AS client_ip, s.attributes AS attributes, s.app_version AS app_version,
                     s.server_name AS server_name, s.trace_id AS trace_id, a.last_activity AS last_activity,
@@ -102,7 +112,7 @@ public final class ClickHouseSessionReads implements SessionReads {
 
     @Override
     public Optional<Session> find(UUID projectId, UUID id, Instant startedAt) {
-        Session session = ClickHouseSql.first(Sql.of("SELECT " + COLUMNS + " FROM sessions FINAL WHERE project_id = ? AND id = ?",
+        Session session = clickHouseSql.first(Sql.of("SELECT " + COLUMNS + " FROM sessions FINAL WHERE project_id = ? AND id = ?",
                 projectId, id).addIf(startedAt != null, " AND started_at >= ? AND started_at <= ?",
                 startedAt == null ? null : startedAt.minus(Window.TRACE), startedAt == null ? null : startedAt.plus(Window.TRACE))
                 .add(" LIMIT 1"), ClickHouseSessionReads::session);
@@ -110,7 +120,7 @@ public final class ClickHouseSessionReads implements SessionReads {
             return Optional.empty();
         }
         // The greatest time of no segments is the epoch, not NULL, so the segments are counted.
-        SessionEnd.Activity activity = ClickHouseSql.first(Sql.of("""
+        SessionEnd.Activity activity = clickHouseSql.first(Sql.of("""
                 SELECT count() AS segments, max(coalesce(ended_at, toDateTime64(recorded_at, 3))) AS last_activity,
                     maxIfOrNull(coalesce(ended_at, toDateTime64(recorded_at, 3)),
                         coalesce(ended_at, toDateTime64(recorded_at, 3)) <= ?) AS span_activity,
@@ -123,14 +133,14 @@ public final class ClickHouseSessionReads implements SessionReads {
 
     @Override
     public List<SessionRecording> recordingOfException(UUID projectId, UUID exceptionId) {
-        return ExceptionRecording.segments(ClickHouseSql.list(Sql.of("SELECT " + RECORDING_COLUMNS + " FROM session_recordings"
+        return ExceptionRecording.segments(clickHouseSql.list(Sql.of("SELECT " + RECORDING_COLUMNS + " FROM session_recordings"
                 + " WHERE project_id = ? AND exception_id = ? ORDER BY recorded_at DESC LIMIT ?", projectId, exceptionId,
                 ExceptionRecording.ROW_LIMIT), ClickHouseSessionReads::recording));
     }
 
     @Override
     public List<SessionRecording> recordingOfSession(UUID projectId, UUID sessionId, Instant startedAt) {
-        return ClickHouseSql.list(Sql.of("SELECT " + RECORDING_COLUMNS + " FROM session_recordings WHERE project_id = ?"
+        return clickHouseSql.list(Sql.of("SELECT " + RECORDING_COLUMNS + " FROM session_recordings WHERE project_id = ?"
                 + " AND session_id = ?", projectId, sessionId).add(Window.around(startedAt, Window.TRACE))
                 .add(" ORDER BY segment_index ASC, recorded_at ASC"), ClickHouseSessionReads::recording);
     }
@@ -141,7 +151,7 @@ public final class ClickHouseSessionReads implements SessionReads {
         if (sessionIds.isEmpty()) {
             return reasons;
         }
-        return ClickHouseSql.read(Sql.of("""
+        return clickHouseSql.read(Sql.of("""
                 SELECT session_id, trigger_id, revision, min(name) AS first_name, min(sequence) AS first_sequence,
                     min(fired_at) AS fired
                 FROM session_recording_reasons WHERE project_id = ? AND session_id IN (?)
@@ -157,7 +167,7 @@ public final class ClickHouseSessionReads implements SessionReads {
 
     @Override
     public List<RecordingReason> reasons(UUID projectId) {
-        return ClickHouseSql.list(Sql.of("SELECT trigger_id, name, sequence, revision, max(fired_at) AS fired"
+        return clickHouseSql.list(Sql.of("SELECT trigger_id, name, sequence, revision, max(fired_at) AS fired"
                 + " FROM session_recording_reasons WHERE project_id = ? GROUP BY trigger_id, name, sequence, revision"
                 + " ORDER BY fired DESC LIMIT " + KNOWN_REASONS, projectId), row -> reason(row, "name", "sequence"));
     }

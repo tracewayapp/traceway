@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.monitors;
 
+import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
@@ -9,6 +10,8 @@ import com.tracewayapp.traceway.monitors.model.SyntheticRunner;
 import com.tracewayapp.traceway.monitors.store.SyntheticRunnerRepository;
 import com.tracewayapp.traceway.util.GoBytes;
 import com.tracewayapp.traceway.util.GoQuote;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Admits remote browser runners. They are part of the operator's own infrastructure and share one secret; the name a
  * runner reports registers it, at most once a minute, and is what its claims are kept under.
  */
+@Singleton
 public final class RunnerAuth implements Handler {
     public static final String NAME_HEADER = "X-Traceway-Runner-Name";
     public static final String VERSION_HEADER = "X-Traceway-Runner-Version";
@@ -30,11 +34,16 @@ public final class RunnerAuth implements Handler {
 
     private record Seen(SyntheticRunner runner, Instant at) {}
 
+    private final Db db;
+    private final SyntheticRunnerRepository syntheticRunnerRepository;
     private final byte[] secret;
     private final Map<String, Seen> seen = new ConcurrentHashMap<>();
 
-    public RunnerAuth(String secret) {
-        this.secret = secret.getBytes(StandardCharsets.UTF_8);
+    @Inject
+    public RunnerAuth(Db db, SyntheticRunnerRepository syntheticRunnerRepository, Config config) {
+        this.db = db;
+        this.syntheticRunnerRepository = syntheticRunnerRepository;
+        this.secret = config.syntheticsRunnerSecret.getBytes(StandardCharsets.UTF_8);
     }
 
     public static SyntheticRunner runner(Ctx c) {
@@ -67,7 +76,7 @@ public final class RunnerAuth implements Handler {
             return known.runner();
         }
         try {
-            SyntheticRunner runner = Db.transaction(tx -> SyntheticRunnerRepository.get().upsertSeen(tx, name, version, now));
+            SyntheticRunner runner = db.transaction(tx -> syntheticRunnerRepository.upsertSeen(tx, name, version, now));
             seen.put(name, new Seen(runner, now));
             return runner;
         } catch (RuntimeException e) {

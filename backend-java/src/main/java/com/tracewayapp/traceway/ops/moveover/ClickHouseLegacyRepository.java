@@ -7,6 +7,8 @@ import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.model.Task;
 import com.tracewayapp.traceway.telemetry.read.ClickHouseSql;
 import com.tracewayapp.traceway.telemetry.read.Sql;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -20,8 +22,16 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+@Singleton
 public final class ClickHouseLegacyRepository implements LegacyRepository {
     private static final int IDS_PER_QUERY = 1000;
+
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseLegacyRepository(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
 
     @Override
     public List<Endpoint> findEndpoints(Page page) {
@@ -53,11 +63,11 @@ public final class ClickHouseLegacyRepository implements LegacyRepository {
     }
 
     /** NULL has no place in an order, so a page is ordered by the text of the whole row. */
-    private static <T> List<T> read(LegacyTable table, Page page, ClickHouseSql.Mapper<T> mapper) {
+    private <T> List<T> read(LegacyTable table, Page page, ClickHouseSql.Mapper<T> mapper) {
         Sql sql = in(table.columns(), table.source(), page.slice())
                 .addIf(page.offset() != null, " ORDER BY toJSONString(tuple(" + table.columns() + "))")
                 .add(" LIMIT ?", page.limit()).addIf(page.offset() != null, " OFFSET ?", page.offset());
-        return ClickHouseSql.list(sql, mapper);
+        return clickHouseSql.list(sql, mapper);
     }
 
     @Override
@@ -71,13 +81,13 @@ public final class ClickHouseLegacyRepository implements LegacyRepository {
         return owners;
     }
 
-    private static <T> List<T> byIds(LegacyTable table, List<UUID> ids, Slice slice, ClickHouseSql.Mapper<T> mapper) {
-        return ClickHouseSql.list(in(table.columns(), table.source(), slice).add(" AND id IN (?)", ids), mapper);
+    private <T> List<T> byIds(LegacyTable table, List<UUID> ids, Slice slice, ClickHouseSql.Mapper<T> mapper) {
+        return clickHouseSql.list(in(table.columns(), table.source(), slice).add(" AND id IN (?)", ids), mapper);
     }
 
     @Override
     public Optional<Slice> findBounds(LegacyTable table) {
-        return Optional.ofNullable(ClickHouseSql.first(Sql.of("SELECT count() AS stored, toDateTime64(min(recorded_at), 3, 'UTC')"
+        return Optional.ofNullable(clickHouseSql.first(Sql.of("SELECT count() AS stored, toDateTime64(min(recorded_at), 3, 'UTC')"
                 + " AS oldest, toDateTime64(max(recorded_at), 3, 'UTC') AS newest FROM " + table.source()),
                 row -> row.number("stored") == 0 ? null : new Slice(row.time("oldest"), row.time("newest"))));
     }
@@ -85,7 +95,7 @@ public final class ClickHouseLegacyRepository implements LegacyRepository {
     @Override
     public Set<MovedRow> findMovedRows(LegacyTable table, Collection<UUID> ids, Slice slice) {
         Set<MovedRow> moved = new HashSet<>();
-        inChunks(ids, chunk -> moved.addAll(ClickHouseSql.list(
+        inChunks(ids, chunk -> moved.addAll(clickHouseSql.list(
                 in("project_id, id, trace_id, span_id, recorded_at", table.target(), slice).add(" AND id IN (?)", chunk),
                 row -> new MovedRow(row.uuid("project_id"), row.uuid("id"), row.text("trace_id"), row.text("span_id"),
                         row.time("recorded_at")))));
@@ -95,7 +105,7 @@ public final class ClickHouseLegacyRepository implements LegacyRepository {
     @Override
     public Set<MovedSpan> findMovedSpans(Collection<String> traceIds, Slice slice) {
         Set<MovedSpan> moved = new HashSet<>();
-        inChunks(traceIds, chunk -> moved.addAll(ClickHouseSql.list(
+        inChunks(traceIds, chunk -> moved.addAll(clickHouseSql.list(
                 in("project_id, trace_id, span_id", LegacyTable.SPANS.target(), slice).add(" AND trace_id IN (?)", chunk),
                 row -> new MovedSpan(row.uuid("project_id"), row.text("trace_id"), row.text("span_id")))));
         return moved;

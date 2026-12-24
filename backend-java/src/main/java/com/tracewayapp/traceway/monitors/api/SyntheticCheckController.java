@@ -1,17 +1,17 @@
 package com.tracewayapp.traceway.monitors.api;
 
-import com.tracewayapp.traceway.http.HttpException;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.tracewayapp.traceway.alerting.NotificationRuleRepository;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.auth.BearerIdentity;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.monitors.CheckLimit;
 import com.tracewayapp.traceway.monitors.engine.Synthetics;
-import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings.BrowserMode;
+import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings;
 import com.tracewayapp.traceway.monitors.model.CheckResult;
 import com.tracewayapp.traceway.monitors.model.CheckRun;
 import com.tracewayapp.traceway.monitors.model.CheckStatus;
@@ -27,6 +27,8 @@ import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.util.Pagination;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.io.IOException;
@@ -37,6 +39,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /** Monitors: their settings, their results and the files failed browser runs leave. */
+@Singleton
 public final class SyntheticCheckController {
     private static final String BROWSER_MODE_OFF = "This instance is not running in a mode that can execute browser checks. "
             + "An operator needs to enable SYNTHETICS_BROWSER_MODE=embedded (the :browser image) or connect a runner fleet with "
@@ -46,10 +49,34 @@ public final class SyntheticCheckController {
     private static final Set<String> RESULT_FILTERS = Set.of("", CheckStatus.UP, CheckStatus.DOWN, CheckStatus.MISSED);
     private static final int RECENT_INCIDENTS = 20;
 
+    private final SyntheticCheckRepository syntheticCheckRepository;
+    private final CheckResultRepository checkResultRepository;
+    private final ProjectRepository projectRepository;
+    private final CheckLimit checkLimit;
+    private final IncidentViews incidentViews;
+    private final CheckIncidentRepository checkIncidentRepository;
+    private final CheckRunRepository checkRunRepository;
+    private final NotificationRuleRepository notificationRuleRepository;
+    private final ObjectStore objectStore;
+    private final Pager pager;
     private final Synthetics synthetics;
     private final CheckValidation validation;
 
-    public SyntheticCheckController(Synthetics synthetics) {
+    @Inject
+    public SyntheticCheckController(SyntheticCheckRepository syntheticCheckRepository,
+            CheckResultRepository checkResultRepository, ProjectRepository projectRepository, CheckLimit checkLimit,
+            IncidentViews incidentViews, CheckIncidentRepository checkIncidentRepository, CheckRunRepository checkRunRepository,
+            NotificationRuleRepository notificationRuleRepository, ObjectStore objectStore, Pager pager, Synthetics synthetics) {
+        this.syntheticCheckRepository = syntheticCheckRepository;
+        this.checkResultRepository = checkResultRepository;
+        this.projectRepository = projectRepository;
+        this.checkLimit = checkLimit;
+        this.incidentViews = incidentViews;
+        this.checkIncidentRepository = checkIncidentRepository;
+        this.checkRunRepository = checkRunRepository;
+        this.notificationRuleRepository = notificationRuleRepository;
+        this.objectStore = objectStore;
+        this.pager = pager;
         this.synthetics = synthetics;
         this.validation = new CheckValidation(synthetics.settings().allowPrivateTargets());
     }
@@ -77,16 +104,16 @@ public final class SyntheticCheckController {
     // ---- settings --------------------------------------------------------------------------------------------
 
     public void list(Ctx c) {
-        c.json(200, Map.of("checks", SyntheticCheckRepository.get().findByProject(Db.tx(c), AuthContext.projectId(c))));
+        c.json(200, Map.of("checks", syntheticCheckRepository.findByProject(Db.tx(c), AuthContext.projectId(c))));
     }
 
     public void overview(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         RangeRequest request = Requests.body(c, RangeRequest.class);
         Requests.Range range = Requests.Range.of(request.fromDate(), request.toDate());
-        List<SyntheticCheck> checks = SyntheticCheckRepository.get().findByProject(Db.tx(c), projectId);
+        List<SyntheticCheck> checks = syntheticCheckRepository.findByProject(Db.tx(c), projectId);
         Map<Integer, CheckResult.Aggregates> aggregates =
-                CheckResultRepository.get().aggregatesByProject(projectId, range.from(), range.to());
+                checkResultRepository.aggregatesByProject(projectId, range.from(), range.to());
         c.json(200, Map.of("checks", checks.stream().map(check -> new CheckOverview(check, aggregates.get(check.id()))).toList()));
     }
 
@@ -105,16 +132,16 @@ public final class SyntheticCheckController {
         SyntheticCheck check = new SyntheticCheck(0, projectId, request.name(), type, !Boolean.FALSE.equals(request.enabled()),
                 request.intervalSeconds(), request.timeoutSeconds(), request.config(), request.failureThreshold(),
                 CheckStatus.UNKNOWN, 0, null, null, now, now, now);
-        c.json(201, check.withId(SyntheticCheckRepository.get().create(tx, check)));
+        c.json(201, check.withId(syntheticCheckRepository.create(tx, check)));
     }
 
-    private static void checkLimit(Handle tx, UUID projectId) throws Exception {
-        Integer organizationId = ProjectRepository.get().findById(tx, projectId).map(Project::organizationId).orElse(null);
+    private void checkLimit(Handle tx, UUID projectId) throws Exception {
+        Integer organizationId = projectRepository.findById(tx, projectId).map(Project::organizationId).orElse(null);
         if (organizationId == null) {
             return;
         }
         try {
-            CheckLimit.Hook.get().check(tx, organizationId);
+            checkLimit.check(tx, organizationId);
         } catch (ProjectHooks.LimitExceededException e) {
             throw HttpException.invalid(e.getMessage());
         }
@@ -140,7 +167,7 @@ public final class SyntheticCheckController {
         Handle tx = Db.tx(c);
         SyntheticCheck check = find(tx, id, projectId);
         c.json(200, Map.of("check", check,
-                "incidents", IncidentViews.ofCheck(tx, CheckIncidentRepository.get().findRecentByCheck(tx, id, RECENT_INCIDENTS))));
+                "incidents", incidentViews.ofCheck(tx, checkIncidentRepository.findRecentByCheck(tx, id, RECENT_INCIDENTS))));
     }
 
     public void update(Ctx c) {
@@ -148,7 +175,7 @@ public final class SyntheticCheckController {
         int id = checkId(c);
         CheckRequest request = Requests.body(c, CheckRequest.class);
         Handle tx = Db.tx(c);
-        SyntheticCheck saved = SyntheticCheckRepository.get().findByIdForUpdate(tx, id)
+        SyntheticCheck saved = syntheticCheckRepository.findByIdForUpdate(tx, id)
                 .filter(check -> check.projectId().equals(projectId)).orElseThrow(SyntheticCheckController::notFound);
         // The type is fixed: configuration, queued runs and the history all depend on it.
         if (request.config() != null) {
@@ -163,9 +190,9 @@ public final class SyntheticCheckController {
         SyntheticCheck check = new SyntheticCheck(id, projectId, request.name(), saved.checkType(), enabled, request.intervalSeconds(),
                 request.timeoutSeconds(), config, request.failureThreshold(), saved.currentStatus(), saved.consecutiveFailures(),
                 saved.lastRunAt(), saved.lastStateChangeAt(), now, saved.createdAt(), now);
-        SyntheticCheckRepository.get().update(tx, check);
+        syntheticCheckRepository.update(tx, check);
         if (saved.enabled() && !enabled) {
-            CheckRunRepository.get().pauseCheck(tx, id);
+            checkRunRepository.pauseCheck(tx, id);
         }
         c.json(200, check);
     }
@@ -176,10 +203,10 @@ public final class SyntheticCheckController {
         Handle tx = Db.tx(c);
         find(tx, id, projectId);
         // Runs and incidents go with the check, but a page one of its alerts opened would stay open forever.
-        NotificationRuleRepository.get().findByProjectWithChannel(tx, projectId).stream()
+        notificationRuleRepository.findByProjectWithChannel(tx, projectId).stream()
                 .filter(rule -> rule.ruleType().equals("check_down"))
-                .forEach(rule -> Pager.resolveRulePage(tx, rule.id(), "check:" + id));
-        SyntheticCheckRepository.get().delete(tx, id, projectId);
+                .forEach(rule -> pager.resolveRulePage(tx, rule.id(), "check:" + id));
+        syntheticCheckRepository.delete(tx, id, projectId);
         c.json(200, Map.of("deleted", true));
     }
 
@@ -190,18 +217,18 @@ public final class SyntheticCheckController {
         SyntheticCheck check = find(tx, id, projectId);
         // Nobody would claim the run, and it would end as a missed result.
         refuseWithoutBrowserMode(check.checkType());
-        if (CheckRunRepository.get().hasPendingForCheck(tx, id)) {
+        if (checkRunRepository.hasPendingForCheck(tx, id)) {
             throw HttpException.invalid("A run for this check is already queued.");
         }
         Instant now = Instant.now();
-        CheckRunRepository.get().enqueue(tx,
+        checkRunRepository.enqueue(tx,
                 CheckRun.queued(check, now, SyntheticsSettings.runExpiry(now, check.intervalSeconds()), now));
         Db.onCommit(c, synthetics::wake);
         c.json(200, Map.of("queued", true));
     }
 
     public void openCount(Ctx c) {
-        c.json(200, Map.of("count", SyntheticCheckRepository.get().countDownByProject(Db.tx(c), AuthContext.projectId(c))));
+        c.json(200, Map.of("count", syntheticCheckRepository.countDownByProject(Db.tx(c), AuthContext.projectId(c))));
     }
 
     // ---- results ---------------------------------------------------------------------------------------------
@@ -216,7 +243,7 @@ public final class SyntheticCheckController {
         }
         long page = request.pagination().page();
         int pageSize = request.pagination().pageSize();
-        CheckResultRepository.Page found = CheckResultRepository.get()
+        CheckResultRepository.Page found = checkResultRepository
                 .findByCheck(projectId, id, range.from(), range.to(), request.status(), Math.clamp(page, 1, Integer.MAX_VALUE), pageSize);
         c.json(200, new Pagination.Response<>(found.entries(), Pagination.of(page, pageSize, found.total())));
     }
@@ -227,7 +254,7 @@ public final class SyntheticCheckController {
         SeriesRequest request = Requests.body(c, SeriesRequest.class);
         Requests.Range range = Requests.Range.of(request.fromDate(), request.toDate());
         int interval = request.intervalMinutes() < 1 ? 5 : Math.min(request.intervalMinutes(), 1440);
-        c.json(200, Map.of("series", CheckResultRepository.get().seriesByCheck(projectId, id, range.from(), range.to(), interval)));
+        c.json(200, Map.of("series", checkResultRepository.seriesByCheck(projectId, id, range.from(), range.to(), interval)));
     }
 
     public void screenshot(Ctx c) {
@@ -239,13 +266,13 @@ public final class SyntheticCheckController {
     }
 
     /** A stored file of a failed run. The key has to lie under the caller's own project. */
-    private static byte[] file(Ctx c, String suffix, String invalid, String missing) {
+    private byte[] file(Ctx c, String suffix, String invalid, String missing) {
         String key = c.query("key");
         if (!key.startsWith("synthetics/" + AuthContext.projectId(c) + "/") || key.contains("..") || !key.endsWith(suffix)) {
             throw HttpException.badRequest(invalid);
         }
         try {
-            return ObjectStore.get().read(key);
+            return objectStore.read(key);
         } catch (IOException e) {
             throw HttpException.notFound(missing);
         }
@@ -257,8 +284,8 @@ public final class SyntheticCheckController {
         return Requests.id(c, "id", "Invalid check id");
     }
 
-    private static SyntheticCheck find(Handle tx, int id, UUID projectId) {
-        return SyntheticCheckRepository.get().findByIdForProject(tx, id, projectId).orElseThrow(SyntheticCheckController::notFound);
+    private SyntheticCheck find(Handle tx, int id, UUID projectId) {
+        return syntheticCheckRepository.findByIdForProject(tx, id, projectId).orElseThrow(SyntheticCheckController::notFound);
     }
 
     private static HttpException notFound() {

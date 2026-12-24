@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.monitors.store;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.monitors.model.CheckIncident;
 import com.tracewayapp.traceway.monitors.model.OrgIncident;
 import org.jdbi.v3.core.Handle;
@@ -11,10 +10,6 @@ import java.util.Optional;
 
 /** {@code check_incidents}: outages opened by monitors, and those recorded by hand on a status page. */
 public interface CheckIncidentRepository {
-    static CheckIncidentRepository get() {
-        return Repositories.get(CheckIncidentRepository.class);
-    }
-
     int open(Handle tx, CheckIncident incident);
 
     Optional<CheckIncident> findOpenByCheck(Handle tx, int checkId);

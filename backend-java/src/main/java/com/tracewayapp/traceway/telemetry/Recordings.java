@@ -9,6 +9,8 @@ import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
 import com.tracewayapp.traceway.telemetry.read.SessionReads;
 import com.tracewayapp.traceway.telemetry.read.TelemetryReadException;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
@@ -26,8 +28,16 @@ import java.util.stream.Stream;
  * Session replays, put together from the segments the SDKs uploaded. The events, log lines and actions stay the text they
  * arrived as; only items that are objects are kept, since the player reads every item as one.
  */
+@Singleton
 final class Recordings {
-    private Recordings() {}
+    private final SessionReads sessionReads;
+    private final ObjectStore objectStore;
+
+    @Inject
+    Recordings(SessionReads sessionReads, ObjectStore objectStore) {
+        this.sessionReads = sessionReads;
+        this.objectStore = objectStore;
+    }
 
     /**
      * What the player gets.
@@ -54,7 +64,7 @@ final class Recordings {
     private static final String VIDEO = "flutter_video";
 
     /** The segments in their order, read a window at a time so that memory stays within the byte cap plus one window. */
-    static Recording of(List<SessionRecording> segments, Limits limits) {
+    Recording of(List<SessionRecording> segments, Limits limits) {
         List<RawJson> events = new ArrayList<>();
         List<RawJson> logs = new ArrayList<>();
         List<RawJson> actions = new ArrayList<>();
@@ -91,10 +101,10 @@ final class Recordings {
     }
 
     /** The recording of an exception, null when it has none that can be read. */
-    static Recording ofException(UUID projectId, UUID exceptionId) {
+    Recording ofException(UUID projectId, UUID exceptionId) {
         List<SessionRecording> segments;
         try {
-            segments = SessionReads.get().recordingOfException(projectId, exceptionId);
+            segments = sessionReads.recordingOfException(projectId, exceptionId);
         } catch (TelemetryReadException e) {
             Log.error("failed to load the session recording of exception " + exceptionId, e);
             return null;
@@ -107,12 +117,12 @@ final class Recordings {
     }
 
     /** One stored file as it was uploaded. The oldest hold only the array of events. */
-    private static Recording clip(String key) {
+    private Recording clip(String key) {
         if (key.isEmpty()) {
             return null;
         }
         try {
-            String text = new String(ObjectStore.get().read(key), StandardCharsets.UTF_8);
+            String text = new String(objectStore.read(key), StandardCharsets.UTF_8);
             return decode(text.stripLeading().startsWith("[") ? "{\"events\":" + text + "}" : text);
         } catch (IOException e) {
             Log.error("failed to read session recording (key=" + key + ")", e);
@@ -143,16 +153,16 @@ final class Recordings {
     }
 
     /** The segments that could be read. */
-    private static List<Segment> read(List<SessionRecording> segments) {
+    private List<Segment> read(List<SessionRecording> segments) {
         try (ExecutorService readers = Executors.newVirtualThreadPerTaskExecutor()) {
             return segments.stream().map(segment -> CompletableFuture.supplyAsync(() -> read(segment.filePath()), readers)).toList()
                     .stream().map(CompletableFuture::join).filter(Objects::nonNull).toList();
         }
     }
 
-    private static Segment read(String key) {
+    private Segment read(String key) {
         try {
-            byte[] file = ObjectStore.get().read(key);
+            byte[] file = objectStore.read(key);
             Recording content = decode(new String(file, StandardCharsets.UTF_8));
             return new Segment(file.length, new Recording(timed(content), content.logs, content.actions, content.startedAt,
                     content.endedAt, false));

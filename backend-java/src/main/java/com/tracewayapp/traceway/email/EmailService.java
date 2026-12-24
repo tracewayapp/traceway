@@ -3,9 +3,9 @@ package com.tracewayapp.traceway.email;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.ResourceFiles;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * {@code services/email.service.go}: the one way mail leaves the process. Renders a template from
@@ -31,16 +33,20 @@ import java.util.concurrent.ConcurrentHashMap;
  * quoted-printable) and talks SMTP (STARTTLS when offered, AUTH PLAIN when SMTP_USERNAME is set). With SMTP_ENABLED
  * off it logs the plain text instead.
  */
+@Singleton
 public final class EmailService {
-    private EmailService() {}
-
     public static final String COLOR_CRITICAL = "#cf222e";
     public static final String COLOR_WARNING = "#9a6700";
     public static final String COLOR_INFO = "#0969da";
     static final int SMTP_TIMEOUT_MS = 10_000;
 
-    private static volatile Config config;
-    private static final Map<String, GoTemplate> TEMPLATES = new ConcurrentHashMap<>();
+    private final Config config;
+    private final Map<String, GoTemplate> templates = new ConcurrentHashMap<>();
+
+    @Inject
+    EmailService(Config config) {
+        this.config = config;
+    }
 
     /**
      * {@code services.Email}. {@code data} is the template's payload ({@code {{.Data.X}}}); {@code text} the
@@ -54,8 +60,8 @@ public final class EmailService {
         }
     }
 
-    public static void init(Config cfg) {
-        config = cfg;
+    /** Says at the start whether emails leave the process. */
+    public void announce() {
         if (enabled()) {
             Log.logf("Email service initialized with SMTP");
         } else {
@@ -63,22 +69,22 @@ public final class EmailService {
         }
     }
 
-    public static boolean enabled() {
-        return config != null && config.smtpEnabled.equals("true");
+    public boolean enabled() {
+        return config.smtpEnabled.equals("true");
     }
 
     /** The origin links in emails point at: APP_BASE_URL, or the Vite dev origin. Never the request's host. */
-    public static String baseUrl() {
+    public String baseUrl() {
         return config.publicBaseUrlOrDev();
     }
 
     /** Adds or replaces a template ({@code RegisterEmailTemplates}). */
-    public static void registerTemplate(String name, String source) {
-        TEMPLATES.put(name, GoTemplate.parse(source));
+    public void registerTemplate(String name, String source) {
+        templates.put(name, GoTemplate.parse(source));
     }
 
-    static GoTemplate template(String name) {
-        return TEMPLATES.computeIfAbsent(name, n -> {
+    GoTemplate template(String name) {
+        return templates.computeIfAbsent(name, n -> {
             byte[] data = ResourceFiles.read("emailtemplates/" + n + ".gohtml");
             if (data == null) {
                 throw new IllegalArgumentException("failed to render email template \"" + n + "\": no such template");
@@ -88,7 +94,7 @@ public final class EmailService {
     }
 
     /** {@code RenderEmail}: the HTML part. */
-    public static String render(Email email) {
+    public String render(Email email) {
         Email e = email.logoUrl().isEmpty()
                 ? new Email(email.to(), email.subject(), email.text(), email.template(), email.data(), email.replyTo(),
                 email.title(), email.badge(), email.badgeColor(), email.url(), email.footer(), baseUrl() + "/traceway-mark.png")
@@ -101,7 +107,7 @@ public final class EmailService {
     }
 
     /** {@code SendEmail}. */
-    public static void send(Email email) throws IOException {
+    public void send(Email email) throws IOException {
         if (email.to().isEmpty()) {
             throw new IOException("no recipients");
         }
@@ -149,7 +155,7 @@ public final class EmailService {
         return HexFormat.of().formatHex(b);
     }
 
-    static void smtp(String from, List<String> to, byte[] message) throws IOException {
+    void smtp(String from, List<String> to, byte[] message) throws IOException {
         String host = config.smtpHost;
         int port = Integer.parseInt(config.smtpPort.isEmpty() ? "587" : config.smtpPort);
         Socket socket = new Socket();

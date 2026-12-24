@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.symbolication.upload;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
@@ -23,20 +24,21 @@ class SourceMapFlatteningTest {
 
     private final UUID project = UUID.randomUUID();
     private final String prefix = "sourcemaps/" + project + "/";
+    private Db db;
     private ObservedStore store;
 
     @BeforeEach
     void open(@TempDir Path directory) throws Exception {
-        Db.init(new Config(Storage.SQLITE, name -> name.equals("SQLITE_PATH") ? directory.resolve("traceway.db").toString() : ""));
-        Db.migrate();
-        Db.transaction(tx -> tx.createUpdate("INSERT INTO projects (id, name, token, framework, created_at) VALUES (:id, 'web', 't', 'react', :now)")
+        db = Db.open(new Config(Storage.SQLITE, name -> name.equals("SQLITE_PATH") ? directory.resolve("traceway.db").toString() : ""));
+        db.migrate();
+        db.transaction(tx -> tx.createUpdate("INSERT INTO projects (id, name, token, framework, created_at) VALUES (:id, 'web', 't', 'react', :now)")
                 .bind("id", project).bind("now", NOW).execute());
         store = new ObservedStore(directory.resolve("storage"), 0);
     }
 
     private void upload(String version, String fileName, String content, Instant at) throws Exception {
         String key = prefix + version + "/" + fileName;
-        Db.transaction(tx -> tx.createUpdate("INSERT INTO source_maps (project_id, version, file_name, storage_key, file_size, uploaded_at) "
+        db.transaction(tx -> tx.createUpdate("INSERT INTO source_maps (project_id, version, file_name, storage_key, file_size, uploaded_at) "
                         + "VALUES (:project_id, :version, :file_name, :key, :size, :at)")
                 .bind("project_id", project).bind("version", version).bind("file_name", fileName).bind("key", key)
                 .bind("size", content.length()).bind("at", at).execute());
@@ -46,11 +48,11 @@ class SourceMapFlatteningTest {
     }
 
     private void run() {
-        new SourceMapFlattening(new SqlSourceMapRepository(), store).run();
+        Parts.of(db).with(ObjectStore.class, store).get(SourceMapFlattening.class).run();
     }
 
-    private static int migrations() {
-        return Db.transaction(tx -> tx.createQuery("SELECT COUNT(*) FROM source_map_flatten_migrations").mapTo(Integer.class).one());
+    private int migrations() {
+        return db.transaction(tx -> tx.createQuery("SELECT COUNT(*) FROM source_map_flatten_migrations").mapTo(Integer.class).one());
     }
 
     @Test

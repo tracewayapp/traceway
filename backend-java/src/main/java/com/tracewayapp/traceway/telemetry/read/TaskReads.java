@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.model.Task;
 import java.time.Instant;
 import java.util.List;
@@ -9,10 +8,6 @@ import java.util.UUID;
 
 /** The reads over tasks_v2. */
 public interface TaskReads {
-    static TaskReads get() {
-        return Repositories.get(TaskReads.class);
-    }
-
     record Stats(String taskName, long count, long p50Duration, long p95Duration, long avgDuration, Instant lastSeen,
                  boolean hasRoot, boolean hasNonRoot) {}
 

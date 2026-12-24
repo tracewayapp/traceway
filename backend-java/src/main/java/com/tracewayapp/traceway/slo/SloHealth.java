@@ -21,8 +21,8 @@ public record SloHealth(long computedTotal, long errorsTotal, long timeoutsTotal
                        int timeouts, int fullSnapshots, int buckets, Slowest slowest) {}
 
     public record Freshness(int enabled, int stale, double maxStalenessSec, int backfillPending) {
-        static Freshness read(Instant now) {
-            return of(Db.transaction(tx -> SloRepository.get().findEnabled(tx)), now);
+        static Freshness read(Db db, SloRepository sloRepository, Instant now) {
+            return of(db.transaction(tx -> sloRepository.findEnabled(tx)), now);
         }
 
         static Freshness of(List<Slo> enabled, Instant now) {

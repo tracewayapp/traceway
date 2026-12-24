@@ -3,17 +3,24 @@ package com.tracewayapp.traceway.oncall;
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.oncall.OncallModels.OncallOverride;
 import com.tracewayapp.traceway.oncall.OncallModels.OncallSchedule;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.jdbi.v3.core.Handle;
 
 /** On-call schedules and their overrides, on SQLite and PostgreSQL. */
+@Singleton
 final class SqlScheduleRepository implements ScheduleRepository {
     private static final String SELECT = "SELECT id, organization_id, team_id, name, description, timezone, definition,"
             + " created_by, created_at, updated_at FROM oncall_schedules ";
     private static final String OVERRIDES = "SELECT id, schedule_id, user_id, start_at, end_at, created_by, created_at"
             + " FROM oncall_overrides ";
+
+    @Inject
+    SqlScheduleRepository() {
+}
 
     @Override
     public Optional<OncallSchedule> findById(Handle tx, int id) {

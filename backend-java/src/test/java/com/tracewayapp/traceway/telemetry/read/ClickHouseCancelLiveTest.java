@@ -17,18 +17,18 @@ class ClickHouseCancelLiveTest {
     @Test
     void aCanceledQueryStopsItsStatement() throws Exception {
         try (ClickHouseSchema database = new ClickHouseSchema()) {
-            assertTimeout(Duration.ofSeconds(30), () -> ReadDeadlineTest.assertCanceled(() -> ClickHouseSql.number(Sql.of(SCAN))));
+            assertTimeout(Duration.ofSeconds(30), () -> ReadDeadlineTest.assertCanceled(() -> database.parts.get(ClickHouseSql.class).number(Sql.of(SCAN))));
             assertFalse(Thread.currentThread().isInterrupted());
             long end = System.nanoTime() + Duration.ofSeconds(20).toNanos();
-            while (running() > 0 && System.nanoTime() < end) {
+            while (running(database) > 0 && System.nanoTime() < end) {
                 LockSupport.parkNanos(100_000_000);
             }
-            assertEquals(0, running());
+            assertEquals(0, running(database));
         }
     }
 
-    private static long running() {
-        return ClickHouseSql.number(Sql.of("SELECT count() FROM system.processes WHERE query LIKE '%sipHash64(number) = 1%'"
+    private static long running(ClickHouseSchema database) {
+        return database.parts.get(ClickHouseSql.class).number(Sql.of("SELECT count() FROM system.processes WHERE query LIKE '%sipHash64(number) = 1%'"
                 + " AND query NOT LIKE '%system.processes%' AND current_database = currentDatabase()"));
     }
 }

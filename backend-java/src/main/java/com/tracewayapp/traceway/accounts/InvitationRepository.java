@@ -3,7 +3,6 @@ package com.tracewayapp.traceway.accounts;
 import com.tracewayapp.traceway.accounts.Models.Invitation;
 import com.tracewayapp.traceway.accounts.Models.InvitationWithInviter;
 import com.tracewayapp.traceway.accounts.Models.PendingInvitation;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -12,10 +11,6 @@ import java.util.Optional;
 
 /** {@code transactional.InvitationRepository}. */
 public interface InvitationRepository {
-    static InvitationRepository get() {
-        return Repositories.get(InvitationRepository.class);
-    }
-
     Invitation create(Handle tx, int organizationId, String email, String role, int invitedBy, Instant expiresAt);
 
     Optional<Invitation> findByToken(Handle tx, String token);

@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.dashboards.backfill;
 import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
 import com.tracewayapp.traceway.dashboards.Definitions;
 import com.tracewayapp.traceway.json.RawJson;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -16,10 +18,18 @@ import org.jdbi.v3.core.Handle;
  * query API had nothing else; the same metric names are distributions now, so a p75 is what the web vitals are defined by. A
  * dashboard nobody edited becomes the current template; in an edited one only the untouched widgets are replaced.
  */
+@Singleton
 final class WebPerformanceDashboards {
     private static final String TEMPLATE = "browser-performance";
     /** Its title changed with its meaning. */
     private static final Map<String, String> RENAMED = Map.of("Poor LCP Page Views", "LCP Ratings");
+
+    private final InstalledCopies installedCopies;
+
+    @Inject
+    WebPerformanceDashboards(InstalledCopies installedCopies) {
+        this.installedCopies = installedCopies;
+    }
 
     private record Original(String widgetType, RawJson config) {}
 
@@ -43,8 +53,6 @@ final class WebPerformanceDashboards {
             bars("Long Tasks by Page", grouped("count", "url.path", "browser.long_task.duration")),
             chart("Page Load (ms)", labelled("avg", "Load event", "browser.page_load.duration") + ","
                     + labelled("avg", "DOM content loaded", "browser.page_load.dom_content_loaded")));
-
-    private WebPerformanceDashboards() {}
 
     private static Map.Entry<String, Original> chart(String title, String sources) {
         return original(title, "line_chart", sources);
@@ -75,8 +83,8 @@ final class WebPerformanceDashboards {
         return average(metric) + "," + labelled("max", maximum, metric);
     }
 
-    static int moveToPercentiles(Handle tx) throws IOException {
-        return InstalledCopies.upgrade(tx, TEMPLATE, template -> installed -> upgrade(installed, template));
+    int moveToPercentiles(Handle tx) throws IOException {
+        return installedCopies.upgrade(tx, TEMPLATE, template -> installed -> upgrade(installed, template));
     }
 
     static List<Widget> upgrade(List<Widget> installed, List<Widget> template) {

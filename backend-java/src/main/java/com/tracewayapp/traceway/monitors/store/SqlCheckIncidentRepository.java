@@ -1,9 +1,11 @@
 package com.tracewayapp.traceway.monitors.store;
 
-import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.db.Like;
+import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.monitors.model.CheckIncident;
 import com.tracewayapp.traceway.monitors.model.OrgIncident;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.SqlStatement;
 
@@ -12,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 
 /** Incidents in SQLite or PostgreSQL. */
+@Singleton
 public final class SqlCheckIncidentRepository implements CheckIncidentRepository {
     private static final String COLUMNS = "i.id, i.check_id, i.project_id, i.status_page_id, i.title, i.started_at, i.resolved_at, i.error_message";
     private static final String JOINS = " FROM check_incidents i LEFT JOIN synthetic_checks c ON c.id = i.check_id "
@@ -21,6 +24,10 @@ public final class SqlCheckIncidentRepository implements CheckIncidentRepository
     private static final String NEWEST_FIRST = " ORDER BY i.started_at DESC, i.id DESC";
     private static final String IN_ORGANIZATION = "(p.organization_id = :organization_id OR sp.organization_id = :organization_id)";
     private static final String ONGOING_SINCE = " AND (i.resolved_at IS NULL OR i.resolved_at >= :since)";
+
+    @Inject
+    SqlCheckIncidentRepository() {
+}
 
     @Override
     public int open(Handle tx, CheckIncident incident) {

@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.store.SpanOwner;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
@@ -27,9 +26,11 @@ class SpanGraphsTest {
     private static final String ROOT = "aaaaaaaaaaaaaaa1";
     private static final String CHILD = "aaaaaaaaaaaaaaa2";
 
+    private SpanGraphs graphs;
+
     /** A store that answers the topology and the attributes with these. */
-    private static void store(Function<List<SpanLookup>, List<Span>> topology, Function<List<String>, Map<String, SpanAttributes>> attributes) {
-        Repositories.register(SpanReads.class, (SpanReads) Proxy.newProxyInstance(SpanReads.class.getClassLoader(),
+    private void store(Function<List<SpanLookup>, List<Span>> topology, Function<List<String>, Map<String, SpanAttributes>> attributes) {
+        graphs = new SpanGraphs((SpanReads) Proxy.newProxyInstance(SpanReads.class.getClassLoader(),
                 new Class<?>[] {SpanReads.class}, (proxy, method, args) -> switch (method.getName()) {
                     case "topology" -> topology.apply(cast(args[0]));
                     case "attributes" -> attributes.apply(List.copyOf(SpanGraphsTest.<Collection<String>>cast(args[1])));
@@ -63,13 +64,13 @@ class SpanGraphsTest {
             return batch.stream().map(one -> span(PROJECT, one.traceId(), one.spanId(), "")).toList();
         }, ids -> Map.of());
         List<SpanLookup> lookups = IntStream.range(0, 101).mapToObj(i -> lookup(PROJECT, "%032x".formatted(i + 1), ROOT)).toList();
-        assertEquals(101, SpanGraphs.under(lookups).size());
+        assertEquals(101, graphs.under(lookups).size());
         assertEquals(List.of(100, 1), batches);
     }
 
-    private static SpanGraph child(Function<List<String>, Map<String, SpanAttributes>> attributes) {
+    private SpanGraph child(Function<List<String>, Map<String, SpanAttributes>> attributes) {
         store(batch -> List.of(span(PROJECT, TRACE, ROOT, ""), span(PROJECT, TRACE, CHILD, ROOT)), attributes);
-        return SpanGraphs.under(lookup(PROJECT, TRACE, ROOT));
+        return graphs.under(lookup(PROJECT, TRACE, ROOT));
     }
 
     @Test
@@ -99,11 +100,11 @@ class SpanGraphsTest {
         store(batch -> {
             throw new DeadlineExceededException(null);
         }, ids -> Map.of());
-        assertEquals(SpanGraph.UNAVAILABLE, SpanGraphs.under(lookup(PROJECT, TRACE, ROOT)));
+        assertEquals(SpanGraph.UNAVAILABLE, graphs.under(lookup(PROJECT, TRACE, ROOT)));
         store(batch -> {
             throw new IllegalStateException("missing column");
         }, ids -> Map.of());
-        assertThrows(IllegalStateException.class, () -> SpanGraphs.under(lookup(PROJECT, TRACE, ROOT)));
+        assertThrows(IllegalStateException.class, () -> graphs.under(lookup(PROJECT, TRACE, ROOT)));
     }
 
     @Test
@@ -111,7 +112,7 @@ class SpanGraphsTest {
         store(batch -> {
             throw new AssertionError("a lookup that names no trace must not read spans");
         }, ids -> Map.of());
-        assertEquals(Map.of(), SpanGraphs.under(List.of(lookup(PROJECT, "", ""), lookup(PROJECT, TRACE, ""))));
+        assertEquals(Map.of(), graphs.under(List.of(lookup(PROJECT, "", ""), lookup(PROJECT, TRACE, ""))));
     }
 
     /** A span whose parent never arrived shows under its trace's own root and nowhere else. */
@@ -123,8 +124,8 @@ class SpanGraphsTest {
                 span(PROJECT, TRACE, "aaaaaaaaaaaaaaa3", "00000000000000ff"),
                 span(PROJECT, otherTrace, "bbbbbbbbbbbbbbb1", "00000000000000fe"),
                 span(other, TRACE, "ccccccccccccccc1", "00000000000000fd")), ids -> Map.of());
-        Map<SpanOwner, SpanGraph> graphs = SpanGraphs.under(List.of(lookup(PROJECT, TRACE, ROOT), lookup(PROJECT, TRACE, CHILD)));
-        assertEquals(List.of(CHILD, "aaaaaaaaaaaaaaa3"), ids(graphs.get(new SpanOwner(PROJECT, TRACE, ROOT))));
-        assertEquals(List.of(), ids(graphs.get(new SpanOwner(PROJECT, TRACE, CHILD))));
+        Map<SpanOwner, SpanGraph> found = this.graphs.under(List.of(lookup(PROJECT, TRACE, ROOT), lookup(PROJECT, TRACE, CHILD)));
+        assertEquals(List.of(CHILD, "aaaaaaaaaaaaaaa3"), ids(found.get(new SpanOwner(PROJECT, TRACE, ROOT))));
+        assertEquals(List.of(), ids(found.get(new SpanOwner(PROJECT, TRACE, CHILD))));
     }
 }

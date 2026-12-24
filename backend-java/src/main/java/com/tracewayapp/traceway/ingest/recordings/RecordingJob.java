@@ -45,7 +45,8 @@ public record RecordingJob(SessionRecording row, byte[] body) {
      *
      * @param exceptionId the stored exception the segment shows, or null
      */
-    public static Optional<RecordingJob> of(Project project, Segment sent, UUID exceptionId, Map<String, String> debugIds) {
+    public static Optional<RecordingJob> of(Symbolicator symbolicator, Project project, Segment sent, UUID exceptionId,
+            Map<String, String> debugIds) {
         UUID sessionId = Uuids.parse(sent.sessionId());
         if (sessionId == null && (exceptionId == null || Uuids.isNil(exceptionId))) {
             return Optional.empty();
@@ -55,7 +56,7 @@ public record RecordingJob(SessionRecording row, byte[] body) {
             return Optional.empty();
         }
         RawJson logs = SourceMapped.isJavaScript(project) && !isEmpty(segment.logs())
-                ? symbolicated(project, segment.logs(), debugIds) : segment.logs();
+                ? symbolicated(symbolicator, project, segment.logs(), debugIds) : segment.logs();
         byte[] body = GoJson.encode(new Stored(segment.exceptionId(), segment.sessionId(), segment.segmentIndex(), segment.events(),
                 logs, segment.actions(), segment.startedAt(), segment.endedAt()));
         String key = sessionId == null ? "recordings/" + project.id() + "/" + exceptionId + ".json"
@@ -85,7 +86,7 @@ public record RecordingJob(SessionRecording row, byte[] body) {
     }
 
     /** Resolves the stack traces that console.error lines print, the way the issue of the same error is resolved. */
-    private static RawJson symbolicated(Project project, RawJson raw, Map<String, String> debugIds) {
+    private static RawJson symbolicated(Symbolicator symbolicator, Project project, RawJson raw, Map<String, String> debugIds) {
         List<Map<String, RawJson>> logs;
         try {
             logs = GoJson.decode(raw.text().getBytes(StandardCharsets.UTF_8), new TypeReference<List<Map<String, RawJson>>>() {});
@@ -102,7 +103,7 @@ public record RecordingJob(SessionRecording row, byte[] body) {
             if (canonical == null) {
                 continue;
             }
-            String resolved = Symbolicator.get().resolveJs(project, canonical, debugIds);
+            String resolved = symbolicator.resolveJs(project, canonical, debugIds);
             if (!resolved.equals(canonical)) {
                 entry.put("message", RawJson.of(resolved));
                 changed = true;

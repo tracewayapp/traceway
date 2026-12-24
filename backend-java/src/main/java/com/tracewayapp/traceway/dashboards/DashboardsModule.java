@@ -4,25 +4,53 @@ import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
-import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.dashboards.backfill.DashboardBackfills;
-import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.http.Router;
-import com.tracewayapp.traceway.metrics.SavedFilterRepository;
-import com.tracewayapp.traceway.metrics.SqlSavedFilterRepository;
 import com.tracewayapp.traceway.middleware.RateLimit;
 import com.tracewayapp.traceway.middleware.Transactional;
 import com.tracewayapp.traceway.projects.ProjectHooks;
-import com.tracewayapp.traceway.slo.Slos;
-import com.tracewayapp.traceway.telemetry.read.ClickHouseHistogramReads;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
-import com.tracewayapp.traceway.telemetry.read.HistogramReads;
+import com.tracewayapp.traceway.slo.SloWorker;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 
 /** Dashboards, their templates and share links, saved filters, the metric reads that fill widgets, and SLOs. */
+@Singleton
 public final class DashboardsModule implements Module {
+    private final SloWorker sloWorker;
+    private final AppAuth appAuth;
+    private final Access access;
+    private final DashboardController dashboardController;
+    private final ProjectHooks projectHooks;
+    private final TemplateInstaller templateInstaller;
+    private final Transactional transactional;
+    private final TemplateController templateController;
+    private final StarController starController;
+    private final EmbedController embedController;
+    private final TransferController transferController;
+    private final WidgetController widgetController;
+    private final DashboardBackfills dashboardBackfills;
+
+    @Inject
+    DashboardsModule(SloWorker sloWorker, AppAuth appAuth, Access access, DashboardController dashboardController,
+            ProjectHooks projectHooks, TemplateInstaller templateInstaller, Transactional transactional,
+            TemplateController templateController, StarController starController, EmbedController embedController,
+            TransferController transferController, WidgetController widgetController, DashboardBackfills dashboardBackfills) {
+        this.sloWorker = sloWorker;
+        this.appAuth = appAuth;
+        this.access = access;
+        this.dashboardController = dashboardController;
+        this.projectHooks = projectHooks;
+        this.templateInstaller = templateInstaller;
+        this.transactional = transactional;
+        this.templateController = templateController;
+        this.starController = starController;
+        this.embedController = embedController;
+        this.transferController = transferController;
+        this.widgetController = widgetController;
+        this.dashboardBackfills = dashboardBackfills;
+    }
+
     @Override
     public String name() {
         return "dashboards";
@@ -30,63 +58,54 @@ public final class DashboardsModule implements Module {
 
     @Override
     public void init(App app) {
-        Repositories.register(DashboardRepository.class, new SqlDashboardRepository());
-        Repositories.register(DashboardTemplateRepository.class, new SqlDashboardTemplateRepository());
-        Repositories.register(SavedFilterRepository.class, new SqlSavedFilterRepository());
-        if (Db.storage() != Storage.PGCH) {
-            Repositories.register(HistogramReads.class, new EmbeddedHistogramReads(EmbeddedDialect.of(Db.storage())));
-        } else {
-            Repositories.register(HistogramReads.class, new ClickHouseHistogramReads());
-        }
-        ProjectHooks.addAfterInsert(TemplateInstaller::ensureBrowserDefault);
-        ProjectHooks.addPopulateDashboards(TemplateInstaller::populateDefaults);
-        Slos.init(app.config());
+        projectHooks.addAfterInsert(templateInstaller::ensureBrowserDefault);
+        projectHooks.addPopulateDashboards(templateInstaller::populateDefaults);
     }
 
     @Override
     public void start(App app) {
-        Slos.start();
+        sloWorker.start();
     }
 
     @Override
     public void stop(App app) {
-        Slos.stop();
+        sloWorker.stop();
     }
 
     @Override
     public void migrated(App app) throws Exception {
-        DashboardBackfills.run();
+        dashboardBackfills.run();
     }
 
     @Override
     public void routes(App app, Router.Group api, Router.Group root) {
-        api.get("/dashboards", AppAuth::authenticate, Access::requireProject, Transactional::handle, DashboardController::list);
-        api.post("/dashboards", AppAuth::authenticate, Transactional::handle, DashboardController::create);
-        api.get("/dashboards/library", AppAuth::authenticate, Transactional::handle, DashboardController::library);
-        api.post("/dashboards/populate-defaults", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, TemplateController::populateDefaults);
-        api.get("/dashboards/starred", AppAuth::authenticate, Access::requireProject, Transactional::handle, StarController::list);
-        api.put("/dashboards/reorder", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, DashboardController::reorder);
-        api.post("/dashboards/:id/embed-token", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, EmbedController::createToken);
-        api.get("/embedded-dashboards/:uuid", RateLimit.perIp(60, Duration.ofMinutes(1)), EmbedController::dashboard);
-        api.get("/embedded-dashboards/:uuid/widgets/:wid", RateLimit.perIp(600, Duration.ofMinutes(1)), EmbedController::widget);
-        api.get("/dashboards/:id", AppAuth::authenticate, Transactional::handle, DashboardController::get);
-        api.put("/dashboards/:id", AppAuth::authenticate, Transactional::handle, DashboardController::update);
-        api.delete("/dashboards/:id", AppAuth::authenticate, Transactional::handle, DashboardController::delete);
-        api.get("/dashboards/export", AppAuth::authenticate, Transactional::handle, TransferController::exportOrganization);
-        api.post("/dashboards/import", AppAuth::authenticate, Transactional::handle, TransferController::importDashboards);
-        api.post("/dashboards/import/grafana", AppAuth::authenticate, Transactional::handle, TransferController::importGrafana);
-        api.get("/dashboards/:id/export", AppAuth::authenticate, Transactional::handle, TransferController::export);
-        api.put("/dashboards/:id/apply", AppAuth::authenticate, Transactional::handle, DashboardController::apply);
-        api.delete("/dashboards/:id/apply/:projectId", AppAuth::authenticate, Transactional::handle, DashboardController::unapply);
-        api.post("/dashboards/:id/copy", AppAuth::authenticate, Transactional::handle, DashboardController::copy);
-        api.post("/dashboards/:id/widgets", AppAuth::authenticate, Transactional::handle, WidgetController::add);
-        api.put("/dashboards/:id/widgets/reorder", AppAuth::authenticate, Transactional::handle, WidgetController::reorder);
-        api.put("/dashboards/:id/widgets/:wid", AppAuth::authenticate, Transactional::handle, WidgetController::update);
-        api.delete("/dashboards/:id/widgets/:wid", AppAuth::authenticate, Transactional::handle, WidgetController::delete);
-        api.put("/dashboards/:id/widgets/:wid/star", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, StarController::toggle);
-        api.put("/starred-widgets/reorder", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, StarController::reorder);
-        api.put("/starred-widgets/:id", AppAuth::authenticate, Access::requireProject, Access::requireWrite, Transactional::handle, StarController::updateLayout);
-        api.get("/dashboard-templates", AppAuth::authenticate, Transactional::handle, TemplateController::list);
-        api.post("/dashboard-templates/:key/install", AppAuth::authenticate, Transactional::handle, TemplateController::install);
+        api.get("/dashboards", appAuth::authenticate, access::requireProject, transactional::handle, dashboardController::list);
+        api.post("/dashboards", appAuth::authenticate, transactional::handle, dashboardController::create);
+        api.get("/dashboards/library", appAuth::authenticate, transactional::handle, dashboardController::library);
+        api.post("/dashboards/populate-defaults", appAuth::authenticate, access::requireProject, access::requireWrite, transactional::handle, templateController::populateDefaults);
+        api.get("/dashboards/starred", appAuth::authenticate, access::requireProject, transactional::handle, starController::list);
+        api.put("/dashboards/reorder", appAuth::authenticate, access::requireProject, access::requireWrite, transactional::handle, dashboardController::reorder);
+        api.post("/dashboards/:id/embed-token", appAuth::authenticate, access::requireProject, access::requireWrite, transactional::handle, embedController::createToken);
+        api.get("/embedded-dashboards/:uuid", RateLimit.perIp(60, Duration.ofMinutes(1)), embedController::dashboard);
+        api.get("/embedded-dashboards/:uuid/widgets/:wid", RateLimit.perIp(600, Duration.ofMinutes(1)), embedController::widget);
+        api.get("/dashboards/:id", appAuth::authenticate, transactional::handle, dashboardController::get);
+        api.put("/dashboards/:id", appAuth::authenticate, transactional::handle, dashboardController::update);
+        api.delete("/dashboards/:id", appAuth::authenticate, transactional::handle, dashboardController::delete);
+        api.get("/dashboards/export", appAuth::authenticate, transactional::handle, transferController::exportOrganization);
+        api.post("/dashboards/import", appAuth::authenticate, transactional::handle, transferController::importDashboards);
+        api.post("/dashboards/import/grafana", appAuth::authenticate, transactional::handle, transferController::importGrafana);
+        api.get("/dashboards/:id/export", appAuth::authenticate, transactional::handle, transferController::export);
+        api.put("/dashboards/:id/apply", appAuth::authenticate, transactional::handle, dashboardController::apply);
+        api.delete("/dashboards/:id/apply/:projectId", appAuth::authenticate, transactional::handle, dashboardController::unapply);
+        api.post("/dashboards/:id/copy", appAuth::authenticate, transactional::handle, dashboardController::copy);
+        api.post("/dashboards/:id/widgets", appAuth::authenticate, transactional::handle, widgetController::add);
+        api.put("/dashboards/:id/widgets/reorder", appAuth::authenticate, transactional::handle, widgetController::reorder);
+        api.put("/dashboards/:id/widgets/:wid", appAuth::authenticate, transactional::handle, widgetController::update);
+        api.delete("/dashboards/:id/widgets/:wid", appAuth::authenticate, transactional::handle, widgetController::delete);
+        api.put("/dashboards/:id/widgets/:wid/star", appAuth::authenticate, access::requireProject, access::requireWrite, transactional::handle, starController::toggle);
+        api.put("/starred-widgets/reorder", appAuth::authenticate, access::requireProject, access::requireWrite, transactional::handle, starController::reorder);
+        api.put("/starred-widgets/:id", appAuth::authenticate, access::requireProject, access::requireWrite, transactional::handle, starController::updateLayout);
+        api.get("/dashboard-templates", appAuth::authenticate, transactional::handle, templateController::list);
+        api.post("/dashboard-templates/:key/install", appAuth::authenticate, transactional::handle, templateController::install);
     }
 }

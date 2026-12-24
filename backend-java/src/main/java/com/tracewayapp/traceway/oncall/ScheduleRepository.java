@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.oncall;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.oncall.OncallModels.OncallOverride;
 import com.tracewayapp.traceway.oncall.OncallModels.OncallSchedule;
 import java.time.Instant;
@@ -9,10 +8,6 @@ import java.util.Optional;
 import org.jdbi.v3.core.Handle;
 
 public interface ScheduleRepository {
-    static ScheduleRepository get() {
-        return Repositories.get(ScheduleRepository.class);
-    }
-
     Optional<OncallSchedule> findById(Handle tx, int id);
 
     Optional<OncallSchedule> findByName(Handle tx, int organizationId, String name);

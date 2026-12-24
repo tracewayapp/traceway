@@ -14,6 +14,8 @@ import com.tracewayapp.traceway.projects.ProjectHooks;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.projects.ProjectValidation;
 import com.tracewayapp.traceway.util.GoTime;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 import org.snakeyaml.engine.v2.api.Load;
 import org.snakeyaml.engine.v2.api.LoadSettings;
@@ -34,14 +36,31 @@ import java.util.regex.Pattern;
  * {@code cmd/bootstrap.go}: BOOTSTRAP_FILE creates the organization, users and projects (with operator-chosen
  * tokens) on the first start, while the main database is still empty. A broken file stops startup.
  */
+@Singleton
 public final class Bootstrap {
-    private Bootstrap() {}
-
     static final long ADVISORY_LOCK = 824737010;
     static final int MAX_FILE_BYTES = 1 << 20;
     static final Pattern TOKEN = Pattern.compile("^[A-Za-z0-9._~-]{16,64}$");
     static final Pattern BCRYPT = Pattern.compile("^\\$2[aby]\\$\\d\\d\\$[./A-Za-z0-9]{53}$");
     static final int MAX_USER_FIELD = 255;
+
+    private final OrganizationRepository organizationRepository;
+    private final UserRepository userRepository;
+    private final AccountHooks accountHooks;
+    private final ProjectRepository projectRepository;
+    private final Db db;
+    private final ProjectHooks projectHooks;
+
+    @Inject
+    Bootstrap(OrganizationRepository organizationRepository, UserRepository userRepository, AccountHooks accountHooks,
+            ProjectRepository projectRepository, Db db, ProjectHooks projectHooks) {
+        this.organizationRepository = organizationRepository;
+        this.userRepository = userRepository;
+        this.accountHooks = accountHooks;
+        this.projectRepository = projectRepository;
+        this.db = db;
+        this.projectHooks = projectHooks;
+    }
 
     record Org(String name, String timezone) {}
 
@@ -57,7 +76,7 @@ public final class Bootstrap {
         }
     }
 
-    public static void run(String path) {
+    public void run(String path) {
         if (path == null || path.isEmpty()) {
             return;
         }
@@ -72,12 +91,12 @@ public final class Bootstrap {
         }
     }
 
-    static boolean fresh(Handle tx) {
-        return !OrganizationRepository.get().hasOrganizations(tx) && !UserRepository.get().hasUsers(tx);
+    boolean fresh(Handle tx) {
+        return !organizationRepository.hasOrganizations(tx) && !userRepository.hasUsers(tx);
     }
 
-    static void apply(String path) throws Exception {
-        if (!Db.transaction(Bootstrap::fresh)) {
+    void apply(String path) throws Exception {
+        if (!db.transaction(this::fresh)) {
             Log.logf("Bootstrap: %s was not applied, the database already has an organization or a user", path);
             return;
         }
@@ -87,8 +106,8 @@ public final class Bootstrap {
             hashes.add(u.passwordHash().isEmpty() ? Passwords.hash(u.password()) : u.passwordHash());
         }
         boolean[] applied = {false};
-        List<Project> generated = Db.transaction(tx -> {
-            if (!Db.isSqlite()) {
+        List<Project> generated = db.transaction(tx -> {
+            if (!db.isSqlite()) {
                 tx.execute("SELECT pg_advisory_xact_lock(" + ADVISORY_LOCK + ")");
             }
             if (!fresh(tx)) {
@@ -108,23 +127,23 @@ public final class Bootstrap {
                 file.organization().name(), file.users().size(), file.projects().size(), path);
     }
 
-    static List<Project> write(Handle tx, File f, List<String> hashes) throws Exception {
-        Organization org = OrganizationRepository.get().create(tx, f.organization().name(), f.organization().timezone());
+    List<Project> write(Handle tx, File f, List<String> hashes) throws Exception {
+        Organization org = organizationRepository.create(tx, f.organization().name(), f.organization().timezone());
         User owner = null;
         for (int i = 0; i < f.users().size(); i++) {
             BUser u = f.users().get(i);
-            User user = UserRepository.get().create(tx, u.email(), u.name(), hashes.get(i));
-            OrganizationRepository.get().addUser(tx, org.id(), user.id(), u.role());
+            User user = userRepository.create(tx, u.email(), u.name(), hashes.get(i));
+            organizationRepository.addUser(tx, org.id(), user.id(), u.role());
             if (owner == null && u.role().equals("owner")) {
                 owner = user;
             }
         }
-        AccountHooks.runPostRegistrationWithoutRequest(tx, org, owner);
+        accountHooks.runPostRegistrationWithoutRequest(tx, org, owner);
         List<Project> generated = new ArrayList<>();
         for (BProject p : f.projects()) {
-            Project project = ProjectRepository.get().createWithOrganizationAndTokens(tx, p.name(), p.framework(), org.id(),
+            Project project = projectRepository.createWithOrganizationAndTokens(tx, p.name(), p.framework(), org.id(),
                     p.token(), p.sourceMapToken());
-            ProjectHooks.populateDashboards(tx, project, owner.id());
+            projectHooks.populateDashboards(tx, project, owner.id());
             if (p.token().isEmpty()) {
                 generated.add(project);
             }

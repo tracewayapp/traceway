@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.middleware;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.util.List;
@@ -14,16 +16,22 @@ import java.util.List;
  * before the handler. Commit hooks ({@link Db#onCommit}) run after the commit and before the response leaves; a
  * failing hook is recorded and does not affect the others.
  */
+@Singleton
 public final class Transactional {
-    private Transactional() {}
+    private final Db db;
 
-    public static void handle(Ctx c) throws Exception {
+    @Inject
+    Transactional(Db db) {
+        this.db = db;
+    }
+
+    public void handle(Ctx c) throws Exception {
         if (!Bodies.bufferRequestBody(c, Bodies.MAX_TRANSACTIONAL_BODY_BYTES)) {
             return;
         }
         Handle h;
         try {
-            h = Db.main().open();
+            h = db.main().open();
             h.begin();
         } catch (RuntimeException e) {
             c.abortWithError(500, new IllegalStateException("begin transaction: " + e.getMessage(), e));

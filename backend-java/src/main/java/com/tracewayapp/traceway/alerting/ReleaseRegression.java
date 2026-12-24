@@ -11,6 +11,8 @@ import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.histogram.HistogramPoint;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,9 +28,8 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 /** {@code metric_release_regression}: the newest release against the busiest one before it. */
+@Singleton
 final class ReleaseRegression {
-    private ReleaseRegression() {}
-
     private static final Duration HISTORY = Duration.ofDays(7);
     private static final String OTHER = "other";
     /** A mix adjustment covering less of the new release's traffic says little about it. */
@@ -36,6 +37,20 @@ final class ReleaseRegression {
     /** What a staged rollout usually differs in from the release before it, whatever the code does. */
     private static final List<String> MIX_STRATA = List.of("device.form_factor", "os.name");
     private static final int MAX_REMEMBERED = 1000;
+
+    private final ProjectNames projectNames;
+    private final HistogramReads histogramReads;
+    private final NotificationRuleStateRepository notificationRuleStateRepository;
+    private final Db db;
+
+    @Inject
+    ReleaseRegression(ProjectNames projectNames, HistogramReads histogramReads,
+            NotificationRuleStateRepository notificationRuleStateRepository, Db db) {
+        this.projectNames = projectNames;
+        this.histogramReads = histogramReads;
+        this.notificationRuleStateRepository = notificationRuleStateRepository;
+        this.db = db;
+    }
 
     /**
      * @param aggregation      a percentile or avg; p75 by default, the web vitals convention
@@ -82,8 +97,8 @@ final class ReleaseRegression {
         }
     }
 
-    static EvalResult evaluate(NotificationRule rule, UUID projectId) throws Exception {
-        Config cfg = PolledRules.config(rule.config(), Config.class, "metric_release_regression");
+    EvalResult evaluate(NotificationRule rule, UUID projectId) throws Exception {
+        Config cfg = RuleConfig.read(rule.config(), Config.class, "metric_release_regression");
         Comparison comparison = compare(cfg, projectId, Instant.now());
         if (comparison == null) {
             return EvalResult.NOTHING;
@@ -108,7 +123,7 @@ final class ReleaseRegression {
         if (fresh.isEmpty()) {
             return EvalResult.NOTHING;
         }
-        String project = PolledRules.projectName(projectId);
+        String project = projectNames.of(projectId);
         boolean adjusted = mix != null && mix.adjusted;
         return EvalResult.fired(fresh.stream()
                 .sorted(Comparator.comparingDouble((Finding f) -> -(f.current / f.baseline)).thenComparing(Finding::segment))
@@ -123,13 +138,13 @@ final class ReleaseRegression {
      * sort but first appearances do. It is judged once it has {@code minCount} observations in the window, so the first
      * hundred users of a rollout decide, not the first three.
      */
-    static Comparison compare(Config cfg, UUID projectId, Instant now) {
+    Comparison compare(Config cfg, UUID projectId, Instant now) {
         Instant to = now.minus(Distributions.LAG);
         Instant recentFrom = to.minus(Minutes.of(cfg.lookbackMinutes)).truncatedTo(ChronoUnit.HOURS);
         List<String> groupBy = Stream.concat(Stream.of("service.version"),
                 (cfg.groupBy.isEmpty() ? MIX_STRATA : cfg.groupBy).stream()).toList();
         Map<String, Release> releases = new HashMap<>();
-        HistogramReads.get().query(new Window(projectId, to.minus(HISTORY), to), cfg.metricName, 60, cfg.tags, groupBy,
+        histogramReads.query(new Window(projectId, to.minus(HISTORY), to), cfg.metricName, 60, cfg.tags, groupBy,
                 MetricSeries.MAX_SCANNED).groups().forEach((key, points) -> {
                     String[] parts = key.split(MetricSeries.KEY_SEPARATOR, -1);
                     if (parts.length != groupBy.size() || parts[0].isEmpty() || parts[0].equals(OTHER)) {
@@ -250,11 +265,11 @@ final class ReleaseRegression {
      * Keeps the findings not yet reported for this release and records them. It is stored with the rule, so a restart does not
      * repeat a notification, and of several instances only the one whose write applies notifies.
      */
-    private static List<Finding> unnotified(int ruleId, String release, List<Finding> findings) {
+    private List<Finding> unnotified(int ruleId, String release, List<Finding> findings) {
         if (findings.isEmpty()) {
             return List.of();
         }
-        String previous = Db.transaction(tx -> NotificationRuleStateRepository.get().find(tx, ruleId))
+        String previous = db.transaction(tx -> notificationRuleStateRepository.find(tx, ruleId))
                 .map(NotificationRuleState::detail).orElse("");
         List<String> reported = reported(previous, release);
         List<Finding> fresh = findings.stream().filter(f -> !reported.contains(f.segment)).toList();
@@ -264,7 +279,7 @@ final class ReleaseRegression {
         List<String> segments = Stream.concat(reported.stream(), fresh.stream().map(Finding::segment)).sorted()
                 .limit(MAX_REMEMBERED).toList();
         String next = GoJson.encodeString(new Notified(release, segments));
-        return Db.transaction(tx -> NotificationRuleStateRepository.get().swapDetail(tx, ruleId, previous, next, Instant.now()))
+        return db.transaction(tx -> notificationRuleStateRepository.swapDetail(tx, ruleId, previous, next, Instant.now()))
                 ? fresh : List.of();
     }
 

@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
 import java.time.Instant;
 import java.util.Collection;
@@ -11,10 +10,6 @@ import java.util.UUID;
 
 /** The reads over sessions, session_recordings and session_recording_reasons. */
 public interface SessionReads {
-    static SessionReads get() {
-        return Repositories.get(SessionReads.class);
-    }
-
     /** The key of a filter whose value is the comma-separated ids of triggers, any of which recorded the session. */
     String RECORDING_TRIGGER = "__recording_trigger";
 

@@ -2,14 +2,21 @@ package com.tracewayapp.traceway.accounts;
 
 import com.tracewayapp.traceway.accounts.Models.User;
 import com.tracewayapp.traceway.accounts.Models.UserWithReset;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
 import java.util.Optional;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 public final class SqlUserRepository implements UserRepository {
     private static final String SELECT = "SELECT " + User.COLUMNS + " FROM users";
+
+    @Inject
+    SqlUserRepository() {
+}
 
     @Override
     public Optional<User> findByEmail(Handle tx, String email) {

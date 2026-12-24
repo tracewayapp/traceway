@@ -5,10 +5,12 @@ import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.sql.ClickHouseRead;
 import com.tracewayapp.traceway.queries.sql.SqlRead;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
-import com.tracewayapp.traceway.telemetry.read.ClickHouseHistogramReads;
 import com.tracewayapp.traceway.telemetry.read.ClickHouseHistograms;
+import com.tracewayapp.traceway.telemetry.read.HistogramReads;
 import com.tracewayapp.traceway.telemetry.read.Sql;
 import com.tracewayapp.traceway.telemetry.read.Window;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -18,9 +20,22 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Metrics in ClickHouse, which keeps points for a week and rollups per minute, hour and day for longer. */
+@Singleton
 public final class ClickHouseMetricStore implements MetricStore {
     /** The rows a table is about to drop are left alone. */
     private static final Duration TTL_MARGIN = Duration.ofHours(24);
+
+    private final HistogramReads histogramReads;
+    private final ClickHouseRead clickHouseRead;
+    private final ClickHouseHistograms clickHouseHistograms;
+
+    @Inject
+    ClickHouseMetricStore(HistogramReads histogramReads, ClickHouseRead clickHouseRead,
+            ClickHouseHistograms clickHouseHistograms) {
+        this.histogramReads = histogramReads;
+        this.clickHouseRead = clickHouseRead;
+        this.clickHouseHistograms = clickHouseHistograms;
+    }
 
     /** @param kept null for ever */
     private record Tier(String table, Duration kept) {
@@ -53,7 +68,7 @@ public final class ClickHouseMetricStore implements MetricStore {
     @Override
     public List<String> pointMetrics(UUID projectId, Instant from, Instant to, Interruption interruption) {
         List<String> names = new ArrayList<>();
-        ClickHouseRead.run(new SqlRead().add("SELECT DISTINCT name FROM metric_points_1d WHERE project_id = ? AND recorded_at >= ?"
+        clickHouseRead.run(new SqlRead().add("SELECT DISTINCT name FROM metric_points_1d WHERE project_id = ? AND recorded_at >= ?"
             + " AND recorded_at <= ? ORDER BY name", projectId, from.minus(Duration.ofDays(1)), to), interruption,
             row -> names.add(row.text("name")));
         return names;
@@ -66,7 +81,7 @@ public final class ClickHouseMetricStore implements MetricStore {
         }
         List<PointSeries> series = new ArrayList<>();
         long[] samples = {0};
-        ClickHouseRead.run(read.seriesOnly() ? series(projectId, read) : samples(projectId, read), interruption, row -> {
+        clickHouseRead.run(read.seriesOnly() ? series(projectId, read) : samples(projectId, read), interruption, row -> {
             Map<String, String> tags = row.map("series");
             long[] times = read.seriesOnly() ? new long[0] : row.numbers("times");
             samples[0] += times.length;
@@ -145,7 +160,7 @@ public final class ClickHouseMetricStore implements MetricStore {
 
     @Override
     public List<HistogramMetric> histogramMetrics(UUID projectId, Instant from, Instant to, Interruption interruption) {
-        return ClickHouseRead.within(interruption, () -> new ClickHouseHistogramReads().discover(new Window(projectId, from, to)).stream()
+        return ClickHouseRead.within(interruption, () -> histogramReads.discover(new Window(projectId, from, to)).stream()
             .map(metric -> new HistogramMetric(metric.name(), metric.tagKeys())).toList());
     }
 
@@ -162,7 +177,7 @@ public final class ClickHouseMetricStore implements MetricStore {
         Sql matching = Sql.of("");
         read.matchers().forEach(matcher -> add(matching, matcher));
         int minutes = Math.max(read.intervalMinutes(), 1);
-        HistogramGroups found = ClickHouseRead.within(interruption, () -> ClickHouseHistograms.collect(
+        HistogramGroups found = ClickHouseRead.within(interruption, () -> clickHouseHistograms.collect(
             new ClickHouseHistograms.Query(new Window(projectId, read.from(), read.to()), read.name(), minutes, matching,
                 read.groupBy(), read.maxGroups()),
             () -> new Merged(new HistogramCollector(minutes, read.groupBy(), read.maxGroups())))).groups().result();

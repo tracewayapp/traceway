@@ -10,7 +10,6 @@ import com.tracewayapp.traceway.queries.promql.engine.Sample;
 import com.tracewayapp.traceway.queries.promql.engine.Series;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.labels.LabelsBuilder;
-import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.promquery.PromResult;
 import com.tracewayapp.traceway.queries.promquery.PromqlRun;
 import com.tracewayapp.traceway.queries.text.GoDuration;

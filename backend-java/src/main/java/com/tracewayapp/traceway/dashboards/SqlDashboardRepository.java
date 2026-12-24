@@ -5,6 +5,8 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.DashboardAssignment;
 import com.tracewayapp.traceway.dashboards.DashboardModels.ProjectDashboard;
 import com.tracewayapp.traceway.dashboards.DashboardModels.StarredWidget;
 import com.tracewayapp.traceway.db.Rows;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -12,6 +14,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 final class SqlDashboardRepository implements DashboardRepository {
     private static final String DASHBOARD = "SELECT d.id, d.organization_id, d.name, d.description, d.definition,"
             + " d.template_key, d.created_by, d.created_at, d.updated_at FROM dashboards d ";
@@ -19,6 +22,10 @@ final class SqlDashboardRepository implements DashboardRepository {
             "SELECT id, project_id, dashboard_id, position, created_at FROM project_dashboards ";
     private static final String STARRED = "SELECT s.id, s.project_id, s.dashboard_id, s.widget_id, s.position, s.col_span,"
             + " s.size, s.created_at FROM starred_dashboard_widgets s ";
+
+    @Inject
+    SqlDashboardRepository() {
+}
 
     @Override
     public Optional<Dashboard> findById(Handle tx, int id) {

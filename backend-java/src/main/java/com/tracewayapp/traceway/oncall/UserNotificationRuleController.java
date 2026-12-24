@@ -8,6 +8,8 @@ import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.OncallModels.UserContactMethod;
 import com.tracewayapp.traceway.oncall.OncallModels.UserNotificationRule;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,25 +19,31 @@ import java.util.stream.Collectors;
 import org.jdbi.v3.core.Handle;
 
 /** {@code user_notification_rule.controller.go}: the user's chain of contact methods per page urgency. */
+@Singleton
 final class UserNotificationRuleController {
-    private UserNotificationRuleController() {}
-
     private static final int MAX_STEPS = 10;
     private static final int MAX_DELAY_MINUTES = 120;
+
+    private final ContactMethodRepository contactMethodRepository;
+
+    @Inject
+    UserNotificationRuleController(ContactMethodRepository contactMethodRepository) {
+        this.contactMethodRepository = contactMethodRepository;
+    }
 
     record Step(@OmitEmpty int id, int contactMethodId, int delayMinutes) {}
 
     record Chains(List<Step> high, List<Step> low) {}
 
-    static void get(Ctx c) {
-        Map<Boolean, List<Step>> steps = ContactMethodRepository.get().findRules(Db.tx(c), AuthContext.userId(c)).stream()
+    void get(Ctx c) {
+        Map<Boolean, List<Step>> steps = contactMethodRepository.findRules(Db.tx(c), AuthContext.userId(c)).stream()
                 .collect(Collectors.partitioningBy(r -> r.urgency().equals(OncallModels.HIGH),
                         Collectors.mapping(r -> new Step(r.id(), r.contactMethodId(), r.delayMinutes()), Collectors.toList())));
         c.json(200, new Chains(steps.get(true), steps.get(false)));
     }
 
     /** Replaces both chains; a step's position is its place in the list. */
-    static void put(Ctx c) {
+    void put(Ctx c) {
         Chains request = Bodies.bind(c, Chains.class, "Invalid request body");
         if (request == null) {
             return;
@@ -48,7 +56,7 @@ final class UserNotificationRuleController {
         }
         Handle tx = Db.tx(c);
         int userId = AuthContext.userId(c);
-        Map<Integer, UserContactMethod> methods = ContactMethodRepository.get().findByUser(tx, userId).stream()
+        Map<Integer, UserContactMethod> methods = contactMethodRepository.findByUser(tx, userId).stream()
                 .collect(Collectors.toMap(UserContactMethod::id, Function.identity()));
         List<UserNotificationRule> rules = new ArrayList<>();
         try {
@@ -58,7 +66,7 @@ final class UserNotificationRuleController {
             c.json(422, GoJson.error(e.getMessage()));
             return;
         }
-        ContactMethodRepository.get().replaceRules(tx, userId, rules);
+        contactMethodRepository.replaceRules(tx, userId, rules);
         get(c);
     }
 

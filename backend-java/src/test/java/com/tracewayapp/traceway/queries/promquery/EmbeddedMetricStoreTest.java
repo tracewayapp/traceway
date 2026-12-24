@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
@@ -44,6 +45,8 @@ class EmbeddedMetricStoreTest {
     private final Storage storage;
     private final UUID project = UUID.randomUUID();
     private TelemetryDatabase databases;
+    private Parts parts;
+    private Db db;
     private MetricStore store;
 
     EmbeddedMetricStoreTest(Storage storage) {
@@ -53,7 +56,9 @@ class EmbeddedMetricStoreTest {
     @BeforeEach
     void open() {
         databases = new TelemetryDatabase(directory, storage);
-        store = EmbeddedMetricStore.of(Db.telemetry());
+        parts = databases.parts;
+        db = databases.db;
+        store = EmbeddedMetricStore.of(db.telemetry());
     }
 
     @AfterEach
@@ -66,7 +71,7 @@ class EmbeddedMetricStoreTest {
     }
 
     private void insert(List<MetricPoint> points) {
-        MetricPointRepository.get().insert(points);
+        parts.get(MetricPointRepository.class).insert(points);
     }
 
     private void insertRequests() {
@@ -225,7 +230,7 @@ class EmbeddedMetricStoreTest {
         for (int i = 0; i < observations; i++) {
             histogram.observe(10, 1);
         }
-        MetricHistogramRepository.get().insertCells(List.of(new HistogramCell(project, "lat", BASE, dims, histogram)));
+        parts.get(MetricHistogramRepository.class).insertCells(List.of(new HistogramCell(project, "lat", BASE, dims, histogram)));
     }
 
     private HistogramGroups histograms(int maxGroups, List<String> groupBy, Predicate<Map<String, String>> keep, Matcher... matchers) {

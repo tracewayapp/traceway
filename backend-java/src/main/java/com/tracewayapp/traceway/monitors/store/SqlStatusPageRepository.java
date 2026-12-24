@@ -3,16 +3,26 @@ package com.tracewayapp.traceway.monitors.store;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.monitors.model.StatusPage;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.util.List;
 import java.util.Optional;
 
 /** Status pages in SQLite or PostgreSQL. */
+@Singleton
 public final class SqlStatusPageRepository implements StatusPageRepository {
     private static final String TABLE = "status_pages";
     private static final String SELECT = "SELECT id, organization_id, slug, name, is_public, check_ids, description, logo_key, "
             + "custom_domain, created_at, updated_at FROM status_pages";
+
+    private final Db db;
+
+    @Inject
+    SqlStatusPageRepository(Db db) {
+        this.db = db;
+    }
 
     @Override
     public int create(Handle tx, StatusPage page) {
@@ -37,7 +47,7 @@ public final class SqlStatusPageRepository implements StatusPageRepository {
 
     @Override
     public Optional<StatusPage> findByIdForUpdate(Handle tx, int id, int organizationId) {
-        return findById(tx, id, organizationId, Db.isSqlite() ? "" : " FOR NO KEY UPDATE");
+        return findById(tx, id, organizationId, db.isSqlite() ? "" : " FOR NO KEY UPDATE");
     }
 
     private static Optional<StatusPage> findById(Handle tx, int id, int organizationId, String lock) {

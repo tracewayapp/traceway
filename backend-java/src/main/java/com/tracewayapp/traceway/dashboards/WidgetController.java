@@ -14,6 +14,8 @@ import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,23 +23,31 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** The widgets of one dashboard: each change rewrites the document. */
+@Singleton
 final class WidgetController {
-    private WidgetController() {}
-
     static final String STALE = "The widget list is out of date. Please refresh and try again.";
+
+    private final DashboardAccess dashboardAccess;
+    private final DashboardRepository dashboardRepository;
+
+    @Inject
+    WidgetController(DashboardAccess dashboardAccess, DashboardRepository dashboardRepository) {
+        this.dashboardAccess = dashboardAccess;
+        this.dashboardRepository = dashboardRepository;
+    }
 
     record AddWidgetRequest(String title, @Required String widgetType, RawJson config) {}
 
     record ReorderWidgetsRequest(@Required @Min(1) List<String> widgetIds) {}
 
-    static void add(Ctx c) {
+    void add(Ctx c) {
         AddWidgetRequest req = bind(c);
         if (req == null) {
             return;
         }
         RawJson config = req.config == null ? RawJson.EMPTY_OBJECT : req.config;
         Widget draft = checked(req, config);
-        Dashboard dashboard = DashboardAccess.writable(c);
+        Dashboard dashboard = dashboardAccess.writable(c);
         Definition definition = Definitions.stored(dashboard);
         if (definition.widgets().size() >= Definitions.MAX_WIDGETS) {
             throw HttpException.invalid(Definitions.TOO_MANY_WIDGETS);
@@ -51,13 +61,13 @@ final class WidgetController {
     }
 
     /** A body without a config keeps the stored one. */
-    static void update(Ctx c) {
+    void update(Ctx c) {
         AddWidgetRequest req = bind(c);
         if (req == null) {
             return;
         }
         Widget draft = checked(req, req.config);
-        Dashboard dashboard = DashboardAccess.writable(c);
+        Dashboard dashboard = dashboardAccess.writable(c);
         Definition definition = Definitions.stored(dashboard);
         int index = find(c, definition);
         Widget stored = definition.widgets().get(index);
@@ -109,8 +119,8 @@ final class WidgetController {
         return index;
     }
 
-    static void delete(Ctx c) {
-        Dashboard dashboard = DashboardAccess.writable(c);
+    void delete(Ctx c) {
+        Dashboard dashboard = dashboardAccess.writable(c);
         Definition definition = Definitions.stored(dashboard);
         String widgetId = c.param("wid");
         int index = definition.find(widgetId);
@@ -118,18 +128,18 @@ final class WidgetController {
             List<Widget> widgets = new ArrayList<>(definition.widgets());
             widgets.remove(index);
             Failed.to("delete starred widget",
-                    () -> DashboardRepository.get().unstarWidgetEverywhere(Db.tx(c), dashboard.id(), widgetId));
+                    () -> dashboardRepository.unstarWidgetEverywhere(Db.tx(c), dashboard.id(), widgetId));
             save(c, dashboard, widgets);
         }
         c.json(200, GoJson.h("deleted", true));
     }
 
-    static void reorder(Ctx c) {
+    void reorder(Ctx c) {
         ReorderWidgetsRequest req = Bodies.bind(c, ReorderWidgetsRequest.class, "Invalid request body");
         if (req == null) {
             return;
         }
-        Dashboard dashboard = DashboardAccess.writable(c);
+        Dashboard dashboard = dashboardAccess.writable(c);
         Map<String, Widget> byId = Definitions.stored(dashboard).widgets().stream()
                 .collect(Collectors.toMap(Widget::id, Function.identity(), (a, b) -> b));
         DashboardController.requireSameIds(req.widgetIds, byId.keySet(), STALE);
@@ -137,8 +147,8 @@ final class WidgetController {
         c.json(200, GoJson.h("reordered", true));
     }
 
-    private static void save(Ctx c, Dashboard dashboard, List<Widget> widgets) {
-        Failed.to("update dashboard definition", () -> DashboardRepository.get().update(Db.tx(c),
+    private void save(Ctx c, Dashboard dashboard, List<Widget> widgets) {
+        Failed.to("update dashboard definition", () -> dashboardRepository.update(Db.tx(c),
                 dashboard.edited(dashboard.name(), dashboard.description(), Definitions.write(widgets))));
     }
 }

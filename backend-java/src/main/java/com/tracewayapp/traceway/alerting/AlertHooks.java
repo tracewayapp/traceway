@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.config.Log;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -11,9 +13,8 @@ import org.jdbi.v3.core.Handle;
  * {@code hooks.RegisterAlertHook} / {@code hooks.AlertFired}: extensions that persist work of their own in the
  * transaction of a firing alert. Network calls belong in a worker after the commit.
  */
+@Singleton
 public final class AlertHooks {
-    private AlertHooks() {}
-
     /**
      * A durable firing, shared by ordinary delivery and on-call pages. A rule with several channels fires once per
      * channel, each with its own {@code deliveryId}.
@@ -25,24 +26,28 @@ public final class AlertHooks {
         void run(Handle tx, Alert alert) throws Exception;
     }
 
-    private static final List<Hook> HOOKS = new CopyOnWriteArrayList<>();
-    private static final AtomicLong CALLS = new AtomicLong();
+    private final List<Hook> hooks = new CopyOnWriteArrayList<>();
+    private final AtomicLong calls = new AtomicLong();
 
-    public static void register(Hook hook) {
-        HOOKS.add(hook);
+    @Inject
+    AlertHooks() {
+}
+
+    public void register(Hook hook) {
+        hooks.add(hook);
     }
 
-    static void clear() {
-        HOOKS.clear();
+    void clear() {
+        hooks.clear();
     }
 
     /**
      * Runs every hook in a savepoint of its own: one that fails is rolled back, reported and skipped, because the alert
      * it rides on matters more. Throws only when the transaction itself is unusable.
      */
-    public static void fired(Handle tx, Alert alert) {
-        for (Hook hook : HOOKS) {
-            String savepoint = "alert_hook_" + CALLS.incrementAndGet();
+    public void fired(Handle tx, Alert alert) {
+        for (Hook hook : hooks) {
+            String savepoint = "alert_hook_" + calls.incrementAndGet();
             tx.execute("SAVEPOINT " + savepoint);
             try {
                 hook.run(tx, alert);

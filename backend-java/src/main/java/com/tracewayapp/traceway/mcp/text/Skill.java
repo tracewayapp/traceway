@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.text;
 
 import com.tracewayapp.traceway.db.ResourceFiles;
-
 import com.tracewayapp.traceway.util.GoStrings;
 import java.util.ArrayList;
 import java.util.List;

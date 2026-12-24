@@ -6,19 +6,27 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /** {@code user_preference.controller.go}: settings a user keeps across browsers. */
+@Singleton
 public final class PreferencesController {
-    private PreferencesController() {}
-
     static final String SPAN_VIEWER = "span_viewer";
     static final String LANGUAGE = "language";
     /** Mirrors the locales of frontend/project.inlang/settings.json. */
     static final List<String> SUPPORTED_LOCALES = List.of("en", "zh-CN");
+
+    private final UserPreferenceRepository userPreferenceRepository;
+
+    @Inject
+    PreferencesController(UserPreferenceRepository userPreferenceRepository) {
+        this.userPreferenceRepository = userPreferenceRepository;
+    }
 
     public record SpanViewer(String layout, boolean selfTime, boolean breakdown, boolean parentBox) {}
 
@@ -50,20 +58,20 @@ public final class PreferencesController {
         }
     }
 
-    public static void get(Ctx c) {
+    public void get(Ctx c) {
         int userId = AuthContext.userId(c);
         if (userId == 0) {
             c.abortWithStatus(401);
             return;
         }
-        var repo = UserPreferenceRepository.get();
+        var repo = userPreferenceRepository;
         SpanViewer viewer = repo.find(Db.tx(c), userId, SPAN_VIEWER).map(PreferencesController::storedSpanViewer)
                 .orElse(new SpanViewer("tree", false, false, false));
         Language language = repo.find(Db.tx(c), userId, LANGUAGE).map(PreferencesController::storedLanguage).orElse(new Language(""));
         c.json(200, GoJson.h("spanViewer", viewer, "language", language));
     }
 
-    public static void putSpanViewer(Ctx c) {
+    public void putSpanViewer(Ctx c) {
         int userId = AuthContext.userId(c);
         if (userId == 0) {
             c.abortWithStatus(401);
@@ -80,11 +88,11 @@ public final class PreferencesController {
             c.json(422, GoJson.error("layout must be tree or flame"));
             return;
         }
-        UserPreferenceRepository.get().upsert(Db.tx(c), userId, SPAN_VIEWER, GoJson.encodeString(pref), now());
+        userPreferenceRepository.upsert(Db.tx(c), userId, SPAN_VIEWER, GoJson.encodeString(pref), now());
         c.json(200, pref);
     }
 
-    public static void putLanguage(Ctx c) {
+    public void putLanguage(Ctx c) {
         int userId = AuthContext.userId(c);
         if (userId == 0) {
             c.abortWithStatus(401);
@@ -101,7 +109,7 @@ public final class PreferencesController {
             c.json(422, GoJson.error("locale must be empty (browser default) or one of " + String.join(", ", SUPPORTED_LOCALES)));
             return;
         }
-        UserPreferenceRepository.get().upsert(Db.tx(c), userId, LANGUAGE, GoJson.encodeString(pref), now());
+        userPreferenceRepository.upsert(Db.tx(c), userId, LANGUAGE, GoJson.encodeString(pref), now());
         c.json(200, pref);
     }
 

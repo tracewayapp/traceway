@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.agentauth;
 
+import jakarta.inject.Inject;
 import com.tracewayapp.traceway.accounts.AuthTokens;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Duration;
@@ -10,10 +10,6 @@ import java.util.Optional;
 
 /** {@code transactional.SetupPlanRepository}: proposals of a setup agent, decided once by a member. */
 interface SetupPlanRepository {
-    static SetupPlanRepository get() {
-        return Repositories.get(SetupPlanRepository.class);
-    }
-
     /** Stores a pending plan in place of any earlier one of this user and organization. */
     void replace(Handle tx, String id, int userId, int organizationId, String payload);
 
@@ -36,6 +32,9 @@ interface SetupPlanRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements SetupPlanRepository {
+        @Inject
+        Sql() {}
+
         private static final String SELECT = """
                 SELECT p.id, p.organization_id, u.email, p.payload, p.status, COALESCE(p.reject_reason, '') AS reject_reason,
                        COALESCE(p.result, '') AS result, CAST(p.created_at AS TEXT) AS created_at

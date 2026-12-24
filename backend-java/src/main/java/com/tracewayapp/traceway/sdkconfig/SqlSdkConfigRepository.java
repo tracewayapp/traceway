@@ -5,6 +5,8 @@ import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.db.PgNotify;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.sdkconfig.CaptureProgressRecorder.Stage;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.Update;
 
@@ -14,15 +16,25 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** The main database, SQLite or PostgreSQL. */
+@Singleton
 final class SqlSdkConfigRepository implements SdkConfigRepository {
     private static final String RULE_COLUMNS =
             "id, project_id, name, position, enabled, conditions, settings, created_by, created_at, updated_at";
     private static final String CAPTURE_COLUMNS = "id, project_id, label, conditions, actions, expires_at, cancelled_at, "
             + "created_by, created_at, delivered_at, applied_at, received_at";
 
+    private final Db db;
+    private final PgNotify pgNotify;
+
+    @Inject
+    SqlSdkConfigRepository(Db db, PgNotify pgNotify) {
+        this.db = db;
+        this.pgNotify = pgNotify;
+    }
+
     @Override
     public void lockProject(Handle tx, UUID projectId) {
-        if (Db.mainDialect() == Dialect.POSTGRES) {
+        if (db.mainDialect() == Dialect.POSTGRES) {
             tx.createQuery("SELECT id FROM projects WHERE id = :id FOR UPDATE").bind("id", projectId).mapTo(UUID.class).one();
         }
     }
@@ -56,7 +68,7 @@ final class SqlSdkConfigRepository implements SdkConfigRepository {
                 .executeAndReturnGeneratedKeys("id")
                 .mapTo(Long.class)
                 .one();
-        PgNotify.sdkConfigChanged(tx, rule.projectId());
+        pgNotify.sdkConfigChanged(tx, rule.projectId());
         return new SdkConfigRule(id, rule.projectId(), rule.name(), rule.position(), rule.enabled(), rule.conditions(),
                 rule.settings(), rule.createdBy(), rule.createdAt(), rule.updatedAt());
     }
@@ -69,7 +81,7 @@ final class SqlSdkConfigRepository implements SdkConfigRepository {
                 .bind("id", rule.id())
                 .bind("project_id", rule.projectId())
                 .execute();
-        PgNotify.sdkConfigChanged(tx, rule.projectId());
+        pgNotify.sdkConfigChanged(tx, rule.projectId());
     }
 
     private static Update bind(Update statement, SdkConfigRule rule) {
@@ -87,7 +99,7 @@ final class SqlSdkConfigRepository implements SdkConfigRepository {
                 .bind("id", id)
                 .bind("project_id", projectId)
                 .execute();
-        PgNotify.sdkConfigChanged(tx, projectId);
+        pgNotify.sdkConfigChanged(tx, projectId);
     }
 
     @Override
@@ -99,7 +111,7 @@ final class SqlSdkConfigRepository implements SdkConfigRepository {
                     .bind("project_id", projectId)
                     .execute();
         }
-        PgNotify.sdkConfigChanged(tx, projectId);
+        pgNotify.sdkConfigChanged(tx, projectId);
     }
 
     @Override
@@ -136,7 +148,7 @@ final class SqlSdkConfigRepository implements SdkConfigRepository {
                 .bind("created_by", capture.createdBy())
                 .bind("created_at", capture.createdAt())
                 .execute();
-        PgNotify.sdkConfigChanged(tx, capture.projectId());
+        pgNotify.sdkConfigChanged(tx, capture.projectId());
     }
 
     @Override
@@ -147,7 +159,7 @@ final class SqlSdkConfigRepository implements SdkConfigRepository {
                 .bind("id", id)
                 .bind("project_id", projectId)
                 .execute();
-        PgNotify.sdkConfigChanged(tx, projectId);
+        pgNotify.sdkConfigChanged(tx, projectId);
     }
 
     @Override

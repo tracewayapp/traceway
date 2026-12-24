@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
 import java.time.Instant;
 import java.util.List;
@@ -9,10 +8,6 @@ import java.util.UUID;
 
 /** The reads over ai_traces_v2. */
 public interface AiReads {
-    static AiReads get() {
-        return Repositories.get(AiReads.class);
-    }
-
     /** The calls of one trace name; durations in nanoseconds. */
     record Stats(String traceName, long count, long p50Duration, long p95Duration, long avgDuration, long totalTokens,
                  double totalCost, double avgInputTokens, double avgOutputTokens, Instant lastSeen, boolean hasRoot,

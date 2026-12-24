@@ -6,6 +6,8 @@ import com.tracewayapp.traceway.db.PgListener;
 import com.tracewayapp.traceway.db.PgNotify;
 import com.tracewayapp.traceway.sdkconfig.document.RuleSet;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -22,15 +24,16 @@ import java.util.function.Function;
  * The compiled rules and captures of every polled project, so a poll does not touch the database. A write invalidates the
  * project here and, on PostgreSQL, on every other replica.
  */
+@Singleton
 public final class SdkConfigCache {
     /** Bounds how stale a replica can be when a change notification is lost. */
     private static final Duration TTL = Duration.ofMinutes(2);
-    public static final SdkConfigCache SHARED = new SdkConfigCache(SdkConfigCache::load, Clock.systemUTC());
 
     private record Entry(RuleSet rules, Instant loadedAt) {}
 
     private record Load(UUID projectId, long generation) {}
 
+    private final PgListener pgListener;
     private final Function<UUID, RuleSet> loader;
     private final Clock clock;
     private final Map<UUID, Entry> entries = new HashMap<>();
@@ -38,7 +41,13 @@ public final class SdkConfigCache {
     /** Moves with every invalidation: a load that began before one must not be kept after it, nor joined by a later poll. */
     private long generation;
 
-    SdkConfigCache(Function<UUID, RuleSet> loader, Clock clock) {
+    @Inject
+    SdkConfigCache(PgListener pgListener, Db db, SdkConfigRepository repository) {
+        this(pgListener, projectId -> load(db, repository, projectId), Clock.systemUTC());
+    }
+
+    SdkConfigCache(PgListener pgListener, Function<UUID, RuleSet> loader, Clock clock) {
+        this.pgListener = pgListener;
         this.loader = loader;
         this.clock = clock;
     }
@@ -104,7 +113,7 @@ public final class SdkConfigCache {
 
     /** Follows the changes other replicas make. A reconnect may have missed some, so it drops everything. */
     Thread listen() {
-        return PgListener.start(PgNotify.SDK_CONFIG_CHANNEL, payload -> {
+        return pgListener.start(PgNotify.SDK_CONFIG_CHANNEL, payload -> {
             UUID projectId = Uuids.parse(payload);
             if (projectId == null) {
                 Log.warn("invalid SDK config notification payload: %s", payload);
@@ -115,10 +124,10 @@ public final class SdkConfigCache {
         }, this::invalidateAll);
     }
 
-    private static RuleSet load(UUID projectId) {
+    private static RuleSet load(Db db, SdkConfigRepository repository, UUID projectId) {
         record Rows(List<SdkConfigRule> rules, List<SdkCapture> captures) {}
-        Rows rows = Db.transaction(tx -> new Rows(SdkConfigRepository.get().listRules(tx, projectId),
-                SdkConfigRepository.get().listActiveCaptures(tx, projectId, Instant.now())));
+        Rows rows = db.transaction(tx -> new Rows(repository.listRules(tx, projectId),
+                repository.listActiveCaptures(tx, projectId, Instant.now())));
         return SdkConfigCompiler.compile(rows.rules, rows.captures, Instant.now());
     }
 }

@@ -18,6 +18,8 @@ import com.tracewayapp.traceway.telemetry.model.MetricExemplar;
 import com.tracewayapp.traceway.telemetry.model.MetricPoint;
 import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
 import com.tracewayapp.traceway.telemetry.store.MetricPointRepository;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -26,88 +28,91 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntSupplier;
 
-/** The client metrics pipeline of this process, on the server's databases. */
+/** The client metrics pipeline of this server, on its databases. */
+@Singleton
 public final class ClientMetrics {
     private static final long ERROR_INTERVAL_NANOS = Duration.ofMinutes(1).toNanos();
 
-    private static volatile IntSupplier instances = () -> 1;
-    private static final AtomicLong LAST_ERROR = new AtomicLong(System.nanoTime() - ERROR_INTERVAL_NANOS);
+    private final MetricRegistrar registrar;
+    private final ClientMetricsPipeline pipeline;
+    private final CountryLookup countries = CountryLookup.fromEnvironment();
+    private final AtomicLong lastError = new AtomicLong(System.nanoTime() - ERROR_INTERVAL_NANOS);
+    private volatile IntSupplier instances = () -> 1;
 
-    /** Built on first use: the repositories and the environment file are read after classes load. */
-    private static final class Shared {
-        static final ClientMetricsPipeline PIPELINE = new ClientMetricsPipeline(new Tables(), PipelineConfig.defaults()
+    @Inject
+    ClientMetrics(Db db, MetricHistogramRepository histograms, MetricPointRepository points, GuardEntryRepository guardEntries,
+            MetricRegistrar registrar) {
+        this.registrar = registrar;
+        this.pipeline = new ClientMetricsPipeline(new Tables(histograms, points), PipelineConfig.defaults()
                 .withLimits(EnvNumber.positive("CLIENT_METRICS_FLUSH_SECONDS", 0), EnvNumber.positive("CLIENT_METRICS_MAX_CELLS", 0),
                         EnvNumber.positive("CLIENT_METRICS_DEDUP_MB", 0))
-                .sharing(() -> instances.getAsInt(), new SharedGuard(), MetricHistogramRepository.get()::hotSeries)
-                .reporting(ClientMetrics::report, ClientMetrics::register));
-        static final CountryLookup COUNTRIES = CountryLookup.fromEnvironment();
+                .sharing(() -> instances.getAsInt(), new SharedGuard(db, guardEntries), histograms::hotSeries)
+                .reporting(this::report, this::register));
     }
 
-    private ClientMetrics() {}
-
-    public static ClientMetricsPipeline pipeline() {
-        return Shared.PIPELINE;
+    public ClientMetricsPipeline pipeline() {
+        return pipeline;
     }
 
     /** Who sent a request: its address for the per-address cap, and its country as a dimension. */
-    public static Client clientOf(Ctx c) {
+    public Client clientOf(Ctx c) {
         String ip = c.clientIP();
-        return new Client(ip, Shared.COUNTRIES.country(c::header, ip));
+        return new Client(ip, countries.country(c::header, ip));
     }
 
-    /** Registers how many backend instances share the traffic, so the caps per address and project are divided among them. */
-    public static void countInstancesWith(IntSupplier count) {
+    /** Says how many backend instances share the traffic, so the caps per address and project are divided among them. */
+    public void countInstancesWith(IntSupplier count) {
         instances = count;
     }
 
-    private static void report(Exception error) {
+    private void report(Exception error) {
         long now = System.nanoTime();
-        long last = LAST_ERROR.get();
-        if (now - last >= ERROR_INTERVAL_NANOS && LAST_ERROR.compareAndSet(last, now)) {
+        long last = lastError.get();
+        if (now - last >= ERROR_INTERVAL_NANOS && lastError.compareAndSet(last, now)) {
             Log.error("client metrics flush failed", error);
         }
     }
 
-    private static void register(UUID projectId, List<SeenMetric> metrics) {
-        MetricRegistrar.registerNow(projectId, metrics.stream().map(metric -> new MetricRegistration(metric.name(),
+    private void register(UUID projectId, List<SeenMetric> metrics) {
+        registrar.registerNow(projectId, metrics.stream().map(metric -> new MetricRegistration(metric.name(),
                 metric.unit(), metric.histogram() ? MetricRegistration.HISTOGRAM : MetricRegistration.COUNTER)).toList());
     }
 
-    private static final class Tables implements MetricSink {
+    private record Tables(MetricHistogramRepository histograms, MetricPointRepository points) implements MetricSink {
         @Override
         public void writeHistograms(List<HistogramCell> cells) {
-            MetricHistogramRepository.get().insertCells(cells);
+            histograms.insertCells(cells);
         }
 
         @Override
-        public void writePoints(List<MetricPoint> points) {
-            MetricPointRepository.get().insert(points);
+        public void writePoints(List<MetricPoint> rows) {
+            points.insert(rows);
         }
 
         @Override
         public void writeExemplars(List<MetricExemplar> exemplars) {
-            MetricHistogramRepository.get().insertExemplars(exemplars);
+            histograms.insertExemplars(exemplars);
         }
     }
 
-    private static final class SharedGuard implements GuardStore {
+    private record SharedGuard(Db db, GuardEntryRepository entries) implements GuardStore {
         @Override
-        public void save(List<GuardEntry> entries) {
-            Db.transaction(tx -> {
-                GuardEntryRepository.get().insert(tx, entries, Instant.now());
+        public void save(List<GuardEntry> added) {
+            db.transaction(tx -> {
+                entries.insert(tx, added, Instant.now());
                 return null;
             });
         }
 
         @Override
         public List<GuardEntry> load(long day, Instant since) {
-            return Db.transaction(tx -> GuardEntryRepository.get().findSince(tx, day, since));
+            return db.transaction(tx -> entries.findSince(tx, day, since));
         }
 
         @Override
         public void prune(long beforeDay) {
-            Db.transaction(tx -> {
-                GuardEntryRepository.get().pruneBefore(tx, beforeDay);
+            db.transaction(tx -> {
+                entries.pruneBefore(tx, beforeDay);
                 return null;
             });
         }

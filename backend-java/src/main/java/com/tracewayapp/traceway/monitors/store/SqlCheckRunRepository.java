@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.monitors.store;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.monitors.model.CheckRun;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Duration;
@@ -12,9 +14,17 @@ import java.util.List;
 import java.util.Optional;
 
 /** The run queue in SQLite or PostgreSQL. */
+@Singleton
 public final class SqlCheckRunRepository implements CheckRunRepository {
     private static final String SELECT = "SELECT id, check_id, project_id, check_type, status, scheduled_for, expires_at, "
             + "claimed_at, claimed_by, created_at FROM check_runs";
+
+    private final Db db;
+
+    @Inject
+    SqlCheckRunRepository(Db db) {
+        this.db = db;
+    }
 
     @Override
     public int enqueue(Handle tx, CheckRun run) {
@@ -37,7 +47,7 @@ public final class SqlCheckRunRepository implements CheckRunRepository {
     @Override
     public boolean claim(Handle tx, int id, String claimedBy, Instant now) {
         // Pausing and finishing also lock the check before the run. A busy check is skipped, so a batch cannot deadlock.
-        String lock = Db.isSqlite() ? "" : " FOR SHARE SKIP LOCKED";
+        String lock = db.isSqlite() ? "" : " FOR SHARE SKIP LOCKED";
         return tx.createUpdate("UPDATE check_runs SET status = 'claimed', claimed_at = :now, claimed_by = :claimed_by "
                         + "WHERE id = :id AND status = 'queued' AND expires_at > :now "
                         + "AND EXISTS (SELECT 1 FROM synthetic_checks WHERE id = check_runs.check_id AND enabled" + lock + ")")

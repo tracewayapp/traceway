@@ -1,5 +1,7 @@
 package com.tracewayapp.traceway.config;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,6 +12,7 @@ import java.util.function.Function;
  * {@code dev-docs/environment.md}). Values are kept as the raw strings Go keeps, and interpreted where they are
  * used, exactly as the Go code does.
  */
+@Singleton
 public final class Config {
     /** The storage combination: the Go build tags, chosen at runtime by the launcher. */
     public final Storage storage;
@@ -215,6 +218,7 @@ public final class Config {
     /** DISABLE_PASSWORD_LOGIN */
     public final String disablePasswordLogin;
 
+    @Inject
     public Config(Storage storage, Function<String, String> env) {
         this.storage = storage;
         jwtSecret = env.apply("JWT_SECRET");

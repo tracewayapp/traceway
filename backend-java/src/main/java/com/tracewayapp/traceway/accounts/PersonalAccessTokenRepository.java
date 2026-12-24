@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.accounts;
 
+import jakarta.inject.Inject;
 import com.tracewayapp.traceway.accounts.Models.ActivePat;
 import com.tracewayapp.traceway.accounts.Models.PersonalAccessToken;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -12,10 +12,6 @@ import java.util.Optional;
 
 /** {@code transactional.PersonalAccessTokenRepository}. */
 public interface PersonalAccessTokenRepository {
-    static PersonalAccessTokenRepository get() {
-        return Repositories.get(PersonalAccessTokenRepository.class);
-    }
-
     void create(Handle tx, String id, String token, String prefix, int userId, String name, String scope, Instant expiresAt);
 
     /** The token when it exists, is not revoked and has not expired. */
@@ -31,6 +27,9 @@ public interface PersonalAccessTokenRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements PersonalAccessTokenRepository {
+        @Inject
+        Sql() {}
+
         @Override
         public void create(Handle tx, String id, String token, String prefix, int userId, String name, String scope, Instant expiresAt) {
             tx.createUpdate("""

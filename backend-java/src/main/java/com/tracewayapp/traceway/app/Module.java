@@ -3,17 +3,17 @@ package com.tracewayapp.traceway.app;
 import com.tracewayapp.traceway.http.Router;
 
 /**
- * One domain of the server. {@link Modules#ALL} lists every module; each owns its own files, so domains are ported
- * in parallel without editing shared registration code.
+ * One domain of the server; {@link Modules} lists them. Its constructor takes what it routes to and what it runs.
  *
- * <p>Startup calls, for every module in order: {@link #init} (register repositories for the storage combination,
- * hooks), then {@link #routes}, then (after migrations, the bootstrap file and the project cache)
- * {@link #start} (background workers). {@link #stop} runs on SIGTERM.
+ * <p>Startup calls, for every module in order: {@link #init} (hooks between domains), {@link #migrated}, {@link #start}
+ * (background workers, once the first data is there and the caches are loaded), then {@link #routes}. {@link #stop} runs on
+ * SIGTERM.
  */
+@FunctionalInterface
 public interface Module {
     String name();
 
-    /** Registers repository implementations ({@code Repositories.register}) and cross-domain hooks. */
+    /** Hooks this domain into others. No database is migrated yet. */
     default void init(App app) throws Exception {}
 
     /** Registers routes: {@code api} is the {@code /api} group, {@code root} the origin root. */

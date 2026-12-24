@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.telemetry.store.SpanTimes;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -12,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+@Singleton
 public final class EmbeddedSpanReads implements SpanReads {
     private static final String TOPOLOGY = "project_id, trace_id, span_id, parent_span_id, name, duration, span_kind, status_code,"
             + " service_name, scope_name, start_time_unix_nano, recorded_at";
@@ -25,13 +28,16 @@ public final class EmbeddedSpanReads implements SpanReads {
             + " duration DESC, span_id";
 
 
+    private final EmbeddedSql embeddedSql;
     private final EmbeddedDialect dialect;
     private final String start;
     /** The value of an attribute, with the key as its placeholder; NULL when the span lacks it. */
     private final String attribute;
     private final Map<String, String> orders;
 
-    public EmbeddedSpanReads(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedSpanReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect) {
+        this.embeddedSql = embeddedSql;
         this.dialect = dialect;
         start = dialect.spanStart();
         attribute = dialect.entry("span_attributes");
@@ -71,9 +77,9 @@ public final class EmbeddedSpanReads implements SpanReads {
 
     @Override
     public List<Span> topology(List<SpanLookup> lookups, long fromNanos) {
-        return Sql.of("SELECT " + TOPOLOGY + " FROM ").add(winners(TOPOLOGY, traces(lookups)))
+        return embeddedSql.list(Sql.of("SELECT " + TOPOLOGY + " FROM ").add(winners(TOPOLOGY, traces(lookups)))
                 .addIf(fromNanos > 0, " WHERE " + start + " >= ?", fromNanos)
-                .add(" ORDER BY " + start + ", span_id LIMIT ?", SpanGraphs.MAX_ROWS + 1).list(row -> span(row, "", ""));
+                .add(" ORDER BY " + start + ", span_id LIMIT ?", SpanGraphs.MAX_ROWS + 1), row -> span(row, "", ""));
     }
 
     @Override
@@ -81,9 +87,9 @@ public final class EmbeddedSpanReads implements SpanReads {
         String statement = "substr(coalesce(" + attribute("db.query.text") + ", " + attribute("db.statement") + ", ''), 1, 240)";
         String httpStatus = "substr(coalesce(nullif(" + attribute("http.response.status_code") + ", ''), "
                 + attribute("http.status_code") + ", ''), 1, 8)";
-        return Sql.of("SELECT " + TOPOLOGY + ", " + statement + " AS db_statement, " + httpStatus + " AS http_status FROM ")
-                .add(winners(TOPOLOGY + ", span_attributes", traces(lookups))).add(IMPORTANCE + " LIMIT ?", SpanGraphs.MAX_ROWS + 1)
-                .list(row -> span(row, row.text("db_statement"), row.text("http_status")));
+        return embeddedSql.list(Sql.of("SELECT " + TOPOLOGY + ", " + statement + " AS db_statement, " + httpStatus + " AS http_status FROM ")
+                .add(winners(TOPOLOGY + ", span_attributes", traces(lookups))).add(IMPORTANCE + " LIMIT ?",
+                SpanGraphs.MAX_ROWS + 1), row -> span(row, row.text("db_statement"), row.text("http_status")));
     }
 
     @Override
@@ -91,7 +97,7 @@ public final class EmbeddedSpanReads implements SpanReads {
         int perSpan = SpanGraphs.MAX_SPAN_BYTES;
         Sql where = dialect.inTrace(lookup.projectId(), lookup.traceId()).add(" AND span_id IN ").addIn(spanIds)
                 .add(SpanLookup.window(List.of(lookup)));
-        return Sql.of("""
+        return embeddedSql.read(Sql.of("""
                 SELECT span_id, CASE WHEN size > ? OR running > ? THEN '' ELSE attributes END AS attributes,
                     CASE WHEN size > ? THEN ? WHEN running > ? THEN ? END AS omitted
                 FROM (SELECT span_id, attributes, size, start_order,
@@ -101,7 +107,7 @@ public final class EmbeddedSpanReads implements SpanReads {
                 perSpan, budget, perSpan, GraphStatus.ATTRIBUTE_SIZE, budget, GraphStatus.ATTRIBUTE_BUDGET, perSpan)
                 .add(dialect.byteLength("span_attributes") + " AS size, " + start + " AS start_order FROM ")
                 .add(winners("project_id, trace_id, span_id, span_attributes, start_time_unix_nano", where))
-                .add(") sized) budgeted").read(rows -> {
+                .add(") sized) budgeted"), rows -> {
                     Row row = new Row(rows);
                     Map<String, SpanAttributes> attributes = new HashMap<>();
                     while (rows.next()) {
@@ -115,9 +121,10 @@ public final class EmbeddedSpanReads implements SpanReads {
 
     @Override
     public Optional<byte[]> otlp(UUID projectId, String traceId, String spanId, Instant at) {
-        return Optional.ofNullable(Sql.of("SELECT otlp FROM spans_v2 WHERE ").add(dialect.inTrace(projectId, traceId))
-                .add(" AND span_id = ?", spanId).add(Window.around(at, Window.TRACE)).add(" ORDER BY " + WINNER + " LIMIT 1")
-                .first(row -> row.bytes("otlp")));
+        return Optional.ofNullable(embeddedSql.first(Sql.of("SELECT otlp FROM spans_v2 WHERE ")
+                .add(dialect.inTrace(projectId, traceId))
+                .add(" AND span_id = ?", spanId).add(Window.around(at, Window.TRACE)).add(" ORDER BY " + WINNER + " LIMIT 1"),
+                row -> row.bytes("otlp")));
     }
 
     /** The spans a search finds, as a table with their columns. */
@@ -153,17 +160,17 @@ public final class EmbeddedSpanReads implements SpanReads {
     @Override
     public Page<Span> search(SpanSearch search, String orderBy, Page.Request page) {
         Sql matching = matching(search);
-        long total = Sql.of("SELECT COUNT(*) FROM ").add(matching).number();
-        return new Page<>(Sql.of("SELECT " + TOPOLOGY + " FROM ").add(matching)
+        long total = embeddedSql.number(Sql.of("SELECT COUNT(*) FROM ").add(matching));
+        return new Page<>(embeddedSql.list(Sql.of("SELECT " + TOPOLOGY + " FROM ").add(matching)
                 .add(" ORDER BY " + orders.getOrDefault(orderBy, orders.get("start_time desc")) + ", trace_id, span_id LIMIT ? OFFSET ?",
-                        page.size(), page.offset()).list(row -> span(row, "", "")), total);
+                        page.size(), page.offset()), row -> span(row, "", "")), total);
     }
 
     @Override
     public List<String> services(Window window) {
-        return Sql.of("SELECT service_name FROM spans_v2 WHERE ").add(window.where())
-                .add(" AND service_name != '' GROUP BY service_name ORDER BY COUNT(*) DESC LIMIT 100")
-                .list(row -> row.text("service_name"));
+        return embeddedSql.list(Sql.of("SELECT service_name FROM spans_v2 WHERE ").add(window.where())
+                .add(" AND service_name != '' GROUP BY service_name ORDER BY COUNT(*) DESC LIMIT 100"), row -> row
+                .text("service_name"));
     }
 
     private Sql values(Charted charted, long stepSeconds) {
@@ -187,14 +194,14 @@ public final class EmbeddedSpanReads implements SpanReads {
 
     @Override
     public List<SessionRequest> sessionRequests(Breadcrumbs query) {
-        return query.chronological(Sql.of("SELECT trace_id, span_id, name, start_time_unix_nano, duration, status_code, COALESCE("
+        return query.chronological(embeddedSql.list(Sql.of("SELECT trace_id, span_id, name, start_time_unix_nano, duration, status_code, COALESCE("
                 + attribute("http.request.method") + ", '') AS method, COALESCE(" + attribute("url.full") + ", '') AS url, COALESCE("
                 + attribute("http.response.status_code") + ", '') AS http_status, COALESCE(" + attribute("error.type")
                 + ", '') AS error_type FROM spans_v2 WHERE project_id = ? AND " + attribute("session.id") + " = ?"
                 + " AND recorded_at >= ? AND recorded_at <= ? AND span_kind = 3 ORDER BY " + start + " " + query.direction()
                 + " LIMIT ?",
-                query.projectId(), query.sessionId(), query.from(), query.to(), query.limit())
-                .list(row -> new SessionRequest(row.text("trace_id"), row.text("span_id"), row.text("name"), start(row),
+                query.projectId(), query.sessionId(), query.from(), query.to(), query.limit()),
+                row -> new SessionRequest(row.text("trace_id"), row.text("span_id"), row.text("name"), start(row),
                         row.number("duration"), row.integer("status_code"), row.text("method"), row.text("url"),
                         row.text("http_status"), row.text("error_type"))));
     }

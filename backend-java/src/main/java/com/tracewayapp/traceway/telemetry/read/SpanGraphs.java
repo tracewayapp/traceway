@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.telemetry.store.SpanOwner;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -22,9 +24,8 @@ import java.util.function.Supplier;
  * Reads traces without ever failing on their size: the topology first, the attributes second, both within limits. A graph
  * that runs into one comes back partial or unavailable and says why ({@code shared/otel_graph.go}).
  */
+@Singleton
 public final class SpanGraphs {
-    private SpanGraphs() {}
-
     static final int MAX_ROWS = 20_000;
     static final long MAX_BYTES = 32L << 20;
     static final int MAX_SPAN_BYTES = 256 << 10;
@@ -34,6 +35,13 @@ public final class SpanGraphs {
     private static final int ATTRIBUTE_CHUNK = 4000;
     private static final Duration TIME_LIMIT = Duration.ofSeconds(10);
     private static final Comparator<Span> BY_START = Comparator.comparing(Span::startTime).thenComparing(Span::spanId);
+
+    private final SpanReads spanReads;
+
+    @Inject
+    SpanGraphs(SpanReads spanReads) {
+        this.spanReads = spanReads;
+    }
 
     private static SpanOwner key(Span span) {
         return new SpanOwner(span.projectId(), span.traceId(), span.spanId());
@@ -118,16 +126,16 @@ public final class SpanGraphs {
     }
 
     /** The spans under an endpoint, a task or an AI trace, with their attributes; none when it names no trace or no span. */
-    public static SpanGraph under(SpanLookup lookup) {
+    public SpanGraph under(SpanLookup lookup) {
         return under(List.of(lookup)).getOrDefault(lookup.owner(), SpanGraph.EMPTY);
     }
 
     /** The same for many at once, which share the limits; one that names no trace or no span is missing. */
-    public static Map<SpanOwner, SpanGraph> under(List<SpanLookup> lookups) {
+    public Map<SpanOwner, SpanGraph> under(List<SpanLookup> lookups) {
         List<SpanLookup> wanted = lookups.stream()
                 .filter(lookup -> !lookup.traceId().isEmpty() && !lookup.spanId().isEmpty()).toList();
         return ReadDeadline.within(TIME_LIMIT, () -> {
-            Reader reader = new Reader(SpanReads.get());
+            Reader reader = new Reader(spanReads);
             for (int start = 0; start < wanted.size(); start += LOOKUP_BATCH) {
                 reader.read(wanted.subList(start, Math.min(start + LOOKUP_BATCH, wanted.size())));
             }
@@ -210,8 +218,8 @@ public final class SpanGraphs {
      * A whole trace, one lookup per project the caller may read. The attributes stay behind: the page asks for those of one
      * span when it is opened, so a trace of 20,000 spans is a few megabytes and not the full attribute budget.
      */
-    public static SpanGraph trace(List<SpanLookup> lookups) {
-        SpanReads reads = SpanReads.get();
+    public SpanGraph trace(List<SpanLookup> lookups) {
+        SpanReads reads = spanReads;
         return ReadDeadline.within(TIME_LIMIT, () -> limited(reads, () -> reads.outline(lookups)).map(outline -> {
             Draft draft = new Draft(outline.stream().limit(MAX_ROWS).sorted(BY_START).toList());
             if (outline.size() > MAX_ROWS) {
@@ -227,8 +235,8 @@ public final class SpanGraphs {
      * those need not belong to any entity: a gRPC hop reporting to its own project is one. A read cut short by a limit
      * answers what was read.
      */
-    public static Map<String, String> parents(Collection<SpanLookup> lookups) {
-        SpanReads reads = SpanReads.get();
+    public Map<String, String> parents(Collection<SpanLookup> lookups) {
+        SpanReads reads = spanReads;
         List<Span> topology = ReadDeadline.within(TIME_LIMIT,
                 () -> limited(reads, () -> reads.topology(List.copyOf(lookups), 0)).orElse(List.of()));
         Map<String, String> parents = new HashMap<>();
@@ -241,8 +249,8 @@ public final class SpanGraphs {
     }
 
     /** The attributes of one span; empty when it is not stored inside the window. */
-    public static Optional<SpanAttributes> attributes(SpanLookup lookup) {
-        SpanReads reads = SpanReads.get();
+    public Optional<SpanAttributes> attributes(SpanLookup lookup) {
+        SpanReads reads = spanReads;
         return ReadDeadline.within(TIME_LIMIT,
                 () -> limited(reads, () -> Optional.ofNullable(reads.attributes(lookup, List.of(lookup.spanId()), MAX_BYTES)
                         .get(lookup.spanId())))

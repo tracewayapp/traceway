@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.Repositories;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -9,10 +8,6 @@ import java.util.UUID;
 
 /** The reads over metric_points. */
 public interface MetricReads {
-    static MetricReads get() {
-        return Repositories.get(MetricReads.class);
-    }
-
     String CPU_USAGE = "cpu.used_pcnt";
     String MEMORY_USAGE = "mem.used";
     String MEMORY_TOTAL = "mem.total";

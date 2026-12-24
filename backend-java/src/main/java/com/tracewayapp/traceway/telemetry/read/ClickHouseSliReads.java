@@ -1,18 +1,28 @@
 package com.tracewayapp.traceway.telemetry.read;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
+@Singleton
 public final class ClickHouseSliReads implements SliReads {
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseSliReads(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
+
     /** The start of the slice a time column falls in, in Unix seconds. */
     public static String slice(String column, int bucketMinutes) {
         return ClickHouseConditions.epochBucket(column, bucketMinutes * 60L);
     }
 
     /** The rows of a query with the columns {@code bucket}, {@code total} and {@code good}. */
-    public static List<SliBucket> read(Sql query, Instant from, Instant to) {
-        return ClickHouseSql.list(query, row -> {
+    public List<SliBucket> read(Sql query, Instant from, Instant to) {
+        return clickHouseSql.list(query, row -> {
             Instant start = Instant.ofEpochSecond(row.number("bucket"));
             return start.isBefore(to)
                     ? new SliBucket(start.isBefore(from) ? from : start, row.number("good"), row.number("total")) : null;
@@ -25,7 +35,7 @@ public final class ClickHouseSliReads implements SliReads {
                 .add(good).add(") AS good FROM ");
     }
 
-    private static List<SliBucket> read(Sql query, Window window) {
+    private List<SliBucket> read(Sql query, Window window) {
         return read(query.add(" GROUP BY bucket ORDER BY bucket ASC"), window.from(), window.to());
     }
 

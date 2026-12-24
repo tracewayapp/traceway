@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.ingest.otlp;
 
 import com.tracewayapp.traceway.ingest.hash.ExceptionHash;
+import com.tracewayapp.traceway.symbolication.Symbolicator;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.util.Uuid5;
@@ -20,11 +21,11 @@ record LogIssue(Source source, boolean clientSide, io.opentelemetry.proto.logs.v
      * it afterwards matches the span path. Dart symbolication and R8 retracing read the error line together with the frames,
      * so they run on the formatted trace.
      */
-    ExceptionStackTrace exception() {
+    ExceptionStackTrace exception(Symbolicator symbolicator) {
         Map<String, String> attributes = record.logAttributes();
         String trace = StackTraces.format(attributes.getOrDefault(TYPE, ""), attributes.getOrDefault(MESSAGE, ""),
                 attributes.getOrDefault(ExceptionAttributes.STACK_TRACE, ""));
-        return row(source.symbolicateDart(source.symbolicateAndroid(trace)), false);
+        return row(source.symbolicateDart(symbolicator, source.symbolicateAndroid(symbolicator, trace)), false);
     }
 
     /** Null for a message without any text. */
@@ -57,7 +58,7 @@ record LogIssue(Source source, boolean clientSide, io.opentelemetry.proto.logs.v
      * session timeline and trace correlation read. The type goes on a line of its own above the frames, so one retrace
      * restores both. Returns whether anything changed.
      */
-    static boolean retraceAndroid(Source source, Map<String, String> attributes) {
+    static boolean retraceAndroid(Symbolicator symbolicator, Source source, Map<String, String> attributes) {
         String trace = attributes.getOrDefault(ExceptionAttributes.STACK_TRACE, "");
         if (trace.isEmpty() || !source.isAndroid()) {
             return false;
@@ -67,7 +68,7 @@ record LogIssue(Source source, boolean clientSide, io.opentelemetry.proto.logs.v
             type = "";
         }
         String text = type + "\n" + trace;
-        String retraced = source.symbolicateAndroid(text);
+        String retraced = source.symbolicateAndroid(symbolicator, text);
         int newline = retraced.indexOf('\n');
         if (retraced.equals(text) || newline < 0 || newline == retraced.length() - 1) {
             return false;

@@ -10,11 +10,13 @@ import com.tracewayapp.traceway.ingest.ClientLogLimiter;
 import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.IngestMiddleware;
 import com.tracewayapp.traceway.ingest.IngestPermission;
+import com.tracewayapp.traceway.ingest.IngestPermissions;
 import com.tracewayapp.traceway.ingest.ReportEvent;
 import com.tracewayapp.traceway.ingest.ReportHooks;
 import com.tracewayapp.traceway.ingest.client.ClientMetrics;
 import com.tracewayapp.traceway.ingest.sessions.RecordingReasons;
 import com.tracewayapp.traceway.projects.Project;
+import com.tracewayapp.traceway.symbolication.Symbolicator;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
@@ -23,6 +25,8 @@ import com.tracewayapp.traceway.telemetry.store.SessionRepository;
 import io.opentelemetry.proto.collector.logs.v1.ExportLogsPartialSuccess;
 import io.opentelemetry.proto.collector.logs.v1.ExportLogsServiceRequest;
 import io.opentelemetry.proto.collector.logs.v1.ExportLogsServiceResponse;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -30,11 +34,39 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** {@code POST /api/otel/v1/logs}. */
+@Singleton
 public final class LogExport implements Handler {
+    private final IngestPermissions ingestPermissions;
+    private final IngestMetrics ingestMetrics;
+    private final LogRecordRepository logRecordRepository;
+    private final SessionRepository sessionRepository;
+    private final CaptureProgress captureProgress;
+    private final ExceptionRepository exceptionRepository;
+    private final ClientMetrics clientMetrics;
+    private final ReportHooks reportHooks;
+    private final RecordingReasons recordingReasons;
+    private final Symbolicator symbolicator;
+
+    @Inject
+    LogExport(IngestPermissions ingestPermissions, IngestMetrics ingestMetrics, LogRecordRepository logRecordRepository,
+            SessionRepository sessionRepository, CaptureProgress captureProgress, ExceptionRepository exceptionRepository,
+            ClientMetrics clientMetrics, ReportHooks reportHooks, RecordingReasons recordingReasons, Symbolicator symbolicator) {
+        this.ingestPermissions = ingestPermissions;
+        this.ingestMetrics = ingestMetrics;
+        this.logRecordRepository = logRecordRepository;
+        this.sessionRepository = sessionRepository;
+        this.captureProgress = captureProgress;
+        this.exceptionRepository = exceptionRepository;
+        this.clientMetrics = clientMetrics;
+        this.reportHooks = reportHooks;
+        this.recordingReasons = recordingReasons;
+        this.symbolicator = symbolicator;
+    }
+
     @Override
     public void handle(Ctx c) throws Exception {
         Project project = AuthContext.project(c);
-        IngestPermission permission = IngestPermission.of(project);
+        IngestPermission permission = ingestPermissions.of(project);
         OtlpHttp.Decoded<ExportLogsServiceRequest> export;
         try {
             export = OtlpHttp.decode(c, IngestMiddleware.MAX_OTLP_BYTES, ExportLogsServiceRequest.getDefaultInstance(), true);
@@ -43,9 +75,10 @@ public final class LogExport implements Handler {
             return;
         }
         LogThrottle.Result admitted =
-                LogThrottle.apply(ClientLogLimiter.shared(), project, c.clientIP(), export.request(), Instant.now());
+                LogThrottle.apply(ingestMetrics, ClientLogLimiter.shared(), project, c.clientIP(), export.request(), Instant
+                .now());
         Storing timer = new Storing();
-        ConvertedLogs converted = LogConverter.convert(project, c.clientIP(), admitted.request());
+        ConvertedLogs converted = LogConverter.convert(symbolicator, project, c.clientIP(), admitted.request());
         double convertMillis = timer.lapMillis();
 
         List<LogRecord> records = permission.data() ? converted.records() : List.of();
@@ -56,14 +89,14 @@ public final class LogExport implements Handler {
                 exceptions.add(admitted.review());
             }
         }
-        IngestMetrics.reportPlan(project, permission);
+        ingestMetrics.reportPlan(project, permission);
         if (!store(c, project, records, converted, exceptions)) {
             return;
         }
         if (permission.data()) {
             observe(c, project, converted.observations());
         }
-        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.LOGS, "log_records", convertMillis, timer.lapMillis(),
+        ingestMetrics.stored(new IngestMetrics.Batch(IngestMetrics.Signal.LOGS, "log_records", convertMillis, timer.lapMillis(),
                 records.size(), export.bytes()));
         broadcast(project, permission, exceptions, export.bytes());
         OtlpHttp.respond(c, response(admitted.dropped()));
@@ -74,21 +107,21 @@ public final class LogExport implements Handler {
      * come before the log records, which a second attempt would store twice, and the exceptions go last, because a retry must
      * not find them written. False when a write failed; the answer is then written.
      */
-    private static boolean store(Ctx c, Project project, List<LogRecord> records, ConvertedLogs converted,
+    private boolean store(Ctx c, Project project, List<LogRecord> records, ConvertedLogs converted,
             List<ExceptionStackTrace> exceptions) {
         String stage = "session recording reasons";
         try {
-            RecordingReasons.store(records);
+            recordingReasons.store(records);
             stage = "log records";
-            LogRecordRepository.get().insert(records);
-            IngestMetrics.get().logsAccepted(records.size());
+            logRecordRepository.insert(records);
+            ingestMetrics.logsAccepted(records.size());
             stage = "sessions";
-            SessionRepository.get().upsert(converted.sessions());
-            CaptureProgress.dataReceived(project.id(), records.stream()
+            sessionRepository.upsert(converted.sessions());
+            captureProgress.dataReceived(project.id(), records.stream()
                     .filter(record -> !record.logAttributes().getOrDefault(Events.NAME, "").startsWith("traceway.capture."))
                     .map(record -> record.logAttributes().getOrDefault(CaptureProgress.IDS_ATTRIBUTE, "")).toList());
             stage = "exceptions";
-            ExceptionRepository.get().insert(exceptions);
+            exceptionRepository.insert(exceptions);
             return true;
         } catch (RuntimeException e) {
             Storing.abort(c, stage, e);
@@ -100,21 +133,21 @@ public final class LogExport implements Handler {
      * Into memory only, and only once nothing before it can still answer 503: a retried export would observe the same events
      * again.
      */
-    private static void observe(Ctx c, Project project, List<Observation> observations) {
+    private void observe(Ctx c, Project project, List<Observation> observations) {
         if (observations.isEmpty()) {
             return;
         }
-        Client client = ClientMetrics.clientOf(c);
+        Client client = clientMetrics.clientOf(c);
         Instant now = Instant.now();
-        observations.forEach(observation -> ClientMetrics.pipeline().observe(project.id(), observation, client, now));
+        observations.forEach(observation -> clientMetrics.pipeline().observe(project.id(), observation, client, now));
     }
 
-    private static void broadcast(Project project, IngestPermission permission, List<ExceptionStackTrace> exceptions, int bytes) {
+    private void broadcast(Project project, IngestPermission permission, List<ExceptionStackTrace> exceptions, int bytes) {
         if (project.organizationId() == null || !(permission.data() || !exceptions.isEmpty())) {
             return;
         }
         ReportEvent event = ReportEvent.of(project.organizationId(), project.id()).withExceptions(exceptions);
-        ReportHooks.broadcast(permission.data() ? event.withData(0, 0, bytes) : event);
+        reportHooks.broadcast(permission.data() ? event.withData(0, 0, bytes) : event);
     }
 
     private static ExportLogsServiceResponse response(int dropped) {

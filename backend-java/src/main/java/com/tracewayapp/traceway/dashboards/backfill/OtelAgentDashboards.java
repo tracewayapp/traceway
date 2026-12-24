@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.dashboards.backfill;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
 import com.tracewayapp.traceway.json.RawJson;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -13,6 +15,7 @@ import java.util.function.Function;
 import org.jdbi.v3.core.Handle;
 
 /** The widgets installed from the OTel agent template before it learned rates, filters and groups. */
+@Singleton
 final class OtelAgentDashboards {
     private static final String TEMPLATE = "traceway-otel-agent";
     private static final String FILESYSTEM_METRIC = "system.filesystem.utilization";
@@ -25,18 +28,23 @@ final class OtelAgentDashboards {
             [{"type":"metric","name":"system.filesystem.utilization","aggregation":"max","tagFilters":{"state":"used"},\
             "groupBy":"server_name","label":"Used"}]""");
 
-    private OtelAgentDashboards() {}
+    private final InstalledCopies installedCopies;
+
+    @Inject
+    OtelAgentDashboards(InstalledCopies installedCopies) {
+        this.installedCopies = installedCopies;
+    }
 
     /** Gives every widget nobody edited the sources its metric has in the template. */
-    static int upgradeSources(Handle tx) throws IOException {
-        return InstalledCopies.upgrade(tx, TEMPLATE, template -> {
+    int upgradeSources(Handle tx) throws IOException {
+        return installedCopies.upgrade(tx, TEMPLATE, template -> {
             Map<String, RawJson> current = sourcesByMetric(template);
             return installed -> replace(installed, sources -> current.get(originalMetric(sources)));
         });
     }
 
-    static int fixFilesystemSource(Handle tx) throws IOException {
-        return InstalledCopies.upgrade(tx, TEMPLATE, template -> {
+    int fixFilesystemSource(Handle tx) throws IOException {
+        return installedCopies.upgrade(tx, TEMPLATE, template -> {
             RawJson fixed = sourcesByMetric(template).get(FILESYSTEM_METRIC);
             return installed -> replace(installed,
                     sources -> RawJson.sameValue(sources, BROKEN_FILESYSTEM_SOURCES) ? fixed : null);

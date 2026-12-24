@@ -9,14 +9,24 @@ import com.tracewayapp.traceway.dashboards.DashboardTemplateRepository;
 import com.tracewayapp.traceway.dashboards.Definitions;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.util.List;
 import java.util.TreeMap;
 import org.jdbi.v3.core.Handle;
 
 /** Bringing the dashboards installed from a template up to what the template is now. */
+@Singleton
 final class InstalledCopies {
-    private InstalledCopies() {}
+    private final DashboardTemplateRepository dashboardTemplateRepository;
+    private final DashboardRepository dashboardRepository;
+
+    @Inject
+    InstalledCopies(DashboardTemplateRepository dashboardTemplateRepository, DashboardRepository dashboardRepository) {
+        this.dashboardTemplateRepository = dashboardTemplateRepository;
+        this.dashboardRepository = dashboardRepository;
+    }
 
     @FunctionalInterface
     interface Upgrade {
@@ -30,18 +40,18 @@ final class InstalledCopies {
     }
 
     /** Answers how many dashboards changed; without the template there is nothing to follow. */
-    static int upgrade(Handle tx, String templateKey, Preparation preparation) throws IOException {
-        DashboardTemplate template = DashboardTemplateRepository.get().findByKey(tx, templateKey).orElse(null);
+    int upgrade(Handle tx, String templateKey, Preparation preparation) throws IOException {
+        DashboardTemplate template = dashboardTemplateRepository.findByKey(tx, templateKey).orElse(null);
         if (template == null) {
             return 0;
         }
         Upgrade upgrade = preparation.from(Definitions.parse(template.definition()).widgets());
         int changed = 0;
-        for (Dashboard dashboard : DashboardRepository.get().findByTemplate(tx, templateKey)) {
+        for (Dashboard dashboard : dashboardRepository.findByTemplate(tx, templateKey)) {
             List<Widget> installed = Definitions.parse(dashboard.definition()).widgets();
             RawJson definition = Definitions.write(upgrade.apply(installed));
             if (!definition.equals(Definitions.write(installed))) {
-                DashboardRepository.get().update(tx, dashboard.edited(dashboard.name(), dashboard.description(), definition));
+                dashboardRepository.update(tx, dashboard.edited(dashboard.name(), dashboard.description(), definition));
                 changed++;
             }
         }

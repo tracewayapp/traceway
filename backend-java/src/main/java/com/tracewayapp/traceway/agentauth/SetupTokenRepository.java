@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.agentauth;
 
+import jakarta.inject.Inject;
 import com.tracewayapp.traceway.accounts.AuthTokens;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -9,10 +9,6 @@ import java.util.Optional;
 
 /** {@code transactional.SetupTokenRepository}: short-lived {@code tws_} tokens a coding agent sets a project up with. */
 interface SetupTokenRepository {
-    static SetupTokenRepository get() {
-        return Repositories.get(SetupTokenRepository.class);
-    }
-
     void create(Handle tx, String id, String token, String prefix, int userId, int organizationId, Instant expiresAt);
 
     void deleteByUserAndOrganization(Handle tx, int userId, int organizationId);
@@ -27,6 +23,9 @@ interface SetupTokenRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements SetupTokenRepository {
+        @Inject
+        Sql() {}
+
         @Override
         public void create(Handle tx, String id, String token, String prefix, int userId, int organizationId, Instant expiresAt) {
             tx.createUpdate("""

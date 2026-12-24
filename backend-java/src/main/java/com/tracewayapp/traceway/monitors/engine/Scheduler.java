@@ -32,12 +32,21 @@ final class Scheduler {
 
     private record Tick(List<CheckRun> missed, int queued, boolean moreDue) {}
 
+    private final Db db;
+    private final CheckResultRepository checkResultRepository;
+    private final CheckRunRepository checkRunRepository;
+    private final SyntheticCheckRepository syntheticCheckRepository;
     private final BrowserMode browserMode;
     private final Runnable wake;
     private final AtomicLong missed = new AtomicLong();
 
     /** {@code wake} tells the executors that runs may be waiting. */
-    Scheduler(BrowserMode browserMode, Runnable wake) {
+    Scheduler(Db db, CheckResultRepository checkResultRepository, CheckRunRepository checkRunRepository,
+            SyntheticCheckRepository syntheticCheckRepository, BrowserMode browserMode, Runnable wake) {
+        this.db = db;
+        this.checkResultRepository = checkResultRepository;
+        this.checkRunRepository = checkRunRepository;
+        this.syntheticCheckRepository = syntheticCheckRepository;
         this.browserMode = browserMode;
         this.wake = wake;
     }
@@ -49,7 +58,7 @@ final class Scheduler {
     void tick(Instant now) {
         Tick tick;
         try {
-            tick = Db.transaction(tx -> schedule(tx, now));
+            tick = db.transaction(tx -> schedule(tx, now));
         } catch (RuntimeException e) {
             Log.errorOnSpan("synthetics scheduler tick failed", e);
             return;
@@ -61,7 +70,7 @@ final class Scheduler {
         for (CheckRun run : tick.missed()) {
             missed.incrementAndGet();
             try {
-                CheckResultRepository.get().insert(new CheckResult(run.projectId(), run.checkId(), run.id(), run.checkType(),
+                checkResultRepository.insert(new CheckResult(run.projectId(), run.checkId(), run.id(), run.checkType(),
                         run.scheduledFor(), now, CheckStatus.MISSED, 0, 0, "", "scheduler", "", "", -1), HISTORY_LIMIT);
             } catch (RuntimeException e) {
                 Log.errorOnSpan("failed to record missed check result (check=" + run.checkId() + " run=" + run.id() + ")", e);
@@ -73,9 +82,9 @@ final class Scheduler {
     }
 
     private Tick schedule(Handle tx, Instant now) {
-        CheckRunRepository runs = CheckRunRepository.get();
-        SyntheticCheckRepository checks = SyntheticCheckRepository.get();
-        if (!Db.isSqlite()) {
+        CheckRunRepository runs = checkRunRepository;
+        SyntheticCheckRepository checks = syntheticCheckRepository;
+        if (!db.isSqlite()) {
             tx.execute("SELECT pg_advisory_xact_lock(" + ADVISORY_LOCK + ")");
         }
         runs.reclaimStaleClaimed(tx, now.minus(STALE_CLAIM_AGE));

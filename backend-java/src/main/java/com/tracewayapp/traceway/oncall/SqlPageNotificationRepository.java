@@ -2,15 +2,22 @@ package com.tracewayapp.traceway.oncall;
 
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.oncall.OncallModels.PageNotification;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.jdbi.v3.core.Handle;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 final class SqlPageNotificationRepository implements PageNotificationRepository {
     private static final String SELECT = "SELECT id, page_id, level, iteration, user_id, target_desc, method_type, status,"
             + " error_msg, scheduled_for, ack_token_hash, created_at, sent_at FROM page_notifications ";
+
+    @Inject
+    SqlPageNotificationRepository() {
+}
 
     @Override
     public List<PageNotification> findByPage(Handle tx, int pageId) {

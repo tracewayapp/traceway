@@ -5,6 +5,8 @@ import com.tracewayapp.traceway.db.clickhouse.Partition;
 import com.tracewayapp.traceway.telemetry.model.SessionUpsert;
 import com.tracewayapp.traceway.telemetry.read.ClickHouseSql;
 import com.tracewayapp.traceway.telemetry.read.Sql;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -18,6 +20,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /** sessions, a ReplacingMergeTree where the row with the highest version is the one that counts. */
+@Singleton
 public final class ClickHouseSessionRepository implements SessionRepository {
     private static final InsertStatement INSERT = InsertStatement.of("sessions", """
             id, project_id, started_at, ended_at, duration, client_ip, attributes, app_version, server_name, trace_id, \
@@ -28,6 +31,15 @@ public final class ClickHouseSessionRepository implements SessionRepository {
      * still wins over an older one, and a century keeps the two ranges apart for the table's lifetime.
      */
     private static final Duration END_VERSION_LEAD = Duration.ofDays(100 * 365);
+
+    private final ClickHouseInserts clickHouseInserts;
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseSessionRepository(ClickHouseInserts clickHouseInserts, ClickHouseSql clickHouseSql) {
+        this.clickHouseInserts = clickHouseInserts;
+        this.clickHouseSql = clickHouseSql;
+    }
 
     /** The sorting key of the table within a project; the start is stored in whole seconds. */
     private record Key(UUID id, long started) {
@@ -43,7 +55,7 @@ public final class ClickHouseSessionRepository implements SessionRepository {
         if (sessions.isEmpty()) {
             return;
         }
-        ClickHouseInserts.insert(INSERT, withRecordedEnds(sessions), s -> {
+        clickHouseInserts.insert(INSERT, withRecordedEnds(sessions), s -> {
             Instant version = s.endedAt() == null ? Instant.now() : Instant.now().plus(END_VERSION_LEAD);
             return new Object[] {
                 s.id(), s.projectId(), s.startedAt(), s.endedAt(), s.duration(), s.clientIP(), s.attributes(), s.appVersion(),
@@ -53,7 +65,7 @@ public final class ClickHouseSessionRepository implements SessionRepository {
     }
 
     /** Fills in the stored end where a session arrives without one, so a later snapshot of its attributes keeps it. */
-    private static List<SessionUpsert> withRecordedEnds(List<SessionUpsert> sessions) {
+    private List<SessionUpsert> withRecordedEnds(List<SessionUpsert> sessions) {
         Map<UUID, List<SessionUpsert>> open = sessions.stream().filter(session -> session.endedAt() == null)
                 .collect(Collectors.groupingBy(SessionUpsert::projectId));
         if (open.isEmpty()) {
@@ -70,10 +82,10 @@ public final class ClickHouseSessionRepository implements SessionRepository {
         return filled;
     }
 
-    private static Map<Key, End> recordedEnds(UUID projectId, List<SessionUpsert> sessions) {
+    private Map<Key, End> recordedEnds(UUID projectId, List<SessionUpsert> sessions) {
         List<Instant> starts = sessions.stream().map(SessionUpsert::startedAt).toList();
         Map<Key, End> ends = new HashMap<>();
-        ClickHouseSql.list(Sql.of("""
+        clickHouseSql.list(Sql.of("""
                         SELECT id, started_at, argMax(assumeNotNull(ended_at), version) AS end, argMax(duration, version) AS length
                         FROM sessions WHERE project_id = ? AND started_at >= ? AND started_at <= ? AND id IN (?)
                         AND ended_at IS NOT NULL GROUP BY id, started_at""",

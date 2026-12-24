@@ -8,9 +8,12 @@ import com.tracewayapp.traceway.monitors.browser.Playwright;
 import com.tracewayapp.traceway.monitors.browser.Sandbox;
 import com.tracewayapp.traceway.monitors.engine.SyntheticsSettings.BrowserMode;
 import com.tracewayapp.traceway.monitors.model.CheckType;
+import com.tracewayapp.traceway.monitors.store.CheckResultRepository;
 import com.tracewayapp.traceway.monitors.store.CheckRunRepository;
 import com.tracewayapp.traceway.monitors.store.SyntheticCheckRepository;
 import com.tracewayapp.traceway.monitors.store.SyntheticRunnerRepository;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -22,11 +25,17 @@ import java.util.Set;
  * The monitor engine: a scheduler that queues due runs in the main database and executors that claim them. Runs live in
  * the queue only until they are finished; their results are telemetry. A failed probe is a result, so nothing is retried.
  */
+@Singleton
 public final class Synthetics implements SyntheticsHealth {
     private static final Set<String> FAST_TYPES = Set.of(CheckType.HTTP, CheckType.TCP);
     private static final Set<String> BROWSER_TYPES = Set.of(CheckType.BROWSER);
     private static final Duration RUNNER_ONLINE_WINDOW = Duration.ofMinutes(2);
 
+    private final Db db;
+    private final CheckResultRepository checkResultRepository;
+    private final CheckRunRepository checkRunRepository;
+    private final SyntheticCheckRepository syntheticCheckRepository;
+    private final SyntheticRunnerRepository syntheticRunnerRepository;
     private final SyntheticsSettings settings;
     private final RunFinisher finisher;
     private final WakeSignal fastRuns = new WakeSignal();
@@ -35,14 +44,19 @@ public final class Synthetics implements SyntheticsHealth {
     private final Scheduler scheduler;
     private volatile Executor executor;
 
-    public Synthetics(SyntheticsSettings settings) {
-        this(settings, new RunFinisher());
-    }
-
-    Synthetics(SyntheticsSettings settings, RunFinisher finisher) {
+    @Inject
+    Synthetics(Db db, CheckResultRepository checkResultRepository, CheckRunRepository checkRunRepository,
+            SyntheticCheckRepository syntheticCheckRepository, SyntheticRunnerRepository syntheticRunnerRepository,
+            SyntheticsSettings settings, RunFinisher finisher) {
+        this.db = db;
+        this.checkResultRepository = checkResultRepository;
+        this.checkRunRepository = checkRunRepository;
+        this.syntheticCheckRepository = syntheticCheckRepository;
+        this.syntheticRunnerRepository = syntheticRunnerRepository;
         this.settings = settings;
         this.finisher = finisher;
-        this.scheduler = new Scheduler(settings.browserMode(), this::wake);
+        this.scheduler = new Scheduler(db, checkResultRepository, checkRunRepository, syntheticCheckRepository, settings
+                .browserMode(), this::wake);
     }
 
     public SyntheticsSettings settings() {
@@ -74,7 +88,7 @@ public final class Synthetics implements SyntheticsHealth {
         if (settings.browserMode() == BrowserMode.EMBEDDED) {
             probes.put(CheckType.BROWSER, new BrowserProbe(new Playwright(settings.playwright(), sandbox)));
         }
-        executor = new Executor(probes, finisher, this::wake);
+        executor = new Executor(db, checkRunRepository, syntheticCheckRepository, probes, finisher, this::wake);
         Log.logf("Starting synthetics scheduler (interval: %ds, browser mode: %s, sandbox: %s)", settings.poll().toSeconds(),
                 settings.browserMode(), sandbox);
         loop("synthetics-scheduler", new WakeSignal(), true,
@@ -154,14 +168,14 @@ public final class Synthetics implements SyntheticsHealth {
 
     @Override
     public Stats snapshot() {
-        return Db.transaction(tx -> {
-            CheckRunRepository.Counts counts = CheckRunRepository.get().countsForHealth(tx);
+        return db.transaction(tx -> {
+            CheckRunRepository.Counts counts = checkRunRepository.countsForHealth(tx);
             Instant now = Instant.now();
-            long oldest = CheckRunRepository.get().oldestQueued(tx)
+            long oldest = checkRunRepository.oldestQueued(tx)
                     .map(run -> Math.max(0, Duration.between(run.scheduledFor(), now).toSeconds())).orElse(0L);
             return new Stats(settings.browserMode().toString(), counts.queuedCount(), counts.claimedCount(), oldest,
-                    SyntheticCheckRepository.get().countDownAll(tx),
-                    SyntheticRunnerRepository.get().countOnline(tx, now.minus(RUNNER_ONLINE_WINDOW)),
+                    syntheticCheckRepository.countDownAll(tx),
+                    syntheticRunnerRepository.countOnline(tx, now.minus(RUNNER_ONLINE_WINDOW)),
                     finisher.executedTotal(), scheduler.missedTotal());
         });
     }

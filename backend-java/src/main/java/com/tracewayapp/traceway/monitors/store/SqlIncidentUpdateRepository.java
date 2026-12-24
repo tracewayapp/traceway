@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.monitors.store;
 
 import com.tracewayapp.traceway.db.Rows;
 import com.tracewayapp.traceway.monitors.model.IncidentUpdate;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.util.HashMap;
@@ -10,8 +12,13 @@ import java.util.Map;
 import java.util.Optional;
 
 /** Incident updates in SQLite or PostgreSQL. */
+@Singleton
 public final class SqlIncidentUpdateRepository implements IncidentUpdateRepository {
     private static final String SELECT = "SELECT id, incident_id, status, message, created_by, created_at FROM incident_updates";
+
+    @Inject
+    SqlIncidentUpdateRepository() {
+}
 
     @Override
     public int create(Handle tx, IncidentUpdate update) {

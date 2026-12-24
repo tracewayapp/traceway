@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.histogram.HistogramSeries;
 import com.tracewayapp.traceway.telemetry.model.MetricExemplar;
 import java.util.List;
@@ -8,10 +7,6 @@ import java.util.Map;
 
 /** The reads over metric_histograms and metric_exemplars. */
 public interface HistogramReads {
-    static HistogramReads get() {
-        return Repositories.get(HistogramReads.class);
-    }
-
     /**
      * One merged histogram per group per interval. The groups are named the way the series of point metrics are.
      *

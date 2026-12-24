@@ -4,13 +4,23 @@ import com.tracewayapp.traceway.clientmetrics.GuardEntry;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.SqlTimes;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.PreparedBatch;
 
 import java.time.Instant;
 import java.util.List;
 
+@Singleton
 public final class SqlGuardEntryRepository implements GuardEntryRepository {
+    private final Db db;
+
+    @Inject
+    SqlGuardEntryRepository(Db db) {
+        this.db = db;
+    }
+
     @Override
     public void insert(Handle tx, List<GuardEntry> entries, Instant now) {
         if (entries.isEmpty()) {
@@ -50,7 +60,7 @@ public final class SqlGuardEntryRepository implements GuardEntryRepository {
     }
 
     /** SQLite compares times as text, so they need a fixed width; PostgreSQL has a type for them. */
-    private static Object time(Instant instant) {
-        return Db.isSqlite() ? SqlTimes.fixedNano(instant) : instant;
+    private Object time(Instant instant) {
+        return db.isSqlite() ? SqlTimes.fixedNano(instant) : instant;
     }
 }

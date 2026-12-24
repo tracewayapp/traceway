@@ -33,8 +33,8 @@ record EmbedLink(int dashboardId, UUID projectId, EmbedView view, Instant expire
         return Math.max(0, expiresAt.getEpochSecond() - Instant.now().getEpochSecond());
     }
 
-    String token() {
-        return Jwt.sign(Jwt.derivedKey(AUDIENCE), GoJson.encodeString(new Claims(rolling, dashboardId, projectId, view.from(),
+    String token(Jwt jwt) {
+        return Jwt.sign(jwt.derivedKey(AUDIENCE), GoJson.encodeString(new Claims(rolling, dashboardId, projectId, view.from(),
                 view.to(), view.tagFilters(), dashboardUuid().toString(), List.of(AUDIENCE), expiresAt.getEpochSecond(),
                 Instant.now().getEpochSecond())));
     }
@@ -44,8 +44,8 @@ record EmbedLink(int dashboardId, UUID projectId, EmbedView view, Instant expire
     }
 
     /** Null unless the token is valid now and names this dashboard. */
-    static EmbedLink verified(String token, String dashboardUuid) {
-        byte[] signed = Jwt.verified(Jwt.derivedKey(AUDIENCE), token);
+    static EmbedLink verified(Jwt jwt, String token, String dashboardUuid) {
+        byte[] signed = Jwt.verified(jwt.derivedKey(AUDIENCE), token);
         if (signed == null || dashboardUuid.isEmpty()) {
             return null;
         }

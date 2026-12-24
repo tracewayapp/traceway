@@ -3,14 +3,21 @@ package com.tracewayapp.traceway.alerting;
 import static com.tracewayapp.traceway.oncall.OncallModels.rulePageDedupKey;
 
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleFiring;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.List;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.Update;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 final class SqlNotificationRuleFiringRepository implements NotificationRuleFiringRepository {
     private static final String ROW = " WHERE rule_id = :rule_id AND page_key = :key AND token = :token";
+
+    @Inject
+    SqlNotificationRuleFiringRepository() {
+}
 
     private static Update on(Handle tx, String sql, int ruleId, String token) {
         return tx.createUpdate(sql).bind("rule_id", ruleId).bind("token", token).bind("key", rulePageDedupKey(ruleId, token));

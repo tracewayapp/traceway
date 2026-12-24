@@ -13,11 +13,11 @@ import java.util.List;
  * login reaches all of them and the consent pages say so.
  */
 record Grantee(String name, String email, List<AgentGrantOrganization> organizations) {
-    static Grantee of(int userId) {
-        return Db.transaction(tx -> {
-            User user = UserRepository.get().findById(tx, userId)
+    static Grantee of(UserRepository userRepository, OrganizationRepository organizationRepository, Db db, int userId) {
+        return db.transaction(tx -> {
+            User user = userRepository.findById(tx, userId)
                     .orElseThrow(() -> new IllegalStateException("user " + userId + " not found"));
-            return new Grantee(user.name(), user.email(), OrganizationRepository.get().findAgentGrantOrganizations(tx, userId));
+            return new Grantee(user.name(), user.email(), organizationRepository.findAgentGrantOrganizations(tx, userId));
         });
     }
 }

@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
+import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.outbox.PermanentException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.io.TempDir;
 /** The tables of the {@code adapter_*_test.go} files and {@code links_test.go}; requests go to a server in this process. */
 @ExtendWith(ClosesDatabases.class)
 class AdaptersTest {
+    private static final Config SETTINGS = new Config(Storage.SQLITE, _ -> "");
     private static final String LINK = "https://traceway.example.com/monitors/1";
     private static final CheckAlerts.Transition DOWN =
             new CheckAlerts.Transition(1, UUID.randomUUID(), "local tcp", 1, "down", "connection refused");
@@ -196,10 +199,10 @@ class AdaptersTest {
     @Test
     void smsNumbersAndTexts(@TempDir Path dir) throws Exception {
         for (String valid : List.of("+12025550123", "+381641234567", "+4915112345678")) {
-            assertDoesNotThrow(() -> new SmsAdapter(valid).validate());
+            assertDoesNotThrow(() -> new SmsAdapter(SETTINGS, valid).validate());
         }
         for (String bad : List.of("12025550123", "+0123456", "+1", "+1202555012345678901", "+1 202 555 0123", "")) {
-            assertThrows(Adapter.InvalidException.class, () -> new SmsAdapter(bad).validate(), bad);
+            assertThrows(Adapter.InvalidException.class, () -> new SmsAdapter(SETTINGS, bad).validate(), bad);
         }
         String ack = "https://x.example/ack/twk_abc";
         assertEquals("[Traceway CRITICAL] Down Ack: " + ack, SmsAdapter.text(message("Down", "", "critical", ack)));
@@ -207,8 +210,8 @@ class AdaptersTest {
         assertEquals("[Traceway] " + "ж".repeat(54) + "…", SmsAdapter.text(message("ж".repeat(120), "", "info", "")));
         assertEquals("***0123", SmsAdapter.mask("+12025550123"));
         assertEquals("***", SmsAdapter.mask("+1"));
-        new TestServer(dir, Map.of());
-        Exception e = assertThrows(Exception.class, () -> new SmsAdapter("+12025550123").send(message("s", "", "info", "")));
+        TestServer server = new TestServer(dir, Map.of());
+        Exception e = assertThrows(Exception.class, () -> new SmsAdapter(server.parts.get(Config.class), "+12025550123").send(message("s", "", "info", "")));
         assertEquals("sms delivery to ***0123 is not configured: no Twilio credentials", e.getMessage());
     }
 
@@ -216,11 +219,11 @@ class AdaptersTest {
     void emailRecipients() {
         String ops = "ops@example.com";
         for (String valid : List.of(ops, "Ops Team <" + ops + ">")) {
-            assertDoesNotThrow(() -> new EmailAdapter(List.of(valid)).validate());
+            assertDoesNotThrow(() -> new EmailAdapter(null, List.of(valid)).validate());
         }
         for (List<String> bad : List.of(List.of("a@example.com, b@example.com"), List.of(ops + "\r\nBcc: x@example.com"),
                 List.of("ops.example.com"), List.<String>of(), Collections.nCopies(11, ops))) {
-            assertThrows(Adapter.InvalidException.class, () -> new EmailAdapter(bad).validate());
+            assertThrows(Adapter.InvalidException.class, () -> new EmailAdapter(null, bad).validate());
         }
     }
 

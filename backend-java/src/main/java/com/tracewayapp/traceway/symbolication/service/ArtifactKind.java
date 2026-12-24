@@ -14,8 +14,8 @@ enum ArtifactKind {
     SOURCE_MAP(SourceMapArtifact::isValid, "failed to read tw artifact, rebuilding from source map",
             "failed to refresh tw artifact in storage"),
     DART(DartSymbols::isValid, "failed to read dart flat artifact, rebuilding", "failed to persist dart flat artifact"),
-    IOS(IosSymbols::isValid, "failed to read ios flat artifact, rebuilding", "failed to persist ios flat artifact"),
-    ANDROID(R8Artifact::isValid, "failed to read android mapping artifact, rebuilding",
+            IOS(IosSymbols::isValid, "failed to read ios flat artifact, rebuilding", "failed to persist ios flat artifact"),
+            ANDROID(R8Artifact::isValid, "failed to read android mapping artifact, rebuilding",
             "failed to persist android mapping artifact");
 
     private final Predicate<ByteBuffer> valid;

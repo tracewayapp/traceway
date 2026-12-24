@@ -24,32 +24,8 @@ public interface SloAlertSource {
     /** {@code slo.WindowSums}: the slices of the last {@code length} before {@code now} (telemetry read, no transaction). */
     Sums windowSums(Slo slo, Duration length, Instant now) throws Exception;
 
-    static void register(SloAlertSource source) {
-        Holder.source = source;
-    }
-
-    static SloAlertSource current() {
-        return Holder.source;
-    }
-
     /** {@code notifications.SLODedupToken}: the token of the page an SLO rule opens. */
     static String dedupToken(long sloId) {
         return "slo:" + sloId;
-    }
-
-    final class Holder {
-        private Holder() {}
-
-        private static volatile SloAlertSource source = new SloAlertSource() {
-            @Override
-            public Optional<Slo> find(Handle tx, int sloId, UUID projectId) {
-                return Optional.empty();
-            }
-
-            @Override
-            public Sums windowSums(Slo slo, Duration length, Instant now) {
-                return new Sums(0, 0);
-            }
-        };
     }
 }

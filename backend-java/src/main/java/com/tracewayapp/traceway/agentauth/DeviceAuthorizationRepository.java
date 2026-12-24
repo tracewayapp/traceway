@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.agentauth;
 
+import jakarta.inject.Inject;
 import com.tracewayapp.traceway.accounts.AuthTokens;
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -10,10 +10,6 @@ import java.util.Optional;
 
 /** {@code transactional.DeviceAuthorizationRepository}: pending device logins (RFC 8628). */
 interface DeviceAuthorizationRepository {
-    static DeviceAuthorizationRepository get() {
-        return Repositories.get(DeviceAuthorizationRepository.class);
-    }
-
     void create(Handle tx, String deviceCode, String userCode, String clientId, int intervalSeconds, Instant expiresAt);
 
     Optional<DeviceAuthorization> findByDeviceCode(Handle h, String deviceCode);
@@ -38,6 +34,9 @@ interface DeviceAuthorizationRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements DeviceAuthorizationRepository {
+        @Inject
+        Sql() {}
+
         private static final String SELECT = """
                 SELECT user_code, client_id, status, user_id, interval_seconds, CAST(last_polled_at AS TEXT) AS last_polled_at,
                        CAST(expires_at AS TEXT) AS expires_at, CAST(created_at AS TEXT) AS created_at

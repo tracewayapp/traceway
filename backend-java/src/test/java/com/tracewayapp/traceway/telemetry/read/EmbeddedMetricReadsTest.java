@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.telemetry.read;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
@@ -27,6 +28,7 @@ class EmbeddedMetricReadsTest {
 
     private final Storage storage;
     private TelemetryDatabase database;
+    private Parts parts;
 
     EmbeddedMetricReadsTest(Storage storage) {
         this.storage = storage;
@@ -35,7 +37,8 @@ class EmbeddedMetricReadsTest {
     @BeforeEach
     void open(@TempDir Path directory) {
         database = new TelemetryDatabase(directory, storage);
-        MetricPointRepository.get().insert(List.of(point("a", 0, 10), point("a", 10, 30), point("b", 20, 50)));
+        parts = database.parts;
+        parts.get(MetricPointRepository.class).insert(List.of(point("a", 0, 10), point("a", 10, 30), point("b", 20, 50)));
     }
 
     @AfterEach
@@ -47,8 +50,8 @@ class EmbeddedMetricReadsTest {
         return new MetricPoint(PROJECT, CPU, value, Map.of("server_name", server), NOON.plusSeconds(second));
     }
 
-    private static Map<String, List<TimePoint>> query(String aggregation, List<String> groupBy) {
-        return MetricReads.get().query(new MetricReads.Query(WINDOW, CPU, 1, aggregation, Map.of(), groupBy, 0)).byKey();
+    private Map<String, List<TimePoint>> query(String aggregation, List<String> groupBy) {
+        return parts.get(MetricReads.class).query(new MetricReads.Query(WINDOW, CPU, 1, aggregation, Map.of(), groupBy, 0)).byKey();
     }
 
     private static Map<String, List<TimePoint>> all(double value) {
@@ -66,7 +69,7 @@ class EmbeddedMetricReadsTest {
 
     @Test
     void discovers() {
-        MetricReads reads = MetricReads.get();
+        MetricReads reads = parts.get(MetricReads.class);
         assertEquals(30, reads.average(WINDOW, CPU));
         assertEquals(0, reads.average(WINDOW, "unknown"));
         assertEquals(List.of("a", "b"), reads.servers(WINDOW));

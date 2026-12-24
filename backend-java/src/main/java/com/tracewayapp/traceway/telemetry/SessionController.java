@@ -21,6 +21,8 @@ import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Pagination;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -33,10 +35,25 @@ import java.util.Set;
 import java.util.UUID;
 
 /** {@code session.controller.go}, {@code session_detail.controller.go}. */
+@Singleton
 final class SessionController {
-    private SessionController() {}
-
     private static final int MAX_TRIGGER_ID = 64;
+
+    private final SessionReads sessionReads;
+    private final Db db;
+    private final SdkConfigRepository sdkConfigRepository;
+    private final ExceptionReads exceptionReads;
+    private final Recordings recordings;
+
+    @Inject
+    SessionController(SessionReads sessionReads, Db db, SdkConfigRepository sdkConfigRepository, ExceptionReads exceptionReads,
+            Recordings recordings) {
+        this.sessionReads = sessionReads;
+        this.db = db;
+        this.sdkConfigRepository = sdkConfigRepository;
+        this.exceptionReads = exceptionReads;
+        this.recordings = recordings;
+    }
 
     /** @param ruleId narrows the list to sessions recorded by a trigger of that Data Collection rule */
     record SessionSearchRequest(String triggerId, @GoType("int") long ruleId, Instant fromDate, Instant toDate, String orderBy,
@@ -57,7 +74,7 @@ final class SessionController {
         record Trigger(String id) {}
     }
 
-    static void list(Ctx c) {
+    void list(Ctx c) {
         SessionSearchRequest request = Requests.bind(c, SessionSearchRequest.class);
         if (request == null) {
             return;
@@ -86,7 +103,7 @@ final class SessionController {
             filters.add(recordedBy(String.join(",", triggers.get())));
         }
         Page<Session> sessions = Failed.within("loading sessions", "error loading sessions",
-                () -> SessionReads.get().list(new Window(projectId, request.fromDate, request.toDate), request.search, filters, page,
+                () -> sessionReads.list(new Window(projectId, request.fromDate, request.toDate), request.search, filters, page,
                         new SortOrder(request.orderBy, request.sortDirection)));
         c.json(200, Requests.answer(new Page<>(withReasons(projectId, sessions.rows()), sessions.total()), page));
     }
@@ -99,8 +116,8 @@ final class SessionController {
      * The triggers a Data Collection rule defines, empty when there is no such rule. A session is tied to a rule through the
      * trigger that recorded it: the SDK reports the trigger, not the rule it came from.
      */
-    private static Optional<List<String>> ruleTriggers(UUID projectId, long ruleId) {
-        return Db.transaction(tx -> SdkConfigRepository.get().findRule(tx, projectId, ruleId))
+    private Optional<List<String>> ruleTriggers(UUID projectId, long ruleId) {
+        return db.transaction(tx -> sdkConfigRepository.findRule(tx, projectId, ruleId))
                 .map(rule -> triggers(rule.settings()));
     }
 
@@ -114,17 +131,17 @@ final class SessionController {
         }
     }
 
-    private static List<Session> withReasons(UUID projectId, List<Session> sessions) {
+    private List<Session> withReasons(UUID projectId, List<Session> sessions) {
         if (sessions == null || sessions.isEmpty()) {
             return sessions;
         }
         Map<UUID, List<RecordingReason>> reasons =
-                SessionReads.get().reasons(projectId, sessions.stream().map(Session::id).toList());
+                sessionReads.reasons(projectId, sessions.stream().map(Session::id).toList());
         return sessions.stream().map(session -> session.withReasons(reasons.get(session.id()))).toList();
     }
 
-    static void recordingReasons(Ctx c) {
-        c.json(200, GoJson.h("reasons", SessionReads.get().reasons(AuthContext.projectId(c))));
+    void recordingReasons(Ctx c) {
+        c.json(200, GoJson.h("reasons", sessionReads.reasons(AuthContext.projectId(c))));
     }
 
     private static UUID sessionId(Ctx c) {
@@ -135,28 +152,28 @@ final class SessionController {
         return id;
     }
 
-    static void detail(Ctx c) {
+    void detail(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         UUID id = sessionId(c);
         if (id == null) {
             return;
         }
         Optional<Session> found = Failed.within("loading session", "error loading session",
-                () -> Requests.findNear(c, at -> SessionReads.get().find(projectId, id, at)));
+                () -> Requests.findNear(c, at -> sessionReads.find(projectId, id, at)));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Session not found"));
             return;
         }
         Session session = found.get();
         List<ExceptionInfo> exceptions = Failed.within("loading session exceptions", "error loading session exceptions",
-                        () -> ExceptionReads.get().ofSession(projectId, id, session.startedAt())).stream()
+                        () -> exceptionReads.ofSession(projectId, id, session.startedAt())).stream()
                 .filter(exception -> !exception.recordedAt().isAfter(session.cutoffAt()))
                 .map(exception -> new ExceptionInfo(exception.id(), exception.exceptionHash(), exception.stackTrace(),
                         Requests.seconds(exception.recordedAt()), exception.isMessage())).toList();
         c.json(200, new Detail(withReasons(projectId, List.of(session)).getFirst(), exceptions));
     }
 
-    static void recording(Ctx c) {
+    void recording(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         UUID id = sessionId(c);
         if (id == null) {
@@ -164,7 +181,7 @@ final class SessionController {
         }
         Instant startedAt = Requests.time(c.query("startedAt"));
         Optional<Session> found = Failed.within("loading session", "error loading session",
-                () -> Requests.findNear(startedAt, at -> SessionReads.get().find(projectId, id, at)));
+                () -> Requests.findNear(startedAt, at -> sessionReads.find(projectId, id, at)));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Session not found"));
             return;
@@ -172,9 +189,9 @@ final class SessionController {
         Session session = found.get();
         List<SessionRecording> segments = onePerFile(SessionEnd.segmentsUntil(
                 Failed.within("loading session segments", "error loading session segments",
-                        () -> SessionReads.get().recordingOfSession(projectId, id, session.startedAt())), session.cutoffAt()));
+                        () -> sessionReads.recordingOfSession(projectId, id, session.startedAt())), session.cutoffAt()));
         c.json(200, Failed.within("reading session segments", "error reading session segments",
-                () -> Recordings.of(segments, Recordings.Limits.DEFAULT)));
+                () -> recordings.of(segments, Recordings.Limits.DEFAULT)));
     }
 
     /**

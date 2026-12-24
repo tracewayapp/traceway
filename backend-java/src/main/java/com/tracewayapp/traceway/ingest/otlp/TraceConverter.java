@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.ingest.ClientSide;
 import com.tracewayapp.traceway.ingest.hash.ExceptionHash;
 import com.tracewayapp.traceway.ingest.otlp.SpanClassifier.Entity;
 import com.tracewayapp.traceway.projects.Project;
+import com.tracewayapp.traceway.symbolication.Symbolicator;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
@@ -34,6 +35,7 @@ final class TraceConverter {
 
     private record SpanId(ByteString traceId, ByteString spanId) {}
 
+    private final Symbolicator symbolicator;
     private final Project project;
     private final boolean clientSide;
     private final FlagMatcher flagMatcher;
@@ -47,7 +49,8 @@ final class TraceConverter {
     private final List<AiSpan.Conversation> conversations = new ArrayList<>();
     private long invalidSpans;
 
-    private TraceConverter(Project project) {
+    private TraceConverter(Symbolicator symbolicator, Project project) {
+        this.symbolicator = symbolicator;
         this.project = project;
         this.clientSide = ClientSide.is(project);
         // Go's project cache hands out an empty list as nil, so a project that switched every pack off is scanned with the default.
@@ -55,8 +58,8 @@ final class TraceConverter {
         this.flagMatcher = FlagMatcher.of(packs == null || packs.isEmpty() ? null : packs, project.aiFlaggedTerms());
     }
 
-    static ConvertedTraces convert(Project project, ExportTraceServiceRequest request) {
-        TraceConverter converter = new TraceConverter(project);
+    static ConvertedTraces convert(Symbolicator symbolicator, Project project, ExportTraceServiceRequest request) {
+        TraceConverter converter = new TraceConverter(symbolicator, project);
         request.getResourceSpansList().forEach(converter::add);
         return new ConvertedTraces(converter.spans, converter.endpoints, converter.tasks, converter.exceptions,
                 converter.aiTraces, converter.conversations, converter.invalidSpans);
@@ -172,9 +175,10 @@ final class TraceConverter {
             List<KeyValue> own, long time) {
         Source source = facts.source();
         List<KeyValue> onSpan = entry.span().getAttributesList();
-        String trace = source.symbolicateJs(StackTraces.of(own), entry.scopeName(),
+        String trace = source.symbolicateJs(symbolicator, StackTraces.of(own), entry.scopeName(),
                 ExceptionAttributes.debugIds(own, onSpan, source.resource()));
-        trace = source.symbolicateIos(source.symbolicateDart(source.symbolicateAndroid(trace)));
+        trace = source.symbolicateIos(symbolicator, source.symbolicateDart(symbolicator, source
+                .symbolicateAndroid(symbolicator, trace)));
 
         Map<String, String> attributes = scalars;
         if (clientSide) {

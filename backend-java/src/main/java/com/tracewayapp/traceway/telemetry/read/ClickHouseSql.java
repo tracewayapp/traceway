@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.db.ClickHouse;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -13,8 +15,14 @@ import java.util.Map;
 import java.util.function.Function;
 
 /** Runs a statement put together with {@link Sql} on ClickHouse, under the current {@link ReadDeadline}. */
+@Singleton
 public final class ClickHouseSql {
-    private ClickHouseSql() {}
+    private final Db db;
+
+    @Inject
+    ClickHouseSql(Db db) {
+        this.db = db;
+    }
 
     /** Turns a row into a value; null drops the row. */
     @FunctionalInterface
@@ -22,7 +30,7 @@ public final class ClickHouseSql {
         T map(ResultRows row) throws IOException;
     }
 
-    public static <T> List<T> list(Sql sql, Mapper<T> mapper) {
+    public <T> List<T> list(Sql sql, Mapper<T> mapper) {
         return read(sql, rows -> {
             List<T> result = new ArrayList<>();
             while (rows.next()) {
@@ -36,47 +44,47 @@ public final class ClickHouseSql {
     }
 
     /** The rows as Go collects them into a slice: null when there are none. */
-    public static <T> List<T> listOrNull(Sql sql, Mapper<T> mapper) {
+    public <T> List<T> listOrNull(Sql sql, Mapper<T> mapper) {
         List<T> result = list(sql, mapper);
         return result.isEmpty() ? null : result;
     }
 
     /** The first row, or null when there is none. */
-    public static <T> T first(Sql sql, Mapper<T> mapper) {
+    public <T> T first(Sql sql, Mapper<T> mapper) {
         return read(sql, rows -> rows.next() ? mapper.map(rows) : null);
     }
 
     /** The first column of the first row; 0 without rows or for NULL. */
-    public static long number(Sql sql) {
+    public long number(Sql sql) {
         return read(sql, rows -> rows.next() ? rows.firstNumber() : 0L);
     }
 
-    public static <T> T read(Sql sql, ClickHouse.Reader<T> reader) {
+    public <T> T read(Sql sql, ClickHouse.Reader<T> reader) {
         ReadDeadline.check();
         Duration limit = ReadDeadline.left();
         try (ReadDeadline.Watch watch = ReadDeadline.watchThread()) {
-            return Db.clickhouse().read(sql.text(), sql.args(), limit, reader);
+            return db.clickhouse().read(sql.text(), sql.args(), limit, reader);
         } catch (IOException e) {
             throw ReadDeadline.failure(e);
         }
     }
 
     /** For rows the server itself makes up; what clients send goes through the stores. */
-    public static <T> void insert(InsertStatement insert, List<T> rows, Function<T, Object[]> values) {
+    public <T> void insert(InsertStatement insert, List<T> rows, Function<T, Object[]> values) {
         try {
-            Db.clickhouse().insert(insert, rows, values, ReadDeadline.left());
+            db.clickhouse().insert(insert, rows, values, ReadDeadline.left());
         } catch (IOException e) {
             throw new TelemetryReadException(e);
         }
     }
 
-    public static void execute(Sql sql) {
+    public void execute(Sql sql) {
         execute(sql, Map.of());
     }
 
-    public static void execute(Sql sql, Map<String, String> settings) {
+    public void execute(Sql sql, Map<String, String> settings) {
         try {
-            Db.clickhouse().exec(sql.text(), sql.args(), settings);
+            db.clickhouse().exec(sql.text(), sql.args(), settings);
         } catch (IOException e) {
             throw new TelemetryReadException(e);
         }

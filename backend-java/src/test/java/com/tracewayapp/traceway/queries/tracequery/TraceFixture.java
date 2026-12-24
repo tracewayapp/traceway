@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.queries.tracequery;
 
 import com.google.protobuf.ByteString;
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
@@ -36,10 +37,14 @@ final class TraceFixture implements AutoCloseable {
     final UUID project = UUID.randomUUID();
     final SpanStore store;
     private final TelemetryDatabase databases;
+    private final Parts parts;
+    private final Db db;
 
     TraceFixture(Path directory, Storage storage) {
         databases = new TelemetryDatabase(directory, storage);
-        store = new EmbeddedSpanStore(Db.telemetry());
+        parts = databases.parts;
+        db = databases.db;
+        store = new EmbeddedSpanStore(db.telemetry());
     }
 
     @Override
@@ -207,7 +212,7 @@ final class TraceFixture implements AutoCloseable {
     }
 
     void insert(List<SpanWrite> writes) {
-        SpanRepository.get().insertNative(writes);
+        parts.get(SpanRepository.class).insertNative(writes);
     }
 
     /** A request to the api every 30 seconds, every fifth with a failed query, and a job of the worker with every fourth. */

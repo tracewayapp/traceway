@@ -2,14 +2,16 @@ package com.tracewayapp.traceway.agentauth.sso;
 
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
-
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /** {@code services.InitOAuth}: the providers this server has credentials for, and how OIDC accounts are treated. */
+@Singleton
 final class SsoService {
     private final Map<String, SsoProvider> providers = new LinkedHashMap<>();
     private final SsoSessions sessions;
@@ -21,7 +23,14 @@ final class SsoService {
         this.oidcRoles = oidcRoles;
     }
 
-    static SsoService fromConfig(Config cfg) {
+    /** The providers of the configuration; with OIDC that asks its discovery endpoint. */
+    @Inject
+    SsoService(Config cfg, OAuthSessionRepository repository) {
+        this(providers(cfg), new SsoSessions(cfg.oauthSessionSecret.isEmpty() ? cfg.jwtSecret : cfg.oauthSessionSecret,
+                cfg.appBaseURL.startsWith("https://"), repository), RoleMapping.parse(cfg.oidcRoleClaim, cfg.oidcRoleMap));
+    }
+
+    private static List<SsoProvider> providers(Config cfg) {
         String base = GoStrings.trimRight(cfg.appBaseURL, "/");
         String callback = base + "/api/auth/callback/";
         List<SsoProvider> providers = new ArrayList<>();
@@ -35,9 +44,7 @@ final class SsoService {
         if (oidc != null) {
             providers.add(oidc);
         }
-        String secret = cfg.oauthSessionSecret.isEmpty() ? cfg.jwtSecret : cfg.oauthSessionSecret;
-        return new SsoService(providers, new SsoSessions(secret, cfg.appBaseURL.startsWith("https://")),
-                RoleMapping.parse(cfg.oidcRoleClaim, cfg.oidcRoleMap));
+        return providers;
     }
 
     /** Null when OIDC is not configured or its discovery document cannot be read. */

@@ -1,11 +1,18 @@
 package com.tracewayapp.traceway.ops.report;
 
 import com.tracewayapp.traceway.ingest.IngestMetrics;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.util.Locale;
 
 /** Passes what ingest tells about itself on to self-monitoring. */
+@Singleton
 public final class IngestTelemetry implements IngestMetrics {
+    @Inject
+    IngestTelemetry() {
+}
+
     @Override
     public void started() {
         com.tracewayapp.traceway.monitoring.IngestMetrics.started();

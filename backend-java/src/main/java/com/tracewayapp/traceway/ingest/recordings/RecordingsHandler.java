@@ -8,12 +8,16 @@ import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.ingest.IngestBody;
 import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.IngestPermission;
+import com.tracewayapp.traceway.ingest.IngestPermissions;
 import com.tracewayapp.traceway.ingest.ReportEvent;
 import com.tracewayapp.traceway.ingest.ReportHooks;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.Project;
+import com.tracewayapp.traceway.symbolication.Symbolicator;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -24,8 +28,25 @@ import java.util.Map;
  * {@code POST /api/recordings}: replay segments of the OpenTelemetry SDKs, which OTLP has no signal for. A segment names its
  * exception by the id the SDK gave it, which is also the stored id, so a clip and its exception may arrive in either order.
  */
+@Singleton
 public final class RecordingsHandler implements Handler {
     private static final int MAX_SEGMENTS = 100;
+
+    private final IngestPermissions ingestPermissions;
+    private final IngestMetrics ingestMetrics;
+    private final ReportHooks reportHooks;
+    private final RecordingUploader recordingUploader;
+    private final Symbolicator symbolicator;
+
+    @Inject
+    RecordingsHandler(IngestPermissions ingestPermissions, IngestMetrics ingestMetrics, ReportHooks reportHooks,
+            RecordingUploader recordingUploader, Symbolicator symbolicator) {
+        this.ingestPermissions = ingestPermissions;
+        this.ingestMetrics = ingestMetrics;
+        this.reportHooks = reportHooks;
+        this.recordingUploader = recordingUploader;
+        this.symbolicator = symbolicator;
+    }
 
     @GoType("clientcontrollers.RecordingsRequest")
     private record RecordingsRequest(
@@ -46,29 +67,29 @@ public final class RecordingsHandler implements Handler {
             c.json(400, GoJson.error("segments must hold between 1 and 100 recording segments"));
             return;
         }
-        IngestPermission permission = IngestPermission.of(project);
+        IngestPermission permission = ingestPermissions.of(project);
         if (permission.replay()) {
             accept(project, permission, request);
         } else {
-            IngestMetrics.get().planLimited(project.organizationId());
+            ingestMetrics.planLimited(project.organizationId());
         }
         c.json(200, Map.of());
     }
 
-    private static void accept(Project project, IngestPermission permission, RecordingsRequest request) {
+    private void accept(Project project, IngestPermission permission, RecordingsRequest request) {
         List<RecordingJob> jobs = new ArrayList<>();
         for (Segment segment : request.segments()) {
             if (segment != null) {
-                RecordingJob.of(project, segment, Uuids.parse(segment.exceptionId()), request.debugIds())
+                RecordingJob.of(symbolicator, project, segment, Uuids.parse(segment.exceptionId()), request.debugIds())
                         // Without exceptions on the plan, a clip of one is only reachable as part of its session.
                         .filter(job -> permission.exceptions() || job.row().sessionId() != null)
                         .ifPresent(jobs::add);
             }
         }
         if (project.organizationId() != null) {
-            ReportHooks.broadcast(ReportEvent.of(project.organizationId(), project.id())
+            reportHooks.broadcast(ReportEvent.of(project.organizationId(), project.id())
                     .withRecordings(jobs.size(), jobs.stream().mapToInt(job -> job.body().length).sum()));
         }
-        RecordingUploader.enqueue(jobs);
+        recordingUploader.enqueue(jobs);
     }
 }

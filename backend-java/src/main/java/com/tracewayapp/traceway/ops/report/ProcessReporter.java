@@ -20,9 +20,21 @@ import java.util.stream.Stream;
 
 /** The process itself: ingest pressure, memory, CPU, connection pools and caches. */
 final class ProcessReporter implements Runnable {
+    private final Db db;
+    private final SymbolCacheStats.Source symbolCacheStatsSource;
+    private final MetricRegistrar metricRegistrar;
+    private final ProjectCache projectCache;
     private final Totals totals = new Totals();
     private Duration cpu;
     private long cpuReadAt;
+
+    ProcessReporter(Db db, SymbolCacheStats.Source symbolCacheStatsSource, MetricRegistrar metricRegistrar,
+            ProjectCache projectCache) {
+        this.db = db;
+        this.symbolCacheStatsSource = symbolCacheStatsSource;
+        this.metricRegistrar = metricRegistrar;
+        this.projectCache = projectCache;
+    }
 
     @Override
     public void run() {
@@ -33,11 +45,11 @@ final class ProcessReporter implements Runnable {
         Monitoring.metric("traceway.ingest.in_flight", IngestMetrics.inFlight());
         reportMemory();
         reportCpu();
-        reportPool("main", Db.main());
-        reportPool("telemetry", Db.telemetry());
-        reportSymbolCache(SymbolCacheStats.read());
-        Monitoring.metric("traceway.cache.projects.entries", ProjectCache.entries());
-        Monitoring.metric("traceway.cache.metric_registry.entries", MetricRegistrar.knownCount());
+        reportPool("main", db.main());
+        reportPool("telemetry", db.telemetry());
+        reportSymbolCache(symbolCacheStatsSource.snapshot());
+        Monitoring.metric("traceway.cache.projects.entries", projectCache.entries());
+        Monitoring.metric("traceway.cache.metric_registry.entries", metricRegistrar.knownCount());
     }
 
     private static void reportMemory() {

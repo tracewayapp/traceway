@@ -1,21 +1,27 @@
 package com.tracewayapp.traceway.telemetry.read;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
+@Singleton
 public final class EmbeddedSliReads implements SliReads {
+    private final EmbeddedSql embeddedSql;
     private final EmbeddedDialect dialect;
     private final EmbeddedSpanReads spans;
 
-    public EmbeddedSliReads(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedSliReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect, EmbeddedSpanReads spans) {
+        this.embeddedSql = embeddedSql;
         this.dialect = dialect;
-        this.spans = new EmbeddedSpanReads(dialect);
+        this.spans = spans;
     }
 
     /** The rows of a query with the columns {@code bucket}, {@code total} and {@code good}. */
-    public static List<SliBucket> read(Sql query, Instant from, Instant to) {
-        return query.list(row -> {
+    public List<SliBucket> read(Sql query, Instant from, Instant to) {
+        return embeddedSql.list(query, row -> {
             Instant start = Instant.ofEpochSecond(row.number("bucket"));
             return start.isBefore(to)
                     ? new SliBucket(start.isBefore(from) ? from : start, row.number("good"), row.number("total")) : null;
@@ -28,7 +34,7 @@ public final class EmbeddedSliReads implements SliReads {
                 + " COUNT(DISTINCT CASE WHEN ").add(good).add(" THEN id END) AS good FROM ");
     }
 
-    private static List<SliBucket> read(Sql query, Window window) {
+    private List<SliBucket> read(Sql query, Window window) {
         return read(query.add(" GROUP BY bucket ORDER BY bucket ASC"), window.from(), window.to());
     }
 

@@ -10,6 +10,8 @@ import com.tracewayapp.traceway.agentauth.DeviceAuthorizationRepository.DeviceAu
 import com.tracewayapp.traceway.auth.Scopes;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.JdbiException;
 
@@ -21,9 +23,8 @@ import java.util.Map;
  * {@code authserver/device.go}: the RFC 8628 device grant. Polling opens its own transactions, because its normal
  * answers are 400s and what they record must still commit.
  */
+@Singleton
 final class DeviceFlow {
-    private DeviceFlow() {}
-
     static final Duration CODE_TTL = Duration.ofMinutes(10);
     static final int POLL_INTERVAL_SECONDS = 5;
     private static final String USER_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -37,6 +38,20 @@ final class DeviceFlow {
             DEFAULT_CLIENT, Scopes.READ,
             "traceway-mcp", Scopes.READ,
             "traceway-cli-write", Scopes.WRITE);
+
+    private final DeviceAuthorizationRepository deviceAuthorizationRepository;
+    private final UserRepository userRepository;
+    private final Db db;
+    private final AuthController authController;
+
+    @Inject
+    DeviceFlow(DeviceAuthorizationRepository deviceAuthorizationRepository, UserRepository userRepository, Db db,
+            AuthController authController) {
+        this.deviceAuthorizationRepository = deviceAuthorizationRepository;
+        this.userRepository = userRepository;
+        this.db = db;
+        this.authController = authController;
+    }
 
     /** {@code models.DeviceAuthorizeResponse}. */
     record Authorization(@JsonProperty("device_code") String deviceCode,
@@ -63,17 +78,18 @@ final class DeviceFlow {
         return code.toString();
     }
 
-    static Authorization start(String requestedClient, String issuer) throws OAuthError {
+    Authorization start(String requestedClient, String issuer) throws OAuthError {
         String clientId = requestedClient.isEmpty() ? DEFAULT_CLIENT : requestedClient;
         if (!CLIENT_SCOPES.containsKey(clientId)) {
             throw new OAuthError(OAuthError.INVALID_CLIENT);
         }
         String deviceCode = AuthTokens.opaque("");
         String userCode = newUserCode();
-        Db.transaction(tx -> {
+        db.transaction(tx -> {
             // The endpoint is anonymous: pruning here bounds the table to what one code lifetime can add.
-            DeviceAuthorizationRepository.get().pruneExpired(tx, Instant.now());
-            DeviceAuthorizationRepository.get().create(tx, deviceCode, userCode, clientId, POLL_INTERVAL_SECONDS, Instant.now().plus(CODE_TTL));
+            deviceAuthorizationRepository.pruneExpired(tx, Instant.now());
+            deviceAuthorizationRepository.create(tx, deviceCode, userCode, clientId, POLL_INTERVAL_SECONDS, Instant.now()
+                    .plus(CODE_TTL));
             return null;
         });
         String verificationUri = issuer + "/device";
@@ -81,8 +97,9 @@ final class DeviceFlow {
                 (int) CODE_TTL.toSeconds(), POLL_INTERVAL_SECONDS);
     }
 
-    static TokenSet poll(String deviceCode) throws OAuthError {
-        DeviceAuthorization auth = Db.main().withHandle(h -> DeviceAuthorizationRepository.get().findByDeviceCode(h, deviceCode)).orElse(null);
+    TokenSet poll(String deviceCode) throws OAuthError {
+        DeviceAuthorization auth = db.main().withHandle(h -> deviceAuthorizationRepository.findByDeviceCode(h, deviceCode))
+                .orElse(null);
         if (auth == null || Instant.now().isAfter(auth.expiresAt())) {
             throw new OAuthError(OAuthError.EXPIRED_TOKEN);
         }
@@ -93,30 +110,30 @@ final class DeviceFlow {
         };
     }
 
-    private static TokenSet redeem(String deviceCode, DeviceAuthorization auth) throws OAuthError {
+    private TokenSet redeem(String deviceCode, DeviceAuthorization auth) throws OAuthError {
         if (auth.userId() == null) {
             throw new OAuthError(OAuthError.ACCESS_DENIED);
         }
-        return Db.transaction(tx -> {
+        return db.transaction(tx -> {
             // Deleting first makes the code single-use when two polls race.
-            if (DeviceAuthorizationRepository.get().delete(tx, deviceCode) == 0) {
+            if (deviceAuthorizationRepository.delete(tx, deviceCode) == 0) {
                 throw new OAuthError(OAuthError.EXPIRED_TOKEN);
             }
-            User user = UserRepository.get().findById(tx, auth.userId()).orElse(null);
+            User user = userRepository.findById(tx, auth.userId()).orElse(null);
             if (user == null) {
                 throw new OAuthError(OAuthError.ACCESS_DENIED);
             }
-            return AuthController.issueTokenSet(tx, user.id(), user.email(), auth.clientId(), scopeOf(auth.clientId()));
+            return authController.issueTokenSet(tx, user.id(), user.email(), auth.clientId(), scopeOf(auth.clientId()));
         });
     }
 
-    private static String recordPoll(String deviceCode, DeviceAuthorization auth) {
+    private String recordPoll(String deviceCode, DeviceAuthorization auth) {
         Instant now = Instant.now();
         boolean tooFast = auth.lastPolledAt() != null && now.isBefore(auth.lastPolledAt().plusSeconds(auth.intervalSeconds()));
         int interval = tooFast ? auth.intervalSeconds() + 5 : auth.intervalSeconds();
         try {
-            Db.transaction(tx -> {
-                DeviceAuthorizationRepository.get().markPolled(tx, deviceCode, now, interval);
+            db.transaction(tx -> {
+                deviceAuthorizationRepository.markPolled(tx, deviceCode, now, interval);
                 return null;
             });
         } catch (JdbiException e) {
@@ -125,20 +142,20 @@ final class DeviceFlow {
         return tooFast ? OAuthError.SLOW_DOWN : OAuthError.AUTHORIZATION_PENDING;
     }
 
-    static Decision approve(Handle tx, String userCode, int userId) {
-        return decide(tx, userCode, stored -> DeviceAuthorizationRepository.get().approve(tx, stored, userId));
+    Decision approve(Handle tx, String userCode, int userId) {
+        return decide(tx, userCode, stored -> deviceAuthorizationRepository.approve(tx, stored, userId));
     }
 
-    static Decision deny(Handle tx, String userCode) {
-        return decide(tx, userCode, stored -> DeviceAuthorizationRepository.get().deny(tx, stored));
+    Decision deny(Handle tx, String userCode) {
+        return decide(tx, userCode, stored -> deviceAuthorizationRepository.deny(tx, stored));
     }
 
     private interface Update {
         int apply(String storedUserCode);
     }
 
-    private static Decision decide(Handle tx, String userCode, Update update) {
-        DeviceAuthorization auth = DeviceAuthorizationRepository.get().findByUserCode(tx, userCode).orElse(null);
+    private Decision decide(Handle tx, String userCode, Update update) {
+        DeviceAuthorization auth = deviceAuthorizationRepository.findByUserCode(tx, userCode).orElse(null);
         if (auth == null) {
             return Decision.NOT_FOUND;
         }

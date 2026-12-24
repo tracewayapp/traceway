@@ -9,15 +9,17 @@ import com.tracewayapp.traceway.profiling.TopFunctions;
 import com.tracewayapp.traceway.profiling.pprof.PprofWriter;
 import com.tracewayapp.traceway.projects.ProjectCache;
 import com.tracewayapp.traceway.telemetry.read.Page;
-import com.tracewayapp.traceway.telemetry.read.ProfileReads;
 import com.tracewayapp.traceway.telemetry.read.ProfileReads.Buckets;
 import com.tracewayapp.traceway.telemetry.read.ProfileReads.Range;
 import com.tracewayapp.traceway.telemetry.read.ProfileReads.Selection;
 import com.tracewayapp.traceway.telemetry.read.ProfileReads.StackValue;
+import com.tracewayapp.traceway.telemetry.read.ProfileReads;
 import com.tracewayapp.traceway.telemetry.read.SortOrder;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Pagination;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -26,6 +28,7 @@ import java.util.Map;
 import java.util.function.BiConsumer;
 
 /** {@code profile.controller.go}. */
+@Singleton
 final class ProfileController {
     private static final int MAX_NAME_LENGTH = 200;
     private static final int MAX_LABEL_KEY_LENGTH = 100;
@@ -34,7 +37,14 @@ final class ProfileController {
     private static final int USUAL_FUNCTIONS = 25;
     private static final int MAX_FUNCTIONS = 200;
 
-    private ProfileController() {}
+    private final ProfileReads profileReads;
+    private final ProjectCache projectCache;
+
+    @Inject
+    ProfileController(ProfileReads profileReads, ProjectCache projectCache) {
+        this.profileReads = profileReads;
+        this.projectCache = projectCache;
+    }
 
     record ProfileGroupedRequest(Instant fromDate, Instant toDate, String orderBy, String sortDirection, String search,
             Pagination.Body pagination) {
@@ -134,19 +144,19 @@ final class ProfileController {
         return labels == null ? Map.of() : labels;
     }
 
-    static void grouped(Ctx c) {
+    void grouped(Ctx c) {
         ProfileGroupedRequest request = Requests.bind(c, ProfileGroupedRequest.class);
         if (request == null) {
             return;
         }
         String search = GoStrings.trimSpace(request.search);
         Page.Request page = Requests.page(request.pagination);
-        c.json(200, Requests.answer(ProfileReads.get().grouped(
+        c.json(200, Requests.answer(profileReads.grouped(
                 new Window(AuthContext.projectId(c), request.fromDate, request.toDate), isLonger(search, MAX_NAME_LENGTH) ? "" : search,
                 page, new SortOrder(request.orderBy, request.sortDirection)), page));
     }
 
-    static void types(Ctx c) {
+    void types(Ctx c) {
         ProfileTypesRequest request = Requests.bind(c, ProfileTypesRequest.class);
         if (request == null) {
             return;
@@ -160,20 +170,20 @@ final class ProfileController {
             Instant lookback = request.toDate.minus(TYPES_LOOKBACK);
             from = from.isBefore(lookback) ? from : lookback;
         }
-        c.json(200, ProfileReads.get().types(new Window(AuthContext.projectId(c), from, request.toDate), request.serviceName));
+        c.json(200, profileReads.types(new Window(AuthContext.projectId(c), from, request.toDate), request.serviceName));
     }
 
-    static void dimensions(Ctx c) {
+    void dimensions(Ctx c) {
         Range range = range(c);
         if (range != null) {
-            c.json(200, ProfileReads.get().dimensions(range));
+            c.json(200, profileReads.dimensions(range));
         }
     }
 
-    static void labels(Ctx c) {
+    void labels(Ctx c) {
         Range range = range(c);
         if (range != null) {
-            c.json(200, ProfileReads.get().labels(range, allowlist(c).keys()));
+            c.json(200, profileReads.labels(range, allowlist(c).keys()));
         }
     }
 
@@ -190,31 +200,31 @@ final class ProfileController {
         return new Range(new Window(AuthContext.projectId(c), request.fromDate, request.toDate), request.serviceName, request.type);
     }
 
-    static void series(Ctx c) {
+    void series(Ctx c) {
         chart(c, ProfileSeriesRequest.class, (request, selection) ->
-                c.json(200, ProfileReads.get().series(selection, new Buckets(request.intervalMinutes, request.normalize))));
+                c.json(200, profileReads.series(selection, new Buckets(request.intervalMinutes, request.normalize))));
     }
 
-    static void breakdown(Ctx c) {
-        chart(c, ProfileSeriesBreakdownRequest.class, (request, selection) -> c.json(200, ProfileReads.get().breakdown(selection,
+    void breakdown(Ctx c) {
+        chart(c, ProfileSeriesBreakdownRequest.class, (request, selection) -> c.json(200, profileReads.breakdown(selection,
                 new Buckets(request.intervalMinutes, request.normalize), request.dimension, request.limit)));
     }
 
-    static void flameGraph(Ctx c) {
+    void flameGraph(Ctx c) {
         chart(c, ProfileFlameGraphRequest.class, (request, selection) ->
-                c.json(200, FlameGraph.fold(ProfileReads.get().stacks(selection))));
+                c.json(200, FlameGraph.fold(profileReads.stacks(selection))));
     }
 
-    static void topFunctions(Ctx c) {
+    void topFunctions(Ctx c) {
         chart(c, ProfileTopFunctionsRequest.class, (request, selection) -> {
             int limit = request.limit <= 0 ? USUAL_FUNCTIONS : Math.min(request.limit, MAX_FUNCTIONS);
-            c.json(200, TopFunctions.of(ProfileReads.get().stacks(selection), limit));
+            c.json(200, TopFunctions.of(profileReads.stacks(selection), limit));
         });
     }
 
-    static void download(Ctx c) {
+    void download(Ctx c) {
         chart(c, ProfileFlameGraphRequest.class, (request, selection) -> {
-            List<StackValue> stacks = ProfileReads.get().stacks(selection);
+            List<StackValue> stacks = profileReads.stacks(selection);
             if (stacks.isEmpty()) {
                 c.json(404, GoJson.error("no profile data for the selected range"));
                 return;
@@ -230,7 +240,7 @@ final class ProfileController {
     }
 
     /** Reads a chart's request and answers what is wrong with it, or draws the chart. */
-    private static <T extends Chart> void chart(Ctx c, Class<T> type, BiConsumer<T, Selection> draw) {
+    private <T extends Chart> void chart(Ctx c, Class<T> type, BiConsumer<T, Selection> draw) {
         T request = Requests.bind(c, type);
         if (request == null) {
             return;
@@ -247,13 +257,13 @@ final class ProfileController {
         }
     }
 
-    private static boolean areAllowed(Ctx c, Map<String, String> labels) {
+    private boolean areAllowed(Ctx c, Map<String, String> labels) {
         return labels.isEmpty() || labels.keySet().stream()
                 .allMatch(key -> !isLonger(key, MAX_LABEL_KEY_LENGTH) && allowlist(c).allows(key));
     }
 
-    private static LabelAllowlist allowlist(Ctx c) {
-        return LabelAllowlist.of(ProjectCache.getById(AuthContext.projectId(c)));
+    private LabelAllowlist allowlist(Ctx c) {
+        return LabelAllowlist.of(projectCache.getById(AuthContext.projectId(c)));
     }
 
     private static boolean isLonger(String text, int characters) {

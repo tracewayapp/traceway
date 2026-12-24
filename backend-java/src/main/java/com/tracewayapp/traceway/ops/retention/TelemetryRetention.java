@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -11,7 +13,17 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 
 /** The upkeep of the embedded telemetry database, which has no expiry of its own. */
+@Singleton
 final class TelemetryRetention {
+    private final Db db;
+    private final MetricHistogramRepository metricHistogramRepository;
+
+    @Inject
+    TelemetryRetention(Db db, MetricHistogramRepository metricHistogramRepository) {
+        this.db = db;
+        this.metricHistogramRepository = metricHistogramRepository;
+    }
+
     private record Target(String table, String column) {}
 
     private static final List<Target> TARGETS = List.of(
@@ -41,41 +53,39 @@ final class TelemetryRetention {
     /** How long histogram rows stay at minute grain before they are folded into one row per cell per hour. */
     private static final Duration MINUTE_ROWS = Duration.ofHours(6);
 
-    private TelemetryRetention() {}
-
     /** A table that cannot be pruned does not keep the others from it. */
-    static void prune(int days, BooleanSupplier stopping) {
+    void prune(int days, BooleanSupplier stopping) {
         Instant cutoff = Instant.now().minus(Duration.ofDays(days));
         for (Target target : TARGETS) {
             if (stopping.getAsBoolean()) {
                 return;
             }
-            attempt("retention: delete from telemetry." + target.table() + " failed", () -> Db.telemetry().withHandle(handle ->
+            attempt("retention: delete from telemetry." + target.table() + " failed", () -> db.telemetry().withHandle(handle ->
                     handle.createUpdate("DELETE FROM " + target.table() + " WHERE " + target.column() + " < :cutoff")
                             .bind("cutoff", cutoff).execute()));
         }
-        attempt("retention: recording reasons", () -> Db.telemetry().withHandle(handle ->
+        attempt("retention: recording reasons", () -> db.telemetry().withHandle(handle ->
                 handle.createUpdate("DELETE FROM session_recording_reasons WHERE fired_at < :cutoff")
                         .bind("cutoff", cutoff.toEpochMilli()).execute()));
         compactHistograms();
         reclaimDisk(stopping);
     }
 
-    static void compactHistograms() {
+    void compactHistograms() {
         attempt("retention: metric_histograms compaction failed",
-                () -> MetricHistogramRepository.get().compact(Instant.now().minus(MINUTE_ROWS)));
+                () -> metricHistogramRepository.compact(Instant.now().minus(MINUTE_ROWS)));
     }
 
     /** Deleting only frees pages inside the file; this hands them back to the file system. */
-    static void reclaimDisk(BooleanSupplier stopping) {
-        boolean duckDb = Db.telemetry().dialect() == Dialect.DUCKDB;
+    void reclaimDisk(BooleanSupplier stopping) {
+        boolean duckDb = db.telemetry().dialect() == Dialect.DUCKDB;
         List<String> statements = duckDb ? List.of("CHECKPOINT")
                 : List.of("PRAGMA incremental_vacuum", "PRAGMA optimize", "PRAGMA wal_checkpoint(TRUNCATE)");
         for (String statement : statements) {
             if (stopping.getAsBoolean()) {
                 return;
             }
-            attempt("retention: telemetry maintenance \"" + statement + "\" failed", () -> Db.telemetry().useHandle(handle -> {
+            attempt("retention: telemetry maintenance \"" + statement + "\" failed", () -> db.telemetry().useHandle(handle -> {
                 try (var plain = handle.getConnection().createStatement()) {
                     if (duckDb) {
                         plain.execute(statement);
@@ -101,8 +111,8 @@ final class TelemetryRetention {
     }
 
     /** Deletes what is strictly older than the newest {@code maxRows}, so ties at the boundary stay; returns how many went. */
-    static int capLogRecords(int maxRows) {
-        return Db.telemetry().withHandle(handle -> handle.createUpdate("""
+    int capLogRecords(int maxRows) {
+        return db.telemetry().withHandle(handle -> handle.createUpdate("""
                         DELETE FROM log_records WHERE timestamp <
                         (SELECT timestamp FROM log_records ORDER BY timestamp DESC LIMIT 1 OFFSET :newest)""")
                 .bind("newest", maxRows - 1).execute());

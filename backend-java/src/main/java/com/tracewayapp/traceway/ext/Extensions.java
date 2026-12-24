@@ -2,19 +2,17 @@ package com.tracewayapp.traceway.ext;
 
 import com.tracewayapp.traceway.accounts.AccountHooks;
 import com.tracewayapp.traceway.alerting.AlertHooks;
+import com.tracewayapp.traceway.app.Additions;
 import com.tracewayapp.traceway.app.App;
+import com.tracewayapp.traceway.app.ExtensionPoints;
 import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.db.ClickHouse;
 import com.tracewayapp.traceway.db.Migrations;
 import com.tracewayapp.traceway.db.PostgresMigrations;
-import com.tracewayapp.traceway.email.EmailService;
 import com.tracewayapp.traceway.http.Router;
-import com.tracewayapp.traceway.ingest.IngestMiddleware;
 import com.tracewayapp.traceway.ingest.IngestPermission;
+import com.tracewayapp.traceway.ingest.IngestSlots;
 import com.tracewayapp.traceway.ingest.ReportEvent;
-import com.tracewayapp.traceway.ingest.ReportHooks;
-import com.tracewayapp.traceway.monitors.CheckLimit;
-import com.tracewayapp.traceway.projects.ProjectHooks;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -27,77 +25,87 @@ import java.util.function.IntFunction;
  * Everything an {@link Extension} can add to the server. Hooks that get a transaction write in it, so their rows appear
  * together with what they belong to, or not at all.
  *
- * <p>Handlers use the server's own middleware: {@code AppAuth::authenticate} for a signed-in user, {@code Access} for roles and
- * {@code Transactional::handle} for a transaction around the request.
+ * <p>Handlers use the server's own middleware, which {@link #routes} hands over: {@code server.auth()::authenticate} for a
+ * signed-in user, {@code server.access()} for roles and {@code server.transactional()} for a transaction around the request.
  */
-public final class Extensions {
-    private final List<Consumer<Router.Group>> routes = new ArrayList<>();
+public final class Extensions implements Additions {
+    private final List<Consumer<ExtensionPoints>> hooks = new ArrayList<>();
+    private final List<Routes> routes = new ArrayList<>();
     private final List<Startup> startups = new ArrayList<>();
+    private IngestSlots slots = IngestSlots.DEFAULT;
 
     /** Work after the databases are migrated and before the server's own workers start; a failure stops the server. */
     @FunctionalInterface
     public interface Startup {
-        void run(App app) throws Exception;
+        void run(ExtensionPoints server) throws Exception;
+    }
+
+    /** Registers handlers under {@code /api}. */
+    @FunctionalInterface
+    public interface Routes {
+        void register(Router.Group api, ExtensionPoints server);
     }
 
     Extensions() {}
 
+    static Extensions of(List<Extension> extensions) {
+        Extensions all = new Extensions();
+        extensions.forEach(extension -> extension.extend(all));
+        return all;
+    }
+
+    private Extensions hook(Consumer<ExtensionPoints> hook) {
+        hooks.add(hook);
+        return this;
+    }
+
     /** Adds routes under {@code /api}. They come after the server's own. */
-    public Extensions routes(Consumer<Router.Group> register) {
+    public Extensions routes(Routes register) {
         routes.add(register);
         return this;
     }
 
     /** Decides per organization what uploads may still store. It is asked for every upload and must answer from memory. */
     public Extensions ingestPermission(IntFunction<IngestPermission> byOrganization) {
-        IngestPermission.register(byOrganization);
-        return this;
+        return hook(server -> server.ingestPermissions().decidedBy(byOrganization));
     }
 
     public Extensions projectLimit(Limit limit) {
-        ProjectHooks.setLimit(limit::check);
-        return this;
+        return hook(server -> server.projects().setLimit(limit::check));
     }
 
     /** Pending invitations count as members only when the limit counts them. */
     public Extensions memberLimit(Limit limit) {
-        AccountHooks.memberLimit = limit::check;
-        return this;
+        return hook(server -> server.accounts().memberLimit = limit::check);
     }
 
     public Extensions monitorLimit(Limit limit) {
-        CheckLimit.Hook.install(limit::check);
-        return this;
+        return hook(server -> server.checks().set(limit::check));
     }
 
     /** Limits how many organizations a user creates. A server that is not a cloud server allows only one in all. */
     public Extensions organizationLimit(Limit limit) {
-        AccountHooks.organizationLimit = limit::check;
-        return this;
+        return hook(server -> server.accounts().organizationLimit = limit::check);
     }
 
     /** Hears of every stored upload, on the request that brought it. */
     public Extensions onReport(Consumer<ReportEvent> hook) {
-        ReportHooks.register(hook);
-        return this;
+        return hook(server -> server.reports().register(hook));
     }
 
     /** Hears of every firing alert, in its transaction. A hook that fails loses its own rows and never the alert. */
     public Extensions onAlert(AlertHooks.Hook hook) {
-        AlertHooks.register(hook);
-        return this;
+        return hook(server -> server.alerts().register(hook));
     }
 
     /** Runs when an organization and its owner were created, also by the bootstrap file. A failure undoes the registration. */
     public Extensions afterRegistration(AccountHooks.PostRegistration hook) {
-        AccountHooks.POST_REGISTRATION.add(hook);
-        return this;
+        return hook(server -> server.accounts().postRegistration.add(hook));
     }
 
     /** The same with the request, for its cookies and headers; there is none when the bootstrap file creates the organization. */
     public Extensions afterRegistrationRequest(AccountHooks.PostRegistrationRequest hook) {
-        AccountHooks.POST_REGISTRATION_REQUEST.add(hook);
-        return this;
+        return hook(server -> server.accounts().postRegistrationRequest.add(hook));
     }
 
     /**
@@ -113,8 +121,7 @@ public final class Extensions {
 
     /** Adds an email template, or replaces the server's template of that name. */
     public Extensions emailTemplate(String name, String source) {
-        EmailService.registerTemplate(name, source);
-        return this;
+        return hook(server -> server.email().registerTemplate(name, source));
     }
 
     public Extensions afterStartup(Startup hook) {
@@ -124,13 +131,12 @@ public final class Extensions {
 
     /** Runs when the server shuts down, after the last upload was reported, with the time that is left. */
     public Extensions onShutdown(Consumer<Duration> hook) {
-        ReportHooks.afterLastReport(hook);
-        return this;
+        return hook(server -> server.reports().afterLastReport(hook));
     }
 
     /** How many uploads per CPU are processed at once, 4 by default; {@code INGEST_MAX_CONCURRENT} wins. More need more memory. */
     public Extensions ingestSlotsPerCpu(int slots) {
-        IngestMiddleware.slotsPerCpu(slots);
+        this.slots = new IngestSlots(slots);
         return this;
     }
 
@@ -144,7 +150,14 @@ public final class Extensions {
         return this;
     }
 
-    Module module() {
+    @Override
+    public IngestSlots ingestSlots() {
+        return slots;
+    }
+
+    @Override
+    public Module attachTo(ExtensionPoints server) {
+        hooks.forEach(hook -> hook.accept(server));
         return new Module() {
             @Override
             public String name() {
@@ -153,13 +166,13 @@ public final class Extensions {
 
             @Override
             public void routes(App app, Router.Group api, Router.Group root) {
-                routes.forEach(register -> register.accept(api));
+                routes.forEach(register -> register.register(api, server));
             }
 
             @Override
             public void start(App app) throws Exception {
                 for (Startup startup : startups) {
-                    startup.run(app);
+                    startup.run(server);
                 }
             }
         };

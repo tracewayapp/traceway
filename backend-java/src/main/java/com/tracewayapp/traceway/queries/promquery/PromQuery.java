@@ -8,6 +8,8 @@ import com.tracewayapp.traceway.queries.promql.parser.Expr;
 import com.tracewayapp.traceway.queries.promql.parser.ParseException;
 import com.tracewayapp.traceway.queries.promql.parser.PromqlParser;
 import com.tracewayapp.traceway.queries.text.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.util.List;
 
@@ -15,6 +17,7 @@ import java.util.List;
  * Evaluates PromQL over Traceway's metrics. Point metrics are read as float series and distribution metrics as native
  * histograms; names match as stored or underscore-escaped.
  */
+@Singleton
 public final class PromQuery {
     public static final Duration TIMEOUT = Duration.ofSeconds(30);
     /** In bytes of UTF-8. Parsing time grows with the square of a query's nesting. */
@@ -24,7 +27,12 @@ public final class PromQuery {
     /** The {@code match[]} selectors of one lookup. Each is a read of its own; Grafana sends one. */
     public static final int MAX_MATCH_SELECTORS = 100;
 
-    private PromQuery() {}
+    private final MetricEngine metricEngine;
+
+    @Inject
+    PromQuery(MetricEngine metricEngine) {
+        this.metricEngine = metricEngine;
+    }
 
     /** Parses a query; throws {@link QueryError} of type bad_data. */
     public static Expr parse(String query) {
@@ -79,8 +87,8 @@ public final class PromQuery {
         return DashboardVariables.expand(query, interval, range);
     }
 
-    public static PromResult run(PromRequest request) {
-        return MetricEngine.current().run(request);
+    public PromResult run(PromRequest request) {
+        return metricEngine.run(request);
     }
 
     /** Parses one {@code match[]} selector; throws {@link QueryError} of type bad_data. */
@@ -93,15 +101,15 @@ public final class PromQuery {
         }
     }
 
-    public static MetricLookup.Answer<Labels> series(MetricLookup lookup) {
-        return MetricEngine.current().series(lookup);
+    public MetricLookup.Answer<Labels> series(MetricLookup lookup) {
+        return metricEngine.series(lookup);
     }
 
-    public static MetricLookup.Answer<String> labelNames(MetricLookup lookup) {
-        return MetricEngine.current().labelNames(lookup);
+    public MetricLookup.Answer<String> labelNames(MetricLookup lookup) {
+        return metricEngine.labelNames(lookup);
     }
 
-    public static MetricLookup.Answer<String> labelValues(MetricLookup lookup, String name) {
-        return MetricEngine.current().labelValues(lookup, name);
+    public MetricLookup.Answer<String> labelValues(MetricLookup lookup, String name) {
+        return metricEngine.labelValues(lookup, name);
     }
 }

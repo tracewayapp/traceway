@@ -11,6 +11,8 @@ import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.GoFormat;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -20,6 +22,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 /** Saved filters of the logs and spans pages. */
+@Singleton
 public final class SavedFilterController {
     /**
      * The URL parameters a saved filter keeps. Anything else, such as the project id, is dropped, so applying a filter never
@@ -34,23 +37,28 @@ public final class SavedFilterController {
     private static final int MAX_NAME_LENGTH = 100;
     private static final int MAX_QUERY_LENGTH = 8 * 1024;
 
-    private SavedFilterController() {}
+    private final SavedFilterRepository savedFilterRepository;
+
+    @Inject
+    SavedFilterController(SavedFilterRepository savedFilterRepository) {
+        this.savedFilterRepository = savedFilterRepository;
+    }
 
     record CreateRequest(String page, String name, String query) {}
 
     record UpdateRequest(@Nullable String name, @Nullable String query) {}
 
-    public static void list(Ctx c) {
+    public void list(Ctx c) {
         String page = c.query("page");
         requirePage(page, 400);
         c.json(200, GoJson.h("data", listed(c, AuthContext.projectId(c), page)));
     }
 
-    private static List<SavedFilter.Listed> listed(Ctx c, UUID projectId, String page) {
-        return Failed.to("list saved filters", () -> SavedFilterRepository.get().list(Db.tx(c), projectId, page));
+    private List<SavedFilter.Listed> listed(Ctx c, UUID projectId, String page) {
+        return Failed.to("list saved filters", () -> savedFilterRepository.list(Db.tx(c), projectId, page));
     }
 
-    public static void create(Ctx c) {
+    public void create(Ctx c) {
         CreateRequest req = Bodies.bind(c, CreateRequest.class, "Invalid request body");
         if (req == null) {
             return;
@@ -67,10 +75,10 @@ public final class SavedFilterController {
         Instant now = now();
         SavedFilter filter = new SavedFilter(0, projectId, req.page, name, query, AuthContext.userId(c), now, now);
         c.json(201, filter.withId(Failed.to("create saved filter",
-                () -> SavedFilterRepository.get().create(Db.tx(c), filter))));
+                () -> savedFilterRepository.create(Db.tx(c), filter))));
     }
 
-    public static void update(Ctx c) {
+    public void update(Ctx c) {
         int id = id(c);
         UpdateRequest req = Bodies.bind(c, UpdateRequest.class, "Invalid request body");
         if (req == null) {
@@ -84,13 +92,13 @@ public final class SavedFilterController {
         }
         String query = req.query == null ? filter.query() : canonicalQuery(filter.page(), req.query);
         SavedFilter edited = filter.edited(name, query, now());
-        Failed.to("update saved filter", () -> SavedFilterRepository.get().update(Db.tx(c), edited));
+        Failed.to("update saved filter", () -> savedFilterRepository.update(Db.tx(c), edited));
         c.json(200, edited);
     }
 
-    public static void delete(Ctx c) {
+    public void delete(Ctx c) {
         SavedFilter filter = find(c, id(c));
-        Failed.to("delete saved filter", () -> SavedFilterRepository.get().delete(Db.tx(c), filter.projectId(), filter.id()));
+        Failed.to("delete saved filter", () -> savedFilterRepository.delete(Db.tx(c), filter.projectId(), filter.id()));
         c.json(200, GoJson.object());
     }
 
@@ -106,8 +114,8 @@ public final class SavedFilterController {
         return id;
     }
 
-    private static SavedFilter find(Ctx c, int id) {
-        return Failed.to("load saved filter", () -> SavedFilterRepository.get().find(Db.tx(c), AuthContext.projectId(c), id))
+    private SavedFilter find(Ctx c, int id) {
+        return Failed.to("load saved filter", () -> savedFilterRepository.find(Db.tx(c), AuthContext.projectId(c), id))
                 .orElseThrow(() -> HttpException.notFound("Saved filter not found"));
     }
 

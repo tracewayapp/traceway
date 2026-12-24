@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.slo;
 
 import com.tracewayapp.traceway.json.RawJson;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Instant;
@@ -10,6 +12,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.SqlStatement;
 
+@Singleton
 final class SqlSloRepository implements SloRepository {
     /**
      * How a metric read by a query is stored. A worker from before queries must fail on a kind it does not know instead of
@@ -20,6 +23,10 @@ final class SqlSloRepository implements SloRepository {
             + "' THEN 'metric' ELSE sli_kind END AS sli_kind, sli_config, target_percent, window_days, bucket_minutes, enabled,"
             + " status, current_sli, budget_remaining, burn_rate_1h, burn_rate_6h, computed_at, history_from, last_bucket_at,"
             + " sli_since, gap_from, gap_to, revision, created_by, created_at, updated_at FROM slos ";
+
+    @Inject
+    SqlSloRepository() {
+}
 
     private static String storedKind(Slo slo) {
         try {

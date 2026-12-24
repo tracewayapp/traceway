@@ -8,12 +8,7 @@ import com.tracewayapp.traceway.telemetry.model.AiTrace;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
 import com.tracewayapp.traceway.telemetry.model.Task;
-import com.tracewayapp.traceway.telemetry.store.AiTraceRepository;
-import com.tracewayapp.traceway.telemetry.store.EndpointRepository;
-import com.tracewayapp.traceway.telemetry.store.ExceptionRepository;
-import com.tracewayapp.traceway.telemetry.store.SpanRepository;
 import com.tracewayapp.traceway.telemetry.store.SpanWrite;
-import com.tracewayapp.traceway.telemetry.store.TaskRepository;
 import com.tracewayapp.traceway.util.GoStrings;
 import com.tracewayapp.traceway.util.Uuids;
 
@@ -44,6 +39,7 @@ final class DayCopy {
     private static final Duration OWNER_WINDOW = DAY;
 
     private final LegacyRepository legacy;
+    private final V2Repositories target;
     private final MoveOverProgress progress;
     private final Cancellation cancellation;
     private final Clock clock;
@@ -57,6 +53,7 @@ final class DayCopy {
 
     DayCopy(MoveOver pass, Cancellation cancellation, LegacyTable table, LocalDate day, boolean resumed) {
         this.legacy = pass.legacy();
+        this.target = pass.target();
         this.progress = pass.progress();
         this.cancellation = cancellation;
         this.clock = pass.clock();
@@ -119,11 +116,11 @@ final class DayCopy {
     private int copy(Page page) {
         return switch (table) {
             case ENDPOINTS -> copy(page, legacy.findEndpoints(page), rows -> copyEntities(page.slice(), rows, LegacyMapper::endpoint,
-                    this::movedRow, EndpointRepository.get()::insert));
+                    this::movedRow, target.endpoints::insert));
             case TASKS -> copy(page, legacy.findTasks(page), rows -> copyEntities(page.slice(), rows, LegacyMapper::task,
-                    this::movedRow, TaskRepository.get()::insert));
+                    this::movedRow, target.tasks::insert));
             case AI_TRACES -> copy(page, legacy.findAiTraces(page), rows -> copyEntities(page.slice(), rows, LegacyMapper::aiTrace,
-                    this::movedRow, AiTraceRepository.get()::insert));
+                    this::movedRow, target.aiTraces::insert));
             case EXCEPTIONS -> copy(page, legacy.findExceptions(page), rows -> copyExceptions(page.slice(), rows));
             case SPANS -> copy(page, legacy.findSpans(page), rows -> copySpans(page.slice(), rows));
         };
@@ -156,7 +153,7 @@ final class DayCopy {
         Set<MovedRow> done = alreadyMoved(slice, moved.stream().map(this::movedRow).toList());
         List<ExceptionStackTrace> missing = moved.stream().filter(row -> !done.contains(movedRow(row))).toList();
         if (!missing.isEmpty()) {
-            ExceptionRepository.get().insert(missing);
+            target.exceptions.insert(missing);
         }
     }
 
@@ -190,7 +187,7 @@ final class DayCopy {
                     .filter(span -> !done.contains(new MovedSpan(span.projectId(), span.traceId(), span.spanId()))).toList();
         }
         if (!missing.isEmpty()) {
-            SpanRepository.get().insertNative(missing);
+            target.spans.insertNative(missing);
         }
     }
 

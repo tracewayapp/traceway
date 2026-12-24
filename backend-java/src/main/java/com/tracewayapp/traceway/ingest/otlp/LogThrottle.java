@@ -47,8 +47,9 @@ final class LogThrottle {
         this.reviewDue = reviewDue;
     }
 
-    static Result apply(ClientLogLimiter limiter, Project project, String clientIp, ExportLogsServiceRequest request, Instant now) {
-        IngestMetrics.get().logsReceived(request.getResourceLogsList().stream()
+    static Result apply(IngestMetrics ingestMetrics, ClientLogLimiter limiter, Project project, String clientIp,
+            ExportLogsServiceRequest request, Instant now) {
+        ingestMetrics.logsReceived(request.getResourceLogsList().stream()
                 .flatMap(resource -> resource.getScopeLogsList().stream()).mapToInt(ScopeLogs::getLogRecordsCount).sum());
         if (!ClientSide.is(project)) {
             return new Result(request, 0, null);
@@ -62,7 +63,7 @@ final class LogThrottle {
         ClientLogLimiter.Admission admission =
                 limiter.admit(project.id(), clientIp, counts[ORDINARY], counts[LIFECYCLE] + counts[EXCEPTION], now);
         int dropped = counts[LIFECYCLE] + counts[EXCEPTION] + counts[ORDINARY] - admission.ordinary() - admission.priority();
-        IngestMetrics.get().logsDropped(dropped, admission.saturated());
+        ingestMetrics.logsDropped(dropped, admission.saturated());
         if (dropped == 0) {
             return new Result(request, 0, null);
         }

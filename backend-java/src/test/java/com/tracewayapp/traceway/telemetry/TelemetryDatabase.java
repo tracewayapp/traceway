@@ -1,17 +1,10 @@
 package com.tracewayapp.traceway.telemetry;
 
-import com.tracewayapp.traceway.alerting.AlertStores;
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedDialect;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedHistogramReads;
-import com.tracewayapp.traceway.telemetry.read.EmbeddedSliReads;
-import com.tracewayapp.traceway.telemetry.read.HistogramReads;
-import com.tracewayapp.traceway.telemetry.read.SliReads;
-import com.tracewayapp.traceway.telemetry.store.EmbeddedRepositories;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -20,21 +13,20 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** Fresh databases with every telemetry repository of an embedded store. */
+/** Fresh databases of an embedded store, and the parts of a server on them. */
 public final class TelemetryDatabase implements AutoCloseable {
+    public final Parts parts;
+    public final Db db;
+
     public TelemetryDatabase(Path dir, Storage storage) {
+        Config config = new Config(storage, name -> name.equals("SQLITE_PATH") ? dir.resolve("traceway.db").toString() : "");
         try {
-            Db.init(new Config(storage, name -> name.equals("SQLITE_PATH") ? dir.resolve("traceway.db").toString() : ""));
-            Db.migrate();
+            db = Db.open(config);
+            db.migrate();
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
-        EmbeddedDialect dialect = EmbeddedDialect.of(storage);
-        EmbeddedRepositories.register(storage);
-        new TelemetryModule().init(null);
-        Repositories.register(HistogramReads.class, new EmbeddedHistogramReads(dialect));
-        Repositories.register(SliReads.class, new EmbeddedSliReads(dialect));
-        AlertStores.register(storage);
+        parts = Parts.of(config, db);
     }
 
     /** What an SDK logs as an event of a browser session. */
@@ -50,11 +42,11 @@ public final class TelemetryDatabase implements AutoCloseable {
     @Override
     public void close() {
         try {
-            Db.main().close();
-            if (Db.duckDb() == null) {
-                Db.telemetry().close();
+            db.main().close();
+            if (db.duckDb() == null) {
+                db.telemetry().close();
             } else {
-                Db.duckDb().close();
+                db.duckDb().close();
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);

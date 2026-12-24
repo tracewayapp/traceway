@@ -24,7 +24,7 @@ class SdkConfigCacheTest {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicInteger loads = new AtomicInteger();
-        SdkConfigCache cache = new SdkConfigCache(id -> {
+        SdkConfigCache cache = new SdkConfigCache(null, id -> {
             if (loads.incrementAndGet() > 1) {
                 return fresh;
             }
@@ -50,7 +50,7 @@ class SdkConfigCacheTest {
     @Test
     void aFailedLoadIsTriedAgain() {
         AtomicInteger loads = new AtomicInteger();
-        SdkConfigCache cache = new SdkConfigCache(id -> {
+        SdkConfigCache cache = new SdkConfigCache(null, id -> {
             if (loads.incrementAndGet() == 1) {
                 throw new IllegalStateException("database is locked");
             }

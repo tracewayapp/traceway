@@ -1,12 +1,19 @@
 package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleState;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 import java.util.Optional;
 import org.jdbi.v3.core.Handle;
 
 /** SQLite and PostgreSQL. */
+@Singleton
 final class SqlNotificationRuleStateRepository implements NotificationRuleStateRepository {
+    @Inject
+    SqlNotificationRuleStateRepository() {
+}
+
     @Override
     public Optional<NotificationRuleState> find(Handle tx, int ruleId) {
         return tx.createQuery("SELECT id, rule_id, firing, since, updated_at, detail FROM notification_rule_states"

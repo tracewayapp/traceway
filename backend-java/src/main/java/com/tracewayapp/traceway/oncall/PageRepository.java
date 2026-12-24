@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.oncall;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.oncall.OncallModels.Page;
 import java.time.Instant;
 import java.util.List;
@@ -9,10 +8,6 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 public interface PageRepository {
-    static PageRepository get() {
-        return Repositories.get(PageRepository.class);
-    }
-
     Optional<Page> findById(Handle tx, int id);
 
     Optional<Page> findUnresolvedByDedupKey(Handle tx, String dedupKey);

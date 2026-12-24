@@ -5,6 +5,8 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.symbolication.upload.SourceMapRepository.StoredMap;
 import com.tracewayapp.traceway.util.GoPath;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -18,28 +20,33 @@ import java.util.UUID;
  * Copies source maps stored per app version to where they are looked for now, once per project ({@code
  * sourcemapbackfill}). A project that fails is tried again at the next start.
  */
+@Singleton
 public final class SourceMapFlattening {
     /** So that a store that hangs does not hold up the projects behind it. */
     private static final Duration TIME_PER_FILE = Duration.ofSeconds(15);
 
+    private final Db db;
+    private final UploadListener uploadListener;
     private final SourceMapRepository maps;
     private final ObjectStore store;
 
-    SourceMapFlattening(SourceMapRepository maps, ObjectStore store) {
+    @Inject
+    SourceMapFlattening(Db db, UploadListener uploadListener, SourceMapRepository maps, ObjectStore store) {
+        this.db = db;
+        this.uploadListener = uploadListener;
         this.maps = maps;
         this.store = store;
     }
 
     /** Runs in the background until it is done or the thread is interrupted. */
-    public static Thread start() {
-        SourceMapFlattening flattening = new SourceMapFlattening(SourceMapRepository.get(), ObjectStore.get());
-        return Thread.ofVirtual().name("source-map-flatten").start(flattening::run);
+    public Thread start() {
+        return Thread.ofVirtual().name("source-map-flatten").start(this::run);
     }
 
     void run() {
         try {
             int migrated = 0;
-            for (UUID projectId : Db.transaction(maps::versionedProjects)) {
+            for (UUID projectId : db.transaction(maps::versionedProjects)) {
                 if (Thread.interrupted()) {
                     return;
                 }
@@ -55,17 +62,17 @@ public final class SourceMapFlattening {
 
     private boolean migrate(UUID projectId) {
         try {
-            List<StoredMap> files = Db.transaction(tx -> maps.newestFiles(tx, projectId));
+            List<StoredMap> files = db.transaction(tx -> maps.newestFiles(tx, projectId));
             Set<String> seen = new HashSet<>();
             for (StoredMap file : files) {
                 String name = GoPath.base(file.fileName());
                 String key = SymbolKeys.sourceMap(projectId, name);
                 if (seen.add(name) && !key.equals(file.storageKey())) {
                     copyUnlessThere(store.within(TIME_PER_FILE), file.storageKey(), key);
-                    UploadListener.get().sourceMapStored(projectId, name);
+                    uploadListener.sourceMapStored(projectId, name);
                 }
             }
-            Db.transaction(tx -> {
+            db.transaction(tx -> {
                 maps.markFlattened(tx, projectId, Instant.now());
                 return null;
             });

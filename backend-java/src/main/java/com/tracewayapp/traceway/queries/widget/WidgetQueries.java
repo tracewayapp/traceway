@@ -13,19 +13,31 @@ import com.tracewayapp.traceway.queries.tracequery.TraceMetricsRequest;
 import com.tracewayapp.traceway.queries.tracequery.TraceQuery;
 import com.tracewayapp.traceway.queries.tracequery.TraceqlQuery;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 /** Widget sources that hold a query in PromQL, LogQL or TraceQL instead of a metric name and an aggregation. */
+@Singleton
 public final class WidgetQueries {
     public static final String PROMQL = "promql";
     public static final String LOGQL = "logql";
     public static final String TRACEQL = "traceql";
     private static final int CLIENT_CLOSED_REQUEST = 499;
 
-    private WidgetQueries() {}
+    private final PromQuery promQuery;
+    private final LogQuery logQuery;
+    private final TraceQuery traceQuery;
+
+    @Inject
+    WidgetQueries(PromQuery promQuery, LogQuery logQuery, TraceQuery traceQuery) {
+        this.promQuery = promQuery;
+        this.logQuery = logQuery;
+        this.traceQuery = traceQuery;
+    }
 
     /** Whether a widget source of this type holds a query. */
     public static boolean isQuerySource(String type) {
@@ -74,7 +86,7 @@ public final class WidgetQueries {
      * Evaluates a source. What the user can fix is a {@link WidgetResult#problem}; anything else is thrown and answers
      * 500.
      */
-    public static WidgetResult run(String type, WidgetRequest request) {
+    public WidgetResult run(String type, WidgetRequest request) {
         try {
             return switch (type) {
                 case LOGQL -> logql(request);
@@ -105,7 +117,7 @@ public final class WidgetQueries {
         return time -> Instant.ofEpochMilli(time.toEpochMilli() / millis * millis);
     }
 
-    private static WidgetResult promql(WidgetRequest request) {
+    private WidgetResult promql(WidgetRequest request) {
         Expr expr = PromQuery.parseDashboard(request.query(), interval(request), range(request));
         Instant start = request.to();
         Instant end = request.to();
@@ -116,7 +128,7 @@ public final class WidgetQueries {
             start = end.isBefore(start) ? end : start;
         }
         String text = PromQuery.expandVariables(request.query(), interval(request), range(request));
-        QueryValue value = PromQuery.run(new PromRequest(request.projectId(), text, expr, start, end,
+        QueryValue value = promQuery.run(new PromRequest(request.projectId(), text, expr, start, end,
             request.wholeRange() ? null : interval(request), request.tagFilters(), request.counters(), false, null,
             request.interruption())).value();
         return WidgetSeries.of(value, request.wholeRange(), request.hideQueryText(), UnaryOperator.identity());
@@ -138,19 +150,20 @@ public final class WidgetQueries {
         }
     }
 
-    private static WidgetResult logql(WidgetRequest request) {
+    private WidgetResult logql(WidgetRequest request) {
         requireRange(request, LogQuery.MAX_RANGE);
         boolean isInstant = request.wholeRange();
         MetricQuery query = LogQuery.parseDashboard(request.query(), isInstant ? range(request) : interval(request), range(request));
-        return lookingBack(request, isInstant, start -> LogQuery.runMetric(new MetricRequest(request.projectId(), query, request.query(),
+        return lookingBack(request, isInstant, start -> logQuery.runMetric(new MetricRequest(request.projectId(), query, request
+                .query(),
             start, request.to(), isInstant ? null : interval(request), request.tagFilters(), request.interruption())).value());
     }
 
-    private static WidgetResult traceql(WidgetRequest request) {
+    private WidgetResult traceql(WidgetRequest request) {
         requireRange(request, TraceQuery.MAX_RANGE);
         TraceqlQuery query = TraceQuery.parse(request.query()).withTagFilters(request.tagFilters());
         boolean isInstant = request.wholeRange() || request.instant();
-        return lookingBack(request, isInstant, start -> TraceQuery.metrics(new TraceMetricsRequest(request.projectId(), query,
+        return lookingBack(request, isInstant, start -> traceQuery.metrics(new TraceMetricsRequest(request.projectId(), query,
             isInstant ? request.from() : start, request.to(), isInstant ? null : interval(request), request.interruption())));
     }
 }

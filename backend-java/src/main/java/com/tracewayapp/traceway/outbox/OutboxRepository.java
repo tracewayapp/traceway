@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.outbox;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.db.Rows;
 import java.time.Instant;
 import java.util.List;
@@ -10,10 +9,6 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 public interface OutboxRepository {
-    static OutboxRepository get() {
-        return Repositories.get(OutboxRepository.class);
-    }
-
     record Counts(int pending, int sending, int failed) {}
 
     int enqueue(Handle tx, OutboxDelivery row);

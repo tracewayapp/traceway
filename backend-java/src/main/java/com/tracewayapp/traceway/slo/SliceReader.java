@@ -11,6 +11,8 @@ import com.tracewayapp.traceway.telemetry.read.SliReads;
 import com.tracewayapp.traceway.telemetry.read.SpanSearch;
 import com.tracewayapp.traceway.telemetry.read.TimePoint;
 import com.tracewayapp.traceway.telemetry.read.Window;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -20,13 +22,28 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /** Counts the good and total events of an objective, slice by slice, from raw telemetry. */
+@Singleton
 final class SliceReader {
-    private SliceReader() {}
+    private final SliReads sliReads;
+    private final CheckResultRepository checkResultRepository;
+    private final HistogramReads histogramReads;
+    private final MetricReads metricReads;
+    private final SliQuery sliQuery;
 
-    static List<SliBucket> read(Slo slo, Instant from, Instant to) throws IOException {
+    @Inject
+    SliceReader(SliReads sliReads, CheckResultRepository checkResultRepository, HistogramReads histogramReads,
+            MetricReads metricReads, SliQuery sliQuery) {
+        this.sliReads = sliReads;
+        this.checkResultRepository = checkResultRepository;
+        this.histogramReads = histogramReads;
+        this.metricReads = metricReads;
+        this.sliQuery = sliQuery;
+    }
+
+    List<SliBucket> read(Slo slo, Instant from, Instant to) throws IOException {
         Window window = new Window(slo.projectId(), from, to);
         int minutes = slo.sliceMinutes();
-        SliReads reads = SliReads.get();
+        SliReads reads = sliReads;
         return switch (SliConfig.parse(slo.sliKind(), slo.sliConfig())) {
             case SliConfig.Endpoint c -> reads.endpoints(window, c.endpoint(), maxDuration(c.good(), c.latencyThresholdMs()), minutes);
             case SliConfig.Span c -> reads.spans(search(window, c), maxDuration(c.good(), c.latencyThresholdMs()), minutes);
@@ -55,10 +72,10 @@ final class SliceReader {
     }
 
     /** Runs that never happened say nothing about the monitored service. */
-    private static List<SliBucket> monitors(Window window, SliConfig.Monitor c, int minutes) {
+    private List<SliBucket> monitors(Window window, SliConfig.Monitor c, int minutes) {
         TreeMap<Instant, SliBucket> slices = new TreeMap<>();
         for (int checkId : c.checkIds()) {
-            for (CheckResult.SeriesPoint p : CheckResultRepository.get()
+            for (CheckResult.SeriesPoint p : checkResultRepository
                     .seriesByCheck(window.projectId(), checkId, window.from(), window.to(), minutes)) {
                 if (!outside(window, p.bucket())) {
                     slices.merge(p.bucket(), new SliBucket(p.bucket(), p.up(), p.total() - p.missed()),
@@ -70,9 +87,9 @@ final class SliceReader {
     }
 
     /** Every observation is an event, so a slice without any neither helps nor hurts. */
-    private static List<SliBucket> observations(Window window, SliConfig.Metric c, int minutes) {
+    private List<SliBucket> observations(Window window, SliConfig.Metric c, int minutes) {
         List<SliBucket> slices = new ArrayList<>();
-        for (List<HistogramPoint> points : HistogramReads.get()
+        for (List<HistogramPoint> points : histogramReads
                 .query(window, c.metricName(), minutes, tags(c), List.of(), 1).groups().values()) {
             for (HistogramPoint p : points) {
                 if (!outside(window, p.timestamp())) {
@@ -96,9 +113,9 @@ final class SliceReader {
     }
 
     /** One event per slice: whether the value of the slice is on the good side of the threshold. */
-    private static List<SliBucket> values(Slo slo, Window window, SliConfig.Metric c) {
+    private List<SliBucket> values(Slo slo, Window window, SliConfig.Metric c) {
         Map<Long, Double> values = c.type().isEmpty() ? points(window, c, slo.sliceMinutes())
-                : SliQuery.slices(slo, c, window.from(), window.to());
+                : sliQuery.slices(slo, c, window.from(), window.to());
         List<SliBucket> slices = new ArrayList<>();
         for (Instant at = window.from(); at.isBefore(window.to()); at = at.plus(slo.slice())) {
             Double value = values.get(at.getEpochSecond());
@@ -108,9 +125,9 @@ final class SliceReader {
         return slices;
     }
 
-    private static Map<Long, Double> points(Window window, SliConfig.Metric c, int minutes) {
+    private Map<Long, Double> points(Window window, SliConfig.Metric c, int minutes) {
         Map<Long, Double> values = new HashMap<>();
-        for (List<TimePoint> points : MetricReads.get().query(new MetricReads.Query(window, c.metricName(), minutes,
+        for (List<TimePoint> points : metricReads.query(new MetricReads.Query(window, c.metricName(), minutes,
                 c.aggregation(), tags(c), List.of(), 1)).byKey().values()) {
             points.forEach(p -> values.put(p.timestamp().getEpochSecond(), p.value()));
         }

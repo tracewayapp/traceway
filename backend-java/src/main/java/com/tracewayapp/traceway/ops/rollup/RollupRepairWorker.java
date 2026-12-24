@@ -5,7 +5,10 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.ops.Periodic;
+import com.tracewayapp.traceway.telemetry.read.ClickHouseSql;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Duration;
@@ -15,18 +18,26 @@ import java.util.concurrent.CancellationException;
  * Repairs the metric rollups when an operator asks for it, and ends for good after the first pass that leaves nothing behind. It
  * is opt in because it rewrites parts of the rollup tables, which competes with ingest.
  */
+@Singleton
 public final class RollupRepairWorker {
     private static final Duration PAUSE = Duration.ofHours(1);
     private static final long LOCK = 824737009;
 
-    private RollupRepairWorker() {}
+    private final Db db;
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    RollupRepairWorker(Db db, ClickHouseSql clickHouseSql) {
+        this.db = db;
+        this.clickHouseSql = clickHouseSql;
+    }
 
     /** @return null when the repair is off */
-    public static Periodic start(Config cfg) {
+    public Periodic start(Config cfg) {
         if (!GoStrings.parseBool(cfg.metricRollupRepair.trim())) {
             return null;
         }
-        if (Db.clickhouse() == null) {
+        if (db.clickhouse() == null) {
             Log.logf("metric rollup repair: METRIC_ROLLUP_REPAIR only applies to ClickHouse telemetry, nothing to do");
             return null;
         }
@@ -34,8 +45,8 @@ public final class RollupRepairWorker {
                 worker -> Monitoring.runTask("retention.metric_rollup_repair", () -> run(worker)));
     }
 
-    private static void run(Periodic worker) {
-        try (Handle session = Db.isSqlite() ? null : Db.main().open()) {
+    private void run(Periodic worker) {
+        try (Handle session = db.isSqlite() ? null : db.main().open()) {
             if (session != null && !session.createQuery("SELECT pg_try_advisory_lock(" + LOCK + ")").mapTo(Boolean.class).one()) {
                 Log.logf("metric rollup repair: another instance is running it, checking again in 1h0m0s");
                 Monitoring.skipTask();
@@ -52,9 +63,9 @@ public final class RollupRepairWorker {
         }
     }
 
-    private static void repair(Periodic worker, Handle session) {
+    private void repair(Periodic worker, Handle session) {
         try {
-            RollupRepair.Report report = new RollupRepair(new HeldLock(worker, session)).run();
+            RollupRepair.Report report = new RollupRepair(clickHouseSql, new HeldLock(worker, session)).run();
             if (report.skipped().isEmpty()) {
                 Log.logf("metric rollup repair: complete, METRIC_ROLLUP_REPAIR can be unset");
                 worker.close();

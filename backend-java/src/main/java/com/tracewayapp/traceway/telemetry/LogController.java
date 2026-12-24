@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.telemetry;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.auth.AuthContext;
+import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.binding.GoType;
@@ -11,10 +12,11 @@ import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
-import com.tracewayapp.traceway.telemetry.read.ListedLog;
+import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.telemetry.read.ChartBinning;
 import com.tracewayapp.traceway.telemetry.read.Charts;
 import com.tracewayapp.traceway.telemetry.read.DeadlineExceededException;
+import com.tracewayapp.traceway.telemetry.read.ListedLog;
 import com.tracewayapp.traceway.telemetry.read.LogHistogram;
 import com.tracewayapp.traceway.telemetry.read.LogReads;
 import com.tracewayapp.traceway.telemetry.read.LogSearch;
@@ -22,6 +24,8 @@ import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.SortOrder;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,14 +35,24 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /** {@code log.controller.go}: the log list, its volume strip and the charts of an attribute. */
+@Singleton
 final class LogController {
-    private LogController() {}
-
     /** Unlike the list, which stops at a page, a chart reads every matching value. */
     private static final Duration CHART_TIMEOUT = Duration.ofSeconds(30);
     private static final int MAX_KEY_BYTES = 256;
     private static final Set<String> SCOPES = Set.of("resource", "scope", "log");
     private static final List<String> RETIRED_SELECTORS = List.of("distributedTraceId", "excludeTraceId");
+
+    private final LogReads logReads;
+    private final Db db;
+    private final ProjectRepository projectRepository;
+
+    @Inject
+    LogController(LogReads logReads, Db db, ProjectRepository projectRepository) {
+        this.logReads = logReads;
+        this.db = db;
+        this.projectRepository = projectRepository;
+    }
 
     /** The selection every log request carries. */
     interface Filter {
@@ -128,7 +142,7 @@ final class LogController {
     }
 
     /** The selection of a request, or null after answering what is wrong with it. */
-    private static LogSearch search(Ctx c, Filter request) {
+    private LogSearch search(Ctx c, Filter request) {
         String traceId = request.traceId();
         if (!traceId.isEmpty()) {
             traceId = OtelIds.normalize(traceId);
@@ -153,7 +167,8 @@ final class LogController {
             c.json(400, GoJson.error("wholeTrace requires a traceId"));
             return null;
         }
-        List<UUID> projects = request.wholeTrace() ? TraceProject.readable(c).stream().map(TraceProject::id).toList()
+        List<UUID> projects = request.wholeTrace() ? TraceProject.readable(db, projectRepository, c).stream()
+                .map(TraceProject::id).toList()
                 : List.of(AuthContext.projectId(c));
         return new LogSearch(projects, request.fromDate(), request.toDate(), request.search(), searchType, request.minSeverity(),
                 request.serviceName(), traceId, request.spanId(), request.scopeName(), request.body(), attributes.stream()
@@ -161,7 +176,7 @@ final class LogController {
                         .toList());
     }
 
-    static void list(Ctx c) {
+    void list(Ctx c) {
         LogSearchRequest request = bind(c, LogSearchRequest.class);
         LogSearch search = request == null ? null : search(c, request);
         if (search == null) {
@@ -172,7 +187,7 @@ final class LogController {
                 .set("logs.body_search", !request.search.isEmpty() && search.searchType().equals("body"))
                 .set("logs.page", page.number()).set("logs.page_size", page.size());
         Page<ListedLog> found = Failed.within(span, "error loading logs",
-                () -> LogReads.get().search(search, page, new SortOrder(request.orderBy, request.sortDirection)));
+                () -> logReads.search(search, page, new SortOrder(request.orderBy, request.sortDirection)));
         c.json(200, Requests.answer(found, page));
     }
 
@@ -181,7 +196,7 @@ final class LogController {
                 .set("logs.attribute_filter_count", search.attributes().size());
     }
 
-    static void histogram(Ctx c) {
+    void histogram(Ctx c) {
         LogHistogramRequest request = bind(c, LogHistogramRequest.class);
         LogSearch search = request == null || !isOrdered(c, request) ? null : search(c, request);
         if (search == null) {
@@ -190,7 +205,7 @@ final class LogController {
         long step = LogHistogram.step(request.fromDate, request.toDate, LogHistogram.buckets(request.maxBuckets));
         TracedSpan span = span("loading log histogram", search).set("logs.histogram_step_seconds", step);
         List<LogHistogram.Bucket> buckets = LogHistogram.lay(request.fromDate, request.toDate, step,
-                Failed.within(span, "error loading log histogram", () -> LogReads.get().histogram(search, step)));
+                Failed.within(span, "error loading log histogram", () -> logReads.histogram(search, step)));
         c.json(200, new Histogram(step, buckets.stream().mapToLong(LogHistogram.Bucket::total).sum(), buckets));
     }
 
@@ -203,7 +218,7 @@ final class LogController {
     }
 
     /** What a chart request is about, or null after answering what is wrong with it. */
-    private static LogSearch.Charted charted(Ctx c, LogAttributeChartRequest request) {
+    private LogSearch.Charted charted(Ctx c, LogAttributeChartRequest request) {
         if (request == null || !isOrdered(c, request)) {
             return null;
         }
@@ -231,22 +246,22 @@ final class LogController {
         c.json(200, answer);
     }
 
-    static void attributeSeries(Ctx c) {
+    void attributeSeries(Ctx c) {
         LogAttributeChartRequest request = bind(c, LogAttributeChartRequest.class);
         LogSearch.Charted charted = charted(c, request);
         if (charted != null) {
             long step = LogHistogram.step(request.fromDate, request.toDate, LogHistogram.buckets(request.maxBuckets));
             TracedSpan span = span("charting log attribute", charted.search()).set("logs.chart_step_seconds", step);
-            answerChart(c, span, () -> Charts.series(LogReads.get(), charted, step));
+            answerChart(c, span, () -> Charts.series(logReads, charted, step));
         }
     }
 
-    static void attributeDistribution(Ctx c) {
+    void attributeDistribution(Ctx c) {
         LogAttributeChartRequest request = bind(c, LogAttributeChartRequest.class);
         LogSearch.Charted charted = charted(c, request);
         if (charted != null) {
             answerChart(c, span("charting log attribute distribution", charted.search()),
-                    () -> Charts.distribution(LogReads.get(), charted, ChartBinning.bins(request.bins), false));
+                    () -> Charts.distribution(logReads, charted, ChartBinning.bins(request.bins), false));
         }
     }
 }

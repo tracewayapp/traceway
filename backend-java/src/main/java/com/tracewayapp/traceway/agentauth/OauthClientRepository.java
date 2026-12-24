@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.agentauth;
 
+import jakarta.inject.Inject;
 import com.tracewayapp.traceway.accounts.AuthTokens;
 import com.tracewayapp.traceway.db.Database;
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.json.GoJson;
 import org.jdbi.v3.core.Handle;
 
@@ -13,10 +13,6 @@ import java.util.Optional;
 
 /** {@code transactional.OauthClientRepository}: dynamically registered public clients (RFC 7591). */
 interface OauthClientRepository {
-    static OauthClientRepository get() {
-        return Repositories.get(OauthClientRepository.class);
-    }
-
     void create(Handle tx, OauthClient client);
 
     Optional<OauthClient> findById(Handle h, String id);
@@ -29,6 +25,9 @@ interface OauthClientRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements OauthClientRepository {
+        @Inject
+        Sql() {}
+
         private static final Duration STALE_AFTER = Duration.ofDays(30);
 
         record Row(String id, String name, String redirectUris, Instant createdAt) {}

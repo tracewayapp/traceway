@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.monitors.store;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.monitors.model.CheckRun;
 import org.jdbi.v3.core.Handle;
 
@@ -15,10 +14,6 @@ import java.util.Optional;
  * so any number of instances can work on one queue.
  */
 public interface CheckRunRepository {
-    static CheckRunRepository get() {
-        return Repositories.get(CheckRunRepository.class);
-    }
-
     /** Queued and claimed rows. */
     record Counts(int queuedCount, int claimedCount) {}
 

@@ -1,21 +1,25 @@
 package com.tracewayapp.traceway.sdkconfig.opamp;
 
 import com.tracewayapp.traceway.auth.AuthContext;
+import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.ingest.IngestPermission;
+import com.tracewayapp.traceway.ingest.IngestPermissions;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.projects.Project;
-import com.tracewayapp.traceway.sdkconfig.CaptureProgressRecorder;
 import com.tracewayapp.traceway.sdkconfig.CaptureProgressRecorder.Stage;
+import com.tracewayapp.traceway.sdkconfig.CaptureProgressRecorder;
 import com.tracewayapp.traceway.sdkconfig.SdkConfigCache;
+import com.tracewayapp.traceway.sdkconfig.SdkFrameworks;
 import com.tracewayapp.traceway.sdkconfig.document.Evaluation;
 import com.tracewayapp.traceway.sdkconfig.document.RenderedSettings;
 import com.tracewayapp.traceway.sdkconfig.document.RuleSet;
-import com.tracewayapp.traceway.sdkconfig.SdkFrameworks;
 import com.tracewayapp.traceway.util.GzipReader;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -27,6 +31,7 @@ import java.util.UUID;
  * Answers OpAMP polls over plain HTTP. A poll is evaluated from the complete description in it, so any replica answers any
  * client and nothing is kept per client; the stages a capture reached are written in the background.
  */
+@Singleton
 public final class OpampController {
     private static final String CONTENT_TYPE = "application/x-protobuf";
     private static final String INSTANCE_UID_HEADER = "OpAMP-Instance-UID";
@@ -35,14 +40,18 @@ public final class OpampController {
     private static final Duration BODY_TOTAL = Duration.ofSeconds(15);
     private static final Duration UNAVAILABLE_RETRY = Duration.ofSeconds(60);
 
+    private final IngestPermissions ingestPermissions;
     private final SdkConfigCache cache;
     private final CaptureProgressRecorder progress;
     private final long heartbeatSeconds;
 
-    public OpampController(SdkConfigCache cache, CaptureProgressRecorder progress, long heartbeatSeconds) {
+    @Inject
+    public OpampController(IngestPermissions ingestPermissions, SdkConfigCache cache, CaptureProgressRecorder progress,
+            Config config) {
+        this.ingestPermissions = ingestPermissions;
         this.cache = cache;
         this.progress = progress;
-        this.heartbeatSeconds = heartbeatSeconds;
+        this.heartbeatSeconds = config.opampHeartbeatSeconds();
     }
 
     public void poll(Ctx c) {
@@ -100,7 +109,7 @@ public final class OpampController {
             return;
         }
         Evaluation result = rules.evaluate(ClientAttributes.of(poll.description()), instanceUid, Instant.now());
-        IngestPermission plan = IngestPermission.of(project);
+        IngestPermission plan = ingestPermissions.of(project);
         RenderedSettings document =
                 RenderedSettings.of(result.settings().limitedTo(plan.exceptions(), plan.data(), plan.replay()));
         answer.offerHeartbeat(result.heartbeatSeconds(heartbeatSeconds));

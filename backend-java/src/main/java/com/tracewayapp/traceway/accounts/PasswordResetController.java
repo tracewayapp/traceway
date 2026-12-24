@@ -15,6 +15,8 @@ import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.middleware.Bodies;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Duration;
@@ -23,17 +25,25 @@ import java.util.List;
 import java.util.UUID;
 
 /** {@code password_reset.controller.go}. */
+@Singleton
 public final class PasswordResetController {
-    private PasswordResetController() {}
-
     static final Duration TOKEN_EXPIRY = Duration.ofHours(1);
     static final Duration RATE_LIMIT_PERIOD = Duration.ofHours(1);
     static final String SENT = "If an account exists with this email, a password reset link will be sent to it.";
 
-    private static volatile Config config;
 
-    static void init(Config cfg) {
-        config = cfg;
+
+    private final Config config;
+    private final UserRepository userRepository;
+    private final EmailService emailService;
+    private final Db db;
+
+    @Inject
+    PasswordResetController(Config config, UserRepository userRepository, EmailService emailService, Db db) {
+        this.config = config;
+        this.userRepository = userRepository;
+        this.emailService = emailService;
+        this.db = db;
     }
 
     public record ForgotPasswordRequest(@Required @Email String email) {}
@@ -42,7 +52,7 @@ public final class PasswordResetController {
 
     public record PasswordResetTokenInfo(boolean valid, @OmitEmpty String email) {}
 
-    private static boolean disabled(Ctx c) {
+    private boolean disabled(Ctx c) {
         if (config.passwordLoginDisabled()) {
             c.json(403, GoJson.error(AuthController.PASSWORD_LOGIN_DISABLED));
             return true;
@@ -50,7 +60,7 @@ public final class PasswordResetController {
         return false;
     }
 
-    public static void forgotPassword(Ctx c) {
+    public void forgotPassword(Ctx c) {
         if (disabled(c)) {
             return;
         }
@@ -62,7 +72,7 @@ public final class PasswordResetController {
             Bodies.rejectBindError(c, e, "Invalid request body");
             return;
         }
-        User user = UserRepository.get().findByEmail(tx, request.email()).orElse(null);
+        User user = userRepository.findByEmail(tx, request.email()).orElse(null);
         if (user == null) {
             c.json(200, GoJson.h("message", SENT));
             return;
@@ -70,16 +80,16 @@ public final class PasswordResetController {
         // Go checks user.PasswordResetRequestedAt here, but FindByEmail never selects that column, so the
         // per-account limit never applies; the per-IP limiter on the route is what bounds the mails.
         String token = UUID.randomUUID().toString();
-        UserRepository.get().setPasswordResetToken(tx, user.id(), token, Instant.now().plus(TOKEN_EXPIRY));
+        userRepository.setPasswordResetToken(tx, user.id(), token, Instant.now().plus(TOKEN_EXPIRY));
         String email = user.email();
         Db.onCommit(c, () -> Thread.ofVirtual().start(() -> send(email, token)));
         c.json(200, GoJson.h("message", SENT));
     }
 
-    static void send(String to, String token) {
-        String url = EmailService.baseUrl() + "/reset-password?token=" + token;
+    void send(String to, String token) {
+        String url = emailService.baseUrl() + "/reset-password?token=" + token;
         try {
-            EmailService.send(EmailService.Email.of(List.of(to), "Reset your Traceway password", """
+            emailService.send(EmailService.Email.of(List.of(to), "Reset your Traceway password", """
                             Hello,
 
                             You requested to reset your password for your Traceway account.
@@ -101,12 +111,12 @@ public final class PasswordResetController {
         }
     }
 
-    public static void validateToken(Ctx c) {
+    public void validateToken(Ctx c) {
         if (disabled(c)) {
             return;
         }
         String token = c.param("token");
-        UserWithReset user = Db.transaction(tx -> UserRepository.get().findByPasswordResetToken(tx, token).orElse(null));
+        UserWithReset user = db.transaction(tx -> userRepository.findByPasswordResetToken(tx, token).orElse(null));
         if (user == null || user.passwordResetExpiresAt() == null || Instant.now().isAfter(user.passwordResetExpiresAt())) {
             c.json(200, new PasswordResetTokenInfo(false, ""));
             return;
@@ -114,7 +124,7 @@ public final class PasswordResetController {
         c.json(200, new PasswordResetTokenInfo(true, user.email()));
     }
 
-    public static void resetPassword(Ctx c) {
+    public void resetPassword(Ctx c) {
         if (disabled(c)) {
             return;
         }
@@ -127,7 +137,7 @@ public final class PasswordResetController {
             Bodies.rejectBindError(c, e, "Invalid request body");
             return;
         }
-        UserWithReset user = UserRepository.get().findByPasswordResetToken(tx, token).orElse(null);
+        UserWithReset user = userRepository.findByPasswordResetToken(tx, token).orElse(null);
         if (user == null || user.passwordResetExpiresAt() == null || Instant.now().isAfter(user.passwordResetExpiresAt())) {
             c.json(400, GoJson.error("Invalid or expired reset token"));
             return;
@@ -139,8 +149,8 @@ public final class PasswordResetController {
             c.abortWithError(500, e);
             return;
         }
-        UserRepository.get().updatePassword(tx, user.id(), hashed);
-        UserRepository.get().clearPasswordResetToken(tx, user.id());
+        userRepository.updatePassword(tx, user.id(), hashed);
+        userRepository.clearPasswordResetToken(tx, user.id());
         c.json(200, GoJson.h("message", "Password has been reset successfully"));
     }
 }

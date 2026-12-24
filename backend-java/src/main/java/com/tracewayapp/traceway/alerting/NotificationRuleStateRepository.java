@@ -1,16 +1,11 @@
 package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleState;
-import com.tracewayapp.traceway.db.Repositories;
 import java.time.Instant;
 import java.util.Optional;
 import org.jdbi.v3.core.Handle;
 
 public interface NotificationRuleStateRepository {
-    static NotificationRuleStateRepository get() {
-        return Repositories.get(NotificationRuleStateRepository.class);
-    }
-
     Optional<NotificationRuleState> find(Handle tx, int ruleId);
 
     /** True when the rule changed state, so of two instances only one notifies. */

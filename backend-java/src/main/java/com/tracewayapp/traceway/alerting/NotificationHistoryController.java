@@ -5,11 +5,19 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.Pagination;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Instant;
 
 /** {@code notification_history.controller.go}. */
+@Singleton
 final class NotificationHistoryController {
-    private NotificationHistoryController() {}
+    private final FiredNotificationRepository firedNotificationRepository;
+
+    @Inject
+    NotificationHistoryController(FiredNotificationRepository firedNotificationRepository) {
+        this.firedNotificationRepository = firedNotificationRepository;
+    }
 
     record Request(Pagination.Body pagination, String search, String fromDate, String toDate) {
         Request {
@@ -17,7 +25,7 @@ final class NotificationHistoryController {
         }
     }
 
-    static void list(Ctx c) {
+    void list(Ctx c) {
         Request r = Bodies.bind(c, Request.class, "Invalid request body");
         if (r == null) {
             return;
@@ -38,7 +46,7 @@ final class NotificationHistoryController {
         }
         long page = r.pagination.page();
         int size = r.pagination.pageSize();
-        FiredNotificationRepository.History found = FiredNotificationRepository.get()
+        FiredNotificationRepository.History found = firedNotificationRepository
                 .findByProject(AuthContext.projectId(c), Math.clamp(page, 1, Integer.MAX_VALUE), size, r.search, from, to);
         c.json(200, new Pagination.Response<>(found.items(), Pagination.of(page, size, found.total())));
     }

@@ -1,5 +1,8 @@
 package com.tracewayapp.traceway.clientmetrics;
 
+import static com.tracewayapp.traceway.clientmetrics.Metric.counter;
+import static com.tracewayapp.traceway.clientmetrics.Metric.distribution;
+
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -7,9 +10,6 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-
-import static com.tracewayapp.traceway.clientmetrics.Metric.counter;
-import static com.tracewayapp.traceway.clientmetrics.Metric.distribution;
 
 /** Every metric browsers and mobile apps may send without registering it. */
 public final class MetricCatalog {

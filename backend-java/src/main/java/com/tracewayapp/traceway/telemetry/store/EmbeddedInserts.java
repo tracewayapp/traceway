@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.telemetry.store;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.db.SqlTimes;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -17,13 +19,19 @@ import java.util.function.Function;
  * Writes with SQL to an embedded telemetry database: one prepared statement, all rows in one transaction. SQLite takes its
  * rows this way; DuckDB only what replaces a row, the rest goes through {@link DuckDbAppender}.
  */
+@Singleton
 public final class EmbeddedInserts {
     private static final int BATCH_ROWS = 500;
 
-    private EmbeddedInserts() {}
+    private final Db db;
+
+    @Inject
+    EmbeddedInserts(Db db) {
+        this.db = db;
+    }
 
     /** Inserts every row or none, as a {@link RowWriter}. */
-    public static <T> List<T> insert(TableRows<T> table, List<T> rows) {
+    public <T> List<T> insert(TableRows<T> table, List<T> rows) {
         int width = table.columnNames().size();
         run("INSERT INTO " + table.table() + " (" + table.columns() + ") VALUES (" + "?,".repeat(width - 1) + "?)", rows,
                 table.values());
@@ -31,11 +39,11 @@ public final class EmbeddedInserts {
     }
 
     /** Runs a statement for every row, all of them in one transaction. */
-    public static <T> void run(String sql, Collection<T> rows, Function<T, Object[]> values) {
+    public <T> void run(String sql, Collection<T> rows, Function<T, Object[]> values) {
         if (rows.isEmpty()) {
             return;
         }
-        Db.telemetry().inTransaction(handle -> {
+        db.telemetry().inTransaction(handle -> {
             try (PreparedStatement statement = handle.getConnection().prepareStatement(sql)) {
                 int pending = 0;
                 for (T row : rows) {
@@ -56,8 +64,8 @@ public final class EmbeddedInserts {
         });
     }
 
-    static void bind(PreparedStatement statement, Object[] values) throws SQLException {
-        boolean sqlite = Db.telemetry().dialect() == Dialect.SQLITE;
+    void bind(PreparedStatement statement, Object[] values) throws SQLException {
+        boolean sqlite = db.telemetry().dialect() == Dialect.SQLITE;
         for (int i = 0; i < values.length; i++) {
             int column = i + 1;
             switch (values[i]) {

@@ -89,7 +89,7 @@ public final class IngestBody {
         Monitoring.metricMax("traceway.ingest.body.network_ms", millis, Map.of());
     }
 
-    /** The body behind {@link IngestMiddleware#USE_GZIP}. */
+    /** The body behind {@link IngestMiddleware.get().useGzip}. */
     public static IngestBody of(Ctx c) {
         return c.get(KEY);
     }

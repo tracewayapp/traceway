@@ -8,12 +8,22 @@ import com.tracewayapp.traceway.telemetry.read.ReadCanceledException;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.Sql;
 import com.tracewayapp.traceway.telemetry.read.TelemetryReadException;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.util.function.Supplier;
 
 /** Runs the reads of a query on ClickHouse and stops them when the query is interrupted. */
+@Singleton
 public final class ClickHouseRead {
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseRead(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
+
     /** Handles one row; returns false to stop reading. */
     @FunctionalInterface
     public interface RowReader {
@@ -23,11 +33,9 @@ public final class ClickHouseRead {
     private static final String WHERE = "storage read";
     private static final int ROWS_BETWEEN_CHECKS = 1024;
 
-    private ClickHouseRead() {}
-
     /** Reads the rows one by one, throwing {@link StoreException} when the database fails. */
-    public static void run(SqlRead read, Interruption interruption, RowReader reader) {
-        within(interruption, () -> ClickHouseSql.read(Sql.of(read.text(), read.arguments().toArray()), rows -> {
+    public void run(SqlRead read, Interruption interruption, RowReader reader) {
+        within(interruption, () -> clickHouseSql.read(Sql.of(read.text(), read.arguments().toArray()), rows -> {
             int count = 0;
             while (rows.next()) {
                 if (++count % ROWS_BETWEEN_CHECKS == 0) {

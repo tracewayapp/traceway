@@ -5,10 +5,10 @@ public enum Type {
     STRING("string"), BOOL("bool"), INT("int"), INT64("int64"), UINT8("uint8"), FLOAT64("float64"),
     COMPLEX128("complex128"), TIME("time.Time"), DURATION("time.Duration"), MONTH("time.Month"),
     WEEKDAY("time.Weekday"), LOCATION("*time.Location"), MAP("map[string]string"),
-    /** Only for parameters: any value, given as it is. */
-    ANY("interface {}"),
-    /** Only for parameters: any value of a function that is part of the template language. */
-    REFLECT("reflect.Value");
+            /** Only for parameters: any value, given as it is. */
+            ANY("interface {}"),
+            /** Only for parameters: any value of a function that is part of the template language. */
+            REFLECT("reflect.Value");
 
     private final String text;
 

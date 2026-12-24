@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.alerting.EventAlerts.ReportedException;
 import com.tracewayapp.traceway.telemetry.Impact;
 import com.tracewayapp.traceway.telemetry.read.ClickHouseSql;
 import com.tracewayapp.traceway.telemetry.read.Sql;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -14,8 +16,16 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
 
+@Singleton
 final class ClickHouseAlertReads implements AlertReads {
     private static final Duration IMPACT_WINDOW = Duration.ofHours(24);
+
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseAlertReads(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
 
     private static Sql in(Window w) {
         return Sql.of(" WHERE project_id = ? AND recorded_at >= ? AND recorded_at <= ?", w.projectId(), w.from(), w.to());
@@ -23,14 +33,14 @@ final class ClickHouseAlertReads implements AlertReads {
 
     @Override
     public Requests requests(Window w, String endpoint) {
-        return ClickHouseSql.first(Sql.of("SELECT count() AS total, countIf(status_code >= 500) AS errors FROM endpoints_v2")
+        return clickHouseSql.first(Sql.of("SELECT count() AS total, countIf(status_code >= 500) AS errors FROM endpoints_v2")
                 .add(in(w)).addIf(endpoint != null, " AND endpoint = ?", endpoint),
                 row -> new Requests(row.number("total"), row.number("errors")));
     }
 
     @Override
     public ApdexCounts apdex(Window w) {
-        return ClickHouseSql.first(Sql.of("SELECT count() AS total,"
+        return clickHouseSql.first(Sql.of("SELECT count() AS total,"
                 + " countIf(duration <= 750000000 AND status_code < 500) AS satisfied,"
                 + " countIf(duration > 750000000 AND duration <= 1500000000 AND status_code < 500) AS tolerating FROM endpoints_v2")
                 .add(in(w)), row -> new ApdexCounts(row.number("total"), row.number("satisfied"), row.number("tolerating")));
@@ -46,13 +56,14 @@ final class ClickHouseAlertReads implements AlertReads {
         return durationMs("tasks_v2", quantile, in(w).addIf(task != null, " AND task_name = ?", task));
     }
 
-    private static double durationMs(String table, double quantile, Sql where) {
-        return ClickHouseSql.first(Sql.of("SELECT quantile(" + quantile + ")(duration / 1000000) AS measured FROM " + table).add(where),
+    private double durationMs(String table, double quantile, Sql where) {
+        return clickHouseSql.first(Sql.of("SELECT quantile(" + quantile + ")(duration / 1000000) AS measured FROM " + table)
+                .add(where),
                 row -> row.decimal("measured"));
     }
 
-    private static long count(String table, Sql where) {
-        return ClickHouseSql.number(Sql.of("SELECT count() FROM " + table).add(where));
+    private long count(String table, Sql where) {
+        return clickHouseSql.number(Sql.of("SELECT count() FROM " + table).add(where));
     }
 
     @Override
@@ -67,7 +78,7 @@ final class ClickHouseAlertReads implements AlertReads {
 
     @Override
     public long failedTasks(Window w, String task) {
-        return ClickHouseSql.number(Sql.of("SELECT count() FROM (SELECT DISTINCT trace_id, span_id FROM exceptions_v2").add(in(w))
+        return clickHouseSql.number(Sql.of("SELECT count() FROM (SELECT DISTINCT trace_id, span_id FROM exceptions_v2").add(in(w))
                 .add(" AND trace_type = 'task' AND (trace_id, span_id) IN (SELECT trace_id, span_id FROM tasks_v2").add(in(w))
                 .addIf(task != null, " AND task_name = ?", task).add("))"));
     }
@@ -81,7 +92,8 @@ final class ClickHouseAlertReads implements AlertReads {
             case "metrics" -> "metric_points";
             default -> "tasks_v2";
         };
-        return ClickHouseSql.first(Sql.of("SELECT max(recorded_at) AS last_seen FROM " + table + " WHERE project_id = ?", projectId),
+        return clickHouseSql.first(Sql.of("SELECT max(recorded_at) AS last_seen FROM " + table + " WHERE project_id = ?",
+                projectId),
                 row -> row.time("last_seen"));
     }
 
@@ -89,7 +101,7 @@ final class ClickHouseAlertReads implements AlertReads {
     public List<Impact.Input> impact(UUID projectId, long minRequests, Instant now) {
         String good = "750000000 + toInt64(offset_ms) * 1000000";
         String tolerable = "1500000000 + toInt64(offset_ms) * 1000000";
-        return ClickHouseSql.list(Sql.of("SELECT endpoint, offset_ms, count() AS total, quantile(0.99)(duration) AS p99,"
+        return clickHouseSql.list(Sql.of("SELECT endpoint, offset_ms, count() AS total, quantile(0.99)(duration) AS p99,"
                 + " countIf(duration <= (" + good + ") AND status_code < 500) AS satisfied,"
                 + " countIf(duration > (" + good + ") AND duration <= (" + tolerable + ") AND status_code < 500) AS tolerating,"
                 + " countIf(duration > (" + tolerable + ") OR status_code >= 500) AS bad,"
@@ -121,7 +133,7 @@ final class ClickHouseAlertReads implements AlertReads {
         }
         sql.add(" AS group_key, " + value + " AS measured FROM metric_points").add(in(w)).add(" AND name = ?", cfg.metricName());
         new TreeMap<>(cfg.tags()).forEach((key, wanted) -> sql.add(" AND tags[?] = ?", key, wanted));
-        return ClickHouseSql.list(sql.add(" GROUP BY group_key ORDER BY group_key LIMIT ?", MetricSeries.MAX_SCANNED),
+        return clickHouseSql.list(sql.add(" GROUP BY group_key ORDER BY group_key LIMIT ?", MetricSeries.MAX_SCANNED),
                 row -> new MetricSeries.Series(row.text("group_key"), row.decimal("measured")));
     }
 
@@ -147,7 +159,7 @@ final class ClickHouseAlertReads implements AlertReads {
 
     @Override
     public Optional<ReportedException> latestException(UUID projectId, String hash) {
-        return Optional.ofNullable(ClickHouseSql.first(Sql.of("SELECT id, trace_id, span_id, stack_trace, attributes, app_version,"
+        return Optional.ofNullable(clickHouseSql.first(Sql.of("SELECT id, trace_id, span_id, stack_trace, attributes, app_version,"
                 + " server_name, recorded_at FROM exceptions_v2").add(ofHash(projectId, hash)).add(" ORDER BY recorded_at DESC LIMIT 1"),
                 row -> {
                     Map<String, String> attributes = row.map("attributes");
@@ -161,7 +173,7 @@ final class ClickHouseAlertReads implements AlertReads {
     public Map<String, Double> conversationCosts(UUID projectId, List<String> conversationIds, Instant since) {
         Map<String, Double> costs = new HashMap<>();
         if (!conversationIds.isEmpty()) {
-            ClickHouseSql.list(Sql.of("SELECT conversation_id, sum(total_cost) AS cost FROM ai_traces_v2 WHERE project_id = ?"
+            clickHouseSql.list(Sql.of("SELECT conversation_id, sum(total_cost) AS cost FROM ai_traces_v2 WHERE project_id = ?"
                     + " AND recorded_at >= ? AND conversation_id IN (?) GROUP BY conversation_id", projectId, since, conversationIds),
                     row -> costs.put(row.text("conversation_id"), row.decimal("cost")));
         }

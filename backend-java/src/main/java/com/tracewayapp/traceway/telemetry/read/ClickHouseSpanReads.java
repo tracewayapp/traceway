@@ -5,6 +5,8 @@ import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.telemetry.store.SpanContext;
 import com.tracewayapp.traceway.telemetry.store.SpanTimes;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+@Singleton
 public final class ClickHouseSpanReads implements SpanReads {
     private static final String TOPOLOGY = "project_id, trace_id, span_id, parent_span_id, name, duration, span_kind, status_code,"
             + " service_name, scope_name, start_time_unix_nano, recorded_at";
@@ -46,6 +49,15 @@ public final class ClickHouseSpanReads implements SpanReads {
             "start_time asc", "start_time_unix_nano ASC, span_id ASC",
             "duration desc", "duration DESC, start_time_unix_nano DESC",
             "duration asc", "duration ASC, start_time_unix_nano DESC");
+
+    private final ClickHouseSql clickHouseSql;
+    private final ClickHouseCharts clickHouseCharts;
+
+    @Inject
+    ClickHouseSpanReads(ClickHouseSql clickHouseSql, ClickHouseCharts clickHouseCharts) {
+        this.clickHouseSql = clickHouseSql;
+        this.clickHouseCharts = clickHouseCharts;
+    }
 
     /**
      * One version of every span the condition selects. It must be chosen before anything is filtered or limited, or the
@@ -86,7 +98,7 @@ public final class ClickHouseSpanReads implements SpanReads {
 
     @Override
     public List<Span> topology(List<SpanLookup> lookups, long fromNanos) {
-        return lookups.isEmpty() ? List.of() : ClickHouseSql.list(Sql.of("SELECT " + TOPOLOGY + " FROM ")
+        return lookups.isEmpty() ? List.of() : clickHouseSql.list(Sql.of("SELECT " + TOPOLOGY + " FROM ")
                 .add(winners(TOPOLOGY, traces(lookups)))
                 .addIf(fromNanos > 0, " WHERE start_time_unix_nano >= ?", fromNanos)
                 .add(" ORDER BY start_time_unix_nano ASC, span_id ASC LIMIT ?" + TRACE_SETTINGS, SpanGraphs.MAX_ROWS + 1),
@@ -95,7 +107,7 @@ public final class ClickHouseSpanReads implements SpanReads {
 
     @Override
     public List<Span> outline(List<SpanLookup> lookups) {
-        return ClickHouseSql.list(Sql.of("SELECT " + TOPOLOGY + ", " + STATEMENT + ", " + HTTP_STATUS + " FROM ")
+        return clickHouseSql.list(Sql.of("SELECT " + TOPOLOGY + ", " + STATEMENT + ", " + HTTP_STATUS + " FROM ")
                 .add(winners(TOPOLOGY + ", span_attributes", traces(lookups)))
                 .add(IMPORTANCE + " LIMIT ?" + TRACE_SETTINGS, SpanGraphs.MAX_ROWS + 1),
                 row -> span(row, row.text("db_statement"), row.text("http_status")));
@@ -106,7 +118,7 @@ public final class ClickHouseSpanReads implements SpanReads {
         int perSpan = SpanGraphs.MAX_SPAN_BYTES;
         Sql where = Sql.of("project_id = ? AND trace_id = ? AND span_id IN (?)", lookup.projectId(), lookup.traceId(), spanIds)
                 .add(SpanLookup.window(List.of(lookup)));
-        return ClickHouseSql.read(Sql.of("""
+        return clickHouseSql.read(Sql.of("""
                 SELECT span_id, CASE WHEN size > ? OR running > ? THEN '' ELSE attributes END AS stored,
                     CASE WHEN size > ? THEN ? WHEN running > ? THEN ? ELSE '' END AS omitted
                 FROM (SELECT span_id, attributes, size, start_order,
@@ -135,7 +147,7 @@ public final class ClickHouseSpanReads implements SpanReads {
 
     @Override
     public Optional<byte[]> otlp(UUID projectId, String traceId, String spanId, Instant at) {
-        return Optional.ofNullable(ClickHouseSql.first(Sql.of("SELECT resource_pb, scope_pb, span_pb FROM spans_v2"
+        return Optional.ofNullable(clickHouseSql.first(Sql.of("SELECT resource_pb, scope_pb, span_pb FROM spans_v2"
                 + " WHERE project_id = ? AND trace_id = ? AND span_id = ?", projectId, traceId, spanId)
                 .add(Window.around(at, Window.TRACE)).add(" ORDER BY " + WINNER + " LIMIT 1" + TRACE_SETTINGS),
                 row -> SpanContext.payload(row.bytes("resource_pb"), row.bytes("scope_pb"), row.bytes("span_pb"))));
@@ -218,16 +230,16 @@ public final class ClickHouseSpanReads implements SpanReads {
     public Page<Span> search(SpanSearch search, String orderBy, Page.Request page) {
         String order = " ORDER BY " + ORDERS.getOrDefault(orderBy, ORDERS.get("start_time desc")) + ", trace_id, span_id";
         Sql matching = spans(search, "start_time_unix_nano", null);
-        long total = ClickHouseSql.number(Sql.of("SELECT count() FROM ").add(matching).add(SEARCH_SETTINGS));
+        long total = clickHouseSql.number(Sql.of("SELECT count() FROM ").add(matching).add(SEARCH_SETTINGS));
         Sql chosen = scope(search).add(" AND (trace_id, span_id) IN (SELECT trace_id, span_id FROM ").add(matching)
                 .add(order + " LIMIT ? OFFSET ?)", page.size(), page.offset());
-        return new Page<>(ClickHouseSql.list(Sql.of("SELECT " + TOPOLOGY + " FROM ").add(winners(TOPOLOGY, chosen))
+        return new Page<>(clickHouseSql.list(Sql.of("SELECT " + TOPOLOGY + " FROM ").add(winners(TOPOLOGY, chosen))
                 .add(order + SEARCH_SETTINGS), row -> span(row, "", "")), total);
     }
 
     @Override
     public List<String> services(Window window) {
-        return ClickHouseSql.list(Sql.of("SELECT service_name FROM spans_v2 WHERE ").add(window.where())
+        return clickHouseSql.list(Sql.of("SELECT service_name FROM spans_v2 WHERE ").add(window.where())
                 .add(" AND service_name != '' GROUP BY service_name ORDER BY count() DESC LIMIT 100" + SEARCH_SETTINGS),
                 row -> row.text("service_name"));
     }
@@ -252,17 +264,17 @@ public final class ClickHouseSpanReads implements SpanReads {
 
     @Override
     public List<ChartStats> chartStats(Charted charted, long stepSeconds) {
-        return ClickHouseCharts.stats(values(charted, stepSeconds), SEARCH_SETTINGS);
+        return clickHouseCharts.stats(values(charted, stepSeconds), SEARCH_SETTINGS);
     }
 
     @Override
     public List<ChartBinning.Counted> chartBins(Charted charted, ChartBinning binning) {
-        return ClickHouseCharts.bins(values(charted, 0), binning, SEARCH_SETTINGS);
+        return clickHouseCharts.bins(values(charted, 0), binning, SEARCH_SETTINGS);
     }
 
     @Override
     public List<SessionRequest> sessionRequests(Breadcrumbs query) {
-        return query.chronological(ClickHouseSql.list(Sql.of("""
+        return query.chronological(clickHouseSql.list(Sql.of("""
                 SELECT trace_id, span_id, name, start_time_unix_nano, duration, status_code,
                     span_attributes['http.request.method'] AS method, span_attributes['url.full'] AS url,
                     span_attributes['http.response.status_code'] AS http_status, span_attributes['error.type'] AS error_type

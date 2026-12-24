@@ -1,17 +1,25 @@
 package com.tracewayapp.traceway.agentauth;
 
-import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.auth.Scopes;
+import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.json.GoJson;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.util.List;
 
 /** {@code WellKnownController}: RFC 8414 and RFC 9728 metadata at the origin root. */
+@Singleton
 public final class WellKnown {
-    private WellKnown() {}
+    private final Issuer issuer;
 
-    public static void authorizationServer(Ctx c) throws Exception {
-        String issuer = Issuer.baseUrl(c);
+    @Inject
+    WellKnown(Issuer issuer) {
+        this.issuer = issuer;
+    }
+
+    public void authorizationServer(Ctx c) throws Exception {
+        String issuer = this.issuer.baseUrl(c);
         c.json(200, GoJson.h(
                 "issuer", issuer,
                 "authorization_endpoint", issuer + "/oauth/authorize",
@@ -25,20 +33,20 @@ public final class WellKnown {
                 "scopes_supported", List.of(Scopes.READ, Scopes.WRITE)));
     }
 
-    public static void protectedResource(Ctx c) {
+    public void protectedResource(Ctx c) {
         resource(c, "", List.of(Scopes.READ, Scopes.WRITE));
     }
 
-    public static void protectedMcp(Ctx c) {
+    public void protectedMcp(Ctx c) {
         resource(c, "/mcp", List.of(Scopes.READ));
     }
 
-    public static void protectedMcpWrite(Ctx c) {
+    public void protectedMcpWrite(Ctx c) {
         resource(c, "/mcp/write", List.of(Scopes.WRITE));
     }
 
-    private static void resource(Ctx c, String suffix, List<String> scopes) {
-        String issuer = Issuer.baseUrl(c);
+    private void resource(Ctx c, String suffix, List<String> scopes) {
+        String issuer = this.issuer.baseUrl(c);
         c.json(200, GoJson.h("resource", issuer + suffix, "authorization_servers", List.of(issuer), "scopes_supported", scopes));
     }
 }

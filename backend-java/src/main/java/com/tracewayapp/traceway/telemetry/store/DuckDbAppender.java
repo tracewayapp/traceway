@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.telemetry.store;
 import com.tracewayapp.traceway.db.Connections;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.monitoring.StatementSpans;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,13 +18,19 @@ import org.duckdb.DuckDBConnection;
  * <p>A row that cannot be stored is left out and counted ({@link IngestCounters}) instead of failing the others: the SDKs
  * send a failed batch again, so one bad row would come back for ever.
  */
+@Singleton
 public final class DuckDbAppender {
     private static final StatementSpans.Target TARGET = new StatementSpans.Target("duckdb", "telemetry");
 
-    private DuckDbAppender() {}
+    private final Db db;
+
+    @Inject
+    DuckDbAppender(Db db) {
+        this.db = db;
+    }
 
     /** Appends the rows, as a {@link RowWriter}; they become visible together. */
-    public static <T> List<T> append(TableRows<T> table, List<T> rows) {
+    public <T> List<T> append(TableRows<T> table, List<T> rows) {
         if (rows.isEmpty()) {
             return List.of();
         }
@@ -38,8 +46,8 @@ public final class DuckDbAppender {
         }
     }
 
-    private static <T> List<T> appendAll(TableRows<T> table, List<T> rows) throws SQLException {
-        Connections.DuckDb database = Db.duckDb();
+    private <T> List<T> appendAll(TableRows<T> table, List<T> rows) throws SQLException {
+        Connections.DuckDb database = db.duckDb();
         List<Connections.DuckDb.Column> columns = database.columns(table.table());
         int[] sources = columns.stream().mapToInt(column -> table.columnNames().indexOf(column.name())).toArray();
         List<T> dropped = new ArrayList<>();

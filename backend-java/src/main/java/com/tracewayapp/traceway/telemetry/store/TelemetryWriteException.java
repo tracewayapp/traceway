@@ -6,8 +6,8 @@ import java.io.EOFException;
 import java.io.InterruptedIOException;
 import java.net.ConnectException;
 import java.net.SocketException;
-import java.util.Locale;
 import java.sql.SQLTransientException;
+import java.util.Locale;
 import java.util.concurrent.TimeoutException;
 
 /** A failed telemetry write. */

@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.auth;
 
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.projects.Project;
-
 import com.tracewayapp.traceway.util.Uuids;
 
 import java.util.UUID;

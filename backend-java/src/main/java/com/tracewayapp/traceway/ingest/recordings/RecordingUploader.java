@@ -6,6 +6,8 @@ import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.telemetry.model.SessionRecording;
 import com.tracewayapp.traceway.telemetry.store.SessionRecordingRepository;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -22,6 +24,7 @@ import java.util.function.Consumer;
  * Writes replay segments to the object store off the request path. The queue is bounded and drops the newest segment when it
  * is full, so a burst of uploads can neither pile up in memory nor saturate the store.
  */
+@Singleton
 public final class RecordingUploader {
     static final int DEFAULT_WORKERS = 32;
     static final int DEFAULT_QUEUE = 2048;
@@ -37,13 +40,12 @@ public final class RecordingUploader {
         void write(String key, byte[] data) throws IOException;
     }
 
-    private static volatile RecordingUploader running;
-
     private final int workers;
     private final BlockingQueue<RecordingJob> jobs;
     private final BlockingQueue<SessionRecording> rows = new ArrayBlockingQueue<>(BATCH_ROWS);
     private final Files files;
     private final Consumer<List<SessionRecording>> table;
+    private final IngestMetrics metrics;
     private final List<Thread> uploaders = new ArrayList<>();
     private Thread batcher;
     private Thread reporter;
@@ -58,29 +60,19 @@ public final class RecordingUploader {
     private long lastDropReport = System.nanoTime() - DROP_REPORT_NANOS;
     private long droppedSinceReport;
 
-    RecordingUploader(int workers, int queueSize, Files files, Consumer<List<SessionRecording>> table) {
+    /** Sized by {@code SESSION_RECORDING_UPLOAD_WORKERS} and {@code _QUEUE_SIZE}. */
+    @Inject
+    RecordingUploader(Config config, ObjectStore objectStore, SessionRecordingRepository table, IngestMetrics metrics) {
+        this(setting(config.sessionRecordingUploadWorkers, 0, DEFAULT_WORKERS),
+                setting(config.sessionRecordingUploadQueueSize, 1, DEFAULT_QUEUE), objectStore::write, table::insert, metrics);
+    }
+
+    RecordingUploader(int workers, int queueSize, Files files, Consumer<List<SessionRecording>> table, IngestMetrics metrics) {
         this.workers = workers;
         this.jobs = new ArrayBlockingQueue<>(queueSize);
         this.files = files;
         this.table = table;
-    }
-
-    /** Starts the uploader of this process, sized by {@code SESSION_RECORDING_UPLOAD_WORKERS} and {@code _QUEUE_SIZE}. */
-    public static synchronized void start(Config config) {
-        if (running != null) {
-            return;
-        }
-        int workers = setting(config.sessionRecordingUploadWorkers, 0, DEFAULT_WORKERS);
-        int queueSize = setting(config.sessionRecordingUploadQueueSize, 1, DEFAULT_QUEUE);
-        RecordingUploader uploader = new RecordingUploader(workers, queueSize, (key, data) -> ObjectStore.get().write(key, data),
-                batch -> SessionRecordingRepository.get().insert(batch));
-        uploader.start();
-        running = uploader;
-        if (workers == 0) {
-            Log.logf("Session recording uploader disabled (SESSION_RECORDING_UPLOAD_WORKERS=0); segments will be dropped");
-        } else {
-            Log.logf("Started session recording uploader (workers=%d, queue=%d)", workers, queueSize);
-        }
+        this.metrics = metrics;
     }
 
     static int setting(String text, int least, int missing) {
@@ -92,27 +84,22 @@ public final class RecordingUploader {
         }
     }
 
-    public static void enqueue(List<RecordingJob> segments) {
-        RecordingUploader uploader = running;
-        if (uploader != null) {
-            segments.forEach(uploader::add);
-        }
+    /** Queues the segments of an upload. */
+    public void enqueue(List<RecordingJob> segments) {
+        segments.forEach(this::add);
     }
 
-    /** Takes no more segments, and returns once the accepted ones and their rows are stored. */
-    public static void drain() {
-        RecordingUploader uploader = running;
-        if (uploader != null) {
-            uploader.close();
-        }
-    }
-
-    void start() {
+    public void start() {
         for (int i = 0; i < workers; i++) {
             uploaders.add(Thread.ofVirtual().name("recording-upload-" + i).start(this::upload));
         }
         batcher = Thread.ofVirtual().name("recording-rows").start(this::insertRows);
         reporter = Thread.ofVirtual().name("recording-metrics").start(this::report);
+        if (workers == 0) {
+            Log.logf("Session recording uploader disabled (SESSION_RECORDING_UPLOAD_WORKERS=0); segments will be dropped");
+        } else {
+            Log.logf("Started session recording uploader (workers=%d, queue=%d)", workers, jobs.remainingCapacity());
+        }
     }
 
     void add(RecordingJob job) {
@@ -144,9 +131,13 @@ public final class RecordingUploader {
         lastDropReport = now;
     }
 
-    void close() {
+    /** Takes no more segments, and returns once the accepted ones and their rows are stored. */
+    public void close() {
         synchronized (jobs) {
             closed = true;
+        }
+        if (batcher == null) {
+            return;
         }
         try {
             for (Thread uploader : uploaders) {
@@ -236,7 +227,7 @@ public final class RecordingUploader {
                 long nowUploaded = uploaded.get();
                 long nowDropped = dropped.get();
                 long nowFailed = failed.get();
-                IngestMetrics.get().recordingUploads(new IngestMetrics.Uploads(jobs.size(), inFlight.get(),
+                metrics.recordingUploads(new IngestMetrics.Uploads(jobs.size(), inFlight.get(),
                         nowUploaded - lastUploaded, nowDropped - lastDropped, nowFailed - lastFailed));
                 lastUploaded = nowUploaded;
                 lastDropped = nowDropped;

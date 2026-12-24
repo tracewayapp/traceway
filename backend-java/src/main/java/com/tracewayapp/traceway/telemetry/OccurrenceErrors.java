@@ -22,13 +22,13 @@ record OccurrenceErrors(ThrownException exception, List<Message> messages) {
     record Message(UUID id, String exceptionHash, String stackTrace, String recordedAt, @OmitEmpty Map<String, String> attributes) {}
 
     /** The first exception and every message. */
-    static OccurrenceErrors under(SpanLookup occurrence, List<Span> spans) {
+    static OccurrenceErrors under(ExceptionReads exceptionReads, SpanLookup occurrence, List<Span> spans) {
         if (occurrence.traceId().isEmpty()) {
             return new OccurrenceErrors(null, List.of());
         }
         Set<String> subtree = new HashSet<>(Set.of(occurrence.spanId()));
         spans.forEach(span -> subtree.add(span.spanId()));
-        List<ExceptionStackTrace> own = ExceptionReads.get()
+        List<ExceptionStackTrace> own = exceptionReads
                 .ofTrace(occurrence.projectId(), occurrence.traceId(), occurrence.recordedAt()).stream()
                 .filter(exception -> subtree.contains(exception.spanId())).toList();
         return new OccurrenceErrors(

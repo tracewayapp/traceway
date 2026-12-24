@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.db;
 
-import com.tracewayapp.traceway.config.Storage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.sqlite.SQLiteDataSource;
@@ -24,7 +23,6 @@ class MigrationsTest {
         SQLiteDataSource ds = new SQLiteDataSource();
         ds.setUrl("jdbc:sqlite:" + dir.resolve("main.db"));
         Database db = new Database("main", Dialect.SQLITE, ds, Database.TimeText.GO_STRING);
-        Db.install(db, null, null, Storage.SQLITE);
         Migrations.runEmbedded(db, "sqlite", Migrations.SQLITE_TRACKING_DDL);
         Migrations.runEmbedded(db, "sqlite", Migrations.SQLITE_TRACKING_DDL);
         List<String> files = Migrations.files("sqlite");

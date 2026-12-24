@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.accounts;
 
-import com.tracewayapp.traceway.db.Repositories;
+import jakarta.inject.Inject;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -8,10 +8,6 @@ import java.util.Optional;
 
 /** {@code transactional.UserPreferenceRepository}: one JSON value per (user, key). */
 public interface UserPreferenceRepository {
-    static UserPreferenceRepository get() {
-        return Repositories.get(UserPreferenceRepository.class);
-    }
-
     /** The stored JSON value of a preference. */
     Optional<String> find(Handle tx, int userId, String key);
 
@@ -19,6 +15,9 @@ public interface UserPreferenceRepository {
 
     /** SQLite and PostgreSQL. */
     final class Sql implements UserPreferenceRepository {
+        @Inject
+        Sql() {}
+
         @Override
         public Optional<String> find(Handle tx, int userId, String key) {
             return tx.createQuery("SELECT value FROM user_preferences WHERE user_id = :user_id AND pref_key = :pref_key")

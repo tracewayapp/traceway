@@ -13,6 +13,8 @@ import com.tracewayapp.traceway.monitors.store.CheckResultRepository;
 import com.tracewayapp.traceway.monitors.store.IncidentUpdateRepository;
 import com.tracewayapp.traceway.monitors.store.StatusPageRepository;
 import com.tracewayapp.traceway.monitors.store.SyntheticCheckRepository;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -32,6 +34,7 @@ import java.util.stream.Stream;
  * for half a minute, because it reads 90 days of results for anybody who asks; missing pages are not kept, so unknown
  * addresses cannot fill the memory.
  */
+@Singleton
 public final class PublicStatusPages {
     private static final Duration UPTIME = Duration.ofDays(90);
     private static final int DAY_MINUTES = 1440;
@@ -58,7 +61,25 @@ public final class PublicStatusPages {
     /** An incident and the title it has when nobody wrote one. */
     private record Source(CheckIncident incident, String fallbackTitle) {}
 
+    private final Db db;
+    private final StatusPageRepository statusPageRepository;
+    private final SyntheticCheckRepository syntheticCheckRepository;
+    private final CheckResultRepository checkResultRepository;
+    private final CheckIncidentRepository checkIncidentRepository;
+    private final IncidentUpdateRepository incidentUpdateRepository;
     private final Map<String, Kept> kept = new ConcurrentHashMap<>();
+
+    @Inject
+    PublicStatusPages(Db db, StatusPageRepository statusPageRepository, SyntheticCheckRepository syntheticCheckRepository,
+            CheckResultRepository checkResultRepository, CheckIncidentRepository checkIncidentRepository,
+            IncidentUpdateRepository incidentUpdateRepository) {
+        this.db = db;
+        this.statusPageRepository = statusPageRepository;
+        this.syntheticCheckRepository = syntheticCheckRepository;
+        this.checkResultRepository = checkResultRepository;
+        this.checkIncidentRepository = checkIncidentRepository;
+        this.incidentUpdateRepository = incidentUpdateRepository;
+    }
 
     /** The checks a page shows; none when the stored list cannot be read. */
     static List<Integer> checkIds(StatusPage page) {
@@ -81,9 +102,10 @@ public final class PublicStatusPages {
         if (known != null && now.isBefore(known.until())) {
             return Optional.of(known.view());
         }
-        Optional<View> view = Db.<Optional<Page>, RuntimeException>transaction(tx -> StatusPageRepository.get().findPublicBySlug(tx, slug)
+        Optional<View> view = db.<Optional<Page>, RuntimeException>transaction(tx -> statusPageRepository
+                .findPublicBySlug(tx, slug)
                 .map(page -> new Page(page, checkIds(page).stream()
-                        .flatMap(id -> SyntheticCheckRepository.get().findByIdInOrganization(tx, id, page.organizationId()).stream())
+                        .flatMap(id -> syntheticCheckRepository.findByIdInOrganization(tx, id, page.organizationId()).stream())
                         .toList()))).map(page -> build(page, now));
         view.ifPresent(v -> {
             kept.values().removeIf(old -> now.isAfter(old.until()));
@@ -92,20 +114,20 @@ public final class PublicStatusPages {
         return view;
     }
 
-    private static View build(Page source, Instant now) {
+    private View build(Page source, Instant now) {
         StatusPage page = source.page();
         Instant from = now.minus(UPTIME);
         List<Check> checks = new ArrayList<>();
         List<Source> incidents = new ArrayList<>();
         // Short transactions between the telemetry reads: the SQLite main database has one connection.
         for (SyntheticCheck check : source.checks()) {
-            List<CheckResult.SeriesPoint> days = CheckResultRepository.get()
+            List<CheckResult.SeriesPoint> days = checkResultRepository
                     .seriesByCheck(check.projectId(), check.id(), from, now, DAY_MINUTES);
-            List<CheckIncident> found = Db.transaction(tx -> CheckIncidentRepository.get().findByCheckSince(tx, check.id(), from));
+            List<CheckIncident> found = db.transaction(tx -> checkIncidentRepository.findByCheckSince(tx, check.id(), from));
             checks.add(view(check, days, found));
             found.forEach(incident -> incidents.add(new Source(incident, check.name() + " is down")));
         }
-        Db.transaction(tx -> CheckIncidentRepository.get().findByStatusPageSince(tx, page.id(), from))
+        db.transaction(tx -> checkIncidentRepository.findByStatusPageSince(tx, page.id(), from))
                 .forEach(incident -> incidents.add(new Source(incident, " is down")));
         return new View(page.name(), page.description(), !page.logoKey().isEmpty(), checks, pastIncidents(incidents), now);
     }
@@ -119,13 +141,13 @@ public final class PublicStatusPages {
                 incidents.stream().limit(MAX_CHECK_INCIDENTS).map(i -> new Outage(i.startedAt(), i.resolvedAt())).toList());
     }
 
-    private static List<PastIncident> pastIncidents(List<Source> all) {
+    private List<PastIncident> pastIncidents(List<Source> all) {
         List<Source> latest = all.stream()
                 .sorted(Comparator.comparing((Source s) -> s.incident().startedAt()).thenComparing(s -> s.incident().id()).reversed())
                 .limit(MAX_PAST_INCIDENTS).toList();
         List<Integer> ids = latest.stream().map(s -> s.incident().id()).toList();
-        Map<Integer, List<Update>> updates = Db.<List<IncidentUpdate>, RuntimeException>transaction(
-                        tx -> IncidentUpdateRepository.get().findByIncidentIds(tx, ids)).stream()
+        Map<Integer, List<Update>> updates = db.<List<IncidentUpdate>, RuntimeException>transaction(
+                        tx -> incidentUpdateRepository.findByIncidentIds(tx, ids)).stream()
                 .collect(Collectors.groupingBy(IncidentUpdate::incidentId,
                         Collectors.mapping(u -> new Update(u.status(), u.message(), u.createdAt()), Collectors.toList())));
         return latest.stream().map(s -> new PastIncident(s.incident().title().isEmpty() ? s.fallbackTitle() : s.incident().title(),

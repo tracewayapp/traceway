@@ -15,13 +15,15 @@ import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.queries.QueryError;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.promql.engine.QueryValue;
+import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.promquery.MetricLookup;
 import com.tracewayapp.traceway.queries.promquery.MetricNames;
 import com.tracewayapp.traceway.queries.promquery.PromQuery;
 import com.tracewayapp.traceway.queries.promquery.PromRequest;
 import com.tracewayapp.traceway.queries.promquery.PromResult;
-import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.text.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -38,6 +40,7 @@ import java.util.stream.Collectors;
  * The read side of the Prometheus HTTP API over one project's metrics, so that Grafana and other PromQL clients can use
  * Traceway as a Prometheus data source at {@code /api/prometheus/<projectId>}.
  */
+@Singleton
 public final class PrometheusApi {
     /** The release whose engine evaluates the queries. Grafana reads it to decide which features to offer. */
     private static final String VERSION = "3.16.0";
@@ -46,7 +49,16 @@ public final class PrometheusApi {
     private static final String TRUNCATED = "results truncated due to limit";
     private static final int CLIENT_CLOSED_REQUEST = 499;
 
-    private PrometheusApi() {}
+    private final Db db;
+    private final MetricRegistryRepository metricRegistryRepository;
+    private final PromQuery promQuery;
+
+    @Inject
+    PrometheusApi(Db db, MetricRegistryRepository metricRegistryRepository, PromQuery promQuery) {
+        this.db = db;
+        this.metricRegistryRepository = metricRegistryRepository;
+        this.promQuery = promQuery;
+    }
 
     private record Response(
         String status, @JsonInclude(JsonInclude.Include.NON_NULL) Object data, @OmitEmpty String errorType, @OmitEmpty String error,
@@ -128,13 +140,13 @@ public final class PrometheusApi {
         return (int) Math.min(limit, Integer.MAX_VALUE);
     }
 
-    public static void query(Ctx c) throws BodyErrors.MaxBytesException {
+    public void query(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         Instant at = time(form, "time", Instant.now());
         run(c, form, at, at, null);
     }
 
-    public static void queryRange(Ctx c) throws BodyErrors.MaxBytesException {
+    public void queryRange(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         Instant start = requiredTime(form, "start");
         Instant end = requiredTime(form, "end");
@@ -163,7 +175,7 @@ public final class PrometheusApi {
         }
     }
 
-    private static void run(Ctx c, QueryForm form, Instant start, Instant end, Duration step) {
+    private void run(Ctx c, QueryForm form, Instant start, Instant end, Duration step) {
         String query = form.get("query");
         if (com.tracewayapp.traceway.util.GoStrings.trimSpace(query).isEmpty()) {
             throw invalid("query", "empty query");
@@ -185,7 +197,7 @@ public final class PrometheusApi {
         try (TracedSpan _ = Monitoring.startSpan("promql query")) {
             PromRequest request = new PromRequest(projectId, query, null, start, end, step, Map.of(), counters, false, lookback,
                 interruption);
-            result = ClientWatch.during(c::clientGone, interruption, () -> PromQuery.run(request));
+            result = ClientWatch.during(c::clientGone, interruption, () -> promQuery.run(request));
         }
         QueryValue value = first(result.value(), limit);
         List<String> warnings = new ArrayList<>(result.warnings());
@@ -207,9 +219,9 @@ public final class PrometheusApi {
         };
     }
 
-    private static List<RegisteredMetric> registry(UUID projectId, Interruption interruption) {
+    private List<RegisteredMetric> registry(UUID projectId, Interruption interruption) {
         try {
-            List<RegisteredMetric> registry = Db.transaction(tx -> MetricRegistryRepository.get().findByProject(tx, projectId));
+            List<RegisteredMetric> registry = db.transaction(tx -> metricRegistryRepository.findByProject(tx, projectId));
             if (!interruption.isExpired()) {
                 return registry;
             }
@@ -255,29 +267,29 @@ public final class PrometheusApi {
         succeed(c, values.stream().map(json).toList(), warnings, null);
     }
 
-    public static void series(Ctx c) throws BodyErrors.MaxBytesException {
+    public void series(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         MetricLookup lookup = lookup(c, form, true);
         int limit = limit(form);
-        answer(c, lookup, PromQuery::series, limit, ResultJson::object);
+        answer(c, lookup, promQuery::series, limit, ResultJson::object);
     }
 
-    public static void labels(Ctx c) throws BodyErrors.MaxBytesException {
+    public void labels(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         MetricLookup lookup = lookup(c, form, false);
         int limit = limit(form);
-        answer(c, lookup, PromQuery::labelNames, limit, GoStrings::toValidUtf8);
+        answer(c, lookup, promQuery::labelNames, limit, GoStrings::toValidUtf8);
     }
 
-    public static void labelValues(Ctx c) throws BodyErrors.MaxBytesException {
+    public void labelValues(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         MetricLookup lookup = lookup(c, form, false);
         int limit = limit(form);
         String name = EscapedName.decode(c.param("name"));
-        answer(c, lookup, l -> PromQuery.labelValues(l, name), limit, GoStrings::toValidUtf8);
+        answer(c, lookup, l -> promQuery.labelValues(l, name), limit, GoStrings::toValidUtf8);
     }
 
-    public static void metadata(Ctx c) throws BodyErrors.MaxBytesException {
+    public void metadata(Ctx c) throws BodyErrors.MaxBytesException {
         QueryForm form = QueryForm.of(c);
         int limit = limit(form);
         List<RegisteredMetric> registry = new ArrayList<>(registry(AuthContext.projectId(c), Interruption.after(PromQuery.TIMEOUT)));

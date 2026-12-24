@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.db;
 
 import com.tracewayapp.traceway.config.Log;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.postgresql.PGConnection;
 import org.postgresql.PGNotification;
 
@@ -12,14 +14,20 @@ import java.util.function.Consumer;
  * A PostgreSQL LISTEN loop ({@code pq.Listener}): calls {@code onNotify} with each payload of {@code channel}, and
  * {@code onReconnect} after the connection was lost (notifications may have been missed, so caches reload).
  */
+@Singleton
 public final class PgListener {
-    private PgListener() {}
+    private final Db db;
 
-    public static Thread start(String channel, Consumer<String> onNotify, Runnable onReconnect) {
+    @Inject
+    PgListener(Db db) {
+        this.db = db;
+    }
+
+    public Thread start(String channel, Consumer<String> onNotify, Runnable onReconnect) {
         return Thread.ofVirtual().name("pg-listen-" + channel).start(() -> {
             boolean first = true;
             while (!Thread.currentThread().isInterrupted()) {
-                try (Connection conn = Db.main().dataSource().getConnection()) {
+                try (Connection conn = db.main().dataSource().getConnection()) {
                     conn.setAutoCommit(true);
                     try (Statement st = conn.createStatement()) {
                         st.execute("LISTEN " + channel);

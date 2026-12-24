@@ -2,8 +2,8 @@ package com.tracewayapp.traceway.monitors.engine;
 
 import com.tracewayapp.traceway.http.Headers;
 import com.tracewayapp.traceway.json.RawJson;
-import com.tracewayapp.traceway.monitors.model.HttpCheckConfig;
 import com.tracewayapp.traceway.monitors.model.HttpCheckConfig.Assertions;
+import com.tracewayapp.traceway.monitors.model.HttpCheckConfig;
 import com.tracewayapp.traceway.monitors.model.SyntheticCheck;
 import com.tracewayapp.traceway.net.CallContext;
 import com.tracewayapp.traceway.net.HostOverride;

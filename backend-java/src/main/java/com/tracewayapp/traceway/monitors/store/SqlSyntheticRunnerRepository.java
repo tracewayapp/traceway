@@ -1,12 +1,19 @@
 package com.tracewayapp.traceway.monitors.store;
 
 import com.tracewayapp.traceway.monitors.model.SyntheticRunner;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
 
 /** Synthetic runners in SQLite or PostgreSQL. */
+@Singleton
 public final class SqlSyntheticRunnerRepository implements SyntheticRunnerRepository {
+    @Inject
+    SqlSyntheticRunnerRepository() {
+}
+
     @Override
     public SyntheticRunner upsertSeen(Handle tx, String name, String version, Instant now) {
         return tx.createQuery("""

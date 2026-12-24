@@ -36,7 +36,7 @@ class TraceConverterTest {
     private static ConvertedTraces convert(String framework, List<Span> spans) {
         Project project = new Project(UUID.randomUUID(), "Shop", "token", framework, 1, Instant.EPOCH, null, false,
                 List.of(), List.of(), List.of(), List.of("en"));
-        return TraceConverter.convert(project, ExportTraceServiceRequest.newBuilder()
+        return TraceConverter.convert(null, project, ExportTraceServiceRequest.newBuilder()
                 .addResourceSpans(ResourceSpans.newBuilder().addScopeSpans(ScopeSpans.newBuilder().addAllSpans(spans)))
                 .build());
     }

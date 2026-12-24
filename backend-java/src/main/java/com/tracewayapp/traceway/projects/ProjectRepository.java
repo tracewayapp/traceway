@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.projects;
 
-import com.tracewayapp.traceway.db.Repositories;
 import org.jdbi.v3.core.Handle;
 
 import java.util.List;
@@ -9,10 +8,6 @@ import java.util.UUID;
 
 /** {@code transactional.ProjectRepository}. Every method runs inside the caller's transaction. */
 public interface ProjectRepository {
-    static ProjectRepository get() {
-        return Repositories.get(ProjectRepository.class);
-    }
-
     /** Projects of every organization the user belongs to, with the effective role; tokens masked for readonly. */
     List<ProjectView> findAllViewsByUserId(Handle tx, int userId);
 

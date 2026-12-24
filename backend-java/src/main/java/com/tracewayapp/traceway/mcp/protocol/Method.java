@@ -3,7 +3,6 @@ package com.tracewayapp.traceway.mcp.protocol;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.RawJson;
-
 import com.tracewayapp.traceway.util.GoQuote;
 import java.util.Arrays;
 import java.util.List;

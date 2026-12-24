@@ -5,16 +5,18 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.ingest.CaptureProgress;
-import com.tracewayapp.traceway.ingest.Healthchecks;
 import com.tracewayapp.traceway.ingest.Healthchecks.SpanKey;
+import com.tracewayapp.traceway.ingest.Healthchecks;
 import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.IngestMiddleware;
 import com.tracewayapp.traceway.ingest.IngestPermission;
+import com.tracewayapp.traceway.ingest.IngestPermissions;
 import com.tracewayapp.traceway.ingest.ReportEvent;
 import com.tracewayapp.traceway.ingest.ReportHooks;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.storage.ObjectStore;
+import com.tracewayapp.traceway.symbolication.Symbolicator;
 import com.tracewayapp.traceway.telemetry.model.AiTrace;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.model.ExceptionStackTrace;
@@ -30,6 +32,8 @@ import com.tracewayapp.traceway.telemetry.store.TaskRepository;
 import io.opentelemetry.proto.collector.trace.v1.ExportTracePartialSuccess;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceResponse;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -45,7 +49,38 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /** {@code POST /api/otel/v1/traces}. */
+@Singleton
 public final class TraceExport implements Handler {
+    private final IngestPermissions ingestPermissions;
+    private final IngestMetrics ingestMetrics;
+    private final SpanRepository spanRepository;
+    private final EndpointRepository endpointRepository;
+    private final TaskRepository taskRepository;
+    private final ExceptionRepository exceptionRepository;
+    private final AiTraceRepository aiTraceRepository;
+    private final CaptureProgress captureProgress;
+    private final ObjectStore objectStore;
+    private final ReportHooks reportHooks;
+    private final Symbolicator symbolicator;
+
+    @Inject
+    TraceExport(IngestPermissions ingestPermissions, IngestMetrics ingestMetrics, SpanRepository spanRepository,
+            EndpointRepository endpointRepository, TaskRepository taskRepository, ExceptionRepository exceptionRepository,
+            AiTraceRepository aiTraceRepository, CaptureProgress captureProgress, ObjectStore objectStore,
+            ReportHooks reportHooks, Symbolicator symbolicator) {
+        this.ingestPermissions = ingestPermissions;
+        this.ingestMetrics = ingestMetrics;
+        this.spanRepository = spanRepository;
+        this.endpointRepository = endpointRepository;
+        this.taskRepository = taskRepository;
+        this.exceptionRepository = exceptionRepository;
+        this.aiTraceRepository = aiTraceRepository;
+        this.captureProgress = captureProgress;
+        this.objectStore = objectStore;
+        this.reportHooks = reportHooks;
+        this.symbolicator = symbolicator;
+    }
+
     /** The rows to store, after the healthchecks, the plan and the refused spans took theirs out. */
     private record Rows(List<SpanWrite> spans, List<Endpoint> endpoints, List<Task> tasks, List<ExceptionStackTrace> exceptions,
             List<AiTrace> aiTraces, List<AiSpan.Conversation> conversations) {
@@ -92,7 +127,7 @@ public final class TraceExport implements Handler {
     @Override
     public void handle(Ctx c) throws Exception {
         Project project = AuthContext.project(c);
-        IngestPermission permission = IngestPermission.of(project);
+        IngestPermission permission = ingestPermissions.of(project);
         OtlpHttp.Decoded<ExportTraceServiceRequest> export;
         try {
             export = OtlpHttp.decode(c, IngestMiddleware.MAX_OTLP_BYTES, ExportTraceServiceRequest.getDefaultInstance(), true);
@@ -101,12 +136,12 @@ public final class TraceExport implements Handler {
             return;
         }
         Storing timer = new Storing();
-        ConvertedTraces converted = TraceConverter.convert(project, export.request());
+        ConvertedTraces converted = TraceConverter.convert(symbolicator, project, export.request());
         Rows rows = permitted(withoutHealthchecks(project, converted), permission);
-        IngestMetrics.reportPlan(project, permission);
+        ingestMetrics.reportPlan(project, permission);
         double convertMillis = timer.lapMillis();
 
-        SpanInsert insert = SpanRepository.get().prepareInsert(rows.spans());
+        SpanInsert insert = spanRepository.prepareInsert(rows.spans());
         if (!insert.rejected().isEmpty()) {
             Set<SpanKey> refused = keys(insert.rejected());
             rows = rows.projectedFrom(source -> !refused.contains(source));
@@ -117,13 +152,13 @@ public final class TraceExport implements Handler {
             Storing.abort(c, failed.stage(), failed.failure());
             return;
         }
-        IngestMetrics.get().stored(new IngestMetrics.Batch(IngestMetrics.Signal.TRACES, "traces", convertMillis, timer.lapMillis(),
+        ingestMetrics.stored(new IngestMetrics.Batch(IngestMetrics.Signal.TRACES, "traces", convertMillis, timer.lapMillis(),
                 rows.count(), export.bytes()));
         broadcast(project, permission, rows, export.bytes());
         OtlpHttp.respond(c, response(converted.invalidSpans(), notStored.size()));
     }
 
-    private static Rows withoutHealthchecks(Project project, ConvertedTraces converted) {
+    private Rows withoutHealthchecks(Project project, ConvertedTraces converted) {
         Healthchecks.Filtered filtered = Healthchecks.filter(project, converted.endpoints(), converted.exceptions());
         List<SpanWrite> spans = converted.spans();
         if (!filtered.dropped().isEmpty()) {
@@ -132,7 +167,7 @@ public final class TraceExport implements Handler {
             converted.tasks().forEach(row -> retained.add(new SpanKey(row.traceId(), row.spanId())));
             converted.aiTraces().forEach(row -> retained.add(new SpanKey(row.traceId(), row.spanId())));
             spans = Healthchecks.dropSubtrees(spans, filtered.dropped(), retained);
-            IngestMetrics.get().healthchecksDropped(IngestMetrics.Signal.TRACES, filtered.dropped().size());
+            ingestMetrics.healthchecksDropped(IngestMetrics.Signal.TRACES, filtered.dropped().size());
         }
         return new Rows(spans, filtered.endpoints(), converted.tasks(), converted.exceptions(), converted.aiTraces(),
                 converted.conversations());
@@ -155,16 +190,16 @@ public final class TraceExport implements Handler {
      *
      * @param notStored receives the spans the store dropped while writing
      */
-    private static Write store(Project project, Rows rows, SpanInsert insert, List<SpanOwner> notStored) throws InterruptedException {
+    private Write store(Project project, Rows rows, SpanInsert insert, List<SpanOwner> notStored) throws InterruptedException {
         List<Write> writes = new ArrayList<>();
         long begun = System.nanoTime();
         try (ExecutorService tables = Executors.newVirtualThreadPerTaskExecutor()) {
             writes.add(Write.start(tables, begun, "spans", () -> notStored.addAll(insert.write().run())));
-            writes.add(Write.start(tables, begun, "endpoints", () -> EndpointRepository.get().insert(rows.endpoints())));
-            writes.add(Write.start(tables, begun, "tasks", () -> TaskRepository.get().insert(rows.tasks())));
-            writes.add(Write.start(tables, begun, "exceptions", () -> ExceptionRepository.get().insert(rows.exceptions())));
+            writes.add(Write.start(tables, begun, "endpoints", () -> endpointRepository.insert(rows.endpoints())));
+            writes.add(Write.start(tables, begun, "tasks", () -> taskRepository.insert(rows.tasks())));
+            writes.add(Write.start(tables, begun, "exceptions", () -> exceptionRepository.insert(rows.exceptions())));
             if (!rows.aiTraces().isEmpty()) {
-                writes.add(Write.start(tables, begun, "ai traces", () -> AiTraceRepository.get().insert(rows.aiTraces())));
+                writes.add(Write.start(tables, begun, "ai traces", () -> aiTraceRepository.insert(rows.aiTraces())));
             }
         }
         if (writes.getFirst().failure() == null) {
@@ -172,7 +207,7 @@ public final class TraceExport implements Handler {
         }
         // The payloads are read through the AI trace rows, so they are written whenever those rows were.
         if (!rows.aiTraces().isEmpty() && writes.getLast().failure() == null && !rows.conversations().isEmpty()) {
-            Thread.ofVirtual().name("ai-conversations").start(() -> rows.conversations().forEach(TraceExport::store));
+            Thread.ofVirtual().name("ai-conversations").start(() -> rows.conversations().forEach(this::store));
         }
         for (Write write : writes) {
             if (write.failure() != null) {
@@ -182,28 +217,28 @@ public final class TraceExport implements Handler {
         return null;
     }
 
-    private static void noteCaptures(Project project, List<SpanWrite> spans, Set<SpanKey> notStored) {
-        CaptureProgress.dataReceived(project.id(), spans.stream()
+    private void noteCaptures(Project project, List<SpanWrite> spans, Set<SpanKey> notStored) {
+        captureProgress.dataReceived(project.id(), spans.stream()
                 .filter(span -> !notStored.contains(new SpanKey(span.traceId(), span.spanId())))
                 .map(span -> Attributes.string(span.otlp().getAttributesList(), CaptureProgress.IDS_ATTRIBUTE))
                 .filter(ids -> !ids.isEmpty()).toList());
     }
 
-    private static void store(AiSpan.Conversation conversation) {
+    private void store(AiSpan.Conversation conversation) {
         try {
-            ObjectStore.get().write(conversation.storageKey(), conversation.content());
+            objectStore.write(conversation.storageKey(), conversation.content());
         } catch (IOException | RuntimeException e) {
             Log.error("failed to write AI trace conversation (key=" + conversation.storageKey() + ")", e);
         }
     }
 
-    private static void broadcast(Project project, IngestPermission permission, Rows rows, int bytes) {
+    private void broadcast(Project project, IngestPermission permission, Rows rows, int bytes) {
         if (project.organizationId() == null) {
             return;
         }
         ReportEvent event = ReportEvent.of(project.organizationId(), project.id())
                 .withAiTraces(rows.aiTraces()).withExceptions(rows.exceptions());
-        ReportHooks.broadcast(permission.data() ? event.withData(rows.endpoints().size(), rows.tasks().size(), bytes) : event);
+        reportHooks.broadcast(permission.data() ? event.withData(rows.endpoints().size(), rows.tasks().size(), bytes) : event);
     }
 
     private static ExportTraceServiceResponse response(long invalid, int notStored) {

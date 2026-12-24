@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.telemetry.read;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import java.time.Instant;
 import java.util.List;
@@ -9,10 +8,6 @@ import java.util.UUID;
 
 /** The reads over endpoints_v2 and slow_endpoints. */
 public interface EndpointReads {
-    static EndpointReads get() {
-        return Repositories.get(EndpointReads.class);
-    }
-
     /** One endpoint over a range. A streaming one keeps its latency at 0: how long a connection lived is not latency. */
     record Stats(String endpoint, long count, long p50Duration, long p95Duration, long p99Duration, long avgDuration,
                  Instant lastSeen, double impact, String impactReason, boolean isStream, boolean hasRoot, boolean hasNonRoot) {}

@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.oncall;
 
-import com.tracewayapp.traceway.db.Repositories;
 import com.tracewayapp.traceway.oncall.OncallModels.UserContactMethod;
 import com.tracewayapp.traceway.oncall.OncallModels.UserNotificationRule;
 import java.time.Instant;
@@ -9,10 +8,6 @@ import java.util.Optional;
 import org.jdbi.v3.core.Handle;
 
 public interface ContactMethodRepository {
-    static ContactMethodRepository get() {
-        return Repositories.get(ContactMethodRepository.class);
-    }
-
     Optional<UserContactMethod> findById(Handle tx, int id);
 
     List<UserContactMethod> findByUser(Handle tx, int userId);

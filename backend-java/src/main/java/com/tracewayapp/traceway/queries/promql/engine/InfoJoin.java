@@ -1,11 +1,11 @@
 package com.tracewayapp.traceway.queries.promql.engine;
 
+import com.google.re2j.Pattern;
 import com.tracewayapp.traceway.queries.promql.labels.Label;
 import com.tracewayapp.traceway.queries.promql.labels.Labels;
 import com.tracewayapp.traceway.queries.promql.labels.LabelsBuilder;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
 import com.tracewayapp.traceway.queries.promql.parser.Expr;
-import com.google.re2j.Pattern;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;

@@ -4,6 +4,8 @@ import static com.tracewayapp.traceway.util.GoQuote.quote;
 
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.util.GoStrings;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
@@ -13,15 +15,21 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 
 /** {@code validateRuleConfig}: the rule types whose configuration is checked when a rule is saved. */
+@Singleton
 public final class RuleConfigs {
-    private RuleConfigs() {}
-
     private static final Set<String> PERCENTILES = Set.of("p50", "p75", "p90", "p95", "p99");
     private static final Set<String> POINT_AGGREGATIONS =
             Set.of("", "avg", "max", "min", "sum", "count", "last", "good_ratio");
     private static final int MAX_TAG_FILTERS = 20;
     private static final int MAX_GROUP_BY = 5;
     private static final int MAX_RELEASE_GROUP_BY = 2;
+
+    private final SloRules sloRules;
+
+    @Inject
+    RuleConfigs(SloRules sloRules) {
+        this.sloRules = sloRules;
+    }
 
     private record Release(String metricName, String aggregation, double thresholdPercent, List<String> groupBy) {}
 
@@ -32,7 +40,7 @@ public final class RuleConfigs {
     private record Budget(long sloId, double consumedPercent) {}
 
     /** What is wrong, or null. */
-    static String problem(Handle tx, UUID projectId, String type, RawJson config) {
+    String problem(Handle tx, UUID projectId, String type, RawJson config) {
         try {
             return switch (type) {
                 case "metric_release_regression" -> release(RawJson.decode(config, Release.class));
@@ -99,7 +107,7 @@ public final class RuleConfigs {
         return null;
     }
 
-    private static String burnRate(Handle tx, UUID projectId, BurnRate b) {
+    private String burnRate(Handle tx, UUID projectId, BurnRate b) {
         if (b.longWindowMinutes < 5 || b.longWindowMinutes > 10080) {
             return "Long window must be between 5 minutes and 7 days.";
         }
@@ -109,11 +117,11 @@ public final class RuleConfigs {
         return b.burnRateThreshold <= 0 ? "Burn rate threshold must be above 0." : slo(tx, projectId, b.sloId);
     }
 
-    private static String slo(Handle tx, UUID projectId, long sloId) {
+    private String slo(Handle tx, UUID projectId, long sloId) {
         if (sloId < 1) {
             return "Select an SLO.";
         }
-        return SloRules.find(tx, sloId, projectId).isPresent() ? null : "SLO not found in this project.";
+        return sloRules.find(tx, sloId, projectId).isPresent() ? null : "SLO not found in this project.";
     }
 
     /** The SLO a rule watches, 0 for a rule of another type. */

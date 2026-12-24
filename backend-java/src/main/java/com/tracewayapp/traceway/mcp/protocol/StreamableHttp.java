@@ -13,7 +13,6 @@ import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
 import com.tracewayapp.traceway.mcp.tools.ToolCall;
-
 import com.tracewayapp.traceway.util.GoQuote;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -51,10 +50,12 @@ public final class StreamableHttp implements Handler {
     private static final Pattern MEDIA_TYPE_PARAMETER = Pattern.compile(
             "\\s*;\\s*([^\\s()<>@,;:\\\\\"/\\[\\]?=]+)\\s*=\\s*([^\\s()<>@,;:\\\\\"/\\[\\]?=]+|\"(?:\\\\.|[^\"\\\\])*\")");
 
+    private final Issuer issuer;
     private final Options options;
     private final Sessions sessions = new Sessions();
 
-    public StreamableHttp(Options options) {
+    public StreamableHttp(Issuer issuer, Options options) {
+        this.issuer = issuer;
         this.options = options;
     }
 
@@ -229,7 +230,7 @@ public final class StreamableHttp implements Handler {
             return;
         }
         refuseUnknownVersion(c);
-        String instanceUrl = Issuer.baseUrl(c);
+        String instanceUrl = issuer.baseUrl(c);
         McpServer server = new McpServer(Catalog.of(options.write, CloudInstance.matches(instanceUrl)), instanceUrl);
         post(c, new Session(Sessions.newId(), userId(c), server, options.idleTimeout));
     }

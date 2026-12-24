@@ -30,30 +30,16 @@ public interface ObjectStore {
     /** Deleting an object that does not exist succeeds. */
     void delete(String key) throws IOException;
 
-    /** The store {@link #init} opened. */
-    static ObjectStore get() {
-        ObjectStore store = Opened.store;
-        if (store == null) {
-            throw new IllegalStateException("the object store is not initialized");
-        }
-        return store;
-    }
-
     /** {@code storage.Init}: STORAGE_TYPE local (the default) or s3; a wrong setup stops the start. */
-    static void init(Config cfg) {
+    static ObjectStore open(Config cfg) {
         try {
-            install(open(cfg));
+            return choose(cfg);
         } catch (IOException | IllegalArgumentException e) {
             throw new IllegalStateException("failed to initialize storage: " + e.getMessage(), e);
         }
     }
 
-    /** Uses {@code store} from now on (tests). */
-    static void install(ObjectStore store) {
-        Opened.store = store;
-    }
-
-    private static ObjectStore open(Config cfg) throws IOException {
+    private static ObjectStore choose(Config cfg) throws IOException {
         return switch (cfg.storageType) {
             case "", "local" -> new LocalStore(cfg.storagePath.isEmpty() ? "./storage" : cfg.storagePath);
             case "s3" -> {
@@ -68,12 +54,5 @@ public interface ObjectStore {
             }
             default -> throw new IllegalArgumentException("unknown STORAGE_TYPE: " + cfg.storageType);
         };
-    }
-
-    /** Holds the open store; an interface field cannot be reassigned. */
-    final class Opened {
-        private static volatile ObjectStore store;
-
-        private Opened() {}
     }
 }

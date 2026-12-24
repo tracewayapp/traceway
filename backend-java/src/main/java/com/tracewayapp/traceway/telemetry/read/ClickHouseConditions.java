@@ -1,14 +1,22 @@
 package com.tracewayapp.traceway.telemetry.read;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.util.List;
 import java.util.Locale;
 
 /** Conditions and expressions the ClickHouse reads share. */
+@Singleton
 public final class ClickHouseConditions {
     /** The attributes column of the tables that keep it as JSON text, as a map. */
     static final String JSON_ATTRIBUTES = "JSONExtract(attributes, 'Map(String, String)')";
 
-    private ClickHouseConditions() {}
+    private final ClickHouseSql clickHouseSql;
+
+    @Inject
+    ClickHouseConditions(ClickHouseSql clickHouseSql) {
+        this.clickHouseSql = clickHouseSql;
+    }
 
     /** The start of the bucket a row falls in. */
     static String bucket(int minutes) {
@@ -21,8 +29,8 @@ public final class ClickHouseConditions {
     }
 
     /** The rows of a query with the columns {@code bucket} and {@code value}, null for none. */
-    static List<TimePoint> series(Sql query) {
-        return ClickHouseSql.listOrNull(query, row -> new TimePoint(row.time("bucket"), row.decimal("value")));
+    List<TimePoint> series(Sql query) {
+        return clickHouseSql.listOrNull(query, row -> new TimePoint(row.time("bucket"), row.decimal("value")));
     }
 
     /** Conditions to add to a {@code WHERE}, with {@code prefix} in front of the columns. */

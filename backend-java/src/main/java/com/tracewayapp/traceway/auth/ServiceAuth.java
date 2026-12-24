@@ -1,28 +1,36 @@
 package com.tracewayapp.traceway.auth;
 
-import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectCache;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /** The non-user credentials: project ingest tokens, upload tokens and the operator health token. */
+@Singleton
 public final class ServiceAuth {
-    private ServiceAuth() {}
+    private final ProjectCache projectCache;
+
+    @Inject
+    ServiceAuth(ProjectCache projectCache) {
+        this.projectCache = projectCache;
+    }
 
     /** {@code UseClientAuth}: the project of an ingest token, from the project cache. */
-    public static void requireIngestToken(Ctx c) throws Exception {
+    public void requireIngestToken(Ctx c) throws Exception {
         String header = c.header("Authorization");
         if (!header.startsWith("Bearer ")) {
             c.abortWithStatus(401);
             return;
         }
-        Project p = ProjectCache.getByToken(header.substring(7));
+        Project p = projectCache.getByToken(header.substring(7));
         if (p == null) {
             c.abortWithStatus(401);
             return;
@@ -37,13 +45,13 @@ public final class ServiceAuth {
     }
 
     /** {@code UseSourceMapAuth}: the project of an upload (source map / symbols) token. */
-    public static void requireUploadToken(Ctx c) throws Exception {
+    public void requireUploadToken(Ctx c) throws Exception {
         String header = c.header("Authorization");
         if (!header.startsWith("Bearer ")) {
             c.abortWithStatus(401);
             return;
         }
-        Project p = ProjectCache.getBySourceMapToken(header.substring(7));
+        Project p = projectCache.getBySourceMapToken(header.substring(7));
         if (p == null) {
             c.abortWithStatus(401);
             return;

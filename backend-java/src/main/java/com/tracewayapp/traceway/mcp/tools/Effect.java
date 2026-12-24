@@ -8,9 +8,9 @@ public enum Effect {
     READ(true, null, false),
     /** Undoable, and repeating the call changes nothing more. */
     IDEMPOTENT(false, false, true),
-    /** Adds something, or has a further effect each time. */
-    ADDITIVE(false, false, false),
-    DESTRUCTIVE(false, true, false);
+            /** Adds something, or has a further effect each time. */
+            ADDITIVE(false, false, false),
+            DESTRUCTIVE(false, true, false);
 
     public record Annotations(
             @JsonInclude(JsonInclude.Include.NON_NULL) Boolean destructiveHint,

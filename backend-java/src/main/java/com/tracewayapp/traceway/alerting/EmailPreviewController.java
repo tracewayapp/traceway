@@ -7,20 +7,28 @@ import com.tracewayapp.traceway.alerting.NotificationEmail.EmailField;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailFlagged;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailPage;
 import com.tracewayapp.traceway.alerting.NotificationEmail.EmailTest;
-import com.tracewayapp.traceway.email.EmailService;
 import com.tracewayapp.traceway.email.EmailService.Email;
+import com.tracewayapp.traceway.email.EmailService;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.util.GoQuote;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 /** {@code email_preview.controller.go}: every email with sample data. Only routed with {@code EMAIL_PREVIEW_ENABLED}. */
+@Singleton
 final class EmailPreviewController {
-    private EmailPreviewController() {}
-
     private static final String SITE = "https://traceway.example.com";
+
+    private final EmailService emailService;
+
+    @Inject
+    EmailPreviewController(EmailService emailService) {
+        this.emailService = emailService;
+    }
 
     private static Email email(String template, String subject, String title, String badge, String color, String url,
                                String footer, Object data) {
@@ -111,7 +119,7 @@ final class EmailPreviewController {
         return s.replace("&", "&amp;").replace("'", "&#39;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&#34;");
     }
 
-    static void show(Ctx c) {
+    void show(Ctx c) {
         String name = c.param("template");
         Email email = previews().get(name);
         if (email == null) {
@@ -120,7 +128,7 @@ final class EmailPreviewController {
             c.data(200, "text/plain; charset=utf-8",
                     ("Subject: " + email.subject() + "\n\n" + email.text()).getBytes(StandardCharsets.UTF_8));
         } else {
-            c.data(200, "text/html; charset=utf-8", EmailService.render(email).getBytes(StandardCharsets.UTF_8));
+            c.data(200, "text/html; charset=utf-8", emailService.render(email).getBytes(StandardCharsets.UTF_8));
         }
     }
 }

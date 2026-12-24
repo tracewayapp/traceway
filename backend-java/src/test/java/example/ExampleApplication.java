@@ -3,7 +3,7 @@ package example;
 import com.tracewayapp.traceway.accounts.Models.Organization;
 import com.tracewayapp.traceway.accounts.Models.User;
 import com.tracewayapp.traceway.alerting.AlertHooks.Alert;
-import com.tracewayapp.traceway.auth.AppAuth;
+import com.tracewayapp.traceway.app.ExtensionPoints;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
@@ -47,6 +47,7 @@ public final class ExampleApplication implements Extension {
     private final HttpClient client = HttpClient.newHttpClient();
     private volatile IngestPermission permission = IngestPermission.ALL;
     private volatile boolean billingDown;
+    private volatile Db db;
 
     /** What a test sets: which uploads the plan covers, and whether the billing provider answers. */
     public record Plan(boolean exceptions, boolean data, boolean replay, boolean failing) {}
@@ -90,7 +91,7 @@ public final class ExampleApplication implements Extension {
                 .afterRegistrationRequest((c, _, _, _) -> cookies.add(c.header("Cookie")))
                 .postgresMigrations("schema_migrations_example", new TreeMap<>(Map.of("000001_create_example_ext",
                         "CREATE TABLE IF NOT EXISTS example_ext_notes (id BIGSERIAL PRIMARY KEY, note TEXT NOT NULL)")), false)
-                .afterStartup(_ -> createNotesOnSqlite())
+                .afterStartup(running -> createNotesOnSqlite(running.db()))
                 .ingestSlotsPerCpu(12)
                 .asyncInserts(256)
                 .routes(this::routes);
@@ -104,9 +105,9 @@ public final class ExampleApplication implements Extension {
         };
     }
 
-    private static void createNotesOnSqlite() {
-        if (Db.storage() != Storage.PGCH) {
-            Db.transaction(tx -> tx.execute(
+    private static void createNotesOnSqlite(Db db) {
+        if (db.storage() != Storage.PGCH) {
+            db.transaction(tx -> tx.execute(
                     "CREATE TABLE IF NOT EXISTS example_ext_notes (id INTEGER PRIMARY KEY, note TEXT NOT NULL)"));
         }
     }
@@ -124,7 +125,8 @@ public final class ExampleApplication implements Extension {
                 "RuleType", alert.ruleType(), "IssueHash", alert.issueHash(), "Subject", alert.subject(), "Body", alert.body());
     }
 
-    private void routes(Router.Group api) {
+    private void routes(Router.Group api, ExtensionPoints server) {
+        db = server.db();
         api.get("/example/state", this::state);
         api.put("/example/state", c -> {
             Plan plan = c.bindJson(Plan.class);
@@ -132,7 +134,7 @@ public final class ExampleApplication implements Extension {
             billingDown = plan.failing();
             c.status(204);
         });
-        api.get("/example/me", AppAuth::authenticate, c -> c.json(200,
+        api.get("/example/me", server.auth()::authenticate, c -> c.json(200,
                 Map.of("user", AuthContext.userId(c), "email", c.<String>get(AuthContext.USER_EMAIL))));
         for (String method : List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")) {
             api.handle(method, "/example/echo/*rest", ExampleApplication::echo);
@@ -141,13 +143,13 @@ public final class ExampleApplication implements Extension {
         api.get("/example/large", c -> c.string(200, "traceway ".repeat(100_000)));
         api.get("/example/stream", this::stream);
         api.get("/example/redirect", c -> c.redirect(302, "https://example.com/next?a=b"));
-        api.get("/organizations/:organizationId/sre/status", AppAuth::authenticate, c -> c.json(200, Map.of(
+        api.get("/organizations/:organizationId/sre/status", server.auth()::authenticate, c -> c.json(200, Map.of(
                 "organizationId", 1, "on", true, "state", "on", "slackChannel", "#" + c.param("organizationId"),
                 "projects", List.of(), "working", List.of(), "pageUrl", "https://cloud.tracewayapp.com/sre")));
     }
 
     private void state(Ctx c) {
-        int notes = Db.transaction(tx -> tx.createQuery("SELECT COUNT(*) FROM example_ext_notes").mapTo(Integer.class).one());
+        int notes = db.transaction(tx -> tx.createQuery("SELECT COUNT(*) FROM example_ext_notes").mapTo(Integer.class).one());
         Map<String, Object> usageByProject = new HashMap<>();
         usage.forEach((project, used) -> usageByProject.put(project.toString(), used.json()));
         c.json(200, Map.of("created", created, "cookies", cookies, "alerts", alerts, "usage", usageByProject, "notes", notes));

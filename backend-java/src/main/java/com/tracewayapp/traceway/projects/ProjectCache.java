@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.projects;
 
 import com.tracewayapp.traceway.db.Db;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.util.HashMap;
 import java.util.List;
@@ -13,18 +15,25 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * against it, so it must hold a project before the response that created it leaves (callers update it in an
  * {@code onCommit} hook or right after their own transaction).
  */
+@Singleton
 public final class ProjectCache {
-    private ProjectCache() {}
+    private final Db db;
+    private final ProjectRepository projectRepository;
+    private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+    private Map<String, Project> byToken = new HashMap<>();
+    private Map<UUID, Project> byId = new HashMap<>();
+    private Map<String, Project> bySourceMapToken = new HashMap<>();
+    private volatile long lastRefreshMillis;
 
-    private static final ReentrantReadWriteLock LOCK = new ReentrantReadWriteLock();
-    private static Map<String, Project> byToken = new HashMap<>();
-    private static Map<UUID, Project> byId = new HashMap<>();
-    private static Map<String, Project> bySourceMapToken = new HashMap<>();
-    private static volatile long lastRefreshMillis;
+    @Inject
+    ProjectCache(Db db, ProjectRepository projectRepository) {
+        this.db = db;
+        this.projectRepository = projectRepository;
+    }
 
     /** Loads every project from the main database. */
-    public static void refresh() {
-        List<Project> projects = Db.transaction(tx -> ProjectRepository.get().findAll(tx));
+    public void refresh() {
+        List<Project> projects = db.transaction(tx -> projectRepository.findAll(tx));
         Map<String, Project> t = new HashMap<>();
         Map<UUID, Project> i = new HashMap<>();
         Map<String, Project> s = new HashMap<>();
@@ -35,46 +44,46 @@ public final class ProjectCache {
                 s.put(p.sourceMapToken(), p);
             }
         }
-        LOCK.writeLock().lock();
+        lock.writeLock().lock();
         try {
             byToken = t;
             byId = i;
             bySourceMapToken = s;
             lastRefreshMillis = System.currentTimeMillis();
         } finally {
-            LOCK.writeLock().unlock();
+            lock.writeLock().unlock();
         }
     }
 
-    public static Project getByToken(String token) {
-        LOCK.readLock().lock();
+    public Project getByToken(String token) {
+        lock.readLock().lock();
         try {
             return byToken.get(token);
         } finally {
-            LOCK.readLock().unlock();
+            lock.readLock().unlock();
         }
     }
 
-    public static Project getById(UUID id) {
-        LOCK.readLock().lock();
+    public Project getById(UUID id) {
+        lock.readLock().lock();
         try {
             return byId.get(id);
         } finally {
-            LOCK.readLock().unlock();
+            lock.readLock().unlock();
         }
     }
 
-    public static Project getBySourceMapToken(String token) {
-        LOCK.readLock().lock();
+    public Project getBySourceMapToken(String token) {
+        lock.readLock().lock();
         try {
             return bySourceMapToken.get(token);
         } finally {
-            LOCK.readLock().unlock();
+            lock.readLock().unlock();
         }
     }
 
-    public static void addProject(Project p) {
-        LOCK.writeLock().lock();
+    public void addProject(Project p) {
+        lock.writeLock().lock();
         try {
             byToken.put(p.token(), p);
             byId.put(p.id(), p);
@@ -82,13 +91,13 @@ public final class ProjectCache {
                 bySourceMapToken.put(p.sourceMapToken(), p);
             }
         } finally {
-            LOCK.writeLock().unlock();
+            lock.writeLock().unlock();
         }
     }
 
     /** Copies the editable settings onto the cached project (tokens and organization are kept). */
-    public static void updateProject(Project p) {
-        LOCK.writeLock().lock();
+    public void updateProject(Project p) {
+        lock.writeLock().lock();
         try {
             Project cached = byId.get(p.id());
             if (cached == null) {
@@ -99,11 +108,11 @@ public final class ProjectCache {
                     p.profileLabelAllowlist(), p.aiFlaggedTerms(), p.aiFlaggedLanguages());
             put(merged);
         } finally {
-            LOCK.writeLock().unlock();
+            lock.writeLock().unlock();
         }
     }
 
-    private static void put(Project p) {
+    private void put(Project p) {
         byToken.put(p.token(), p);
         byId.put(p.id(), p);
         if (p.sourceMapToken() != null) {
@@ -111,8 +120,8 @@ public final class ProjectCache {
         }
     }
 
-    public static void removeProject(UUID id) {
-        LOCK.writeLock().lock();
+    public void removeProject(UUID id) {
+        lock.writeLock().lock();
         try {
             Project p = byId.remove(id);
             if (p == null) {
@@ -123,12 +132,12 @@ public final class ProjectCache {
                 bySourceMapToken.remove(p.sourceMapToken());
             }
         } finally {
-            LOCK.writeLock().unlock();
+            lock.writeLock().unlock();
         }
     }
 
-    public static void updateSourceMapToken(UUID projectId, String token) {
-        LOCK.writeLock().lock();
+    public void updateSourceMapToken(UUID projectId, String token) {
+        lock.writeLock().lock();
         try {
             Project p = byId.get(projectId);
             if (p == null) {
@@ -139,18 +148,18 @@ public final class ProjectCache {
             }
             put(p.withSourceMapToken(token));
         } finally {
-            LOCK.writeLock().unlock();
+            lock.writeLock().unlock();
         }
     }
 
     /** Re-reads one project after another replica changed it (PostgreSQL NOTIFY). */
-    public static void reload(UUID projectId) {
-        var p = Db.transaction(tx -> ProjectRepository.get().findById(tx, projectId));
+    public void reload(UUID projectId) {
+        var p = db.transaction(tx -> projectRepository.findById(tx, projectId));
         if (p.isEmpty()) {
             removeProject(projectId);
             return;
         }
-        LOCK.writeLock().lock();
+        lock.writeLock().lock();
         try {
             Project old = byId.get(projectId);
             if (old != null) {
@@ -161,20 +170,20 @@ public final class ProjectCache {
             }
             put(p.get());
         } finally {
-            LOCK.writeLock().unlock();
+            lock.writeLock().unlock();
         }
     }
 
-    public static long lastRefreshMillis() {
+    public long lastRefreshMillis() {
         return lastRefreshMillis;
     }
 
-    public static int entries() {
-        LOCK.readLock().lock();
+    public int entries() {
+        lock.readLock().lock();
         try {
             return byId.size();
         } finally {
-            LOCK.readLock().unlock();
+            lock.readLock().unlock();
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.tracewayapp.traceway.symbolication.upload;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -7,7 +9,12 @@ import java.util.List;
 import java.util.UUID;
 
 /** The main database, SQLite or PostgreSQL. */
+@Singleton
 public final class SqlSourceMapRepository implements SourceMapRepository {
+    @Inject
+    SqlSourceMapRepository() {
+}
+
     @Override
     public List<UUID> versionedProjects(Handle tx) {
         return tx.createQuery("SELECT DISTINCT project_id FROM source_maps WHERE project_id NOT IN "

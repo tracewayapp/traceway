@@ -8,6 +8,8 @@ import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.util.GoPath;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.io.IOException;
 import java.util.List;
@@ -15,14 +17,22 @@ import java.util.Map;
 import java.util.Set;
 
 /** {@code sourcemap.controller.go}. */
+@Singleton
 public final class SourceMapController {
     private static final Set<String> EXTENSIONS = Set.of(".map", ".js", ".cjs", ".mjs");
     private static final long MAX_FILE_BYTES = 50 << 20;
 
-    private SourceMapController() {}
+    private final ObjectStore objectStore;
+    private final UploadListener uploadListener;
+
+    @Inject
+    SourceMapController(ObjectStore objectStore, UploadListener uploadListener) {
+        this.objectStore = objectStore;
+        this.uploadListener = uploadListener;
+    }
 
     /** Files of other kinds are skipped, so a whole build directory can be sent. */
-    public static void upload(Ctx c) {
+    public void upload(Ctx c) {
         try (MultipartForm form = read(c)) {
             if (form == null) {
                 return;
@@ -42,7 +52,7 @@ public final class SourceMapController {
         }
     }
 
-    private static void store(Ctx c, List<MultipartForm.File> files) {
+    private void store(Ctx c, List<MultipartForm.File> files) {
         try (TracedSpan span = Monitoring.startSpan("storing source map upload").set("upload.file_count", files.size())) {
             List<MultipartForm.File> accepted = files.stream()
                     .filter(file -> EXTENSIONS.contains(GoPath.extension(file.name()))).toList();
@@ -53,7 +63,7 @@ public final class SourceMapController {
                 }
             }
             span.set("upload.store_concurrency", SourceMapUpload.CONCURRENCY);
-            new SourceMapUpload(AuthContext.projectId(c), ObjectStore.get()).store(accepted);
+            new SourceMapUpload(uploadListener, AuthContext.projectId(c), objectStore).store(accepted);
             c.json(200, Map.of("uploaded", accepted.size()));
         } catch (IOException e) {
             c.abortWithError(500, e);

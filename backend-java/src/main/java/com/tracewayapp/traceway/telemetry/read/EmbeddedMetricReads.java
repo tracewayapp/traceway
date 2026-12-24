@@ -1,5 +1,7 @@
 package com.tracewayapp.traceway.telemetry.read;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -10,17 +12,21 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 
+@Singleton
 public final class EmbeddedMetricReads implements MetricReads {
     /** How far before the range a rate looks for the sample its first increase is counted from. */
     private static final Duration RATE_LOOKBACK = Duration.ofMinutes(10);
 
+    private final EmbeddedSql embeddedSql;
     private final EmbeddedDialect dialect;
     private final String server;
     private final String hasServer;
     /** A tag's value; the key is a parameter. */
     private final String tag;
 
-    public EmbeddedMetricReads(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedMetricReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect) {
+        this.embeddedSql = embeddedSql;
         this.dialect = dialect;
         server = dialect.serverName();
         hasServer = " AND " + server + " IS NOT NULL AND " + server + " != ''";
@@ -33,23 +39,23 @@ public final class EmbeddedMetricReads implements MetricReads {
 
     @Override
     public double average(Window window, String metric) {
-        return Sql.of("SELECT COALESCE(avg(value), 0) AS value FROM metric_points WHERE ").add(window.where())
-                .add(" AND name = ?", metric).first(row -> row.decimal("value"));
+        return embeddedSql.first(Sql.of("SELECT COALESCE(avg(value), 0) AS value FROM metric_points WHERE ").add(window.where())
+                .add(" AND name = ?", metric), row -> row.decimal("value"));
     }
 
     @Override
     public List<String> servers(Window window) {
-        return Sql.of("SELECT DISTINCT " + server + " AS server FROM metric_points WHERE ").add(window.where())
-                .add(hasServer + " ORDER BY server ASC").list(row -> row.text("server"));
+        return embeddedSql.list(Sql.of("SELECT DISTINCT " + server + " AS server FROM metric_points WHERE ").add(window.where())
+                .add(hasServer + " ORDER BY server ASC"), row -> row.text("server"));
     }
 
     @Override
     public List<ServerSample> latestPerServer(UUID projectId, String metric, Instant since) {
-        return Sql.of("SELECT server, value, recorded_at, tags FROM (SELECT " + server + " AS server, value, recorded_at, tags,"
+        return embeddedSql.list(Sql.of("SELECT server, value, recorded_at, tags FROM (SELECT " + server + " AS server, value, recorded_at, tags,"
                 + " ROW_NUMBER() OVER (PARTITION BY " + server + " ORDER BY recorded_at DESC) AS position FROM metric_points"
                 + " WHERE project_id = ? AND name = ? AND recorded_at >= ?" + hasServer + ") AS samples WHERE position = 1 ORDER BY server ASC",
-                projectId, metric, since)
-                .list(row -> new ServerSample(row.text("server"), row.decimal("value"), row.time("recorded_at"), row.map("tags")));
+                projectId, metric, since), row -> new ServerSample(row.text("server"), row.decimal("value"), row
+                .time("recorded_at"), row.map("tags")));
     }
 
     @Override
@@ -62,7 +68,7 @@ public final class EmbeddedMetricReads implements MetricReads {
         } else {
             query.add(" AND " + server + " IN ").addIn(servers);
         }
-        return query.add(" GROUP BY bucket, server ORDER BY bucket ASC, server ASC").read(rows -> {
+        return embeddedSql.read(query.add(" GROUP BY bucket, server ORDER BY bucket ASC, server ASC"), rows -> {
             Row row = new Row(rows);
             Map<String, List<TimePoint>> points = new LinkedHashMap<>();
             while (rows.next()) {
@@ -88,7 +94,7 @@ public final class EmbeddedMetricReads implements MetricReads {
         }
         query.add(" FROM metric_points WHERE ").add(series.window().where()).add(" AND name = ?", series.metric());
         series.tags().forEach((key, value) -> query.add(" AND " + tag + " = ?", key, value));
-        return query.add(" GROUP BY bucket" + columns + " ORDER BY bucket ASC").read(rows -> {
+        return embeddedSql.read(query.add(" GROUP BY bucket" + columns + " ORDER BY bucket ASC"), rows -> {
             Row row = new Row(rows);
             Map<List<String>, List<TimePoint>> points = new LinkedHashMap<>();
             while (rows.next()) {
@@ -119,7 +125,7 @@ public final class EmbeddedMetricReads implements MetricReads {
         sql.add(" GROUP BY bucket").add(grouped ? ", group_key ORDER BY group_key ASC, bucket ASC" : " ORDER BY bucket ASC");
         // One group more than asked for, so that a cut is noticed.
         sql.addIf(grouped && q.maxGroups() > 0, " LIMIT ?", (q.maxGroups() + 1) * MAX_BUCKETS);
-        return sql.read(rows -> {
+        return embeddedSql.read(sql, rows -> {
             Row row = new Row(rows);
             Map<String, List<TimePoint>> groups = new TreeMap<>();
             while (rows.next()) {
@@ -171,9 +177,9 @@ public final class EmbeddedMetricReads implements MetricReads {
     @Override
     public List<DiscoveredMetric> discover(Window window) {
         Map<String, List<String>> tagKeys = new LinkedHashMap<>();
-        Sql.of("SELECT name, j.key AS tag_key FROM metric_points" + dialect.joinKeys("tags", "j") + " WHERE ").add(window.where())
-                .add(" GROUP BY name, j.key ORDER BY name ASC, j.key ASC")
-                .list(row -> {
+        embeddedSql.list(Sql.of("SELECT name, j.key AS tag_key FROM metric_points" + dialect.joinKeys("tags", "j") + " WHERE ")
+                .add(window.where())
+                .add(" GROUP BY name, j.key ORDER BY name ASC, j.key ASC"), row -> {
                     List<String> keys = tagKeys.computeIfAbsent(row.text("name"), n -> new ArrayList<>());
                     String key = row.text("tag_key");
                     return !key.isEmpty() && keys.add(key);
@@ -183,8 +189,8 @@ public final class EmbeddedMetricReads implements MetricReads {
 
     @Override
     public List<String> tagValues(Window window, String metricName, String tagKey) {
-        return Sql.of("SELECT DISTINCT " + tag + " AS tag_value FROM ", tagKey).add(named(window, metricName))
-                .add(" AND " + tag + " IS NOT NULL AND " + tag + " != '' ORDER BY tag_value ASC", tagKey, tagKey)
-                .list(row -> row.text("tag_value"));
+        return embeddedSql.list(Sql.of("SELECT DISTINCT " + tag + " AS tag_value FROM ", tagKey).add(named(window, metricName))
+                .add(" AND " + tag + " IS NOT NULL AND " + tag + " != '' ORDER BY tag_value ASC", tagKey, tagKey), row -> row
+                .text("tag_value"));
     }
 }

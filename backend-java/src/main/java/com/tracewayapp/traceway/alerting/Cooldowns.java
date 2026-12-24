@@ -1,5 +1,7 @@
 package com.tracewayapp.traceway.alerting;
 
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -7,25 +9,28 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** What the evaluator remembers in memory: when each rule fired, what each rule already reported, impact sets. */
+@Singleton
 public final class Cooldowns {
-    private Cooldowns() {}
-
-    private static final Map<Integer, Instant> FIRED = new ConcurrentHashMap<>();
-    private static final Map<String, Instant> SEEN = new ConcurrentHashMap<>();
+    private final Map<Integer, Instant> fired = new ConcurrentHashMap<>();
+    private final Map<String, Instant> seen = new ConcurrentHashMap<>();
     /** The endpoints over a rule's threshold at its last evaluation, by {@code ruleId:projectId}. */
-    static final Map<String, Set<String>> IMPACT = new ConcurrentHashMap<>();
+    final Map<String, Set<String>> impact = new ConcurrentHashMap<>();
 
-    static boolean canFire(int ruleId, long cooldownMinutes) {
-        Instant last = FIRED.get(ruleId);
+    @Inject
+    Cooldowns() {
+}
+
+    boolean canFire(int ruleId, long cooldownMinutes) {
+        Instant last = fired.get(ruleId);
         return last == null || Duration.between(last, Instant.now()).compareTo(Minutes.of(cooldownMinutes)) > 0;
     }
 
-    static void recordFire(int ruleId) {
-        FIRED.put(ruleId, Instant.now());
+    void recordFire(int ruleId) {
+        fired.put(ruleId, Instant.now());
     }
 
-    static void seed(Map<Integer, Instant> entries) {
-        entries.forEach((id, at) -> FIRED.merge(id, at, (a, b) -> b.isAfter(a) ? b : a));
+    void seed(Map<Integer, Instant> entries) {
+        entries.forEach((id, at) -> fired.merge(id, at, (a, b) -> b.isAfter(a) ? b : a));
     }
 
     /** @param what an exception hash, or a prefixed subject such as {@code ai_cost:<trace>} */
@@ -33,25 +38,25 @@ public final class Cooldowns {
         return ruleId + ":" + what;
     }
 
-    static boolean isDuplicate(String key, Duration cooldown) {
-        Instant last = SEEN.get(key);
+    boolean isDuplicate(String key, Duration cooldown) {
+        Instant last = seen.get(key);
         return last != null && Duration.between(last, Instant.now()).compareTo(cooldown) < 0;
     }
 
-    static void record(String key) {
-        SEEN.put(key, Instant.now());
+    void record(String key) {
+        seen.put(key, Instant.now());
     }
 
-    static void purge(Duration maxAge) {
+    void purge(Duration maxAge) {
         Instant oldest = Instant.now().minus(maxAge);
-        SEEN.values().removeIf(at -> at.isBefore(oldest));
+        seen.values().removeIf(at -> at.isBefore(oldest));
     }
 
     /** {@code notifications.ClearRuleState}: an edited, toggled or deleted rule starts over. */
-    public static void clearRule(int ruleId) {
+    public void clearRule(int ruleId) {
         String prefix = ruleId + ":";
-        FIRED.remove(ruleId);
-        SEEN.keySet().removeIf(k -> k.startsWith(prefix));
-        IMPACT.keySet().removeIf(k -> k.startsWith(prefix));
+        fired.remove(ruleId);
+        seen.keySet().removeIf(k -> k.startsWith(prefix));
+        impact.keySet().removeIf(k -> k.startsWith(prefix));
     }
 }

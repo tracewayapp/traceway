@@ -6,12 +6,10 @@ import com.tracewayapp.traceway.config.Env;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.email.EmailService;
 import com.tracewayapp.traceway.http.ClientIp;
 import com.tracewayapp.traceway.http.HttpServer;
 import com.tracewayapp.traceway.http.IpAddresses;
 import com.tracewayapp.traceway.http.Router;
-import com.tracewayapp.traceway.ingest.IngestDrain;
 import com.tracewayapp.traceway.middleware.ForwardedForWarning;
 import com.tracewayapp.traceway.middleware.SecurityHeaders;
 import com.tracewayapp.traceway.monitoring.Monitoring;
@@ -20,16 +18,15 @@ import com.tracewayapp.traceway.net.Dns;
 import com.tracewayapp.traceway.ops.lifecycle.Shutdown;
 import com.tracewayapp.traceway.ops.lifecycle.Termination;
 import com.tracewayapp.traceway.ops.systemd.Systemd;
-import com.tracewayapp.traceway.projects.ProjectCache;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import io.opentelemetry.api.logs.Severity;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * The server from start to end ({@code cmd/run.go}): the signing key, databases and migrations, the first data, caches,
@@ -40,10 +37,10 @@ public final class Server {
     private static final AtomicBoolean STARTED = new AtomicBoolean();
 
     private final Config config;
-    private final Router router = new Router();
-    private final App app;
-    private final List<Module> modules = new ArrayList<>();
-    private final List<Module> extensions;
+    private final Additions additions;
+    private ServerComponent parts;
+    private App app;
+    private Module extension;
     private final AtomicBoolean stopping = new AtomicBoolean();
 
     /** A setting the server cannot run with, and what to do about it. */
@@ -60,24 +57,20 @@ public final class Server {
         }
     }
 
-    private Server(Config config, List<Module> extensions) {
+    private Server(Config config, Additions additions) {
         if (!STARTED.compareAndSet(false, true)) {
             throw new IllegalStateException("a Traceway server was already started in this process");
         }
         this.config = config;
-        this.extensions = extensions;
-        this.app = new App(config, router);
-        modules.add(new CoreModule());
-        modules.addAll(Modules.ALL);
-        modules.addAll(extensions);
+        this.additions = additions;
     }
 
     /** Runs with the settings of the environment and {@code .env}, and ends the process on SIGTERM and on a bad setting. */
-    public static Server standalone(List<Module> extensions) throws Exception {
+    public static Server standalone(Additions additions) throws Exception {
         Env.loadDotEnv();
-        Server server = new Server(Config.fromEnv(Storage.fromSystem()), extensions);
+        Server server = new Server(Config.fromEnv(Storage.fromSystem()), additions);
         try {
-            server.start(() -> Bootstrap.run(server.config.bootstrapFile), true);
+            server.start(parts -> parts.bootstrap().run(server.config.bootstrapFile), true);
         } catch (MisconfiguredException e) {
             System.err.println("FATAL: " + e.getMessage());
             System.err.println(e.hint());
@@ -87,13 +80,13 @@ public final class Server {
     }
 
     /** Runs inside another application, which keeps its environment and its signals to itself. */
-    public static Server embedded(Config config, Runnable firstData, List<Module> extensions) throws Exception {
-        Server server = new Server(config, extensions);
-        server.start(firstData, false);
+    public static Server embedded(Config config, Consumer<Seed> firstData, Additions additions) throws Exception {
+        Server server = new Server(config, additions);
+        server.start(parts -> firstData.accept(parts.seed()), false);
         return server;
     }
 
-    private void start(Runnable firstData, boolean ownsProcess) throws Exception {
+    private void start(Consumer<ServerComponent> firstData, boolean ownsProcess) throws Exception {
         Dns.configure();
         if (config.storage == Storage.PGCH && System.getProperty("jdk.httpclient.keepalive.timeout") == null) {
             // ClickHouse closes an idle connection after ten seconds; an insert sent on one that just closed would fail.
@@ -101,19 +94,18 @@ public final class Server {
         }
         String selfMonitoringToken = startSelfMonitoring(config.monitoringTracewayURL);
         List<IpAddresses.Net> trusted = checked();
-        openDatabases(ownsProcess);
-        firstData.run();
-        ProjectCache.refresh();
-        EmailService.init(config);
-        for (Module extension : extensions) {
-            extension.start(app);
-        }
-        for (Module module : modules.subList(0, modules.size() - extensions.size())) {
+        build(selfMonitoringToken);
+        migrate(ownsProcess);
+        firstData.accept(parts);
+        parts.projectCache().refresh();
+        parts.email().announce();
+        extension.start(app);
+        for (Module module : parts.modules().all()) {
             module.start(app);
         }
         route(trusted, selfMonitoringToken);
 
-        HttpServer http = new HttpServer(router, new ClientIp(trusted, config.trustedProxyHeader));
+        HttpServer http = new HttpServer(app.router(), new ClientIp(trusted, config.trustedProxyHeader));
         app.servedBy(http);
         String ports = config.ports.isEmpty() ? "80,8082" : config.ports;
         http.bind(Arrays.stream(ports.split(",")).map(String::trim).filter(port -> !port.isEmpty()).toList());
@@ -127,7 +119,7 @@ public final class Server {
     /** Checks what Go checks before it opens a database. Self-monitoring gets the reason before the process ends. */
     private List<IpAddresses.Net> checked() throws MisconfiguredException {
         try {
-            Jwt.init(config.jwtSecret);
+            Jwt.requireUsable(config.jwtSecret);
         } catch (IllegalArgumentException e) {
             throw misconfigured(e.getMessage(), "Generate one with: openssl rand -hex 32");
         }
@@ -145,21 +137,30 @@ public final class Server {
         return new MisconfiguredException(reason, hint);
     }
 
-    private void openDatabases(boolean ownsProcess) throws Exception {
-        Db.init(config);
-        ObjectStore.init(config);
-        for (Module module : modules) {
+    /** Opens the databases and puts the parts together. Nothing reads or writes yet. */
+    private void build(String selfMonitoringToken) throws Exception {
+        parts = ServerComponent.of(config, Db.open(config), ObjectStore.open(config), additions.ingestSlots());
+        app = parts.app();
+        if (!selfMonitoringToken.isEmpty()) {
+            parts.ingestDrain().exempt(selfMonitoringToken);
+        }
+        extension = additions.attachTo(parts);
+        for (Module module : parts.modules().all()) {
             module.init(app);
         }
+    }
+
+    private void migrate(boolean ownsProcess) throws Exception {
         try (AutoCloseable _ = ownsProcess ? Systemd.extendStartup() : () -> { }) {
-            Db.migrate();
-            for (Module module : modules) {
+            parts.db().migrate();
+            for (Module module : parts.modules().all()) {
                 module.migrated(app);
             }
         }
     }
 
     private void route(List<IpAddresses.Net> trusted, String selfMonitoringToken) {
+        Router router = app.router();
         if (config.trustedProxyHeader.isEmpty()) {
             router.use(ForwardedForWarning.handler(trusted));
         }
@@ -169,9 +170,10 @@ public final class Server {
         }
         Router.Group root = router.root();
         Router.Group api = router.group("/api");
-        for (Module module : modules) {
+        for (Module module : parts.modules().all()) {
             module.routes(app, api, root);
         }
+        extension.routes(app, api, root);
     }
 
     /** The monitoring project's token, or "" when self-monitoring is off. A bad URL must not take the server down. */
@@ -181,7 +183,6 @@ public final class Server {
         }
         try {
             String token = Monitoring.setup(connectionString, "", Monitoring.buildVersion()).token();
-            IngestDrain.exempt(token);
             Log.logf("Self-monitoring enabled (service name: %s)", Monitoring.serviceName());
             return token;
         } catch (IllegalArgumentException e) {
@@ -201,7 +202,7 @@ public final class Server {
      */
     public void shutdown(Duration limit) {
         if (stopping.compareAndSet(false, true)) {
-            Shutdown.of(app, modules, limit).run();
+            Shutdown.of(app, parts.modules().all(), parts.clientMetrics().pipeline()::flush, limit).run();
         }
     }
 

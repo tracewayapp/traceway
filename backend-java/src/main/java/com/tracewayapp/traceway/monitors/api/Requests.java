@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.monitors.api;
 
-import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 

@@ -6,6 +6,8 @@ import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.http.Handler;
 import com.tracewayapp.traceway.http.Router;
 import com.tracewayapp.traceway.json.GoJson;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -17,10 +19,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * ({@code /assets}, {@code /_app}, favicon, robots) and NoRoute ({@code createSPAHandler}, or a JSON 404 with
  * API_ONLY=true). The dashboard files are packaged from {@code backend/static/frontend}.
  */
+@Singleton
 public final class CoreModule implements Module {
     static final String IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
     private static final Map<String, byte[]> CACHE = new ConcurrentHashMap<>();
     private static final byte[] MISSING = new byte[0];
+
+    private final StatusDomains statusDomains;
+
+    @Inject
+    CoreModule(StatusDomains statusDomains) {
+        this.statusDomains = statusDomains;
+    }
 
     @Override
     public String name() {
@@ -36,7 +46,7 @@ public final class CoreModule implements Module {
             router.noRoute(c -> c.json(404, GoJson.error("Not found")));
             return;
         }
-        Handler spa = CoreModule::spa;
+        Handler spa = this::spa;
         root.match(List.of("GET", "HEAD"), "/assets/*filepath", c -> {
             byte[] data = file("assets" + c.param("filepath"));
             if (data == null) {
@@ -85,7 +95,7 @@ public final class CoreModule implements Module {
     }
 
     /** {@code createSPAHandler}. */
-    static void spa(Ctx c) throws Exception {
+    void spa(Ctx c) throws Exception {
         String path = c.path();
         String accept = c.header("Accept");
         if (path.startsWith("/api")) {
@@ -107,7 +117,7 @@ public final class CoreModule implements Module {
         }
         StatusDomains.StatusPage statusPage;
         try {
-            statusPage = StatusDomains.forHost(c, c.host());
+            statusPage = statusDomains.forHost(c, c.host());
         } catch (Exception e) {
             c.abortWithError(500, new IllegalStateException("failed to resolve status page host: " + e.getMessage(), e));
             return;

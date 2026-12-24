@@ -22,8 +22,9 @@ import java.util.function.BooleanSupplier;
  *
  * @param oldest the last day to copy, null for all of them; what is older stays in the old tables
  */
-record MoveOver(LegacyRepository legacy, MoveOverProgress progress, Clock clock, int pageSize, int workers, LocalDate oldest) {
-    private static final int PAGE_SIZE = 20_000;
+record MoveOver(LegacyRepository legacy, V2Repositories target, MoveOverProgress progress, Clock clock, int pageSize, int workers,
+                LocalDate oldest) {
+    static final int PAGE_SIZE = 20_000;
 
     private record Days(LocalDate oldest, LocalDate newest) {
         boolean contains(LocalDate day) {
@@ -32,10 +33,6 @@ record MoveOver(LegacyRepository legacy, MoveOverProgress progress, Clock clock,
     }
 
     private record TableDay(String table, LocalDate day) {}
-
-    MoveOver(int workers, LocalDate oldest) {
-        this(LegacyRepository.get(), new MoveOverProgress.Sql(), Clock.systemUTC(), PAGE_SIZE, workers, oldest);
-    }
 
     static void log(String format, Object... args) {
         Log.logf("move-over: " + format, args);

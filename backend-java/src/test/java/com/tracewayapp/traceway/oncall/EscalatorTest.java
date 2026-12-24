@@ -13,6 +13,7 @@ import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleWithChannel
 import com.tracewayapp.traceway.alerting.ClosesDatabases;
 import com.tracewayapp.traceway.alerting.NotificationMessage;
 import com.tracewayapp.traceway.alerting.TestServer;
+import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
@@ -49,18 +50,26 @@ class EscalatorTest {
     private static final String SMS = "{\"phoneNumber\":\"+12025550123\"}";
 
     private TestServer server;
+    private Parts parts;
+    private Db db;
     private Path directory;
 
     @BeforeEach
     void start(@TempDir Path dir) throws Exception {
         directory = dir;
-        server = new TestServer(dir, Map.of());
+        use(new TestServer(dir, Map.of()));
     }
 
     private void withTwilio() throws Exception {
         Path other = directory.resolve("twilio");
         other.toFile().mkdir();
-        server = new TestServer(other, TWILIO);
+        use(new TestServer(other, TWILIO));
+    }
+
+    private void use(TestServer started) {
+        server = started;
+        parts = started.parts;
+        db = started.db;
     }
 
     private static String step(String type, int id, int delay) {
@@ -69,7 +78,7 @@ class EscalatorTest {
 
     private int policy(int repeat, String... steps) {
         Instant now = Instant.now();
-        return Db.transaction(tx -> EscalationPolicyRepository.get().create(tx, new EscalationPolicy(0, server.organization,
+        return db.transaction(tx -> parts.get(EscalationPolicyRepository.class).create(tx, new EscalationPolicy(0, server.organization,
                 "policy-" + UUID.randomUUID(), new RawJson("{\"schemaVersion\":1,\"steps\":[" + String.join(",", steps)
                 + "],\"repeatCount\":" + repeat + "}"), null, now, now)));
     }
@@ -79,37 +88,37 @@ class EscalatorTest {
     }
 
     private Page open(int policyId, String token, String severity) throws Exception {
-        Pager.openPage(new RawJson("{\"policyId\":" + policyId + "}"), new NotificationRuleWithChannel(1, server.project, 1,
+        parts.get(Pager.class).openPage(new RawJson("{\"policyId\":" + policyId + "}"), new NotificationRuleWithChannel(1, server.project, 1,
                 "Test rule", "new_error", new RawJson("{}"), true, 0, "", null, null, null, null, "On call", "escalation"),
                 new NotificationMessage("Something broke", "It really broke", "", severity, "", "", "/issues/abc", "", null, false,
                         token));
-        return Db.transaction(tx -> PageRepository.get().findUnresolvedByDedupKey(tx, "1|" + token)).orElseThrow();
+        return db.transaction(tx -> parts.get(PageRepository.class).findUnresolvedByDedupKey(tx, "1|" + token)).orElseThrow();
     }
 
     private Page open(int policyId) throws Exception {
         return open(policyId, "/issues/abc", "critical");
     }
 
-    private static Page reload(Page page) {
-        return Db.transaction(tx -> PageRepository.get().findById(tx, page.id())).orElseThrow();
+    private Page reload(Page page) {
+        return db.transaction(tx -> parts.get(PageRepository.class).findById(tx, page.id())).orElseThrow();
     }
 
-    private static List<PageNotification> notifications(Page page) {
-        return Db.transaction(tx -> PageNotificationRepository.get().findByPage(tx, page.id()));
+    private List<PageNotification> notifications(Page page) {
+        return db.transaction(tx -> parts.get(PageNotificationRepository.class).findByPage(tx, page.id()));
     }
 
-    private static List<OutboxDelivery> queued(Page page) {
-        return Db.transaction(tx -> OutboxRepository.get().findCancellable(tx, Outbox.pageCancelKey(page.id())));
+    private List<OutboxDelivery> queued(Page page) {
+        return db.transaction(tx -> parts.get(OutboxRepository.class).findCancellable(tx, Outbox.pageCancelKey(page.id())));
     }
 
-    private static void tickAndDrain(Instant now) {
-        Escalator.tick(now);
+    private void tickAndDrain(Instant now) {
+        parts.get(Escalator.class).tick(now);
         Instant wall = Instant.now();
-        Drain.drainOnce((now.isAfter(wall) ? now : wall).plusSeconds(2));
+        parts.get(Drain.class).drainOnce((now.isAfter(wall) ? now : wall).plusSeconds(2));
     }
 
     private int method(String type, String config, boolean enabled, boolean verified) {
-        return Db.transaction(tx -> ContactMethodRepository.get().create(tx, new UserContactMethod(0, server.alice, type,
+        return db.transaction(tx -> parts.get(ContactMethodRepository.class).create(tx, new UserContactMethod(0, server.alice, type,
                 new RawJson(config), enabled, verified, "", null, 0, Instant.now())));
     }
 
@@ -127,24 +136,24 @@ class EscalatorTest {
     }
 
     private void store(List<UserNotificationRule> rules) {
-        Db.transaction(tx -> {
-            ContactMethodRepository.get().replaceRules(tx, server.alice, rules);
+        db.transaction(tx -> {
+            parts.get(ContactMethodRepository.class).replaceRules(tx, server.alice, rules);
             return null;
         });
     }
 
     private Page pageAlice() throws Exception {
         Page page = open(policy(0, step("user", server.alice, 30)));
-        Escalator.tick(Instant.now());
+        parts.get(Escalator.class).tick(Instant.now());
         return page;
     }
 
-    private static List<String> targets(Page page) {
+    private List<String> targets(Page page) {
         return notifications(page).stream().map(PageNotification::targetDesc).toList();
     }
 
-    private static boolean acknowledge(Page page, int user, String via) {
-        return Db.transaction(tx -> Pager.acknowledge(tx, page.id(), user, via, Instant.now()));
+    private boolean acknowledge(Page page, int user, String via) {
+        return db.transaction(tx -> parts.get(Pager.class).acknowledge(tx, page.id(), user, via, Instant.now()));
     }
 
     @Test
@@ -189,7 +198,7 @@ class EscalatorTest {
     @Test
     void acknowledgingStopsEverythingQueued() throws Exception {
         Page page = open(aliceThenBob(0));
-        Escalator.tick(Instant.now());
+        parts.get(Escalator.class).tick(Instant.now());
         assertTrue(acknowledge(page, server.alice, "dashboard"));
         assertEquals("cancelled", notifications(page).getFirst().status());
         tickAndDrain(Instant.now().plus(Duration.ofMinutes(10)));
@@ -207,7 +216,7 @@ class EscalatorTest {
         assertEquals(page.id(), bumped.id());
         assertEquals(2, bumped.eventCount());
         assertEquals(0, bumped.escalationLevel());
-        boolean resolved = Db.transaction(tx -> Pager.resolve(tx, page.id(), server.alice, Instant.now()));
+        boolean resolved = db.transaction(tx -> parts.get(Pager.class).resolve(tx, page.id(), server.alice, Instant.now()));
         assertTrue(resolved);
         Page fresh = open(policy);
         assertNotEquals(page.id(), fresh.id());
@@ -217,18 +226,18 @@ class EscalatorTest {
     @Test
     void anOverridePagesOnlyThePersonCovering() throws Exception {
         Instant now = Instant.now();
-        int schedule = Db.transaction(tx -> {
-            int team = TeamRepository.get().create(tx, new Team(0, server.organization, "ops", "", now, now));
-            int id = ScheduleRepository.get().create(tx, new OncallSchedule(0, server.organization, team, "main", "", "UTC",
+        int schedule = db.transaction(tx -> {
+            int team = parts.get(TeamRepository.class).create(tx, new Team(0, server.organization, "ops", "", now, now));
+            int id = parts.get(ScheduleRepository.class).create(tx, new OncallSchedule(0, server.organization, team, "main", "", "UTC",
                     new RawJson("{\"schemaVersion\":1,\"layers\":[{\"id\":\"l1\",\"name\":\"Base\",\"rotationType\":\"daily\","
                             + "\"handoffTime\":\"09:00\",\"rotationStart\":\"2020-01-01\",\"userIds\":[" + server.alice + "]}]}"),
                     null, now, now));
-            ScheduleRepository.get().createOverride(tx, new OncallOverride(0, id, server.bob, now.minusSeconds(3600),
+            parts.get(ScheduleRepository.class).createOverride(tx, new OncallOverride(0, id, server.bob, now.minusSeconds(3600),
                     now.plusSeconds(3600), null, now));
             return id;
         });
         Page page = open(policy(0, step("schedule", schedule, 5)));
-        Escalator.tick(Instant.now());
+        parts.get(Escalator.class).tick(Instant.now());
         assertEquals(List.of(server.bob), notifications(page).stream().map(PageNotification::userId).toList());
     }
 
@@ -294,7 +303,7 @@ class EscalatorTest {
         store(both);
         Page page = open(policy(0, step("user", server.alice, 30)), "w", "warning");
         assertEquals("low", page.urgency());
-        Escalator.tick(Instant.now());
+        parts.get(Escalator.class).tick(Instant.now());
         assertEquals(List.of("l***@example.com (email)"), targets(page));
         String[][] cases = {{"", "critical", "high"}, {"", "", "high"}, {"", "warning", "low"}, {"", "info", "low"},
                 {"auto", "critical", "high"}, {"high", "info", "high"}, {"low", "critical", "low"}, {"junk", "critical", "high"}};
@@ -309,13 +318,13 @@ class EscalatorTest {
         String url = GoJson.decode(queued(page).getFirst().message().text().getBytes(), NotificationMessage.class).url();
         String token = url.substring(url.lastIndexOf('/') + 1);
         assertTrue(token.startsWith("twk_"));
-        PageNotification delivery = Db.transaction(tx ->
-                PageNotificationRepository.get().findByAckTokenHash(tx, AuthTokens.hash(token))).orElseThrow();
+        PageNotification delivery = db.transaction(tx ->
+                parts.get(PageNotificationRepository.class).findByAckTokenHash(tx, AuthTokens.hash(token))).orElseThrow();
         assertEquals(server.alice, delivery.userId());
         assertTrue(acknowledge(page, delivery.userId(), "link"));
         assertEquals("link", reload(page).acknowledgedVia());
         assertEquals(server.alice, reload(page).acknowledgedBy());
-        assertTrue(Db.transaction(tx -> PageNotificationRepository.get().findByAckTokenHash(tx, "")).isEmpty());
+        assertTrue(db.transaction(tx -> parts.get(PageNotificationRepository.class).findByAckTokenHash(tx, "")).isEmpty());
     }
 
     @Test
@@ -330,12 +339,12 @@ class EscalatorTest {
         }
         valid("{\"steps\":[" + user + "],\"urgency\":\"high\",\"repeatCount\":1}");
 
-        UUID other = Db.transaction(tx -> ProjectRepository.get().createWithOrganization(tx, "other", "gin",
-                OrganizationRepository.get().create(tx, "Other", "UTC").id()).id());
-        assertThrows(Exception.class, () -> Pager.openTestPage(aliceThenBob(0), other, 1, "x"));
+        UUID other = db.transaction(tx -> parts.get(ProjectRepository.class).createWithOrganization(tx, "other", "gin",
+                parts.get(OrganizationRepository.class).create(tx, "Other", "UTC").id()).id());
+        assertThrows(Exception.class, () -> parts.get(Pager.class).openTestPage(aliceThenBob(0), other, 1, "x"));
     }
 
     private void valid(String json) throws Exception {
-        Db.transaction(tx -> Definitions.validPolicy(tx, server.organization, new RawJson(json)));
+        db.transaction(tx -> parts.get(Definitions.class).validPolicy(tx, server.organization, new RawJson(json)));
     }
 }

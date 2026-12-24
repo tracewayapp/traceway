@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.queries.promquery;
 
-import com.tracewayapp.traceway.queries.text.GoStrings;
 import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.queries.text.GoStrings;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import java.util.ArrayList;
 import java.util.HashMap;

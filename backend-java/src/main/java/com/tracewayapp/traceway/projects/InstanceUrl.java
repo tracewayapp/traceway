@@ -1,7 +1,10 @@
 package com.tracewayapp.traceway.projects;
 
 import com.tracewayapp.traceway.agentauth.Issuer;
+import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.http.Ctx;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -13,27 +16,31 @@ import java.util.regex.Pattern;
  * {@code instanceUrl} / {@code withInstanceUrl}: the address SDKs, upload tools and the CLI reach this server at,
  * APP_BASE_URL or the origin of the request, normalised by the SDKs' own rules ({@code traceway.NormalizeBaseURL}).
  */
+@Singleton
 public final class InstanceUrl {
-    private InstanceUrl() {}
-
     private static final Pattern SCHEME = Pattern.compile("^[A-Za-z][A-Za-z0-9+.-]*://");
     private static final Set<String> PLAIN_HTTP = Set.of("localhost", "127.0.0.1", "10.0.2.2", "[::1]");
-    private static volatile String backendUrl = "https://cloud.tracewayapp.com";
+    private static final String CLOUD = "https://cloud.tracewayapp.com";
 
-    public static void init(String appBaseUrl) {
-        backendUrl = appBaseUrl.isEmpty() ? "https://cloud.tracewayapp.com" : appBaseUrl;
+    private final Issuer issuer;
+    private final Config config;
+
+    @Inject
+    InstanceUrl(Issuer issuer, Config config) {
+        this.issuer = issuer;
+        this.config = config;
     }
 
-    public static String of(Ctx c) {
-        String url = Issuer.baseUrl(c);
+    public String of(Ctx c) {
+        String url = issuer.baseUrl(c);
         if (url.isEmpty()) {
-            url = backendUrl;
+            url = config.appBaseURL.isEmpty() ? CLOUD : config.appBaseURL;
         }
         String normalized = normalize(url);
         return normalized == null ? url : normalized;
     }
 
-    public static List<ProjectView> apply(Ctx c, List<ProjectView> views) {
+    public List<ProjectView> apply(Ctx c, List<ProjectView> views) {
         String url = of(c);
         List<ProjectView> out = new ArrayList<>(views.size());
         for (ProjectView v : views) {

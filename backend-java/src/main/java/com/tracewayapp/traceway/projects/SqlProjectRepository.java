@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.projects;
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.PgNotify;
 import com.tracewayapp.traceway.util.Uuids;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
 
 import java.time.Instant;
@@ -12,9 +14,19 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** The SQLite and PostgreSQL project repository (the Go twins are byte-identical). */
+@Singleton
 public final class SqlProjectRepository implements ProjectRepository {
     static final String HIDDEN_TOKEN = "read-only-hidden-token";
     static final List<String> DEFAULT_LANGUAGES = List.of("en");
+
+    private final ProjectHooks projectHooks;
+    private final PgNotify pgNotify;
+
+    @Inject
+    SqlProjectRepository(ProjectHooks projectHooks, PgNotify pgNotify) {
+        this.projectHooks = projectHooks;
+        this.pgNotify = pgNotify;
+    }
 
     record ProjectWithRole(UUID id, String name, String token, String framework, Integer organizationId,
                            Instant createdAt, String sourceMapToken, boolean dropHealthyHealthchecks,
@@ -151,8 +163,8 @@ public final class SqlProjectRepository implements ProjectRepository {
                 sourceMapToken == null || sourceMapToken.isEmpty() ? null : sourceMapToken, true, null, List.of(),
                 List.of(), DEFAULT_LANGUAGES);
         insert(tx, p);
-        PgNotify.projectCacheChanged(tx, p.id());
-        ProjectHooks.runAfterInsert(tx, p);
+        pgNotify.projectCacheChanged(tx, p.id());
+        projectHooks.runAfterInsert(tx, p);
         return p;
     }
 
@@ -200,7 +212,7 @@ public final class SqlProjectRepository implements ProjectRepository {
         Project p = findById(tx, projectId).orElseThrow(() -> new IllegalStateException("project not found: " + projectId));
         String token = Uuids.secureToken();
         updateAll(tx, p.withSourceMapToken(token));
-        PgNotify.projectCacheChanged(tx, projectId);
+        pgNotify.projectCacheChanged(tx, projectId);
         return token;
     }
 
@@ -214,7 +226,7 @@ public final class SqlProjectRepository implements ProjectRepository {
                     .bind("id", projectId).mapTo(String.class).one();
             return new EnsuredToken(existing, false);
         }
-        PgNotify.projectCacheChanged(tx, projectId);
+        pgNotify.projectCacheChanged(tx, projectId);
         return new EnsuredToken(candidate, true);
     }
 
@@ -231,7 +243,7 @@ public final class SqlProjectRepository implements ProjectRepository {
                 aiFlaggedTerms != null ? aiFlaggedTerms : p.aiFlaggedTerms(),
                 aiFlaggedLanguages != null ? aiFlaggedLanguages : p.aiFlaggedLanguages());
         updateAll(tx, updated);
-        PgNotify.projectCacheChanged(tx, id);
+        pgNotify.projectCacheChanged(tx, id);
         return updated;
     }
 
@@ -245,6 +257,6 @@ public final class SqlProjectRepository implements ProjectRepository {
             tx.createUpdate("DELETE FROM " + table + " WHERE project_id = :project_id").bind("project_id", id).execute();
         }
         tx.createUpdate("DELETE FROM projects WHERE id = :id").bind("id", id).execute();
-        PgNotify.projectCacheChanged(tx, id);
+        pgNotify.projectCacheChanged(tx, id);
     }
 }

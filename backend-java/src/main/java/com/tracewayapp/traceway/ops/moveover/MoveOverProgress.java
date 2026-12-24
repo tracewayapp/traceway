@@ -26,9 +26,15 @@ interface MoveOverProgress {
 
     /** v2_move_over_days. */
     final class Sql implements MoveOverProgress {
+    private final Db db;
+
+    Sql(Db db) {
+        this.db = db;
+    }
+
         @Override
         public List<Day> find() {
-            return Db.transaction(tx -> tx.createQuery(
+            return db.transaction(tx -> tx.createQuery(
                             "SELECT source_table, day, state, moved_rows FROM v2_move_over_days ORDER BY day DESC, source_table")
                     .map((row, _) -> new Day(row.getString("source_table"), LocalDate.parse(row.getString("day")),
                             row.getString("state").equals(State.DONE.text()) ? State.DONE : State.STARTED, row.getLong("moved_rows")))
@@ -37,7 +43,7 @@ interface MoveOverProgress {
 
         @Override
         public void save(Day day) {
-            Db.transaction(tx -> tx.createUpdate("""
+            db.transaction(tx -> tx.createUpdate("""
                             INSERT INTO v2_move_over_days (source_table, day, state, moved_rows, updated_at)
                             VALUES (:table, :day, :state, :rows, :updatedAt)
                             ON CONFLICT (source_table, day) DO UPDATE

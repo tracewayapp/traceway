@@ -12,6 +12,8 @@ import com.tracewayapp.traceway.telemetry.read.EndpointReads;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
 import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.Window;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -25,17 +27,31 @@ import java.util.function.BooleanSupplier;
  * organization only. Past them the history of the project is not read at all: that read has no useful bound in time. Both
  * ways out of the guide are remembered, since an organization does not get younger and data rarely turns back into none.
  */
+@Singleton
 final class SetupGuide {
-    private SetupGuide() {}
-
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final Duration GUIDED = Duration.ofHours(72);
     private static final Duration CLOCK_SLACK = Duration.ofHours(24);
-    private static final Set<UUID> PAST_SETUP = ConcurrentHashMap.newKeySet();
+    private final EndpointReads endpointReads;
+    private final ExceptionReads exceptionReads;
+    private final Db db;
+    private final ProjectRepository projectRepository;
+    private final OrganizationRepository organizationRepository;
+    private final Set<UUID> pastSetup = ConcurrentHashMap.newKeySet();
+
+    @Inject
+    SetupGuide(EndpointReads endpointReads, ExceptionReads exceptionReads, Db db, ProjectRepository projectRepository,
+            OrganizationRepository organizationRepository) {
+        this.endpointReads = endpointReads;
+        this.exceptionReads = exceptionReads;
+        this.db = db;
+        this.projectRepository = projectRepository;
+        this.organizationRepository = organizationRepository;
+    }
 
     /** A read that fails or takes too long never means that the project sent nothing. */
-    static boolean hasData(UUID projectId, Instant now) {
-        if (PAST_SETUP.contains(projectId)) {
+    boolean hasData(UUID projectId, Instant now) {
+        if (pastSetup.contains(projectId)) {
             return true;
         }
         try {
@@ -43,7 +59,7 @@ final class SetupGuide {
             boolean hasData = Duration.between(registered, now).compareTo(GUIDED) > 0
                     || ReadDeadline.within(TIMEOUT, () -> exists(new Window(projectId, registered.minus(CLOCK_SLACK), now)));
             if (hasData) {
-                PAST_SETUP.add(projectId);
+                pastSetup.add(projectId);
             }
             return hasData;
         } catch (RuntimeException e) {
@@ -52,9 +68,9 @@ final class SetupGuide {
         }
     }
 
-    private static boolean exists(Window window) {
-        return exists("dashboard.count_endpoints", "looking for endpoints", () -> EndpointReads.get().exists(window))
-                || exists("dashboard.count_exceptions", "looking for exceptions", () -> ExceptionReads.get().exists(window));
+    private boolean exists(Window window) {
+        return exists("dashboard.count_endpoints", "looking for endpoints", () -> endpointReads.exists(window))
+                || exists("dashboard.count_exceptions", "looking for exceptions", () -> exceptionReads.exists(window));
     }
 
     private static boolean exists(String span, String failure, BooleanSupplier read) {
@@ -65,10 +81,10 @@ final class SetupGuide {
         });
     }
 
-    private static Instant registeredAt(UUID projectId) {
-        return Db.transaction(tx -> {
-            Project project = ProjectRepository.get().findById(tx, projectId).orElseThrow();
-            return Optional.ofNullable(project.organizationId()).flatMap(id -> OrganizationRepository.get().findById(tx, id))
+    private Instant registeredAt(UUID projectId) {
+        return db.transaction(tx -> {
+            Project project = projectRepository.findById(tx, projectId).orElseThrow();
+            return Optional.ofNullable(project.organizationId()).flatMap(id -> organizationRepository.findById(tx, id))
                     .map(Organization::createdAt).orElse(project.createdAt());
         });
     }

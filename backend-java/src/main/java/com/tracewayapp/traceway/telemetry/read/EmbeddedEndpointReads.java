@@ -3,6 +3,8 @@ package com.tracewayapp.traceway.telemetry.read;
 import com.tracewayapp.traceway.queries.text.GoSort;
 import com.tracewayapp.traceway.telemetry.Impact;
 import com.tracewayapp.traceway.telemetry.model.Endpoint;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+@Singleton
 public final class EmbeddedEndpointReads implements EndpointReads {
     private static final String COLUMNS = "id, project_id, endpoint, duration, recorded_at, status_code, body_size, client_ip,"
             + " attributes, app_version, server_name, trace_id, span_id, parent_span_id";
@@ -39,9 +42,12 @@ public final class EmbeddedEndpointReads implements EndpointReads {
             LEFT JOIN slow_endpoints s ON e.endpoint = s.endpoint AND e.project_id = s.project_id
             WHERE e.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?""";
 
+    private final EmbeddedSql embeddedSql;
     private final EmbeddedDialect dialect;
 
-    public EmbeddedEndpointReads(EmbeddedDialect dialect) {
+    @Inject
+    public EmbeddedEndpointReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect) {
+        this.embeddedSql = embeddedSql;
         this.dialect = dialect;
     }
 
@@ -82,18 +88,18 @@ public final class EmbeddedEndpointReads implements EndpointReads {
 
     @Override
     public long count(Window window) {
-        return select("COUNT(*)", window.where()).number();
+        return embeddedSql.number(select("COUNT(*)", window.where()));
     }
 
     @Override
     public boolean exists(Window window) {
-        return Sql.of("SELECT COUNT(*) FROM (").add(select("1", window.where())).add(" LIMIT 1)").number() > 0;
+        return embeddedSql.number(Sql.of("SELECT COUNT(*) FROM (").add(select("1", window.where())).add(" LIMIT 1)")) > 0;
     }
 
-    private static Page<Endpoint> page(Sql where, Page.Request page, String orderBy) {
-        long total = select("COUNT(*)", where).number();
-        return new Page<>(select(COLUMNS, where).add(" ORDER BY " + orderBy + " LIMIT ? OFFSET ?", page.size(), page.offset())
-                .list(row -> endpoint(row, false, false)), total);
+    private Page<Endpoint> page(Sql where, Page.Request page, String orderBy) {
+        long total = embeddedSql.number(select("COUNT(*)", where));
+        return new Page<>(embeddedSql.list(select(COLUMNS, where).add(" ORDER BY " + orderBy + " LIMIT ? OFFSET ?", page.size(),
+                page.offset()), row -> endpoint(row, false, false)), total);
     }
 
     @Override
@@ -115,8 +121,8 @@ public final class EmbeddedEndpointReads implements EndpointReads {
     }
 
     private List<Stats> stats(Window window, Sql grouped, NameFilter filter) {
-        List<Group> groups = Sql.of(GROUPS, window.projectId(), window.from(), window.to()).add(grouped)
-                .add(" GROUP BY e.endpoint, s.offset_ms").list(Group::of);
+        List<Group> groups = embeddedSql.list(Sql.of(GROUPS, window.projectId(), window.from(), window.to()).add(grouped)
+                .add(" GROUP BY e.endpoint, s.offset_ms"), Group::of);
         if (groups.isEmpty()) {
             return new ArrayList<>();
         }
@@ -161,7 +167,7 @@ public final class EmbeddedEndpointReads implements EndpointReads {
     public DetailStats stats(Window window, String endpoint) {
         record Counts(long count, double avgMs, double errorRate, double satisfiedTolerating, boolean isStream) {}
         Sql where = window.where().add(" AND endpoint = ?", endpoint);
-        Counts counts = select("""
+        Counts counts = embeddedSql.first(select("""
                 COUNT(*) AS count,
                 CASE WHEN COUNT(*) > 0 THEN AVG(duration) / 1000000.0 ELSE 0 END AS avg_ms,
                 CASE WHEN COUNT(*) > 0 THEN SUM(CASE WHEN status_code >= 500 THEN 1 ELSE 0 END) * 100.0 / COUNT(*) ELSE 0 END
@@ -169,8 +175,7 @@ public final class EmbeddedEndpointReads implements EndpointReads {
                 COALESCE(SUM(CASE WHEN duration <= 500000000 AND status_code < 500 THEN 1 ELSE 0 END)
                     + SUM(CASE WHEN duration > 500000000 AND duration <= 2000000000 AND status_code < 500 THEN 1 ELSE 0 END) * 0.5,
                     0) AS satisfied_tolerating,
-                COALESCE(MAX(is_stream), 0) AS is_stream""", where)
-                .first(row -> new Counts(row.number("count"), row.decimal("avg_ms"), row.decimal("error_rate"),
+                COALESCE(MAX(is_stream), 0) AS is_stream""", where), row -> new Counts(row.number("count"), row.decimal("avg_ms"), row.decimal("error_rate"),
                         row.decimal("satisfied_tolerating"), row.flag("is_stream")));
         double throughput = counts.count / window.minutes();
         if (counts.isStream) {
@@ -189,8 +194,8 @@ public final class EmbeddedEndpointReads implements EndpointReads {
         List<String> top;
         List<ChartPoint> series;
         if (metric.equals("total_time")) {
-            top = select("endpoint, COUNT(*) * AVG(duration) / 1000000.0 AS value", where)
-                    .add(" GROUP BY endpoint ORDER BY value DESC LIMIT " + CHARTED_ENDPOINTS).list(row -> row.text("endpoint"));
+            top = embeddedSql.list(select("endpoint, COUNT(*) * AVG(duration) / 1000000.0 AS value", where)
+                    .add(" GROUP BY endpoint ORDER BY value DESC LIMIT " + CHARTED_ENDPOINTS), row -> row.text("endpoint"));
             series = top.isEmpty() ? List.of() : totalTimeSeries(bucket, top, where);
         } else {
             double quantile = switch (metric) {
@@ -208,11 +213,11 @@ public final class EmbeddedEndpointReads implements EndpointReads {
         return new StackedChart(endpoints, series);
     }
 
-    private static List<ChartPoint> totalTimeSeries(String bucket, List<String> top, Sql where) {
-        return Sql.of("SELECT " + bucket + ", ").add(category(top)).add(" AS category,"
+    private List<ChartPoint> totalTimeSeries(String bucket, List<String> top, Sql where) {
+        return embeddedSql.list(Sql.of("SELECT " + bucket + ", ").add(category(top)).add(" AS category,"
                 + " COUNT(*) * AVG(duration) / 1000000.0 AS value FROM endpoints_v2 WHERE ").add(where)
-                .add(" GROUP BY bucket, category ORDER BY bucket ASC, category ASC")
-                .list(row -> new ChartPoint(EmbeddedDialect.bucketTime(row), row.text("category"), row.decimal("value")));
+                .add(" GROUP BY bucket, category ORDER BY bucket ASC, category ASC"),
+                row -> new ChartPoint(EmbeddedDialect.bucketTime(row), row.text("category"), row.decimal("value")));
     }
 
     private static Sql category(List<String> top) {
@@ -248,19 +253,20 @@ public final class EmbeddedEndpointReads implements EndpointReads {
         if (recordedAt != null) {
             where.add(Window.around(recordedAt, Window.TRACE));
         }
-        return Optional.ofNullable(select(COLUMNS + ", is_root, is_stream", where).add(" LIMIT 1")
-                .first(row -> endpoint(row, row.flag("is_stream"), row.flag("is_root"))));
+        return Optional.ofNullable(embeddedSql.first(select(COLUMNS + ", is_root, is_stream", where).add(" LIMIT 1"),
+                row -> endpoint(row, row.flag("is_stream"), row.flag("is_root"))));
     }
 
     @Override
     public List<Endpoint> ofTrace(String traceId, List<UUID> projectIds, Instant recordedAt) {
-        return select(COLUMNS + ", is_root", Sql.of("trace_id = ? AND project_id IN ", traceId).addIn(projectIds)
-                .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC")
-                .list(row -> endpoint(row, false, row.flag("is_root")));
+        return embeddedSql.list(select(COLUMNS + ", is_root", Sql.of("trace_id = ? AND project_id IN ", traceId).addIn(projectIds)
+                .add(Window.around(recordedAt, Window.DISTRIBUTED_TRACE))).add(" ORDER BY recorded_at ASC"),
+                row -> endpoint(row, false, row.flag("is_root")));
     }
 
     private List<TimePoint> overTime(int intervalMinutes, String value, Sql where) {
-        return TimePoint.read(select(dialect.bucket("recorded_at", intervalMinutes * 60L) + " AS bucket, " + value + " AS value", where)
+        return TimePoint.read(embeddedSql,
+                select(dialect.bucket("recorded_at", intervalMinutes * 60L) + " AS bucket, " + value + " AS value", where)
                 .add(" GROUP BY bucket ORDER BY bucket ASC"));
     }
 
@@ -281,13 +287,13 @@ public final class EmbeddedEndpointReads implements EndpointReads {
 
     @Override
     public Optional<SlowThreshold> slowThreshold(UUID projectId, String endpoint) {
-        return Optional.ofNullable(Sql.of("SELECT offset_ms, reason FROM slow_endpoints WHERE project_id = ? AND endpoint = ?",
-                projectId, endpoint).first(row -> new SlowThreshold(row.number("offset_ms"), row.text("reason"))));
+        return Optional.ofNullable(embeddedSql.first(Sql.of("SELECT offset_ms, reason FROM slow_endpoints WHERE project_id = ? AND endpoint = ?",
+                projectId, endpoint), row -> new SlowThreshold(row.number("offset_ms"), row.text("reason"))));
     }
 
     @Override
     public void setSlowThreshold(UUID projectId, String endpoint, long offsetMs, String reason) {
-        Sql.of("INSERT OR REPLACE INTO slow_endpoints (project_id, endpoint, offset_ms, reason) VALUES (?, ?, ?, ?)",
-                projectId, endpoint, offsetMs, reason).execute();
+        embeddedSql.execute(Sql.of("INSERT OR REPLACE INTO slow_endpoints (project_id, endpoint, offset_ms, reason) VALUES (?, ?, ?, ?)",
+                projectId, endpoint, offsetMs, reason));
     }
 }

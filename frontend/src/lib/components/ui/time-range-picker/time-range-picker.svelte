@@ -7,6 +7,8 @@
 	import { getNow, luxonToCalendarDateTime } from '$lib/utils/formatters';
 	import { getTimezone } from '$lib/state/timezone.svelte';
 	import { presetGroups, type TimeRangePreset } from '$lib/utils/time-presets';
+	import { resolveHref } from '$lib/utils/links';
+	import { getShellContext } from '$lib/shell-context';
 	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
@@ -34,6 +36,8 @@
 	}: Props = $props();
 
 	const tz = $derived(timezone ?? getTimezone());
+	const shell = getShellContext();
+	const zone = $derived(timezone ? null : (shell?.timezone ?? null));
 
 	let isOpen = $state(false);
 	let showCustom = $state(preset === null);
@@ -366,6 +370,11 @@
 			<span class="flex items-center gap-2">
 				<Clock class="h-4 w-4 text-muted-foreground" />
 				<span class="truncate">{displayLabel()}</span>
+				{#if zone}
+					<span data-testid="time-range-timezone" class="border-l pl-2 text-muted-foreground"
+						>{zone.label}</span
+					>
+				{/if}
 			</span>
 			<ChevronDown class="h-4 w-4 text-muted-foreground" />
 		</Button>
@@ -373,7 +382,7 @@
 	<Popover.Content class="w-auto p-0" align="start">
 		<div class="flex">
 			<!-- Presets Column -->
-			<div class="w-[140px] border-r py-2">
+			<div class={['py-2', zone ? 'w-[210px]' : 'w-[140px]', showCustom && 'border-r']}>
 				{#each presetGroups as group, groupIndex (groupIndex)}
 					{#if groupIndex > 0}
 						<div class="mx-2 my-1 border-t"></div>
@@ -470,5 +479,21 @@
 				</div>
 			{/if}
 		</div>
+		{#if zone}
+			<!-- As wide as the columns above it, never wider: the text wraps instead. -->
+			<div class="w-0 min-w-full border-t bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
+				<div class="text-sm font-medium text-foreground">
+					{m.shell_timezone_picker_title({ organizationZone: zone.organizationZone })}
+				</div>
+				<p class="mt-0.5">{m.shell_timezone_picker_body({ browserZone: zone.browserZone })}</p>
+				{#if zone.settingsHref}
+					<a
+						{...{ href: resolveHref(zone.settingsHref) }}
+						class="mt-1.5 inline-block font-medium text-primary hover:underline"
+						onclick={() => (isOpen = false)}>{m.shell_timezone_picker_change()}</a
+					>
+				{/if}
+			</div>
+		{/if}
 	</Popover.Content>
 </Popover.Root>

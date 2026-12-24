@@ -1,6 +1,5 @@
-// The demo shop's confirmation-email trace from /images/tracing/trace-waterfall.png.
-// The trace id, the recommendations.fetch span id, names and durations are the
-// screenshot's; the other span ids and the sub-millisecond offsets are filled in.
+// The demo shop's confirmation-email trace. The trace id, the recommendations.fetch
+// span id, names and durations come from a recorded trace; the other span ids and the sub-millisecond offsets are filled in.
 
 export const TRACE_ID = "64134453c19a6da0661990588aab9d5b";
 const TRACE_START_NS = BigInt("1796239568000000000");

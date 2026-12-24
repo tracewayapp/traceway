@@ -11,7 +11,7 @@ This page covers Celery (the typical setup), plus cron jobs, scripts and Django 
 
 ## The One Rule to Know First
 
-Traceway lists CONSUMER spans as **Tasks**. A root INTERNAL span for a command also qualifies when it carries `console.command`. Other ordinary root spans remain visible under **Spans**.
+Traceway lists CONSUMER spans as **Tasks**. A root INTERNAL span for a command also qualifies when it carries `console.command`. Other ordinary root spans remain visible under **Traces**.
 
 Celery gets this right for free, because the instrumentation already opens a `CONSUMER` span. Everything you write by hand needs `kind=SpanKind.CONSUMER` at the root, or it is not listed under Tasks.
 

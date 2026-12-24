@@ -541,8 +541,8 @@ try {
 
   await check('the Web Performance dashboard charts percentiles, ratings and breakdowns of the visits', async () => {
     await open('/dashboards', project.id, sinceRun())
-    await sidebarLink('Dashboards').waitFor()
-    await page.getByRole('tab', { name: /Web Performance/ }).waitFor()
+    await sidebarLink('Metrics').waitFor()
+    await page.getByRole('heading', { name: /Web Performance/, level: 1 }).waitFor()
     await widget('Largest Contentful Paint').waitFor()
     await page.waitForTimeout(5000)
     await shot(page, 'web-performance-dashboard', { fullPage: true })
@@ -648,9 +648,9 @@ try {
     }
     await sleep(12_000)
     await open('/dashboards', mobileProject.id, sinceRun())
-    await sidebarLink('Dashboards').waitFor()
+    await sidebarLink('Metrics').waitFor()
     const install = page.getByRole('button', { name: 'Add Mobile Performance Dashboard' })
-    const tab = page.getByRole('tab', { name: /Mobile Performance/ })
+    const tab = page.getByRole('heading', { name: /Mobile Performance/, level: 1 })
     await install.or(tab).first().waitFor()
     if (await install.isVisible()) {
       await shot(page, 'mobile-dashboards-empty')

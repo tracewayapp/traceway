@@ -25,7 +25,7 @@
 		describeTimeRange
 	} from '$lib/components/traceway/filter-bar';
 	import PageBadges from '$lib/components/traceway/page-badges.svelte';
-	import CountPill from '../count-pill.svelte';
+	import CountPill from '$lib/components/organization/count-pill.svelte';
 	import * as m from '$lib/paraglide/messages';
 
 	interface OrgPageRow extends OncallPage {
@@ -273,7 +273,7 @@
 							<Table.Row
 								class="cursor-pointer"
 								onclick={createRowClickHandler(
-									`/on-call?tab=pages&page=${oncallPage.id}&projectId=${oncallPage.projectId}`
+									`/on-call?page=${oncallPage.id}&projectId=${oncallPage.projectId}`
 								)}
 							>
 								<Table.Cell class="max-w-[420px] py-3">

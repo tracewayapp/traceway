@@ -1,25 +1,22 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { Button } from '$lib/components/ui/button';
+	import { Plus } from '@lucide/svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
-	import PageTabs from '$lib/components/traceway/page-tabs.svelte';
-	import { setTabParam } from '$lib/utils/url-params';
-	import PersonalAccessTokens from './personal-access-tokens.svelte';
-	import ContactMethods from './contact-methods.svelte';
-	import NotificationRules from './notification-rules.svelte';
-	import Preferences from './preferences.svelte';
+	import PersonalAccessTokens from '../personal-access-tokens.svelte';
+	import ContactMethods from '../contact-methods.svelte';
+	import NotificationRules from '../notification-rules.svelte';
+	import Preferences from '../preferences.svelte';
 	import * as m from '$lib/paraglide/messages';
 
-	const TABS = $derived([
-		{ value: 'tokens', label: m.account_tab_tokens() },
-		{ value: 'contact-methods', label: m.account_tab_contact_methods() },
-		{ value: 'notification-rules', label: m.account_tab_notification_rules() },
-		{ value: 'preferences', label: m.account_tab_preferences() }
-	]);
-
-	const activeTab = $derived.by(() => {
-		const tab = page.url.searchParams.get('tab') || 'tokens';
-		return TABS.some((t) => t.value === tab) ? tab : 'tokens';
+	const titles = $derived<Record<string, string>>({
+		tokens: m.account_tab_tokens(),
+		'contact-methods': m.account_tab_contact_methods(),
+		'notification-rules': m.account_tab_notification_rules(),
+		preferences: m.account_tab_preferences()
 	});
+
+	const activeTab = $derived(page.params.section ?? 'tokens');
 
 	let methodsVersion = $state(0);
 	let tokensSection = $state<PersonalAccessTokens>();
@@ -37,15 +34,16 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title={m.account_page_title()} />
-
-	<PageTabs
-		tabs={TABS}
-		{activeTab}
-		onTabChange={(tab) => setTabParam(tab)}
-		actionLabel={newAction?.label}
-		onAction={newAction?.onclick}
-	/>
+	<PageHeader title={titles[activeTab]}>
+		{#snippet actions()}
+			{#if newAction}
+				<Button size="sm" variant="success" onclick={newAction.onclick}>
+					<Plus class="mr-2 h-4 w-4" />
+					{newAction.label}
+				</Button>
+			{/if}
+		{/snippet}
+	</PageHeader>
 
 	{#if activeTab === 'tokens'}
 		<PersonalAccessTokens bind:this={tokensSection} />

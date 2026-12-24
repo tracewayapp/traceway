@@ -20,7 +20,7 @@ All accepted spans are stored. Traceway additionally classifies spans by kind, a
 | Any other root or child span | **Span** |
 | Event named `"exception"` on any span | **Issue** |
 
-A root INTERNAL span can be inspected under **Spans**, including its exception events. Mark queue work with `SpanKind.CONSUMER` to also list it under **Tasks**.
+A root INTERNAL span can be inspected under **Traces**, including its exception events. Mark queue work with `SpanKind.CONSUMER` to also list it under **Tasks**.
 
 See [OTel Trace Mapping](/client/otel/traces) for full details on attributes and conventions.
 
@@ -110,7 +110,7 @@ async function runNightlyReport() {
 
 A CONSUMER span becomes a Task whether it is a root span or a child of a request. A job dispatched inside an HTTP handler still gets its own Task row, linked back to the request through the distributed trace.
 
-> Set `kind: SpanKind.CONSUMER` to list this job under **Tasks**. With the default `INTERNAL` kind, the example remains visible in **Spans** and its logs keep their trace ID.
+> Set `kind: SpanKind.CONSUMER` to list this job under **Tasks**. With the default `INTERNAL` kind, the example remains visible in **Traces** and its logs keep their trace ID.
 
 For a CLI or console command, the other accepted signal is a `console.command` attribute on a root INTERNAL span:
 

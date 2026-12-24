@@ -144,7 +144,7 @@ export default function RumPage() {
             <div className="mt-12 lg:mt-0 lg:flex-1">
               <Image
                 src="/images/rum-sessions-triggers.png"
-                alt="Sessions list filtered to one recording rule: five sessions, each tagged with the trigger that recorded it"
+                alt="Sessions list filtered to one recording rule, each session tagged with the trigger that recorded it"
                 width={2880}
                 height={1620}
                 sizes="(min-width: 1024px) 58vw, 100vw"

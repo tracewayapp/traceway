@@ -24,7 +24,7 @@
 	<div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
 		<div class="flex min-w-0 items-start gap-4">
 			{#if onBack}
-				<Button variant="ghost" size="sm" onclick={onBack} class="mt-1 h-8 w-8 shrink-0 p-0">
+				<Button variant="ghost" size="sm" onclick={onBack} class="mt-0.5 h-8 w-8 shrink-0 p-0">
 					<ArrowLeft class="h-4 w-4" />
 					<span class="sr-only">{m.shell_back()}</span>
 				</Button>
@@ -48,7 +48,9 @@
 			</div>
 		</div>
 		{#if actions}
-			<div class="flex w-full flex-col gap-2 @2xl:w-auto @2xl:flex-row @2xl:items-center">
+			<div
+				class="flex w-full flex-col gap-2 @2xl:min-h-9 @2xl:w-auto @2xl:flex-row @2xl:items-center"
+			>
 				{@render actions()}
 			</div>
 		{/if}

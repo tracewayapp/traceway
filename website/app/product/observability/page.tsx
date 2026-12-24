@@ -76,11 +76,11 @@ export default function ObservabilityPage() {
                 A slow product page and a failed email <em>show up in the same trace.</em>
               </>
             }
-            description="Fourteen spans across two services show where the time went: 931 ms loading reviews, 663 ms fetching recommendations, then an SMTP call that failed."
+            description="Fourteen spans across two services show where the time went: 856 ms loading reviews, 472 ms fetching recommendations, then an SMTP call that failed."
           />
           <Shot
             src="/images/observability-span-waterfall.png"
-            alt="A trace of orders.send_confirmation_email across shop-backend and shop-worker: GET /api/products/:id takes 1.6 s, load_reviews 931 ms, recommendations.fetch 663 ms with its details open, and smtp.send fails after 323 ms"
+            alt="A trace of orders.send_confirmation_email across shop-backend and shop-worker: GET /api/products/:id takes 1.33 s, load_reviews 856 ms, recommendations.fetch 472 ms with its details open, and smtp.send fails after 390 ms"
             width={2940}
             height={1660}
           />

@@ -30,14 +30,14 @@ const SLIDES: Slide[] = [
     src: "/images/home/span-explorer.webp",
     width: 1800,
     height: 1168,
-    alt: "Span explorer: P50, P95 and P99 span duration over time above every span the project received",
+    alt: "Span explorer: P50, P95 and P99 duration of one database query over time, above the matching spans",
     product: "Spans",
   },
   {
     src: "/images/home/trace-waterfall.webp",
     width: 1800,
     height: 1168,
-    alt: "Trace waterfall: 14 spans across two services with two failed spans marked in red",
+    alt: "Trace waterfall: one checkout with 13 spans across four services, with the failed payment call marked in red",
     product: "Traces",
   },
   {

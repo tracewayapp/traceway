@@ -58,8 +58,6 @@ impl FromRequest<Arc<App>> for Call {
             path: percent_encoding::percent_decode_str(path)
                 .decode_utf8_lossy()
                 .into_owned(),
-            timeframes: all("timeframe").len(),
-            tags: all("tag"),
             visitor_filters: all("filter"),
             query: query.iter().rev().cloned().collect(),
             raw,

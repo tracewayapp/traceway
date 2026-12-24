@@ -80,6 +80,16 @@ impl Deref for Query {
     }
 }
 
+/// The query string with every value of a repeated parameter.
+pub struct QueryPairs(Vec<(String, String)>);
+
+impl QueryPairs {
+    pub fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
+        let named = self.0.iter().filter(move |(name, _)| name == key);
+        named.map(|(_, value)| value.as_str())
+    }
+}
+
 pub fn bearer(headers: &HeaderMap) -> &str {
     text(headers, header::AUTHORIZATION)
         .strip_prefix("Bearer ")
@@ -126,6 +136,15 @@ impl FromRequestParts<Arc<App>> for Query {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, _: &Arc<App>) -> Result<Self> {
         Ok(Self::of(parts))
+    }
+}
+
+impl FromRequestParts<Arc<App>> for QueryPairs {
+    type Rejection = Error;
+    async fn from_request_parts(parts: &mut Parts, _: &Arc<App>) -> Result<Self> {
+        let query = parts.uri.query().unwrap_or_default().as_bytes();
+        let pairs = url::form_urlencoded::parse(query).into_owned().collect();
+        Ok(Self(pairs))
     }
 }
 

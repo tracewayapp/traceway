@@ -26,9 +26,7 @@ pub struct Call {
     pub path: String,
     pub query: Query,
     pub raw: String,
-    pub tags: Vec<String>,
     pub visitor_filters: Vec<String>,
-    pub timeframes: usize,
     pub token: String,
     pub body: Vec<u8>,
     pub form: bool,
@@ -90,12 +88,7 @@ impl Call {
                             | "organizations/:organizationId/escalation-policies"
                     )
                 }))
-            || created
-            || (route.0 == "POST"
-                && matches!(
-                    resource,
-                    "post-mortems" | "dashboards" | "dashboard-templates"
-                ));
+            || created;
         let value = match route {
             ("GET", p) if p.starts_with("status/") => return monitor::status::public(app, self),
             ("GET" | "POST", p) if p.starts_with("ack/") => {
@@ -103,9 +96,6 @@ impl Call {
             }
             ("GET", "setup/session" | "setup/plan") | ("PUT", "setup/plan") => {
                 setup::session(app, self)?
-            }
-            ("GET", path) if path.starts_with("embedded-dashboards/") => {
-                dashboards::embed::read(app, self)?
             }
             ("GET", path) if path == "email-preview" || path.starts_with("email-preview/") => {
                 return monitor::mail::preview(self);
@@ -228,48 +218,9 @@ impl Call {
                     ("GET" | "PUT" | "DELETE", p) if p.starts_with("organizations/") => {
                         members::handle(app, self, user.id)?
                     }
-                    _ if matches!(resource, "dashboard-templates" | "dashboards")
-                        && dashboards::unscoped(app, self, user.id)
-                        && !(user.kind != "session"
-                            && documents::agent(self).is_some_and(|r| r.1)) =>
-                    {
-                        let mut db = app.serve(self)?;
-                        let tx = db.transaction()?;
-                        let result = dashboards::handle(
-                            &tx,
-                            self,
-                            None,
-                            user,
-                            &self.path.split('/').collect::<Vec<_>>(),
-                        )?;
-                        tx.commit()?;
-                        result
-                    }
                     _ => {
                         let project = account::access(app, self.project_id(), user.id)?;
                         match route {
-                            ("POST", path)
-                                if path.starts_with("dashboards/")
-                                    && path.ends_with("/embed-token") =>
-                            {
-                                dashboards::embed::issue(
-                                    app,
-                                    self,
-                                    &project,
-                                    path[11..].trim_end_matches("/embed-token"),
-                                )?
-                            }
-
-                            _ if matches!(
-                                resource,
-                                "dashboards"
-                                    | "dashboard-templates"
-                                    | "starred-widgets"
-                                    | "post-mortems"
-                            ) =>
-                            {
-                                documents::handle(app, self, &project, user)?
-                            }
                             ("GET", "synthetics/output" | "synthetics/screenshot") => {
                                 return monitor::runner::artifact(&project.id, self);
                             }
@@ -398,9 +349,8 @@ fn ip_limit(method: &str, route: &str) -> Option<u32> {
         ) => 30,
         (
             "GET",
-            "/setup/session" | "/setup/plan" | "/status/:slug/logo" | "/embedded-dashboards/:uuid",
+            "/setup/session" | "/setup/plan" | "/status/:slug/logo",
         ) => 60,
-        ("GET", "/embedded-dashboards/:uuid/widgets/:wid") => 600,
         _ => return None,
     })
 }

@@ -27,10 +27,10 @@ public final class BodyErrors {
         }
     }
 
-    /** The body broke off: the client hung up, or sent a chunk that cannot be read, which Jetty does not tell apart. */
+    /** The body broke off: the client hung up, or sent a chunk that cannot be read. */
     public static final class BodyCutOffException extends IOException {
-        public BodyCutOffException(Throwable cause) {
-            super("unexpected EOF", cause);
+        public BodyCutOffException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 

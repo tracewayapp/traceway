@@ -37,10 +37,7 @@ public final class Ctx {
     private final Request request;
     private final Response response;
     private final HttpServer server;
-    private final String method;
-    private final String path;
-    private final String rawPath;
-    private final String rawQuery;
+    private final RequestTarget target;
     private final RequestBody body;
     private Map<String, List<String>> queryCache;
 
@@ -59,14 +56,11 @@ public final class Ctx {
     private CountingStream stream;
     private boolean closeConnection;
 
-    Ctx(HttpServer server, Request request, Response response, String method, String path, String rawPath, String rawQuery) {
+    Ctx(HttpServer server, Request request, Response response, RequestTarget target) {
         this.server = server;
         this.request = request;
         this.response = response;
-        this.method = method;
-        this.path = path;
-        this.rawPath = rawPath;
-        this.rawQuery = rawQuery;
+        this.target = target;
         this.body = new RequestBody(request);
     }
 
@@ -138,21 +132,16 @@ public final class Ctx {
     }
 
     public String method() {
-        return method;
+        return request.getMethod();
     }
 
     /** {@code c.Request.URL.Path}: decoded. */
     public String path() {
-        return path;
-    }
-
-    /** The path as it arrived on the wire. */
-    public String rawPath() {
-        return rawPath;
+        return target.path();
     }
 
     public String rawQuery() {
-        return rawQuery;
+        return target.query();
     }
 
     /** {@code c.FullPath()}: the matched route pattern, {@code ""} for NoRoute. */
@@ -171,7 +160,7 @@ public final class Ctx {
 
     public Map<String, List<String>> queryValues() {
         if (queryCache == null) {
-            queryCache = GoUrl.parseQuery(rawQuery);
+            queryCache = GoUrl.parseQuery(target.query());
         }
         return queryCache;
     }
@@ -241,11 +230,7 @@ public final class Ctx {
 
     /** {@code c.Request.Host}. */
     public String host() {
-        String h = request.getHeaders().get("Host");
-        if (h == null) {
-            h = request.getHttpURI().getAuthority();
-        }
-        return h == null ? "" : h;
+        return target.host().isEmpty() ? GoConnection.of(request).host() : target.host();
     }
 
     /** {@code c.RemoteIP()}: the peer address in Go's format. */
@@ -271,6 +256,10 @@ public final class Ctx {
     /** Whether the request came in over TLS (always false: TLS terminates at the operator's proxy). */
     public boolean tls() {
         return request.isSecure();
+    }
+
+    RequestTarget target() {
+        return target;
     }
 
     Request jettyRequest() {
@@ -431,7 +420,7 @@ public final class Ctx {
         boolean absolute = schemeEnd > 0 && url.substring(0, schemeEnd).chars().allMatch(ch -> Character.isLetterOrDigit(ch) || ch == '+' || ch == '-' || ch == '.');
         if (!absolute) {
             if (url.isEmpty() || url.charAt(0) != '/') {
-                String olddir = path;
+                String olddir = path();
                 int slash = olddir.lastIndexOf('/');
                 olddir = slash >= 0 ? olddir.substring(0, slash + 1) : "/";
                 url = olddir + url;
@@ -451,12 +440,12 @@ public final class Ctx {
         }
         boolean hadContentType = responseHeaders.has("Content-Type");
         responseHeaders.set("Location", escapeNonAscii(url));
-        if (!hadContentType && (method.equals("GET") || method.equals("HEAD"))) {
+        if (!hadContentType && (method().equals("GET") || method().equals("HEAD"))) {
             responseHeaders.set("Content-Type", "text/html; charset=utf-8");
         }
         status(code);
         writeHeaderNow();
-        if (!hadContentType && method.equals("GET")) {
+        if (!hadContentType && method().equals("GET")) {
             String text = "<a href=\"" + GoUrl.htmlEscape(url) + "\">" + StatusText.of(code) + "</a>.\n\n";
             out.writeBytes(text.getBytes(StandardCharsets.UTF_8));
         }

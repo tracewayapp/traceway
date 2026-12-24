@@ -44,7 +44,7 @@ public final class ClickHouseProfileReads implements ProfileReads {
 
     @Override
     public List<Type> types(Window window, String service) {
-        return ClickHouseSql.listOrNull(Sql.of("SELECT type, any(unit) AS unit, max(is_gauge) AS is_gauge FROM profiling_samples"
+        return ClickHouseSql.list(Sql.of("SELECT type, any(unit) AS unit, max(is_gauge) AS is_gauge FROM profiling_samples"
                 + " WHERE project_id = ? AND service_name = ? AND start_time >= ? AND start_time <= ? GROUP BY type ORDER BY type ASC",
                 window.projectId(), service, window.from(), window.to()),
                 row -> new Type(row.text("type"), row.text("unit"), row.flag("is_gauge")));
@@ -57,7 +57,7 @@ public final class ClickHouseProfileReads implements ProfileReads {
 
     private static List<TimePoint> series(Selection selection, Buckets buckets, Sql condition) {
         boolean perSecond = buckets.perSecond() && !selection.gauge();
-        return ClickHouseSql.listOrNull(Sql.of("SELECT toStartOfInterval(start_time, INTERVAL " + buckets.minutes()
+        return ClickHouseSql.list(Sql.of("SELECT toStartOfInterval(start_time, INTERVAL " + buckets.minutes()
                 + " MINUTE) AS bucket, " + value(selection) + " AS measured FROM profiling_samples WHERE ").add(where(selection, ""))
                 .add(condition).add(" GROUP BY bucket ORDER BY bucket ASC"), row -> new TimePoint(row.time("bucket"),
                 perSecond ? row.decimal("measured") / buckets.seconds() : row.decimal("measured")));

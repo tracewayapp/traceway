@@ -3161,6 +3161,7 @@ dependencies = [
  "flate2",
  "humantime",
  "reqwest",
+ "serde",
  "serde_json",
  "tempfile",
  "url",

@@ -136,7 +136,7 @@ pub fn validate_range(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<(), Er
 }
 
 fn go_delta(d: TimeDelta) -> String {
-    go_duration(d.num_nanoseconds().unwrap_or(i64::MAX))
+    duration_text(d.num_nanoseconds().unwrap_or(i64::MAX))
 }
 
 fn unix_nanos(t: DateTime<Utc>) -> i64 {
@@ -448,14 +448,8 @@ fn sorted_quantile(values: &[f64], q: f64) -> f64 {
 }
 
 pub(super) fn labels_key(labels: &[Label]) -> String {
-    let mut b = String::new();
-    for l in labels {
-        b.push_str(&go_quote(&l.key));
-        b.push('=');
-        b.push_str(&go_quote(&l.value.key()));
-        b.push(',');
-    }
-    b
+    let pair = |l: &Label| format!("{:?}={:?},", l.key, l.value.key());
+    labels.iter().map(pair).collect()
 }
 
 /// Keeps, at each sample time, the n series with the highest (topk) or lowest

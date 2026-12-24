@@ -7,16 +7,13 @@ use super::*;
 /// What the engine tells about a query besides its result.
 #[derive(Default)]
 pub(super) struct Notes {
-    /// The expression that was evaluated.
-    expr: Option<Box<Expr>>,
-    read: Vec<String>,
-    /// Prometheus' annotations, each with the node of `expr` it is about.
-    found: BTreeSet<(String, usize)>,
-    forced: Option<Forced>,
+    warnings: BTreeSet<String>,
+    infos: BTreeSet<String>,
+    corrected: Option<Corrected>,
 }
+
 /// Classic histograms whose bucket counts `histogram_quantile` had to correct.
-struct Forced {
-    node: usize,
+struct Corrected {
     first: i64,
     last: i64,
     lowest: f64,
@@ -24,88 +21,41 @@ struct Forced {
     most: f64,
     count: usize,
 }
-impl Notes {
-    /// The warnings and the infos of the query as sent. Prometheus finds a node in the query as it
-    /// prints it, then counts the line and column in the text it was given.
-    pub fn texts(&self, query: &str) -> (Vec<String>, Vec<String>) {
-        let mut warnings = self.read.clone();
-        let mut infos = vec![];
-        let Some(expr) = &self.expr else {
-            return (warnings, infos);
+
+impl std::fmt::Display for Corrected {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let time = |ms| {
+            DateTime::from_timestamp_millis(ms)
+                .unwrap_or_default()
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         };
-        if self.found.is_empty() && self.forced.is_none() {
-            return (warnings, infos);
-        }
-        let mut starts = vec![];
-        pretty::Printer::new(expr, query).starts(expr, 0, &mut starts);
-        let place = |node: usize| starts.iter().rposition(|s| s.0 == node);
-        let position = |order: Option<usize>| {
-            let start = order.map_or(0, |i| starts[i].1);
-            let Some(before) = query.as_bytes().get(..start) else {
-                return "invalid position".to_owned();
-            };
-            let line = before.iter().filter(|b| **b == b'\n').count() + 1;
-            let column = match before.iter().rposition(|b| *b == b'\n') {
-                Some(i) => start - i,
-                None => start + 1,
-            };
-            format!("{line}:{column}")
-        };
-        // The same text about several nodes is told once, about the last one evaluated.
-        let mut last = BTreeMap::new();
-        for (text, node) in &self.found {
-            let at = last.entry(text).or_insert(None);
-            *at = place(*node).max(*at)
-        }
-        let mut notes: Vec<_> = last
-            .into_iter()
-            .map(|(text, at)| format!("{text} ({})", position(at)))
-            .collect();
-        if let Some(f) = &self.forced {
-            let time = |t: i64| {
-                DateTime::from_timestamp_millis(t)
-                    .unwrap_or_default()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-            };
-            notes.push(format!(
-                "PromQL info: input to histogram_quantile needed to be fixed for monotonicity (see https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile), from buckets {} to {}, with a max diff of {}, over {} samples from {} to {} ({})",
-                crate::ingest::float_text(f.lowest),
-                crate::ingest::float_text(f.highest),
-                two_digits(f.most),
-                f.count,
-                time(f.first),
-                time(f.last),
-                position(place(f.node))
-            ));
-        }
-        let (told, warned): (Vec<_>, Vec<_>) = notes
-            .into_iter()
-            .partition(|text| text.starts_with("PromQL info"));
-        for (mut found, kind, out) in [
-            (warned, "warning", &mut warnings),
-            (told, "info", &mut infos),
-        ] {
-            let more = found.len().saturating_sub(10);
-            found.truncate(10);
-            out.append(&mut found);
-            if more > 0 {
-                out.push(format!("{more} more {kind} annotations omitted"))
-            }
-        }
-        (warnings, infos)
+        write!(
+            f,
+            "PromQL info: input to histogram_quantile needed to be fixed for monotonicity (see https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile), from buckets {} to {}, with a max diff of {}, over {} samples from {} to {}",
+            self.lowest,
+            self.highest,
+            self.most,
+            self.count,
+            time(self.first),
+            time(self.last),
+        )
     }
 }
-/// Go's %.2g.
-fn two_digits(x: f64) -> String {
-    let rounded: f64 = format!("{x:.1e}").parse().unwrap_or(x);
-    if rounded != 0. && !(1e-4..100.).contains(&rounded.abs()) {
-        let text = format!("{rounded:e}");
-        let (digits, exp) = text.split_once('e').unwrap_or((&text, "0"));
-        let exp: i32 = exp.parse().unwrap_or_default();
-        let sign = if exp < 0 { '-' } else { '+' };
-        return format!("{digits}e{sign}{:02}", exp.abs());
+
+impl Notes {
+    /// The warnings and the infos, at most ten of each.
+    pub fn into_texts(mut self) -> (Vec<String>, Vec<String>) {
+        self.infos.extend(self.corrected.map(|c| c.to_string()));
+        let shown = |notes: BTreeSet<String>, kind: &str| {
+            let more = notes.len().saturating_sub(10);
+            let mut texts: Vec<String> = notes.into_iter().take(10).collect();
+            if more > 0 {
+                texts.push(format!("{more} more {kind} annotations omitted"));
+            }
+            texts
+        };
+        (shown(self.warnings, "warning"), shown(self.infos, "info"))
     }
-    rounded.to_string()
 }
 
 fn aggregate(op: &str, values: &[f64]) -> Result<f64> {
@@ -300,26 +250,23 @@ struct Ranges {
     width: i64,
 }
 impl Eval<'_> {
-    fn note(&mut self, text: impl Into<String>, about: &Expr) {
-        let node = match bare(about) {
-            // Prometheus places what it says about the series of a subquery at the query's start.
-            Expr::Subquery(_) => 0,
-            e => pretty::key(e),
-        };
-        self.notes.found.insert((text.into(), node));
+    fn warn(&mut self, text: impl std::fmt::Display) {
+        self.notes
+            .warnings
+            .insert(format!("PromQL warning: {text}"));
     }
-    fn check_quantile(&mut self, q: f64, about: &Expr) {
+    fn inform(&mut self, text: impl std::fmt::Display) {
+        self.notes.infos.insert(format!("PromQL info: {text}"));
+    }
+    fn check_quantile(&mut self, q: f64) {
         if !(0. ..=1.).contains(&q) {
-            let q = crate::ingest::float_text(q);
-            self.note(
-                format!("PromQL warning: quantile value should be between 0 and 1, got {q}"),
-                about,
-            )
+            self.warn(format_args!(
+                "quantile value should be between 0 and 1, got {q}"
+            ))
         }
     }
-    fn forced(&mut self, (lowest, highest, most): (f64, f64, f64), t: i64, about: &Expr) {
-        let seen = self.notes.forced.get_or_insert(Forced {
-            node: pretty::key(bare(about)),
+    fn corrected(&mut self, (lowest, highest, most): (f64, f64, f64), t: i64) {
+        let seen = self.notes.corrected.get_or_insert(Corrected {
             first: t,
             last: t,
             lowest,
@@ -512,7 +459,7 @@ impl Eval<'_> {
             }
             Expr::Call(f) => {
                 if f.func.name.starts_with("sort") && !self.window.instant && !self.log {
-                    self.note("PromQL warning: sort is ineffective for range queries since results are always ordered by labels", e)
+                    self.warn("sort is ineffective for range queries since results are always ordered by labels")
                 }
                 let saved = std::mem::replace(&mut self.pick, f.func.name);
                 let result = self.function(f, t);
@@ -534,7 +481,7 @@ impl Eval<'_> {
             }
             Expr::Aggregate(a) => self.unpicked(|eval| {
                 let (floats, hists) = eval.both(&a.expr, t)?;
-                Ok((eval.group(e, a, floats, &hists, t)?, hist::group(a, hists)))
+                Ok((eval.group(a, floats, &hists, t)?, hist::group(a, hists)))
             }),
             Expr::Binary(b) => self.unpicked(|eval| {
                 let mut side = |operand: &Expr| -> Result<binary::Cells> {
@@ -547,7 +494,7 @@ impl Eval<'_> {
                 let (mut floats, mut hists) = (vec![], hist::Values::new());
                 let (cells, dropped) = binary::combine(b, lhs, rhs)?;
                 if let Some(text) = dropped {
-                    eval.note(text, e)
+                    eval.inform(text)
                 }
                 for (m, cell) in cells {
                     match cell {
@@ -831,7 +778,7 @@ pub(super) fn evaluate(
                 })
                 .collect::<Vec<_>>(),
         );
-        &**rewritten.insert(Box::new(rewrite_negated_extremes(copy)))
+        &*rewritten.insert(rewrite_negated_extremes(copy))
     };
     let (resolution, note) = if log {
         (0, None)
@@ -871,19 +818,13 @@ pub(super) fn evaluate(
     };
     let notes = |engine: Eval| {
         let read = store.iter().flat_map(|s| s.warnings.borrow().clone());
-        Notes {
-            read: note.iter().cloned().chain(read).collect(),
-            ..engine.notes
-        }
+        let mut notes = engine.notes;
+        notes.warnings.extend(note.iter().cloned().chain(read));
+        notes
     };
     if e.value_type() == parser::value::ValueType::Matrix {
         let ranges = engine.matrix(e, w.end)?;
-        let notes = notes(engine);
-        let notes = Notes {
-            expr: rewritten,
-            ..notes
-        };
-        return Ok((ranges.floats, ranges.hists, notes));
+        return Ok((ranges.floats, ranges.hists, notes(engine)));
     }
     let mut result = Series::new();
     let mut hist_result = hist::Histograms::new();
@@ -899,10 +840,5 @@ pub(super) fn evaluate(
             result.entry(m).or_default().push((t, x));
         }
     }
-    let notes = notes(engine);
-    let notes = Notes {
-        expr: rewritten,
-        ..notes
-    };
-    Ok((result, hist_result, notes))
+    Ok((result, hist_result, notes(engine)))
 }

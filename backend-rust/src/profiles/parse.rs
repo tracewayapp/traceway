@@ -25,8 +25,8 @@ pub struct Sample {
 pub fn parse(data: &[u8], limit: usize) -> Result<Option<Parsed>, String> {
     let unzipped;
     let data = if data.starts_with(&[0x1f, 0x8b]) {
-        match super::gunzip::read_all(data, limit)
-            .map_err(|e| format!("decompressing profile: {}", e.1))?
+        match crate::compression::gunzip(data, limit)
+            .map_err(|e| format!("decompressing profile: {e}"))?
         {
             Some(d) => unzipped = d,
             None => return Ok(None),

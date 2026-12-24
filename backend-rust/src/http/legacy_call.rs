@@ -32,7 +32,6 @@ pub struct Call {
     pub token: String,
     pub body: Vec<u8>,
     pub form: bool,
-    pub categorize: bool,
     pub no_store: std::sync::atomic::AtomicU8,
 }
 impl Call {
@@ -157,13 +156,6 @@ impl Call {
             ("POST", "auth/logout") => auth::grant(app, self)?,
             _ => {
                 let user = self.user()?;
-                if matches!(self.method.as_str(), "GET" | "POST")
-                    && let Some((_, log, endpoint)) = query::route(&self.path)
-                {
-                    let project = self.project.as_ref().ok_or_else(|| err(400, "projectId is required"))?;
-                    let answer = query::api(app, self, &project.id, log, endpoint)?;
-                    return Ok(Json(answer).into_response());
-                }
                 match route {
                     ("POST", "setup-tokens" | "projects/batch") | ("GET", "setup/drafts") => {
                         setup::dashboard(app, self, user.id)?

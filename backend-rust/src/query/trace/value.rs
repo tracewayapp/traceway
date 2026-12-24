@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     ingest::{self, float_text},
     json,
-    query::loki::go_duration,
+    query::units::duration_text,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use opentelemetry_proto::tonic::common::v1::{AnyValue, any_value::Value as Field};
@@ -139,7 +139,7 @@ impl Value {
             Kind::Int => self.i.to_string(),
             Kind::Float => float_text(self.f),
             Kind::Bool => self.b.to_string(),
-            Kind::Duration => go_duration(self.i),
+            Kind::Duration => duration_text(self.i),
             Kind::Status => name(&STATUS_NAMES),
             Kind::SpanKind => name(&KIND_NAMES),
             Kind::Array => json::canonical(&self.json()).unwrap_or_default(),

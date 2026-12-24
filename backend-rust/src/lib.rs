@@ -19,6 +19,7 @@ mod bootstrap;
 mod charts;
 mod client_logs;
 mod client_metrics;
+mod compression;
 mod dashboards;
 #[cfg(not(feature = "pgch"))]
 mod database;
@@ -52,8 +53,6 @@ mod overview;
 mod plan;
 mod pool;
 mod profiles;
-mod protojson;
-mod protowire;
 mod proxies;
 mod query;
 mod recordings;
@@ -79,7 +78,7 @@ mod views;
 
 use axum::{
     Json,
-    extract::{ConnectInfo, Request},
+    extract::Request,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -101,6 +100,9 @@ use std::{
 };
 use unwind::Lock;
 use uuid::Uuid;
+
+/// The version of the server, as `/version` and the MCP server report it.
+const VERSION: &str = "0.0.1";
 
 use app::App;
 pub use error::{Error, Result};

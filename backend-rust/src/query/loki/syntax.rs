@@ -1,8 +1,9 @@
-use super::*;
-use crate::query::params::{float, model_duration, quote, quote_char};
+//! The LogQL grammar: refuses a query that is not one, and says where it stops being one, before its
+//! stages are compiled.
 
-// The Go server's LogQL grammar (logquery/lex.go, syntax.go, metric.go), kept for what it
-// refuses and where: a query passes here before the stages are compiled.
+use super::*;
+use crate::query::units;
+use promql_parser::util::unquote_string;
 
 const MAX_QUERY: usize = 16 << 10;
 
@@ -53,7 +54,7 @@ impl Token {
     fn show(&self) -> String {
         match self.kind {
             Tok::Eof => "end of query".into(),
-            _ => quote(self.text.as_bytes()),
+            _ => format!("{:?}", self.text),
         }
     }
 }
@@ -87,69 +88,6 @@ fn valid_label_name(name: &str) -> bool {
     !bytes.is_empty() && !bytes[0].is_ascii_digit() && bytes.iter().all(|c| alnum(*c) || *c == b'_')
 }
 
-// Go's strconv.Unquote of a double-quoted string, without its quotes.
-fn unquote(body: &[u8]) -> Option<String> {
-    let mut out = Vec::with_capacity(body.len());
-    let mut i = 0;
-    let hex = |digits: &[u8]| {
-        std::str::from_utf8(digits)
-            .ok()
-            .and_then(|s| u32::from_str_radix(s, 16).ok())
-    };
-    while i < body.len() {
-        let c = body[i];
-        i += 1;
-        if c != b'\\' {
-            if c == b'"' || c == b'\n' {
-                return None;
-            }
-            out.push(c);
-            continue;
-        }
-        let escape = *body.get(i)?;
-        i += 1;
-        match escape {
-            b'a' => out.push(7),
-            b'b' => out.push(8),
-            b'f' => out.push(12),
-            b'n' => out.push(b'\n'),
-            b'r' => out.push(b'\r'),
-            b't' => out.push(b'\t'),
-            b'v' => out.push(11),
-            b'\\' | b'"' => out.push(escape),
-            b'x' => {
-                let digits = body.get(i..i + 2)?;
-                if !digits.iter().all(u8::is_ascii_hexdigit) {
-                    return None;
-                }
-                out.push(hex(digits)? as u8);
-                i += 2
-            }
-            b'u' | b'U' => {
-                let n = if escape == b'u' { 4 } else { 8 };
-                let digits = body.get(i..i + n)?;
-                if !digits.iter().all(u8::is_ascii_hexdigit) {
-                    return None;
-                }
-                let c = char::from_u32(hex(digits)?)?;
-                out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-                i += n
-            }
-            b'0'..=b'7' => {
-                let digits = body.get(i - 1..i + 2)?;
-                if !digits.iter().all(|d| (b'0'..=b'7').contains(d)) {
-                    return None;
-                }
-                let value = digits.iter().fold(0u32, |v, d| v * 8 + u32::from(d - b'0'));
-                out.push(u8::try_from(value).ok()?);
-                i += 2
-            }
-            _ => return None,
-        }
-    }
-    Some(String::from_utf8_lossy(&out).into_owned())
-}
-
 fn quoted(input: &str, start: usize) -> Result<(usize, String)> {
     let bytes = input.as_bytes();
     let mut i = start + 1;
@@ -160,9 +98,9 @@ fn quoted(input: &str, start: usize) -> Result<(usize, String)> {
                 continue;
             }
             b'"' => {
-                return match unquote(&bytes[start + 1..i]) {
-                    Some(value) => Ok((i + 1, value)),
-                    None => Err(at(
+                return match unquote_string(&input[start..=i]) {
+                    Ok(value) => Ok((i + 1, value)),
+                    Err(_) => Err(at(
                         start,
                         format!("invalid string {}: invalid syntax", &input[start..=i]),
                     )),
@@ -250,7 +188,7 @@ fn lex(input: &str) -> Result<Vec<Token>> {
             _ => {
                 let Some(punct) = PUNCTS.iter().find(|p| input[i..].starts_with(**p)) else {
                     let c = input[i..].chars().next().unwrap_or('\u{fffd}');
-                    return Err(at(i, format!("unexpected character {}", quote_char(c))));
+                    return Err(at(i, format!("unexpected character {c:?}")));
                 };
                 tokens.push(token(Tok::Punct, punct, i));
                 i += punct.len()
@@ -263,10 +201,9 @@ fn lex(input: &str) -> Result<Vec<Token>> {
 
 fn regex(value: &Token, compile: fn(&str) -> std::result::Result<Regex, String>) -> Result<Regex> {
     compile(&value.text).map_err(|e| {
-        let quoted = quote(value.text.as_bytes());
         at(
             value.pos,
-            format!("invalid regular expression {quoted}: {e}"),
+            format!("invalid regular expression {:?}: {e}", value.text),
         )
     })
 }
@@ -352,68 +289,6 @@ fn json_path(expr: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
-// Whether Go's time.ParseDuration reads s.
-fn go_duration_ok(s: &str) -> bool {
-    let mut s = s.strip_prefix(['-', '+']).unwrap_or(s);
-    if s == "0" {
-        return true;
-    }
-    if s.is_empty() {
-        return false;
-    }
-    let digits = |s: &str| s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    while !s.is_empty() {
-        let whole = digits(s);
-        s = &s[whole..];
-        let mut fraction = 0;
-        if let Some(rest) = s.strip_prefix('.') {
-            fraction = digits(rest);
-            s = &rest[fraction..];
-        }
-        if whole == 0 && fraction == 0 {
-            return false;
-        }
-        let unit = s.len()
-            - s.trim_start_matches(|c: char| c != '.' && !c.is_ascii_digit())
-                .len();
-        if !matches!(
-            &s[..unit],
-            "ns" | "us" | "µs" | "μs" | "ms" | "s" | "m" | "h"
-        ) {
-            return false;
-        }
-        s = &s[unit..];
-    }
-    true
-}
-
-// Whether humanize.ParseBytes reads s.
-fn bytes_ok(s: &str) -> bool {
-    let split = s
-        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
-        .unwrap_or(s.len());
-    let Some(number) = float(&s[..split].replace(',', "")) else {
-        return false;
-    };
-    let size = match s[split..].trim().to_lowercase().as_str() {
-        "" | "b" => 1.0,
-        "kib" | "ki" => 1024.0,
-        "kb" | "k" => 1e3,
-        "mib" | "mi" => 1_048_576.0,
-        "mb" | "m" => 1e6,
-        "gib" | "gi" => 1_073_741_824.0,
-        "gb" | "g" => 1e9,
-        "tib" | "ti" => 1_099_511_627_776.0,
-        "tb" | "t" => 1e12,
-        "pib" | "pi" => 1_125_899_906_842_624.0,
-        "pb" | "p" => 1e15,
-        "eib" | "ei" => 1_152_921_504_606_846_976.0,
-        "eb" | "e" => 1e18,
-        _ => return false,
-    };
-    number * size < u64::MAX as f64
-}
-
 #[derive(Default)]
 struct Log {
     stages: usize,
@@ -448,7 +323,7 @@ impl<'a> Parser<'a> {
         if !t.is(punct) {
             return Err(at(
                 t.pos,
-                format!("expected {}, found {}", quote(punct.as_bytes()), t.show()),
+                format!("expected {:?}, found {}", punct, t.show()),
             ));
         }
         Ok(t)
@@ -590,10 +465,7 @@ impl<'a> Parser<'a> {
                 }
                 "|>" | "!>" => {
                     pattern(&value.text).map_err(|e| {
-                        at(
-                            value.pos,
-                            format!("invalid pattern {}: {e}", quote(value.text.as_bytes())),
-                        )
+                        at(value.pos, format!("invalid pattern {:?}: {e}", value.text))
                     })?;
                 }
                 _ => {}
@@ -637,7 +509,7 @@ impl<'a> Parser<'a> {
                     if !valid_label_name(name) {
                         return Err(at(
                             value.pos,
-                            format!("invalid capture group name {}", quote(name.as_bytes())),
+                            format!("invalid capture group name {:?}", name),
                         ));
                     }
                     named = true
@@ -646,15 +518,15 @@ impl<'a> Parser<'a> {
                     return Err(at(
                         value.pos,
                         format!(
-                            "the regular expression {} has no named capture group",
-                            quote(value.text.as_bytes())
+                            "the regular expression {:?} has no named capture group",
+                            value.text
                         ),
                     ));
                 }
             }
             "pattern" => {
                 let value = self.expect_string("pattern")?;
-                let shown = quote(value.text.as_bytes());
+                let shown = format!("{:?}", value.text);
                 let names = pattern(&value.text)
                     .map_err(|e| at(value.pos, format!("invalid pattern {shown}: {e}")))?;
                 if names == 0 {
@@ -711,10 +583,7 @@ impl<'a> Parser<'a> {
         while self.peek().kind == Tok::Ident && !self.starts_label_filter_after_params() {
             let name = self.next();
             if !valid_label_name(&name.text) {
-                return Err(at(
-                    name.pos,
-                    format!("invalid label name {}", quote(name.text.as_bytes())),
-                ));
+                return Err(at(name.pos, format!("invalid label name {:?}", name.text)));
             }
             let mut expr = &name.text;
             if self.peek().is("=") {
@@ -722,12 +591,8 @@ impl<'a> Parser<'a> {
                 expr = &self.expect_string("the extraction expression")?.text
             }
             if json {
-                json_path(expr).map_err(|e| {
-                    at(
-                        name.pos,
-                        format!("invalid JSON expression {}: {e}", quote(expr.as_bytes())),
-                    )
-                })?
+                json_path(expr)
+                    .map_err(|e| at(name.pos, format!("invalid JSON expression {:?}: {e}", expr)))?
             }
             if !self.peek().is(",") {
                 break;
@@ -753,10 +618,7 @@ impl<'a> Parser<'a> {
         loop {
             let dst = self.expect_ident("a label name")?;
             if !valid_label_name(&dst.text) || RESERVED.contains(&dst.text.as_str()) {
-                return Err(at(
-                    dst.pos,
-                    format!("invalid label name {}", quote(dst.text.as_bytes())),
-                ));
+                return Err(at(dst.pos, format!("invalid label name {:?}", dst.text)));
             }
             if seen.contains(&dst.text.as_str()) {
                 return Err(at(
@@ -863,8 +725,8 @@ impl<'a> Parser<'a> {
                 return Err(at(
                     op.pos,
                     format!(
-                        "{text} compares numbers, durations or sizes, not the string {}",
-                        quote(t.text.as_bytes())
+                        "{text} compares numbers, durations or sizes, not the string {:?}",
+                        t.text
                     ),
                 ));
             }
@@ -889,17 +751,13 @@ impl<'a> Parser<'a> {
             return Err(at(op.pos, format!("{text} needs a string")));
         }
         let number = value.text.as_str();
-        if float(number).is_none()
-            && !go_duration_ok(number)
-            && model_duration(number).is_none()
-            && !bytes_ok(number)
+        if units::number(number).is_none()
+            && units::duration(number).is_none()
+            && units::bytes(number).is_none()
         {
             return Err(at(
                 value.pos,
-                format!(
-                    "{} is not a number, a duration or a size",
-                    quote(number.as_bytes())
-                ),
+                format!("{:?} is not a number, a duration or a size", number),
             ));
         }
         Ok(())
@@ -920,12 +778,8 @@ impl<'a> Parser<'a> {
                     ),
                 ));
             }
-            quantile = float(&t.text).ok_or_else(|| {
-                at(
-                    t.pos,
-                    format!("invalid quantile {}", quote(t.text.as_bytes())),
-                )
-            })?;
+            quantile = units::number(&t.text)
+                .ok_or_else(|| at(t.pos, format!("invalid quantile {:?}", t.text)))?;
             self.expect(",")?;
         }
         self.in_range = true;
@@ -946,9 +800,9 @@ impl<'a> Parser<'a> {
                 format!("expected a range such as 5m, found {}", t.show()),
             ));
         }
-        let range = model_duration(&t.text)
+        let range = units::duration(&t.text)
             .filter(|d| *d > 0)
-            .ok_or_else(|| at(t.pos, format!("invalid range {}", quote(t.text.as_bytes()))))?;
+            .ok_or_else(|| at(t.pos, format!("invalid range {:?}", t.text)))?;
         self.expect("]")?;
         let mut offset = 0;
         if self.peek().is_ident("offset") {
@@ -957,7 +811,7 @@ impl<'a> Parser<'a> {
                 self.next();
             }
             let t = self.next();
-            offset = model_duration(&t.text)
+            offset = units::duration(&t.text)
                 .filter(|_| t.kind == Tok::Number)
                 .ok_or_else(|| at(t.pos, format!("invalid offset {}", t.show())))?;
         }
@@ -1000,7 +854,7 @@ impl<'a> Parser<'a> {
                 pos,
                 format!(
                     "the range and offset of {function} exceed the limit; a query may read at most {}",
-                    go_duration(MAX_RANGE)
+                    units::duration_text(MAX_RANGE)
                 ),
             ));
         }
@@ -1026,10 +880,7 @@ impl<'a> Parser<'a> {
                 ));
             }
             if seen.contains(&t.text.as_str()) {
-                return Err(at(
-                    t.pos,
-                    format!("duplicate grouping label {}", quote(t.text.as_bytes())),
-                ));
+                return Err(at(t.pos, format!("duplicate grouping label {:?}", t.text)));
             }
             seen.push(&t.text);
             if !self.peek().is(")") {
@@ -1064,7 +915,7 @@ fn reserved(name: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
-// Refuses what Go's parser refuses, and tells a log query (true) from a metric query.
+/// Refuses what is not LogQL, and tells a log query (true) from a metric query.
 pub(super) fn check(query: &str) -> Result<bool> {
     too_long(query)?;
     let tokens = lex(query)?;
@@ -1125,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn go_parse_errors() {
+    fn refusals_say_where() {
         for (query, want) in [
             (
                 "{",

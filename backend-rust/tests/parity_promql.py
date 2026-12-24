@@ -146,7 +146,7 @@ class Parity(unittest.TestCase):
         self.assertEqual(names, sorted(names))
 
     def test_widgets_name_the_language(self):
-        for query, want in [(" ", "a PromQL source needs a query"), ("sum(", "PromQL: 1:5: parse error: unclosed left parenthesis"),
+        for query, want in [(" ", "a PromQL source needs a query"), ("sum(", "PromQL: unclosed left parenthesis"),
                             ("up{job=\"$job\"}", "PromQL: $job is not a variable a dashboard has; use $__interval, $__rate_interval or $__range")]:
             with self.subTest(query=query):
                 body = dict(name="Bad", definition=dict(widgets=[dict(

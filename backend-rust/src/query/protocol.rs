@@ -10,7 +10,26 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 
-use crate::{error::Error, http::extract::text};
+use crate::{
+    error::Error,
+    http::{
+        endpoint::{Endpoint, Role, allow},
+        extract::text,
+    },
+};
+
+/// An endpoint of a query API, which agents may use too.
+pub fn read<H, Args, M>(handler: H) -> Endpoint<H, Args, M> {
+    allow(Role::Project, handler).agents_read()
+}
+
+/// Clients send a long query as a form.
+macro_rules! reads {
+    ($handler:ident) => {
+        axum::routing::get(read($handler)).post(read($handler))
+    };
+}
+pub(super) use reads;
 
 /// Takes the password of Basic credentials for the token, since not every client can send a bearer.
 pub async fn basic_auth(mut request: Request, next: Next) -> Response {

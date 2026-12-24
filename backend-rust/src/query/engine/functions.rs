@@ -81,7 +81,6 @@ impl Eval<'_> {
     }
     pub(super) fn group(
         &mut self,
-        e: &Expr,
         a: &parser::AggregateExpr,
         mut values: Vector,
         hists: &hist::Values,
@@ -104,20 +103,12 @@ impl Eval<'_> {
             0.
         };
         if op == "quantile" && !(values.is_empty() && hists.is_empty()) {
-            self.check_quantile(parameter, param.ok_or_else(invalid)?);
+            self.check_quantile(parameter);
         }
         if matches!(op.as_str(), "count" | "group") {
             values.extend(hists.keys().map(|m| (m.clone(), 0.)))
         } else if !hists.is_empty() && !matches!(op.as_str(), "sum" | "avg" | "count_values") {
-            let about = if matches!(op.as_str(), "topk" | "bottomk") {
-                e
-            } else {
-                &a.expr
-            };
-            self.note(
-                format!("PromQL info: ignored histogram in {op} aggregation"),
-                about,
-            );
+            self.inform(format_args!("ignored histogram in {op} aggregation"));
         }
         let mut groups = BTreeMap::<Labels, Vector>::new();
         let texts = field.map(|_| hists.iter().map(|(m, h)| (m, hist::text(h))));
@@ -200,7 +191,7 @@ impl Eval<'_> {
                 }
             }
             if op == "quantile_over_time" && !series.is_empty() {
-                self.check_quantile(p, arg)
+                self.check_quantile(p)
             }
             let named = |labels: &Labels| labels.get("__name__").cloned();
             let first = series.keys().next().and_then(named).filter(|name| {
@@ -213,13 +204,7 @@ impl Eval<'_> {
             if let Some(name) = first
                 && series.values().any(|points| !points.is_empty())
             {
-                self.note(
-                    format!(
-                        "PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: {}",
-                        params::quote(name.as_bytes())
-                    ),
-                    range,
-                );
+                self.inform(format_args!("metric might not be a counter, name does not end in _total/_sum/_count/_bucket: {name:?}"));
             }
             let renamed = |mut labels: Labels| {
                 if self.log || !matches!(op, "first_over_time" | "last_over_time") {
@@ -252,13 +237,9 @@ impl Eval<'_> {
                 }
             }
             for name in counters {
-                self.note(
-                    format!(
-                        "PromQL warning: this native histogram metric is not a gauge: {}",
-                        params::quote(name.as_bytes())
-                    ),
-                    range,
-                );
+                self.warn(format_args!(
+                    "this native histogram metric is not a gauge: {name:?}"
+                ));
             }
             return Ok((result, kept));
         }

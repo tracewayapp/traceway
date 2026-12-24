@@ -100,14 +100,7 @@ fn string(attr: &Option<AnyValue>) -> Option<&String> {
     }
 }
 pub fn decode(data: &[u8], protobuf: bool, allow: &BTreeSet<String>) -> Result<Vec<Batch>> {
-    let fail = |e: &str| err(400, &format!("profiling: unmarshal otlp profiles: {e}"));
-    let schema = &crate::protowire::PROFILES;
-    let wire = if protobuf {
-        crate::protowire::check(schema, data).map_err(fail)?
-    } else {
-        crate::protojson::decode(schema, data, false).map_err(|e| err(400, &e))?
-    };
-    let request = Export::decode(&wire[..]).map_err(|_| fail(crate::protowire::DECODE))?;
+    let request: Export = ingest::otlp::decode(&ingest::schema::PROFILES_REQUEST, data, protobuf)?;
     let mut batches = vec![];
     let Some(d) = request.dictionary else {
         return Ok(batches);

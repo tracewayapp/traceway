@@ -7,8 +7,7 @@ mod syntax;
 mod template;
 mod windows;
 use super::*;
-pub use api::api;
-pub(super) use api::go_duration;
+pub use api::routes;
 use plan::{Field, Kind, LEVELS, UNKNOWN_SERVICE};
 use regex::Regex;
 use std::time::Instant;
@@ -731,34 +730,6 @@ fn placeholder(i: usize) -> String {
     format!("__logql_{i}__")
 }
 
-/// promql-parser's `parse_duration`, which panics on a number of seconds no `Duration` holds, up
-/// to the longest duration Go has.
-pub(super) fn parse_duration(raw: &str) -> std::result::Result<Duration, String> {
-    let invalid = || format!("not a valid duration string: {raw:?}");
-    if raw
-        .parse::<f64>()
-        .is_ok_and(|f| !(0. ..1.8e19).contains(&f))
-    {
-        return Err(invalid());
-    }
-    promql_parser::util::parse_duration(raw).and_then(|d| {
-        i64::try_from(d.as_nanos())
-            .map(|_| d)
-            .map_err(|_| invalid())
-    })
-}
-
-fn signed_duration(s: &str) -> Result<i64> {
-    let (negative, raw) = match s.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, s),
-    };
-    let ms = parse_duration(raw)
-        .map_err(|e| err(400, &format!("invalid offset {s}: {e}")))?
-        .as_millis() as i64;
-    Ok(if negative { -ms } else { ms })
-}
-
 static DASHBOARD_VARIABLE: std::sync::LazyLock<Regex> =
     std::sync::LazyLock::new(|| Regex::new(r"\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*").unwrap());
 
@@ -946,12 +917,10 @@ pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
         }
         let args = tail.captures(suffix).ok_or_else(invalid)?;
         rest = &suffix[args[0].len()..];
-        let range = parse_duration(&args[1])
-            .map_err(|_| err(400, &format!("invalid range {:?}", &args[1])))?
-            .as_millis() as i64;
-        if range <= 0 {
-            return Err(err(400, &format!("invalid range {:?}", &args[1])));
-        }
+        let range = units::duration(&args[1])
+            .map(|ns| ns / MS)
+            .filter(|ms| *ms > 0)
+            .ok_or_else(|| err(400, &format!("invalid range {:?}", &args[1])))?;
         let grouping = match (args.get(3), args.get(4)) {
             (Some(kind), Some(list)) => {
                 let mut labels: Vec<String> = vec![];
@@ -980,7 +949,10 @@ pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
             range,
             offset: args
                 .get(2)
-                .map(|s| signed_duration(s.as_str()))
+                .map(|offset| {
+                    let read = units::duration(offset.as_str()).map(|ns| ns / MS);
+                    read.ok_or_else(|| err(400, &format!("invalid offset {}", offset.as_str())))
+                })
                 .transpose()?
                 .unwrap_or(0),
             grouping,
@@ -1000,14 +972,16 @@ pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
             "a dashboard query can use $__interval, $__auto, $__rate_interval and $__range, and no other variable",
         ));
     }
-    super::promql::expression(&query).map_err(|e| match aggs.is_empty() {
-        true => err(400, &e),
+    let expr = parse_expr(&query).map_err(|e| match aggs.is_empty() {
+        true => e,
         false => err(
             400,
-            &format!("{e} (in the query with its range aggregations read as {query})"),
+            &format!(
+                "{} (in the query with its range aggregations read as {query})",
+                e.message()
+            ),
         ),
     })?;
-    let expr = parse_expr(&query)?;
     if !matches!(
         expr.value_type(),
         parser::value::ValueType::Vector | parser::value::ValueType::Scalar
@@ -1623,9 +1597,12 @@ pub fn validate_widget(query: &str) -> Result<()> {
     if query.len() > 16384 {
         return Err(validation("LogQL: the query is too long"));
     }
-    parse_metric(&expand(&expand_auto(query), 60000, 3600000), true)
-        .map(|_| ())
-        .map_err(|e| validation(&format!("LogQL: {}", e.message())))
+    parse_metric(
+        &super::variables::expand(&expand_auto(query), 60000, 3600000),
+        true,
+    )
+    .map(|_| ())
+    .map_err(|e| validation(&format!("LogQL: {}", e.message())))
 }
 
 /// Reads a timestamp the ways Loki does: nanoseconds since the epoch, seconds
@@ -1741,54 +1718,40 @@ impl Metadata<'_> {
         Ok(out)
     }
 
-    pub fn answer(&self, db: &telemetry::Connection, endpoint: &str) -> Result<Value> {
-        Ok(match endpoint {
-            "index/stats" => self.stats(db)?,
-            "detected_fields" => {
-                let mut fields = BTreeMap::<String, BTreeSet<String>>::new();
-                for line in self.sample(db, true)? {
-                    for (k, v) in &line.labels {
-                        if line.cat(k) != Cat::Stream && !reserved(k) {
-                            fields.entry(k.clone()).or_default().insert(v.clone());
-                        }
-                    }
+    fn fields(&self, db: &telemetry::Connection) -> Result<Value> {
+        let mut fields = BTreeMap::<String, BTreeSet<String>>::new();
+        for line in self.sample(db, true)? {
+            for (k, v) in &line.labels {
+                if line.cat(k) != Cat::Stream && !reserved(k) {
+                    fields.entry(k.clone()).or_default().insert(v.clone());
                 }
-                let fields: Vec<_> = fields
-                    .into_iter()
-                    .map(|(k, v)| json!({"label":k,"type":field_type(&v),"cardinality":v.len()}))
-                    .collect();
-                json!({"fields":fields,"limit":fields.len()})
             }
-            "series" => {
-                let set: BTreeSet<Labels> = self
-                    .sample(db, false)?
-                    .iter()
-                    .map(|l| l.of(Cat::Stream))
-                    .collect();
-                json!({"status":"success","data":set})
-            }
-            "labels" | "label" => {
-                let mut names = BTreeSet::new();
-                for line in self.sample(db, false)? {
-                    for k in line.labels.keys() {
-                        if line.cat(k) == Cat::Stream || k == "detected_level" {
-                            names.insert(k.clone());
-                        }
-                    }
-                }
-                json!({"status":"success","data":names})
-            }
-            _ => {
-                let name = endpoint.split('/').nth(1).unwrap_or_default();
-                let values: BTreeSet<String> = self
-                    .sample(db, false)?
-                    .into_iter()
-                    .filter_map(|mut l| l.labels.remove(name))
-                    .filter(|v| !v.is_empty())
-                    .collect();
-                json!({"status":"success","data":values})
-            }
-        })
+        }
+        let fields: Vec<_> = fields
+            .into_iter()
+            .map(|(k, v)| json!({"label":k,"type":field_type(&v),"cardinality":v.len()}))
+            .collect();
+        Ok(json!({"fields":fields,"limit":fields.len()}))
+    }
+
+    fn streams(&self, db: &telemetry::Connection) -> Result<BTreeSet<Labels>> {
+        let lines = self.sample(db, false)?;
+        Ok(lines.iter().map(|l| l.of(Cat::Stream)).collect())
+    }
+
+    fn labels(&self, db: &telemetry::Connection) -> Result<BTreeSet<String>> {
+        let mut names = BTreeSet::new();
+        for line in self.sample(db, false)? {
+            let shown = |k: &&String| line.cat(k) == Cat::Stream || *k == "detected_level";
+            names.extend(line.labels.keys().filter(shown).cloned());
+        }
+        Ok(names)
+    }
+
+    fn values(&self, db: &telemetry::Connection, name: &str) -> Result<BTreeSet<String>> {
+        let lines = self.sample(db, false)?;
+        let values = lines.into_iter().filter_map(|mut l| l.labels.remove(name));
+        Ok(values.filter(|v| !v.is_empty()).collect())
     }
 
     /// Estimates what a query over the selectors reads: its lines and their
@@ -1859,7 +1822,7 @@ impl Metadata<'_> {
 fn field_type(values: &BTreeSet<String>) -> &'static str {
     if values.iter().all(|v| v.parse::<i64>().is_ok()) {
         "int"
-    } else if values.iter().all(|v| parse::go_float(v).is_some()) {
+    } else if values.iter().all(|v| units::number(v).is_some()) {
         "float"
     } else if values.iter().all(|v| {
         matches!(
@@ -1878,7 +1841,7 @@ fn field_type(values: &BTreeSet<String>) -> &'static str {
         )
     }) {
         "boolean"
-    } else if values.iter().all(|v| parse_duration(v).is_ok()) {
+    } else if values.iter().all(|v| units::duration(v).is_some()) {
         "duration"
     } else {
         "string"

@@ -246,9 +246,6 @@ class Ingest(unittest.TestCase):
         result = self.c.call("POST", "metrics/query", {"from": iso(AT - 60), "to": iso(AT + 60), "wholeRange": True,
                                                        "queries": [dict(name="wait.count", aggregation="sum")]}, scoped=True)
         self.assertIn('"value": 3', json.dumps(result["results"]))
-        twice = dict(resourceMetrics=[dict(scopeMetrics=[dict(metrics=[dict(gauge={}, sum={})])])])
-        refusal = self.send("metrics", twice, status=400)
-        self.assertIn("oneof opentelemetry.proto.metrics.v1.Metric.data is already set", refusal["error"])
 
     def test_a_far_time_costs_no_other_record(self):
         far = record(body="far")

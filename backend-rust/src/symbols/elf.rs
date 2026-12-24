@@ -2,6 +2,8 @@
 //! its relocations and debug/dwarf's New) and Symbols, so a file Go refuses is refused with
 //! Go's words, and the build ID it reads.
 
+use std::io::Read;
+
 const EOF: &str = "EOF";
 const SHORT: &str = "unexpected EOF";
 
@@ -538,7 +540,13 @@ impl File<'_> {
             Reader::Nobits => return Err("unexpected read from SHT_NOBITS section".into()),
             Reader::Raw => return read(raw, size),
             Reader::Failed(e) => return Err(e),
-            Reader::Zlib => crate::profiles::zlib(stream, size),
+            Reader::Zlib => {
+                let mut out = vec![];
+                let read = flate2::read::ZlibDecoder::new(stream)
+                    .take(size)
+                    .read_to_end(&mut out);
+                (out, read.err().map(|e| e.to_string()))
+            }
             Reader::Zstd => zstd(stream, size),
         };
         if out.len() as u64 >= size {

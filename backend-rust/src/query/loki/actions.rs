@@ -1,5 +1,3 @@
-use crate::query::params::{quote, unicode};
-
 // The functions a Go template of line_format or label_format may call: text/template's own
 // and the ones the Go server registers.
 const FUNCTIONS: [&str; 91] = [
@@ -418,10 +416,8 @@ impl<'a> Lexer<'a> {
                             }
                             Some(' '..='~') => return self.emit(Item::Other),
                             Some(c) => {
-                                return self.fail(format!(
-                                    "unrecognized character in action: {}",
-                                    unicode(c)
-                                ));
+                                return self
+                                    .fail(format!("unrecognized character in action: {c:?}"));
                             }
                         }
                     }
@@ -449,7 +445,7 @@ impl<'a> Lexer<'a> {
                     }
                     self.backup();
                     if !self.at_terminator() {
-                        return self.fail(format!("bad character {}", unicode(c.unwrap_or(' '))));
+                        return self.fail(format!("bad character {:?}", c.unwrap_or(' ')));
                     }
                     return match &self.input[self.start..self.pos] {
                         "range" | "template" => self.emit(Item::Loop),
@@ -467,7 +463,7 @@ impl<'a> Lexer<'a> {
                     }
                     self.backup();
                     if !self.at_terminator() {
-                        return self.fail(format!("bad character {}", unicode(c.unwrap_or(' '))));
+                        return self.fail(format!("bad character {:?}", c.unwrap_or(' ')));
                     }
                     let _ = variable;
                     return self.emit(Item::Other);
@@ -490,13 +486,13 @@ impl<'a> Lexer<'a> {
                 State::Number => {
                     if !self.scan_number() {
                         let text = &self.input[self.start..self.pos];
-                        return self.fail(format!("bad number syntax: {}", quote(text.as_bytes())));
+                        return self.fail(format!("bad number syntax: {:?}", text));
                     }
                     if matches!(self.peek(), Some('+' | '-'))
                         && (!self.scan_number() || !self.input[..self.pos].ends_with('i'))
                     {
                         let text = &self.input[self.start..self.pos];
-                        return self.fail(format!("bad number syntax: {}", quote(text.as_bytes())));
+                        return self.fail(format!("bad number syntax: {:?}", text));
                     }
                     return self.emit(Item::Other);
                 }
@@ -538,8 +534,8 @@ pub(super) fn check(text: &str) -> std::result::Result<(), String> {
             Item::Loop => loops = true,
             Item::Identifier if !FUNCTIONS.contains(&value) => {
                 return Err(format!(
-                    "template: :{line}: function {} not defined",
-                    quote(value.as_bytes())
+                    "template: :{line}: function {:?} not defined",
+                    value
                 ));
             }
             Item::Error(message) => {

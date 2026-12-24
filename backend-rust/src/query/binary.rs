@@ -21,11 +21,10 @@ fn text(labels: &Labels) -> String {
             && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
     };
     let pairs = labels.iter().map(|(k, v)| {
-        let value = params::quote(v.as_bytes());
         if legacy(k) {
-            format!("{k}={value}")
+            format!("{k}={v:?}")
         } else {
-            format!("{}={value}", params::quote(k.as_bytes()))
+            format!("{k:?}={v:?}")
         }
     });
     format!("{{{}}}", pairs.collect::<Vec<_>>().join(", "))
@@ -166,7 +165,7 @@ pub(super) fn combine(
         let (l, r) = if flip { (y, &x) } else { (&x, y) };
         let Some((mut value, keep)) = apply(op, l, r)? else {
             dropped = Some(format!(
-                "PromQL info: incompatible sample types encountered for binary operator \"{op}\": {} {op} {}",
+                "incompatible sample types encountered for binary operator \"{op}\": {} {op} {}",
                 l.kind(),
                 r.kind()
             ));

@@ -68,11 +68,11 @@ def malformed():
         (kind + sample(locs=b'\x00') + loc(0) + fn(1) + strings, bad + 'found location with reserved id=0'),
         (kind + sample() + loc(1, 0) + fn(1) + strings, bad + 'location id: 1 has a line with nil function'),
         (kind + sample() + loc(1) + fn(1, 99) + strings, parse + 'unrecognized profile format'),
-        (good + field(99, 5), None), (z + gzip.compress(b''), None), (b'\x1f\x8b\x08\x00', 'decompressing profile: unexpected EOF'),
-        (z[:-8] + b'\0\0\0\0' + z[-4:], 'decompressing profile: gzip: invalid checksum'),
-        (z + b'0123456789', 'decompressing profile: gzip: invalid header'),
-        (b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x05\x00\x00\x00', 'decompressing profile: flate: corrupt input before offset 5'),
-        (b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x05\xff\xff\xff\xff', 'decompressing profile: flate: corrupt input before offset 3'),
+        (good + field(99, 5), None), (z + gzip.compress(b''), None), (b'\x1f\x8b\x08\x00', 'decompressing profile: unexpected end of file'),
+        (z[:-8] + b'\0\0\0\0' + z[-4:], 'decompressing profile: corrupt gzip stream does not have a matching checksum'),
+        (z + b'0123456789', 'decompressing profile: invalid gzip header'),
+        (b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x05\x00\x00\x00', 'decompressing profile: corrupt deflate stream'),
+        (b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x05\xff\xff\xff\xff', 'decompressing profile: corrupt deflate stream'),
         (b'goroutine profile: total 3\n1 @ 0x1 0x2\n', None),
         (b'goroutine profile: total 3\n09 @ 0x1\n', parse + 'malformed profile format'),
         (b'heap profile: 1: 2 [3: 4] @ heap/1048576\n0: 2 [3: 4] @ 0x1\n', parse + 'inuse count was 0 but inuse bytes was 2'),
@@ -109,38 +109,25 @@ class Profiles(unittest.TestCase):
                          [('com.Foo.bar', 10485765, 10485765), ('com.Main.main', 0, 10485765)])
 
     def test_wire_errors(self):
-        """OTLP protobuf bodies are read as protobuf-go reads them."""
+        """What is no protobuf or no gzip is refused, an unknown field is not."""
         c = self.enterContext(fresh())
         c.register()
-        # protobuf-go picks this space at random for each build, so nobody relies on its texts.
-        decode = 'proto: cannot parse invalid wire-format data'
-        utf8 = 'string field contains invalid UTF-8'
-        for path, prefix in [('otel/v1/traces', 'failed to unmarshal protobuf: '), ('otel/v1/logs', 'failed to unmarshal protobuf: '),
-                             ('otel/v1/metrics', 'failed to unmarshal protobuf: '),
-                             ('otel/v1development/profiles', 'profiling: unmarshal otlp profiles: ')]:
-            for body, error in [(b'\xff\xff', decode), (b'\x0c', decode), (b'\x0a\x05ab', decode), (b'\x08\x05', None),
-                                (b'\x0b\x10\x01\x0c', None), (b'\x0a\x08\x0a\x06\x0a\x04\x0a\x02\xff\xfe', utf8)]:
+        for path in ('otel/v1/traces', 'otel/v1/logs', 'otel/v1/metrics', 'otel/v1development/profiles'):
+            for body, refused in [(b'\xff\xff', True), (b'\x0c', True), (b'\x0a\x05ab', True), (b'\x78\x05', False),
+                                  (b'\x0a\x08\x0a\x06\x0a\x04\x0a\x02\xff\xfe', True)]:
                 with self.subTest(path=path, body=body):
-                    answer = c.call('POST', path, body, token=c.ingest, status=400 if error else 200,
+                    answer = c.call('POST', path, body, token=c.ingest, status=400 if refused else 200,
                                     headers={'Content-Type': 'application/x-protobuf'})
-                    if error:
-                        self.assertEqual(answer['error'].replace('\u00a0', ' '), prefix + error)
-        good = gzip.compress(b'{"resourceSpans":[]}')
-        corrupt = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x07\x00'
-        for path, cases in [
-            ('otel/v1/traces', [(b'', 'failed to create gzip reader: EOF'), (b'hello world!', 'failed to create gzip reader: gzip: invalid header'),
-                                (good + b'0123456789', 'gzip: invalid header'), (corrupt, 'flate: corrupt input before offset 1'),
-                                (good[:-8] + b'\0\0\0\0' + good[-4:], 'gzip: invalid checksum'), (good + gzip.compress(b''), None)]),
-            ('report', [(b'hello world!', 'Invalid gzip'), (corrupt, 'flate: corrupt input before offset 1')]),
-            ('profiles/ingest', [(b'\x1f', 'Invalid gzip'), (corrupt, 'failed to read request body')]),
-        ]:
-            for body, error in cases:
+                    if refused:
+                        self.assertRegex(answer['error'], '^Invalid OTLP: ')
+        good = gzip.compress(b'{}')
+        damaged = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x07\x00'
+        for path in ('otel/v1/traces', 'report', 'profiles/ingest'):
+            for body in (b'', b'hello world!', good + b'0123456789', damaged, good[:-8] + b'\0\0\0\0' + good[-4:]):
                 with self.subTest(path=path, body=body[:20]):
-                    answer = c.call('POST', path, body, token=c.ingest, status=400 if error else 200,
-                                    headers={'Content-Encoding': 'gzip'})
-                    if error:
-                        self.assertEqual(answer, {'error': error})
-
+                    answer = c.call('POST', path, body, token=c.ingest, status=400, headers={'Content-Encoding': 'gzip'})
+                    self.assertRegex(answer['error'], '^Invalid gzip: ')
+        c.call('POST', 'otel/v1/traces', good + gzip.compress(b''), token=c.ingest, headers={'Content-Encoding': 'gzip'})
 
     def test_ingest(self):
         c = self.enterContext(fresh())

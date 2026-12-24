@@ -3,10 +3,16 @@ use parser::ast::ExtensionExpr;
 use promql_parser::label::{MatchOp, Matchers};
 use std::sync::{Arc, LazyLock};
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Extended {
     pub selector: parser::MatrixSelector,
     pub smooth: bool,
+}
+
+impl std::fmt::Debug for Extended {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} {}", self.selector, self.name())
+    }
 }
 
 impl ExtensionExpr for Extended {
@@ -113,10 +119,6 @@ impl Restore {
     }
 }
 
-/// Go reads `offset nan` as i64::MIN nanoseconds, which promql-parser cannot hold; this offset,
-/// a century and a millisecond back, selects as little and marks where Go's text is printed.
-pub const NAN_OFFSET_MS: u64 = 3_153_600_000_001;
-
 pub fn parse(input: &str) -> Result<Expr> {
     // The Rust parser lacks extended selectors. Keep its type checking by attaching
     // the modifiers in source order after parsing. Skip comments, strings and subqueries.
@@ -137,21 +139,16 @@ pub fn parse(input: &str) -> Result<Expr> {
             }));
         }
     }
-    // Go converts a NaN offset to the smallest time.Duration; promql-parser panics on it.
+    // promql-parser panics on it.
     static NAN_OFFSET: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
-            r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|#[^\n]*|(?i:\boffset\s+[+-]?nan\b)"#,
+            r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|#[^\n]*|(?i:\b(offset)\s+[+-]?nan\b)"#,
         )
         .unwrap()
     });
-    let clean = NAN_OFFSET.replace_all(&clean, |c: &regex::Captures| {
-        let text = &c[0];
-        if text.to_ascii_lowercase().starts_with("offset") {
-            "offset -36500d1ms".to_owned()
-        } else {
-            text.to_owned()
-        }
-    });
+    if NAN_OFFSET.captures_iter(&clean).any(|c| c.get(1).is_some()) {
+        return Err(err(400, "an offset must be a duration"));
+    }
     // promql-parser refuses or misreads regular expressions that Go and Rust read differently.
     static PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
@@ -164,7 +161,11 @@ pub fn parse(input: &str) -> Result<Expr> {
         let Some(op) = c.get(1) else {
             return c[0].to_owned();
         };
-        patterns.push(String::from_utf8_lossy(&promql::unquote(&c[2])).into_owned());
+        // An escape that cannot be read is refused by the parser, which gets the literal as it is.
+        let Ok(pattern) = promql_parser::util::unquote_string(&c[2]) else {
+            return c[0].to_owned();
+        };
+        patterns.push(pattern);
         format!("{}\"{}\"", op.as_str(), patterns.len() - 1)
     });
     let mut expr = parser::parse(&clean).map_err(|e| err(400, &e))?;

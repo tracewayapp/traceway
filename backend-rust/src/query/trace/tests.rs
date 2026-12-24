@@ -699,7 +699,7 @@ fn traceql_values() {
         let key: Vec<String> = series
             .prom_labels()
             .iter()
-            .map(|(name, value)| format!("{name}={}", go_quote(value)))
+            .map(|(name, value)| format!("{name}={:?}", value))
             .collect();
         let key = format!("{{{}}}", key.join(", "));
         assert!(!display.contains(&key), "duplicate widget key {key}");

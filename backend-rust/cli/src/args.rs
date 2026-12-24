@@ -3,7 +3,7 @@ use chrono::DateTime;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(version = "dev", about = "Traceway observability CLI")]
+#[command(version = crate::VERSION, about = "Traceway observability CLI")]
 pub struct Args {
     #[arg(long, global = true)]
     pub profile: Option<String>,

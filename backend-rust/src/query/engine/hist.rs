@@ -400,39 +400,32 @@ impl Eval<'_> {
         let (floats, mut hists) = self.both(expr, t)?;
         let mut result = vec![];
         if op == "histogram_quantile" {
-            self.check_quantile(params[0], &args[0]);
+            self.check_quantile(params[0]);
         }
         if matches!(op, "histogram_quantile" | "histogram_fraction") {
             let mut found = BTreeMap::<Labels, classic::Buckets>::new();
             for (mut m, x) in floats {
                 let le = m.remove("le").unwrap_or_default();
-                match params::float(&le).filter(|le| !le.is_nan()) {
+                match units::number(&le).filter(|le| !le.is_nan()) {
                     Some(le) => found.entry(m).or_default().push((le, x)),
-                    None => self.note(
-                        format!(
-                            "PromQL warning: bucket label \"le\" is missing or has a malformed value of {}",
-                            params::quote(le.as_bytes())
-                        ),
-                        expr,
-                    ),
+                    None => self.warn(format_args!(
+                        "bucket label \"le\" is missing or has a malformed value of {le:?}"
+                    )),
                 }
             }
             hists.retain(|m, _| {
                 let twice = found.remove(m).is_some();
                 if twice {
-                    self.note(
-                        "PromQL warning: vector contains a mix of classic and native histograms",
-                        expr,
-                    );
+                    self.warn("vector contains a mix of classic and native histograms");
                 }
                 !twice
             });
             for (mut m, buckets) in found {
                 m.remove("__name__");
                 let x = if op == "histogram_quantile" {
-                    let (x, forced) = classic::quantile(params[0], buckets);
-                    if let Some(forced) = forced {
-                        self.forced(forced, t, expr)
+                    let (x, corrected) = classic::quantile(params[0], buckets);
+                    if let Some(corrected) = corrected {
+                        self.corrected(corrected, t)
                     }
                     x
                 } else {

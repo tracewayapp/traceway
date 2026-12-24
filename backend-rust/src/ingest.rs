@@ -1,4 +1,6 @@
+pub mod otlp;
 mod receive;
+pub mod schema;
 
 use super::*;
 use opentelemetry_proto::tonic::{
@@ -24,18 +26,12 @@ fn plain(mut answer: Response, protobuf: bool) -> Response {
     answer
 }
 fn decode<T: prost::Message + Default>(data: &[u8], c: &Received) -> Result<T> {
-    let (schema, hex_ids) = match c.signal {
-        Signal::Traces => (&protowire::TRACES, true),
-        Signal::Logs => (&protowire::LOGS, true),
-        _ => (&protowire::METRICS, false),
+    let message = match c.signal {
+        Signal::Traces => &schema::TRACES_REQUEST,
+        Signal::Logs => &schema::LOGS_REQUEST,
+        _ => &schema::METRICS_REQUEST,
     };
-    let fail = |e: &str| err(400, &format!("failed to unmarshal protobuf: {e}"));
-    let wire = if c.protobuf {
-        protowire::check(schema, data).map_err(fail)?
-    } else {
-        protojson::decode(schema, data, hex_ids).map_err(|e| err(400, &e))?
-    };
-    T::decode(&wire[..]).map_err(|_| fail(protowire::DECODE))
+    otlp::decode(message, data, c.protobuf)
 }
 /// The project a telemetry token belongs to.
 #[derive(Clone)]
@@ -97,15 +93,10 @@ pub fn export(app: &App, c: &Received) -> Result<Response> {
     let gunzip = Instant::now();
     let expanded;
     let data = if c.gzip {
-        expanded = match profiles::gunzip(&c.body, limit) {
+        expanded = match compression::gunzip(&c.body, limit) {
             Ok(Some(data)) => data,
             Ok(None) => return oversized(),
-            Err((true, _)) if native => return Err(err(400, "Invalid gzip")),
-            Err((true, e)) => return Err(err(400, &format!("failed to create gzip reader: {e}"))),
-            Err(_) if c.signal == Signal::Pprof => {
-                return Err(err(400, "failed to read request body"));
-            }
-            Err((false, e)) => return Err(err(400, &e)),
+            Err(e) => return Err(err(400, &format!("Invalid gzip: {e}"))),
         };
         if native {
             monitoring::request_attr("ingest.body.decoded_bytes", &expanded.len().to_string());

@@ -15,7 +15,7 @@ mod value;
 #[cfg(test)]
 mod tests;
 
-use crate::query::loki::go_duration;
+use crate::query::units::duration_text;
 use chrono::{DateTime, TimeDelta, Utc};
 use compare::*;
 use eval::*;
@@ -36,7 +36,6 @@ use std::time::{Duration, Instant};
 
 pub use ast::*;
 pub use eval::{Bound, Selected};
-pub(in crate::query) use lex::go_time_duration;
 pub use metrics::{Label, Metrics, MetricsRequest, MetricsResult};
 pub use parse::parse;
 pub use plan::*;
@@ -150,7 +149,7 @@ impl Ctx {
                 kind: ErrorType::Timeout,
                 message: format!(
                     "the query timed out after {}; shorten the range or add conditions",
-                    go_duration(QUERY_TIMEOUT.as_nanos() as i64)
+                    duration_text(QUERY_TIMEOUT.as_nanos() as i64)
                 ),
             });
         }

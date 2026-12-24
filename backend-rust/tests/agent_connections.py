@@ -60,7 +60,7 @@ class Connections(unittest.TestCase):
         self.assertEqual(self.c.call("GET", PATH + "?projectId=" + self.c.project), [])
         self.c.call("GET", PATH, token="", status=401)
         self.c.call("GET", PATH, token="invalid", status=401)
-        self.c.call("DELETE", PATH, status=404)
+        self.c.call("DELETE", PATH, status=405)
         self.c.call("POST", "login", REGISTRATION, token="")
         self.assertEqual(self.c.call("GET", PATH), [])
 

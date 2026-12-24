@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 use session::*;
 use std::io::{self, IsTerminal};
 
+const VERSION: &str = "dev";
+
 #[derive(Debug)]
 struct Failure {
     code: i32,
@@ -419,7 +421,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
         return op.run::<WRITE>(args);
     }
     if matches!(args.cmd, Cmd::Version) {
-        return Ok(json!({"version":"dev"}));
+        return Ok(json!({"version": VERSION}));
     }
     match &args.cmd {
         Cmd::Sre { action } => action.check()?,
@@ -858,7 +860,7 @@ fn render<const WRITE: bool>(mut result: Value, args: &Args) {
             }
         }
         "table" => tables::print::<WRITE>(&args.cmd, &result),
-        _ => println!("{}", mcp::marshal(&result)),
+        _ => println!("{result}"),
     }
 }
 fn read_only(action: &'static str) -> clap::Command {
@@ -975,7 +977,7 @@ pub fn run<const WRITE: bool>() {
     }
     let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     if matches!(args.cmd, Cmd::Mcp) {
-        if let Err(e) = mcp::stdio(WRITE, &args) {
+        if let Err(e) = mcp::stdio::run(WRITE, &args) {
             eprintln!("{}", e.message);
             std::process::exit(e.code)
         }

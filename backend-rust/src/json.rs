@@ -21,8 +21,15 @@ where
 /// has no way to write half of one, so what cannot be text becomes U+FFFD instead of costing the
 /// whole upload.
 pub fn from_client<T: DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
-    serde_json::from_slice(data).or_else(|error| match repaired(data) {
-        Some(repaired) => serde_json::from_slice(&repaired),
+    repairing(data, |data| serde_json::from_slice(data))
+}
+
+pub fn repairing<T>(
+    data: &[u8],
+    read: impl Fn(&[u8]) -> serde_json::Result<T>,
+) -> serde_json::Result<T> {
+    read(data).or_else(|error| match repaired(data) {
+        Some(repaired) => read(&repaired),
         None => Err(error),
     })
 }

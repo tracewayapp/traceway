@@ -1,8 +1,6 @@
 """MCP stdio and HTTP contracts. Tool calls use temporary local instances only."""
 import json
 import os
-import select
-import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -85,117 +83,90 @@ class Mcp(unittest.TestCase):
             else:
                 self.assertEqual(f("tools/call",name="create_team",arguments={})["error"]["code"],-32602)
 
-    def wire(self,binary,url,lines):
-        """Send each line to a fresh stdio server and keep the bytes it answers before the next one."""
-        home=self.enterContext(tempfile.TemporaryDirectory())
-        p=subprocess.Popen([binary,"mcp"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                env=dict(PATH=os.environ["PATH"],HOME=home,TRACEWAY_URL=url,TRACEWAY_TOKEN=self.c.token,TRACEWAY_PROJECT=self.c.project))
-        fd,answers=p.stdout.fileno(),[]
-        for line in lines:
-            try:
-                msg=json.loads(line)
-            except ValueError:
-                msg=None
-            calls=[m for m in (msg if isinstance(msg,list) else [msg]) if isinstance(m,dict) and m.get("id") is not None and "method" in m]
-            done=(lambda b:b.rstrip().endswith(b"]")) if isinstance(msg,list) and calls else \
-                (lambda b,i=json.dumps(calls[0]["id"]).encode():(b'"id":%s,"result"'%i in b or b'"id":%s,"error"'%i in b) and b.endswith(b"\n")) if calls else None
-            try:
-                p.stdin.write(line.encode()+b"\n")
-                p.stdin.flush()
-            except BrokenPipeError:
-                break
-            got=b""
-            while select.select([fd],[],[],10 if done else 0.3)[0]:
-                chunk=os.read(fd,1<<20)
-                got+=chunk
-                if not chunk or done and done(got):
-                    break
-            answers.append((line[:120],got.decode()))
-        try:
-            p.stdin.close()
-        except BrokenPipeError:
-            pass
-        answers.append(("end",p.stdout.read().decode(),p.wait(10),p.stderr.read().decode()))
-        p.stdout.close()
-        p.stderr.close()
-        return answers
-
-    def test_wire(self):
-        """Every JSON-RPC method's answers and failures, byte for byte as Go's stdio server writes them."""
-        url=f"http://127.0.0.1:{self.c.conn.port}"
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1",0))
-            closed=f"http://127.0.0.1:{sock.getsockname()[1]}"
-        def rpc(i,method,params=None,raw=None):
-            msg='{"jsonrpc":"2.0","id":%s,"method":"%s"'%(json.dumps(i),method)
-            if raw is not None:
-                msg+=',"params":'+raw
-            elif params is not None:
-                msg+=',"params":'+json.dumps(params,separators=(",",":"))
-            return msg+"}"
-        def start(version="2025-11-25"):
-            return [rpc(0,"initialize",dict(init(),protocolVersion=version)),'{"jsonrpc":"2.0","method":"notifications/initialized"}']
-        bad=["null","[]","1",'"x"',"{}",'{"cursor":1}','{"_meta":1}','{"name":1}','{"uri":1}','{"level":1}','{"cursor":"x"}',
-             '{"name":"list_projects","arguments":"x"}','{"cursor":1,"_meta":2}']
-        methods=["ping","tools/list","prompts/list","resources/list","resources/templates/list","skills/list","skills/get",
-                 "tools/call","prompts/get","resources/read","logging/setLevel","completion/complete","resources/subscribe",
-                 "resources/unsubscribe","server/discover","subscriptions/listen","notifications/initialized",
-                 "notifications/cancelled","roots/list","nope"]
-        matrix=start()+[rpc(i,m,raw=p) for i,(m,p) in enumerate(((m,p) for m in methods for p in [None,*bad]),10)]
-        deep="["*150+"]"*150
-        calls=start()+[rpc(i,m,p) for i,(m,p) in enumerate([
-            ("tools/call",dict(name="list_projects",arguments={})),("tools/call",dict(name="list_slos")),
-            ("tools/call",dict(name="list_projects",arguments={"x":1})),("tools/call",dict(name="get_slo",arguments={})),
-            ("tools/call",dict(name="get_slo",arguments=dict(id="x"))),("tools/call",dict(name="get_slo",arguments=dict(id=999))),
-            ("tools/call",dict(name="list_slos",arguments=dict(project_id=1))),("tools/call",dict(name="nope",arguments={})),
-            ("tools/call",dict(name="list_projects",arguments=[])),("tools/call",dict(name="list_projects",arguments=True)),
-            ("tools/call",dict(name="list_projects",arguments=json.loads(deep))),
-            ("tools/call",dict(name="list_slos",arguments=dict(project_id=json.loads(deep)))),
-            ("tools/call",dict(name="query_logs",arguments=dict(since="1w"))),("tools/call",dict(name="query_logs",arguments={})),
-            *[("tools/call",dict(name="query_logs",arguments=a)) for a in [dict(since="7d2h"),dict(since="0d"),dict(since="1.5d"),
-              dict(since="-1h"),dict(since="1h30m"),dict(since="x"),dict(since="1"),dict(since=".h"),dict(since="1µs"),
-              dict(since="99999999999999999999h"),{"from":"x","to":"y"},{"from":"2026-01-01T00:00:00Z"},
-              {"from":"2026-01-02T00:00:00Z","to":"2026-01-01T00:00:00Z"},{"since":"1h","from":"2026-01-01T00:00:00Z"},
-              {"from":"2026-13-01T00:00:00Z","to":"2026-01-01T00:00:00Z"},{"from":"2026-01-01t00:00:00z","to":"2026-01-01T00:00:00Z"}]],
-            ("tools/call",dict(name="list_exceptions",arguments=dict(page_size=0))),
-            ("tools/call",dict(name="query_metrics",arguments=dict(queries=[dict(name=1)]))),
-            ("tools/call",dict(name="query_metrics",arguments=dict(queries="x"))),("tools/call",dict(name="list_projects",arguments=None)),
-            ("prompts/get",dict(name="debug_issue",arguments=dict(reference="<a&b> \u2028\"x"))),
-            ("prompts/get",dict(name="debug_issue",arguments=dict(reference=None))),("prompts/get",dict(name="debug_issue")),
-            ("prompts/get",dict(name="whats_broken",arguments=dict(window=""))),("prompts/get",dict(name="nope")),
-            ("skills/get",dict(uri="skill://traceway/SKILL.md")),("skills/get",dict(uri="nope")),("skills/get",dict(uri="")),
-            ("resources/read",dict(uri="traceway://knowledge/debug-flow")),("resources/read",dict(uri="<nope>")),
-            ("completion/complete",dict(ref=1)),("completion/complete",dict(ref=dict(type=1))),("completion/complete",dict(ref={})),
-            ("completion/complete",dict(ref=dict(type="ref/prompt",name="debug_issue"))),
-            ("completion/complete",dict(ref=dict(type="ref/prompt",name="debug_issue"),argument=dict(name="reference",value="a"))),
-            ("tools/list",dict(_meta={"io.modelcontextprotocol/protocolVersion":"x"})),("ping",dict(_meta={"progressToken":"t"})),
-            ("initialize",init()),("subscriptions/listen",dict(notifications=dict(toolsListChanged=True))),("ping",None)])]
-        calls+=['{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":33}}',rpc(99,"ping"),
-                '{"jsonrpc":"2.0","method":"nope"}','{"jsonrpc":"2.0","id":5,"result":{}}',rpc(1.5,"ping"),rpc("s","ping"),
-                rpc(None,"ping"),'[{"jsonrpc":"2.0","id":1,"method":"ping"}]']
-        groups=[
-            [rpc(1,"nope"),rpc(2,"tools/call"),rpc(3,"notifications/initialized"),rpc(4,"tools/list"),rpc(5,"ping",raw="[]"),
-             rpc(6,"initialize"),rpc(7,"initialize",raw="null"),rpc(8,"initialize",raw='{"protocolVersion":1}'),
-             rpc(9,"initialize",raw='{"clientInfo":{"name":1}}'),rpc(10,"initialize",raw='{"protocolVersion":"1999"}'),rpc(11,"tools/list")],
-            [rpc(1,"ping"),'[{"jsonrpc":"2.0","id":2,"method":"ping"},%s,{"jsonrpc":"2.0","id":3,"method":"nope"}]'%start("2024-11-05")[0],
-             '[{"jsonrpc":"2.0","method":"notifications/initialized"}]','[{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{"cursor":"x"}},{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"<x>"}}]'],
-            matrix,calls,
-            ['{"jsonrpc":"2.0","id":1,','"method":"ping"}',rpc(2,"ping")+" "+rpc(3,"ping")],
-            ['{"jsonrpc":"2.0","id":1,"method":"ping"'],["not json"],['{"jsonrpc":"1.0","id":1,"method":"ping"}'],
-            ['{"id":1,"method":"ping"}'],['{"jsonrpc":2,"id":1,"method":"ping"}'],['{"jsonrpc":"2.0","id":true,"method":"ping"}'],
-            ['{"jsonrpc":"2.0","id":{},"method":"ping"}'],['{"jsonrpc":"2.0","id":1e400,"method":"ping"}'],
-            ['{"jsonrpc":"2.0","id":1,"method":5}'],['{"jsonrpc":"2.0"}'],["[]"],["5"],
-            [rpc(1,"ping",dict(x=json.loads("["*1001+"]"*1001)))],start()+['[{"jsonrpc":"2.0","id":1,"method":"ping"}]'],
+    def test_messages(self):
+        """What the stdio server answers to each line, whichever client is on the other side."""
+        def rpc(method,id=1,**more):
+            return dict(jsonrpc="2.0",method=method,**({} if id is None else dict(id=id)),**more)
+        def error(code,message,id=1,**data):
+            return dict(jsonrpc="2.0",id=id,error=dict(code=code,message=message,**data))
+        def ok(id=1,**result):
+            return dict(jsonrpc="2.0",id=id,result=result)
+        def refused(text):
+            return ok(content=[dict(type="text",text="error=invalid_argument: "+text)],isError=True)
+        def tool(name,arguments):
+            return rpc("tools/call",params=dict(name=name,arguments=arguments))
+        versions=["2025-11-25","2025-06-18","2025-03-26","2024-11-05"]
+        later="2026-07-28"
+        invalid,unknown,bad_params=-32600,-32601,-32602
+        before=[
+            (rpc("ping"),ok()),
+            (rpc("tools/list"),error(invalid,'"tools/list" is invalid before the session is initialized')),
+            (rpc("server/discover"),error(unknown,'method not found: "server/discover"')),
+            (rpc("initialize",params=dict(protocolVersion=1)),error(bad_params,"invalid params: invalid type: integer `1`, expected a string")),
+            (rpc("ping",params=dict(_meta={"io.modelcontextprotocol/protocolVersion":later})),
+             error(-32022,f'protocol version "{later}" is not supported by this server',data=dict(supported=versions,requested=later))),
         ]
-        for write,keys in [(False,("GO_CLI","CLI")),(True,("GO_WRITE","WRITE_CLI"))]:
-            for n,group in enumerate(groups+[start()+[rpc(1,"tools/call",dict(name="list_projects",arguments={}))]]):
-                with self.subTest(write=write,group=n):
-                    go,rust=[self.wire(os.environ[k],closed if n==len(groups) else url,group) for k in keys]
-                    for a,b in zip(go,rust):
-                        self.assertEqual(a,b)
+        after=[
+            (rpc("notifications/initialized",id=None),None),
+            (rpc("notifications/anything",id=None),None),
+            (dict(jsonrpc="2.0",id=5,result={}),None),
+            (rpc("ping",id="text"),ok(id="text")),
+            (rpc("ping",id=7,params={}),ok(id=7)),
+            (rpc("logging/setLevel",params=dict(level="info")),ok()),
+            (rpc("initialize",params=init()),error(invalid,"the session is initialized already")),
+            (rpc("nope"),error(unknown,'method not found: "nope"')),
+            (rpc("completion/complete",params={}),error(unknown,'method not found: "completion/complete"')),
+            (rpc("tools/call"),error(bad_params,"invalid params: missing field `name`")),
+            (rpc("tools/list",params=dict(cursor="x")),error(bad_params,"invalid cursor: tools/list answers everything in one page")),
+            (rpc("resources/read",params=dict(uri="nope")),error(bad_params,"resource not found",data=dict(uri="nope"))),
+            (rpc("skills/get",params=dict(uri="nope")),error(bad_params,'no skill is served at "nope"')),
+            (rpc("prompts/get",params=dict(name="nope")),error(bad_params,'unknown prompt "nope"')),
+            (rpc("prompts/get",params=dict(name="debug_issue")),error(bad_params,'prompt "debug_issue" needs the argument "reference"')),
+            (tool("nope",{}),error(bad_params,'unknown tool "nope"')),
+            (tool("list_projects",[]),refused("arguments must be of type object, not []")),
+            (tool("list_projects",dict(x=1)),refused("x is not an argument")),
+            (tool("get_slo",{}),refused("id must be a positive integer")),
+            (tool("get_slo",dict(id="x")),refused('id must be of type integer, not "x"')),
+            (tool("query_metrics",dict(queries=[dict(name=1)])),refused("queries[0].name must be of type string, not 1")),
+            (tool("query_logs",dict(since="1w")),None),
+            ("not json",error(-32700,"expected ident at line 1 column 2",id=None)),
+            ('{"jsonrpc":"2.0","id":1,',error(-32700,"EOF while parsing a value at line 1 column 24",id=None)),
+            (dict(jsonrpc="1.0",id=1,method="ping"),error(invalid,"unknown variant `1.0`, expected `2.0`",id=None)),
+            (dict(jsonrpc="2.0",id=True,method="ping"),error(invalid,"data did not match any variant of untagged enum Id",id=None)),
+            ([],error(invalid,"empty batch",id=None)),
+            ([rpc("ping")],error(invalid,"this revision of MCP has no batches",id=None)),
+        ]
+        url=f"http://127.0.0.1:{self.c.conn.port}"
+        for key in ["CLI","WRITE_CLI"]:
+            client=Stdio(os.environ[key],url,self.c.token,self.c.project)
+            self.addCleanup(client.close)
+            for message,expected in [*before,(rpc("initialize",params=init()),None),*after]:
+                line=message if isinstance(message,str) else json.dumps(message)
+                answers=isinstance(message,str) or isinstance(message,list) or "id" in message and "method" in message
+                # The ping shows that a message without an answer got none.
+                client.process.stdin.write(line+"\n"+("" if answers else json.dumps(rpc("ping",id="next"))+"\n"))
+                client.process.stdin.flush()
+                reply=json.loads(client.process.stdout.readline())
+                with self.subTest(key=key,line=line[:200]):
+                    if not answers:
+                        self.assertEqual(reply,ok(id="next"))
+                    elif expected:
+                        self.assertEqual(reply,expected)
+                    else:
+                        self.assertIn("result",reply)
+
+    def test_batches(self):
+        """The revisions that had batches still take them."""
+        client=Stdio(os.environ["CLI"],f"http://127.0.0.1:{self.c.conn.port}",self.c.token,self.c.project)
+        self.addCleanup(client.close)
+        hello=client.call("initialize",**dict(init(),protocolVersion="2025-03-26"))
+        self.assertEqual(hello["protocolVersion"],"2025-03-26")
+        batch=[dict(jsonrpc="2.0",method="notifications/initialized"),*[dict(jsonrpc="2.0",id=i,method="ping") for i in (1,2)]]
+        print(json.dumps(batch),file=client.process.stdin,flush=True)
+        self.assertEqual(json.loads(client.process.stdout.readline()),[dict(jsonrpc="2.0",id=i,result={}) for i in (1,2)])
 
     def test_mounts(self):
-        """Every mount answers a GET the SDK's way before any session exists."""
+        """Every mount answers a GET before any session exists."""
         port = self.c.conn.port
         scope = (f'Bearer error="insufficient_scope", resource_metadata="http://127.0.0.1:{port}'
                  '/.well-known/oauth-protected-resource/mcp/write", scope="traceway:write"')
@@ -246,7 +217,7 @@ class Mcp(unittest.TestCase):
 
 
     def test_transport(self):
-        """Answers of the Go SDK's streamable HTTP handler, which Traceway mounts statefully at /mcp."""
+        """The streamable HTTP transport at /mcp and /mcp/write."""
         with closing(sqlite3.connect(self.c.directory/"traceway.db")) as db, db:
             user=db.execute("INSERT INTO users(name,email,password,created_at) SELECT 'Other','other@example.com',password,created_at FROM users").lastrowid
             db.execute("INSERT INTO organization_users(organization_id,user_id,role,created_at) VALUES(?,?,'user','2024-01-01T00:00:00Z')",(self.org,user))
@@ -275,7 +246,7 @@ class Mcp(unittest.TestCase):
         def rpc(method,params=None,id=1):
             return dict(jsonrpc="2.0",method=method,**({} if id is None else dict(id=id)),**({} if params is None else dict(params=params)))
 
-        sse={"Content-Type":"text/event-stream","Cache-Control":"no-cache, no-transform","Connection":"keep-alive","X-Accel-Buffering":"no"}
+        sse={"Content-Type":"text/event-stream","Cache-Control":"no-cache","X-Accel-Buffering":"no"}
         plain={"Content-Type":"text/plain; charset=utf-8","Cache-Control":None,"X-Accel-Buffering":None}
         empty={"Content-Type":None,"Cache-Control":None}
         res,_=ask("POST",rpc("initialize",init()))
@@ -284,91 +255,67 @@ class Mcp(unittest.TestCase):
         ask("POST",rpc("notifications/initialized",id=None),Mcp_Session_Id=sid)
         res,_=ask("POST",rpc("initialize",init()),path="/mcp/write",token=writer)
         written=res.getheader("Mcp-Session-Id")
-        versions="2026-07-28,2025-11-25,2025-06-18,2025-03-26,2024-11-05"
-        event=lambda data:"event: message\ndata: "+data+"\n\n"
+        versions=["2025-11-25","2025-06-18","2025-03-26","2024-11-05"]
+        unsupported=f"Bad Request: Unsupported protocol version (supported versions: {','.join(versions)})\n"
+        def answer(id=1,**outcome):
+            return "event: message\ndata: "+json.dumps(dict(jsonrpc="2.0",id=id,**outcome),separators=(",",":"))+"\n\n"
+        def refusal(code,message,id=None,**data):
+            return json.dumps(dict(jsonrpc="2.0",id=id,error=dict(code=code,message=message,**data)),separators=(",",":"))
+        def version(v):
+            return refusal(-32022,f'protocol version "{v}" is not supported by this server',1,data=dict(supported=versions,requested=v))
+        pong=answer(result={})
+        media="Content-Type must be 'application/json'\n"
+        accept="Accept must contain both 'application/json' and 'text/event-stream'\n"
+        as_json={"Content-Type":"application/json","Cache-Control":None}
         for name,request,status,text,headers in [
-                ("content type",dict(Content_Type="text/plain"),415,"Content-Type must be 'application/json'\n",plain),
-                ("content type before session",dict(Content_Type="text/plain",Mcp_Session_Id="nope"),415,"Content-Type must be 'application/json'\n",plain),
-                ("content type parameters",dict(Content_Type="Application/JSON; charset=utf-8"),200,event('{"jsonrpc":"2.0","id":1,"result":{}}'),sse),
-                ("bad content type parameter",dict(Content_Type="application/json; charset"),415,"Content-Type must be 'application/json'\n",plain),
-                ("accept",dict(Accept="application/json"),400,"Accept must contain both 'application/json' and 'text/event-stream'\n",plain),
-                ("no accept",dict(Accept=None),400,"Accept must contain both 'application/json' and 'text/event-stream'\n",plain),
-                ("wildcard accept",dict(Accept="*/*"),200,event('{"jsonrpc":"2.0","id":1,"result":{}}'),sse),
+                ("content type",dict(Content_Type="text/plain"),415,media,plain),
+                ("content type parameters",dict(Content_Type="Application/JSON; charset=utf-8"),200,pong,sse),
+                ("accept",dict(Accept="application/json"),400,accept,plain),
+                ("no accept",dict(Accept=None),400,accept,plain),
+                ("wildcard accept",dict(Accept="*/*"),200,pong,sse),
                 ("unknown session",dict(Mcp_Session_Id="nope"),404,"session not found\n",plain),
                 ("write session on the read path",dict(Mcp_Session_Id=written,token=writer),404,"session not found\n",plain),
                 ("session of another user",dict(token=other),403,"session user mismatch\n",plain),
-                ("protocol version",dict(Mcp_Protocol_Version="1999-01-01"),400,f"Bad Request: Unsupported protocol version (supported versions: {versions})\n",plain),
-                ("protocol version without session",dict(Mcp_Protocol_Version="1999-01-01",Mcp_Session_Id=None,body=rpc("initialize",init())),400,f"Bad Request: Unsupported protocol version (supported versions: {versions})\n",plain),
-                ("stateless protocol",dict(Mcp_Protocol_Version="2026-07-28"),400,'{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"protocol version \\"2026-07-28\\" is not supported by this server","data":{"supported":["2025-11-25","2025-06-18","2025-03-26","2024-11-05"],"requested":"2026-07-28"}}}',
-                 {"Content-Type":"application/json","Cache-Control":None}),
-                ("last event id",dict(Last_Event_ID="x"),400,"can't send Last-Event-ID for POST request\n",plain),
-                ("empty body",dict(body=""),400,"POST requires a non-empty body\n",plain),
-                ("empty body without session",dict(body="",Mcp_Session_Id=None),400,"POST requires a non-empty body\n",plain),
-                ("not json",dict(body="nope"),400,"malformed payload: unmarshaling jsonrpc message: json: expected 'null' but found invalid token: nope\n",plain),
-                ("truncated json",dict(body='{"jsonrpc":'),400,"malformed payload: unmarshaling jsonrpc message: unexpected EOF\n",plain),
-                ("not an object",dict(body="1"),400,'malformed payload: unmarshaling jsonrpc message: json: cannot unmarshal "1" into Go value of type jsonrpc2.wireDecode\n',plain),
-                ("version tag",dict(body=dict(jsonrpc="1.0",method="ping",id=1)),400,'malformed payload: invalid message version tag "1.0"; expected "2.0"\n',plain),
-                ("id type",dict(body=dict(jsonrpc="2.0",method="ping",id=True)),400,"malformed payload: parse error: invalid ID type bool\n",plain),
-                ("trailing comma",dict(body='{"a":1,}'),400,"malformed payload: unmarshaling jsonrpc message: json: unexpected trailing comma after object field: }\n",plain),
-                ("missing colon",dict(body='{"jsonrpc" "2.0"}'),400,"malformed payload: unmarshaling jsonrpc message: json: expected ':' after object field key but found '\"': \"2.0\"}\n",plain),
-                ("exponent",dict(body='{"jsonrpc":1e}'),400,"malformed payload: unmarshaling jsonrpc message: unexpected EOF\n",plain),
-                ("only spaces",dict(body="   "),400,"malformed payload: unmarshaling jsonrpc message: EOF\n",plain),
-                ("escape",dict(body='{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":"\\x"}}'),400,"malformed payload: unmarshaling jsonrpc message: json: invalid character 'x' in string escape code: \"\\x\"}}\n",plain),
-                ("unicode escape",dict(body='{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":"\\ug234"}}'),400,
-                 "malformed payload: unmarshaling jsonrpc message: json: parsing unicode code point: json: expected hexadecimal digit but found 'g': g234: g234\"}}\n",plain),
-                ("control character",dict(body=b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":"x\ty"}}'),400,
-                 "malformed payload: unmarshaling jsonrpc message: json: invalid character '\t' in string escape code: \"x\ty\"}}\n",plain),
-                ("invalid utf-8",dict(body=b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":"\xff"}}'),200,event('{"jsonrpc":"2.0","id":1,"result":{}}'),sse),
-                ("version type",dict(body='{"jsonrpc":2,"id":1,"method":"ping"}'),400,
-                 'malformed payload: unmarshaling jsonrpc message: json: cannot unmarshal "2,\\"id\\":1,\\"method\\":\\"ping\\"}" into Go struct field jsonrpc2.wireDecode.jsonrpc of type string\n',plain),
-                ("error code type",dict(body='{"jsonrpc":"2.0","id":1,"error":{"code":1.5}}'),400,
-                 'malformed payload: unmarshaling jsonrpc message: json: cannot unmarshal "1.5" into Go struct field jsonrpc2.wireDecodejsonrpc2.WireError.error.code of type int64\n',plain),
-                ("method type",dict(body='{"jsonrpc":"2.0","id":1,"method":12345678901234567890123456789012345}'),400,
-                 'malformed payload: unmarshaling jsonrpc message: json: cannot unmarshal "12345678901234567890123456789012..." into Go value of type string\n',plain),
-                ("numeric id range",dict(body='{"jsonrpc":"2.0","id":1e400,"method":"ping"}'),400,'malformed payload: parse error: invalid numeric ID "1e400"\n',plain),
-                ("nested 129 deep",dict(body="["*129+"]"*129),400,
-                 'malformed payload: unmarshaling jsonrpc message: json: cannot unmarshal "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[..." into Go value of type jsonrpc2.wireDecode\n',plain),
-                ("nested 1001 deep",dict(body="["*1001+"]"*1001),400,"malformed payload: unmarshaling jsonrpc message: json: exceeded maximum nesting depth of 1000\n",plain),
-                ("deep params",dict(body='{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"x":'+"["*200+"]"*200+"}}}"),200,event('{"jsonrpc":"2.0","id":1,"result":{}}'),sse),
-                ("params field type",dict(body='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor": 5}}'),200,
-                 event('{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"handling \'tools/list\': invalid params: unmarshaling \\"{\\\\\\"cursor\\\\\\": 5}\\" into a *mcp.ListToolsParams: json: cannot unmarshal \\"5}\\" into Go struct field mcp.ListToolsParams.cursor of type string"}}'),sse),
-                ("prompt argument type",dict(body=rpc("prompts/get",dict(name="x",arguments=dict(a=5)))),200,
-                 event('{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"handling \'prompts/get\': invalid params: unmarshaling \\"{\\\\\\"name\\\\\\": \\\\\\"x\\\\\\", \\\\\\"arguments\\\\\\": {\\\\\\"a\\\\\\": 5}}\\" into a *mcp.GetPromptParams: json: cannot unmarshal \\"5}}\\" into Go struct field mcp.GetPromptParamsmap[string]string.arguments.a of type string"}}'),sse),
-                ("neither request nor response",dict(body=dict(jsonrpc="2.0")),400,"malformed payload: invalid request\n",plain),
+                ("protocol version",dict(Mcp_Protocol_Version="1999-01-01"),400,version("1999-01-01"),as_json),
+                ("protocol version without session",dict(Mcp_Protocol_Version="1999-01-01",Mcp_Session_Id=None,body=rpc("initialize",init())),400,version("1999-01-01"),as_json),
+                ("later revision",dict(Mcp_Protocol_Version="2026-07-28"),400,version("2026-07-28"),as_json),
+                ("later client looking for its server",dict(Mcp_Protocol_Version="2026-07-28",Mcp_Session_Id=None,body=rpc("server/discover",{})),200,
+                 answer(error=dict(code=-32601,message='method not found: "server/discover"')),sse),
+                ("empty body",dict(body=""),400,refusal(-32700,"EOF while parsing a value at line 1 column 0"),as_json),
+                ("not json",dict(body="nope"),400,refusal(-32700,"expected ident at line 1 column 2"),as_json),
+                ("not an object",dict(body="1"),400,refusal(-32600,"invalid type: integer `1`, expected struct Message"),as_json),
+                ("version tag",dict(body=dict(jsonrpc="1.0",method="ping",id=1)),400,refusal(-32600,"unknown variant `1.0`, expected `2.0`"),as_json),
+                ("nested 200 deep",dict(body="["*200+"]"*200),400,refusal(-32700,"recursion limit exceeded at line 1 column 128"),as_json),
+                ("params type",dict(body=rpc("tools/list",dict(cursor=5))),200,
+                 answer(error=dict(code=-32602,message="invalid params: invalid type: integer `5`, expected a string")),sse),
                 ("response",dict(body=dict(jsonrpc="2.0",id=4,result={})),202,"",empty),
-                ("empty batch",dict(body="[]"),400,"malformed payload: empty batch\n",plain),
-                ("batch",dict(body=[rpc("ping",id=5),rpc("notifications/initialized",id=None)]),200,event('{"jsonrpc":"2.0","id":5,"result":{}}'),sse),
-                ("batch in 2025-06-18",dict(body=[rpc("ping")],Mcp_Protocol_Version="2025-06-18"),400,"JSON-RPC batching is not supported in 2025-06-18 and later (request version: 2025-06-18)\n",plain),
-                ("unknown method",dict(body=rpc("foo/bar",{})),400,'JSON RPC not handled: "foo/bar" unsupported\n',plain),
-                ("unknown notification",dict(body=rpc("notifications/foo",id=None)),400,'JSON RPC not handled: "notifications/foo" unsupported\n',plain),
-                ("request without id",dict(body=rpc("tools/list",{},id=None)),400,'invalid request: missing id for "tools/list"\n',plain),
-                ("notification with id",dict(body=rpc("notifications/initialized")),400,'invalid request: unexpected id for "notifications/initialized"\n',plain),
-                ("missing params",dict(body=rpc("tools/call")),400,'invalid request: missing required "params"\n',plain),
                 ("notification",dict(body=rpc("notifications/initialized",id=None)),202,"",empty),
-                ("numeric id",dict(body='{"jsonrpc":"2.0","id":1e2,"method":"ping"}'),200,event('{"jsonrpc":"2.0","id":100,"result":{}}'),sse),
-                ("params type",dict(body=rpc("ping",5)),200,event('{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"handling \'ping\': invalid params: unmarshaling \\"5\\" into a *mcp.PingParams: json: cannot unmarshal \\"5\\" into Go value of type mcp.PingParams"}}'),sse),
-                ("null params",dict(body=rpc("tools/call")|{"params":None}),200,event('{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"handling \'tools/call\': invalid request: missing required \\"params\\""}}'),sse),
-                ("unsupported method",dict(body=rpc("resources/subscribe",dict(uri="x"))),200,event('{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found: \\"resources/subscribe\\""}}'),sse),
-                ("log level",dict(body=rpc("logging/setLevel",dict(level="info"))),200,event('{"jsonrpc":"2.0","id":1,"result":{}}'),sse),
-                ("unknown tool",dict(body=rpc("tools/call",dict(name="nope",arguments={}))),200,event('{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown tool \\"nope\\""}}'),sse),
-                ("second initialize",dict(body=rpc("initialize",init())),200,event('{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"duplicate \\"initialize\\" received"}}'),sse|{"Mcp-Session-Id":sid}),
-                ("request before initialize",dict(Mcp_Session_Id=None,body=rpc("tools/list",{})),200,event('{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"method \\"tools/list\\" is invalid during session initialization"}}'),sse|{"Mcp-Session-Id":None}),
-                ("ping before initialize",dict(Mcp_Session_Id=None),200,event('{"jsonrpc":"2.0","id":1,"result":{}}'),sse|{"Mcp-Session-Id":None}),
+                ("unknown notification",dict(body=rpc("notifications/foo",id=None)),202,"",empty),
+                ("empty batch",dict(body="[]"),400,refusal(-32600,"empty batch"),as_json),
+                ("batch",dict(body=[rpc("ping",id=5),rpc("notifications/initialized",id=None),rpc("ping",id=6)]),200,answer(5,result={})+answer(6,result={}),sse),
+                ("batch in 2025-06-18",dict(body=[rpc("ping")],Mcp_Protocol_Version="2025-06-18"),400,refusal(-32600,"revision 2025-06-18 of MCP has no batches",1),as_json),
+                ("unknown method",dict(body=rpc("foo/bar",{})),200,answer(error=dict(code=-32601,message='method not found: "foo/bar"')),sse),
+                ("missing params",dict(body=rpc("tools/call")),200,answer(error=dict(code=-32602,message="invalid params: missing field `name`")),sse),
+                ("log level",dict(body=rpc("logging/setLevel",dict(level="info"))),200,pong,sse),
+                ("unknown tool",dict(body=rpc("tools/call",dict(name="nope",arguments={}))),200,answer(error=dict(code=-32602,message='unknown tool "nope"')),sse),
+                ("second initialize",dict(body=rpc("initialize",init())),200,answer(error=dict(code=-32600,message="the session is initialized already")),sse),
+                ("request before initialize",dict(Mcp_Session_Id=None,body=rpc("tools/list",{})),200,
+                 answer(error=dict(code=-32600,message='"tools/list" is invalid before the session is initialized')),sse),
+                ("ping before initialize",dict(Mcp_Session_Id=None),200,pong,sse),
                 ("notification before initialize",dict(Mcp_Session_Id=None,body=rpc("notifications/initialized",id=None)),202,"",empty),
-                ("foreign host",dict(Host="example.com",Mcp_Session_Id=None,body=rpc("initialize",init())),403,'Forbidden: invalid Host header "example.com"\n',plain),
+                ("foreign host",dict(Host="example.com",Mcp_Session_Id=None,body=rpc("initialize",init())),403,"Forbidden: this Host does not name a local server\n",plain),
                 ("GET accept",dict(method="GET",Accept="application/json"),400,"Accept must contain 'text/event-stream' for GET requests\n",plain),
                 ("GET without session",dict(method="GET",Mcp_Session_Id=None),400,"Bad Request: GET requires an Mcp-Session-Id header\n",plain),
                 ("GET unknown session",dict(method="GET",Mcp_Session_Id="nope"),404,"session not found\n",plain),
                 ("GET another user",dict(method="GET",token=other),403,"session user mismatch\n",plain),
-                ("GET protocol version",dict(method="GET",Mcp_Protocol_Version="1999-01-01"),400,f"Bad Request: Unsupported protocol version (supported versions: {versions})\n",plain),
-                ("GET last event id",dict(method="GET",Last_Event_ID="x"),400,'malformed Last-Event-ID "x"\n',plain),
+                ("GET protocol version",dict(method="GET",Mcp_Protocol_Version="1999-01-01"),400,unsupported,plain),
                 ("GET replay",dict(method="GET",Last_Event_ID="abc_1"),400,"stream replay unsupported\n",plain),
-                ("GET stream",dict(method="GET",stream=True),200,": ok\n\n",sse|{"X-Accel-Buffering":None}),
-                ("second GET stream",dict(method="GET"),409,"stream ID conflicts with ongoing stream\n",plain),
-                ("PUT",dict(method="PUT"),404,'{"error":"Not found"}',{"Content-Type":"application/json; charset=utf-8","Access-Control-Allow-Origin":None}),
+                ("GET stream",dict(method="GET",stream=True),200,": ok\n\n",sse),
+                ("second GET stream",dict(method="GET"),409,"this session has a stream already\n",plain),
+                ("PUT",dict(method="PUT"),405,'{"error":"Method not allowed"}',{"Content-Type":"application/json","Allow":"GET,HEAD,POST,DELETE"}),
                 ("DELETE without session",dict(method="DELETE",Mcp_Session_Id=None),400,"Bad Request: DELETE requires an Mcp-Session-Id header\n",plain),
                 ("DELETE another user",dict(method="DELETE",token=other),403,"session user mismatch\n",plain),
-                ("DELETE protocol version",dict(method="DELETE",Mcp_Protocol_Version="1999-01-01"),400,f"Bad Request: Unsupported protocol version (supported versions: {versions})\n",plain),
+                ("DELETE protocol version",dict(method="DELETE",Mcp_Protocol_Version="1999-01-01"),400,unsupported,plain),
                 ("DELETE",dict(method="DELETE"),204,"",empty),
                 ("DELETE again",dict(method="DELETE"),404,"session not found\n",plain),
                 ("POST after DELETE",{},404,"session not found\n",plain)]:

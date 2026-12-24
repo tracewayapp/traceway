@@ -55,9 +55,8 @@ fn error(t: &Token, message: impl std::fmt::Display) -> String {
         return format!("parse error at the end of the query: {message}");
     }
     format!(
-        "parse error at position {} near {}: {message}",
-        t.pos,
-        go_quote(&t.text)
+        "parse error at position {} near {:?}: {message}",
+        t.pos, &t.text
     )
 }
 
@@ -83,7 +82,7 @@ impl Parser {
     fn expect(&mut self, op: &str) -> Res<()> {
         let t = self.next();
         if !t.is(op) {
-            return Err(error(&t, format!("expected {}", go_quote(op))));
+            return Err(error(&t, format!("expected {:?}", op)));
         }
         Ok(())
     }
@@ -125,7 +124,7 @@ impl Parser {
         }
         let t = self.peek();
         if t.kind != Tok::Eof {
-            return Err(error(t, format!("unexpected {}", go_quote(&t.text))));
+            return Err(error(t, format!("unexpected {:?}", &t.text)));
         }
         Ok(q)
     }
@@ -327,12 +326,10 @@ impl Parser {
                     format!("{} takes a string regular expression on its right", t.text),
                 ));
             };
-            re = Some(crate::query::go_regex::matcher(s).map_err(|e| {
-                error(
-                    &t,
-                    format!("invalid regular expression {}: {e}", go_quote(s)),
-                )
-            })?);
+            re = Some(
+                crate::query::go_regex::matcher(s)
+                    .map_err(|e| error(&t, format!("invalid regular expression {:?}: {e}", s)))?,
+            );
         }
         Ok(Expr::Binary(Box::new(Binary {
             op: t.text,

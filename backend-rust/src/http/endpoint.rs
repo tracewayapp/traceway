@@ -153,6 +153,7 @@ macro_rules! blocking_functions {
         }
     };
 }
+blocking_functions!();
 blocking_functions!(A);
 blocking_functions!(A B);
 blocking_functions!(A B C);

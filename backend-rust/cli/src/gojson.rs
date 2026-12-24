@@ -260,19 +260,6 @@ pub fn document(data: &[u8]) -> std::result::Result<Value, String> {
     value(data)
 }
 
-/// The length of the first JSON value in `data`, which starts at the value, as Go's stream
-/// decoder frames it. `Err(None)` when more input is needed.
-pub fn frame(data: &[u8]) -> std::result::Result<usize, Option<String>> {
-    let mut scan = Scan {
-        b: data,
-        i: 0,
-        depth: 0,
-    };
-    let first = scan.token()?;
-    scan.value(first)?;
-    Ok(scan.i)
-}
-
 /// The syntax error json.Unmarshal reports for `data`, if any.
 pub fn unmarshal_syntax(data: &[u8]) -> Option<String> {
     let mut scan = Scan {

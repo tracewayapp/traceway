@@ -2,7 +2,6 @@
 //! threadz, contention and Java formats.
 
 use super::parse::{Function, Location, ProfSample, Profile};
-use crate::query::params::{quote, underscores_ok};
 use regex::bytes::Regex;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -120,8 +119,8 @@ impl<'a> Scanner<'a> {
 
 fn num_error(func: &str, s: &[u8], range: bool) -> String {
     format!(
-        "strconv.{func}: parsing {}: {}",
-        quote(s),
+        "strconv.{func}: parsing {:?}: {}",
+        String::from_utf8_lossy(s),
         if range {
             "value out of range"
         } else {
@@ -173,7 +172,7 @@ fn parse_uint(s0: &[u8], base: u32) -> Result<u64, (bool, String)> {
             .and_then(|n| n.checked_add(u64::from(d)))
             .ok_or_else(|| fail(true))?;
     }
-    if underscores && !underscores_ok(s0) {
+    if underscores {
         return Err(fail(false));
     }
     Ok(n)

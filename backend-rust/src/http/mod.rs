@@ -34,7 +34,7 @@ pub use legacy::Call;
 use crate::{
     app::App,
     error::{Result, err},
-    ext, filters, frontend, groups, ingest, mcp, monitor, sdk, symbols,
+    ext, filters, frontend, groups, ingest, mcp, monitor, query, sdk, symbols,
 };
 use extract::ClientIp;
 
@@ -50,6 +50,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(ingest::routes())
         .merge(mcp::routes())
         .merge(monitor::runner::routes())
+        .merge(query::routes())
         .merge(symbols::routes())
         .merge(sdk::routes())
         .route("/health", get("OK"))
@@ -64,7 +65,7 @@ pub fn router(app: Arc<App>) -> Router {
 }
 
 async fn version() -> impl IntoResponse {
-    axum::Json(json!({"version": "0.0.1"}))
+    axum::Json(json!({"version": crate::VERSION}))
 }
 
 /// Paths of the application this server is embedded in, then the dashboard.

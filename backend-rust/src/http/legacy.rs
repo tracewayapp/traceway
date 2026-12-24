@@ -6,7 +6,6 @@ use axum::{
     Router,
     extract::{FromRequest, FromRequestParts, Request, State},
     http::{Method, header},
-    middleware::{from_fn, map_response},
     response::Response,
     routing::{MethodFilter, on},
 };
@@ -15,7 +14,6 @@ use super::{
     endpoint::{Agent, Role, allow, public},
     extract::{BaseUrl, ClientIp, Raw, bearer, text},
 };
-use crate::query::protocol::{basic_auth, loki_errors, prometheus_errors};
 
 include!("legacy_call.rs");
 
@@ -66,9 +64,6 @@ impl FromRequest<Arc<App>> for Call {
             token: bearer(&parts.headers).to_owned(),
             form: text(&parts.headers, header::CONTENT_TYPE)
                 .starts_with("application/x-www-form-urlencoded"),
-            categorize: text(&parts.headers, "x-loki-response-encoding-flags")
-                .split(',')
-                .any(|flag| flag.trim() == "categorize-labels"),
             no_store: Default::default(),
             body: Vec::new(),
         };
@@ -105,8 +100,6 @@ fn method(name: &str) -> MethodFilter {
 pub fn routes() -> Router<Arc<App>> {
     let mut router = Router::new();
     let mut oauth = Router::new();
-    let mut prometheus = Router::new();
-    let mut loki = Router::new();
     let pattern = |path: &str| {
         let segments = path
             .split('/')
@@ -139,12 +132,7 @@ pub fn routes() -> Router<Arc<App>> {
         if matches!(path, "/api/metrics/query" | "/api/metrics/exemplars") {
             endpoint = endpoint.body_limit(256 << 10);
         }
-        let group = match path.split('/').nth(2) {
-            Some("prometheus") => &mut prometheus,
-            Some("loki") => &mut loki,
-            _ => &mut router,
-        };
-        *group = std::mem::take(group).route(&pattern(path), on(method(verb), endpoint));
+        router = router.route(&pattern(path), on(method(verb), endpoint));
     }
     for line in include_str!("../public_routes.txt").lines() {
         let (verb, path) = line.split_once(' ').unwrap();
@@ -166,15 +154,5 @@ pub fn routes() -> Router<Arc<App>> {
         };
         *group = std::mem::take(group).route(&pattern(path), on(method(verb), endpoint));
     }
-    router
-        .merge(super::cross_origin(oauth, mcp::cors([Method::POST])))
-        .merge(
-            prometheus
-                .layer(from_fn(basic_auth))
-                .layer(map_response(prometheus_errors)),
-        )
-        .merge(
-            loki.layer(from_fn(basic_auth))
-                .layer(map_response(loki_errors)),
-        )
+    router.merge(super::cross_origin(oauth, mcp::cors([Method::POST])))
 }

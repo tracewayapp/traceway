@@ -1,5 +1,23 @@
 //! The read side of Grafana Loki's HTTP API over one project's logs.
+
+use axum::{
+    Router,
+    extract::{Path, State},
+    http::HeaderMap,
+    middleware::{from_fn, map_response},
+    routing::get,
+};
+
 use super::*;
+use crate::{
+    account::Project,
+    http::extract::text,
+    query::{
+        params::{self, Form},
+        protocol::{basic_auth, loki_errors, read, reads},
+        units::duration_text,
+    },
+};
 
 const DEFAULT_METADATA_RANGE: i64 = 6 * 3_600_000_000_000;
 const DEFAULT_QUERY_RANGE: i64 = 3_600_000_000_000;
@@ -7,159 +25,107 @@ const MAX_SELECTORS: usize = 16;
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 5_000;
 
-/// A duration as Go's time.Duration prints it.
-pub(in crate::query) fn go_duration(ns: i64) -> String {
-    if ns == 0 {
-        return "0s".into();
+pub fn routes() -> Router<Arc<App>> {
+    let api = |path: &str| format!("/api/loki/{{projectId}}/loki/api/v1/{path}");
+    let router = Router::new()
+        .route(&api("query"), reads!(query))
+        .route(&api("query_range"), reads!(query_range))
+        .route(&api("series"), reads!(series))
+        .route(&api("labels"), reads!(labels))
+        .route(&api("label"), get(read(labels)))
+        .route(&api("label/{name}/values"), get(read(label_values)))
+        .route(&api("index/stats"), reads!(stats))
+        .route(&api("detected_fields"), get(read(detected_fields)))
+        .route(&api("detected_labels"), get(read(detected_labels)))
+        .route(&api("patterns"), get(read(patterns)))
+        .route(&api("index/volume"), get(read(volume)))
+        .route(&api("index/volume_range"), get(read(volume_range)))
+        .route(&api("status/buildinfo"), get(read(build)));
+    router
+        .layer(from_fn(basic_auth))
+        .layer(map_response(loki_errors))
+}
+
+type Answer = Result<Json<Value>>;
+
+fn success(data: Value) -> Answer {
+    Ok(Json(json!({"status": "success", "data": data})))
+}
+
+fn build() -> Json<Value> {
+    Json(json!({
+        "branch": "", "buildDate": "", "buildUser": "", "goVersion": "",
+        "revision": "traceway", "version": "3.4.0",
+    }))
+}
+
+// Grafana's Logs Drilldown asks for these. Empty answers keep it working without them.
+
+fn detected_labels() -> Json<Value> {
+    Json(json!({"detectedLabels": []}))
+}
+
+fn patterns() -> Answer {
+    success(json!([]))
+}
+
+fn volume() -> Answer {
+    no_volume("vector")
+}
+
+fn volume_range() -> Answer {
+    no_volume("matrix")
+}
+
+fn no_volume(kind: &str) -> Answer {
+    success(
+        json!({"resultType": kind, "result": [], "stats": {"summary": {
+            "bytesProcessedPerSecond": 0, "linesProcessedPerSecond": 0, "totalBytesProcessed": 0,
+            "totalLinesProcessed": 0, "execTime": 0, "totalEntriesReturned": 0,
+        }}}),
+    )
+}
+
+fn time(form: &Form, key: &str, fallback: i64) -> Result<i64> {
+    match form.get(key) {
+        "" => Ok(fallback),
+        raw => nanos(raw).map_err(|e| err(400, &format!("invalid {key}: {}", e.message()))),
     }
-    let sign = if ns < 0 { "-" } else { "" };
-    let u = ns.unsigned_abs();
-    let fraction = |value: u64, digits: u32| {
-        let scale = 10u64.pow(digits);
-        let frac = format!("{:0width$}", value % scale, width = digits as usize);
-        let frac = frac.trim_end_matches('0');
-        if frac.is_empty() {
-            format!("{}", value / scale)
-        } else {
-            format!("{}.{frac}", value / scale)
-        }
+}
+
+/// A duration that is not negative.
+fn duration(form: &Form, key: &str) -> Result<Option<i64>> {
+    match form.get(key) {
+        "" => Ok(None),
+        raw => match params::duration(raw) {
+            Ok(duration) if duration >= 0 => Ok(Some(duration)),
+            _ => Err(err(400, &format!("invalid {key}: {raw}"))),
+        },
+    }
+}
+
+fn bounds(form: &Form, default_range: i64) -> Result<(i64, i64)> {
+    let now = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
+    let end = time(form, "end", now)?;
+    let range = match form.get("start") {
+        "" => duration(form, "since")?.unwrap_or(default_range),
+        _ => default_range,
     };
-    if u < 1_000 {
-        return format!("{sign}{u}ns");
+    let start = time(form, "start", end.saturating_sub(range))?;
+    if end < start {
+        return Err(err(
+            400,
+            "the end timestamp must not be before the start time",
+        ));
     }
-    if u < 1_000_000 {
-        return format!("{sign}{}µs", fraction(u, 3));
+    if start == i64::MIN {
+        return Err(err(400, "start outside nanosecond range"));
     }
-    if u < 1_000_000_000 {
-        return format!("{sign}{}ms", fraction(u, 6));
-    }
-    let secs = u % 60_000_000_000;
-    let minutes = u / 60_000_000_000;
-    let mut out = format!("{}s", fraction(secs, 9));
-    if minutes > 0 {
-        out = format!("{}m{out}", minutes % 60);
-        if minutes >= 60 {
-            out = format!("{}h{out}", minutes / 60);
-        }
-    }
-    format!("{sign}{out}")
+    Ok((start, end))
 }
 
-/// Reads a duration as Prometheus clients send one: seconds, or 5m, in nanoseconds.
-fn duration_ns(raw: &str) -> Result<i64> {
-    if let Ok(f) = raw.parse::<f64>() {
-        let ns = f * 1e9;
-        if ns.is_nan() || ns >= i64::MAX as f64 || ns <= i64::MIN as f64 {
-            return Err(err(
-                400,
-                &format!("cannot parse {raw:?} to a valid duration: it overflows int64"),
-            ));
-        }
-        return Ok(ns as i64);
-    }
-    super::parse_duration(raw)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_nanos()).ok())
-        .ok_or_else(|| err(400, &format!("cannot parse {raw:?} to a valid duration")))
-}
-
-struct Form {
-    values: params::Form,
-    categorize: bool,
-}
-impl Form {
-    fn get(&self, key: &str) -> &str {
-        self.values.get(key)
-    }
-    fn time(&self, key: &str, fallback: i64) -> Result<i64> {
-        match self.get(key) {
-            "" => Ok(fallback),
-            raw => nanos(raw).map_err(|e| err(400, &format!("invalid {key}: {}", e.message()))),
-        }
-    }
-    fn bounds(&self, default_range: i64) -> Result<(i64, i64)> {
-        let now = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
-        let end = self.time("end", now)?;
-        let mut range = default_range;
-        let since = self.get("since");
-        if !since.is_empty() && self.get("start").is_empty() {
-            range = duration_ns(since)
-                .ok()
-                .filter(|d| *d >= 0)
-                .ok_or_else(|| err(400, &format!("invalid since: {since}")))?;
-        }
-        let start = self.time("start", end.saturating_sub(range))?;
-        if end < start {
-            return Err(err(
-                400,
-                "the end timestamp must not be before the start time",
-            ));
-        }
-        if start == i64::MIN {
-            return Err(err(400, "start outside nanosecond range"));
-        }
-        Ok((start, end))
-    }
-}
-
-pub fn api(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
-    let until = Instant::now() + TIMEOUT;
-    let result = run(app, c, project, endpoint, until);
-    let result = result.map_err(|e| e.or_overdue(until, err(504, TIMED_OUT)));
-    result.map_err(|e| match e.status() {
-        500 => err(500, "the logs could not be read"),
-        422 => err(400, &e.message()),
-        503 => err(504, TIMED_OUT),
-        400 if e.message() == invalid().message() => err(400, "the query could not be read"),
-        _ => e,
-    })
-}
-
-fn run(app: &App, c: &Call, project: &str, endpoint: &str, until: Instant) -> Result {
-    let values =
-        params::Form::read(c).map_err(|e| err(400, &format!("invalid parameters: {e}")))?;
-    let form = Form {
-        values,
-        categorize: c.categorize,
-    };
-    if c.method == "POST"
-        && !matches!(
-            endpoint,
-            "query_range" | "query" | "series" | "labels" | "index/stats"
-        )
-    {
-        return Err(err(404, ""));
-    }
-    match endpoint {
-        "status/buildinfo" => Ok(
-            json!({"branch":"","buildDate":"","buildUser":"","goVersion":"","revision":"traceway","version":"3.4.0"}),
-        ),
-        "detected_labels" => Ok(json!({"detectedLabels":[]})),
-        "patterns" => Ok(json!({"data":[],"status":"success"})),
-        "index/volume" | "index/volume_range" => {
-            let kind = if endpoint.ends_with("_range") {
-                "matrix"
-            } else {
-                "vector"
-            };
-            Ok(
-                json!({"status":"success","data":{"resultType":kind,"result":[],"stats":{"summary":{"bytesProcessedPerSecond":0,"linesProcessedPerSecond":0,"totalBytesProcessed":0,"totalLinesProcessed":0,"execTime":0,"totalEntriesReturned":0}}}}),
-            )
-        }
-        "query_range" => query_range(app, &form, project, until),
-        "query" => query(app, &form, project, until),
-        "series" | "labels" | "label" | "detected_fields" | "index/stats" => {
-            metadata(app, &form, project, endpoint, until)
-        }
-        x if x.starts_with("label/") && x.ends_with("/values") => {
-            metadata(app, &form, project, endpoint, until)
-        }
-        _ => Err(err(404, "")),
-    }
-}
-
-/// The query once Go's parser accepts it, and whether it is a log query.
-fn text(form: &Form) -> Result<(&str, bool)> {
+/// The query, and whether it is a log query rather than a metric query.
+fn parsed(form: &Form) -> Result<(&str, bool)> {
     let query = form.get("query");
     if query.trim().is_empty() {
         return Err(err(400, "query parameter is required"));
@@ -167,21 +133,40 @@ fn text(form: &Form) -> Result<(&str, bool)> {
     Ok((query, syntax::check(query)?))
 }
 
-fn query_range(app: &App, form: &Form, project: &str, until: Instant) -> Result {
-    let (start, end) = form.bounds(DEFAULT_QUERY_RANGE)?;
+/// What failed, in the terms of a query API: a client only ever sees that its query was wrong, that
+/// it took too long or that the logs could not be read.
+fn explained(until: Instant) -> impl Fn(Error) -> Error {
+    move |e| {
+        let e = e.or_overdue(until, err(504, TIMED_OUT));
+        match e.status() {
+            422 => err(400, &e.message()),
+            503 => err(504, TIMED_OUT),
+            _ => e,
+        }
+    }
+}
+
+fn query_range(
+    State(app): State<Arc<App>>,
+    project: Project,
+    headers: HeaderMap,
+    form: Form,
+) -> Answer {
+    let until = Instant::now() + TIMEOUT;
+    let (start, end) = bounds(&form, DEFAULT_QUERY_RANGE)?;
     let range = end.saturating_sub(start);
     if range > MAX_RANGE {
         return Err(err(
             400,
             &format!(
                 "the query time range exceeds the limit (query length: {}, limit: {})",
-                go_duration(range),
-                go_duration(MAX_RANGE)
+                duration_text(range),
+                duration_text(MAX_RANGE)
             ),
         ));
     }
-    let (query, log) = text(form)?;
-    let db = app.view(Some(until))?;
+    let (query, log) = parsed(&form)?;
+    let db = app.view(Some(until)).map_err(explained(until))?;
     let started = Instant::now();
     let mut stats = Stats::default();
     if log {
@@ -213,13 +198,7 @@ fn query_range(app: &App, form: &Form, project: &str, until: Instant) -> Result 
                 ));
             }
         };
-        let interval = match form.get("interval") {
-            "" => 0,
-            raw => duration_ns(raw)
-                .ok()
-                .filter(|d| *d >= 0)
-                .ok_or_else(|| err(400, &format!("invalid interval: {raw}")))?,
-        };
+        let interval = duration(&form, "interval")?.unwrap_or(0);
         let request = LogRequest {
             query,
             start,
@@ -229,21 +208,28 @@ fn query_range(app: &App, form: &Form, project: &str, until: Instant) -> Result 
             interval,
         };
         let entries = crate::monitoring::spanned("logql log query", &[], || {
-            run_logs(&db, project, &request, &mut stats)
-        })?;
+            run_logs(&db, &project.id, &request, &mut stats)
+        })
+        .map_err(explained(until))?;
         let returned = entries.len();
-        let mut data = json!({});
-        if form.categorize {
+        // Grafana asks for the labels of a line by their kind.
+        let categorize = text(&headers, "x-loki-response-encoding-flags")
+            .split(',')
+            .any(|flag| flag.trim() == "categorize-labels");
+        let mut data = json!({
+            "resultType": "streams",
+            "result": streams(entries, categorize),
+            "stats": stats.summary(started, returned),
+        });
+        if categorize {
             data["encodingFlags"] = json!(["categorize-labels"]);
         }
-        data["resultType"] = json!("streams");
-        data["result"] = streams(entries, form.categorize);
-        data["stats"] = stats.summary(started, returned);
-        return Ok(json!({"status":"success","data":data}));
+        return success(data);
     }
     let step = match form.get("step") {
         "" => (range / 250 / 1_000_000_000 * 1_000_000_000).max(1_000_000_000),
-        raw => duration_ns(raw).map_err(|e| err(400, &format!("invalid step: {}", e.message())))?,
+        raw => params::duration(raw)
+            .map_err(|e| err(400, &format!("invalid step: {}", e.message())))?,
     };
     if step <= 0 {
         return Err(err(
@@ -254,35 +240,36 @@ fn query_range(app: &App, form: &Form, project: &str, until: Instant) -> Result 
     if step < MS {
         return Err(err(400, "the query resolution step must be at least 1ms"));
     }
-    metric(&db, project, query, start, end, step, started, &mut stats)
+    metric(&db, &project, query, start, end, step, started, &mut stats).map_err(explained(until))
 }
 
-fn query(app: &App, form: &Form, project: &str, until: Instant) -> Result {
+fn query(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer {
+    let until = Instant::now() + TIMEOUT;
     let now = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
-    let at = form.time("time", now)?;
-    let (query, log) = text(form)?;
+    let at = time(&form, "time", now)?;
+    let (query, log) = parsed(&form)?;
     if log {
         return Err(err(
             400,
             "log queries are not supported as an instant query type, please change your query to a range query type",
         ));
     }
-    let db = app.view(Some(until))?;
+    let db = app.view(Some(until)).map_err(explained(until))?;
     let mut stats = Stats::default();
-    metric(&db, project, query, at, at, 0, Instant::now(), &mut stats)
+    metric(&db, &project, query, at, at, 0, Instant::now(), &mut stats).map_err(explained(until))
 }
 
 #[allow(clippy::too_many_arguments)]
 fn metric(
     db: &telemetry::Connection,
-    project: &str,
+    project: &Project,
     query: &str,
     start: i64,
     end: i64,
     step: i64,
     started: Instant,
     stats: &mut Stats,
-) -> Result {
+) -> Answer {
     let instant = step == 0;
     if !instant && end.saturating_sub(start) > MAX_RANGE {
         return Err(err(400, "invalid LogQL time range or step"));
@@ -300,7 +287,7 @@ fn metric(
     if let Ok(m) = parse_metric(query, false) {
         crate::monitoring::attr("query", &format!("EVAL {}", m.promql()));
     }
-    let (data, ty) = evaluate(db, project, query, &w, &Query::new(), false, stats)?;
+    let (data, ty) = evaluate(db, &project.id, query, &w, &Query::new(), false, stats)?;
     let returned = if ty == parser::value::ValueType::Scalar {
         0
     } else {
@@ -331,65 +318,98 @@ fn metric(
             .collect();
         json!({"resultType":"matrix","result":result,"stats":summary})
     };
-    Ok(json!({"status":"success","data":data}))
+    success(data)
 }
 
-fn metadata(app: &App, form: &Form, project: &str, endpoint: &str, until: Instant) -> Result {
-    let (mut start, end) = form.bounds(DEFAULT_METADATA_RANGE)?;
-    if end.saturating_sub(start) > MAX_RANGE {
-        start = end - MAX_RANGE;
-    }
-    let params: &[&str] = if endpoint == "series" {
-        &["match[]", "match"]
-    } else {
-        &["query"]
+/// The selectors a metadata request sends in any of `names`. A blank one selects nothing.
+fn selectors(form: &Form, names: &[&str]) -> Result<Vec<VectorSelector>> {
+    let sent = || {
+        names
+            .iter()
+            .flat_map(|name| form.all(name).map(move |text| (*name, text)))
     };
-    let sent: Vec<(&str, String)> = params
-        .iter()
-        .flat_map(|p| form.values.all(p).into_iter().map(move |v| (*p, v)))
-        .collect();
-    if sent.len() > MAX_SELECTORS {
+    let count = sent().count();
+    if count > MAX_SELECTORS {
         return Err(err(
             400,
-            &format!(
-                "{} selectors were sent; send at most {MAX_SELECTORS}",
-                sent.len()
-            ),
+            &format!("{count} selectors were sent; send at most {MAX_SELECTORS}"),
         ));
     }
     let mut selectors = vec![];
-    for (param, text) in &sent {
-        let parsed = syntax::check_selector(text).and_then(|some| match some {
-            true => split_selector(text.trim()).and_then(|(select, _)| selector(select).map(Some)),
-            false => Ok(None),
-        });
-        selectors
-            .extend(parsed.map_err(|e| err(400, &format!("invalid {param}: {}", e.message())))?);
+    for (name, text) in sent() {
+        let read = || {
+            if !syntax::check_selector(text)? {
+                return Ok(None);
+            }
+            let (select, _) = split_selector(text.trim())?;
+            selector(select).map(Some)
+        };
+        let read: Result<_> = read();
+        selectors.extend(read.map_err(|e| err(400, &format!("invalid {name}: {}", e.message())))?);
     }
-    let db = app.view(Some(until))?;
-    Metadata {
-        selectors,
-        start,
+    Ok(selectors)
+}
+
+/// Reads what the logs of the request's range and selectors look like.
+fn describe<T>(
+    app: &App,
+    project: &Project,
+    form: &Form,
+    names: &[&str],
+    read: impl FnOnce(&Metadata, &telemetry::Connection) -> Result<T>,
+) -> Result<T> {
+    let until = Instant::now() + TIMEOUT;
+    let (start, end) = bounds(form, DEFAULT_METADATA_RANGE)?;
+    let metadata = Metadata {
+        selectors: selectors(form, names)?,
+        start: start.max(end.saturating_sub(MAX_RANGE)),
         end,
-        id: project,
-    }
-    .answer(&db, endpoint)
+        id: &project.id,
+    };
+    app.view(Some(until))
+        .and_then(|db| read(&metadata, &db))
+        .map_err(explained(until))
+}
+
+fn series(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer {
+    let names = ["match[]", "match"];
+    let found = describe(&app, &project, &form, &names, |logs, db| logs.streams(db))?;
+    success(json!(found))
+}
+
+fn labels(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer {
+    let found = describe(&app, &project, &form, &["query"], |logs, db| {
+        logs.labels(db)
+    })?;
+    success(json!(found))
+}
+
+fn label_values(
+    State(app): State<Arc<App>>,
+    project: Project,
+    Path((_, name)): Path<(String, String)>,
+    form: Form,
+) -> Answer {
+    let found = describe(&app, &project, &form, &["query"], |logs, db| {
+        logs.values(db, &name)
+    })?;
+    success(json!(found))
+}
+
+fn detected_fields(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer {
+    describe(&app, &project, &form, &["query"], |logs, db| {
+        logs.fields(db)
+    })
+    .map(Json)
+}
+
+fn stats(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer {
+    describe(&app, &project, &form, &["query"], |logs, db| logs.stats(db)).map(Json)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn go_durations() {
-        assert_eq!(go_duration(721 * 3_600_000_000_000), "721h0m0s");
-        assert_eq!(
-            go_duration(744 * 3_600_000_000_000 + 1_500_000_000),
-            "744h0m1.5s"
-        );
-        assert_eq!(go_duration(90_000_000_000), "1m30s");
-        assert_eq!(go_duration(1_500_000), "1.5ms");
-    }
 
     #[test]
     fn loki_times() {

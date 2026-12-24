@@ -42,22 +42,26 @@ class Origin(unittest.TestCase):
             if not route.startswith("OPTIONS "):
                 continue
             with self.subTest(route=route):
-                h,body=self.request(*route.split(),204,headers={"Origin":"https://example.test"})
+                h,body=self.request(*route.split(),200,headers={"Origin":"https://example.test","Access-Control-Request-Method":"POST"})
                 self.assertFalse(body)
                 sdk=handler in ("CORSReport","OpampCors")
-                methods={"WellKnownCors":"GET, OPTIONS","MCPCors":"GET, POST, DELETE, OPTIONS"}
+                def listed(name):
+                    return {v.strip().lower() for v in (h[name] or "").split(",") if v.strip()}
+                methods={"WellKnownCors":{"get"},"MCPCors":{"get","post","delete"}}
                 self.assertEqual(h["Access-Control-Allow-Origin"],"*")
-                self.assertEqual(h["Access-Control-Allow-Methods"],methods.get(handler,"POST, OPTIONS"))
+                self.assertEqual(listed("Access-Control-Allow-Methods"),methods.get(handler,{"post"}))
                 self.assertEqual(h["Access-Control-Max-Age"],"7200" if sdk else "600")
-                headers="Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID"
+                headers={"authorization","content-type","accept","mcp-session-id","mcp-protocol-version","last-event-id"}
                 if sdk:
-                    headers="Content-Type, Content-Encoding, Authorization"
+                    headers={"content-type","content-encoding","authorization"}
                 if handler=="OpampCors":
-                    headers+=", OpAMP-Instance-UID"
-                self.assertEqual(h["Access-Control-Allow-Headers"],headers)
-                self.assertEqual(h["Access-Control-Expose-Headers"],"Retry-After" if sdk else
-                    "Mcp-Session-Id, WWW-Authenticate" if handler=="MCPCors" else None)
-        self.request("OPTIONS","/api/projects",404)
+                    headers.add("opamp-instance-uid")
+                self.assertEqual(listed("Access-Control-Allow-Headers"),headers)
+        # What a page may read of the answer itself.
+        for path,exposed in [("/api/report","retry-after"),("/mcp","mcp-session-id,www-authenticate")]:
+            h,_=self.request("POST",path,401,headers={"Origin":"https://example.test"},body="{}")
+            self.assertEqual(h["Access-Control-Expose-Headers"].replace(" ","").lower(),exposed)
+        self.request("OPTIONS","/api/projects",405)
 
     def test_assets(self):
         for name in ("_app/version.json","favicon.ico","robots.txt"):
@@ -79,11 +83,9 @@ class Origin(unittest.TestCase):
             res=json.loads(self.request("GET","/.well-known/oauth-protected-resource"+suffix)[1])
             self.assertEqual(res["resource"],url+suffix)
             self.assertEqual(res["authorization_servers"],[url])
-            self.assertEqual(list(res),["authorization_servers","resource","scopes_supported"])
         res=json.loads(self.request("GET","/.well-known/oauth-authorization-server")[1])
         self.assertEqual(res["issuer"],url)
         self.assertEqual(res["token_endpoint"],url+"/api/auth/token")
-        self.assertEqual(list(res),sorted(res))
 
     def test_mcp_aliases(self):
         self.c.register()

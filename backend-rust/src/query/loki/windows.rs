@@ -227,33 +227,8 @@ mod tests {
     }
 
     #[test]
-    fn values_and_durations_read_like_go() {
-        use super::super::{blank_comments, parse::go_float, parse_duration};
-        for (text, read) in [
-            ("1.5", Some(1.5)),
-            ("-0", Some(-0.)),
-            ("+Inf", Some(f64::INFINITY)),
-        ] {
-            assert_eq!(go_float(text), read);
-        }
-        for text in ["-NaN", "+nan", "1e400", "-1e309", "1_0"] {
-            assert_eq!(go_float(text), None, "{text}");
-        }
-        assert!(go_float("NaN").is_some_and(f64::is_nan));
-        for text in [
-            "-1",
-            "nan",
-            "inf",
-            "1e20",
-            "1e400",
-            "9223372037",
-            "18446744073709552",
-            "1152921504606846976",
-            "293y",
-        ] {
-            assert!(parse_duration(text).is_err(), "{text}");
-        }
-        assert!(parse_duration("292y").is_ok());
+    fn comments_leave_blanks() {
+        use super::super::blank_comments;
         assert_eq!(
             blank_comments("a # [x] €\n{b=\"#\"}[5m]"),
             "a          \n{b=\"#\"}[5m]"

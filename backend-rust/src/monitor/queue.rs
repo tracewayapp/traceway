@@ -208,14 +208,17 @@ impl Missed {
     fn record(&self, app: &App, at: DateTime<Utc>) -> Result<()> {
         app.store()?.execute(
             "INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status,
-            executed_by,tls_days_remaining) VALUES(?,?,?,?,?,?,'missed','scheduler',-1)",
+            executed_by,tls_days_remaining) VALUES(?,?,?,?,?,?,?,?,?)",
             telemetry::params![
                 self.run,
                 self.check,
                 self.project,
                 self.kind,
                 self.scheduled_for,
-                stamp(at)
+                stamp(at),
+                "missed",
+                "scheduler",
+                -1
             ],
         )?;
         Ok(())

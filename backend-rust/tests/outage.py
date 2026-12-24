@@ -112,7 +112,9 @@ class Outage(unittest.TestCase):
         for _ in range(5):
             self.c.call("POST", "report", frame(), token=self.c.ingest)
             self.http.close()
-            threading.Timer(.08, self.http.open).start()
+            # Rows written to a connection as it closes may have arrived, so those are not sent again.
+            time.sleep(.02)
+            threading.Timer(.06, self.http.open).start()
             self.c.call("POST", "report", frame(), token=self.c.ingest)
             time.sleep(.2)
 

@@ -148,7 +148,7 @@ Every route of `routes.go` is registered with its exact middleware chain, so aut
 | notifications.StartEvaluator | alerting | done | alerting.Evaluator (PolledRules, MetricSeries, HistogramSeries, ReleaseRegression, SloRules), EventAlerts, CheckAlerts; AlertReads on SQLite, DuckDB and ClickHouse |
 | synthetics.Start (+ RegisterTransitionWriter) | monitors | done | monitors.engine.Synthetics; the remote runner is monitors.runner.Runner (bin/traceway-java-runner) |
 | slo.Start | alerting | done | slo/SloWorker, started by DashboardsModule; its shard leases are tested on PostgreSQL by ShardsPostgresTest (TEST_POSTGRES_JDBC) |
-| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | partial | ops.retention, ops.moveover (SQLite; DuckDB and ClickHouse need their own LegacyRepository). METRIC_ROLLUP_REPAIR, a ClickHouse worker, is not ported |
+| retention.Start: auth tokens, OAuth sessions, outbox, SQLite/DuckDB telemetry, log cap, recordings, screenshots, profiles, V1 move-over | ops | done | ops.retention, ops.moveover (every telemetry store), ops.rollup (METRIC_ROLLUP_REPAIR, ClickHouse only) |
 | recordings.Start (session recording uploader) | ingest | done | ingest.recordings.RecordingUploader |
 | services.StartClientMetrics, metric histogram compaction | ingest | done | ingest.client.ClientMetrics, clientmetrics; MetricHistogramRepository.compact is run by ops.retention |
 | sourcemapbackfill.Start | symbolication.upload | done | SourceMapFlattening; no time limit per object |

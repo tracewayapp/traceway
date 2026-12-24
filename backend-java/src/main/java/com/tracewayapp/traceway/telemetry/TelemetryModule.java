@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.telemetry;
 
 import com.tracewayapp.traceway.app.App;
 import com.tracewayapp.traceway.app.Module;
-import com.tracewayapp.traceway.app.Stub;
 import com.tracewayapp.traceway.auth.Access;
 import com.tracewayapp.traceway.auth.AppAuth;
 import com.tracewayapp.traceway.config.Storage;
@@ -40,7 +39,7 @@ import com.tracewayapp.traceway.telemetry.read.TaskReads;
 
 /**
  * The telemetry domain. Routes are registered exactly as {@code controllers/routes.go} registers them (same paths, same
- * middleware chains); {@code Stub.todo} marks a handler not ported yet.
+ * middleware chains).
  */
 public final class TelemetryModule implements Module {
     @Override

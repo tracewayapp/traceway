@@ -24,7 +24,7 @@ same suite with `SERVER=<scratch>/traceway`. Run one suite at a time (memory is 
 com.tracewayapp.traceway
   Main                 startup order of cmd/run.go
   app/                 Module, Modules (the one list of modules), CoreModule (static files, /health, /version),
-                       Bootstrap (BOOTSTRAP_FILE), StatusDomains, Stub
+                       Bootstrap (BOOTSTRAP_FILE), StatusDomains
   http/                Jetty server, Router (gin semantics), Ctx (gin.Context), RequestBody, binding/
   json/                GoJson (encoding/json + gin), @OmitEmpty, @Nullable
   monitoring/          self-monitoring: Monitoring (the API every domain calls), request and statement spans, reporters
@@ -45,9 +45,8 @@ file, middleware and worker with its owning domain and status: update your rows 
 
 ## Routes
 
-`routes.go` is already ported: every route is registered in its domain's `*Module.routes` with the exact Go middleware
-chain, and `Stub.todo("Controller.Method")` stands in for each handler not ported yet. Porting a handler means
-replacing the stub with a method reference; never change the path or the chain unless Go changes it.
+Every route of `routes.go` is registered in its domain's `*Module.routes` with the exact Go middleware chain. Never
+change a path or a chain unless Go changes it.
 
 ```java
 // telemetry/TelemetryModule.java

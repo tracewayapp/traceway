@@ -22,4 +22,9 @@ public record LogRecord(
         String scopeName,
         String scopeVersion,
         Map<String, String> scopeAttributes,
-        Map<String, String> logAttributes) {}
+        Map<String, String> logAttributes) {
+    public LogRecord withAttributes(Map<String, String> resource, Map<String, String> scope, Map<String, String> log) {
+        return new LogRecord(id, projectId, timestamp, traceId, spanId, traceFlags, severityText, severityNumber, serviceName,
+                body, resourceSchemaUrl, resource, scopeSchemaUrl, scopeName, scopeVersion, scope, log);
+    }
+}

@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.http;
 
+import com.tracewayapp.traceway.http.binding.Binder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,10 +36,20 @@ class HttpServerTest {
             c.header("A-First", "a");
             c.string(200, c.param("value") + "?" + c.rawQuery());
         });
+        router.root().post("/json", c -> {
+            c.limitBody(20);
+            try {
+                c.string(200, c.bindJson(Named.class).name());
+            } catch (Binder.BindException e) {
+                c.string(400, e.getMessage());
+            }
+        });
         server = new HttpServer(router, new ClientIp(List.of(), ""));
         server.bind(List.of("0"));
         server.start();
     }
+
+    record Named(String name) {}
 
     @AfterEach
     void stop() {
@@ -66,6 +77,19 @@ class HttpServerTest {
         String cutOff = exchange("POST /body HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{\"a\":");
         assertTrue(cutOff.contains("X-Attempt-0: unexpected EOF"), cutOff);
         assertTrue(cutOff.contains("X-Attempt-1: unexpected EOF"), cutOff);
+    }
+
+    private String json(String body) throws IOException {
+        String answer = exchange("POST /json HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: " + body.length()
+                + "\r\n\r\n" + body);
+        return answer.substring(answer.indexOf("\r\n\r\n") + 4);
+    }
+
+    @Test
+    void whatFollowsAJsonValueMayPassTheLimit() throws IOException {
+        assertEquals("a", json("{\"name\":\"a\"} and much more than twenty bytes"));
+        assertEquals("invalid character 'a' in literal null (expecting 'u')", json("name=a and much more than twenty bytes"));
+        assertEquals("http: request body too large", json("{\"name\":\"longer than twenty bytes\"}"));
     }
 
     @Test

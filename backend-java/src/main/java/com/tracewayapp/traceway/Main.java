@@ -130,7 +130,7 @@ public final class Main {
             return "";
         }
         try {
-            String token = Monitoring.setup(connectionString).token();
+            String token = Monitoring.setup(connectionString, "", Monitoring.buildVersion()).token();
             IngestDrain.exempt(token);
             Log.logf("Self-monitoring enabled (service name: %s)", Monitoring.serviceName());
             return token;

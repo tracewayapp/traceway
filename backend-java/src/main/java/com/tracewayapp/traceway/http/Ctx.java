@@ -315,7 +315,7 @@ public final class Ctx {
     public <T> T bindJson(Class<T> type) throws Binder.BindException {
         byte[] data;
         try {
-            data = body();
+            data = body.bufferJson();
         } catch (IOException e) {
             throw new Binder.BindException(e.getMessage(), e);
         }

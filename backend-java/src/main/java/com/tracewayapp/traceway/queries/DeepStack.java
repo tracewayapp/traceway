@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.queries;
 
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import java.util.function.Supplier;
 
 /**
@@ -48,20 +49,22 @@ public final class DeepStack {
     }
 
     private static final class DeepThread extends Thread {
-        private final Supplier<?> work;
+        private final Runnable body;
         private Object result;
         private Throwable failure;
 
         DeepThread(Supplier<?> work) {
             super(null, null, "deep-query", STACK_BYTES);
-            this.work = work;
+            body = Monitoring.inherit(() -> {
+                result = work.get();
+            });
             setDaemon(true);
         }
 
         @Override
         public void run() {
             try {
-                result = work.get();
+                body.run();
             } catch (RuntimeException | Error e) {
                 failure = e;
             }

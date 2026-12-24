@@ -1,24 +1,25 @@
-package com.tracewayapp.traceway.telemetry;
+package com.tracewayapp.traceway.metrics;
 
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.telemetry.read.TimePoint;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
 
 /**
- * A chart of the home page with its current value.
+ * A chart of the home page or of a fixed metrics page, with its current value.
  *
  * @param trend     null when no server reported the metric
  * @param change24h the change against the range before, in percent; 0 when there is nothing to compare with
  */
-record HomeMetric(String id, String name, double value, String unit, List<TimePoint> trend, @OmitEmpty List<Server> servers,
+public record Tile(String id, String name, double value, String unit, List<TimePoint> trend, @OmitEmpty List<Server> servers,
                   double change24h, String status) {
 
-    record Server(String serverName, double value, List<TimePoint> trend) {}
+    public record Server(String serverName, double value, List<TimePoint> trend) {}
 
     /** A value past a limit is a warning or critical; for requests, one that falls short of it. */
     enum Kind {
@@ -35,6 +36,7 @@ record HomeMetric(String id, String name, double value, String unit, List<TimePo
         GC_PAUSE("gc_pause", "GC Pause", "ms");
 
         private final String id;
+        private final String name;
         private final String title;
         private final String unit;
         private final double warning;
@@ -46,10 +48,16 @@ record HomeMetric(String id, String name, double value, String unit, List<TimePo
 
         Kind(String id, String name, String unit, double warning, double critical) {
             this.id = id;
+            this.name = name;
             this.title = unit.isEmpty() || unit.equals("count") ? name : name + " (" + unit + ")";
             this.unit = unit;
             this.warning = warning;
             this.critical = critical;
+        }
+
+        /** As the spans of Go's handlers call it. */
+        String what() {
+            return name.toLowerCase(Locale.ROOT);
         }
 
         private String status(double value) {
@@ -60,17 +68,17 @@ record HomeMetric(String id, String name, double value, String unit, List<TimePo
         }
     }
 
-    static HomeMetric of(Kind kind, List<TimePoint> trend, double current, double previous) {
+    static Tile of(Kind kind, List<TimePoint> trend, double current, double previous) {
         return of(kind, trend == null ? List.of() : trend, null, current, previous);
     }
 
-    private static HomeMetric of(Kind kind, List<TimePoint> trend, List<Server> servers, double current, double previous) {
-        return new HomeMetric(kind.id, kind.title, current, kind.unit, trend, servers,
+    private static Tile of(Kind kind, List<TimePoint> trend, List<Server> servers, double current, double previous) {
+        return new Tile(kind.id, kind.title, current, kind.unit, trend, servers,
                 previous > 0 ? (current - previous) / previous * 100 : 0, kind.status(current));
     }
 
     /** The average of the servers, at each moment and of what each reported last. */
-    static HomeMetric ofServers(Kind kind, SortedMap<String, List<TimePoint>> perServer, double previous) {
+    static Tile ofServers(Kind kind, SortedMap<String, List<TimePoint>> perServer, double previous) {
         List<Server> servers = new ArrayList<>();
         SortedMap<Instant, List<Double>> moments = new TreeMap<>();
         for (Map.Entry<String, List<TimePoint>> server : perServer.entrySet()) {

@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 
 import java.time.Instant;
@@ -64,16 +66,12 @@ public final class ClickHouseLogReads implements LogReads {
             return where;
         }
         return switch (search.searchType()) {
-            case "service" -> where.add(" AND service_name ILIKE ?", like(text));
+            case "service" -> where.add(" AND service_name ILIKE ?", ClickHouseConditions.containing(text));
             case "trace" -> where.add(" AND trace_id = ?", text);
             // Only hasToken reads the token index on the body.
             default -> TOKEN.matcher(text).matches() ? where.add(" AND hasToken(body, ?)", text)
-                    : where.add(" AND body ILIKE ?", like(text));
+                    : where.add(" AND body ILIKE ?", ClickHouseConditions.containing(text));
         };
-    }
-
-    private static String like(String text) {
-        return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
     /** The column of an attribute scope, null for one that does not exist. */
@@ -101,14 +99,19 @@ public final class ClickHouseLogReads implements LogReads {
     @Override
     public Page<LogRecord> search(LogSearch search, Page.Request page, SortOrder order) {
         Sql where = matching(search);
-        long total = ClickHouseSql.number(Sql.of("SELECT count() FROM log_records WHERE ").add(where));
+        long total;
+        try (TracedSpan _ = Monitoring.startSpan("logs.count")) {
+            total = ClickHouseSql.number(Sql.of("SELECT count() FROM log_records WHERE ").add(where));
+        }
         if (total == 0) {
             return new Page<>(null, 0);
         }
         String direction = order.direction().equalsIgnoreCase("asc") ? "ASC" : "DESC";
-        return new Page<>(ClickHouseSql.listOrNull(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
-                .add(" ORDER BY " + order.column(SORTABLE, "timestamp") + " " + direction + ", id LIMIT ? OFFSET ?", page.size(),
-                        page.offset()), ClickHouseLogReads::record), total);
+        try (TracedSpan _ = Monitoring.startSpan("logs.fetch")) {
+            return new Page<>(ClickHouseSql.listOrNull(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
+                    .add(" ORDER BY " + order.column(SORTABLE, "timestamp") + " " + direction + ", id LIMIT ? OFFSET ?", page.size(),
+                            page.offset()), ClickHouseLogReads::record), total);
+        }
     }
 
     @Override

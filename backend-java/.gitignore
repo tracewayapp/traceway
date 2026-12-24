@@ -7,4 +7,3 @@ bin/traceway-java-runner
 # The root .gitignore hides *.test, the extension of compiled Go tests. These are scripts of the Prometheus test suite.
 !src/test/resources/**/*.test
 __pycache__/
-__pycache__/

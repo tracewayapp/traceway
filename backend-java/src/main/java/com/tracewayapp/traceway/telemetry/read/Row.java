@@ -57,10 +57,14 @@ public record Row(ResultSet columns) {
         return Database.uuid(columns.getObject(column));
     }
 
+    static Map<String, String> attributes(String json) {
+        Map<String, String> map = Database.stringMap(json);
+        return map == null || map.isEmpty() ? null : map;
+    }
+
     /** An attribute map; one without entries is null, as the Go server reads it. */
     public Map<String, String> map(String column) throws SQLException {
-        Map<String, String> map = Database.stringMap(columns.getString(column));
-        return map == null || map.isEmpty() ? null : map;
+        return attributes(columns.getString(column));
     }
 
     /** A comma-separated list ({@code tool_names}) without its empty entries; null when nothing is left. */

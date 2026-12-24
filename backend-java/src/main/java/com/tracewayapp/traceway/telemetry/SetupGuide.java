@@ -4,6 +4,8 @@ import com.tracewayapp.traceway.accounts.Models.Organization;
 import com.tracewayapp.traceway.accounts.OrganizationRepository;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
+import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.telemetry.read.EndpointReads;
@@ -16,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 
 /**
  * Whether a quiet project shows its empty dashboard or the setup guide, which belongs to the first 72 hours of an
@@ -50,7 +53,16 @@ final class SetupGuide {
     }
 
     private static boolean exists(Window window) {
-        return EndpointReads.get().exists(window) || ExceptionReads.get().exists(window);
+        return exists("dashboard.count_endpoints", "looking for endpoints", () -> EndpointReads.get().exists(window))
+                || exists("dashboard.count_exceptions", "looking for exceptions", () -> ExceptionReads.get().exists(window));
+    }
+
+    private static boolean exists(String span, String failure, BooleanSupplier read) {
+        return Failed.within(span, failure, () -> {
+            boolean found = read.getAsBoolean();
+            Monitoring.setAttribute("dashboard.found", found);
+            return found;
+        });
     }
 
     private static Instant registeredAt(UUID projectId) {

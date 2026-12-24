@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.telemetry;
 
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.telemetry.model.Task;
@@ -14,7 +15,6 @@ import com.tracewayapp.traceway.telemetry.read.SpanGraph;
 import com.tracewayapp.traceway.telemetry.read.SpanGraphs;
 import com.tracewayapp.traceway.telemetry.read.SpanLookup;
 import com.tracewayapp.traceway.telemetry.read.TaskReads;
-import com.tracewayapp.traceway.telemetry.read.TelemetryReadException;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.Pagination;
 import com.tracewayapp.traceway.util.Uuids;
@@ -56,8 +56,9 @@ final class TaskController {
             return;
         }
         Page.Request page = Requests.page(request.pagination);
-        c.json(200, Requests.answer(TaskReads.get().list(
-                new Window(AuthContext.projectId(c), request.fromDate, request.toDate), page, request.orderBy), page));
+        Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
+        c.json(200, Requests.answer(Failed.within("loading tasks", "error loading tasks",
+                () -> TaskReads.get().list(window, page, request.orderBy)), page));
     }
 
     static void grouped(Ctx c) {
@@ -66,9 +67,10 @@ final class TaskController {
             return;
         }
         Page.Request page = Requests.page(request.pagination);
-        c.json(200, Requests.answer(TaskReads.get().grouped(new Window(AuthContext.projectId(c), request.fromDate, request.toDate),
-                new NameFilter(request.search, request.rootFilter, ""), page,
-                new SortOrder(request.orderBy, request.sortDirection)), page));
+        Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
+        c.json(200, Requests.answer(Failed.within("loading grouped tasks", "error loading stats by name",
+                () -> TaskReads.get().grouped(window, new NameFilter(request.search, request.rootFilter, ""), page,
+                        new SortOrder(request.orderBy, request.sortDirection))), page));
     }
 
     static void ofTask(Ctx c) {
@@ -79,11 +81,12 @@ final class TaskController {
         }
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         Page.Request page = Requests.page(request.pagination);
-        Page<Task> found = TaskReads.get().ofTask(window, task, page, new SortOrder(request.orderBy, request.sortDirection));
+        Page<Task> found = Failed.within("loading task instances", "error loading tasks by name",
+                () -> TaskReads.get().ofTask(window, task, page, new SortOrder(request.orderBy, request.sortDirection)));
         TaskReads.DetailStats stats;
         try {
-            stats = TaskReads.get().stats(window, task);
-        } catch (TelemetryReadException e) {
+            stats = Failed.within("loading task stats", "error loading task stats", () -> TaskReads.get().stats(window, task));
+        } catch (IllegalStateException e) {
             c.error(e);
             stats = null;
         }
@@ -97,15 +100,17 @@ final class TaskController {
             c.json(400, GoJson.error("Invalid taskId"));
             return;
         }
-        Optional<Task> found = Requests.findNear(c, at -> TaskReads.get().find(projectId, id, at));
+        Optional<Task> found = Failed.within("loading task", "error loading task",
+                () -> Requests.findNear(c, at -> TaskReads.get().find(projectId, id, at)));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Task not found"));
             return;
         }
         Task task = found.get();
         SpanLookup lookup = SpanLookup.under(projectId, task.traceId(), task.spanId(), task.recordedAt());
-        SpanGraph graph = SpanGraphs.under(lookup);
-        OccurrenceErrors errors = OccurrenceErrors.under(lookup, graph.spans());
+        SpanGraph graph = Failed.within("loading spans", "error loading spans", () -> SpanGraphs.under(lookup));
+        OccurrenceErrors errors = Failed.within("loading exceptions", "error loading allExceptions",
+                () -> OccurrenceErrors.under(lookup, graph.spans()));
         c.json(200, new Detail(task, graph.status(), graph.spans(), !graph.spans().isEmpty(), errors.exception(),
                 errors.messages()));
     }

@@ -1,11 +1,14 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /** What the two embedded telemetry stores spell differently; everything else is one SQL for both. */
 public sealed interface EmbeddedDialect permits SqliteDialect, DuckDbDialect {
@@ -111,7 +114,22 @@ public sealed interface EmbeddedDialect permits SqliteDialect, DuckDbDialect {
      * @param counted what is counted when that takes a query of its own: the source, or the part of it that decides
      * @param source  the query from its FROM on
      */
-    <T> Page<T> page(String columns, Sql counted, Sql source, String order, Page.Request page, Sql.Mapper<T> mapper);
+    default <T> Page<T> page(String columns, Sql counted, Sql source, String order, Page.Request page, Sql.Mapper<T> mapper) {
+        return page(null, columns, counted, source, order, page, mapper);
+    }
+
+    /** @param spans what the names of the spans of the queries start with; null for queries without spans of their own */
+    <T> Page<T> page(String spans, String columns, Sql counted, Sql source, String order, Page.Request page, Sql.Mapper<T> mapper);
+
+    /** Runs one of the queries of a page. */
+    static <T> T step(String spans, String name, Supplier<T> query) {
+        if (spans == null) {
+            return query.get();
+        }
+        try (TracedSpan _ = Monitoring.startSpan(spans + "." + name)) {
+            return query.get();
+        }
+    }
 
     /** The time a {@link #bucket} column holds. */
     static Instant bucketTime(Row row) throws SQLException {

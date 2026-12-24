@@ -185,8 +185,11 @@ async function check(name, options) {
   const option = (text) =>
     page.getByRole("option", { name: text, exact: false }).first();
   const clear = async () => {
-    await page.getByRole("button", { name: "Clear all" }).first().click();
-    await expectChips([], "Clear all left a filter");
+    await page
+      .getByRole("button", { name: "Clear", exact: true })
+      .first()
+      .click();
+    await expectChips([], "Clear left a filter");
     await settle();
   };
 
@@ -199,36 +202,35 @@ async function check(name, options) {
   await open("/logs", { preset: "60m" });
   await type(run);
   await input().press("Enter");
-  await expectChips([`Search : ${run}`], "the text search");
+  await expectChips([`Message contains ${run}`], "the text search");
   await type("service!=pay");
   await option(payments).waitFor();
   await screenshot("logs-exclude-service");
   await option(payments).click();
   await expectChips(
-    [`Search : ${run}`, `Service != ${payments}`],
+    [`Message contains ${run}`, `Service is not ${payments}`],
     "an excluded service",
   );
   await settle();
   assert.equal(new URL(page.url()).searchParams.get("serviceOp"), "!=");
   assert.equal(await page.getByText(payments, { exact: true }).count(), 1);
 
-  await page.keyboard.press("Escape");
   await type("log.city=");
   await option("Kazan").waitFor();
   assert.equal((await suggestions()).length, 3, "one suggestion per city");
   await screenshot("logs-attribute-values");
   await option("Kazan").click();
-  const city = "log.city = Kazan";
+  const city = "log.city is Kazan";
   await expectChips(
-    [`Search : ${run}`, `Service != ${payments}`, city],
+    [`Message contains ${run}`, `Service is not ${payments}`, city],
     "an attribute",
   );
   await settle();
-  await page.keyboard.press("Escape");
   await screenshot("logs-filtered");
 
-  await page.getByRole("button", { name: "Edit query as text" }).click();
-  const text = page.getByRole("textbox", { name: "Edit query as text" });
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("button", { name: "Edit as text" }).click();
+  const text = page.getByRole("textbox", { name: "Edit as text" });
   assert.equal(
     await text.inputValue(),
     `text:${run} serviceName!=${payments} @log.city=Kazan`,
@@ -241,20 +243,70 @@ async function check(name, options) {
   await text.fill(`text:${run} serviceName:${api} @log.city!=Kazan`);
   await text.press("Enter");
   await expectChips(
-    [`Search : ${run}`, `Service : ${api}`, "log.city != Kazan"],
+    [`Message contains ${run}`, `Service is ${api}`, "log.city is not Kazan"],
     "a query typed as text",
   );
   await settle();
 
-  await page.getByRole("button", { name: /^Edit filter Service/ }).click();
-  await input().fill(search);
+  await page
+    .getByRole("button", { name: `Change value, ${api}`, exact: true })
+    .click();
+  await option(search).waitFor();
+  await screenshot("logs-change-value");
+  await input().fill("sea");
   await input().press("Enter");
+  const city2 = "log.city is not Kazan";
   await expectChips(
-    [`Search : ${run}`, `Service : ${search}`],
-    "a new value clears the chips after it",
+    [`Message contains ${run}`, `Service is ${search}`, city2],
+    "Enter takes the best match and leaves the other filters alone",
   );
   await settle();
-  await page.keyboard.press("Escape");
+
+  await type(`service is ${api}`);
+  await input().press("Enter");
+  await expectChips(
+    [
+      `Message contains ${run}`,
+      `Service is ${search}`,
+      city2,
+      `Service is ${api}`,
+    ],
+    "a second filter on one field",
+  );
+  await page.getByText("at the same time, so nothing matches").waitFor();
+  await settle();
+  await screenshot("logs-contradiction");
+  assert.equal(
+    new URL(page.url()).searchParams.get("field"),
+    `serviceName=${api}`,
+  );
+  for (const service of [search, api]) {
+    await page
+      .getByTitle(`Service is ${service}`)
+      .getByRole("button", { name: /^Change comparison/ })
+      .click();
+    await page.getByRole("option", { name: "is not" }).click();
+    await page.getByTitle(`Service is not ${service}`).waitFor();
+    await settle();
+  }
+  assert.equal(await page.getByText(search, { exact: true }).count(), 1);
+  assert((await page.getByText(payments, { exact: true }).count()) > 0);
+  await page.reload();
+  await settle();
+  const pills = [
+    `Message contains ${run}`,
+    `Service is not ${search}`,
+    city2,
+    `Service is not ${api}`,
+  ];
+  await expectChips(pills, "a link with two filters on one field");
+  await screenshot("logs-two-services");
+
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expectChips([], "Clear");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expectChips(pills, "Undo");
+  await settle();
 
   const saved = `${name} ${run}`;
   await page.getByRole("button", { name: "Saved filters" }).click();
@@ -269,18 +321,12 @@ async function check(name, options) {
   await page.getByText(saved).first().waitFor();
   await screenshot("logs-saved-list");
   await page.getByText(saved).first().click();
-  await expectChips(
-    [`Search : ${run}`, `Service : ${search}`],
-    "a saved filter",
-  );
+  await expectChips(pills, "a saved filter");
   await settle();
 
   await open("/account");
   await open("/logs");
-  await expectChips(
-    [`Search : ${run}`, `Service : ${search}`],
-    "remembered filters",
-  );
+  await expectChips(pills, "remembered filters");
   await page.goBack();
   await settle();
   assert.equal(
@@ -291,19 +337,19 @@ async function check(name, options) {
   await open("/logs");
   await clear();
   await open("/logs");
-  await expectChips([], "Clear all forgets the filters");
+  await expectChips([], "Clear forgets the filters");
 
   const endpoint = (letter) =>
     `/endpoints/${encodeURIComponent(`GET /${letter}-${run}`)}`;
   await open(endpoint("a"));
   await type("city=Kaz");
   await option("Kazan").click();
-  await expectChips(["city = Kazan"], "an endpoint attribute");
+  await expectChips(["city is Kazan"], "an endpoint attribute");
   await settle();
   await open(endpoint("b"));
   await expectChips([], "filters of another endpoint");
   await open(endpoint("a"));
-  await expectChips(["city = Kazan"], "each endpoint keeps its own filters");
+  await expectChips(["city is Kazan"], "each endpoint keeps its own filters");
   await settle();
   await screenshot("endpoint-remembered");
   await clear();
@@ -311,23 +357,21 @@ async function check(name, options) {
   await open("/organization/logs", { preset: "60m" });
   await type(`service~=${run}`);
   await input().press("Enter");
-  await expectChips([`Service ~= ${run}`], "organization logs operator");
+  await expectChips([`Service contains ${run}`], "organization logs operator");
   await settle();
-  await page.keyboard.press("Escape");
   await type("log.city!=");
   await option("Berlin").waitFor();
   await screenshot("organization-logs-suggestions");
   await option("Berlin").click();
   await expectChips(
-    [`Service ~= ${run}`, "log.city != Berlin"],
+    [`Service contains ${run}`, "log.city is not Berlin"],
     "organization logs attribute",
   );
   await settle();
-  await page.keyboard.press("Escape");
   await page.reload();
   await settle();
   await expectChips(
-    [`Service ~= ${run}`, "log.city != Berlin"],
+    [`Service contains ${run}`, "log.city is not Berlin"],
     "organization logs link",
   );
   await page.getByTestId("org-log-row").first().click();
@@ -346,7 +390,9 @@ async function check(name, options) {
       const box = document.querySelector(
         "[role=combobox][aria-autocomplete=list]",
       );
-      const tools = [...box.closest(".bar").querySelectorAll(".tool")];
+      const tools = [
+        ...box.closest(".layout").querySelectorAll(".tools button"),
+      ];
       return {
         overflow:
           document.documentElement.scrollWidth -
@@ -363,7 +409,7 @@ async function check(name, options) {
     assert(measured.overflow <= 0, `${name} ${path} scrolls sideways`);
     if (phone) {
       assert(measured.font >= 16, `${path}: iOS zooms into ${measured.font}px`);
-      assert(measured.tool >= 36, `${path}: a ${measured.tool}px button`);
+      assert(measured.tool >= 44, `${path}: a ${measured.tool}px button`);
     }
     await input().click();
     await page.waitForTimeout(150);

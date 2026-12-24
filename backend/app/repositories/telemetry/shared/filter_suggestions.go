@@ -114,7 +114,13 @@ func (s FilterSuggestion) Query(source SuggestionSource, dialect SuggestionDiale
 		}
 		args = append(args, s.Search)
 	}
-	return "SELECT DISTINCT candidate FROM (" + strings.Join(parts, " UNION ALL ") + ") candidates WHERE " + predicate + " ORDER BY candidate LIMIT 40", args, nil
+	// The shortest match of a search comes first, so the value that is exactly what
+	// was typed is never among the ones the limit cuts off.
+	order := "candidate"
+	if s.Search != "" {
+		order = "length(candidate), candidate"
+	}
+	return "SELECT candidate FROM (" + strings.Join(parts, " UNION ALL ") + ") candidates WHERE " + predicate + " GROUP BY candidate ORDER BY " + order + " LIMIT 40", args, nil
 }
 
 type candidateRows interface {

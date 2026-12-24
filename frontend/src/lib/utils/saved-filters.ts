@@ -69,6 +69,7 @@ export const SAVED_FILTER_PARAMS: Record<ExplorerPage, readonly string[]> = {
 		'spanId',
 		'scopeName',
 		'body',
+		'field',
 		'attr',
 		'chart',
 		'chartView',
@@ -88,6 +89,7 @@ export const SAVED_FILTER_PARAMS: Record<ExplorerPage, readonly string[]> = {
 		'minMs',
 		'maxMs',
 		'trace',
+		'field',
 		'attr',
 		'chart',
 		'chartView',
@@ -156,9 +158,10 @@ export function savedFilterMatcher(page: SavedFilterPage, filters: readonly Save
 export function describeSavedFilter(
 	query: string,
 	page: SavedFilterPage,
-	fields: readonly FilterField[]
+	fields: readonly FilterField[],
+	searchLabel?: string
 ): string[] {
-	if (page !== 'logs' && page !== 'spans') return describeChips(query, fields);
+	if (page !== 'logs' && page !== 'spans') return describeChips(query, fields, searchLabel);
 	const params = new URLSearchParams(query);
 	const state =
 		page === 'logs'
@@ -176,7 +179,7 @@ export function describeSavedFilter(
 				m.shell_saved_filters_search_in({ field: chipValue(scope, fields), value: state.search })
 			);
 		} else if (!scope || chip.kind !== 'text') {
-			parts.push(describeChip(chip, fields));
+			parts.push(describeChip(chip, fields, searchLabel));
 		}
 	}
 

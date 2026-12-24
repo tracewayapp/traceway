@@ -109,8 +109,9 @@ describe('describeSavedFilter', () => {
 			kind: 'select',
 			key: 'minSeverity',
 			label: 'Level',
+			operatorWord: 'is at least',
 			emptyValue: '0',
-			options: [{ value: '17', label: 'ERROR+' }]
+			options: [{ value: '17', label: 'ERROR' }]
 		},
 		{
 			kind: 'text',
@@ -138,29 +139,31 @@ describe('describeSavedFilter', () => {
 			const query = 'service=payments&serviceOp=!%3D';
 			expect(
 				describeSavedFilter(normalizeQuery(query, page), page, page === 'logs' ? logs : spans)
-			).toEqual(['Service != payments']);
+			).toEqual(['Service is not payments']);
 			expect(matchesSavedFilter('service=payments', saved(query, page))).toBe(false);
 		}
 	);
 	it('distinguishes message, service and trace searches while keeping independent constraints', () => {
-		expect(describeSavedFilter('search=pay', 'logs', logs)).toEqual(['Search: pay']);
+		expect(describeSavedFilter('search=pay', 'logs', logs)).toEqual(['Text contains pay']);
 		expect(describeSavedFilter('search=pay&searchType=service&service=api', 'logs', logs)).toEqual([
 			'Search in Service: pay',
-			'Service: api'
+			'Service is api'
 		]);
 		expect(describeSavedFilter('search=abc&searchType=trace', 'logs', logs)).toEqual([
 			'Search in Trace ID: abc'
 		]);
-		expect(describeSavedFilter('searchType=service', 'logs', logs)).toEqual(['Search in: Service']);
+		expect(describeSavedFilter('searchType=service', 'logs', logs)).toEqual([
+			'Search in is Service'
+		]);
 	});
 	it('keeps the saved order and the full attribute scope, chart and time range', () => {
 		const query =
 			'search=timeout&minSeverity=17&attr=log.NodeId%3D7&attr=resource.Retry%3F%3D&chart=log.TimerSend&chartView=distribution&preset=24h&filterOrder=text,attr0,minSeverity,attr1';
 		const canonical = normalizeQuery(query, 'logs');
 		expect(describeSavedFilter(canonical, 'logs', logs)).toEqual([
-			'Search: timeout',
-			'log.NodeId: 7',
-			'Level: ERROR+',
+			'Text contains timeout',
+			'log.NodeId is 7',
+			'Level is at least ERROR',
 			'resource.Retry exists',
 			'Distribution: log.TimerSend',
 			'last 24 hours'
@@ -168,23 +171,32 @@ describe('describeSavedFilter', () => {
 		expect(matchesSavedFilter(query, saved(canonical))).toBe(true);
 		expect(matchesSavedFilter(query.split('&filterOrder')[0], saved(canonical))).toBe(false);
 	});
+	it('tells apart and describes several filters on one field', () => {
+		const query = 'service=api&serviceOp=!%3D&field=serviceName!%3Dweb';
+		const kept = normalizeQuery(query, 'logs');
+		expect(describeSavedFilter(kept, 'logs', logs)).toEqual([
+			'Service is not api',
+			'Service is not web'
+		]);
+		expect(matchesSavedFilter('service=api&serviceOp=!%3D', saved(kept))).toBe(false);
+	});
 	it('uses span chip labels, range units and operators for old and new queries', () => {
 		const query =
 			'name=SELECT&service=checkout-api&kind=3&status=2&minMs=40&attr=db.system%3Dpostgresql&attr=cache.hit!%3F%3D&chart=attr.db.rows&chartView=distribution&preset=60m';
-		expect(describeSavedFilter(query, 'spans', spans)).toEqual([
-			'Service: checkout-api',
-			'Kind: Client',
-			'Status: Error',
-			'Duration: ≥ 40 ms',
-			'db.system: postgresql',
-			'cache.hit not exists',
-			'Search: SELECT',
+		expect(describeSavedFilter(query, 'spans', spans, 'Name')).toEqual([
+			'Service is checkout-api',
+			'Kind is Client',
+			'Status is Error',
+			'Duration is at least 40 ms',
+			'db.system is postgresql',
+			"cache.hit doesn't exist",
+			'Name contains SELECT',
 			'Distribution: db.rows',
 			'last 60 minutes'
 		]);
 		expect(describeSavedFilter('status=0&kind=3&filterOrder=status,kind', 'spans', spans)).toEqual([
-			'Status: Unset',
-			'Kind: Client'
+			'Status is Unset',
+			'Kind is Client'
 		]);
 		expect(describeSavedFilter('chartView=distribution', 'spans', spans)).toEqual([
 			'Distribution: Duration'

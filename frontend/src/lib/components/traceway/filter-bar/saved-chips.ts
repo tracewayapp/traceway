@@ -2,12 +2,13 @@
 // operators and values. Opening a saved filter must never navigate to a
 // different project, dashboard, service or endpoint.
 import * as m from '$lib/paraglide/messages';
-import { isExistenceOperator, operatorOption } from '$lib/utils/attribute-filters';
 import type { FilterField } from './fields';
 import {
 	asQuery,
 	chipLabel,
 	chipValue,
+	chipWord,
+	hasValue,
 	inPreviousOrder,
 	ordered,
 	sameChip,
@@ -54,11 +55,17 @@ export function restoreSavedChips(query: string, schema: Schema) {
 	return { result, chips };
 }
 
-// Logs and Spans already store the values in their URLs. Index repeated
-// attributes by their URL position so identical keys can occur more than once.
+// Logs and Spans already store the values in their URLs. Index attributes and
+// repeated fields by their URL position so a key can occur more than once.
 function orderKeys(chips: readonly Chip[]) {
-	let attr = 0;
-	return chips.map((chip) => (chip.kind === 'attr' ? 'attr' + attr++ : chip.key));
+	const seen = new Map<string, number>();
+	return chips.map((chip) => {
+		const key = chip.kind === 'attr' ? 'attr' : chip.key;
+		const index = seen.get(key) ?? 0;
+		seen.set(key, index + 1);
+		if (chip.kind === 'attr') return key + index;
+		return index ? key + '.' + index : key;
+	});
 }
 
 // A row action can add or remove a condition outside the editor. Resolve
@@ -81,13 +88,12 @@ export function readFilterOrder(defaults: Chip[], value: string | null) {
 	return requested.map((key) => byKey.get(key)!);
 }
 
-export function describeChip(c: Chip, fields: readonly FilterField[]) {
-	const name = chipLabel(c, fields);
-	const value = chipValue(c, fields);
-	if (!c.op || c.op === '=') return name + ': ' + value;
-	return name + ' ' + operatorOption(c.op).pill + (isExistenceOperator(c.op) ? '' : ' ' + value);
+export function describeChip(c: Chip, fields: readonly FilterField[], searchLabel?: string) {
+	const parts = [chipLabel(c, fields, searchLabel), chipWord(c, fields)];
+	if (hasValue(c)) parts.push(chipValue(c, fields));
+	return parts.join(' ');
 }
 
-export function describeChips(query: string, fields: readonly FilterField[]) {
-	return readSavedChips(query).map((chip) => describeChip(chip, fields));
+export function describeChips(query: string, fields: readonly FilterField[], searchLabel?: string) {
+	return readSavedChips(query).map((chip) => describeChip(chip, fields, searchLabel));
 }

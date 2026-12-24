@@ -130,4 +130,29 @@ func TestLogFieldOperators(t *testing.T) {
 	if err != nil || total != 1 || rows[0].ServiceName != "worker" {
 		t.Fatalf("combined operators: %v %v", rows, err)
 	}
+	p = shared.LogSearchParams{ProjectId: project, FromDate: now.Add(-time.Hour), ToDate: now.Add(time.Hour), Page: 1, PageSize: 5}
+	for _, tt := range []struct {
+		filters []shared.FieldFilter
+		want    []string
+	}{
+		{[]shared.FieldFilter{{Field: "serviceName", Op: "!=", Value: "worker"}, {Field: "serviceName", Op: "!=", Value: "api"}}, []string{"payments", "payments-api"}},
+		{[]shared.FieldFilter{{Field: "serviceName", Op: "~=", Value: "PAY"}, {Field: "serviceName", Op: "!~=", Value: "api"}}, []string{"payments"}},
+		{[]shared.FieldFilter{{Field: "serviceName", Value: "api"}, {Field: "serviceName", Op: "=", Value: "worker"}}, []string{}},
+		{[]shared.FieldFilter{{Field: "scopeName", Op: "!=", Value: "api"}, {Field: "traceId", Op: "!=", Value: "worker"}, {Field: "spanId", Op: "!=", Value: "payments"}, {Field: "body", Op: "!=", Value: "none"}}, []string{"payments-api"}},
+	} {
+		p.FieldFilters = tt.filters
+		_, total, err := LogRecordRepository.Search(ctx, p)
+		if err != nil || int(total) != len(tt.want) {
+			t.Fatalf("%v total %d: %v", tt.filters, total, err)
+		}
+		got, err := LogRecordRepository.Suggest(ctx, p, shared.FilterSuggestion{Field: "serviceName"})
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Fatalf("%v got %v want %v: %v", tt.filters, got, tt.want, err)
+		}
+	}
+	p.FieldFilters = nil
+	got, err := LogRecordRepository.Suggest(ctx, p, shared.FilterSuggestion{Field: "serviceName", Search: "api"})
+	if err != nil || !slices.Equal(got, []string{"api", "payments-api"}) {
+		t.Fatalf("shortest match first: %v %v", got, err)
+	}
 }

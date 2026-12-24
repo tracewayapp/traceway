@@ -7,6 +7,12 @@ import {
 	parseAttributeFilter,
 	type AttributeFilter
 } from './attribute-filters';
+import {
+	fieldFilterBody,
+	fieldFilterParams,
+	readFieldFilters,
+	type FieldFilter
+} from './field-filters';
 import type { FilterApply } from '$lib/components/traceway/filter-bar/fields';
 import type { AttributeRules } from '$lib/components/traceway/filter-bar/attributes';
 import { addStickyParamsToHref } from './navigation';
@@ -38,8 +44,12 @@ export type SpanSearchFilters = {
 	minMs: string;
 	maxMs: string;
 	traceId: string;
+	fieldFilters: FieldFilter[];
 	attributes: AttributeFilter[];
 };
+
+// The fields a span search can filter more than once, and whether each takes "contains".
+const SPAN_REPEATED_FIELDS = { service: true, kind: false, status: false, traceId: false };
 
 // An existence filter matches on the key alone; every other operator needs a
 // value, which the server insists on.
@@ -77,6 +87,7 @@ export function readSpanSearchFilters(search: string | URLSearchParams): SpanSea
 		minMs: params.get('minMs') ?? '',
 		maxMs: params.get('maxMs') ?? '',
 		traceId: params.get('trace') ?? '',
+		fieldFilters: readFieldFilters(params, SPAN_REPEATED_FIELDS),
 		attributes
 	};
 }
@@ -84,6 +95,7 @@ export function readSpanSearchFilters(search: string | URLSearchParams): SpanSea
 export function spanFilterState(filters: SpanSearchFilters): FilterApply {
 	return {
 		search: filters.name,
+		fieldFilters: filters.fieldFilters,
 		attributes: filters.attributes,
 		values: {
 			service: filters.service,
@@ -121,6 +133,7 @@ export function spanSearchUrlParams(
 		minMs: filters.minMs.trim() || undefined,
 		maxMs: filters.maxMs.trim() || undefined,
 		trace: filters.traceId.trim() || undefined,
+		field: fieldFilterParams(filters.fieldFilters),
 		attr: filters.attributes.map(formatAttributeFilter)
 	};
 }
@@ -144,6 +157,7 @@ export function spanSearchBody(filters: SpanSearchFilters) {
 		status: filters.status === '' ? undefined : Number(filters.status),
 		minDurationMs: durationNumber(filters.minMs),
 		maxDurationMs: durationNumber(filters.maxMs),
+		fieldFilters: fieldFilterBody(filters.fieldFilters, { service: 'serviceName' }),
 		attributeFilters: filters.attributes.map(({ key, value, exclude, contains, exists }) => ({
 			key,
 			value: exists ? '' : value,

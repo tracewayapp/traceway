@@ -33,7 +33,7 @@ var savedFilterPageParams = map[string]map[string]bool{
 		"preset": true, "from": true, "to": true,
 		"search": true, "searchType": true, "minSeverity": true,
 		"service": true, "traceId": true, "spanId": true, "scopeName": true, "body": true,
-		"attr":  true,
+		"field": true, "attr": true,
 		"chart": true, "chartView": true, "chartAgg": true,
 	},
 	"spans": {
@@ -42,7 +42,7 @@ var savedFilterPageParams = map[string]map[string]bool{
 		"preset": true, "from": true, "to": true,
 		"name": true, "service": true, "kind": true, "status": true,
 		"minMs": true, "maxMs": true, "trace": true,
-		"attr":  true,
+		"field": true, "attr": true,
 		"chart": true, "chartView": true, "chartAgg": true,
 	},
 }

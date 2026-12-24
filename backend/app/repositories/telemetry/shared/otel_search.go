@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ type OtelSpanSearch struct {
 	Service, Name, TraceId   string
 	Kind, Status             *int32
 	MinDuration, MaxDuration time.Duration
+	Fields                   []FieldFilter
 	Attributes               []OtelAttributeFilter
 	OrderBy                  string
 	Page, PageSize           int
@@ -88,6 +90,19 @@ func otelSearchPredicate(search OtelSpanSearch, dialect OtelSearchDialect) (stri
 	}
 	if search.MaxDuration > 0 {
 		add("duration <= ?", int64(search.MaxDuration))
+	}
+	for _, filter := range search.Fields {
+		switch filter.Field {
+		case "serviceName":
+			add(filter.Op.Compare("service_name = ?", dialect.Contains("service_name")), filter.Value)
+		case "traceId":
+			condition, value := dialect.Trace(search.ProjectId, filter.Value)
+			add(filter.Op.Compare(condition, ""), value)
+		case "kind", "status":
+			column := map[string]string{"kind": "span_kind", "status": "status_code"}[filter.Field]
+			number, _ := strconv.ParseInt(filter.Value, 10, 32)
+			add(filter.Op.Compare(column+" = ?", ""), int32(number))
+		}
 	}
 	for _, filter := range search.Attributes {
 		// COALESCE keeps the negated forms true for spans without the attribute,

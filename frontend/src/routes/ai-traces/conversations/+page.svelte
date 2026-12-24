@@ -286,9 +286,7 @@
 			key: 'flagged',
 			label: m.ai_flagged(),
 			anyLabel: m.ai_filter_any(),
-			options: [
-				{ value: 'flagged', label: m.ai_filter_flagged_only(), pill: m.ai_filter_flagged_only() }
-			],
+			options: [{ value: 'flagged', label: m.ai_filter_flagged_only() }],
 			emptyValue: 'all'
 		},
 		{

@@ -39,6 +39,7 @@ export function badEventsHref(slo: Pick<SLO, 'sliKind' | 'sliConfig'>): string {
 				minMs: span.good === 'latency' ? String(span.latencyThresholdMs) : '',
 				maxMs: '',
 				traceId: '',
+				fieldFilters: [],
 				attributes: (span.attributes ?? []).map((a) => ({
 					...a,
 					exclude: false,

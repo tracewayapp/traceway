@@ -9,7 +9,7 @@
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { withoutNewHistoryEntry } from '$lib/utils/url-params';
 	import { asQuery, ordered, type Chip, type Suggestions } from './query';
-	import { canRestore, queryKey, readChips, rememberChips } from './query-memory';
+	import { canRestore, queryKey, readChips, rememberChips, rememberRecent } from './query-memory';
 	import {
 		type SuggestionModes,
 		readSuggestionModes,
@@ -17,6 +17,7 @@
 		suggestionKey
 	} from './suggestion-mode';
 	import type { AttributeFilter } from '$lib/utils/attribute-filters';
+	import type { FieldFilter } from '$lib/utils/field-filters';
 	import {
 		type AttributeConfig,
 		type FilterApply,
@@ -39,14 +40,18 @@
 					namePlaceholder?: string;
 					onApply: (filter: SavedFilter) => void;
 			  };
-		// The applied search text. Go (or Enter) runs what is typed.
+		// The applied search text.
 		search?: string;
 		searchPlaceholder?: string;
+		// What the text search looks at, as a pill names it ("Message").
+		searchLabel?: string;
 		// Pages without a search box (a filter-only list) pass false.
 		showSearch?: boolean;
 		fields?: readonly FilterField[];
 		// The applied values of `fields`.
 		values?: FilterValues;
+		// Further filters on a field that already has one in `values`.
+		fieldFilters?: readonly FieldFilter[];
 		attributes?: AttributeConfig;
 		onApply: (next: FilterApply) => void;
 		disabled?: boolean;
@@ -66,9 +71,11 @@
 		suggest,
 		search = '',
 		searchPlaceholder = m.shell_search_placeholder(),
+		searchLabel,
 		showSearch = true,
 		fields = [],
 		values = {},
+		fieldFilters = [],
 		attributes,
 		onApply,
 		disabled = false,
@@ -87,10 +94,16 @@
 				: m.shell_filters_applied_to_range_the({ noun, range: rangeLabel })
 	);
 	const appliedAttrs = $derived(attributes?.filters ?? []);
-	const schema = $derived({ fields, attributes, showSearch });
-	const applied = $derived({ search, values, attributes: [...appliedAttrs] });
+	const schema = $derived({ fields, attributes, showSearch, searchLabel });
+	const applied = $derived({
+		search,
+		values,
+		attributes: [...appliedAttrs],
+		fieldFilters: [...fieldFilters]
+	});
 	const chips = $derived(ordered(applied, fields, order));
 	let restored = $state(false);
+	let recent = $state.raw<Chip[][]>([]);
 	// The same bar stays mounted from one endpoint or service to the next, so read the reactive URL.
 	const scope = $derived(
 		typeof window === 'undefined'
@@ -142,11 +155,13 @@
 			if (signature !== lastSelection) {
 				lastSelection = signature;
 				rememberChips(scope, chips);
+				recent = rememberRecent(scope, chips);
 			}
 			return;
 		}
 		initialized = scope;
 		restored = false;
+		recent = rememberRecent(scope, chips);
 		// A link or saved explorer query owns its order, including the default order.
 		if (saved && typeof saved !== 'string' && chips.length) {
 			lastSelection = signature;
@@ -208,6 +223,7 @@
 		{suggest}
 		{suggestionModes}
 		{restored}
+		{recent}
 		onModesChange={hasRemote ? changeSuggestionModes : undefined}
 		{run}
 	>
@@ -220,6 +236,7 @@
 					namePlaceholder={typeof saved === 'string' ? undefined : saved.namePlaceholder}
 					timeRangeLabel={typeof saved === 'string' ? undefined : rangeLabel}
 					{fields}
+					{searchLabel}
 					onApply={applySaved}
 					{disabled}
 				/>

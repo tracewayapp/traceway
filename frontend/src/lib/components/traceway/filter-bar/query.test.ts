@@ -114,10 +114,10 @@ it('saves the applied order, IDs, empty values and operators independently of th
 	expect(restored.chips).toEqual(chips);
 	expect(restored.result.values.status).toBe('16');
 	expect(describeChips(query, schema.fields)).toEqual([
-		'event.name != page_view',
-		'Search: "A&B" <paid> + Москва',
-		'empty: ""',
-		'Status: In progress'
+		'event.name is not page_view',
+		'Text contains "A&B" <paid> + Москва',
+		'empty is ""',
+		'Status is In progress'
 	]);
 	expect(savedChipQuery([])).toBe('');
 });

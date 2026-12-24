@@ -98,8 +98,8 @@
 			anyLabel: m.org_traces_scope_across(),
 			narrowsByDefault: true,
 			options: [
-				{ value: 'across', label: m.org_traces_scope_across(), pill: m.org_traces_scope_across() },
-				{ value: 'all', label: m.org_traces_scope_all(), pill: m.org_traces_scope_all() }
+				{ value: 'across', label: m.org_traces_scope_across() },
+				{ value: 'all', label: m.org_traces_scope_all() }
 			]
 		},
 		{

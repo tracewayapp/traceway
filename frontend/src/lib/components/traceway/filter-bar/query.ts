@@ -1,6 +1,11 @@
 // Page-specific query parameters lose the order in which the user added filters. Keep that order separately.
 import * as m from '$lib/paraglide/messages';
-import { filterOperator, type FilterOperator } from '$lib/utils/attribute-filters';
+import {
+	filterOperator,
+	isExistenceOperator,
+	operatorOption,
+	type FilterOperator
+} from '$lib/utils/attribute-filters';
 import {
 	clearedValues,
 	fieldError,
@@ -12,6 +17,7 @@ import {
 	type FilterField,
 	type FilterOption
 } from './fields';
+import type { FieldFilter } from '$lib/utils/field-filters';
 
 export type Target = { kind: 'text' | 'field' | 'attr'; key: string; op?: FilterOperator };
 export type Chip = Target & { value: string };
@@ -19,6 +25,8 @@ export type Schema = {
 	fields: readonly FilterField[];
 	attributes?: AttributeConfig;
 	showSearch: boolean;
+	// What the text search looks at ("Message"), when the page searches one thing.
+	searchLabel?: string;
 };
 export type Suggestions = (
 	prefix: FilterApply,
@@ -43,15 +51,15 @@ export function findField(fields: readonly FilterField[], name: string) {
 	);
 }
 export function lookup(options: readonly FilterOption[], value: string) {
+	// Levels used to be written "WARN+".
+	const typed = normalize(value).replace(/\+$/, '');
 	return (
 		options.find((o) => o.value === value) ??
-		options.find(
-			(o) => normalize(o.label) === normalize(value) || normalize(o.value) === normalize(value)
-		)
+		options.find((o) => normalize(o.label) === typed || normalize(o.value) === typed)
 	);
 }
-export function chipLabel(t: Target, fields: readonly FilterField[]) {
-	if (t.kind === 'text') return m.shell_filter_text();
+export function chipLabel(t: Target, fields: readonly FilterField[], searchLabel?: string) {
+	if (t.kind === 'text') return searchLabel ?? m.shell_filter_text();
 	if (t.kind === 'attr') return t.key;
 	return fields.find((f) => f.key === t.key)?.label ?? t.key;
 }
@@ -72,6 +80,37 @@ export function chipValue(
 	return chip.value.trim();
 }
 
+// The words between a pill's field and its value.
+export function chipWord(chip: Chip, fields: readonly FilterField[]) {
+	if (chip.kind === 'text') return m.attr_op_contains_pill();
+	const field = chip.kind === 'field' ? fields.find((f) => f.key === chip.key) : undefined;
+	if (field?.kind === 'range') {
+		const [min, max] = chip.value.split('..');
+		if (min && max) return m.shell_filter_between();
+		return max ? m.shell_filter_at_most() : m.shell_filter_at_least();
+	}
+	return field?.operatorWord ?? operatorOption(chip.op ?? '=').pill;
+}
+
+export function hasValue(chip: Target) {
+	return !chip.op || !isExistenceOperator(chip.op);
+}
+
+// Fields and attributes that must equal two different values at once, which nothing can.
+export function contradictions(chips: readonly Chip[], schema: Schema) {
+	const groups = new Map<string, Chip[]>();
+	for (const c of chips) {
+		const single =
+			c.kind === 'attr'
+				? !schema.attributes?.severalValues
+				: !!schema.fields.find((f) => f.key === c.key)?.comparison;
+		if (c.kind === 'text' || !single || (c.op ?? '=') !== '=') continue;
+		const id = c.kind + c.key;
+		groups.set(id, [...(groups.get(id) ?? []), c]);
+	}
+	return [...groups.values()].filter((group) => new Set(group.map((c) => c.value)).size > 1);
+}
+
 export function ordered(
 	state: FilterApply,
 	fields: readonly FilterField[],
@@ -79,13 +118,16 @@ export function ordered(
 ) {
 	const all: Chip[] = [];
 	for (const f of fields) {
-		if (!isFieldSet(f, state.values)) continue;
-		const value =
-			f.kind === 'range'
-				? (state.values[f.minKey] || '') + '..' + (state.values[f.maxKey] || '')
-				: state.values[f.key];
-		const op = fieldOperator(f, state.values);
-		all.push({ kind: 'field', key: f.key, value, ...(op && { op }) });
+		if (isFieldSet(f, state.values)) {
+			const value =
+				f.kind === 'range'
+					? (state.values[f.minKey] || '') + '..' + (state.values[f.maxKey] || '')
+					: state.values[f.key];
+			const op = fieldOperator(f, state.values);
+			all.push({ kind: 'field', key: f.key, value, ...(op && { op }) });
+		}
+		for (const { key, value, op } of state.fieldFilters ?? [])
+			if (key === f.key) all.push({ kind: 'field', key, value, ...(op && { op }) });
 	}
 	for (const a of state.attributes)
 		all.push({ kind: 'attr', key: a.key, value: a.value, op: filterOperator(a) });
@@ -96,12 +138,16 @@ export function ordered(
 export function inPreviousOrder(chips: Chip[], previous: readonly Chip[]) {
 	if (!previous.length) return chips;
 	const all = [...chips];
-	const result: Chip[] = [];
-	for (const old of previous) {
-		const i = all.findIndex((c) => (c.kind === 'attr' ? sameChip(c, old) : same(c, old)));
-		if (i >= 0) result.push(...all.splice(i, 1));
-	}
-	return result.concat(all);
+	const take = (matches: (c: Chip) => boolean) => {
+		const i = all.findIndex(matches);
+		return i < 0 ? undefined : all.splice(i, 1)[0];
+	};
+	const places = previous.map((old) => take((c) => sameChip(c, old)));
+	// A field whose value changed outside the bar keeps its place.
+	previous.forEach((old, i) => {
+		if (!places[i] && old.kind !== 'attr') places[i] = take((c) => same(c, old));
+	});
+	return places.filter((c) => c !== undefined).concat(all);
 }
 
 export function asQuery(
@@ -114,7 +160,8 @@ export function asQuery(
 	const { fields, attributes, showSearch } = schema;
 	const result: FilterApply = { search: '', values: clearedValues(fields, {}), attributes: [] };
 	const seen = new Set<string>();
-	for (const c of chips) {
+	const fieldFilters: FieldFilter[] = [];
+	for (const [index, c] of chips.entries()) {
 		if (c.kind === 'attr') {
 			if (!c.op || !attributes || !attributes.operators.some((o) => o.value === c.op))
 				return m.shell_filter_invalid();
@@ -129,8 +176,14 @@ export function asQuery(
 			);
 			continue;
 		}
-		if (seen.has(c.kind + c.key)) return m.shell_filter_attr_error_duplicate();
+		const repeated = seen.has(c.kind + c.key);
 		seen.add(c.kind + c.key);
+		if (
+			repeated &&
+			(!fields.find((f) => f.key === c.key)?.comparison ||
+				chips.slice(0, index).some((other) => sameChip(other, c)))
+		)
+			return m.shell_filter_attr_error_duplicate();
 		if (c.kind === 'text') {
 			if (!showSearch || c.key !== 'text') return m.shell_filter_invalid();
 			result.search = c.value.trim();
@@ -141,8 +194,13 @@ export function asQuery(
 		if (c.op && c.op !== '=') {
 			if (!f.comparison?.operators.some((o) => o.value === c.op)) return m.shell_filter_invalid();
 			if (!c.value.trim()) return m.shell_filter_attr_error_empty_value();
-			result.values[f.comparison.key] = c.op;
+			if (!repeated) result.values[f.comparison.key] = c.op;
 		}
+		const set = (value: string) => {
+			if (repeated)
+				fieldFilters.push({ key: f.key, value, ...(c.op && c.op !== '=' && { op: c.op }) });
+			else result.values[f.key] = value;
+		};
 		if (f.kind === 'range') {
 			const [min, max, ...extra] = c.value.split('..');
 			if (
@@ -165,14 +223,14 @@ export function asQuery(
 				c.value !== f.emptyValue
 			)
 				return m.shell_filter_invalid();
-			result.values[f.key] = opt?.value ?? c.value;
+			set(opt?.value ?? c.value);
 		} else {
-			result.values[f.key] = c.value;
-			const err = fieldError(f, result.values);
+			const err = fieldError(f, { [f.key]: c.value });
 			if (err) return err;
+			set(c.value);
 		}
 	}
-	return result;
+	return fieldFilters.length ? { ...result, fieldFilters } : result;
 }
 
 const quote = (v: string) => (/[\s"\\]/.test(v) || !v ? JSON.stringify(v) : v);

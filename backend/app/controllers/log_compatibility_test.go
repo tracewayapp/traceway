@@ -19,6 +19,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
@@ -152,6 +153,10 @@ func TestLogFieldOperatorValidation(t *testing.T) {
 		{ServiceOp: "!="},
 		{SpanId: "abc", SpanIdOp: "~="},
 		{TraceId: "01020304050607080102030405060708", TraceIdOp: "!=", WholeTrace: true},
+		{FieldFilters: []shared.FieldFilter{{Field: "project_id", Op: "=", Value: "x"}}},
+		{FieldFilters: []shared.FieldFilter{{Field: "serviceName", Op: "!="}}},
+		{FieldFilters: []shared.FieldFilter{{Field: "spanId", Op: "~=", Value: "ab"}}},
+		{FieldFilters: []shared.FieldFilter{{Field: "traceId", Op: "!=", Value: "nope"}}},
 	} {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
@@ -159,8 +164,8 @@ func TestLogFieldOperatorValidation(t *testing.T) {
 			t.Fatalf("accepted invalid field operator: %+v", request)
 		}
 	}
-	saved, err := canonicalSavedFilterQuery("logs", "service=payments&serviceOp=%21%3D&scopeOp=%7E%3D&scopeName=api")
-	if err != nil || !strings.Contains(saved, "serviceOp=%21%3D") || !strings.Contains(saved, "scopeOp=~%3D") {
+	saved, err := canonicalSavedFilterQuery("logs", "service=payments&serviceOp=%21%3D&scopeOp=%7E%3D&scopeName=api&field=serviceName%21%3Dapi")
+	if err != nil || !strings.Contains(saved, "field=serviceName%21%3Dapi") || !strings.Contains(saved, "serviceOp=%21%3D") || !strings.Contains(saved, "scopeOp=~%3D") {
 		t.Fatalf("saved query: %q %v", saved, err)
 	}
 }

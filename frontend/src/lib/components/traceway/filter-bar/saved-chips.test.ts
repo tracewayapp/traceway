@@ -54,7 +54,7 @@ it('shows each saved query under its name with the full description on hover', a
 	});
 	render(FilterBar, { props: { saved: 'issues', search: 'current', onApply: vi.fn() } });
 	await open();
-	for (const text of ['Search: timeout', 'Search: payment']) {
+	for (const text of ['Text contains timeout', 'Text contains payment']) {
 		const line = screen.getByText(text);
 		expect(line.getAttribute('title')).toBe(text);
 		expect(line.classList.contains('truncate')).toBe(true);

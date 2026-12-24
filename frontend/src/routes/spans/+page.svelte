@@ -142,6 +142,7 @@
 			key: 'service',
 			comparison: comparison('serviceOp', true),
 			remote: true,
+			suggestInSearch: true,
 			label: m.spans_filter_service(),
 			options: valueOptions(services),
 			searchable: true
@@ -191,6 +192,7 @@
 			minMs: next.values.minMs ?? '',
 			maxMs: next.values.maxMs ?? '',
 			traceId: next.values.traceId ?? '',
+			fieldFilters: next.fieldFilters ?? [],
 			attributes: next.attributes
 		};
 	}
@@ -470,8 +472,10 @@
 		{suggest}
 		search={filters.name}
 		searchPlaceholder={m.spans_search_placeholder()}
+		searchLabel={m.shell_name()}
 		fields={filterFields}
 		values={filterState.values}
+		fieldFilters={filters.fieldFilters}
 		attributes={attributeConfig(filters.attributes, SPAN_ATTRIBUTE_RULES)}
 		onApply={handleFilterApply}
 		disabled={loading}

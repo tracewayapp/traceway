@@ -41,3 +41,45 @@ func (op FieldOperator) LogText(column, param string) string {
 	}
 	return op.Compare(column+" = "+param, contains)
 }
+
+const MaxFieldFilters = 20
+
+// FieldFilter is one more condition on a built-in field. A search has one
+// parameter per field; every further condition on the same field comes as one
+// of these, and all of them must hold.
+type FieldFilter struct {
+	Field string        `json:"field"`
+	Op    FieldOperator `json:"op"`
+	Value string        `json:"value"`
+}
+
+// Selects is true when the filter names the rows to keep, not the ones to drop.
+func (f FieldFilter) Selects() bool {
+	return f.Op == "" || f.Op == "="
+}
+
+var logFilterColumns = map[string]string{
+	"serviceName": "service_name", "scopeName": "scope_name", "traceId": "trace_id", "spanId": "span_id", "body": "body",
+}
+
+func (f FieldFilter) takesSubstring() bool {
+	return f.Field == "serviceName" || f.Field == "scopeName"
+}
+
+func (f FieldFilter) ValidForLogs() bool {
+	return logFilterColumns[f.Field] != "" && f.Op.Valid(f.Value != "", f.takesSubstring()) && f.Value != ""
+}
+
+// LogCondition compares the field with param, a placeholder for the value. It
+// is "" for a field that logs do not have.
+func (f FieldFilter) LogCondition(param string) string {
+	column := logFilterColumns[f.Field]
+	switch {
+	case column == "":
+		return ""
+	case f.takesSubstring():
+		return f.Op.LogText(column, param)
+	default:
+		return f.Op.Compare(column+" = "+param, "")
+	}
+}

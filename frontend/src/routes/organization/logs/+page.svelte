@@ -34,6 +34,7 @@
 	import ProjectFilter from '$lib/components/organization/project-filter.svelte';
 	import ProjectName from '$lib/components/organization/project-name.svelte';
 	import { getErrorMessage } from '$lib/utils/errors';
+	import { fieldFilterBody, fieldFilterParams } from '$lib/utils/field-filters';
 	import { formatDateTime } from '$lib/utils/formatters';
 	import { hrefWithParams } from '$lib/utils/links';
 	import {
@@ -44,6 +45,7 @@
 		toFlatLogFilter,
 		type LogAttributeFilter
 	} from '$lib/utils/log-filters';
+	import { logLevelOptions } from '$lib/utils/log-levels';
 	import { onOrganizationPage } from '$lib/utils/organization-page.svelte';
 	import { TimeRangeState } from '$lib/utils/time-range-state.svelte';
 	import { updateUrl } from '$lib/utils/url-params';
@@ -66,13 +68,7 @@
 	// A phone has room for the message alone, so the other columns move above it.
 	const phone = new IsMobile();
 	const COLUMNS = $derived(phone.current ? 2 : 5);
-	const LEVELS = [
-		['5', () => m.logs_level_debug()],
-		['9', () => m.logs_level_info()],
-		['13', () => m.logs_level_warn()],
-		['17', () => m.logs_level_error()],
-		['21', () => m.logs_level_fatal()]
-	] as const;
+	const LEVELS = logLevelOptions();
 
 	const timezone = $derived(getTimezone());
 	const range = new TimeRangeState('24h');
@@ -84,11 +80,14 @@
 		return {
 			project: params.get('project') ?? '',
 			search: params.get('search') ?? '',
-			level: LEVELS.some(([value]) => value === level) ? level : '0',
+			level: LEVELS.some(({ value }) => value === level) ? level : '0',
 			service: params.get('service') ?? '',
 			serviceOp: shared.operators.serviceOp,
 			traceId: params.get('traceId') ?? '',
 			traceIdOp: shared.operators.traceIdOp,
+			fieldFilters: shared.fieldFilters.filter(
+				({ key }) => key === 'serviceName' || key === 'traceId'
+			),
 			attributes: shared.attributeFilters
 		};
 	}
@@ -113,11 +112,8 @@
 			label: m.org_logs_col_level(),
 			emptyValue: '0',
 			inSearch: true,
-			options: LEVELS.map(([value, label]) => ({
-				value,
-				label: m.org_logs_level_option({ level: label() }),
-				pill: m.org_logs_level_pill({ level: label() })
-			}))
+			operatorWord: m.shell_filter_at_least(),
+			options: LEVELS
 		},
 		{
 			kind: 'text',
@@ -125,6 +121,7 @@
 			alias: 'service',
 			comparison: comparison('serviceOp', true),
 			remote: true,
+			suggestInSearch: true,
 			label: m.org_logs_filter_service(),
 			placeholder: m.logs_filter_service_placeholder()
 		},
@@ -145,6 +142,7 @@
 			serviceOp: service ? next.values.serviceOp || '' : '',
 			traceId,
 			traceIdOp: traceId ? next.values.traceIdOp || '' : '',
+			fieldFilters: next.fieldFilters ?? [],
 			attributes: next.attributes.flatMap(fromFlatLogFilter)
 		};
 	}
@@ -161,6 +159,7 @@
 			serviceOp: from.serviceOp,
 			traceId: from.traceId,
 			traceIdOp: from.traceIdOp,
+			fieldFilters: fieldFilterBody(from.fieldFilters),
 			attributeFilters: from.attributes
 		};
 	}
@@ -173,6 +172,7 @@
 		serviceOp: filters.serviceOp,
 		traceId: filters.traceId,
 		traceIdOp: filters.traceIdOp,
+		field: fieldFilterParams(filters.fieldFilters),
 		attr: filters.attributes.map((f: LogAttributeFilter) => formatLogAttributeFilter(f))
 	});
 
@@ -290,6 +290,8 @@
 	<FilterBar
 		search={filters.search}
 		searchPlaceholder={m.org_logs_search_placeholder()}
+		searchLabel={m.logs_search_type_message()}
+		fieldFilters={filters.fieldFilters}
 		{suggest}
 		{fields}
 		values={{

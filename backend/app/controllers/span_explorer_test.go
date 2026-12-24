@@ -67,6 +67,9 @@ func TestSpanExplorerEndpoints(t *testing.T) {
 		"empty attribute value": `{` + window + `,"attributeFilters":[{"key":"url.path","value":""}],` + pagination + `}`,
 		"negative duration":     `{` + window + `,"minDurationMs":-1,` + pagination + `}`,
 		"overflowing duration":  `{` + window + `,"maxDurationMs":1e20,` + pagination + `}`,
+		"unknown field":         `{` + window + `,"fieldFilters":[{"field":"project_id","op":"=","value":"x"}],` + pagination + `}`,
+		"unknown kind":          `{` + window + `,"fieldFilters":[{"field":"kind","op":"!=","value":"9"}],` + pagination + `}`,
+		"empty field value":     `{` + window + `,"fieldFilters":[{"field":"serviceName","op":"!=","value":""}],` + pagination + `}`,
 		"inverted duration":     `{` + window + `,"minDurationMs":100,"maxDurationMs":50,` + pagination + `}`,
 	} {
 		if code, _ := search(body); code != http.StatusUnprocessableEntity {
@@ -76,6 +79,15 @@ func TestSpanExplorerEndpoints(t *testing.T) {
 	code, found := search(`{` + window + `,"attributeFilters":[{"key":"url.path","value":"/checkout"}],` + pagination + `}`)
 	if code != http.StatusOK || found.Pagination.Total != 1 || len(found.Data) != 1 || found.Data[0].Name != "documentLoad" || len(found.Services) != 1 || found.Services[0] != "web" {
 		t.Fatalf("a browser project's spans must be searchable: %d %+v", code, found)
+	}
+
+	for body, total := range map[string]int64{
+		`"serviceName":"api","serviceOp":"!=","fieldFilters":[{"field":"serviceName","op":"!=","value":"worker"},{"field":"kind","op":"!=","value":"2"}]`: 1,
+		`"serviceName":"api","serviceOp":"!=","fieldFilters":[{"field":"serviceName","op":"!=","value":"web"}]`:                                           0,
+	} {
+		if code, found := search(`{` + window + `,` + body + `,` + pagination + `}`); code != http.StatusOK || found.Pagination.Total != total {
+			t.Fatalf("several filters on one field: %s: %d %+v", body, code, found)
+		}
 	}
 
 	traceParams := gin.Params{{Key: "traceId", Value: traceHex}}

@@ -39,6 +39,7 @@
 		currentQuery,
 		timeRangeLabel,
 		fields,
+		searchLabel,
 		namePlaceholder = m.shell_saved_filters_name_placeholder(),
 		onApply,
 		disabled = false
@@ -48,6 +49,7 @@
 		currentQuery: string;
 		timeRangeLabel?: string;
 		fields: readonly FilterField[];
+		searchLabel?: string;
 		namePlaceholder?: string;
 		onApply: (filter: SavedFilter) => string | void;
 		// True while the page's search is out: a saved filter cannot run another until it answers.
@@ -80,7 +82,7 @@
 	]);
 
 	function describe(query: string) {
-		return describeSavedFilter(query, page, fields).join(' · ');
+		return describeSavedFilter(query, page, fields, searchLabel).join(' · ');
 	}
 	let includeTime = $state(false);
 	let replaceFilters = $state(false);
@@ -221,22 +223,24 @@
 	}}
 >
 	<Popover.Trigger
-		class="inline-flex h-8 max-w-64 items-center gap-1.5 rounded-md border bg-background px-3 text-xs font-medium shadow-xs transition-colors {active
-			? 'border-primary/40 bg-primary/10 text-primary'
-			: 'text-muted-foreground hover:border-foreground/40 hover:text-foreground'}"
+		class="inline-flex h-10.5 max-w-64 cursor-pointer items-center gap-1.5 rounded-[11px] border px-3 text-sm font-medium whitespace-nowrap transition-colors @max-[620px]:h-11 @max-[620px]:border-transparent @max-[620px]:px-2 {active
+			? 'border-primary/40 bg-primary/10 text-primary dark:text-brand'
+			: 'border-input text-foreground/80 hover:bg-muted hover:text-foreground @max-[620px]:text-muted-foreground'}"
 		aria-label={m.shell_saved_filters_title()}
 	>
 		{#if active}
-			<BookmarkCheck class="h-3 w-3 shrink-0" />
+			<BookmarkCheck class="size-4 shrink-0" />
 			<span class="truncate">{active.name}</span>
 		{:else}
-			<Bookmark class="h-3 w-3 shrink-0" />
+			<Bookmark class="size-4 shrink-0 text-muted-foreground" />
 			{m.shell_saved_filters_title()}
 			{#if filters.length > 0}
-				<span class="text-muted-foreground tabular-nums">{filters.length}</span>
+				<span class="rounded-md bg-muted px-1.5 text-xs leading-5 font-semibold tabular-nums"
+					>{filters.length}</span
+				>
 			{/if}
 		{/if}
-		<ChevronDown class="h-3 w-3 shrink-0 opacity-60" />
+		<ChevronDown class="size-3.5 shrink-0 opacity-60" />
 	</Popover.Trigger>
 	<Popover.Content align="end" collisionPadding={12} class="w-96 max-w-[calc(100vw-1.5rem)] p-0">
 		<div class="border-b px-3 py-2">

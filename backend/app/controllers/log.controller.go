@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -56,6 +57,7 @@ type LogFilterRequest struct {
 	SpanId           string                      `json:"spanId"`
 	ScopeName        string                      `json:"scopeName"`
 	Body             string                      `json:"body"`
+	FieldFilters     []shared.FieldFilter        `json:"fieldFilters"`
 	AttributeFilters []LogAttributeFilterRequest `json:"attributeFilters"`
 }
 
@@ -340,6 +342,21 @@ func (l logController) searchParams(c *gin.Context, projectId uuid.UUID, request
 		}
 	}
 
+	if len(request.FieldFilters) > shared.MaxFieldFilters {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": fmt.Sprintf("A search takes at most %d filters on built-in fields.", shared.MaxFieldFilters)})
+		return telemetry.LogSearchParams{}, false
+	}
+	fieldFilters := slices.Clone(request.FieldFilters)
+	for i, f := range fieldFilters {
+		if f.Field == "traceId" {
+			fieldFilters[i].Value = shared.NormalizeTraceId(f.Value)
+		}
+		if !f.ValidForLogs() || (f.Field == "traceId" && !validTraceHex(fieldFilters[i].Value)) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid log field filter"})
+			return telemetry.LogSearchParams{}, false
+		}
+	}
+
 	// Loki-style gate: a body substring search without any selector can scan
 	// the entire body column across the requested range. Require at least one
 	// selector (service / severity / trace / attribute) OR a short time range.
@@ -354,6 +371,7 @@ func (l logController) searchParams(c *gin.Context, projectId uuid.UUID, request
 			(request.SpanId != "" && (request.SpanIdOp == "" || request.SpanIdOp == "=")) ||
 			(request.ScopeName != "" && (request.ScopeOp == "" || request.ScopeOp == "=")) ||
 			(request.Body != "" && (request.BodyOp == "" || request.BodyOp == "=")) ||
+			slices.ContainsFunc(fieldFilters, shared.FieldFilter.Selects) ||
 			len(request.AttributeFilters) > 0
 		rangeTooWide := request.ToDate.Sub(request.FromDate) > shared.UnscopedBodySearchRange
 		if !hasSelector && rangeTooWide {
@@ -396,6 +414,7 @@ func (l logController) searchParams(c *gin.Context, projectId uuid.UUID, request
 		SpanId:           request.SpanId,
 		ScopeName:        request.ScopeName,
 		Body:             request.Body,
+		FieldFilters:     fieldFilters,
 		AttributeFilters: attrFilters,
 	}
 	if request.WholeTrace && request.TraceId == "" {

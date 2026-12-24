@@ -7,6 +7,7 @@ import {
 	readFieldOperator,
 	type AttributeFilter
 } from './attribute-filters';
+import { readFieldFilters } from './field-filters';
 import type { FilterApply } from '$lib/components/traceway/filter-bar/fields';
 import type { AttributeRules } from '$lib/components/traceway/filter-bar/attributes';
 
@@ -111,6 +112,15 @@ export function fromFlatLogFilter(f: AttributeFilter): LogAttributeFilter[] {
 	return target ? [{ ...f, ...target }] : [];
 }
 
+// The fields a log search can filter more than once, and whether each takes "contains".
+const LOG_REPEATED_FIELDS = {
+	serviceName: true,
+	scopeName: true,
+	traceId: false,
+	spanId: false,
+	body: false
+};
+
 function readOperators(params: URLSearchParams) {
 	return {
 		serviceOp: (params.get('service') && readFieldOperator(params.get('serviceOp'), true)) || '',
@@ -138,14 +148,16 @@ export function readLogSearchFilters(params: URLSearchParams) {
 		spanId: params.get('spanId') || '',
 		scopeName: params.get('scopeName') || '',
 		body: params.get('body') || '',
+		fieldFilters: readFieldFilters(params, LOG_REPEATED_FIELDS),
 		attributeFilters: attrs
 	};
 }
 
 export function logFilterState(filters: ReturnType<typeof readLogSearchFilters>): FilterApply {
-	const { search, operators, attributeFilters, minSeverity, ...values } = filters;
+	const { search, operators, attributeFilters, fieldFilters, minSeverity, ...values } = filters;
 	return {
 		search,
+		fieldFilters,
 		values: { ...values, ...operators, minSeverity: String(minSeverity) },
 		attributes: attributeFilters.map(toFlatLogFilter)
 	};

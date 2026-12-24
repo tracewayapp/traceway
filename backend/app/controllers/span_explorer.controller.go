@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -52,6 +53,7 @@ type SpanFilterRequest struct {
 	Status           *int32                       `json:"status"`
 	MinDurationMs    float64                      `json:"minDurationMs"`
 	MaxDurationMs    float64                      `json:"maxDurationMs"`
+	FieldFilters     []shared.FieldFilter         `json:"fieldFilters"`
 	AttributeFilters []SpanAttributeFilterRequest `json:"attributeFilters"`
 }
 
@@ -121,6 +123,28 @@ func spanAttributeKeyProblem(key string) string {
 	return ""
 }
 
+func spanFieldFilter(filter shared.FieldFilter) (shared.FieldFilter, string) {
+	if filter.Value == "" || !filter.Op.Valid(true, filter.Field == "serviceName") {
+		return filter, "Invalid span field filter."
+	}
+	switch filter.Field {
+	case "serviceName":
+	case "traceId":
+		filter.Value = shared.NormalizeTraceId(filter.Value)
+		if !validTraceHex(filter.Value) {
+			return filter, "A trace ID is 32 hexadecimal characters."
+		}
+	case "kind", "status":
+		highest := map[string]int{"kind": 5, "status": 2}[filter.Field]
+		if value, err := strconv.Atoi(filter.Value); err != nil || value < 0 || value > highest {
+			return filter, "Unknown span kind or status."
+		}
+	default:
+		return filter, "Invalid span field filter."
+	}
+	return filter, ""
+}
+
 func (s spanExplorerController) searchParams(request SpanFilterRequest) (shared.OtelSpanSearch, string) {
 	search := shared.OtelSpanSearch{
 		ServiceOp: request.ServiceOp,
@@ -156,6 +180,16 @@ func (s spanExplorerController) searchParams(request SpanFilterRequest) (shared.
 	case request.MaxDurationMs > 0 && request.MinDurationMs > request.MaxDurationMs:
 		return search, "The maximum duration must be at least the minimum duration."
 	}
+	if len(request.FieldFilters) > shared.MaxFieldFilters {
+		return search, fmt.Sprintf("A search takes at most %d filters on built-in fields.", shared.MaxFieldFilters)
+	}
+	for _, filter := range request.FieldFilters {
+		filter, problem := spanFieldFilter(filter)
+		if problem != "" {
+			return search, problem
+		}
+		search.Fields = append(search.Fields, filter)
+	}
 	for _, filter := range request.AttributeFilters {
 		if filter.Key == "" {
 			continue
@@ -186,6 +220,7 @@ func traceSpanSearch(ctx context.Context, search shared.OtelSpanSearch) {
 	traceway.SetAttribute(ctx, "spans.kind_filter", strconv.FormatBool(search.Kind != nil))
 	traceway.SetAttribute(ctx, "spans.status_filter", strconv.FormatBool(search.Status != nil))
 	traceway.SetAttribute(ctx, "spans.duration_filter", strconv.FormatBool(search.MinDuration > 0 || search.MaxDuration > 0))
+	traceway.SetAttribute(ctx, "spans.field_filter_count", strconv.Itoa(len(search.Fields)))
 	traceway.SetAttribute(ctx, "spans.attribute_filter_count", strconv.Itoa(len(search.Attributes)))
 }
 

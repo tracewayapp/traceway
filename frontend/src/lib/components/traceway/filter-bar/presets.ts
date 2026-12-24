@@ -16,18 +16,12 @@ const ROOT_OPTIONS: readonly FilterOption[] = [
 		value: 'root',
 		get label() {
 			return m.shell_filter_preset_root();
-		},
-		get pill() {
-			return m.shell_filter_preset_root_only();
 		}
 	},
 	{
 		value: 'non_root',
 		get label() {
 			return m.shell_filter_preset_non_root();
-		},
-		get pill() {
-			return m.shell_filter_preset_non_root_only();
 		}
 	}
 ];
@@ -42,8 +36,9 @@ export function rootField(noun: string, key = 'rootFilter'): SelectField {
 	return {
 		kind: 'select',
 		key,
+		alias: 'root',
 		get label() {
-			return m.shell_filter_preset_root();
+			return m.shell_filter_preset_scope();
 		},
 		get anyLabel() {
 			return m.shell_filter_preset_root_and_non_root();
@@ -100,18 +95,12 @@ export function issueTypeField(key = 'searchType'): SelectField {
 				value: 'issues',
 				get label() {
 					return m.shell_filter_preset_issues();
-				},
-				get pill() {
-					return m.shell_filter_preset_issues_only();
 				}
 			},
 			{
 				value: 'messages',
 				get label() {
 					return m.shell_filter_preset_messages();
-				},
-				get pill() {
-					return m.shell_filter_preset_messages_only();
 				}
 			}
 		]

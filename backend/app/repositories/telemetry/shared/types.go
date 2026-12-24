@@ -88,6 +88,7 @@ type LogSearchParams struct {
 	SpanId           string
 	ScopeName        string
 	Body             string
+	FieldFilters     []FieldFilter
 	AttributeFilters []LogAttributeFilter
 	OrderBy          string
 	SortDirection    string

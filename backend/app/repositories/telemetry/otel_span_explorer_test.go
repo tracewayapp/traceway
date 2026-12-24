@@ -121,6 +121,13 @@ func TestOtelSpanSearch(t *testing.T) {
 		{"service substring", with(func(s *shared.OtelSpanSearch) { s.Service, s.ServiceOp = "OR", "~=" }), []string{"process job"}, 1},
 		{"exclude trace", with(func(s *shared.OtelSpanSearch) { s.TraceId, s.TraceIdOp = spans[0].TraceId, "!=" }), []string{"process job"}, 1},
 		{"exclude status and kind", with(func(s *shared.OtelSpanSearch) { s.Kind, s.KindOp, s.Status, s.StatusOp = &kind, "!=", &status, "!=" }), []string{"GET /users"}, 1},
+		{"several filters on one field", with(func(s *shared.OtelSpanSearch) {
+			s.Service, s.ServiceOp = "worker", "!="
+			s.Fields = []shared.FieldFilter{{Field: "serviceName", Op: "!=", Value: "other"}, {Field: "kind", Op: "!=", Value: "2"}, {Field: "kind", Op: "!=", Value: "5"}, {Field: "status", Value: "2"}, {Field: "traceId", Op: "=", Value: spans[0].TraceId}}
+		}), []string{"SELECT users"}, 1},
+		{"two services at once", with(func(s *shared.OtelSpanSearch) {
+			s.Service, s.Fields = "api", []shared.FieldFilter{{Field: "serviceName", Op: "=", Value: "worker"}}
+		}), nil, 0},
 		{"name, any case", with(func(s *shared.OtelSpanSearch) { s.Name = "select" }), []string{"SELECT users"}, 1},
 		{"kind", with(func(s *shared.OtelSpanSearch) { s.Kind = &kind }), []string{"process job"}, 1},
 		{"errors", with(func(s *shared.OtelSpanSearch) { s.Status = &status }), []string{"SELECT users"}, 1},

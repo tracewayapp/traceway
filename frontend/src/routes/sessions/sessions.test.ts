@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 
 const { post, get, goto } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), goto: vi.fn() }));
 const suggestions = vi.hoisted(() => vi.fn());
@@ -65,7 +65,7 @@ afterEach(async () => {
 
 it('loads old attribute links, edits a pill inline, and combines text search', async () => {
 	render(SessionsPage);
-	const pill = await screen.findByRole('button', { name: 'Edit filter userId = u_42' });
+	const pill = await screen.findByTitle('userId is u_42');
 	await waitFor(() =>
 		expect(post).toHaveBeenCalledWith(
 			'/sessions',
@@ -77,11 +77,16 @@ it('loads old attribute links, edits a pill inline, and combines text search', a
 			{ projectId: 'project-1' }
 		)
 	);
-	expect(pill).toBeTruthy();
-	await fireEvent.click(pill);
+	await waitFor(() => expect(screen.queryByText('Loading...')).toBeNull());
+	await fireEvent.click(within(pill).getByRole('button', { name: /^Change comparison/ }));
+	await fireEvent.click(screen.getByRole('option', { name: /^contains/ }));
+	await fireEvent.click(
+		within(await screen.findByTitle('userId contains u_42')).getByRole('button', {
+			name: /^Change value/
+		})
+	);
 	const value = screen.getByRole('combobox', { name: 'userId' });
 	await fireEvent.input(value, { target: { value: 'u_43' } });
-	await fireEvent.click(screen.getByRole('button', { name: 'Contains' }));
 	expect(post.mock.lastCall?.[1].attributeFilters[0]).toMatchObject({ value: 'u_42' });
 	await fireEvent.keyDown(value, { key: 'Enter' });
 	await waitFor(() =>
@@ -93,11 +98,8 @@ it('loads old attribute links, edits a pill inline, and combines text search', a
 	);
 	expect(new URLSearchParams(window.location.search).get('attr')).toBe('userId~=u_43');
 	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-	await fireEvent.input(
-		screen.getByPlaceholderText('Search session ID, user, or attribute value...'),
-		{ target: { value: 'alice' } }
-	);
-	await fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+	await fireEvent.input(screen.getByRole('combobox'), { target: { value: 'alice' } });
+	await fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
 	await waitFor(() =>
 		expect(post.mock.lastCall?.[1]).toMatchObject({
 			search: 'alice',
@@ -146,7 +148,7 @@ it('round-trips the recording trigger through the URL, a pill and the suggestion
 	window.history.replaceState({}, '', '/sessions?preset=24h&triggerId=journey');
 	render(SessionsPage);
 	await waitFor(() => expect(post.mock.lastCall?.[1].triggerId).toBe('journey'));
-	await screen.findByRole('button', { name: 'Edit filter Recording trigger = User journey' });
+	await screen.findByTitle('Recording trigger is User journey');
 	await fireEvent.click(screen.getByRole('button', { name: 'Remove Recording trigger filter' }));
 	await waitFor(() => expect(post.mock.lastCall?.[1].triggerId).toBe(''));
 	expect(new URLSearchParams(window.location.search).has('triggerId')).toBe(false);

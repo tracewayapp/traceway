@@ -2,20 +2,18 @@ import * as m from '$lib/paraglide/messages';
 import {
 	exactOperatorOptions,
 	operatorOptions,
-	operatorOption,
-	filterOperator,
 	type AttributeFilter,
 	type FilterOperator,
 	type OperatorOption
 } from '$lib/utils/attribute-filters';
+import type { FieldFilter } from '$lib/utils/field-filters';
 
 export type FilterOption = {
 	value: string;
 	label: string;
 	count?: number;
-	// The whole pill when this option is applied, for options whose label would repeat the
-	// field's name ("Root only" rather than "Root = Root").
-	pill?: string;
+	// A dot in this colour beside the label (log levels).
+	color?: string;
 	// Classes for the option's label wherever it is shown (HTTP method colours).
 	class?: string;
 };
@@ -26,7 +24,13 @@ type FieldBase = {
 	alias?: string;
 	// Keep existing chips editable without suggesting the field or its values for new chips.
 	hideFromSuggestions?: boolean;
+	// A field with operators can be filtered more than once ("is not a", "is not b"). The first
+	// filter is kept in the page's values, the others in `FilterApply.fieldFilters`.
 	comparison?: { key: string; operators: readonly OperatorOption[] };
+	// How a field with one fixed comparison reads in a pill, "is" when left out.
+	operatorWord?: string;
+	// Suggest this field's values while no field is chosen yet, so typing "pay" offers a service.
+	suggestInSearch?: boolean;
 	key: string;
 	label: string;
 	// Help text shown while entering a value.
@@ -104,6 +108,9 @@ export type AttributeConfig = {
 	keys?: readonly string[];
 	loadValues?: (key: string) => Promise<string[]>;
 	suggest?: AttributeSuggestions;
+	// One result can carry several values of a key (a session holds many events), so two
+	// different values do not contradict each other.
+	severalValues?: boolean;
 	// Returns the filter to keep, or the error to show in the editor.
 	parse: (
 		key: string,
@@ -118,6 +125,7 @@ export type FilterApply = {
 	search: string;
 	values: FilterValues;
 	attributes: AttributeFilter[];
+	fieldFilters?: FieldFilter[];
 };
 
 const empty = (field: SelectField) => field.emptyValue ?? '';
@@ -133,12 +141,6 @@ export function anyLabelOf(field: FilterField): string {
 		(field.kind === 'select' && field.anyLabel) ||
 		m.shell_filter_any_label({ label: labelInSentence(field.label) })
 	);
-}
-
-// The applied option's own pill text, when it has one.
-export function optionPill(field: FilterField, values: FilterValues): string | null {
-	if (field.kind !== 'select') return null;
-	return field.options.find((o) => o.value === values[field.key])?.pill ?? null;
 }
 
 export function isFieldSet(field: FilterField, values: FilterValues): boolean {
@@ -161,31 +163,13 @@ export function fieldValueLabel(field: FilterField, values: FilterValues): strin
 	if (field.kind === 'range') {
 		const min = values[field.minKey]?.trim();
 		const max = values[field.maxKey]?.trim();
-		if (min && max) return `${min}–${max} ${field.unit}`;
-		return min ? `≥ ${min} ${field.unit}` : `≤ ${max} ${field.unit}`;
+		return `${min && max ? `${min}–${max}` : min || max} ${field.unit}`;
 	}
 	return values[field.key].trim();
 }
 
 export function namedDefault(field: FilterField): string | null {
 	return field.kind === 'select' && field.narrowsByDefault ? (field.anyLabel ?? null) : null;
-}
-
-// What a pill shows between the field's name and its value.
-export function pillOperator(field: FilterField, values: FilterValues): string {
-	if (field.kind !== 'range') return '=';
-	const min = values[field.minKey]?.trim();
-	const max = values[field.maxKey]?.trim();
-	if (min && max) return '';
-	return min ? '≥' : '≤';
-}
-
-export function pillValue(field: FilterField, values: FilterValues): string {
-	if (field.kind !== 'range') return fieldValueLabel(field, values);
-	const min = values[field.minKey]?.trim();
-	const max = values[field.maxKey]?.trim();
-	if (min && max) return `${min}–${max} ${field.unit}`;
-	return `${min || max} ${field.unit}`;
 }
 
 export function isSearchField(field: FilterField): boolean {
@@ -230,8 +214,4 @@ export function fieldError(field: FilterField, values: FilterValues): string | n
 	if (field.kind !== 'text' || !field.validate) return null;
 	const v = values[field.key]?.trim() ?? '';
 	return v ? field.validate(v) : null;
-}
-
-export function attributePill(f: AttributeFilter): string {
-	return operatorOption(filterOperator(f)).pill;
 }

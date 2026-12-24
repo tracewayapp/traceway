@@ -383,6 +383,12 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 		clauses = append(clauses, params.BodyOp.Compare("body = ?", ""))
 		args = append(args, params.Body)
 	}
+	for _, f := range params.FieldFilters {
+		if condition := f.LogCondition("?"); condition != "" {
+			clauses = append(clauses, condition)
+			args = append(args, f.Value)
+		}
+	}
 
 	for _, f := range params.AttributeFilters {
 		col := attrColumn(f.Scope)

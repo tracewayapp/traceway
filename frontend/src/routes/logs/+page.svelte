@@ -60,6 +60,8 @@
 		parseChartParams,
 		type LogAttributeChart
 	} from '$lib/utils/log-attribute-chart';
+	import { fieldFilterBody, fieldFilterParams, type FieldFilter } from '$lib/utils/field-filters';
+	import { logLevelOptions } from '$lib/utils/log-levels';
 	import { paramsToApply, toQueryString, type SavedFilter } from '$lib/utils/saved-filters';
 	import { CalendarDate } from '@internationalized/date';
 	import {
@@ -263,6 +265,8 @@
 	let spanIdFilter = $state(initialUrlParams.spanId);
 	let scopeNameFilter = $state(initialUrlParams.scopeName);
 	let bodyFilter = $state(initialUrlParams.body);
+	// Further filters on a field above that already has one.
+	let fieldFilters = $state.raw<FieldFilter[]>(initialUrlParams.fieldFilters);
 	let attributeFilters = $state<LogAttributeFilter[]>(initialUrlParams.attributeFilters);
 	let chart = $state<LogAttributeChart | null>(initialUrlParams.chart);
 	// What the list shows; the chart reloads when it changes.
@@ -274,15 +278,6 @@
 		{ value: 'body', label: m.logs_search_type_message() },
 		{ value: 'service', label: m.logs_search_type_service() },
 		{ value: 'trace', label: m.logs_search_type_trace_id() }
-	]);
-
-	const severityOptions = $derived([
-		{ value: '1', label: 'TRACE+', pill: m.logs_severity_pill_gte({ level: 'TRACE' }) },
-		{ value: '5', label: 'DEBUG+', pill: m.logs_severity_pill_gte({ level: 'DEBUG' }) },
-		{ value: '9', label: 'INFO+', pill: m.logs_severity_pill_gte({ level: 'INFO' }) },
-		{ value: '13', label: 'WARN+', pill: m.logs_severity_pill_gte({ level: 'WARN' }) },
-		{ value: '17', label: 'ERROR+', pill: m.logs_severity_pill_gte({ level: 'ERROR' }) },
-		{ value: '21', label: 'FATAL', pill: m.logs_severity_pill_eq({ level: 'FATAL' }) }
 	]);
 
 	const filterFields = $derived<FilterField[]>([
@@ -300,7 +295,8 @@
 			key: 'minSeverity',
 			label: m.logs_level(),
 			emptyValue: '0',
-			options: severityOptions,
+			operatorWord: m.shell_filter_at_least(),
+			options: logLevelOptions(),
 			inSearch: true
 		},
 		{
@@ -309,6 +305,7 @@
 			comparison: comparison('serviceOp', true),
 			alias: 'service',
 			remote: true,
+			suggestInSearch: true,
 			label: m.logs_search_type_service(),
 			placeholder: m.logs_filter_service_placeholder(),
 			hint: m.logs_filter_service_hint()
@@ -359,6 +356,7 @@
 			spanId: spanIdFilter,
 			scopeName: scopeNameFilter,
 			body: bodyFilter,
+			fieldFilters,
 			attributeFilters
 		})
 	);
@@ -376,7 +374,12 @@
 		};
 	}
 
-	function logSelection(search: string, values: FilterValues, attributes: LogAttributeFilter[]) {
+	function logSelection(
+		search: string,
+		values: FilterValues,
+		attributes: LogAttributeFilter[],
+		repeated: readonly FieldFilter[] = []
+	) {
 		return {
 			...logOperators(values),
 			search: search.trim(),
@@ -387,6 +390,7 @@
 			spanId: values.spanId.trim(),
 			scopeName: values.scopeName.trim(),
 			body: values.body,
+			fieldFilters: fieldFilterBody(repeated),
 			attributeFilters: attributes
 		};
 	}
@@ -397,7 +401,12 @@
 			{
 				fromDate: getFromDateTimeUTC(),
 				toDate: getToDateTimeUTC(),
-				...logSelection(next.search, next.values, next.attributes.flatMap(fromFlatLogFilter))
+				...logSelection(
+					next.search,
+					next.values,
+					next.attributes.flatMap(fromFlatLogFilter),
+					next.fieldFilters
+				)
 			},
 			target,
 			signal
@@ -412,6 +421,7 @@
 		spanIdFilter = next.values.spanId ?? '';
 		scopeNameFilter = next.values.scopeName ?? '';
 		bodyFilter = next.values.body ?? '';
+		fieldFilters = next.fieldFilters ?? [];
 		attributeFilters = next.attributes.flatMap(fromFlatLogFilter);
 		loadData(true);
 	}
@@ -514,7 +524,11 @@
 		traceId: 'traceIdOp',
 		spanId: 'spanIdOp'
 	} as const;
+	const sameMetaFilter = (f: FieldFilter, field: MetaFilterField, value: string) =>
+		f.key === field && !f.op && f.value === value;
+
 	function isMetaFilterActive(field: MetaFilterField, value: string): boolean {
+		if (fieldFilters.some((f) => sameMetaFilter(f, field, value))) return true;
 		if (fieldOps[metaOps[field]]) return false;
 		switch (field) {
 			case 'body':
@@ -529,6 +543,11 @@
 	}
 
 	function toggleMetaFilter(field: MetaFilterField, value: string) {
+		if (fieldFilters.some((f) => sameMetaFilter(f, field, value))) {
+			fieldFilters = fieldFilters.filter((f) => !sameMetaFilter(f, field, value));
+			loadData(true);
+			return;
+		}
 		const active = isMetaFilterActive(field, value);
 		fieldOps[metaOps[field]] = '';
 		switch (field) {
@@ -584,6 +603,7 @@
 			spanId: spanIdFilter.trim() || null,
 			scopeName: scopeNameFilter.trim() || null,
 			body: bodyFilter || null,
+			field: fieldFilterParams(fieldFilters),
 			attr: attributeFilters.map(formatLogAttributeFilter),
 			...formatChartParams(chart)
 		};
@@ -605,7 +625,7 @@
 	}
 
 	function currentFilterBody() {
-		return logSelection(searchQuery, filterValues, attributeFilters);
+		return logSelection(searchQuery, filterValues, attributeFilters, fieldFilters);
 	}
 
 	async function loadData(pushToHistory = true) {
@@ -916,6 +936,7 @@
 		spanIdFilter = urlParams.spanId;
 		scopeNameFilter = urlParams.scopeName;
 		bodyFilter = urlParams.body;
+		fieldFilters = urlParams.fieldFilters;
 		attributeFilters = urlParams.attributeFilters;
 		order = readFilterOrder(defaultChips, urlParams.filterOrder);
 		chart = urlParams.chart;
@@ -992,8 +1013,10 @@
 		{suggest}
 		search={searchQuery}
 		searchPlaceholder={m.logs_search_placeholder()}
+		searchLabel={searchType === 'body' ? m.logs_search_type_message() : undefined}
 		fields={filterFields}
 		values={filterValues}
+		{fieldFilters}
 		attributes={attributeConfig(filterState.attributes, LOG_ATTRIBUTE_RULES)}
 		onApply={handleFilterApply}
 		disabled={loading}

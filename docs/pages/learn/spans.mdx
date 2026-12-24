@@ -60,18 +60,18 @@ The **Traces** page, under **Explore** in the sidebar, searches every span of th
 
 ### Attribute filters
 
-**Add attribute filter** takes an OpenTelemetry attribute key, such as `http.request.method` or `db.system.name`, and an operator:
+Type an OpenTelemetry attribute key, such as `http.request.method` or `db.system.name`, in the filter bar and choose a comparison:
 
 | Operator | Matches |
 | --- | --- |
-| **Equals** | Spans whose attribute has exactly this value |
-| **Not equals** | Spans whose attribute has another value, and spans without the attribute |
-| **Contains** | Spans whose attribute contains the text, ignoring case |
-| **Not contains** | Spans whose attribute does not contain the text, and spans without the attribute |
-| **Key exists** | Spans that carry the attribute, whatever its value |
-| **Key does not exist** | Spans without the attribute |
+| **is** | Spans whose attribute has exactly this value |
+| **is not** | Spans whose attribute has another value, and spans without the attribute |
+| **contains** | Spans whose attribute contains the text, ignoring case |
+| **doesn't contain** | Spans whose attribute does not contain the text, and spans without the attribute |
+| **exists** | Spans that carry the attribute, whatever its value |
+| **doesn't exist** | Spans without the attribute |
 
-Use the [filter bar](/learn/logs#searching-logs) to add a service, status, duration or attribute. For example, enter `duration:200..500` for 200–500 ms or `duration:200..` for a lower bound. Type `service!=payments` to exclude a service. Service also accepts `~=` and `!~=` for substring comparisons. Kind, status and trace ID support `=` and `!=`. Attribute suggestions reflect the chips to the left of the one being edited. Changing its value clears later chips. The × removes only that chip. A search takes up to 10 attribute filters.
+Use the [filter bar](/learn/logs#searching-logs) to add a service, status, duration or attribute. For example, enter `duration:200..500` for 200–500 ms or `duration:200..` for a lower bound. Type `service!=payments` to exclude a service. Service also accepts `~=` and `!~=` for substring comparisons. Kind, status and trace ID support `=` and `!=`. Each of them can be used more than once, for example to exclude two services. Suggested values take the other filters into account. A search takes up to 10 attribute filters.
 
 ### Charting durations
 

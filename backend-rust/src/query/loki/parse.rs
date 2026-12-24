@@ -7,11 +7,11 @@ mod metric;
 
 use super::{
     ast::{LogQuery, MetricQuery},
-    lex::{Token, Word, lex, refused},
+    lex::{Token, Word, lex},
 };
 use crate::{
     error::{Result, err},
-    query::size,
+    query::{lexical::refused, size},
 };
 
 pub enum Parsed {

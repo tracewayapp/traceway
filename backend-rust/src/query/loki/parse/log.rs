@@ -10,9 +10,10 @@ use crate::{
     error::{Error, Result},
     query::{
         is_label_name,
+        lexical::{quoted, refused},
         loki::{
             ast::{Key, LabelItem, LabelSource, LineFilter, LineTest, LogQuery, Stage, Unit},
-            lex::{Token, Word, quoted, refused, unknown_variable},
+            lex::{Token, Word, unknown_variable},
             line::is_reserved,
             pattern::Pattern,
             template::Template,

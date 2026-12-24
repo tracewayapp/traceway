@@ -1,539 +1,307 @@
-use super::*;
+//! Metrics queries: how many spans a query selects over time, and what their attributes come to.
 
-/// A range query has a sample at `start` and every `step` after it up to `end`;
-/// an instant query (zero `step`) one at `end`. Each sample counts the spans
-/// that started in the step before it, or for an instant query from `start` to
-/// `end`.
+mod compare;
+mod series;
+mod store;
+
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use uuid::Uuid;
+
+use super::{
+    Deadline, MARGIN, MAX_RANGE,
+    ast::{Attribute, Function, Metrics, Query},
+    eval::{Selected, View},
+    nanoseconds,
+    read::{self, sql::Scan},
+    timed_out,
+    tree::Trace,
+    value::{Value, seconds},
+};
+use crate::{
+    error::{Error, Result, err},
+    query::units::duration_text,
+    telemetry::Connection,
+};
+use compare::Sides;
+use series::{Label, Sample, Series, ranked};
+use store::{Cell, Group, Store};
+
+const MAX_STEPS: i64 = 11_000;
+const QUANTILE: &str = "p";
+const BUCKET: &str = "__bucket";
+
+/// A query over a range has a sample at `start` and after every `step` up to `end`, each of the
+/// spans that started in the step before it. Without a step it has one sample, at `end`, of the
+/// whole range.
 #[derive(Clone, Copy, Debug)]
 pub struct MetricsRequest<'a> {
-    pub project_id: uuid::Uuid,
+    pub project: Uuid,
     pub query: &'a Query,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
     pub step: TimeDelta,
 }
 
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct Label {
-    pub key: String,
-    pub value: Value,
+/// Runs a metrics query over the stored spans.
+pub fn evaluate(
+    db: &Connection,
+    timeout: Duration,
+    request: &MetricsRequest<'_>,
+) -> Result<Vec<Series>> {
+    let deadline = Deadline::after(timeout);
+    let mut run = Run::new(request)?;
+    let scan = Scan {
+        project: request.project,
+        after: run.after,
+        until: request.end,
+        predicate: request.query.predicate(),
+        whole_traces: !request.query.reads_single_spans(),
+    };
+    read::traces(db, deadline, &scan, &request.query.tags, |trace| {
+        run.observe(deadline, trace)
+    })
+    .map_err(|e| e.or_overdue(deadline.0, timed_out()))?;
+    run.finish(deadline)
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Sample {
-    pub t: DateTime<Utc>,
-    pub v: f64,
+fn refused(reason: &str) -> Error {
+    err(400, reason)
 }
 
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct Series {
-    pub labels: Vec<Label>,
-    pub samples: Vec<Sample>,
-}
-
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct MetricsResult {
-    pub series: Vec<Series>,
-    pub instant: bool,
-}
-
-pub(super) const QUANTILE_LABEL: &str = "p";
-pub(super) const BUCKET_LABEL: &str = "__bucket";
-
-#[derive(Clone, Debug, Default)]
-pub(super) struct Cell {
-    pub count: i64,
-    sum: f64,
-    mean: f64,
-    min: f64,
-    max: f64,
-    values: Vec<f64>,
-    has_value: bool,
-}
-
-#[derive(Clone, Debug, Default)]
-pub(super) struct SeriesAcc {
-    pub labels: Vec<Label>,
-    pub cells: HashMap<usize, Cell>,
-}
-
-const MAX_LABEL_BYTES: usize = 32 << 20;
-pub const MAX_METRIC_POINTS: usize = 1_000_000;
-
-#[derive(Clone, Debug)]
-pub(super) struct MetricStore {
-    pub series: HashMap<String, SeriesAcc>,
-    pub points: usize,
-    pub fanout: usize,
-    label_bytes: usize,
-    pub max_series: usize,
-    pub max_points: usize,
-}
-
-impl MetricStore {
-    pub(super) fn new(points: usize, fanout: usize) -> MetricStore {
-        MetricStore {
-            series: HashMap::new(),
-            points,
-            fanout,
-            label_bytes: 0,
-            max_series: MAX_SERIES,
-            max_points: MAX_METRIC_POINTS,
-        }
-    }
-
-    pub(super) fn cell(&mut self, labels: &[Label], k: usize) -> Result<&mut Cell, Error> {
-        let key = labels_key(labels);
-        if !self.series.contains_key(&key) {
-            let count = (self.series.len() + 1) * self.fanout;
-            if count > self.max_series {
-                return Err(execution(format!(
-                    "the query produced more than {} series; group by fewer attributes",
-                    self.max_series
-                )));
-            }
-            if count > self.max_points / self.points {
-                return Err(execution(format!(
-                    "the query exceeds {} total points; increase the step or group by fewer attributes",
-                    self.max_points
-                )));
-            }
-            self.label_bytes += key.len() * self.fanout;
-            if self.label_bytes > MAX_LABEL_BYTES {
-                return Err(execution(format!(
-                    "metric labels exceed {MAX_LABEL_BYTES} bytes"
-                )));
-            }
-        }
-        let acc = self.series.entry(key).or_insert_with(|| SeriesAcc {
-            labels: labels.to_vec(),
-            cells: HashMap::new(),
-        });
-        Ok(acc.cells.entry(k).or_default())
-    }
-}
-
-pub fn validate_range(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<(), Error> {
+/// Refuses ranges that are too long, and those whose bounds, with the step before them and the
+/// margin around them, nanoseconds cannot hold.
+fn check_range(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<()> {
     if end < start {
-        return Err(bad_data("the end must not be before the start"));
+        return Err(refused("the end must not be before the start"));
     }
     if end - start > MAX_RANGE {
-        return Err(bad_data(format!(
-            "the range is longer than the {} a query may read",
-            go_delta(MAX_RANGE)
-        )));
+        return Err(refused(
+            "the range is longer than the 721h a query may read",
+        ));
     }
-    // Metrics may read one full step before start. Whole traces need the
-    // margin on both sides. Keep all storage bounds representable as nanoseconds.
-    if start < DateTime::from_timestamp_nanos(i64::MIN) + (MAX_RANGE + TRACE_MARGIN)
-        || end > DateTime::from_timestamp_nanos(i64::MAX) - TRACE_MARGIN
+    if start < DateTime::from_timestamp_nanos(i64::MIN) + MAX_RANGE + MARGIN
+        || end > DateTime::from_timestamp_nanos(i64::MAX) - MARGIN
     {
-        return Err(bad_data(
-            "the time range is outside the supported nanosecond timestamps",
+        return Err(refused(
+            "the range is outside the years nanoseconds can count",
         ));
     }
     Ok(())
 }
 
-fn go_delta(d: TimeDelta) -> String {
-    duration_text(d.num_nanoseconds().unwrap_or(i64::MAX))
+/// A metrics query that is being run.
+struct Run<'a> {
+    metrics: &'a Metrics,
+    request: &'a MetricsRequest<'a>,
+    /// The spans that started after this count.
+    after: DateTime<Utc>,
+    steps: usize,
+    /// How long one sample looks back, in nanoseconds.
+    width: i64,
+    store: Store,
+    sides: Sides,
 }
 
-fn unix_nanos(t: DateTime<Utc>) -> i64 {
-    t.timestamp_nanos_opt().unwrap_or_default()
-}
-
-/// A metrics query in progress: the traces storage selects with `select` are
-/// handed to `observe_trace`, and `finish` turns what they counted into series.
-pub struct Metrics<'a> {
-    req: MetricsRequest<'a>,
-    m: &'a MetricsAggregate,
-    instant: bool,
-    points: usize,
-    read_after: DateTime<Utc>,
-    end_ns: i64,
-    after_ns: i64,
-    step_ns: i64,
-    store: MetricStore,
-    cmp: Option<Comparison>,
-}
-
-impl<'a> Metrics<'a> {
-    pub fn new(req: MetricsRequest<'a>) -> Result<Metrics<'a>, Error> {
-        let Some(m) = &req.query.metrics else {
-            return Err(bad_data(
+impl<'a> Run<'a> {
+    fn new(request: &'a MetricsRequest<'a>) -> Result<Self> {
+        let Some(metrics) = &request.query.metrics else {
+            return Err(refused(
                 "the query has no metrics function such as rate() or count_over_time()",
             ));
         };
-        validate_range(req.start, req.end)?;
-        if req.step > MAX_RANGE || req.step < TimeDelta::zero() {
-            return Err(bad_data(format!(
-                "step must be between zero and {}",
-                go_delta(MAX_RANGE)
+        check_range(request.start, request.end)?;
+        if request.step < TimeDelta::zero() || request.step > MAX_RANGE {
+            return Err(refused("the step must be between 0 and 721h"));
+        }
+        let nanoseconds = |delta: TimeDelta| delta.num_nanoseconds().unwrap_or(i64::MAX);
+        let (range, step) = (
+            nanoseconds(request.end - request.start),
+            nanoseconds(request.step),
+        );
+        let steps = if step == 0 { 0 } else { range / step };
+        if steps >= MAX_STEPS {
+            return Err(refused(&format!(
+                "a step of {} makes more than {MAX_STEPS} points per series; increase it",
+                duration_text(step)
             )));
         }
-        let step_ns = req.step.num_nanoseconds().unwrap_or(i64::MAX);
-        let instant = step_ns == 0;
-        let mut points = 1;
-        let mut read_after = req.start;
-        if !instant {
-            let steps = (req.end - req.start).num_nanoseconds().unwrap_or(i64::MAX) / step_ns;
-            if steps >= MAX_POINTS_PER_SERIES {
-                return Err(bad_data(format!(
-                    "exceeded maximum resolution of {MAX_POINTS_PER_SERIES} points per series; increase the step"
-                )));
-            }
-            points = steps as usize + 1;
-            read_after = req.start - req.step;
-        }
-        Ok(Metrics {
-            req,
-            m,
-            instant,
-            points,
-            read_after,
-            end_ns: unix_nanos(req.end),
-            after_ns: unix_nanos(read_after),
-            step_ns,
-            store: MetricStore::new(points, m.quantiles.len().max(1)),
-            cmp: Comparison::new(m),
+        let steps = steps as usize + 1;
+        let lines = match &metrics.function {
+            Function::Quantiles(_, quantiles) => quantiles.len(),
+            _ => 1,
+        };
+        Ok(Self {
+            metrics,
+            request,
+            after: request.start - request.step,
+            steps,
+            width: if step == 0 { range } else { step },
+            store: Store::new(steps, lines),
+            sides: Sides::default(),
         })
     }
 
-    /// Lets a test lower the limits on what a query may produce.
-    #[cfg(test)]
-    pub fn with_limits(mut self, max_points: usize, max_series: usize) -> Metrics<'a> {
-        self.store.max_points = max_points;
-        self.store.max_series = max_series;
-        self
-    }
-
-    /// The spans the query reads.
-    pub fn select(&self) -> Select {
-        Select {
-            project_id: self.req.project_id,
-            after: self.read_after,
-            until: self.req.end,
-            filter: self.req.query.predicate(),
-            whole_traces: !self.req.query.span_local(),
-            margin: TRACE_MARGIN,
-        }
-    }
-
-    /// Buckets are open on the left and closed on the right.
-    fn bucket_of(&self, ts: i64) -> Option<usize> {
-        if ts <= self.after_ns || ts > self.end_ns {
-            return None;
-        }
-        if self.instant {
-            return Some(0);
-        }
-        let k = (ts - self.after_ns - 1) / self.step_ns;
-        (k < self.points as i64).then_some(k as usize)
-    }
-
-    fn add(&mut self, labels: &[Label], k: usize, v: f64, has_value: bool) -> Result<(), Error> {
-        let c = self.store.cell(labels, k)?;
-        c.count += 1;
-        if has_value {
-            if !c.has_value || v < c.min {
-                c.min = v;
-            }
-            if !c.has_value || v > c.max {
-                c.max = v;
-            }
-            c.has_value = true;
-            match self.m.func.as_str() {
-                "sum_over_time" => c.sum += v,
-                "avg_over_time" => c.mean = update_mean(c.mean, v, c.count),
-                "quantile_over_time" => c.values.push(v),
-                _ => {}
+    /// Counts the spans of a trace that the query selects. No stage puts a span in two spansets.
+    fn observe(&mut self, deadline: Deadline, trace: &Trace) -> Result<()> {
+        let sets = self.request.query.pipeline.select(deadline, trace)?;
+        for selected in sets.into_iter().flatten() {
+            deadline.check()?;
+            if let Some(step) = self.step_of(trace.spans[selected.span].start()) {
+                self.count(deadline, trace, selected, step)?;
             }
         }
         Ok(())
     }
 
-    fn observe(&mut self, ctx: &Ctx, t: &Trace, b: Bound) -> Result<(), Error> {
-        let Some(k) = self.bucket_of(t.spans[b.span].start() as i64) else {
-            return Ok(());
-        };
-        let m = self.m;
-        if let Some(cmp) = &mut self.cmp {
-            return cmp.observe(ctx, m, &mut self.store, t, b, k);
+    /// The step a span that started then belongs to. A step does not include the time it begins at,
+    /// but does include the one it ends at.
+    fn step_of(&self, start: i64) -> Option<usize> {
+        let after = nanoseconds(self.after);
+        if start <= after || start > nanoseconds(self.request.end) {
+            return None;
         }
-        let mut labels: Vec<Label> =
-            m.by.iter()
-                .map(|a| Label {
-                    key: a.text.clone(),
-                    value: a.value(t, b),
-                })
-                .collect();
-        if m.func == "rate" || m.func == "count_over_time" {
-            return self.add(&labels, k, 0.0, false);
+        let step = ((start - after - 1) / self.width) as usize;
+        (step < self.steps).then_some(step)
+    }
+
+    fn count(
+        &mut self,
+        deadline: Deadline,
+        trace: &Trace,
+        selected: Selected,
+        step: usize,
+    ) -> Result<()> {
+        let metrics = self.metrics;
+        let function = &metrics.function;
+        if let Function::Compare(selection) = function {
+            return self
+                .sides
+                .observe(deadline, selection, &mut self.store, trace, selected, step);
         }
-        let v = match m.attr.as_ref().and_then(|a| a.value(t, b).number()) {
-            Some(v) if v.is_finite() => v,
-            _ => return Ok(()),
+        let view = View::new(trace, selected);
+        let label = |attribute: &Attribute| Label {
+            key: attribute.text.clone(),
+            value: view.attribute(attribute),
         };
-        if m.func == "histogram_over_time" {
+        let mut labels: Vec<Label> = metrics.by.iter().map(label).collect();
+        let measure = match function.measured() {
+            None => 0.,
+            Some(attribute) => {
+                let measure = view.attribute(attribute).measure();
+                let Some(measure) = measure.filter(|measure| measure.is_finite()) else {
+                    return Ok(());
+                };
+                measure
+            }
+        };
+        if matches!(function, Function::Histogram(_)) {
             labels.push(Label {
-                key: BUCKET_LABEL.into(),
-                value: Value::float(histogram_bucket(v)),
+                key: BUCKET.into(),
+                value: Value::Float(bucket(measure)),
             });
         }
-        self.add(&labels, k, v, true)
+        self.store.cell(labels, step)?.add(function, measure);
+        Ok(())
     }
 
-    /// Counts the spans of one trace that come through the query's pipeline.
-    /// Each stage partitions or deduplicates its input, so a span can contribute
-    /// to only one output set.
-    pub fn observe_trace(&mut self, ctx: &Ctx, t: &Trace) -> Result<(), Error> {
-        let pipeline = &self.req.query.pipeline;
-        for set in pipeline.eval(ctx, t, vec![Selected::all(t)]) {
-            for b in set.spans {
-                ctx.check()?;
-                self.observe(ctx, t, b)?;
-            }
+    fn finish(mut self, deadline: Deadline) -> Result<Vec<Series>> {
+        let function = &self.metrics.function;
+        if let Function::Compare(selection) = function {
+            self.sides.keep_top(selection.top, &mut self.store);
         }
-        ctx.check()
-    }
-
-    pub fn finish(mut self, ctx: &Ctx) -> Result<MetricsResult, Error> {
-        let (m, req, instant, points) = (self.m, self.req, self.instant, self.points);
-        let step_seconds = go_seconds(if instant {
-            (req.end - req.start).num_nanoseconds().unwrap_or(i64::MAX)
-        } else {
-            self.step_ns
-        });
-        let time_of = |k: usize| match instant {
-            true => req.end,
-            false => req.start + req.step * k as i32,
-        };
-        if m.func == "quantile_over_time" {
-            for acc in self.store.series.values_mut() {
-                for c in acc.cells.values_mut() {
-                    ctx.check()?;
-                    c.values.sort_by(f64::total_cmp);
+        let width = seconds(self.width);
+        let mut out = vec![];
+        for (_, mut group) in std::mem::take(&mut self.store.groups) {
+            deadline.check()?;
+            match function {
+                Function::Rate => {
+                    let samples = self.samples(&group, Some(0.), |cell| cell.count as f64 / width);
+                    out.push(Series::new(group.labels, samples));
                 }
-            }
-        }
-        let mut out: Vec<Series> = Vec::new();
-        let mut emit = |labels: Vec<Label>,
-                        cells: &HashMap<usize, Cell>,
-                        value: &dyn Fn(&Cell) -> Option<f64>,
-                        fill: bool| {
-            let mut s = Series {
-                labels,
-                samples: Vec::new(),
-            };
-            for k in 0..points {
-                if k % 256 == 0 && ctx.done() {
-                    return;
+                Function::Count | Function::Histogram(_) | Function::Compare(_) => {
+                    let samples = self.samples(&group, Some(0.), |cell| cell.count as f64);
+                    out.push(Series::new(group.labels, samples));
                 }
-                let Some(c) = cells.get(&k) else {
-                    if fill {
-                        s.samples.push(Sample {
-                            t: time_of(k),
-                            v: 0.0,
-                        });
+                Function::Minimum(_)
+                | Function::Maximum(_)
+                | Function::Sum(_)
+                | Function::Average(_) => {
+                    let samples = self.samples(&group, None, |cell| cell.value);
+                    out.push(Series::new(group.labels, samples));
+                }
+                Function::Quantiles(_, quantiles) => {
+                    for cell in group.cells.values_mut() {
+                        cell.values.sort_by(f64::total_cmp);
                     }
-                    continue;
-                };
-                // JSON holds no NaN or infinity.
-                if let Some(v) = value(c)
-                    && v.is_finite()
-                {
-                    s.samples.push(Sample { t: time_of(k), v });
-                }
-            }
-            if !s.samples.is_empty() {
-                out.push(s);
-            }
-        };
-        let mut series: Vec<(&String, &SeriesAcc)> = match &self.cmp {
-            Some(cmp) => cmp.series(m, &self.store).into_iter().collect(),
-            None => self.store.series.iter().collect(),
-        };
-        series.sort_by(|a, b| a.0.cmp(b.0));
-        for (_, acc) in series {
-            ctx.check()?;
-            let labels = acc.labels.clone();
-            let valued = |v: f64, c: &Cell| c.has_value.then_some(v);
-            match m.func.as_str() {
-                "rate" => emit(
-                    labels,
-                    &acc.cells,
-                    &|c: &Cell| (step_seconds > 0.0).then(|| c.count as f64 / step_seconds),
-                    true,
-                ),
-                "count_over_time" | "histogram_over_time" | "compare" => {
-                    emit(labels, &acc.cells, &|c: &Cell| Some(c.count as f64), true)
-                }
-                "min_over_time" => emit(labels, &acc.cells, &|c: &Cell| valued(c.min, c), false),
-                "max_over_time" => emit(labels, &acc.cells, &|c: &Cell| valued(c.max, c), false),
-                "sum_over_time" => emit(labels, &acc.cells, &|c: &Cell| valued(c.sum, c), false),
-                "avg_over_time" => emit(labels, &acc.cells, &|c: &Cell| valued(c.mean, c), false),
-                "quantile_over_time" => {
-                    for &q in &m.quantiles {
-                        ctx.check()?;
-                        let mut q_labels = labels.clone();
-                        q_labels.push(Label {
-                            key: QUANTILE_LABEL.into(),
-                            value: Value::float(q),
+                    for &q in quantiles {
+                        deadline.check()?;
+                        let samples = self.samples(&group, None, |cell| quantile(&cell.values, q));
+                        let mut labels = group.labels.clone();
+                        labels.push(Label {
+                            key: QUANTILE.into(),
+                            value: Value::Float(q),
                         });
-                        emit(
-                            q_labels,
-                            &acc.cells,
-                            &|c: &Cell| {
-                                (!c.values.is_empty()).then(|| sorted_quantile(&c.values, q))
-                            },
-                            false,
-                        );
+                        out.push(Series::new(labels, samples));
                     }
                 }
-                _ => {}
             }
         }
-        if let Some(second) = &req.query.second {
-            out = apply_second_stage(ctx, second, out);
-        }
-        ctx.check()?;
-        Ok(MetricsResult {
-            series: out,
-            instant,
+        out.retain(|series| !series.samples.is_empty());
+        Ok(match &self.request.query.rank {
+            Some(rank) => ranked(rank, out),
+            None => out,
         })
     }
-}
 
-/// A duration in seconds, as Go's Duration.Seconds computes it.
-fn go_seconds(ns: i64) -> f64 {
-    (ns / 1_000_000_000) as f64 + (ns % 1_000_000_000) as f64 / 1e9
-}
-
-/// The upper bound of the power-of-two bucket a value falls in, as Tempo's
-/// histogram_over_time buckets it.
-pub(super) fn histogram_bucket(v: f64) -> f64 {
-    if v <= 0.0 {
-        return 0.0;
-    }
-    if !v.is_finite() {
-        return 1.0;
-    }
-    let bits = v.to_bits();
-    let (exponent, fraction) = (bits >> 52, bits & ((1 << 52) - 1));
-    if exponent == 0 {
-        return f64::from_bits(fraction.next_power_of_two());
-    }
-    if fraction == 0 {
-        return v;
-    }
-    f64::from_bits((exponent + 1) << 52)
-}
-
-/// Interpolates linearly between the closest ranks, as Prometheus'
-/// quantile_over_time does.
-#[cfg(test)]
-pub(super) fn quantile(values: &mut [f64], q: f64) -> f64 {
-    values.sort_by(f64::total_cmp);
-    sorted_quantile(values, q)
-}
-
-fn sorted_quantile(values: &[f64], q: f64) -> f64 {
-    let rank = q * (values.len() - 1) as f64;
-    let (lower, upper) = (rank.floor(), rank.ceil());
-    if lower == upper {
-        return values[lower as usize];
-    }
-    values[lower as usize] * (upper - rank) + values[upper as usize] * (rank - lower)
-}
-
-pub(super) fn labels_key(labels: &[Label]) -> String {
-    let pair = |l: &Label| format!("{:?}={:?},", l.key, l.value.key());
-    labels.iter().map(pair).collect()
-}
-
-/// Keeps, at each sample time, the n series with the highest (topk) or lowest
-/// (bottomk) values.
-pub(super) fn apply_second_stage(ctx: &Ctx, s: &SecondStage, series: Vec<Series>) -> Vec<Series> {
-    let mut by_time: HashMap<i64, Vec<(usize, f64)>> = HashMap::new();
-    for (i, ser) in series.iter().enumerate() {
-        if ctx.done() {
-            return Vec::new();
-        }
-        for sample in &ser.samples {
-            by_time
-                .entry(unix_nanos(sample.t))
-                .or_default()
-                .push((i, sample.v));
-        }
-    }
-    let mut keep: HashSet<(usize, i64)> = HashSet::new();
-    for (t, mut refs) in by_time {
-        if ctx.done() {
-            return Vec::new();
-        }
-        refs.sort_by(|a, b| {
-            let (a, b) = if s.func == "bottomk" { (b, a) } else { (a, b) };
-            if a.1 > b.1 {
-                Ordering::Less
-            } else if a.1 < b.1 {
-                Ordering::Greater
+    /// A sample of each step with a cell, or else with what `absent` says.
+    fn samples(
+        &self,
+        group: &Group,
+        absent: Option<f64>,
+        value: impl Fn(&Cell) -> f64,
+    ) -> Vec<Sample> {
+        let request = self.request;
+        let sample = |step: usize| {
+            let value = group.cells.get(&step).map(&value).or(absent)?;
+            let time = if request.step.is_zero() {
+                request.end
             } else {
-                Ordering::Equal
-            }
-        });
-        for r in refs.iter().take(s.n) {
-            keep.insert((r.0, t));
-        }
+                request.start + request.step * step as i32
+            };
+            // JSON has neither NaN nor infinity.
+            value.is_finite().then_some(Sample { time, value })
+        };
+        (0..self.steps).filter_map(sample).collect()
     }
-    let mut out = Vec::new();
-    for (i, ser) in series.into_iter().enumerate() {
-        if ctx.done() {
-            return Vec::new();
-        }
-        let samples: Vec<Sample> = ser
-            .samples
-            .into_iter()
-            .filter(|sample| keep.contains(&(i, unix_nanos(sample.t))))
-            .collect();
-        if !samples.is_empty() {
-            out.push(Series {
-                labels: ser.labels,
-                samples,
-            });
-        }
-    }
-    out
 }
 
-impl Series {
-    /// A series' labels as Prometheus labels, sorted by name, which a dashboard
-    /// widget is drawn from. Typed groups stay distinct even when their text is
-    /// identical, and a leading # in a literal string is escaped.
-    pub fn prom_labels(&self) -> Vec<(String, String)> {
-        let mut out: Vec<(String, String)> = self
-            .labels
-            .iter()
-            .map(|l| {
-                let mut value = l.value.text();
-                match l.value.k {
-                    // Shared dashboards strip empty Prometheus labels, which would
-                    // merge compare() values from distinct attributes.
-                    Kind::String if value.is_empty() => value = "#empty".into(),
-                    Kind::String if value.starts_with('#') => value.insert(0, '#'),
-                    Kind::Nil => value = "#nil".into(),
-                    Kind::Array => value = format!("#array:{}", l.value.key()),
-                    Kind::Int | Kind::Float | Kind::Bool
-                        if l.key != QUANTILE_LABEL && l.key != BUCKET_LABEL =>
-                    {
-                        value = format!("#{}:{value}", l.value.type_name())
-                    }
-                    _ => {}
-                }
-                (l.key.clone(), value)
-            })
-            .collect();
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        out
+/// The power of two that ends the bucket of a value, as in Tempo's `histogram_over_time`.
+fn bucket(value: f64) -> f64 {
+    const FRACTION_BITS: u32 = f64::MANTISSA_DIGITS - 1;
+    if value <= 0. {
+        return 0.;
     }
+    let bits = value.to_bits();
+    let (exponent, fraction) = (bits >> FRACTION_BITS, bits & ((1 << FRACTION_BITS) - 1));
+    match (exponent, fraction) {
+        (0, _) => f64::from_bits(fraction.next_power_of_two()),
+        (_, 0) => value,
+        _ => f64::from_bits((exponent + 1) << FRACTION_BITS),
+    }
+}
+
+/// The quantile of sorted values, between the two closest ones as in PromQL.
+fn quantile(sorted: &[f64], q: f64) -> f64 {
+    let rank = q * (sorted.len() - 1) as f64;
+    let (lower, upper) = (sorted[rank.floor() as usize], sorted[rank.ceil() as usize]);
+    let weight = rank.fract();
+    if weight == 0. {
+        return lower;
+    }
+    lower * (1. - weight) + upper * weight
 }

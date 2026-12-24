@@ -6,13 +6,14 @@ use super::{Parser, unexpected};
 use crate::{
     error::{Result, err},
     query::{
+        lexical::refused,
         loki::{
             MAX_RANGE,
             ast::{
                 Grouping, MetricQuery, RangeAggregation, RangeFunction, placeholder,
                 placeholder_index,
             },
-            lex::{Word, refused},
+            lex::Word,
         },
         promql, units,
     },

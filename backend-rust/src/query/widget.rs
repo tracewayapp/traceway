@@ -270,13 +270,14 @@ pub fn traceql_widget(
     (from, to): (DateTime<Utc>, DateTime<Utc>),
     options: Widget<'_>,
 ) -> Result<Value> {
-    let parsed = parse_traceql(query)?.with_tag_filters(options.filters);
+    let mut parsed = parse_traceql(query)?;
+    parsed.tags = options.filters.clone();
     let range = to - from;
     if range > trace::MAX_RANGE {
         return Err(validation("TraceQL: the query range exceeds 721 hours"));
     }
     let mut request = trace::MetricsRequest {
-        project_id: Uuid::parse_str(project).map_err(internal)?,
+        project: Uuid::parse_str(project).map_err(internal)?,
         query: &parsed,
         start: from,
         end: to,
@@ -290,16 +291,16 @@ pub fn traceql_widget(
     }
     let result =
         trace::evaluate(db, options.timeout, &request).map_err(|e| prefixed("TraceQL", e))?;
-    let series = result.series.iter().filter_map(|series| {
-        let samples = if result.instant {
+    let series = result.iter().filter_map(|series| {
+        let samples = if options.instant {
             &series.samples[series.samples.len().checked_sub(1)?..]
         } else {
             &series.samples[..]
         };
         let points = samples
             .iter()
-            .map(|sample| (sample.t.timestamp_millis(), sample.v));
-        let labels = series.prom_labels().into_iter().collect();
+            .map(|sample| (sample.time.timestamp_millis(), sample.value));
+        let labels = series.labels().collect();
         Some((labels, points.collect()))
     });
     let step = (!options.instant).then(|| options.step());

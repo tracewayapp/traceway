@@ -76,6 +76,7 @@ class Queries(unittest.TestCase):
             ('temp{a="\\xff"}', 'temp{a="ÿ"}'),
             ("histogram_quantile(0.9,sum by(route)(rate(latency[6m])))",
              "histogram_quantile(0.9, sum by (route) (rate(latency[6m])))"),
+            ("rate(temp[5m] smoothed)", "rate(temp[5m] smoothed)"),
             (long, "  sum(rate(" + "a" * 60 + "[5m]))\n/\n  sum(rate(" + "b" * 60 + "[5m]))"),
         ]:
             with self.subTest(query=query):
@@ -206,6 +207,23 @@ class Queries(unittest.TestCase):
                 self.assertEqual(line["values"],[[str((AT+2)*10**9),expected]])
         q='sum(sum_over_time('+stream+' | unwrap ms [1m]))'
         self.assertEqual(self.api("query", q)["result"],[dict(metric={},value=[AT+2,"3"])])
+
+    def test_extreme_queries(self):
+        """Durations no clock can count and templates nested without end are refused, and nothing breaks."""
+        for kind, queries in dict(
+            promql=["rate(temp[1e20])", "temp offset 1e20", "max_over_time(temp[5m:1e20])",
+                    "count_over_time(temp[1e400s])", "temp offset nan", "rate(temp[0.0001])", "rate(temp[0])"],
+            logql=['{service_name="orders"} | line_format "' + open * 7000 + '"' for open in ("{{(", "{{((")]
+                + ['count_over_time({service_name="orders"} | line_format "{{' + "(" * 3000 + '" [1m])'],
+            traceql=["{" + "(" * 3000, "{ duration > 1e20s } | rate()", "{} | quantile_over_time(duration, 1e400)"],
+        ).items():
+            self.kind = kind
+            for query in queries:
+                with self.subTest(kind=kind, query=query[:60]):
+                    if kind != "traceql":
+                        self.api("query", query, status=400, post=True)
+                    body = {"from": iso(AT), "to": iso(AT + 3), "queries": [dict(type=kind, query=query)]}
+                    self.c.call("POST", "metrics/query", body, scoped=True, status=422)
 
     def bench(self):
         for self.kind, q in [("promql","sum by(room)(temp)"), ("logql",'sum(count_over_time({service_name="orders"}[1m]))')]:

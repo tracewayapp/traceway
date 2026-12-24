@@ -5,9 +5,12 @@ use promql_parser::label::{MatchOp, Matcher};
 use super::{Parser, log::is_comparison, unexpected};
 use crate::{
     error::Result,
-    query::loki::{
-        ast::{Comparison, LabelFilter, Unit},
-        lex::{Word, refused},
+    query::{
+        lexical::refused,
+        loki::{
+            ast::{Comparison, LabelFilter, Unit},
+            lex::Word,
+        },
     },
 };
 

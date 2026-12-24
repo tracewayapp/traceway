@@ -2,6 +2,7 @@
 //! APIs of Prometheus and Loki, dashboard widgets and objectives.
 
 mod engine;
+mod lexical;
 mod loki;
 pub(crate) mod params;
 mod prometheus;

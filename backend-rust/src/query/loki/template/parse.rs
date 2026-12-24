@@ -4,7 +4,7 @@ use super::{
     Call, Part, Pipeline, Term,
     functions::{self, Value},
 };
-use crate::query::loki::lex::quoted;
+use crate::query::lexical::quoted;
 
 /// How deep parentheses and `if` may nest, since each level takes stack to read and to render.
 const MAX_DEPTH: usize = 100;

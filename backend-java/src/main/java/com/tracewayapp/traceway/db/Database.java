@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.db;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectReader;
+import com.tracewayapp.traceway.json.ComparedJson;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.json.RawJson;
 import org.jdbi.v3.core.Handle;
@@ -187,7 +188,7 @@ public final class Database implements Closeable {
         if (list == null || list.isEmpty()) {
             return "[]";
         }
-        return Json.encodeString(list);
+        return ComparedJson.text(list);
     }
 
     public static Map<String, String> stringMap(String json) {

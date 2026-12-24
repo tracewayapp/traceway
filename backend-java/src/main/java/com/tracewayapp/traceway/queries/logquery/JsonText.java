@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.queries.logquery;
 
-import com.tracewayapp.traceway.json.Json;
+import com.tracewayapp.traceway.json.ComparedJson;
 import com.tracewayapp.traceway.queries.text.GoStrings;
 import java.util.ArrayList;
 import java.util.List;
@@ -75,7 +75,7 @@ final class JsonText {
 
     private static void write(StringBuilder out, Object value) {
         switch (value) {
-            case String s -> out.append(Json.encodeString(s));
+            case String s -> out.append(ComparedJson.text(s));
             case List<?> list -> {
                 out.append('[');
                 for (int i = 0; i < list.size(); i++) {

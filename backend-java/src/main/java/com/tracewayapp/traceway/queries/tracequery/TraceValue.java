@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.queries.tracequery;
 
-import com.tracewayapp.traceway.json.Json;
+import com.tracewayapp.traceway.json.ComparedJson;
 import com.tracewayapp.traceway.queries.text.GoDuration;
 import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.queries.text.GoStrings;
@@ -77,7 +77,7 @@ sealed interface TraceValue {
             case BOOL_VALUE -> new Flag(value.getBoolValue());
             case BYTES_VALUE -> new Text(Base64.getEncoder().encodeToString(value.getBytesValue().toByteArray()));
             case ARRAY_VALUE -> new Many(value.getArrayValue().getValuesList().stream().map(TraceValue::of).toList());
-            case KVLIST_VALUE -> new Text(Json.encodeString(AttributeText.value(value)));
+            case KVLIST_VALUE -> new Text(ComparedJson.text(AttributeText.value(value)));
             default -> MISSING;
         };
     }
@@ -101,7 +101,7 @@ sealed interface TraceValue {
             case Elapsed(long nanos) -> GoDuration.format(nanos);
             case Status(long code) -> name(Status.NAMES, code);
             case Kind(long code) -> name(Kind.NAMES, code);
-            case Many _ -> Json.encodeString(json());
+            case Many _ -> ComparedJson.text(json());
         };
     }
 

@@ -1,7 +1,8 @@
 package com.tracewayapp.traceway.sdkconfig.document;
 
-import com.tracewayapp.traceway.json.Json;
+import com.tracewayapp.traceway.json.ComparedJson;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -12,7 +13,7 @@ import java.util.HexFormat;
  */
 public record RenderedSettings(byte[] body, byte[] hash) {
     public static RenderedSettings of(Settings settings) {
-        byte[] body = Json.encode(settings);
+        byte[] body = ComparedJson.text(settings).getBytes(StandardCharsets.UTF_8);
         return new RenderedSettings(body, sha256(body));
     }
 

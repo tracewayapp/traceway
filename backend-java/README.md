@@ -4,7 +4,7 @@ An implementation of the Traceway backend and the Playwright runner in Java 25. 
 
 **It is experimental.** The Go backend in [`../backend`](../backend) is the product and the reference: features and fixes go there first, and where the two differ, Go is right. Keep a backup of the databases, and read [the known differences](#known-differences) first.
 
-The server uses Jetty, JDBI and Jackson, and no framework. [CONVENTIONS.md](CONVENTIONS.md) says how the code is laid out, and [PARITY.md](PARITY.md) names the class for every Go controller, middleware and worker.
+The server uses Jetty, JDBI and Jackson, wired by Dagger at compile time, and no framework. [CONVENTIONS.md](CONVENTIONS.md) says how the code is laid out, and [PARITY.md](PARITY.md) names the class for every Go controller, middleware and worker.
 
 ## Build and run
 
@@ -65,7 +65,7 @@ The package `com.tracewayapp.traceway.ext` lets an application add to the server
 ```java
 public static void main(String[] args) throws Exception {
     Traceway.standalone(server -> server
-            .routes(api -> api.get("/billing", AppAuth.USE_APP_AUTH, c -> c.json(200, plan(c))))
+            .routes((api, parts) -> api.get("/billing", parts.auth()::authenticate, c -> c.json(200, plan(c))))
             .projectLimit((tx, organization) -> { if (full(tx, organization)) throw Limit.exceeded("Your plan includes 2 projects."); })
             .onReport(usage::add)
             .onShutdown(timeLeft -> usage.save()));
@@ -74,7 +74,7 @@ public static void main(String[] args) throws Exception {
 
 | Hook | Go | |
 |---|---|---|
-| `routes` | `ExtensionRoutes` | under `/api`, with the server's own middleware |
+| `routes` | `ExtensionRoutes` | under `/api`; `ExtensionPoints` has the server's own middleware, database and services |
 | `ingestPermission` | `IngestPermission` | what an organization's uploads may still store |
 | `projectLimit`, `memberLimit`, `monitorLimit`, `organizationLimit` | the limit hooks | in the transaction that creates one more |
 | `onReport`, `onAlert` | report and alert hooks | alert hooks run in a savepoint of the alert's transaction |

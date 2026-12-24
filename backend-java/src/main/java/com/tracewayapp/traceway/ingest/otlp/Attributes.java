@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.ingest.otlp;
 
-import com.tracewayapp.traceway.json.Json;
+import com.tracewayapp.traceway.json.ComparedJson;
 import com.tracewayapp.traceway.util.GoFloat;
 import io.opentelemetry.proto.common.v1.AnyValue.ValueCase;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -109,7 +109,7 @@ final class Attributes {
             case BYTES_VALUE -> value.getBytesValue().toStringUtf8();
             case ARRAY_VALUE, KVLIST_VALUE -> {
                 try {
-                    yield Json.encodeString(json(value));
+                    yield ComparedJson.text(json(value));
                 } catch (RuntimeException e) {
                     // JSON has no NaN or infinity.
                     yield "";

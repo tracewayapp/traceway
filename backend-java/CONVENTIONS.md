@@ -24,23 +24,23 @@ same suite with `SERVER=<scratch>/traceway`. Run one suite at a time (memory is 
 com.tracewayapp.traceway
   Main                 the standalone server
   ext/                 the public API: extensions, and the server inside another application
-  app/                 Server (startup order of cmd/run.go), Module, Modules (the one list of modules), CoreModule (static files, /health, /version),
-                       Bootstrap (BOOTSTRAP_FILE), Seed, StatusDomains
-  http/                Jetty server, Router (gin semantics), Ctx (gin.Context), RequestBody, binding/
-  json/                GoJson (encoding/json + gin), @OmitEmpty, @Nullable
+  app/                 EmbeddedServer and ClickHouseServer (the two Dagger components), Server (startup order of cmd/run.go), Module,
+                       Modules (their order), CoreModule (static files, /health, /version), Bootstrap (BOOTSTRAP_FILE), Seed
+  http/                Jetty server, Router (gin semantics), Ctx (gin.Context), HttpException, RequestBody, binding/
+  json/                Json, ComparedJson (text that is compared), RawJson (a value kept as its text), @OmitEmpty, @Nullable
   monitoring/          self-monitoring: Monitoring (the API every domain calls), request and statement spans, reporters
   config/              Config (every env var of config.Cfg), Env (.env), Log, Storage
   db/                  Db (the db package), Database (JDBI per database), Connections, Migrations, ClickHouse,
-                       Repositories (registry), SqlTimes, PgNotify
+                       SqlTimes, PgNotify
   auth/                Jwt, Passwords, AppAuth, AgentGate, AgentRoutes, Access, ServiceAuth, AuthContext
   middleware/          Transactional, Bodies, RateLimit, Cors, SecurityHeaders, ApiErrors, ForwardedForWarning
   email/               EmailService (SendEmail), GoTemplate (the .gohtml templates, shared with Go)
-  util/                Uuids, Pagination, GoTime
+  util/                Uuids, Pagination; Go* where a result has to equal Go's (number text, math, quoting)
   accounts/ projects/  ported domains
   agentauth/ ingest/ telemetry/ queries/ dashboards/ alerting/ oncall/ monitors/ slo/ sdkconfig/ symbolication/ mcp/ ops/
 ```
 
-One package per domain. A domain owns its `*Module`, controllers, models, repositories and workers; it touches
+One package per domain. A domain owns its `*Module`, `*Bindings`, controllers, models, repositories and workers; it touches
 another domain only through that domain's public classes or a hook (below). `PARITY.md` lists every Go controller
 file, middleware and worker with its owning domain and status: update your rows when you port them.
 
@@ -50,24 +50,21 @@ Every route of `routes.go` is registered in its domain's `*Module.routes` with t
 change a path or a chain unless Go changes it.
 
 ```java
-// telemetry/TelemetryModule.java
-api.post("/logs", AppAuth.USE_APP_AUTH, Access.REQUIRE_PROJECT_ACCESS, LogController::list);
+// dashboards/DashboardsModule.java
+api.get("/saved-filters", appAuth::authenticate, access::requireProject, transactional::handle, savedFilterController::list);
 
-// telemetry/LogController.java
-public static void list(Ctx c) throws Exception {
-    LogQuery q;
-    try {
-        q = c.bindJson(LogQuery.class);                 // c.ShouldBindJSON
-    } catch (Binder.BindException e) {
-        Bodies.rejectBindError(c, e, "Invalid request body");   // 413/408 for body failures, else 400 + message
-        return;
-    }
-    if (q.pagination().pageSize() > 500) {
-        c.json(400, GoJson.error("pageSize must be at most 500"));
-        return;
-    }
-    UUID projectId = AuthContext.projectId(c);          // set by RequireProjectAccess / UseClientAuth
-    c.json(200, LogRecordRepository.get().list(projectId, q));
+// metrics/SavedFilterController.java
+@Inject
+SavedFilterController(SavedFilterRepository savedFilterRepository) {
+    this.savedFilterRepository = savedFilterRepository;
+}
+
+public void create(Ctx c) {
+    CreateRequest req = Bodies.bind(c, CreateRequest.class, "Invalid request body");   // 413/408 for body failures, else 400 + message
+    requirePage(req.page, 422);                                                        // throws HttpException
+    UUID projectId = AuthContext.projectId(c);          // set by requireProject / requireIngestToken
+    ...
+    c.json(201, saved);
 }
 ```
 
@@ -76,10 +73,10 @@ public static void list(Ctx c) throws Exception {
 - Router semantics are gin's: static segments beat `:param`, which beats `*catchall` (value starts with `/`);
   backtracking; trailing-slash redirect (301 GET, 307 otherwise, no global middleware); no 405, a method miss runs
   NoRoute; NoRoute with nothing written answers `404 page not found` (text/plain).
-- Middleware constants: `AppAuth.USE_APP_AUTH`, `Access.REQUIRE_PROJECT_ACCESS|REQUIRE_WRITE_ACCESS|REQUIRE_ADMIN_ACCESS|REQUIRE_ORGANIZATION_ACCESS`,
-  `Transactional.TRANSACTIONAL`, `Bodies.BUFFER_AUTH_BODY`, `RateLimit.perIp(n, window)` / `perUser` / `oauthTokenPerIp`
-  (each call is its own budget, as each Go call is), `Cors.*`, `ServiceAuth.USE_CLIENT_AUTH|USE_SOURCE_MAP_AUTH`,
-  `ApiErrors.*`. Placeholders to replace: `IngestMiddleware.*` (pass-through), `RunnerAuth`, `SetupAuth` (deny).
+- Middleware: `appAuth::authenticate`, `access::requireProject|requireWrite|requireAdmin|requireOrganization`,
+  `transactional::handle`, `serviceAuth::requireIngestToken|requireUploadToken`, `Bodies.BUFFER_AUTH_BODY`,
+  `RateLimit.perIp(n, window)` / `perUser` / `oauthTokenPerIp` (each call is its own budget, as each Go call is), `Cors.*`,
+  `ApiErrors.*`.
 - A new agent-reachable route needs its entry in `auth/AgentRoutes.java` (generated from `agent_routes.go`; keep it in step).
 
 ## Ctx (gin.Context)
@@ -89,7 +86,7 @@ headerValues(n) contentType() host() clientIP() remoteIP() body() bodyStream() b
 guardBody(idle, total)`. Values: `set/get`, and `AuthContext.userId(c) / userEmail / identity / projectId / project /
 organizationId / userOrgRole`.
 
-Response (buffered until the chain ends): `json(code, v)` (HTML-escaped like `c.JSON`), `string`, `data(code, type,
+Response (buffered until the chain ends): `json(code, v)`, `string`, `data(code, type,
 bytes)`, `status`, `header(n, v)`, `responseHeaders()`, `redirect(code, url)` (Go's `http.Redirect`), `abort()`,
 `abortWithStatus(code)` (status, empty body), `abortWithStatusJson`, `abortWithError(500, err)` (empty body, error
 logged), `error(err)` (`c.Error`, non-fatal). Once written, the status is locked, as in gin. Streaming (SSE, long
@@ -101,16 +98,22 @@ Gzip, `Vary: Accept-Encoding`, Content-Length, unread-body draining (256 KB) and
 
 ## JSON
 
-`GoJson.MAPPER` is the only ObjectMapper. Response bodies are records whose component order is the Go struct's
-field order. Maps (and `GoJson.h("k", v, ...)`, gin's `gin.H`) serialize with sorted keys; use `GoJson.object()`
-(an ObjectNode) when you need a map in insertion order.
+`Json.MAPPER` is the only ObjectMapper. Response bodies are records whose component order is the Go struct's field order.
+Maps (and `Json.h("k", v, ...)`, gin's `gin.H`) serialize with sorted keys; use `Json.object()` (an ObjectNode) when you
+need a map in insertion order. The text is Jackson's, not Go's: `<` is not escaped, and a number may read `1.0E-7`. What a client can
+tell apart is kept: null and `[]`, fields that are left out, and whole numbers, which are written without a fraction
+because Go, Swift and Kotlin clients read them into integers.
+
+`ComparedJson.text(value)` is for JSON that something compares as text: a list in an attribute, a log body, the tags of a metric
+in SQLite or DuckDB (`GROUP BY tags`), a text list searched with `LIKE`, the bytes under a hash. It writes what Go's `json.Marshal`
+does, since rules, filters and rows written by the Go server hold that text.
 
 | Go | Java |
 |---|---|
 | `json:"x,omitempty"` | `@OmitEmpty` on the component (null, "", 0, false, empty list/map omitted) |
 | `[]T` nil / empty | `null` → `null`, `List.of()` → `[]` (keep Go's nil-vs-empty exactly) |
 | `time.Time` | `Instant` (RFC 3339 nano, trailing zeros trimmed, `Z`) |
-| `float64` | `double` (Go formatting: `1`, `0.5`, `1e+21`, `1e-7`; NaN/Inf fail like Go) |
+| `float64` | `double` (a whole number without a fraction; NaN and infinity fail) |
 | request `string` | `String` — absent/null decodes to `""` |
 | request `*string` | `@Nullable String` |
 | request `*int`, `*bool`, `*[]T` | `Integer`, `Boolean`, `List<T>` (null = absent) |
@@ -126,40 +129,45 @@ records like the Go structs when a handler echoes `err.Error()`.
 
 - 500: `c.abortWithError(500, new IllegalStateException("what failed: " + e.getMessage(), e))`. An uncaught exception
   in a handler is gin.Recovery: 500 with an empty body (and rollback under `Transactional`).
-- 4xx: `c.json(code, GoJson.error("message"))`; 422 for business validation, 400 for malformed requests.
-- Body read failures: `Bodies.rejectBindError` (dashboard), `Bodies.rejectIngestBindError` (ingest: 503 + Retry-After 2).
+- 4xx: throw it, from the handler or anything it calls: `HttpException.badRequest(message)`, `forbidden`, `notFound`,
+  `conflict`, `invalid` (422, business validation), `empty(status)` without a body, or `new HttpException(status, message, body)`.
+  The server answers it in one place, and a `Transactional` route rolls back. Do not answer and return: a caller could go on.
+- Body read failures: `Bodies.bind` throws the right answer (dashboard); `Bodies.rejectIngestBindError` (ingest: 503 + Retry-After 2).
 
 ## Transactions
 
-- Routes with `Transactional.TRANSACTIONAL` get a main-database transaction: `Handle tx = Db.tx(c)`. It commits on a
+- Routes with `transactional::handle` get a main-database transaction: `Handle tx = Db.tx(c)`. It commits on a
   2xx/3xx answer, rolls back otherwise; a failed commit answers 500 with the original headers. Queue work for after
-  the commit with `Db.onCommit(c, () -> ProjectCache.addProject(p))`.
-- Elsewhere: `Db.transaction(tx -> repo.find(tx, id))` (`db.ExecuteTransaction`). Never call it inside a
+  the commit with `Db.onCommit(c, () -> projectCache.addProject(p))`.
+- Elsewhere: `db.transaction(tx -> repo.find(tx, id))` (`db.ExecuteTransaction`). Never call it inside a
   `Transactional` route: the SQLite main database has one connection, exactly as in Go.
-- Telemetry stores have no transactions: `Db.telemetry().withHandle(h -> ...)` (SQLite/DuckDB) or `Db.clickhouse()`.
+- Telemetry stores have no transactions: `db.telemetry().withHandle(h -> ...)` (SQLite/DuckDB) or `db.clickhouse()`.
 
-## Repositories
+## Wiring
 
-An interface per repository with a static `get()`, and implementations registered in the module's `init`:
+[Dagger](https://dagger.dev) builds the server at compile time: a missing binding or a cycle fails the build. A class takes what it
+needs in an `@Inject` constructor and keeps it in final fields; one that holds state is a `@Singleton`. An interface names its
+implementation in the `*Bindings` of its domain:
 
 ```java
-public interface SavedFilterRepository {
-    static SavedFilterRepository get() { return Repositories.get(SavedFilterRepository.class); }
-    List<SavedFilter> list(Handle tx, UUID projectId, String page);
-}
-
-// queries/QueriesModule.java
-@Override public void init(App app) {
-    Repositories.register(SavedFilterRepository.class, new SqlSavedFilterRepository());
+@dagger.Module
+public abstract class DashboardsBindings {
+    @Binds
+    abstract SavedFilterRepository savedFilterRepository(SqlSavedFilterRepository implementation);
 }
 ```
 
+`Embedded*Bindings` are in `EmbeddedServer` (SQLite and DuckDB), `ClickHouse*Bindings` in `ClickHouseServer`, and the others in both.
+A new domain adds its bindings to both components and its module to `Modules`. Static are only pure functions and what belongs
+to the process rather than to a server: `Monitoring`, `Log`, `RateLimit`, `Bodies`.
+
+## Repositories
+
 - **Main database (SQLite and PostgreSQL)**: one `Sql*` implementation, as Go keeps its pg and sqlite copies
-  byte-identical. Use JDBI named parameters (`:name`, same as lit); branch on `Db.mainDialect()` only where the SQL
+  byte-identical. Use JDBI named parameters (`:name`, same as lit); branch on `db.mainDialect()` only where the SQL
   really differs (`pg_advisory_xact_lock`, `FOR UPDATE`). `Optional` for single rows (lit's nil), lists never null.
-- **Telemetry**: `EmbeddedXxx` serves SQLite and DuckDB (`Db.telemetry()`), `ClickHouseXxx` serves ClickHouse
-  (`Db.clickhouse()`); a module registers both by `Db.storage()`, and `RepositoryRegistrationTest` fails when a store has
-  none. What the embedded stores spell differently belongs in `EmbeddedDialect`; rows are written through `RowWriter`
+- **Telemetry**: `EmbeddedXxx` serves SQLite and DuckDB (`db.telemetry()`), `ClickHouseXxx` serves ClickHouse
+  (`db.clickhouse()`); each is bound in its component, and the build fails when a store has none. What the embedded stores spell differently belongs in `EmbeddedDialect`; rows are written through `RowWriter`
   (statements on SQLite, an Appender that skips and counts refused rows on DuckDB), upserts through
   `EmbeddedInserts.run`. Annotate a test with `@OnEmbeddedStores` to run it on both.
 - Rows map to records by constructor (`created_at` fills `createdAt`); every component needs a column. Columns typed
@@ -207,7 +215,7 @@ it is a no-op until `MONITORING_TRACEWAY_URL` is set, so call it unconditionally
 | `traceway.SetAttribute(ctx, k, v)` | `Monitoring.setAttribute(k, v)` (or `.set(k, v)` on a started span) |
 | `traceway.CaptureMetric`, `CaptureMetricWithTags` | `Monitoring.metric(name, value[, tags])` |
 | `traceway.CaptureMetricMax`, `CaptureCount` | `Monitoring.metricMax`, `Monitoring.count` |
-| `monitoring.RecordIngestBatch` and the other ingest counters | `ingest.IngestMetrics.get()`: `stored(...)`, `logsReceived`, `planLimited`, ... |
+| `monitoring.RecordIngestBatch` and the other ingest counters | an injected `ingest.IngestMetrics`: `stored(...)`, `logsReceived`, `planLimited`, ... |
 | `config.LogEvent(ctx, fields, ...)` | `Log.event(fields, format, args...)` |
 
 The current request or task is the one of the running thread, so nothing takes a ctx. Work started on another thread
@@ -224,6 +232,9 @@ helpers (`trustedProxyList()`, `publicBaseUrlOrDev()`, `sizeMB`, `pollSeconds`).
 
 ## Tests
 
-Unit tests under `src/test/java` for logic with Go-defined output (see `GoJsonTest`, `JwtTest`, `RouterTest`,
+`Parts.of(db)` wires the server's classes for a test: `parts.get(LogController.class)`, and `parts.with(ObjectStore.class, fake)` to put
+in one of the test's own, before anything uses it. `TestServer` runs all of it behind HTTP.
+
+Unit tests under `src/test/java` for logic with Go-defined output (see `JsonTest`, `JwtTest`, `RouterTest`,
 `MigrationsTest`). Behavior is proven with the harness: run the suite that covers your domain and compare with the Go
 binary when a result is unclear. Differences that are not bugs to fix are in [README.md](README.md#known-differences).

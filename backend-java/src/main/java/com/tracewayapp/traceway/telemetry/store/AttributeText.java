@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.telemetry.store;
 
-import com.tracewayapp.traceway.json.Json;
+import com.tracewayapp.traceway.json.ComparedJson;
 import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.util.Uuids;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -46,7 +46,7 @@ public final class AttributeText {
             switch (value(attribute.getValue())) {
                 case null -> { }
                 case String text -> result.put(attribute.getKey(), text);
-                case Object other -> result.put(attribute.getKey(), Json.encodeString(other));
+                case Object other -> result.put(attribute.getKey(), ComparedJson.text(other));
             }
         }
         normalize(result);

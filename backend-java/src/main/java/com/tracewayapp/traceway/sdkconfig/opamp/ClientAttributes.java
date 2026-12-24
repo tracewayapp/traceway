@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.sdkconfig.opamp;
 
-import com.tracewayapp.traceway.json.Json;
+import com.tracewayapp.traceway.json.ComparedJson;
 import com.tracewayapp.traceway.util.GoFloat;
 import com.tracewayapp.traceway.util.GoStrings;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -78,7 +78,7 @@ final class ClientAttributes {
             if (size + GoStrings.utf8Length(text) + 3 > MAX_VALUE_BYTES) {
                 return null;
             }
-            String encoded = (size > 1 ? "," : "") + Json.encodeString(text);
+            String encoded = (size > 1 ? "," : "") + ComparedJson.text(text);
             out.append(encoded);
             size += GoStrings.utf8Length(encoded);
             if (size + 1 > MAX_VALUE_BYTES) {

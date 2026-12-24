@@ -1,7 +1,7 @@
 import time
 import unittest
 from native import frame, ROOT, HEX, CHILD, LEAF, SESSION
-from server import AT, CLICKHOUSE, EMPTY, PAGE, SQLITE_TELEMETRY, WINDOW, clickhouse, fresh, iso, logs, TRACE
+from server import AT, CLICKHOUSE, PAGE, SQLITE_TELEMETRY, WINDOW, clickhouse, fresh, iso, logs, TRACE
 from traces import batch
 
 
@@ -185,7 +185,7 @@ class Details(unittest.TestCase):
             return self.c.call("GET",s+suffix,scoped=True)
         session, = self.post("sessions",search="127.0.0.1")["data"]
         self.assertEqual(session["duration"],15*10**9)
-        self.assertEqual(self.post("sessions",search="missing")["data"],EMPTY)
+        self.assertEqual(self.post("sessions",search="missing")["data"],[])
         view = self.post(s,startedAt=iso(AT))
         self.assertEqual(view["session"],session)
         self.assertEqual(view["exceptions"][0]["stackTrace"],"Error: failed")

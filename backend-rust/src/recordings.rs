@@ -1,7 +1,42 @@
-use super::*;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
-use tokio::sync::mpsc::{Receiver, Sender, channel};
+//! Uploads session recordings in the background, so that no request waits for the storage. When more
+//! arrive than it takes, the newest are dropped.
 
+use std::{
+    mem,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
+    },
+    time::{Duration, Instant},
+};
+
+use tokio::{
+    sync::{
+        self,
+        mpsc::{Receiver, Sender, channel},
+    },
+    task::JoinHandle,
+    time::timeout_at,
+};
+use uuid::Uuid;
+
+use crate::{
+    app::App,
+    environment,
+    error::Result,
+    monitoring, storage,
+    telemetry::{Inserter, params},
+    unwind::Lock,
+};
+
+const DEFAULT_WORKERS: usize = 32;
+const DEFAULT_CAPACITY: usize = 2048;
+/// A row is written once this many files are stored, or this much later.
+const BATCH: usize = 1000;
+const DELAY: Duration = Duration::from_secs(2);
+const REPORT_INTERVAL: Duration = Duration::from_secs(60);
+
+/// A segment of a recording: its file, and what the database says about it.
 pub struct Job {
     pub project: String,
     pub exception: Uuid,
@@ -12,11 +47,14 @@ pub struct Job {
     pub index: i32,
     pub end: Option<String>,
 }
+
 pub struct Queue {
+    /// None once the server stops.
     jobs: Mutex<Option<Sender<Job>>>,
-    last_drop: Mutex<(Option<Instant>, u64)>,
     counters: Arc<Counters>,
+    unreported: Mutex<Unreported>,
 }
+
 #[derive(Default)]
 struct Counters {
     in_flight: AtomicUsize,
@@ -24,70 +62,84 @@ struct Counters {
     dropped: AtomicU64,
     failed: AtomicU64,
 }
-const BATCH: usize = 1000;
-const WAIT: Duration = Duration::from_secs(2);
 
-fn size(name: &str, min: usize, default: usize) -> usize {
-    env::var(name)
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|n| (min..=tokio::sync::Semaphore::MAX_PERMITS).contains(n))
-        .unwrap_or(default)
+pub struct Stats {
+    pub waiting: usize,
+    pub in_flight: usize,
+    pub uploaded: u64,
+    pub dropped: u64,
+    pub failed: u64,
+}
+
+/// The dropped segments that no report has told about.
+#[derive(Default)]
+struct Unreported {
+    segments: u64,
+    last_report: Option<Instant>,
 }
 
 impl Queue {
-    pub fn new() -> (Queue, Receiver<Job>) {
-        let (jobs, rx) = channel(size("SESSION_RECORDING_UPLOAD_QUEUE_SIZE", 1, 2048));
-        (
-            Self {
-                jobs: Mutex::new(Some(jobs)),
-                last_drop: Mutex::new((None, 0)),
-                counters: Arc::default(),
-            },
-            rx,
-        )
+    pub fn new() -> (Self, Receiver<Job>) {
+        let capacity = setting("SESSION_RECORDING_UPLOAD_QUEUE_SIZE")
+            .filter(|capacity| *capacity > 0)
+            .unwrap_or(DEFAULT_CAPACITY);
+        let (sender, jobs) = channel(capacity);
+        let queue = Self {
+            jobs: Mutex::new(Some(sender)),
+            counters: Arc::default(),
+            unreported: Mutex::default(),
+        };
+        (queue, jobs)
     }
-    pub fn stats(&self) -> (usize, usize, u64, u64, u64) {
-        let c = &self.counters;
-        (
-            self.jobs
-                .guard()
-                .as_ref()
-                .map_or(0, |tx| tx.max_capacity() - tx.capacity()),
-            c.in_flight.load(Relaxed),
-            c.uploaded.load(Relaxed),
-            c.dropped.load(Relaxed),
-            c.failed.load(Relaxed),
-        )
+
+    pub fn enqueue(&self, job: Job) {
+        let Some(jobs) = self.jobs.guard().clone() else {
+            return;
+        };
+        if jobs.try_send(job).is_err() {
+            self.counters.dropped.fetch_add(1, Relaxed);
+            self.report_drop(jobs.max_capacity());
+        }
     }
+
+    fn report_drop(&self, capacity: usize) {
+        let mut unreported = self.unreported.guard();
+        unreported.segments += 1;
+        let is_recent = |last: Instant| last.elapsed() < REPORT_INTERVAL;
+        if unreported.last_report.is_some_and(is_recent) {
+            return;
+        }
+        unreported.last_report = Some(Instant::now());
+        let segments = mem::take(&mut unreported.segments);
+        monitoring::capture(format!(
+            "session recording uploader dropped {segments} segments due to full queue (cap={capacity})"
+        ));
+    }
+
+    /// Takes no more. What waits is still uploaded.
     pub fn close(&self) {
         self.jobs.guard().take();
     }
-    pub fn enqueue(&self, job: Job) {
-        let jobs = self.jobs.guard();
-        let Some(tx) = jobs.as_ref() else { return };
-        let capacity = tx.max_capacity();
-        if tx.try_send(job).is_err() {
-            drop(jobs);
-            self.counters.dropped.fetch_add(1, Relaxed);
-            let mut last = self.last_drop.guard();
-            last.1 += 1;
-            if last
-                .0
-                .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
-            {
-                let report = std::mem::take(&mut last.1);
-                last.0 = Some(Instant::now());
-                monitoring::capture(format!(
-                    "session recording uploader dropped {report} segments due to full queue (cap={capacity})"
-                ));
-            }
+
+    pub fn stats(&self) -> Stats {
+        let waiting = |jobs: &Sender<Job>| jobs.max_capacity() - jobs.capacity();
+        Stats {
+            waiting: self.jobs.guard().as_ref().map_or(0, waiting),
+            in_flight: self.counters.in_flight.load(Relaxed),
+            uploaded: self.counters.uploaded.load(Relaxed),
+            dropped: self.counters.dropped.load(Relaxed),
+            failed: self.counters.failed.load(Relaxed),
         }
     }
 }
 
-pub fn start(app: &Arc<App>, rx: Receiver<Job>) -> Option<tokio::task::JoinHandle<()>> {
-    let workers = size("SESSION_RECORDING_UPLOAD_WORKERS", 0, 32);
+fn setting(name: &str) -> Option<usize> {
+    environment::number(name).filter(|number| *number <= sync::Semaphore::MAX_PERMITS)
+}
+
+/// Starts the uploads. The task ends when the queue is closed and everything in it is stored.
+pub fn start(app: &Arc<App>, jobs: Receiver<Job>) -> Option<JoinHandle<()>> {
+    let workers = setting("SESSION_RECORDING_UPLOAD_WORKERS").unwrap_or(DEFAULT_WORKERS);
     if workers == 0 {
         monitoring::log(
             "Session recording uploader disabled (SESSION_RECORDING_UPLOAD_WORKERS=0); segments will be dropped",
@@ -96,118 +148,104 @@ pub fn start(app: &Arc<App>, rx: Receiver<Job>) -> Option<tokio::task::JoinHandl
     }
     monitoring::log(&format!(
         "Started session recording uploader (workers={workers}, queue={})",
-        size("SESSION_RECORDING_UPLOAD_QUEUE_SIZE", 1, 2048)
+        jobs.max_capacity()
     ));
-    let jobs = Arc::new(tokio::sync::Mutex::new(rx));
-    let (done, uploads) = channel(BATCH);
+    let jobs = Arc::new(sync::Mutex::new(jobs));
+    let (stored, rows) = channel(BATCH);
     for _ in 0..workers {
-        let jobs = jobs.clone();
-        let done = done.clone();
         let counters = app.recordings.counters.clone();
-        tokio::spawn(async move {
-            loop {
-                let next = jobs.lock().await.recv().await;
-                let Some(mut job) = next else { break };
-                let key = job.key.clone();
-                counters.in_flight.fetch_add(1, Relaxed);
-                let result = monitoring::blocking(move || {
-                    storage::write(&job.key, &std::mem::take(&mut job.body))?;
-                    Ok::<_, anyhow::Error>(job)
-                })
-                .await;
-                counters.in_flight.fetch_sub(1, Relaxed);
-                if !matches!(result, Ok(Ok(_))) {
-                    counters.failed.fetch_add(1, Relaxed);
-                }
-                match result {
-                    Ok(Ok(row)) => {
-                        if done.send(row).await.is_err() {
-                            break;
-                        }
-                    }
-                    Ok(Err(e)) => monitoring::capture(format!(
-                        "failed to write session recording (key={key}): {e}"
-                    )),
-                    Err(e) => monitoring::capture(format!(
-                        "failed to write session recording (key={key}): {e}"
-                    )),
-                }
-            }
-        });
+        tokio::spawn(upload(jobs.clone(), stored.clone(), counters));
     }
-    // The last sender disappears only after every worker has finished its uploads.
-    Some(tokio::spawn(batch(Arc::downgrade(app), uploads)))
+    Some(tokio::spawn(insert_batches(Arc::downgrade(app), rows)))
 }
 
-async fn batch(app: std::sync::Weak<App>, mut rows: Receiver<Job>) {
-    let mut tick = tokio::time::interval(WAIT);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    tick.tick().await;
-    let mut items = Vec::new();
+async fn upload(
+    jobs: Arc<sync::Mutex<Receiver<Job>>>,
+    stored: Sender<Job>,
+    counters: Arc<Counters>,
+) {
     loop {
-        let finished = tokio::select! {
-            _=tick.tick()=>false,
-            row=rows.recv()=>match row{
-                Some(row)=>{items.push(row);if items.len()<BATCH{continue} false},
-                None=>true,
+        let next = jobs.lock().await.recv().await;
+        let Some(mut job) = next else { return };
+        let key = job.key.clone();
+        counters.in_flight.fetch_add(1, Relaxed);
+        let result = monitoring::blocking(move || {
+            storage::write(&job.key, &mem::take(&mut job.body)).map(|()| job)
+        })
+        .await;
+        counters.in_flight.fetch_sub(1, Relaxed);
+        match result.map_err(Into::into).flatten() {
+            Ok(job) => {
+                if stored.send(job).await.is_err() {
+                    return;
+                }
             }
-        };
-        if items.is_empty() {
-            if finished {
-                break;
+            Err(e) => {
+                counters.failed.fetch_add(1, Relaxed);
+                monitoring::capture(format!(
+                    "failed to write session recording (key={key}): {e}"
+                ));
             }
-            continue;
         }
-        let Some(app) = app.upgrade() else { break };
-        let pending = std::mem::take(&mut items);
-        let n = pending.len();
-        let inserted = monitoring::blocking(move || {
-            if let Err(e) = insert(&app, pending) {
-                monitoring::capture_error(
-                    &format!("failed to insert batch of {n} session recording rows"),
-                    &e,
-                );
+    }
+}
+
+/// Runs until the last worker is done.
+async fn insert_batches(app: Weak<App>, mut stored: Receiver<Job>) {
+    while let Some(first) = stored.recv().await {
+        let deadline = tokio::time::Instant::now() + DELAY;
+        let mut batch = vec![first];
+        while batch.len() < BATCH {
+            match timeout_at(deadline, stored.recv()).await {
+                Ok(Some(job)) => batch.push(job),
+                _ => break,
             }
-        });
+        }
+        let Some(app) = app.upgrade() else { return };
+        let inserted = monitoring::blocking(move || insert(&app, &batch));
         if let Err(e) = inserted.await {
-            monitoring::capture(format!(
-                "failed to insert batch of {n} session recording rows: {e}"
-            ));
-        }
-        if finished {
-            break;
+            monitoring::capture(format!("failed to insert session recording rows: {e}"));
         }
     }
 }
-fn insert(app: &App, rows: Vec<Job>) -> Result<()> {
-    let n = rows.len() as u64;
-    let result = write(app, rows);
-    let counter = if result.is_ok() {
-        &app.recordings.counters.uploaded
-    } else {
-        &app.recordings.counters.failed
+
+fn insert(app: &App, batch: &[Job]) {
+    let counters = &app.recordings.counters;
+    let counter = match store(app, batch) {
+        Ok(()) => &counters.uploaded,
+        Err(e) => {
+            let context = format!(
+                "failed to insert batch of {} session recording rows",
+                batch.len()
+            );
+            monitoring::capture_error(&context, &e);
+            &counters.failed
+        }
     };
-    counter.fetch_add(n, Relaxed);
-    result
+    counter.fetch_add(batch.len() as u64, Relaxed);
 }
-fn write(app: &App, rows: Vec<Job>) -> Result<()> {
+
+fn store(app: &App, batch: &[Job]) -> Result<()> {
     let mut db = app.store()?;
-    let tx = db.transaction()?;
-    {
-        let mut stmt=tx.prepare_cached("INSERT INTO session_recordings(id,project_id,exception_id,file_path,recorded_at,session_id,segment_index,ended_at) VALUES(?,?,?,?,?,?,?,?)")?;
-        for j in rows {
-            stmt.execute(telemetry::params![
-                Uuid::new_v4().to_string(),
-                j.project,
-                j.exception.to_string(),
-                j.key,
-                j.recorded,
-                j.session,
-                j.index,
-                j.end
-            ])?;
-        }
+    let transaction = db.transaction()?;
+    let mut rows = Inserter::new(
+        &transaction,
+        "session_recordings",
+        "id,project_id,exception_id,file_path,recorded_at,session_id,segment_index,ended_at",
+    );
+    for job in batch {
+        rows.add(params![
+            Uuid::new_v4().to_string(),
+            job.project,
+            job.exception.to_string(),
+            job.key,
+            job.recorded,
+            job.session,
+            job.index,
+            job.end
+        ])?;
     }
-    tx.commit()?;
+    rows.finish()?;
+    transaction.commit()?;
     Ok(())
 }

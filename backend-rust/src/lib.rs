@@ -24,6 +24,7 @@ mod database;
 mod details;
 mod device;
 mod dotenv;
+mod environment;
 mod error;
 pub mod ext;
 mod filters;
@@ -76,20 +77,16 @@ mod views;
 use chrono::{DateTime, SecondsFormat, Utc};
 #[cfg(feature = "pgch")]
 pub use remote::{Connection, Row};
+use rusqlite::params;
 #[cfg(not(feature = "pgch"))]
 pub use rusqlite::{Connection, Row};
-use rusqlite::{OptionalExtension, params};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     env,
-    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use traceway_cli::plan;
-use unwind::Lock;
-use uuid::Uuid;
 
 /// The version of the server, as `/version` and the MCP server report it.
 const VERSION: &str = "0.0.1";

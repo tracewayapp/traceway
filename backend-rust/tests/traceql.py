@@ -380,7 +380,7 @@ class Grafana(Base):
         self.assertEqual(self.grafana({"kind": "Dashboard", "spec": {"title": "Spec", "panels": [panel]}})["dashboard"]["name"], "Spec")
         self.assertEqual(self.grafana({"kind": "Other", "spec": {"title": "Spec", "panels": [panel]},
                                        "title": "Root", "panels": [panel]})["dashboard"]["name"], "Root")
-        for bad in [{"kind": 1, "panels": [panel]}, {"spec": "x", "panels": [panel]}]:
+        for bad in ["a dashboard", [panel]]:
             self.assertEqual(self.grafana(bad, 422)["error"], "The file is not a valid Grafana dashboard export.")
         self.assertEqual(self.grafana({"kind": "Dashboard", "spec": {}}, 422), {
             "error": "No panels could be converted from this Grafana dashboard.",

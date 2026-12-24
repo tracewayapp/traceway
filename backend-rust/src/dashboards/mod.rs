@@ -25,8 +25,8 @@ use uuid::Uuid;
 
 use access::{Destination, check_member, check_writer, no_organization};
 use board::{Board, Draft, Summary, check_name, cut_name, free_name, name_taken};
-use definition::{Definition, Widget};
-pub use templates::populate;
+pub use definition::{Definition, Widget};
+pub use templates::{add as add_template, populate};
 
 use crate::{
     Connection,
@@ -346,7 +346,7 @@ fn create(
             None => Definition::new(vec![]),
         },
     };
-    let board = draft.create(&tx, user.id)?;
+    let board = draft.create(&tx, Some(user.id))?;
     board.apply(&tx, user.id, &destination.projects)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(board.summary())))
@@ -461,7 +461,7 @@ fn copy(
         template_key: source.template_key,
         definition: source.definition,
     };
-    let board = draft.create(&tx, user.id)?;
+    let board = draft.create(&tx, Some(user.id))?;
     let projects: Vec<_> = input
         .apply_to_project_ids
         .iter()

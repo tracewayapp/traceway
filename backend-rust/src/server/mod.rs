@@ -168,7 +168,9 @@ async fn serve(
     monitor::runner::start(&app)?;
     start_progress(&app);
     log_email_mode();
-    monitor::start(&app);
+    // It reads telemetry, which must not hold up a thread of the runtime.
+    let monitored = app.clone();
+    monitoring::blocking(move || monitor::start(&monitored)).await?;
     ingest::Registry::start(&app);
     slo::start(&app, wakeups);
     retention::start(&app);

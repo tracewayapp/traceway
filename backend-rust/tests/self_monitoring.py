@@ -413,7 +413,7 @@ class StoreErrors(unittest.TestCase):
 STORE_ERRORS = {
     "sqlite": ["listing saved filters: no such table: saved_filters",
                "counting logs: no such table: log_records"],
-    "postgres": ['listing saved filters: pq: relation "saved_filters" does not exist',
+    "postgres": ['listing saved filters: relation "saved_filters" does not exist',
                  "counting logs: code: 60, message: Unknown table expression identifier 'log_records' in scope SELECT "],
 }
 

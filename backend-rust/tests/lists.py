@@ -2,7 +2,7 @@
 import unittest
 from uuid import UUID
 
-from server import AT, CLICKHOUSE, EMPTY, PAGE, WINDOW, fresh, iso
+from server import AT, CLICKHOUSE, PAGE, WINDOW, fresh, iso
 
 
 def report(*groups):
@@ -124,7 +124,7 @@ class Lists(unittest.TestCase):
         self.assertEqual(self.names(grouped, orderBy="totalCost"), ["three", "two", "one"])
         page = self.post(grouped, orderBy="total_cost", pagination=dict(page=2, pageSize=2))
         self.assertEqual(([r["conversationId"] for r in page["data"]], page["pagination"]["total"]), (["two"], 3))
-        self.assertEqual(self.post(grouped, search="nobody")["data"], EMPTY)
+        self.assertEqual(self.post(grouped, search="nobody")["data"], [])
         self.assertEqual(self.names("ai-users/grouped", orderBy="total_calls"), ["bob", "cat", "ann"])
         bob = next(r for r in self.post("ai-users/grouped")["data"] if r["userId"] == "bob")
         self.assertEqual((bob["conversationCount"], bob["avgTurns"], bob["minTurns"], bob["medianTurns"]), (2, 1.5, 1, 1.5))

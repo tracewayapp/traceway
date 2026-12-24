@@ -73,7 +73,7 @@ pub fn import(
         template_key: None,
         definition,
     };
-    let board = draft.create(&tx, user.id)?;
+    let board = draft.create(&tx, Some(user.id))?;
     board.apply(&tx, user.id, &destination.projects)?;
     tx.commit()?;
     let imported = Imported {

@@ -7,7 +7,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    error::{Result, validation},
+    error::{Result, internal, validation},
     json::or_default,
     query,
 };
@@ -75,6 +75,17 @@ impl Definition {
         Ok(definition)
     }
 
+    /// A definition that is stored already, maybe by an older release.
+    pub fn stored(text: &str) -> Result<Self> {
+        if text.is_empty() {
+            return Ok(Self::new(vec![]));
+        }
+        let mut definition: Self = serde_json::from_str(text).map_err(internal)?;
+        check_version(definition.schema_version)?;
+        definition.schema_version = 1;
+        Ok(definition)
+    }
+
     pub fn check(&mut self) -> Result<()> {
         self.complete()?;
         self.widgets.iter().try_for_each(Widget::check)
@@ -87,18 +98,24 @@ impl Definition {
         if self.widgets.len() > MAX_WIDGETS {
             return Err(validation("A dashboard can have at most 100 widgets."));
         }
-        let mut ids = HashSet::new();
         for widget in &mut self.widgets {
             widget.title = widget.title.trim().to_owned();
             widget.widget_type = match widget.widget_type.trim() {
                 "" => "line_chart".to_owned(),
                 named => named.to_owned(),
             };
+        }
+        self.complete_ids();
+        Ok(())
+    }
+
+    pub fn complete_ids(&mut self) {
+        let mut ids = HashSet::new();
+        for widget in &mut self.widgets {
             while !is_id(&widget.id) || !ids.insert(widget.id.clone()) {
-                widget.id = format!("w_{}", &Uuid::new_v4().simple().to_string()[..8]);
+                widget.id = Widget::new_id();
             }
         }
-        Ok(())
     }
 }
 
@@ -108,6 +125,10 @@ fn is_id(id: &str) -> bool {
 }
 
 impl Widget {
+    pub fn new_id() -> String {
+        format!("w_{}", &Uuid::new_v4().simple().to_string()[..8])
+    }
+
     fn check(&self) -> Result<()> {
         if self.title.is_empty() {
             return Err(validation("Every widget needs a title."));

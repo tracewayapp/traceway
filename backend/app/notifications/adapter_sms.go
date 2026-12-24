@@ -74,22 +74,33 @@ func (a *SmsAdapter) Send(ctx context.Context, msg Message) error {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
+	parsed := json.Unmarshal(payload, &twilioError) == nil
 	err = fmt.Errorf("twilio returned %d", resp.StatusCode)
-	if json.Unmarshal(payload, &twilioError) == nil && twilioError.Message != "" {
+	if parsed && twilioError.Message != "" {
 		message := strings.ReplaceAll(twilioError.Message, a.PhoneNumber, MaskPhoneNumber(a.PhoneNumber))
 		err = fmt.Errorf("twilio returned %d (code %d): %s", resp.StatusCode, twilioError.Code, message)
 	}
-	// A 400 is about the recipient (an invalid or landline number, one that
-	// replied STOP) and fails the same way on every retry. A full sender queue
-	// clears on its own, and 401/404 come from the server's credentials, which
-	// a restart can fix while the row is still queued.
-	if resp.StatusCode == http.StatusBadRequest && twilioError.Code != twilioQueueFullCode {
+	// Only known recipient refusals are permanent: the delivery carries a
+	// snapshot of the contact method, so an invalid, landline, or unsubscribed
+	// number fails the same way on every retry. Other 400s (sender config,
+	// region permissions, throttling, or a non-Twilio proxy response) and
+	// 401/404 stay retryable so a server fix or transient recovery lets queued
+	// rows go out.
+	if resp.StatusCode == http.StatusBadRequest && parsed && isTwilioRecipientRefusal(twilioError.Code) {
 		return &outbox.PermanentError{Err: err}
 	}
 	return err
 }
 
-const twilioQueueFullCode = 21611
+func isTwilioRecipientRefusal(code int) bool {
+	switch code {
+	case 21211, // Invalid 'To' Phone Number
+		21610, // Attempt to send to unsubscribed recipient (replied STOP)
+		21614: // 'To' number is not a valid mobile number (e.g. landline)
+		return true
+	}
+	return false
+}
 
 // MaskPhoneNumber keeps only the last 4 digits, so a number can be shown in
 // logs, errors and delivery records without disclosing it.

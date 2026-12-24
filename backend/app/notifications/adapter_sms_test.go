@@ -142,7 +142,6 @@ func TestSmsRejectionIsNotRetried(t *testing.T) {
 		`{"code":21211,"message":"Invalid 'To' Phone Number: +12025550123","status":400}`,
 		`{"code":21614,"message":"'To' number +12025550123 is not a valid mobile number","status":400}`,
 		`{"code":21610,"message":"Attempt to send to unsubscribed recipient","status":400}`,
-		`<html>bad request</html>`,
 	}
 	for _, body := range refusals {
 		if err := respond(http.StatusBadRequest, body); !errors.As(err, &permanent) {
@@ -155,17 +154,27 @@ func TestSmsRejectionIsNotRetried(t *testing.T) {
 		t.Errorf("error = %v, want %q", err, want)
 	}
 
-	retryable := map[int]string{
-		http.StatusBadRequest:          `{"code":21611,"message":"This 'From' number has exceeded the maximum number of queued messages","status":400}`,
-		http.StatusUnauthorized:        `{"code":20003,"message":"Authenticate","status":401}`,
-		http.StatusNotFound:            `{"code":20404,"message":"The requested resource was not found","status":404}`,
-		http.StatusTooManyRequests:     `{"code":20429,"message":"Too Many Requests","status":429}`,
-		http.StatusInternalServerError: `{"code":20500,"message":"Internal Server Error","status":500}`,
-		http.StatusBadGateway:          "upstream",
+	retryable := []struct {
+		status int
+		body   string
+	}{
+		{http.StatusBadRequest, `{"code":21611,"message":"This 'From' number has exceeded the maximum number of queued messages","status":400}`},
+		{http.StatusBadRequest, `{"code":21212,"message":"Invalid 'From' Phone Number","status":400}`},
+		{http.StatusBadRequest, `{"code":21606,"message":"The 'From' phone number is not a valid, SMS-capable inbound phone number","status":400}`},
+		{http.StatusBadRequest, `{"code":21703,"message":"The Messaging Service does not have a phone number available to send a message","status":400}`},
+		{http.StatusBadRequest, `{"code":21408,"message":"Permission to send an SMS has not been enabled for the region","status":400}`},
+		{http.StatusBadRequest, `{"code":21608,"message":"The number +12025550123 is unverified","status":400}`},
+		{http.StatusBadRequest, `{"code":14107,"message":"SMS send rate limit exceeded","status":400}`},
+		{http.StatusBadRequest, `<html>bad request</html>`},
+		{http.StatusUnauthorized, `{"code":20003,"message":"Authenticate","status":401}`},
+		{http.StatusNotFound, `{"code":20404,"message":"The requested resource was not found","status":404}`},
+		{http.StatusTooManyRequests, `{"code":20429,"message":"Too Many Requests","status":429}`},
+		{http.StatusInternalServerError, `{"code":20500,"message":"Internal Server Error","status":500}`},
+		{http.StatusBadGateway, "upstream"},
 	}
-	for status, body := range retryable {
-		if err := respond(status, body); err == nil || errors.As(err, &permanent) {
-			t.Errorf("status %d = %v, want a retryable error", status, err)
+	for _, tc := range retryable {
+		if err := respond(tc.status, tc.body); err == nil || errors.As(err, &permanent) {
+			t.Errorf("status %d %s = %v, want a retryable error", tc.status, tc.body, err)
 		}
 	}
 }

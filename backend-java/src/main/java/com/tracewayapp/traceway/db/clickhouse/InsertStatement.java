@@ -31,9 +31,9 @@ public record InsertStatement(String table, List<String> columns, Partition part
         return new InsertStatement(table, names, partition);
     }
 
-    /** {@code CH_ASYNC_INSERT}: off unless it is set to a true value. */
-    public static Map<String, String> settings(String asyncInsert) {
-        return GoStrings.parseBool(asyncInsert) ? ASYNC_INSERT : Map.of();
+    /** @param asyncInsert {@code CH_ASYNC_INSERT}, which wins over the default of the application when it is a boolean */
+    public static Map<String, String> settings(String asyncInsert, boolean byDefault) {
+        return GoStrings.parseBool(asyncInsert, byDefault) ? ASYNC_INSERT : Map.of();
     }
 
     public String text() {

@@ -110,7 +110,13 @@ public final class IngestModule implements Module {
             flattening.interrupt();
         }
         IngestDrain.stop();
+        Thread lastReport = Thread.ofVirtual().name("last-report").start(() -> ReportHooks.ended(app.shutdownTimeLeft()));
         RecordingUploader.drain();
+        try {
+            lastReport.join(app.shutdownTimeLeft());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         ClientMetrics.pipeline().stop();
     }
 

@@ -89,6 +89,14 @@ public final class GoStrings {
         };
     }
 
+    /** {@code strconv.ParseBool}, with an answer for anything that is not a boolean. */
+    public static boolean parseBool(String s, boolean otherwise) {
+        return switch (s) {
+            case "0", "f", "F", "false", "FALSE", "False" -> false;
+            default -> otherwise || parseBool(s);
+        };
+    }
+
     /** {@code time.Duration.String()} of a time rounded to milliseconds, such as {@code 1h0m2.5s} or {@code 15ms}. */
     public static String duration(Duration time) {
         long millis = Math.round(time.toNanos() / 1e6);

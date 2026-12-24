@@ -8,7 +8,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.zip.CRC32;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * The Go server's migration runners over its own SQL files (packaged under {@code migrations/}), with the same
@@ -22,6 +22,8 @@ import java.util.zip.CRC32;
  * </ul>
  */
 public final class Migrations {
+    private static final List<PostgresMigrations> EXTENSIONS = new CopyOnWriteArrayList<>();
+
     private Migrations() {}
 
     static final String SQLITE_TRACKING_DDL = """
@@ -147,64 +149,14 @@ public final class Migrations {
         return Long.parseLong(us < 0 ? file : file.substring(0, us));
     }
 
-    /** golang-migrate's {@code GenerateAdvisoryLockId(database, schema, table)}. */
-    static long advisoryLockId(String database, String schema, String table) {
-        CRC32 crc = new CRC32();
-        crc.update((schema + "\0" + table + "\0" + database).getBytes(StandardCharsets.UTF_8));
-        long sum = crc.getValue();
-        return (sum * 1486364155L) & 0xffffffffL;
+    /** Adds tables of an extension, which are migrated after the server's own. Call it before the server starts. */
+    public static void addPostgres(PostgresMigrations extension) {
+        EXTENSIONS.add(extension);
     }
 
-    /** golang-migrate against PostgreSQL: advisory lock, dirty check, one file per step. */
     public static void runPostgres(Database pg) {
-        try (Handle h = pg.open()) {
-            String names = h.createQuery("SELECT current_schema() || '|' || current_database()").mapTo(String.class).one();
-            String schema = names.substring(0, names.indexOf('|'));
-            String database = names.substring(names.indexOf('|') + 1);
-            long lock = advisoryLockId(database, schema, "schema_migrations");
-            h.execute("SELECT pg_advisory_lock(" + lock + ")");
-            try {
-                h.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version bigint not null primary key, dirty boolean not null)");
-                var current = h.createQuery("SELECT version, dirty FROM schema_migrations LIMIT 1").mapToMap().findOne();
-                long applied = -1;
-                if (current.isPresent()) {
-                    applied = ((Number) current.get().get("version")).longValue();
-                    if (Boolean.TRUE.equals(current.get().get("dirty"))) {
-                        throw new IllegalStateException("postgres migration failed: Dirty database version " + applied + ". Fix and force version.");
-                    }
-                }
-                List<String> files = files("pg");
-                final long appliedVersion = applied;
-                if (applied >= 0 && files.stream().noneMatch(f -> version(f) == appliedVersion)) {
-                    throw new IllegalStateException("postgres migration failed: no migration found for version " + applied);
-                }
-                for (String file : files) {
-                    long v = version(file);
-                    if (v <= applied) {
-                        continue;
-                    }
-                    Log.logf("migrations: postgres Read and execute %d/u %s", v, file.substring(file.indexOf('_') + 1, file.length() - 7));
-                    setPgVersion(h, v, true);
-                    try {
-                        raw(h, read("pg", file));
-                    } catch (RuntimeException e) {
-                        throw new IllegalStateException("postgres migration failed: migration failed in line 0: " + e.getMessage(), e);
-                    }
-                    setPgVersion(h, v, false);
-                    Log.logf("migrations: postgres Finished %d/u %s", v, file.substring(file.indexOf('_') + 1, file.length() - 7));
-                }
-            } finally {
-                h.execute("SELECT pg_advisory_unlock(" + lock + ")");
-            }
-        }
-    }
-
-    private static void setPgVersion(Handle h, long version, boolean dirty) {
-        h.useTransaction(tx -> {
-            tx.execute("TRUNCATE \"schema_migrations\"");
-            tx.createUpdate("INSERT INTO \"schema_migrations\" (version, dirty) VALUES (:v, :d)")
-                    .bind("v", version).bind("d", dirty).execute();
-        });
+        PostgresMigrations.core().run(pg);
+        EXTENSIONS.forEach(extension -> extension.run(pg));
     }
 
     /** golang-migrate against ClickHouse (MergeTree ledger ordered by a nanosecond sequence). */

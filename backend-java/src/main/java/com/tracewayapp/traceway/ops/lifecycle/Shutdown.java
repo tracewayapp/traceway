@@ -1,6 +1,10 @@
 package com.tracewayapp.traceway.ops.lifecycle;
 
+import com.tracewayapp.traceway.app.App;
+import com.tracewayapp.traceway.app.Module;
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.ingest.client.ClientMetrics;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 
 import java.time.Duration;
 import java.util.List;
@@ -23,8 +27,16 @@ import java.util.function.Supplier;
  * @param flush    exports buffered telemetry; it runs halfway through the limit when parts are still busy by then
  * @param close    ends self-monitoring, within the time it is given
  */
-record Shutdown(Supplier<Duration> timeLeft, List<Runnable> parts, Runnable drain, Runnable flush, Consumer<Duration> close) {
-    void run() {
+public record Shutdown(Supplier<Duration> timeLeft, List<Runnable> parts, Runnable drain, Runnable flush, Consumer<Duration> close) {
+    /** The shutdown of these modules, which begins now. */
+    public static Shutdown of(App app, List<Module> modules, Duration limit) {
+        app.markShuttingDown(limit);
+        List<Runnable> parts = modules.stream().map(module -> (Runnable) () -> module.stop(app)).toList();
+        return new Shutdown(app::shutdownTimeLeft, parts, () -> ClientMetrics.pipeline().flush(),
+                () -> Monitoring.flush(app.shutdownTimeLeft()), Monitoring::shutdown);
+    }
+
+    public void run() {
         ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
         CompletableFuture<?>[] stopping = parts.stream()
                 .map(part -> CompletableFuture.runAsync(guarded(part), threads)).toArray(CompletableFuture[]::new);

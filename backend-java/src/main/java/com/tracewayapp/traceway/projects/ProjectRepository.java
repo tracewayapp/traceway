@@ -40,6 +40,9 @@ public interface ProjectRepository {
     Project createWithOrganizationAndTokens(Handle tx, String name, String framework, int organizationId, String token,
                                             String sourceMapToken);
 
+    /** Takes both tokens as they are; an empty upload token leaves the project without one. */
+    Project createWithTokens(Handle tx, String name, String framework, int organizationId, String token, String sourceMapToken);
+
     String generateSourceMapToken(Handle tx, UUID projectId);
 
     /** {@code EnsureSourceMapToken}: a token for a project without one; never rotates an existing token. */

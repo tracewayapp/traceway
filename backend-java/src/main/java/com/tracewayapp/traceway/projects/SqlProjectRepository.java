@@ -141,6 +141,12 @@ public final class SqlProjectRepository implements ProjectRepository {
         if ((sourceMapToken == null || sourceMapToken.isEmpty()) && Project.uploadsBuildArtifacts(framework)) {
             sourceMapToken = Uuids.secureToken();
         }
+        return createWithTokens(tx, name, framework, organizationId, token, sourceMapToken);
+    }
+
+    @Override
+    public Project createWithTokens(Handle tx, String name, String framework, int organizationId, String token,
+                                    String sourceMapToken) {
         Project p = new Project(Uuids.random(), name, token, framework, organizationId, Instant.now(),
                 sourceMapToken == null || sourceMapToken.isEmpty() ? null : sourceMapToken, true, null, List.of(),
                 List.of(), DEFAULT_LANGUAGES);

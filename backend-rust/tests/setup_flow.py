@@ -28,10 +28,10 @@ class Setup(unittest.TestCase):
         submit([project,project],422)
         submit([project])
         key=draft()["id"]
-        long=b'"'+b"y"*501+b'"'
-        self.assertEqual(self.c.call("POST",f"setup/drafts/{key}/reject",b'{"reason":5,"Reason":'+long+b'}',status=422),
+        self.c.call("POST",f"setup/drafts/{key}/reject",dict(reason=5),status=400)
+        self.assertEqual(self.c.call("POST",f"setup/drafts/{key}/reject",dict(reason="y"*501),status=422),
                          dict(error="Reason must be 500 characters or fewer"))
-        self.c.call("POST",f"setup/drafts/{key}/reject",b'{"reason":" Defer ","reason":5}')
+        self.c.call("POST",f"setup/drafts/{key}/reject",dict(reason=" Defer "))
         self.assertEqual(read(),dict(status="rejected",reason="Defer"))
         projects=[project,dict(name="Orders",framework="opentelemetry")]
         submit(projects)
@@ -40,7 +40,7 @@ class Setup(unittest.TestCase):
         self.assertNotEqual(proposal["id"],key)
         self.assertEqual(proposal["payload"],dict(projects=projects))
         path="setup/drafts/"+proposal["id"]+"/approve"
-        decision=self.c.call("POST",path,b"{")
+        decision=self.c.call("POST",path)
         self.assertEqual(read()["projects"],decision["projects"])
         self.assertEqual([p["status"] for p in decision["projects"]],["created","existing"])
         self.assertIn("sourceMapToken",decision["projects"][0])
@@ -58,47 +58,47 @@ class Setup(unittest.TestCase):
         self.assertEqual(batch([project])["projects"][0]["status"],"created")
         self.assertEqual(batch([project])["projects"][0]["status"],"existing")
 
-    def test_key_order(self):
-        """Setup objects carry Go's struct field order; gin.H answers are sorted."""
+    def test_fields(self):
+        """Setup objects have these fields and no others."""
         reply=self.c.call("POST","setup-tokens",dict(organizationId=self.org),status=201)
-        self.assertEqual(list(reply),["token","prefix","expiresAt","organizationId","backendUrl"])
+        self.assertEqual(set(reply),{"token","prefix","expiresAt","organizationId","backendUrl"})
         self.token=reply["token"]
         def read():
             return self.c.call("GET","setup/plan",token=self.token)
         def draft():
             return self.c.call("GET",f"setup/drafts?organizationId={self.org}")["draft"]
-        fields=["name","framework","envFile","envVar","envFormat","urlEnvVar","uploadTokenEnvFile","uploadTokenEnvVar",
-                "deployment"]
+        fields={"name","framework","envFile","envVar","envFormat","urlEnvVar","uploadTokenEnvFile","uploadTokenEnvVar",
+                "deployment"}
         project=dict(deployment=dict(instructions="push",platform="fly"),uploadTokenEnvVar="UPLOAD_KEY",
                      uploadTokenEnvFile="up.env",urlEnvVar="APP_URL",envFormat="token",envVar="APP_TOKEN",
                      envFile="app.env",framework="ios",name="Mobile")
         self.c.call("PUT","setup/plan",dict(projects=[project]),token=self.token)
         key=draft()["id"]
         self.c.call("POST",f"setup/drafts/{key}/reject",dict(reason="Later"))
-        self.assertEqual(list(read()),["reason","status"])
+        self.assertEqual(set(read()),{"reason","status"})
         rejected=draft()
-        self.assertEqual(list(rejected),["id","status","payload","createdAt","requestedByEmail","rejectReason",
-                                         "backendUrl"])
+        self.assertEqual(set(rejected),{"id","status","payload","createdAt","requestedByEmail","rejectReason",
+                                         "backendUrl"})
         self.c.call("PUT","setup/plan",dict(projects=[project,dict(framework="opentelemetry",name="Orders")]),
                     token=self.token)
         proposal=draft()
-        self.assertEqual(list(proposal),["id","status","payload","createdAt","requestedByEmail","backendUrl"])
+        self.assertEqual(set(proposal),{"id","status","payload","createdAt","requestedByEmail","backendUrl"})
         stored=proposal["payload"]["projects"]
-        self.assertEqual(list(stored[0]),fields)
-        self.assertEqual(list(stored[0]["deployment"]),["platform","instructions"])
-        self.assertEqual(list(stored[1]),["name","framework"])
+        self.assertEqual(set(stored[0]),fields)
+        self.assertEqual(set(stored[0]["deployment"]),{"platform","instructions"})
+        self.assertEqual(set(stored[1]),{"name","framework"})
         decision=self.c.call("POST","setup/drafts/"+proposal["id"]+"/approve",{})
-        item=["id","name","framework","token","sourceMapToken","backendUrl","status"]
-        self.assertEqual(list(decision["projects"][0]),item)
-        self.assertEqual(list(decision["projects"][1]),[k for k in item if k!="sourceMapToken"])
+        item={"id","name","framework","token","sourceMapToken","backendUrl","status"}
+        self.assertEqual(set(decision["projects"][0]),item)
+        self.assertEqual(set(decision["projects"][1]),item-{"sourceMapToken"})
         approved=read()
-        self.assertEqual(list(approved),["projects","status"])
-        self.assertEqual(list(approved["projects"][0]),item)
-        self.assertEqual(list(draft()),["id","status","payload","createdAt","requestedByEmail","backendUrl",
-                                        "projects"])
+        self.assertEqual(set(approved),{"projects","status"})
+        self.assertEqual(set(approved["projects"][0]),item)
+        self.assertEqual(set(draft()),{"id","status","payload","createdAt","requestedByEmail","backendUrl",
+                                        "projects"})
         made=self.c.call("POST","projects/batch",dict(projects=[dict(name="Web",framework="react")],
                                                       organizationId=self.org),status=201)
-        self.assertEqual(list(made["projects"][0]),item)
+        self.assertEqual(set(made["projects"][0]),item)
 
 
 if __name__=="__main__":

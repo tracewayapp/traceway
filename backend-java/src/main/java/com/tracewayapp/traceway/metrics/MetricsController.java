@@ -5,6 +5,8 @@ import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.metrics.DashboardMetrics.Tile;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.telemetry.read.EndpointReads;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
@@ -45,8 +47,7 @@ public final class MetricsController {
                     ChartIntervals.minutesFor(length), now);
         }
 
-        /** @param step what the error of a failed read names */
-        Tile perServer(String step, String id, String title, String unit, String metric, double divisor, String kind) {
+        Tile perServer(Step step, String id, String title, String unit, String metric, double divisor, String kind) {
             MetricReads reads = MetricReads.get();
             Map<String, List<TimePoint>> servers = new TreeMap<>();
             loading(step, () -> reads.averagePerServer(current, metric, intervalMinutes, List.of())).forEach((server, points) ->
@@ -65,11 +66,17 @@ public final class MetricsController {
         }
     }
 
-    private static <T> T loading(String step, Supplier<T> read) {
-        try {
+    /**
+     * @param span  what is loaded, in the name of its span
+     * @param error the same in the error of a failed read
+     */
+    private record Step(String span, String error) {}
+
+    private static <T> T loading(Step step, Supplier<T> read) {
+        try (TracedSpan _ = Monitoring.startSpan("loading " + step.span)) {
             return read.get();
         } catch (RuntimeException e) {
-            throw Failed.at("error loading " + step, e);
+            throw Failed.at("error loading " + step.error, e);
         }
     }
 
@@ -87,19 +94,19 @@ public final class MetricsController {
         Periods p = Periods.of(c);
         List<String> servers = p.servers();
         c.json(200, new ServerMetrics(List.of(
-                p.perServer("goRoutinesPerServer", "go_routines", "Go Routines", "", "go.go_routines", 1, "go_routines"),
-                p.perServer("heapObjectsPerServer", "heap_objects", "Heap Objects", "", "go.heap_objects", 1, "heap_objects"),
-                p.perServer("numGCPerServer", "num_gc", "GC Cycles", "", "go.num_gc", 1, "num_gc"),
-                p.perServer("gcPausePerServer", "gc_pause", "GC Pause", "ms", "go.gc_pause", NANOS_PER_MILLI, "gc_pause")), servers, p.now));
+                p.perServer(new Step("go routines", "goRoutinesPerServer"), "go_routines", "Go Routines", "", "go.go_routines", 1, "go_routines"),
+                p.perServer(new Step("heap objects", "heapObjectsPerServer"), "heap_objects", "Heap Objects", "", "go.heap_objects", 1, "heap_objects"),
+                p.perServer(new Step("gc cycles", "numGCPerServer"), "num_gc", "GC Cycles", "", "go.num_gc", 1, "num_gc"),
+                p.perServer(new Step("gc pause", "gcPausePerServer"), "gc_pause", "GC Pause", "ms", "go.gc_pause", NANOS_PER_MILLI, "gc_pause")), servers, p.now));
     }
 
     public static void server(Ctx c) {
         Periods p = Periods.of(c);
         List<String> servers = p.servers();
         c.json(200, new ServerMetrics(List.of(
-                p.perServer("cpuPerServer", "cpu_usage", "CPU Usage", "%", "cpu.used_pcnt", 1, "cpu"),
-                p.perServer("memPerServer", "memory_usage", "Memory Usage", "MB", "mem.used", 1, "memory"),
-                p.perServer("memTotalPerServer", "memory_total", "Total Memory", "MB", "mem.total", 1, "memory_total")), servers, p.now));
+                p.perServer(new Step("cpu usage", "cpuPerServer"), "cpu_usage", "CPU Usage", "%", "cpu.used_pcnt", 1, "cpu"),
+                p.perServer(new Step("memory usage", "memPerServer"), "memory_usage", "Memory Usage", "MB", "mem.used", 1, "memory"),
+                p.perServer(new Step("total memory", "memTotalPerServer"), "memory_total", "Total Memory", "MB", "mem.total", 1, "memory_total")), servers, p.now));
     }
 
     /** Traffic is not split by server. */
@@ -107,11 +114,11 @@ public final class MetricsController {
         Periods p = Periods.of(c);
         EndpointReads endpoints = EndpointReads.get();
         ExceptionReads exceptions = ExceptionReads.get();
-        List<TimePoint> requests = loading("requestsTrend", () -> endpoints.countOverTime(p.current, p.intervalMinutes));
-        List<TimePoint> thrown = loading("exceptionsTrend", () -> exceptions.countOverTime(p.current, p.intervalMinutes));
-        List<TimePoint> durations = loading("avgDurationTrend",
+        List<TimePoint> requests = loading(new Step("requests trend", "requestsTrend"), () -> endpoints.countOverTime(p.current, p.intervalMinutes));
+        List<TimePoint> thrown = loading(new Step("exceptions trend", "exceptionsTrend"), () -> exceptions.countOverTime(p.current, p.intervalMinutes));
+        List<TimePoint> durations = loading(new Step("avg response time", "avgDurationTrend"),
                 () -> endpoints.averageDurationOverTime(p.current, p.intervalMinutes));
-        List<TimePoint> errorRates = loading("errorRateTrend", () -> endpoints.errorRateOverTime(p.current, p.intervalMinutes));
+        List<TimePoint> errorRates = loading(new Step("error rate", "errorRateTrend"), () -> endpoints.errorRateOverTime(p.current, p.intervalMinutes));
         c.json(200, new StatsMetrics(List.of(
                 DashboardMetrics.tile("requests", "Requests", orZero(() -> endpoints.count(p.current)), "count",
                         requests, orZero(() -> endpoints.count(p.previous)), "requests"),

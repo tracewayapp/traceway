@@ -10,7 +10,7 @@ go run .
 
 Then:
 - App: http://localhost:8080/cdn (no build step) or http://localhost:8080 (requires `cd frontend && npm install && npm run build` first)
-- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `MARTLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, `HOPSCOTCH_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
+- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `MARTLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, `AIGROW_API_KEY`, `HOPSCOTCH_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
 - Dashboard: http://localhost:8082 — login `admin@localhost.com` / `admin`
 
 The demo listens on all network interfaces and does not authenticate chat callers. Run it only on a trusted network or behind an access boundary; anyone who can reach it can use the configured provider key.
@@ -85,6 +85,10 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # Atlas Cloud (https://www.atlascloud.ai)
 # ATLASCLOUD_API_KEY=...
 # ATLASCLOUD_MODEL=deepseek-ai/deepseek-v4-flash
+
+# AIGROW (https://aigrow.gg/ai-api/guide)
+# AIGROW_API_KEY=ag_...
+# AIGROW_MODEL=claude-haiku-5.5
 
 # Hopscotch (https://docs.hopscotchlabs.ai/integrations/overview), model IDs use provider/model
 # HOPSCOTCH_API_KEY=...

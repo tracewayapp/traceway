@@ -35,6 +35,7 @@ var chatProviders = []struct {
 	{"NODECODE", "nodecode", "https://api.nodecode.ai/v1/chat/completions", "nodecode-cyber-v1"},
 	{"ATLARA", "atlara", "https://api.atlara.ai/v1/chat/completions", "DeepSeek-V4.1-Flash"},
 	{"ATLASCLOUD", "atlascloud", "https://api.atlascloud.ai/v1/chat/completions", "deepseek-ai/deepseek-v4-flash"},
+	{"AIGROW", "aigrow", "https://aigrow.gg/v1/chat/completions", "claude-haiku-5.5"},
 	{"HOPSCOTCH", "hopscotch", "https://api.hopscotchlabs.ai/v1/chat/completions", "z-ai/glm-5.3"},
 	{"OPENROUTER", "openrouter", "https://openrouter.ai/api/v1/chat/completions", "anthropic/claude-sonnet-5"},
 }

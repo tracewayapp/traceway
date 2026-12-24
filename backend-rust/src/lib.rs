@@ -73,7 +73,6 @@ mod unwind;
 #[cfg(not(feature = "pgch"))]
 mod views;
 
-use axum::{extract::Request, http::StatusCode, response::Response};
 use chrono::{DateTime, SecondsFormat, Utc};
 #[cfg(feature = "pgch")]
 pub use remote::{Connection, Row};
@@ -85,7 +84,6 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     env,
-    net::IpAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };

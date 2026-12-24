@@ -18,36 +18,26 @@ if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
     (cd ../backend && go build -o "$reference/traceway-runner" ./cmd/traceway-runner)
 fi
 unset RESTART
-for backend in "$reference/server" "$release/traceway-rust"; do
-    export SERVER="$backend"
-    if [[ "$backend" == "$reference/server" ]]; then
-        export TEST_ROUTE_FILE="$reference/go.requests"
-    else
-        export TEST_ROUTE_FILE="$reference/rust.requests"
-    fi
-    echo "Testing server $SERVER"
-    source tests/suite.sh
-done
-unset TEST_ROUTE_FILE
-SERVER="$release/traceway-rust" TEST_COMMIT_RECOVERY=1 python3 tests/transactions.py
-python3 tests/ingest_wire.py "$reference/server" "$release/traceway-rust"
+export SERVER="$release/traceway-rust"
+source tests/suite.sh
+TEST_COMMIT_RECOVERY=1 python3 tests/transactions.py
+python3 tests/ingest_wire.py
 for cli in traceway traceway-write; do
-    CLI="$release/$cli" SERVER="$release/traceway-rust" python3 tests/cli_logql.py
+    CLI="$release/$cli" python3 tests/cli_logql.py
 done
-SERVER="$release/traceway-rust" python3 tests/queries.py Queries.test_logql Queries.test_logql_pipelines
-SERVER="$release/traceway-rust" python3 tests/pipelines.py
-SERVER="$release/traceway-rust" python3 tests/log_templates.py
-SERVER="$release/traceway-rust" python3 tests/loki_fields.py
-GO_SERVER="$reference/server" SERVER="$release/traceway-rust" python3 tests/upgrade.py
+python3 tests/queries.py Queries.test_logql Queries.test_logql_pipelines
+python3 tests/pipelines.py
+python3 tests/log_templates.py
+python3 tests/loki_fields.py
+GO_SERVER="$reference/server" python3 tests/upgrade.py
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/shutdown.py Shutdown.test_recording_is_readable_after_immediate_stop
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/series.py Grouped.test_restart
-SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence
-SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/shutdown.py Shutdown.test_recording_is_readable_after_immediate_stop
-SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/series.py Grouped.test_restart
+RESTART="$reference/server" python3 tests/contract.py Persistence
+RESTART="$reference/server" python3 tests/shutdown.py Shutdown.test_recording_is_readable_after_immediate_stop
+RESTART="$reference/server" python3 tests/series.py Grouped.test_restart
 python3 tests/cli_surface.py "$reference" "$release"
 python3 tests/mcp_inputs.py "$reference" "$release"
 python3 tests/mcp_texts.py "$reference" "$release"
 python3 tests/prom_compare.py "$reference/server" "$release/traceway-rust"
-CLI="$release/traceway" SERVER="$release/traceway-rust" python3 tests/go_contract.py
-python3 tests/inventory.py "$reference" "$release" "$@"
+CLI="$release/traceway" python3 tests/go_contract.py

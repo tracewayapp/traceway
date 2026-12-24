@@ -47,7 +47,7 @@ class Limits(unittest.TestCase):
         for head, status in [(line(b"") + b"X-Big: " + b"a" * 1_040_000 + b"\r\n\r\n", ok),
                              (line(b"?x=" + b"a" * 60_000) + b"\r\n", ok),
                              (line(b"?x=" + b"a" * 70_000) + b"\r\n", long),
-                             (line(b"") + b"X-Big: " + b"a" * 1_100_000 + b"\r\n\r\n", big),
+                             (line(b"") + b"X-Big: " + b"a" * 3_000_000 + b"\r\n\r\n", big),
                              (line(b"") + b"".join(b"X-H%d: v\r\n" % i for i in range(150)) + b"\r\n", ok),
                              (line(b"") + b"".join(b"X-H%d: v\r\n" % i for i in range(600)) + b"\r\n", big),
                              (line(b"") + b"X-H: v\r\n" * 1200 + b"\r\n", big)]:

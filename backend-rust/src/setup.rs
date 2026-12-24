@@ -5,8 +5,8 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequestParts, Path, State},
+    http::{StatusCode, request::Parts},
     routing::{get, post},
 };
 use chrono::{TimeDelta, Utc};
@@ -26,6 +26,7 @@ use crate::{
     http::{
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body, Query, bearer},
+        scope::blocking,
     },
     members::{self, OrgRole},
     now, origin, plan, stamp,
@@ -251,12 +252,20 @@ struct Session {
     email: String,
 }
 
-impl Session {
-    fn open(db: &Connection, headers: &HeaderMap) -> Result<Self> {
-        let token = bearer(headers);
+impl FromRequestParts<Arc<App>> for Session {
+    type Rejection = Error;
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
+        let token = bearer(&parts.headers).to_owned();
         if !token.starts_with("tws_") {
             return Err(err(401, ""));
         }
+        let app = app.clone();
+        blocking(move || Self::of(&*app.read()?, &token)).await?
+    }
+}
+
+impl Session {
+    fn of(db: &Connection, token: &str) -> Result<Self> {
         db.query_row(
             "SELECT s.user_id,s.organization_id,o.name,u.email FROM setup_tokens s
              JOIN users u ON u.id=s.user_id
@@ -281,11 +290,10 @@ impl Session {
 
 fn session(
     State(app): State<Arc<App>>,
+    session: Session,
     BaseUrl(base): BaseUrl,
-    headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let db = app.read()?;
-    let session = Session::open(&db, &headers)?;
     let projects = db
         .prepare(
             "SELECT id,name,framework FROM projects WHERE organization_id=? ORDER BY created_at",
@@ -310,11 +318,10 @@ fn session(
 /// What became of the last plan.
 fn plan_status(
     State(app): State<Arc<App>>,
+    session: Session,
     BaseUrl(base): BaseUrl,
-    headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let db = app.read()?;
-    let session = Session::open(&db, &headers)?;
     let plan: Option<(String, Option<String>, Option<String>)> = db
         .query_row(
             "SELECT status,reject_reason,result FROM setup_plans
@@ -339,12 +346,11 @@ fn plan_status(
 /// Replaces the plan of this user, decided or not.
 fn propose(
     State(app): State<Arc<App>>,
-    headers: HeaderMap,
+    session: Session,
     Body(plan): Body<Plan<Proposed>>,
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let session = Session::open(&tx, &headers)?;
     let plan = plan.checked()?;
     tx.execute(
         "DELETE FROM setup_plans WHERE user_id=? AND organization_id=?",

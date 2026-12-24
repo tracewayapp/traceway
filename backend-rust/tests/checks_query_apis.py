@@ -1,4 +1,4 @@
-"""The answers of the Prometheus and Loki query APIs that ROUTE_CHECKS.md lists, as Go main gives them."""
+"""The answers of the Prometheus and Loki query APIs, refusals included."""
 from contextlib import closing
 from http.client import HTTPConnection
 import time

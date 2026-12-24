@@ -45,8 +45,8 @@ class Frontend(unittest.TestCase):
     def test_origin(self):
         self.assertEqual(self.request('/health')[1],b'OK')
         self.assertEqual(self.request('/version')[1],b'{"version":"0.0.1"}')
-        for path,methods in [('/api/auth/token','POST, OPTIONS'),('/api/oauth/register','POST, OPTIONS'),
-                             ('/mcp','GET, POST, DELETE, OPTIONS'),('/.well-known/oauth-authorization-server','GET, OPTIONS')]:
+        for path,methods in [('/api/auth/token','POST'),('/api/oauth/register','POST'),
+                             ('/mcp','GET,POST,DELETE'),('/.well-known/oauth-authorization-server','GET')]:
             self.c.conn.request('OPTIONS',path,headers={'Origin':'https://example.test'})
             response=self.c.conn.getresponse()
             self.assertEqual(response.read(),b'')

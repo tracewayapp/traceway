@@ -1,7 +1,6 @@
 """Check static assets, every CORS preflight, OAuth discovery and MCP path alias."""
 from http.client import HTTPConnection
 import json
-import os
 import time
 import unittest
 
@@ -9,14 +8,6 @@ from frontend import BUNDLE
 from mcp import init
 from route_catalog import entries
 from server import REGISTRATION, fresh
-
-
-def record(method,path,status):
-    if file:=os.getenv("TEST_EVIDENCE_FILE"):
-        if path.startswith(("/_app/","/assets/")):
-            path="/"+path.split("/")[1]+"/*filepath"
-        with open(file,"a") as out:
-            print(method,path,status,"origin.py",file=out)
 
 
 class Origin(unittest.TestCase):
@@ -33,8 +24,6 @@ class Origin(unittest.TestCase):
         self.assertEqual(r.getheader("Referrer-Policy"),"strict-origin-when-cross-origin")
         self.assertEqual(r.getheader("X-Frame-Options"),"DENY")
         self.assertEqual(r.getheader("Content-Security-Policy"),"frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
-        if status<400:
-            record(method,path,status)
         return r.headers,data
 
     def test_preflight(self):

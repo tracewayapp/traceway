@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 import cli_contract as contract
-from inventory import commands
+from cli_commands import commands
 
 
 def inspect(reference, release):

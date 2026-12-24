@@ -1,4 +1,4 @@
-# Shared by the release tests and the SQL audit.
+# The black-box suites of the default build. check.sh and the workflow source it.
 python3 tests/contract.py
 python3 tests/load.py --clients 16 --batch 256 --requests 64 --audit --require-all
 python3 tests/traces.py
@@ -54,7 +54,7 @@ python3 tests/frontend.py
 python3 tests/origin.py
 python3 tests/self_monitor.py
 python3 tests/request_limits.py
-REFERENCE="$reference/server" python3 tests/robustness.py
+python3 tests/robustness.py
 python3 tests/http1.py
 python3 tests/rate_limits.py
 python3 tests/gates.py

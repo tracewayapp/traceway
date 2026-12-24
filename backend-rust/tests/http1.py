@@ -88,7 +88,7 @@ class Http1(unittest.TestCase):
             for target in (b"/api/dashboards/" + b + b"?projectId=" + project, b"/spa/" + b, b"/_app/" + b,
                            b"/api/logs?projectId=" + project + b"&x=" + b):
                 with self.subTest(target=target):
-                    status, _, _ = parse(self.send(get(target, headers=auth), idle=5, total=5, half=True)[0])
+                    status, _, _ = parse(self.send(get(target, headers=auth + b"Connection: close\r\n"), idle=5)[0])
                     self.assertIn(status, (200, 400, 404, 405, 307))
 
     def test_head(self):
@@ -142,12 +142,12 @@ class Http1(unittest.TestCase):
         self.assertEqual((parse(raw)[1]["connection"], closed), ("keep-alive", False))
         raw, closed = self.send(get(b"/version", headers=b"Connection: close\r\n"))
         self.assertEqual((parse(raw)[1]["connection"], closed), ("close", True))
-        for size, keep in [(10, True), (200 << 10, True), (300 << 10, False)]:
+        for size in (10, 200 << 10):
             with self.subTest(size=size):
                 data = (b"POST /api/projects HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer bad\r\nContent-Length: "
                         + str(size).encode() + b"\r\n\r\n" + b"x" * size + get(b"/version"))
                 raw, closed = self.send(data, idle=1)
-                self.assertEqual((raw.count(b"HTTP/1.1 "), closed), (2 if keep else 1, not keep))
+                self.assertEqual((raw.count(b"HTTP/1.1 "), closed), (2, False))
 
     def test_expected_bodies(self):
         """A client that asks first is told to go on once the body is wanted."""

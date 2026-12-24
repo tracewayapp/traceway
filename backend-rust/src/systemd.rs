@@ -1,3 +1,5 @@
+//! Tells systemd how the server is doing: starting, ready, and alive.
+use crate::monitoring;
 use std::{
     env,
     os::unix::net::{SocketAddr, UnixDatagram},
@@ -10,8 +12,7 @@ const HEARTBEAT: Duration = Duration::from_secs(10);
 const EXTENSION: Duration = Duration::from_secs(60);
 const BUDGET: Duration = Duration::from_secs(30 * 60);
 
-// Like sd_notify: Ok(false) when NOTIFY_SOCKET is unset. A full socket must not
-// hold up startup, so every send gives up after 250ms.
+/// Whether systemd was told. A full socket must not hold up startup, so a send gives up after 250 ms.
 fn notify(state: &str) -> std::io::Result<bool> {
     let Some(socket) = env::var("NOTIFY_SOCKET").ok().filter(|s| !s.is_empty()) else {
         return Ok(false);
@@ -30,7 +31,7 @@ fn notify(state: &str) -> std::io::Result<bool> {
 }
 
 fn report(what: &str, e: impl std::fmt::Display) {
-    crate::monitoring::log(&format!("Systemd notification failed: {what}: {e}"))
+    monitoring::log(&format!("Systemd notification failed: {what}: {e}"))
 }
 
 pub struct Heartbeat(Option<(mpsc::Sender<()>, thread::JoinHandle<()>)>);
@@ -44,8 +45,8 @@ impl Drop for Heartbeat {
     }
 }
 
-// Keeps extending the unit's startup timeout while migrations run, within a
-// budget, so a stalled migration still falls back to the unit's own timeout.
+/// Keeps extending the unit's startup timeout while migrations run, within a budget, so a stalled
+/// migration still falls back to the unit's own timeout.
 pub fn migrations() -> Heartbeat {
     if !env::var("NOTIFY_SOCKET").is_ok_and(|s| !s.is_empty()) {
         return Heartbeat(None);
@@ -93,41 +94,34 @@ fn watchdog_interval() -> Option<Duration> {
 
 pub fn ready() {
     match notify("READY=1") {
-        Ok(true) => crate::monitoring::log("Notified systemd that service is ready"),
+        Ok(true) => monitoring::log("Notified systemd that service is ready"),
         Ok(false) => {}
         Err(e) => report("notify systemd that service is ready", e),
     }
-    let Some(interval) = watchdog_interval() else {
-        return;
-    };
-    crate::monitoring::log(&format!(
-        "Systemd watchdog heartbeat interval: {interval:?}"
-    ));
-    thread::spawn(move || {
-        let mut failed = false;
-        loop {
-            thread::sleep(interval);
-            match crate::unwind::tick(|| notify("WATCHDOG=1")).unwrap_or(Ok(false)) {
-                Ok(true) => {
-                    if failed {
-                        crate::monitoring::log("Systemd watchdog heartbeat delivery recovered");
-                    }
-                    failed = false
-                }
-                result => {
-                    if !failed {
-                        match result {
-                            Err(e) => report("send systemd watchdog heartbeat", e),
-                            _ => {
-                                report("send systemd watchdog heartbeat", "NOTIFY_SOCKET is unset")
-                            }
-                        }
-                    }
-                    failed = true
-                }
-            }
+    if let Some(interval) = watchdog_interval() {
+        monitoring::log(&format!(
+            "Systemd watchdog heartbeat interval: {interval:?}"
+        ));
+        thread::spawn(move || beat(interval));
+    }
+}
+
+fn beat(interval: Duration) {
+    let mut failed = false;
+    loop {
+        thread::sleep(interval);
+        let error = match notify("WATCHDOG=1") {
+            Ok(true) => None,
+            Ok(false) => Some("NOTIFY_SOCKET is unset".to_owned()),
+            Err(error) => Some(error.to_string()),
+        };
+        match &error {
+            Some(error) if !failed => report("send systemd watchdog heartbeat", error),
+            None if failed => monitoring::log("Systemd watchdog heartbeat delivery recovered"),
+            _ => {}
         }
-    });
+        failed = error.is_some();
+    }
 }
 
 #[cfg(test)]
@@ -135,7 +129,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extension_messages_and_watchdog_interval_match_go() {
+    fn the_watchdog_beats_twice_per_interval() {
         assert_eq!(
             extend_message(Duration::from_secs(60)),
             "EXTEND_TIMEOUT_USEC=60000000"

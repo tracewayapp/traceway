@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 const (
@@ -76,7 +78,21 @@ func (a *WebhookAdapter) Send(ctx context.Context, msg Message) error {
 			return err
 		}
 		if resp.StatusCode >= 400 {
-			return fmt.Errorf("webhook returned status %d", resp.StatusCode)
+			err := fmt.Errorf("webhook returned status %d", resp.StatusCode)
+			switch resp.StatusCode {
+			// The delivery carries a snapshot of the channel, so permanent 4xx
+			// rejections fail the same way on every retry. 408, 425, 429 and 5xx
+			// stay retryable.
+			case http.StatusBadRequest,
+				http.StatusUnauthorized,
+				http.StatusForbidden,
+				http.StatusNotFound,
+				http.StatusMethodNotAllowed,
+				http.StatusGone,
+				http.StatusUnprocessableEntity:
+				return &outbox.PermanentError{Err: err}
+			}
+			return err
 		}
 		next := resendTarget(resp)
 		if next == nil {

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 type webhookHit struct {
@@ -172,5 +174,44 @@ func TestWebhookFailedRequestKeepsTheURLOutOfTheError(t *testing.T) {
 	}
 	if want := "webhook request failed: dial tcp: i/o timeout"; err.Error() != want {
 		t.Errorf("error = %q, want %q", err, want)
+	}
+}
+
+func TestWebhookPermanent4xxIsNotRetried(t *testing.T) {
+	respond := func(status int) error {
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+		defer receiver.Close()
+		return testWebhook(receiver.URL+"/hook").Send(context.Background(), Message{Subject: "s", Body: "b"})
+	}
+
+	var permanent *outbox.PermanentError
+	for _, status := range []int{
+		http.StatusBadRequest,
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusGone,
+		http.StatusUnprocessableEntity,
+	} {
+		if err := respond(status); !errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a permanent error", status, err)
+		}
+	}
+
+	for _, status := range []int{
+		http.StatusRequestTimeout,
+		http.StatusTooEarly,
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+	} {
+		err := respond(status)
+		if err == nil || errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a retryable error", status, err)
+		}
 	}
 }

@@ -43,7 +43,9 @@ export default function AiTracingPage() {
               alt="The trace of one support_agent run: input and output guardrails, three claude-sonnet-5-5 calls, the load_skill, search_help_center and execute_code tools with an embedding, a vector search and a rerank under them, and a failed GET 500 inside get_invoice"
               width={1600}
               height={800}
+              sizes="(min-width: 1280px) 1184px, 100vw"
               priority
+              fetchPriority="high"
               className="h-auto w-full rounded-[12px]"
               style={{ border: "1px solid var(--hair-2)", boxShadow: "0 24px 80px rgba(0, 0, 0, 0.45)" }}
             />

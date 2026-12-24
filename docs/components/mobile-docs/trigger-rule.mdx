@@ -14,7 +14,6 @@ A recording trigger waits for a journey, a sequence of steps, and records the se
     width: "100%",
     height: "auto",
     marginTop: "16px",
-  }}
-/>
+  }} width={1102} height={3100} decoding="async" fetchPriority="high" />
 
 Steps match in order, and events in between that match no step are ignored. Progress is kept on the device, so a journey still counts when the app restarts within the session. When a trigger fires, the session lists it on the **Sessions** page as a recording reason, with the steps that matched.

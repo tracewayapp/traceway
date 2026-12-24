@@ -7,7 +7,17 @@ import { X } from "lucide-react";
  * Markdown images in a post. The reading column is narrow, so dashboard
  * screenshots open at full size on click.
  */
-export function BlogImage({ src, alt }: { src?: string; alt?: string }) {
+export function BlogImage({
+  src,
+  alt,
+  width,
+  height,
+}: {
+  src?: string;
+  alt?: string;
+  width?: number;
+  height?: number;
+}) {
   if (!src) return null;
   return (
     <Dialog.Root>
@@ -18,7 +28,14 @@ export function BlogImage({ src, alt }: { src?: string; alt?: string }) {
           aria-label={alt ? `Enlarge image: ${alt}` : "Enlarge image"}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={src} alt={alt ?? ""} loading="lazy" />
+          <img
+            src={src}
+            alt={alt ?? ""}
+            width={width}
+            height={height}
+            loading="lazy"
+            decoding="async"
+          />
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>

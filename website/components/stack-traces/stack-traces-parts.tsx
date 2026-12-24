@@ -13,13 +13,13 @@ export type CropSpec = Img & { box: Box };
 export const STACK_IMG = {
   storefrontIssues: {
     src: "/images/stack-traces/stack-traces-storefront-issues.webp",
-    alt: "Issues of the Shoply Storefront project: two TypeErrors and two failed requests, each with its trend, event count and last seen time",
+    alt: "Issues of the Shoply Storefront project: two TypeErrors and three failed requests, each with its trend, event count and last seen time",
     width: 2880,
     height: 1800,
   },
   orgIssues: {
     src: "/images/stack-traces/stack-traces-organization-issues.webp",
-    alt: "Shoply organization Issues over the last 24 hours: Go errors from Shoply API and failed requests and TypeErrors from Shoply Storefront, each with its project, trend, event count and last seen time",
+    alt: "Shoply organization Issues over the last 30 minutes: Go errors from Shoply API and failed requests and TypeErrors from Shoply Storefront, each with its project, trend, event count and last seen time",
     width: 2880,
     height: 2000,
   },
@@ -63,13 +63,13 @@ export const STACK_CROP = {
   orgTable: {
     ...STACK_IMG.orgIssues,
     alt: "Organization issues: Go errors from Shoply API and failed requests from Shoply Storefront in one list, each with its project, trend and event count",
-    box: { x: 530, y: 482, w: 2300, h: 909 },
+    box: { x: 546, y: 466, w: 2284, h: 966 },
   },
   // The issue page down to its stack trace card: title, exception hash, occurrences, mapped frame.
   grouping: {
     ...STACK_IMG.issueDetail,
-    alt: "TypeError: Cannot read properties of null (reading 'percent') with its exception hash d5c93f70f2660051, 15 occurrences and its frame in CheckoutPage.jsx at line 10:40",
-    box: { x: 520, y: 125, w: 2340, h: 770 },
+    alt: "TypeError: Cannot read properties of null (reading 'percent') with its exception hash d5c93f70f2660051, 139 occurrences and its frame in CheckoutPage.jsx at line 10:40",
+    box: { x: 528, y: 28, w: 2320, h: 800 },
   },
 } satisfies Record<string, CropSpec>;
 
@@ -115,6 +115,7 @@ export function Crop({
         width={width}
         height={height}
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className="absolute block h-auto"
         style={{
           width: `${(width / box.w) * 100}%`,
@@ -136,7 +137,9 @@ export function Shot({ img, className = "", priority = false }: { img: Img; clas
         alt={img.alt}
         width={img.width}
         height={img.height}
+        sizes="(min-width: 1280px) 1024px, 100vw"
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className="block h-auto w-full"
       />
     </div>
@@ -156,6 +159,7 @@ export function Partial({ img, max = 600, className = "" }: { img: Img; max?: nu
       alt={img.alt}
       width={img.width}
       height={img.height}
+      sizes={`(min-width: 768px) ${max}px, 100vw`}
       className={`mx-auto block h-auto w-full rounded-[10px] ${className}`}
       style={{ maxWidth: max, ...FRAME_PARTIAL }}
     />

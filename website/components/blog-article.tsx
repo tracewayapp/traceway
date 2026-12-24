@@ -17,6 +17,7 @@ import { BlogPostCard } from "@/components/blog-post-card";
 import { BlogSubscribe } from "@/components/blog-subscribe";
 import { BlogToc } from "@/components/blog-toc";
 import { formatPostDate, type BlogPost, type BlogPostMeta } from "@/lib/blog";
+import { getPublicImageDimensions } from "@/lib/image-dimensions";
 import { rehypeBlogHeadings, type BlogHeading } from "@/lib/blog-headings";
 import { tracewayShiki } from "@/lib/shiki-theme";
 
@@ -46,11 +47,16 @@ export async function BlogArticle({
     defaultLang: "plaintext",
   };
 
+  const SizedBlogImage = ({ src, alt }: { src?: string; alt?: string }) => {
+    const dims = src ? getPublicImageDimensions(src) : null;
+    return <BlogImage src={src} alt={alt} width={dims?.width} height={dims?.height} />;
+  };
+
   const headings: BlogHeading[] = [];
   const { content } = await compileMDX({
     source: post.content,
     components: {
-      img: BlogImage,
+      img: SizedBlogImage,
       TraceExplorer,
       InpDiagram,
       P75Bars,
@@ -95,7 +101,7 @@ export async function BlogArticle({
         </div>
 
         {longForm && post.cover?.startsWith("/") && (
-          <BlogCover slug={post.slug} cover={post.cover} className="blog-hero" />
+          <BlogCover slug={post.slug} cover={post.cover} className="blog-hero" priority />
         )}
 
         <div className="blog-layout">

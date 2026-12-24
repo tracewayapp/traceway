@@ -167,6 +167,6 @@ try {
 }
 ```
 
-> Use a CONSUMER span to list background work under **Tasks**. A root INTERNAL span carrying `console.command` also qualifies. Other ordinary INTERNAL spans remain available under **Spans**.
+> Use a CONSUMER span to list background work under **Tasks**. A root INTERNAL span carrying `console.command` also qualifies. Other ordinary INTERNAL spans remain available under **Traces**.
 
 Child spans inside the block do not need any of this. They nest under the consumer span and are shown in its trace regardless of their kind.

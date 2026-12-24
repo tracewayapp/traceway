@@ -46,7 +46,7 @@ Add rule types such as `endpoint_p95_threshold`, `apdex_drop` or `metric_thresho
 
 1. **An error rule in every project the agent watches.** Create a **New Issue** rule, and an **Error Regression** rule if you archive fixed issues, as in [Alerts, Step 2](/learn/alerts#step-2-create-a-rule). Any channel works. A rule that already emails your team is enough.
 2. **For pages, an escalation channel.** Follow [On-Call](/learn/on-call) through [Step 4](/learn/on-call#step-4-connect-your-alerts-to-the-policy). To have the agent take only the pages meant for it, put a member for the agent on the schedule and set `only_paged_user` in its config.
-3. **For acknowledging pages, Agent Access.** An organization admin turns on **Settings > Agent Access > Allow agent writes**. See [Agent Write Access](/learn/agent-write-access). Without it the agent still opens pull requests, but pages keep escalating.
+3. **For acknowledging pages, Agent Access.** An organization admin turns on **Organization Settings > Agent Access > Allow agent writes**. See [Agent Write Access](/learn/agent-write-access). Without it the agent still opens pull requests, but pages keep escalating.
 
 ## Set it up
 

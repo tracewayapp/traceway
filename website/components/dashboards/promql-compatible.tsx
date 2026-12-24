@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { ArrowRight, Check, Database } from "lucide-react";
 
-const OK = "#1baf7a";
+const OK = "#0d7a53";
 const FN = "#2a5bd7";
-const STR = "#0f8a5f";
+const STR = "#0d7a53";
 
 const SETTINGS = [
   { label: "Prometheus server URL", value: "https://cloud.tracewayapp.com/api/prometheus/<project-id>" },

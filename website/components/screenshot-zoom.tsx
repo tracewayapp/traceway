@@ -35,7 +35,7 @@ export function ScreenshotZoom({ images, index = 0, eager = false }: {
           type="button"
           className="group relative block w-full cursor-zoom-in text-left focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-a2"
           onClick={() => setSelected(index)}
-          aria-label={`Enlarge: ${preview.label}`}
+          aria-label={`Full size: ${preview.label}`}
         >
           <Image
             src={preview.src}
@@ -44,9 +44,13 @@ export function ScreenshotZoom({ images, index = 0, eager = false }: {
             height={preview.height}
             sizes="(max-width: 1280px) 100vw, 1240px"
             loading={eager ? "eager" : "lazy"}
+            fetchPriority={eager ? "high" : undefined}
             className="block h-auto w-full"
           />
-          <span className="absolute right-3 bottom-3 flex items-center gap-2 rounded-md border border-white/15 bg-[#05070c] px-3 py-2 text-xs text-white/80 group-hover:text-white">
+          <span
+            aria-hidden="true"
+            className="absolute right-3 bottom-3 flex items-center gap-2 rounded-md border border-white/15 bg-[#05070c] px-3 py-2 text-xs text-white/80 group-hover:text-white"
+          >
             <Expand className="h-3.5 w-3.5" aria-hidden="true" />
             Full size
           </span>

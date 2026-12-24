@@ -5,25 +5,27 @@
 	import { authState } from '$lib/state/auth.svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { oncallState } from '$lib/state/oncall.svelte';
-	import { setTabParam } from '$lib/utils/url-params';
-	import PageTabs from '$lib/components/traceway/page-tabs.svelte';
+	import { addStickyParamsToHref, gotoHref } from '$lib/utils/navigation';
+	import { clearUrlParams } from '$lib/utils/url-params';
 	import InfoCallout from '$lib/components/traceway/info-callout.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { Plus } from '@lucide/svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import OrgSwitcher from '$lib/components/traceway/org-switcher.svelte';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
-	import OverviewTab from './overview-tab.svelte';
-	import TeamsTab from './teams-tab.svelte';
-	import SchedulesTab from './schedules-tab.svelte';
-	import PagesTab from './pages-tab.svelte';
-	import PoliciesTab from './policies-tab.svelte';
+	import OverviewTab from '../overview-tab.svelte';
+	import TeamsTab from '../teams-tab.svelte';
+	import SchedulesTab from '../schedules-tab.svelte';
+	import PagesTab from '../pages-tab.svelte';
+	import PoliciesTab from '../policies-tab.svelte';
 
-	const TABS = $derived([
-		{ value: 'pages', label: m.oncall_tab_pages() },
-		{ value: 'overview', label: m.oncall_tab_overview() },
-		{ value: 'teams', label: m.oncall_tab_teams() },
-		{ value: 'schedules', label: m.oncall_tab_schedules() },
-		{ value: 'policies', label: m.oncall_tab_policies() }
-	]);
+	const TITLES = $derived<Record<string, string>>({
+		pages: m.oncall_title_pages(),
+		overview: m.oncall_title_overview(),
+		teams: m.oncall_title_teams(),
+		schedules: m.oncall_title_schedules(),
+		policies: m.oncall_title_policies()
+	});
 
 	const TAB_DESCRIPTIONS = $derived<Record<string, string>>({
 		pages: m.oncall_desc_pages(),
@@ -76,7 +78,7 @@
 		currentOrganizationId !== null && oncallState.canManage(currentOrganizationId)
 	);
 
-	const activeTab = $derived(page.url.searchParams.get('tab') || 'pages');
+	const activeTab = $derived(page.params.section ?? 'pages');
 
 	const newButtonLabel = $derived(canManage ? NEW_BUTTON_LABELS[activeTab] : undefined);
 
@@ -90,10 +92,6 @@
 		else if (activeTab === 'policies') policiesTab?.openNew();
 	}
 
-	function setTab(tab: string) {
-		setTabParam(tab);
-	}
-
 	$effect(() => {
 		if (currentOrganizationId !== null) {
 			oncallState.loadTeams(currentOrganizationId);
@@ -103,13 +101,13 @@
 
 	onMount(() => {
 		if (deepLinkPageId !== null) {
-			setTabParam('pages', { clear: ['page', 'projectId'] });
+			clearUrlParams('page', 'projectId');
 		}
 	});
 </script>
 
 <div class="space-y-4">
-	<PageHeader title={m.oncall_page_title()}>
+	<PageHeader title={TITLES[activeTab]}>
 		{#snippet actions()}
 			{#if orgs.length > 1}
 				<OrgSwitcher
@@ -119,16 +117,14 @@
 					onChange={(id) => (selectedOrgId = id)}
 				/>
 			{/if}
+			{#if newButtonLabel}
+				<Button size="sm" variant="success" onclick={openNewForTab}>
+					<Plus class="mr-2 h-4 w-4" />
+					{newButtonLabel}
+				</Button>
+			{/if}
 		{/snippet}
 	</PageHeader>
-
-	<PageTabs
-		tabs={TABS}
-		{activeTab}
-		onTabChange={setTab}
-		actionLabel={newButtonLabel}
-		onAction={openNewForTab}
-	/>
 
 	{#if TAB_DESCRIPTIONS[activeTab]}
 		<InfoCallout>{TAB_DESCRIPTIONS[activeTab]}</InfoCallout>
@@ -139,7 +135,10 @@
 	{:else if activeTab === 'pages'}
 		<PagesTab {deepLinkPageId} />
 	{:else if activeTab === 'overview'}
-		<OverviewTab organizationId={currentOrganizationId} onGoToTeams={() => setTab('teams')} />
+		<OverviewTab
+			organizationId={currentOrganizationId}
+			onGoToTeams={() => gotoHref(addStickyParamsToHref('/on-call/teams'))}
+		/>
 	{:else if activeTab === 'teams'}
 		<TeamsTab bind:this={teamsTab} organizationId={currentOrganizationId} {canManage} />
 	{:else if activeTab === 'schedules'}

@@ -11,7 +11,7 @@ import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
 Integrate Traceway into your React Native or Expo application with the [`@tracewayapp/react-native`](https://www.npmjs.com/package/@tracewayapp/react-native) package. Its JavaScript runs the telemetry pipeline of the [browser SDK](/client/js-sdk): exceptions, logs, taps and sessions leave as OTLP/HTTP logs, requests as OTLP spans, aggregates as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings. Session replay is recorded by a native module, with the wireframe recorder of the [Android SDK](/client/android) and the [iOS SDK](/client/ios), and the dashboard plays it with its rrweb player.
 
-These pages describe `@tracewayapp/react-native` 2.2.0. If you use 2.1, keep your current setup. String request bodies now report their size in UTF-8 bytes, including text with accents or emoji.
+These pages describe `@tracewayapp/react-native` 2.3.0. If you use 2.1 or 2.2, keep your current setup. 2.3.0 preserves strict session opt-in boundaries and previous-user attribution across restarts, clears stale cached OpAMP settings on 401/403/404, and checks session expiry on shutdown.
 
 Version 2.1 introduced native replay and the OpenTelemetry pipeline. Versions 1.x and 2.0 used the legacy report endpoint and recorded no screen. The 1.x calls still work (see [Upgrading from 1.x](#upgrading-from-1x)). For remote settings, use Traceway Cloud or a self-hosted server that accepts React Native projects on its OTLP and OpAMP endpoints. On older servers the SDK uses local settings.
 

@@ -24,7 +24,7 @@ function Shot({ src, alt, width, height }: { src: string; alt: string; width: nu
       className="rounded-[12px] overflow-hidden bg-white"
       style={{ border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(15, 23, 42, 0.14)" }}
     >
-      <Image src={src} alt={alt} width={width} height={height} className="w-full h-auto block" />
+      <Image src={src} alt={alt} width={width} height={height} sizes="(min-width: 1280px) 1184px, 100vw" className="w-full h-auto block" />
     </div>
   );
 }
@@ -76,11 +76,11 @@ export default function ObservabilityPage() {
                 A slow product page and a failed email <em>show up in the same trace.</em>
               </>
             }
-            description="Fourteen spans across two services show where the time went: 931 ms loading reviews, 663 ms fetching recommendations, then an SMTP call that failed."
+            description="Fourteen spans across two services show where the time went: 856 ms loading reviews, 472 ms fetching recommendations, then an SMTP call that failed."
           />
           <Shot
             src="/images/observability-span-waterfall.png"
-            alt="A trace of orders.send_confirmation_email across shop-backend and shop-worker: GET /api/products/:id takes 1.6 s, load_reviews 931 ms, recommendations.fetch 663 ms with its details open, and smtp.send fails after 323 ms"
+            alt="A trace of orders.send_confirmation_email across shop-backend and shop-worker: GET /api/products/:id takes 1.33 s, load_reviews 856 ms, recommendations.fetch 472 ms with its details open, and smtp.send fails after 390 ms"
             width={2940}
             height={1660}
           />
@@ -241,9 +241,9 @@ export default function ObservabilityPage() {
           </div>
           <p className="mt-8 text-[15px] text-fg-2">
             More on each signal:{" "}
-            <Link href="/product/logs" className="text-[color:var(--a2)] hover:underline">Logs</Link>,{" "}
-            <Link href="/product/traces" className="text-[color:var(--a2)] hover:underline">Traces</Link> and{" "}
-            <Link href="/product/metrics" className="text-[color:var(--a2)] hover:underline">Metrics</Link>.
+            <Link href="/product/logs" className="text-[color:var(--a2)] underline decoration-current/40 underline-offset-2 hover:decoration-current">Logs</Link>,{" "}
+            <Link href="/product/traces" className="text-[color:var(--a2)] underline decoration-current/40 underline-offset-2 hover:decoration-current">Traces</Link> and{" "}
+            <Link href="/product/metrics" className="text-[color:var(--a2)] underline decoration-current/40 underline-offset-2 hover:decoration-current">Metrics</Link>.
           </p>
         </section>
       </div>

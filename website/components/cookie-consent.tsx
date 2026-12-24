@@ -102,14 +102,20 @@ export function CookieConsent() {
         {view === "settings" ? "Cookie settings" : "We use one optional cookie"}
       </h2>
 
-      <p id="cookie-banner-desc" className="cookie-banner-text">
-        This site sets a strictly necessary cookie to remember your choice.{" "}
-        {optOutRegime
-          ? "Google Analytics counts visits in aggregate and you can turn it off here at any time."
-          : "Google Analytics is loaded only if you allow it, to count visits in aggregate."}{" "}
-        No advertising, no cross-site tracking.{" "}
-        <Link href="/privacy-policy#cookies">How we use cookies</Link>
-      </p>
+      <div id="cookie-banner-desc" className="cookie-banner-text space-y-1">
+        <p className="text-[inherit] leading-[inherit] text-inherit">
+          This site sets a strictly necessary cookie to remember your choice.
+        </p>
+        <p className="text-[inherit] leading-[inherit] text-inherit">
+          {optOutRegime
+            ? "Google Analytics counts visits in aggregate; you can turn it off anytime."
+            : "Google Analytics loads only if you allow it, to count visits in aggregate."}
+        </p>
+        <p className="text-[inherit] leading-[inherit] text-inherit">
+          No advertising or cross-site tracking.{" "}
+          <Link href="/privacy-policy#cookies">How we use cookies</Link>
+        </p>
+      </div>
 
       {view === "settings" ? (
         <div className="cookie-banner-options">

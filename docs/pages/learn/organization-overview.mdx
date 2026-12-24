@@ -6,23 +6,23 @@ description: "View servers, issues, monitors, projects and on-call activity acro
 
 import { Callout } from "nextra/components";
 
-Every other page in Traceway is scoped to one project. The organization pages are the ones that are not: they put every server, issue, monitor, and open on-call page across all of your organization's projects one sidebar click apart.
+Every other page in Traceway is scoped to one project. The organization pages are the ones that are not: they put every project, server, issue, trace, log, monitor, and open on-call page of your organization one sidebar click apart.
 
 They answer the questions a project view cannot. Which box is about to run out of memory? What is already paging someone? Is anything on fire anywhere?
 
-<img src="/organization-overview.png" alt="The organization Servers page: a fleet health bar with state filters above a server table grouped by Kubernetes cluster" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/organization-overview.png" alt="The organization Overview: a card per project with its requests, success rate, errors and open alerts, and below them the servers with a health bar and a table grouped by Kubernetes cluster" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={3584} decoding="async" fetchPriority="high" />
 
 ## Getting there
 
-Open the switcher in the top-left header. Organizations are the headings; their projects are listed underneath. Selecting the organization itself opens its pages, selecting a project opens that project's dashboard.
+Open the project picker at the top of the sidebar. It lists your organizations, each with **Overview** first and its projects below. **Overview** opens the organization's pages, a project opens that project's dashboard. The gear next to an organization opens its settings, and the pencil next to a project opens that project's settings.
 
-<img src="/organization-switcher.png" alt="The header switcher, listing organizations with their projects nested underneath" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/organization-switcher.png" alt="The project picker, with the organization's Overview first, its projects below it, and a New Project button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
 
-The sidebar stays where it is and switches to the organization's pages, under an **Organization** label: **Servers**, **Issues**, **Monitors**, **On-Call**, and **Projects**. Each one fans out over all of the organization's projects. The **Monitors** badge counts monitors currently down and the **On-Call** badge counts open pages, across the whole organization. Pick a project from the switcher, or select a row on any of the pages, to get back into a project.
+The sidebar stays where it is and switches to the organization's pages: **Overview** and **Issues** at the top, then **Explore** with **Traces**, **Logs**, **Dashboards** and **Service Map**, **Monitoring** with **Monitors** and **On-Call**, and **Configuration** with **Organization Settings**. Each page covers all of the organization's projects. The **Monitors** badge counts monitors currently down and the **On-Call** badge counts open pages, across the whole organization. Pick a project from the project picker, or select a row on any of the pages, to get back into a project.
 
-After signing in you land on the Servers page automatically when your first organization has more than one project. With a single project you go straight to that project's dashboard, since an overview of one thing is not worth a click. That organization has no organization pages at all: the switcher lists it as a plain heading, and opening `/organization` for it sends you into the project.
+After signing in you land on the Overview automatically when your first organization has more than one project. With a single project you go straight to that project's dashboard, since an overview of one thing is not worth a click. That organization has no organization pages at all: the project picker lists it as a plain heading, and opening `/organization` for it sends you into the project.
 
-The sidebar also adapts to what the organization contains. Servers and monitors are backend features, so when every project is a browser or mobile app the **Servers** and **Monitors** items disappear and **Issues** becomes the first page.
+The sidebar also adapts to what the organization contains. Servers and monitors are backend features, so when every project is a browser or mobile app the **Monitors** item and the list of servers disappear.
 
 Every organization member can open these pages, read-only members included. They show the projects you can already see, so they grant no access you did not have.
 
@@ -31,15 +31,21 @@ Every organization member can open these pages, read-only members included. They
   each has its own set; switch between them from the same menu.
 </Callout>
 
+## Overview
+
+The Overview has a card for every project, the ones that need attention first. A card shows the last 24 hours: requests, success rate and errors for a backend, sessions, the share of them without an error, and errors for a browser or mobile app. Below the numbers are the errors over time, and what is wrong right now: open on-call pages, monitors that are down, and SLOs that used up their error budget. Select a card to open the project.
+
+<img src="/organization-projects.png" alt="The project cards of the organization Overview: Shoply API is down with open pages listed on its card, Shoply Storefront is degraded, and the other projects have no alerts" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
+
 ## Servers
 
-The Servers page is a live view of every server reporting into the organization over the last 30 minutes. One row per distinct `server_name`, per project.
+The **Servers** list below the project cards is a live view of every server reporting into the organization over the last 30 minutes. One row per distinct `server_name`, per project.
 
 Rows come from server metrics, not from any registry, so a server appears when it starts reporting and disappears when it stops. Nothing to register, nothing to clean up.
 
 ### Fleet health
 
-The bar under the title is the summary you read first: one segment per health state, sized by how many servers are in it, worst first. The line above it says how many servers need attention, and the chips beside it carry the counts. Selecting a chip filters the table to that state; select it again to clear the filter.
+The bar under the heading is the summary you read first: one segment per health state, sized by how many servers are in it, worst first. The line above it says how many servers need attention, and the chips beside it carry the counts. Selecting a chip filters the table to that state; select it again to clear the filter.
 
 The page refreshes itself every minute, and **Refresh** forces it. A refresh that fails leaves the last good snapshot on screen with a warning rather than blanking the page, and on every organization page, if one project's telemetry cannot be read the others still render with a notice.
 
@@ -96,13 +102,24 @@ The scope is a normal URL parameter (`?server=<name>`), so the link is shareable
 
 ## Issues
 
-<img src="/organization-issues.png" alt="The organization Issues page: recently active issues from every project" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/organization-issues.png" alt="The organization Issues page: recently active issues from every project" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
 
 Issues from every project in the selected time range, with the project each belongs to. The page works like the project-level [Issues](/learn/issues) page: a time range picker (last 24 hours by default), a search box that matches issues, messages, or both, sortable **Events** and **Last seen** columns, and pagination. The counter next to the title is the total across the organization for that range. Every project contributes its own top groups and the page is cut from their merged order, so a page here is exactly what one combined project would show. Selecting a row opens the issue in its project, where you archive it.
 
+## Traces, Logs, Dashboards and Service Map
+
+The **Explore** group of the sidebar holds the same tools a project has, across every project of the organization.
+
+- **Traces** lists the requests that pass through more than one project, with the time each service spent in them. Change the **Projects** filter to **Any number of projects** to see all of them.
+- **Logs** is one stream of log lines from every project. The buttons above it show how many lines each project has and narrow the list to one.
+- **Dashboards** lists every dashboard of the organization and the projects that show it.
+- **Service Map** shows which service calls which, and the databases, queues and hosts they depend on. Dots move along the connections: closer dots mean more calls, faster dots mean quicker answers, and red dots are failed calls. Choose a service to see its connections and open its traces. **Cards** shows the project, calls and failures of every service, **Tiles** fits more services on the screen, with zoom and an overview to move around in. The button next to them pauses the dots.
+
+A [trace](/learn/traces) has its own service map above its spans: where the request started, which services it reached and how long each call took.
+
 ## Monitors
 
-<img src="/organization-monitors.png" alt="The organization Monitors page: every monitor across projects with status, uptime and average latency, plus recent incidents" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/organization-monitors.png" alt="The organization Monitors page: every monitor across projects with status, uptime and average latency, plus recent incidents" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
 
 Every [monitor](/learn/monitors) in the organization in one sortable list: type, project, current status, 30-day uptime, 30-day average latency, and last run. Search narrows the list by name, project, or target, and the type dropdown keeps only HTTP, TCP, or browser monitors. The counters next to the title show how many monitors there are and how many are down right now. Monitors deliberately carry no time filter, like the project page.
 
@@ -112,15 +129,9 @@ Uptime excludes missed probes, so a window where Traceway itself was down reads 
 
 ## On-Call
 
-<img src="/organization-on-call.png" alt="The organization On-Call page: every page that still needs acknowledgement or resolution, across projects" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/organization-on-call.png" alt="The organization On-Call page: every page that still needs acknowledgement or resolution, across projects" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
 
 Pages from every project: title, project, severity, status, and when each was opened. It is the same queue as the [On-Call](/learn/on-call) page, without the per-project filter, and it refreshes itself every minute. The status chips switch between all active, open, acknowledged, and resolved pages; the search box matches subject and rule name; the time range picker filters by when a page was opened and defaults to the last month, wide enough that an ageing open page does not quietly fall off the screen. Acknowledged pages stay active until they are resolved. Selecting a row opens the page in its project.
-
-## Projects
-
-<img src="/organization-projects.png" alt="The organization Projects page, listing each project with its framework and your effective access level" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
-
-Every project in the organization with its framework, when it was added, and your **effective** access level on it: your organization role, unless a [per-project override](/learn/projects) changes it. Selecting a row opens that project.
 
 ## Multi-organization setups
 

@@ -26,7 +26,7 @@ A trigger lives inside a Data Collection rule. The rule decides which clients re
 2. Click **New Rule**. On **What to record**, pick **No change**, unless the rule should also change what the clients record, and click **Next**.
 3. You are on **When to upload**. The **Recording triggers** card is at its bottom.
 
-<img src="/remote-config/trigger-rule-upload.png" alt="The rule editor on its second step, When to upload: An error happens is checked, the Add a moment buttons follow, and the Recording triggers card holds the trigger Open user journey with its first steps" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/trigger-rule-upload.png" alt="The rule editor on its second step, When to upload: An error happens is checked, the Add a moment buttons follow, and the Recording triggers card holds the trigger Open user journey with its first steps" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1200} height={2300} decoding="async" loading="lazy" />
 
 To add a trigger to a rule you already have, click the pencil on its row and then **When to upload** at the top of the editor. Creating and changing rules needs write access to the project.
 
@@ -45,7 +45,7 @@ To add a trigger to a rule you already have, click the pencil on its row and the
 | **Navigation** | The path of the page, with `{name}` for a part that varies | `/users/{id}` |
 | **Log** | The text of a log line, in full or in part | `User loaded` |
 
-<img src="/remote-config/trigger-sequence-builder.png" alt="The Recording triggers form with the trigger name 'Open user journey' and three steps: Click on #open-user, Navigation to /users/{id} within 30 seconds, and Log 'User loaded' exactly matching within 30 seconds. Below them: Replay lookback 60, Continue recording 30, Cooldown 60, Captures per session 3" style={{ maxWidth: '640px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/trigger-sequence-builder.png" alt="The Recording triggers form with the trigger name 'Open user journey' and three steps: Click on #open-user, Navigation to /users/{id} within 30 seconds, and Log 'User loaded' exactly matching within 30 seconds. Below them: Replay lookback 60, Continue recording 30, Cooldown 60, Captures per session 3" style={{ maxWidth: '640px', width: '100%', height: 'auto', marginTop: '16px' }} width={1422} height={2144} decoding="async" loading="lazy" />
 
 A trigger has up to five steps. The arrows on a step move it up or down and the bin removes it. A rule holds up to 20 triggers, so several journeys can share one rule. Exactly what each event matches is in [What each event matches](#what-each-event-matches).
 
@@ -64,7 +64,7 @@ Together with the replay, the capture uploads the console lines, navigations, cl
 
 Click **Next**. On **Who**, keep **Every device**, or pick **Only some devices** and add conditions if only one release, environment or group of users should get the trigger; the conditions and the rollout percentage are described in [Create a rule](/learn/remote-config/setup#create-a-rule). Click **Next** again. On **Review**, type a **Name**, such as `Record the open-user journey`, and click **New Rule** (**Update Rule** on a rule that already existed). The rule's row shows who it applies to and how many triggers it holds.
 
-<img src="/remote-config/trigger-rule-row.png" alt="The rule 'Record the open-user journey' in the Data Collection list: it is enabled, applies to all clients and holds 2 triggers, with a Sessions button and reorder, edit and delete buttons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/trigger-rule-row.png" alt="The rule 'Record the open-user journey' in the Data Collection list: it is enabled, applies to all clients and holds 2 triggers, with a Sessions button and reorder, edit and delete buttons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1604} height={124} decoding="async" loading="lazy" />
 
 A page that loads after you saved asks for its settings right away. A tab that was already open picks the rule up at its next poll, within about 5 minutes by default.
 
@@ -74,11 +74,11 @@ A page that loads after you saved asks for its settings right away. A tab that w
 2. Walk through the journey yourself. For the example: click the element with the id `open-user`, land on `/users/42`, and wait for the app to log `User loaded`.
 3. In Traceway, open **Sessions**. Your session has the trigger's name in the **Recorded by** column.
 
-<img src="/remote-config/trigger-sessions-recorded-by.png" alt="The Sessions list. Three of five sessions have an 'Open user journey' tag in the Recorded by column, and one of them also has a 'Profile inspection' tag" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/trigger-sessions-recorded-by.png" alt="The Sessions list. Three of five sessions have an 'Open user journey' tag in the Recorded by column, and one of them also has a 'Profile inspection' tag" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1828} height={1568} decoding="async" loading="lazy" />
 
 Open the session. The **Recording triggers** card names every trigger that asked for a recording, with its steps, and the replay is below it.
 
-<img src="/remote-config/trigger-session-card.png" alt="The Recording triggers card of a session: 'Open user journey' with the steps click(#open-user), navigation(/users/{id}), log(User loaded), and 'Profile inspection' with hover(#profile-hint), log(User loaded)" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/trigger-session-card.png" alt="The Recording triggers card of a session: 'Open user journey' with the steps click(#open-user), navigation(/users/{id}), log(User loaded), and 'Profile inspection' with hover(#profile-hint), log(User loaded)" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1884} height={316} decoding="async" loading="lazy" />
 
 A tag means the SDK asked for the recording. It does not prove that the replay arrived: an offline device, a failed upload, the session's [collection budget](/client/js-sdk/session-replay#collection-budget-and-gaps) and retention all still apply. The session shows whether it has a recording.
 
@@ -94,7 +94,7 @@ There are three ways to the same list:
 - **From the filter.** On **Sessions**, click **Add filter**, pick the trigger under **Recording trigger** and click **Apply**. **Recorded by rule** in the same panel selects the sessions recorded by any trigger of one rule.
 - **From the rule.** On **Data Collection**, click **Sessions** on the rule's row. It opens the sessions that rule recorded in the last 7 days.
 
-<img src="/remote-config/trigger-sessions-filtered.png" alt="The Sessions list with the filter 'Recording trigger = Open user journey' applied. It shows the three sessions that trigger recorded" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/trigger-sessions-filtered.png" alt="The Sessions list with the filter 'Recording trigger = Open user journey' applied. It shows the three sessions that trigger recorded" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1828} height={1148} decoding="async" loading="lazy" />
 
 The filter is part of the page's address (`triggerId`), so you can share the link. It counts sessions, not how often the trigger fired, and it combines with the time range, the search and the other filters.
 

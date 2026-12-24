@@ -4,16 +4,9 @@ import type { PageLoad } from './$types';
 export const prerender = false;
 
 export const load: PageLoad = ({ params, url }) => {
-	// Old sub-page URLs; without this they'd match [checkId]. Status pages are
-	// now a tab; the runners page was removed (runners are operator infra).
-	if (params.checkId === 'status-pages') {
-		throw redirect(301, '/monitors?tab=status-pages');
-	}
+	// The runners page was removed (runners are operator infra); without this it would match [checkId].
 	if (params.checkId === 'runners') {
 		throw redirect(301, '/monitors');
-	}
-	if (params.checkId === 'post-mortems') {
-		throw redirect(301, '/monitors?tab=post-mortems');
 	}
 	return {
 		checkId: params.checkId,

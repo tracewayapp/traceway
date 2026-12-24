@@ -30,14 +30,14 @@ const SLIDES: Slide[] = [
     src: "/images/home/span-explorer.webp",
     width: 1800,
     height: 1168,
-    alt: "Span explorer: P50, P95 and P99 span duration over time above every span the project received",
+    alt: "Span explorer: P50, P95 and P99 duration of one database query over time, above the matching spans",
     product: "Spans",
   },
   {
     src: "/images/home/trace-waterfall.webp",
     width: 1800,
     height: 1168,
-    alt: "Trace waterfall: 14 spans across two services with two failed spans marked in red",
+    alt: "Trace waterfall: one checkout with 13 spans across four services, with the failed payment call marked in red",
     product: "Traces",
   },
   {
@@ -104,6 +104,7 @@ export function ProductCarousel() {
           if (offset > n / 2) offset -= n;
           const p = placement(offset);
           const isFront = offset === 0;
+          const isVisibleInDeck = Math.abs(offset) <= 2;
           const hiddenOnPhone = Math.abs(offset) === 2 ? "hidden md:block" : "";
           return (
             <button
@@ -111,8 +112,8 @@ export function ProductCarousel() {
               type="button"
               onClick={() => setFront(i)}
               aria-label={isFront ? slide.alt : `Show ${slide.product}`}
-              tabIndex={isFront || Math.abs(offset) > 2 ? -1 : 0}
-              aria-hidden={Math.abs(offset) > 2}
+              tabIndex={isFront || !isVisibleInDeck ? -1 : 0}
+              aria-hidden={!isVisibleInDeck}
               className={`absolute left-1/2 top-0 w-[86%] md:w-[72%] aspect-[1600/1050] overflow-hidden rounded-[12px] border border-hair-2 bg-ink-1 ${hiddenOnPhone} ${isFront ? "cursor-default" : "cursor-pointer"}`}
               style={{
                 transform: p.transform,
@@ -122,14 +123,18 @@ export function ProductCarousel() {
                 transition: "transform 450ms cubic-bezier(0.4, 0, 0.2, 1), opacity 450ms ease, box-shadow 450ms ease",
               }}
             >
-              <Image
-                src={slide.src}
-                alt={slide.alt}
-                width={slide.width}
-                height={slide.height}
-                priority={i === 0}
-                className="absolute inset-0 h-full w-full object-cover object-top"
-              />
+              {isVisibleInDeck && (
+                <Image
+                  src={slide.src}
+                  alt={slide.alt}
+                  width={slide.width}
+                  height={slide.height}
+                  sizes="(max-width: 767px) 86vw, min(72vw, 893px)"
+                  priority={i === 0}
+                  fetchPriority={i === 0 ? "high" : "low"}
+                  className="absolute inset-0 h-full w-full object-cover object-top"
+                />
+              )}
             </button>
           );
         })}
@@ -140,7 +145,7 @@ export function ProductCarousel() {
           {SLIDES.map((slide, i) => {
             const active = i === front;
             return (
-              <li key={slide.src}>
+              <li key={slide.src} role="presentation">
                 <button
                   type="button"
                   role="tab"

@@ -138,12 +138,12 @@ export function SiteFooter() {
 
           {COLUMNS.map((col) => (
             <div key={col.heading}>
-              <h5
+              <p
                 className="mb-3 text-[11px] uppercase tracking-[.1em] font-medium"
                 style={{ color: "var(--fg-2)", fontFamily: "var(--font-mono)" }}
               >
                 {col.heading}
-              </h5>
+              </p>
               <ul className="flex flex-col gap-1.5">
                 {col.links.map((l) => (
                   <li key={l.href}>

@@ -33,7 +33,7 @@ Retracing reads three things from it: a class line maps the original fully quali
 
 ## Uploading symbols with the Gradle plugin
 
-The Traceway symbols Gradle plugin, `com.tracewayapp.symbols`, finds the `mapping.txt` and posts it. It shares its version with the [Android SDK](/client/android) (2.1.0) and is published to Maven Central, so add `mavenCentral()` to your `pluginManagement` repositories in `settings.gradle.kts`:
+The Traceway symbols Gradle plugin, `com.tracewayapp.symbols` (currently `2.1.0`), finds the `mapping.txt` and posts it. It is published to Maven Central alongside the [Android SDK](/client/android), so add `mavenCentral()` to your `pluginManagement` repositories in `settings.gradle.kts`:
 
 ```kotlin
 pluginManagement {

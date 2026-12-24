@@ -160,7 +160,7 @@ Set `"instant": true` on a TraceQL source for one value per series over the sele
 ### Try a Grafana import
 
 1. Save the [example Grafana dashboard JSON](/dashboards/traceql-grafana.json) or export a dashboard from Grafana in **Classic** JSON format.
-2. In Traceway, choose a project that receives server spans. Open **Dashboards**, press <kbd>Ctrl K</kbd> or <kbd>⌘K</kbd>, then select **Import from Grafana**. Load the file and click **Import Dashboard**.
+2. In Traceway, choose a project that receives server spans. Open **Metrics**, press <kbd>Ctrl K</kbd> or <kbd>⌘K</kbd>, then select **Import from Grafana**. Load the file and click **Import Dashboard**.
 3. The example creates **Server spans** with a total for the selected range and a chart of p95 durations in seconds. If the total appears but the chart is empty, check a server span in [Spans](/learn/spans) for `http.route`. Try `{ kind = server } | quantile_over_time(duration, 0.95) by (name)` when the service only sends span names.
 
 Traceway runs the imported query on this project's stored spans. It makes no connection to Tempo. The importer keeps text queries in both **Instant** and **Range** mode. A custom Grafana step is replaced by the dashboard interval with a warning. Review [import warnings](/learn/dashboards#importing-from-grafana) for skipped searches, builder targets and unresolved dashboard variables. Use **Import JSON** for dashboards exported from Traceway.

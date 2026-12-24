@@ -172,7 +172,7 @@
   "@ "
  ],
  "POST /api/report": [
-  "@ ingest.body.network_ms ingest.body.prefetched ingest.body.wire_bytes ingest.report.convert_ms ingest.report.rows ingest.storing the report_ms organization_id project_id",
+  "@ ingest.body.network_ms ingest.body.prefetched ingest.body.wire_bytes ingest.report.convert_ms ingest.report.rows ingest.report.store_ms organization_id project_id",
   "admission.wait ['admission.capacity=32']",
   "decoding the report []",
   "ingest.read_body []",

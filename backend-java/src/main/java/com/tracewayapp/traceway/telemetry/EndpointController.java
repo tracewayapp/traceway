@@ -12,6 +12,7 @@ import com.tracewayapp.traceway.telemetry.model.Endpoint;
 import com.tracewayapp.traceway.telemetry.read.AttributeFilter;
 import com.tracewayapp.traceway.telemetry.read.EndpointReads;
 import com.tracewayapp.traceway.telemetry.read.GraphStatus;
+import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.NameFilter;
 import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.telemetry.read.SortOrder;
@@ -88,8 +89,9 @@ final class EndpointController {
             return;
         }
         Page.Request page = Requests.page(request.pagination);
-        c.json(200, Requests.answer(EndpointReads.get().list(
-                new Window(AuthContext.projectId(c), request.fromDate, request.toDate), page, request.orderBy), page));
+        Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
+        c.json(200, Requests.answer(Loading.of("loading endpoints", "error loading endpoints",
+                () -> EndpointReads.get().list(window, page, request.orderBy)), page));
     }
 
     static void grouped(Ctx c) {
@@ -99,10 +101,10 @@ final class EndpointController {
             return;
         }
         Page.Request page = Requests.page(request.pagination);
-        c.json(200, Requests.answer(EndpointReads.get().grouped(
-                new Window(AuthContext.projectId(c), request.fromDate, request.toDate),
-                new NameFilter(request.search, request.rootFilter, method), page,
-                new SortOrder(request.orderBy, request.sortDirection)), page));
+        Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
+        c.json(200, Requests.answer(Loading.of("loading grouped endpoints", "error loading stats",
+                () -> EndpointReads.get().grouped(window, new NameFilter(request.search, request.rootFilter, method), page,
+                        new SortOrder(request.orderBy, request.sortDirection))), page));
     }
 
     static void ofEndpoint(Ctx c) {
@@ -113,11 +115,13 @@ final class EndpointController {
         }
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         Page.Request page = Requests.page(request.pagination);
-        Page<Endpoint> found = EndpointReads.get().ofEndpoint(window, endpoint, request.search,
-                Requests.withKeys(request.attributeFilters), page, new SortOrder(request.orderBy, request.sortDirection));
+        Page<Endpoint> found = Loading.of("loading endpoint instances", "error loading endpoints",
+                () -> EndpointReads.get().ofEndpoint(window, endpoint, request.search, Requests.withKeys(request.attributeFilters),
+                        page, new SortOrder(request.orderBy, request.sortDirection)));
         EndpointReads.DetailStats stats;
         try {
-            stats = EndpointReads.get().stats(window, endpoint);
+            stats = Loading.of("loading endpoint stats", "error loading endpoint stats",
+                    () -> EndpointReads.get().stats(window, endpoint));
         } catch (TelemetryReadException e) {
             c.error(e);
             stats = null;
@@ -131,10 +135,11 @@ final class EndpointController {
         if (method == null) {
             return;
         }
-        c.json(200, EndpointReads.get().stackedChart(new Window(AuthContext.projectId(c), request.fromDate, request.toDate),
-                request.intervalMinutes < 1 ? DEFAULT_CHART_INTERVAL : request.intervalMinutes,
+        Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
+        c.json(200, Loading.of("loading stacked chart", "error loading stacked chart data", () -> EndpointReads.get().stackedChart(
+                window, request.intervalMinutes < 1 ? DEFAULT_CHART_INTERVAL : request.intervalMinutes,
                 CHART_METRICS.contains(request.metricType) ? request.metricType : "total_time",
-                new NameFilter(request.search, request.rootFilter, method)));
+                new NameFilter(request.search, request.rootFilter, method))));
     }
 
     static void slowThreshold(Ctx c) {
@@ -160,15 +165,17 @@ final class EndpointController {
             c.json(400, GoJson.error("Invalid endpointId"));
             return;
         }
-        Optional<Endpoint> found = Requests.findNear(c, at -> EndpointReads.get().find(projectId, id, at));
+        Optional<Endpoint> found = Loading.of("loading endpoint", "error loading endpoint",
+                () -> Requests.findNear(c, at -> EndpointReads.get().find(projectId, id, at)));
         if (found.isEmpty()) {
             c.json(404, GoJson.error("Endpoint not found"));
             return;
         }
         Endpoint endpoint = found.get();
         SpanLookup lookup = SpanLookup.under(projectId, endpoint.traceId(), endpoint.spanId(), endpoint.recordedAt());
-        SpanGraph graph = SpanGraphs.under(lookup);
-        OccurrenceErrors errors = OccurrenceErrors.under(lookup, graph.spans());
+        SpanGraph graph = Loading.of("loading spans", "error loading spans", () -> SpanGraphs.under(lookup));
+        OccurrenceErrors errors = Loading.of("loading exceptions", "error loading all exceptions",
+                () -> OccurrenceErrors.under(lookup, graph.spans()));
         c.json(200, new Detail(endpoint, graph.status(), graph.spans(), !graph.spans().isEmpty(), errors.exception(),
                 errors.messages()));
     }

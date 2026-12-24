@@ -9,4 +9,14 @@ public final class TelemetryReadException extends RuntimeException {
     TelemetryReadException(SQLException cause) {
         super(cause.getMessage(), cause);
     }
+
+    private TelemetryReadException(String message, TelemetryReadException failure) {
+        super(message, failure.getCause());
+        setStackTrace(failure.getStackTrace());
+    }
+
+    /** The same failure, saying what was being done. */
+    public TelemetryReadException during(String what) {
+        return new TelemetryReadException(what + ": " + getMessage(), this);
+    }
 }

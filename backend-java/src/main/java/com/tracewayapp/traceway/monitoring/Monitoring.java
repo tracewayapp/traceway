@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -48,16 +49,21 @@ public final class Monitoring {
 
     // ---- setup -------------------------------------------------------------------------------------------------
 
-    /** Starts reporting to the project of a connection string. The token is what loop protection looks for. */
-    public static ConnectionString setup(String connectionString) {
-        return setup(connectionString, "", "");
-    }
-
-    /** As {@link #setup(String)}, under a service name and version of its own; empty for the host name and none. */
+    /**
+     * Starts reporting to the project of a connection string. The token is what loop protection looks for.
+     *
+     * @param serviceName empty for the host name
+     * @param version     empty for none
+     */
     public static ConnectionString setup(String connectionString, String serviceName, String version) {
         ConnectionString target = ConnectionString.parse(connectionString);
         current = Telemetry.exportingTo(target, System.getenv(), serviceName, version);
         return target;
+    }
+
+    /** The version in the manifest of the jar this runs from, empty outside of one. */
+    public static String buildVersion() {
+        return Objects.requireNonNullElse(Monitoring.class.getPackage().getImplementationVersion(), "");
     }
 
     /** Installs providers directly, for tests; close the result to restore what was there. */

@@ -8,10 +8,13 @@ import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.telemetry.read.DiscoveredMetric;
 import com.tracewayapp.traceway.telemetry.read.HistogramReads;
+import com.tracewayapp.traceway.telemetry.read.Loading;
 import com.tracewayapp.traceway.telemetry.read.MetricReads;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.util.GoFormat;
@@ -48,7 +51,8 @@ public final class MetricDiscoveryController {
     public static void metrics(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         Window window = window(c, projectId);
-        Collection<DiscoveredMetric> found = discover(window, MetricReads.get().discover(window));
+        Collection<DiscoveredMetric> found = discover(window,
+                Loading.of("discover metrics", "failed to discover metrics", () -> MetricReads.get().discover(window)));
         c.json(200, GoJson.h("metrics", describe(projectId, found)));
     }
 
@@ -93,7 +97,9 @@ public final class MetricDiscoveryController {
     }
 
     public static void instances(Ctx c) {
-        c.json(200, GoJson.h("instances", MetricReads.get().servers(window(c, AuthContext.projectId(c)))));
+        Window window = window(c, AuthContext.projectId(c));
+        c.json(200, GoJson.h("instances", Loading.of("discover instances", "failed to discover instances",
+                () -> MetricReads.get().servers(window))));
     }
 
     public static void tagValues(Ctx c) {
@@ -104,7 +110,8 @@ public final class MetricDiscoveryController {
             return;
         }
         Window window = lastWeek(AuthContext.projectId(c));
-        TreeSet<String> values = new TreeSet<>(MetricReads.get().tagValues(window, name, key));
+        TreeSet<String> values = new TreeSet<>(Loading.of("discover tag values: " + name + "." + key,
+                "failed to discover tag values", () -> MetricReads.get().tagValues(window, name, key)));
         values.addAll(HistogramReads.get().tagValues(window, name, key));
         c.json(200, GoJson.h("values", List.copyOf(values)));
     }
@@ -142,7 +149,7 @@ public final class MetricDiscoveryController {
     private static Collection<DiscoveredMetric> discover(UUID projectId) {
         Window window = lastWeek(projectId);
         List<DiscoveredMetric> points;
-        try {
+        try (TracedSpan _ = Monitoring.startSpan("discover metrics: project " + projectId)) {
             points = MetricReads.get().discover(window);
         } catch (RuntimeException e) {
             Log.error("failed to discover metrics for project " + projectId, e);

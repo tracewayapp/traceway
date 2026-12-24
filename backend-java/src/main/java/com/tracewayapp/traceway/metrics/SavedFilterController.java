@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.JdbiException;
 
 /** Saved filters of the logs and spans pages. */
 public final class SavedFilterController {
@@ -42,7 +44,7 @@ public final class SavedFilterController {
     public static void list(Ctx c) {
         String page = c.query("page");
         requirePage(page, 400);
-        c.json(200, GoJson.h("data", SavedFilterRepository.get().list(Db.tx(c), AuthContext.projectId(c), page)));
+        c.json(200, GoJson.h("data", existing(Db.tx(c), AuthContext.projectId(c), page)));
     }
 
     public static void create(Ctx c) {
@@ -54,7 +56,7 @@ public final class SavedFilterController {
         String name = validName(req.name);
         String query = canonicalQuery(req.page, req.query);
         UUID projectId = AuthContext.projectId(c);
-        List<SavedFilter.Listed> existing = SavedFilterRepository.get().list(Db.tx(c), projectId, req.page);
+        List<SavedFilter.Listed> existing = existing(Db.tx(c), projectId, req.page);
         if (existing.size() >= MAX_PER_PAGE) {
             throw new Refusal(422, "A project can have at most 100 saved filters per page");
         }
@@ -74,7 +76,7 @@ public final class SavedFilterController {
         String name = filter.name();
         if (req.name != null) {
             name = validName(req.name);
-            requireFreeName(SavedFilterRepository.get().list(Db.tx(c), filter.projectId(), filter.page()), name, id);
+            requireFreeName(existing(Db.tx(c), filter.projectId(), filter.page()), name, id);
         }
         String query = req.query == null ? filter.query() : canonicalQuery(filter.page(), req.query);
         SavedFilter edited = filter.edited(name, query, now());
@@ -86,6 +88,14 @@ public final class SavedFilterController {
         SavedFilter filter = find(c, id(c));
         SavedFilterRepository.get().delete(Db.tx(c), filter.projectId(), filter.id());
         c.json(200, GoJson.object());
+    }
+
+    private static List<SavedFilter.Listed> existing(Handle tx, UUID projectId, String page) {
+        try {
+            return SavedFilterRepository.get().list(tx, projectId, page);
+        } catch (JdbiException e) {
+            throw new IllegalStateException("failed to list saved filters: " + e.getMessage(), e);
+        }
     }
 
     private static Instant now() {

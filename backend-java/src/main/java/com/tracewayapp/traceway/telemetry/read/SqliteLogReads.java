@@ -1,6 +1,8 @@
 package com.tracewayapp.traceway.telemetry.read;
 
 import com.tracewayapp.traceway.db.SqlTimes;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import java.sql.SQLException;
 import java.util.List;
@@ -13,11 +15,23 @@ public final class SqliteLogReads implements LogReads {
     private static final Set<String> SORTABLE = Set.of("timestamp", "severity_number", "service_name");
 
     private static LogRecord record(Row row) throws SQLException {
-        return new LogRecord(row.uuid("id"), row.uuid("project_id"), row.time("timestamp"), row.text("trace_id"),
+        return stored(row).decoded();
+    }
+
+    private static Stored stored(Row row) throws SQLException {
+        return new Stored(new LogRecord(row.uuid("id"), row.uuid("project_id"), row.time("timestamp"), row.text("trace_id"),
                 row.text("span_id"), row.integer("trace_flags"), row.text("severity_text"), row.integer("severity_number"),
-                row.text("service_name"), row.text("body"), row.text("resource_schema_url"), row.map("resource_attributes"),
-                row.text("scope_schema_url"), row.text("scope_name"), row.text("scope_version"), row.map("scope_attributes"),
-                row.map("log_attributes"));
+                row.text("service_name"), row.text("body"), row.text("resource_schema_url"), null, row.text("scope_schema_url"),
+                row.text("scope_name"), row.text("scope_version"), null, null),
+                row.text("resource_attributes"), row.text("scope_attributes"), row.text("log_attributes"));
+    }
+
+    /** A row whose attributes are still JSON. */
+    private record Stored(LogRecord log, String resourceAttributes, String scopeAttributes, String logAttributes) {
+        LogRecord decoded() {
+            return log.withAttributes(Row.attributes(resourceAttributes), Row.attributes(scopeAttributes),
+                    Row.attributes(logAttributes));
+        }
     }
 
     private static Sql matching(LogSearch search) {
@@ -72,14 +86,23 @@ public final class SqliteLogReads implements LogReads {
     @Override
     public Page<LogRecord> search(LogSearch search, Page.Request page, SortOrder order) {
         Sql where = matching(search);
-        long total = Sql.of("SELECT COUNT(*) FROM log_records WHERE ").add(where).number();
+        long total;
+        try (TracedSpan _ = Monitoring.startSpan("logs.count")) {
+            total = Sql.of("SELECT COUNT(*) FROM log_records WHERE ").add(where).number();
+        }
         if (total == 0) {
             return new Page<>(null, 0);
         }
         String direction = order.direction().equalsIgnoreCase("asc") ? "ASC" : "DESC";
-        return new Page<>(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
-                .add(" ORDER BY " + order.column(SORTABLE, "timestamp") + " " + direction + ", id LIMIT ? OFFSET ?", page.size(),
-                        page.offset()).list(SqliteLogReads::record), total);
+        List<Stored> rows;
+        try (TracedSpan _ = Monitoring.startSpan("logs.fetch")) {
+            rows = Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
+                    .add(" ORDER BY " + order.column(SORTABLE, "timestamp") + " " + direction + ", id LIMIT ? OFFSET ?", page.size(),
+                            page.offset()).list(SqliteLogReads::stored);
+        }
+        try (TracedSpan _ = Monitoring.startSpan("logs.decode_rows")) {
+            return new Page<>(rows.stream().map(Stored::decoded).toList(), total);
+        }
     }
 
     @Override

@@ -126,8 +126,7 @@ struct Run {
     recorded_at: String,
     #[serde(rename = "clientIP")]
     client_ip: String,
-    /// `null` when it has none.
-    attributes: Option<Value>,
+    attributes: Value,
     app_version: String,
     server_name: String,
     trace_id: String,
@@ -153,7 +152,6 @@ enum Name {
 
 impl Run {
     fn read(row: &telemetry::Row, kind: Kind) -> telemetry::Result<Self> {
-        let attributes: Value = row.get("attributes")?;
         Ok(Self {
             id: row.get("id")?,
             project_id: row.get("project_id")?,
@@ -171,7 +169,7 @@ impl Run {
             duration: row.get("duration")?,
             recorded_at: display_date(row.get("recorded_at")?),
             client_ip: row.get("client_ip")?,
-            attributes: Some(attributes).filter(has_members),
+            attributes: row.get("attributes")?,
             app_version: row.get("app_version")?,
             server_name: row.get("server_name")?,
             trace_id: row.get("trace_id")?,
@@ -180,11 +178,6 @@ impl Run {
             is_root: row.get("is_root")?,
         })
     }
-}
-
-/// Whether `value` is an object with something in it.
-pub fn has_members(value: &Value) -> bool {
-    value.as_object().is_some_and(|members| !members.is_empty())
 }
 
 /// An exception or a message on a span.
@@ -473,7 +466,7 @@ impl Detail {
                 let mut occurrence = Occurrence::read(row)?;
                 if row.get("is_message")? {
                     occurrence.id = Some(row.get("id")?);
-                    occurrence.attributes = Some(row.get("attributes")?).filter(has_members);
+                    occurrence.attributes = Some(row.get("attributes")?);
                     messages.push(occurrence);
                 } else {
                     exception.get_or_insert(occurrence);

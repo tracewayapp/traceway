@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::{
     account::Project,
     app::App,
-    details::{has_members, recorded_at},
+    details::recorded_at,
     error::{Result, err},
     http::{
         endpoint::{Role, allow},
@@ -143,8 +143,7 @@ struct Occurrence {
     exception_hash: String,
     stack_trace: String,
     recorded_at: String,
-    /// `null` when it has none.
-    attributes: Option<Value>,
+    attributes: Value,
     app_version: String,
     server_name: String,
     is_message: bool,
@@ -392,7 +391,6 @@ fn occurrence(
 
 impl Occurrence {
     fn read(row: &telemetry::Row) -> telemetry::Result<Self> {
-        let attributes: Value = row.get("attributes")?;
         Ok(Self {
             id: row.get("id")?,
             project_id: row.get("project_id")?,
@@ -402,7 +400,7 @@ impl Occurrence {
             exception_hash: row.get("exception_hash")?,
             stack_trace: row.get("stack_trace")?,
             recorded_at: display_date(row.get("recorded_at")?),
-            attributes: Some(attributes).filter(has_members),
+            attributes: row.get("attributes")?,
             app_version: row.get("app_version")?,
             server_name: row.get("server_name")?,
             is_message: row.get("is_message")?,

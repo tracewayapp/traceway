@@ -1,532 +1,303 @@
-use super::*;
-use plan::field;
-use reqwest::blocking::Client;
+//! Signing in through another provider: the browser is sent there with a state, and comes back with
+//! it and a code that tells who signed in.
+
+use std::{env, sync::Arc};
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, HeaderValue, header},
+    response::{IntoResponse, Redirect, Response},
+    routing::get,
+};
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
+
+use crate::{
+    Connection,
+    account::organizations,
+    app::App,
+    auth::{self, password},
+    cloud_mode,
+    error::{Result, err, internal},
+    http::{
+        endpoint::public,
+        extract::{BaseUrl, Query, text},
+    },
+    monitoring, now,
+};
 
 mod pending;
-pub use pending::COOKIE;
+mod provider;
 
-fn setting(k: &str) -> String {
-    env::var(k).unwrap_or_default()
-}
-pub fn password_enabled() -> bool {
-    setting("DISABLE_PASSWORD_LOGIN") != "true"
-}
-fn client() -> anyhow::Result<Client> {
-    Ok(egress::builder().timeout(Duration::from_secs(10)).build()?)
-}
-pub struct Provider {
-    name: &'static str,
-    id: String,
-    secret: String,
-    auth: String,
-    token: String,
-    info: String,
-    issuer: String,
-    keys: String,
-    scope: String,
-}
-fn email_verified(provider: &str, info: &Value) -> bool {
-    let claim = |key: &str| match &info[key] {
-        Value::Bool(b) => *b,
-        Value::String(s) => s.eq_ignore_ascii_case("true"),
-        _ => false,
-    };
-    match provider {
-        "github" => true,
-        "google" => claim("verified_email") || claim("email_verified"),
-        "oidc" => claim("email_verified"),
-        _ => false,
-    }
+use pending::Pending;
+use provider::{Kind, Profile};
+pub use provider::{Provider, providers};
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/api/auth/providers", get(public(list)))
+        .route("/api/auth/start/{provider}", get(public(start).per_ip(20)))
+        .route(
+            "/api/auth/callback/{provider}",
+            get(public(callback).per_ip(20)),
+        )
 }
 
-pub fn providers() -> Vec<Provider> {
-    let mut list = vec![];
-    for (name, auth, token, info, scope) in [
-        (
-            "google",
-            "https://accounts.google.com/o/oauth2/auth",
-            "https://oauth2.googleapis.com/token",
-            "https://www.googleapis.com/oauth2/v2/userinfo",
-            "email profile",
-        ),
-        (
-            "github",
-            "https://github.com/login/oauth/authorize",
-            "https://github.com/login/oauth/access_token",
-            "https://api.github.com/user",
-            "user:email",
-        ),
-        ("oidc", "", "", "", "openid email profile"),
-    ] {
-        let prefix = name.to_uppercase();
-        let id = setting(&format!("{prefix}_CLIENT_ID"));
-        let secret = setting(&format!("{prefix}_CLIENT_SECRET"));
-        if id.is_empty() || secret.is_empty() {
-            continue;
-        }
-        let mut provider = Provider {
-            name,
-            id,
-            secret,
-            auth: auth.into(),
-            token: token.into(),
-            info: info.into(),
-            issuer: String::new(),
-            keys: String::new(),
-            scope: scope.into(),
-        };
-        if name == "oidc" {
-            let url = setting("OIDC_DISCOVERY_URL");
-            if url.is_empty() {
-                provider.auth = setting("OIDC_AUTH_URL");
-                provider.token = setting("OIDC_TOKEN_URL");
-                provider.info = setting("OIDC_USER_INFO_URL");
-                if let Ok(url) = url::Url::parse(&provider.auth) {
-                    provider.issuer = url.origin().ascii_serialization()
-                }
-            } else {
-                let discover = || -> anyhow::Result<Value> {
-                    Ok(client()?.get(url).send()?.error_for_status()?.json()?)
-                };
-                let Ok(doc) = discover() else {
-                    monitoring::capture(
-                        "OIDC provider init failed (discovery URL may be unreachable)",
-                    );
-                    continue;
-                };
-                provider.auth = field(&doc, "authorization_endpoint").into();
-                provider.token = field(&doc, "token_endpoint").into();
-                provider.info = field(&doc, "userinfo_endpoint").into();
-                provider.keys = field(&doc, "jwks_uri").into();
-                provider.issuer = field(&doc, "issuer").into();
-            }
-            if provider.auth.is_empty() || provider.token.is_empty() || provider.issuer.is_empty() {
-                continue;
-            }
-            for scope in setting("OIDC_EXTRA_SCOPES")
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                provider.scope.push(' ');
-                provider.scope.push_str(scope)
-            }
-        }
-        list.push(provider)
-    }
-    list
-}
-pub fn list(app: &App) -> Value {
-    let mut labels = json!({});
-    let name = setting("OIDC_DISPLAY_NAME");
-    if !name.is_empty() {
-        labels["oidc"] = json!(name)
-    }
-    json!({"providers":app.providers.iter().map(|p|p.name).collect::<Vec<_>>(),"providerLabels":labels,"passwordLoginEnabled":password_enabled()})
+fn setting(name: &str) -> String {
+    env::var(name).unwrap_or_default()
 }
 
-impl Provider {
-    fn callback(&self, c: &Call) -> String {
-        format!("{}/api/auth/callback/{}", c.base, self.name)
-    }
-    fn claims(&self, http: &Client, token: &str) -> anyhow::Result<Value> {
-        use jsonwebtoken::{
-            Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet,
-        };
-        let header = decode_header(token)?;
-        let mut valid = Validation::new(header.alg);
-        let key = match header.alg {
-            Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512 => {
-                DecodingKey::from_secret(self.secret.as_bytes())
-            }
-            // Endpoints configured by hand name no key set. The token came straight from the token
-            // endpoint, and Go checks its issuer, audience and expiry only.
-            _ if self.keys.is_empty() => {
-                valid.insecure_disable_signature_validation();
-                DecodingKey::from_secret(&[])
-            }
-            _ => {
-                let keys: JwkSet = http.get(&self.keys).send()?.error_for_status()?.json()?;
-                let key = header
-                    .kid
-                    .as_deref()
-                    .and_then(|k| keys.find(k))
-                    .ok_or_else(|| anyhow::anyhow!("unknown signing key"))?;
-                DecodingKey::from_jwk(key)?
-            }
-        };
-        valid.set_issuer(&[&self.issuer]);
-        valid.set_audience(&[&self.id]);
-        valid.set_required_spec_claims(&["iss", "aud", "exp", "sub"]);
-        Ok(decode::<Value>(token, &key, &valid)?.claims)
-    }
-    fn exchange(&self, c: &Call, code: &str) -> anyhow::Result<Value> {
-        let http = client()?;
-        let redirect = self.callback(c);
-        let mut params = vec![
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("redirect_uri", &redirect),
-        ];
-        let request = || http.post(&self.token).header("Accept", "application/json");
-        let mut response = request()
-            .basic_auth(&self.id, Some(&self.secret))
-            .form(&params)
-            .send()?;
-        if matches!(response.status().as_u16(), 400 | 401) {
-            params.extend([
-                ("client_id", self.id.as_str()),
-                ("client_secret", self.secret.as_str()),
-            ]);
-            response = request().form(&params).send()?;
-        }
-        let tokens: Value = response.error_for_status()?.json()?;
-        let token = field(&tokens, "access_token");
-        anyhow::ensure!(!token.is_empty(), "missing access token");
-        let get = |url: &str| -> anyhow::Result<Value> {
-            Ok(http
-                .get(url)
-                .bearer_auth(token)
-                .send()?
-                .error_for_status()?
-                .json()?)
-        };
-        let mut user = if self.name == "oidc" {
-            self.claims(&http, field(&tokens, "id_token"))?
-        } else {
-            json!({})
-        };
-        if !self.info.is_empty() {
-            let info = get(&self.info)?;
-            if self.name == "oidc" {
-                anyhow::ensure!(info["sub"] == user["sub"], "identity mismatch")
-            }
-            for (key, value) in info.as_object().into_iter().flatten() {
-                user[key] = value.clone()
-            }
-        }
-        if self.name == "github" && field(&user, "email").is_empty() {
-            let emails = get("https://api.github.com/user/emails")?;
-            if let Some(mail) = emails
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|m| m["primary"] == true && m["verified"] == true)
-            {
-                user["email"] = mail["email"].clone()
-            }
-        }
-        Ok(user)
-    }
+/// Whether anyone the OIDC provider knows gets an account.
+fn creates_users() -> bool {
+    setting("OIDC_AUTO_CREATE_USERS") == "true"
 }
 
-fn role(info: &Value) -> Option<&'static str> {
-    let path = setting("OIDC_ROLE_CLAIM");
-    let map: Value = serde_json::from_str(&setting("OIDC_ROLE_MAP")).ok()?;
-    let claim = path.split('.').fold(info, |v, k| &v[k]);
-    let groups = claim
-        .as_array()
-        .map(|a| a.as_slice())
-        .unwrap_or_else(|| std::slice::from_ref(claim));
-    ["admin", "user", "readonly"].into_iter().find(|role| {
-        groups
-            .iter()
-            .filter_map(Value::as_str)
-            .any(|g| map[g] == *role)
-    })
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
+    text(headers, header::COOKIE)
+        .split(';')
+        .filter_map(|cookie| cookie.trim().split_once('='))
 }
-fn redirect(target: String) -> Response {
-    axum::response::Redirect::to(&target).into_response()
+
+/// The cookies of a request, without the one of a sign-in that was started and not finished.
+pub fn other_cookies(headers: &HeaderMap) -> String {
+    let others = cookies(headers).filter(|(name, _)| *name != pending::COOKIE);
+    others
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
-/// Go's url.QueryEscape.
-fn query_escape(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b' ' => "+".to_owned(),
-            b if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) => (b as char).to_string(),
-            b => format!("%{b:02X}"),
-        })
-        .collect()
-}
-fn failed(c: &Call, reason: &str) -> Response {
-    redirect(format!("{}/login?error={reason}", c.base))
-}
-pub fn browser(app: &App, c: &Call) -> Result<Response> {
-    let start = c.path.starts_with("auth/start/");
-    let name = c.path.rsplit('/').next().unwrap();
-    let fail = || Ok(failed(c, "oauth_failed"));
-    let Some(provider) = app.providers.iter().find(|p| p.name == name) else {
-        return if start {
-            Err(err(400, "Unknown OAuth provider"))
-        } else {
-            fail()
-        };
-    };
-    if start {
-        let state = base64::Engine::encode(
-            &base64::engine::general_purpose::URL_SAFE,
-            (0..4)
-                .flat_map(|_| *Uuid::new_v4().as_bytes())
-                .collect::<Vec<_>>(),
-        );
-        let callback = provider.callback(c);
-        let mut params = [
-            ("client_id", provider.id.as_str()),
-            ("redirect_uri", &callback),
-            ("response_type", "code"),
-            ("scope", &provider.scope),
-            ("state", &state),
-        ];
-        params.sort();
-        let url = format!(
-            "{}{}{}",
-            provider.auth,
-            if provider.auth.contains('?') {
-                '&'
-            } else {
-                '?'
-            },
-            params
-                .iter()
-                .map(|(k, v)| format!("{k}={}", query_escape(v)))
-                .collect::<Vec<_>>()
-                .join("&")
-        );
-        let cookie = pending::start(app, c, name, &url)?;
-        let mut response = axum::response::Redirect::temporary(&url).into_response();
-        response
-            .headers_mut()
-            .insert("set-cookie", cookie.parse().map_err(internal)?);
-        return Ok(response);
-    }
-    let code = get(&c.query, "code");
-    if code.is_empty() {
-        return fail();
-    }
-    let Some(matches) = pending::take(app, c, name, get(&c.query, "state"))? else {
-        return fail();
-    };
-    let mut response = if matches {
-        complete(app, c, provider, code)?
+
+/// What the sign-in page offers.
+fn list(State(app): State<Arc<App>>) -> Json<Value> {
+    let label = setting("OIDC_DISPLAY_NAME");
+    let labels = if label.is_empty() {
+        json!({})
     } else {
-        failed(c, "oauth_failed")
+        json!({"oidc": label})
     };
-    let cookie = pending::cleared(c).parse().map_err(internal)?;
-    response.headers_mut().insert("set-cookie", cookie);
-    Ok(response)
+    let names: Vec<_> = app
+        .providers
+        .iter()
+        .map(|provider| provider.kind.name())
+        .collect();
+    Json(json!({
+        "providers": names,
+        "providerLabels": labels,
+        "passwordLoginEnabled": password::enabled(),
+    }))
 }
-fn complete(app: &App, c: &Call, provider: &Provider, code: &str) -> Result<Response> {
-    let name = provider.name;
-    let fail = || Ok(failed(c, "oauth_failed"));
-    let Ok(info) = provider.exchange(c, code) else {
-        return fail();
-    };
-    let email = field(&info, "email");
-    if email.is_empty() {
-        return Ok(failed(c, "oauth_no_email"));
+
+fn start(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    BaseUrl(base): BaseUrl,
+) -> Result<Response> {
+    let provider = find(&app, &name).ok_or_else(|| err(400, "Unknown OAuth provider"))?;
+    let url = provider.sign_in_url(&base, &auth::opaque(""));
+    let cookie = pending::start(&app, &base, provider.kind, &url)?;
+    with_cookie(Redirect::temporary(url.as_str()), &cookie)
+}
+
+fn find<'a>(app: &'a App, name: &str) -> Option<&'a Provider> {
+    app.providers
+        .iter()
+        .find(|provider| provider.kind.name() == name)
+}
+
+fn with_cookie(redirect: Redirect, cookie: &str) -> Result<Response> {
+    let cookie = HeaderValue::from_str(cookie).map_err(internal)?;
+    Ok(([(header::SET_COOKIE, cookie)], redirect).into_response())
+}
+
+/// Why somebody is back on the sign-in page, which has a text for each.
+enum Refusal {
+    Failed,
+    NoEmail,
+    InviteRequired,
+}
+
+impl Refusal {
+    fn redirect(self, base: &str) -> Redirect {
+        let reason = match self {
+            Self::Failed => "oauth_failed",
+            Self::NoEmail => "oauth_no_email",
+            Self::InviteRequired => "invite_required",
+        };
+        Redirect::to(&format!("{base}/login?error={reason}"))
     }
-    let sub = match &info[if name == "oidc" { "sub" } else { "id" }] {
-        Value::String(s) if !s.is_empty() => s.clone(),
-        Value::Number(n) => n.to_string(),
-        _ => return fail(),
+}
+
+fn callback(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    BaseUrl(base): BaseUrl,
+    headers: HeaderMap,
+    query: Query,
+) -> Result<Response> {
+    let failed = || Refusal::Failed.redirect(&base);
+    let code = query.text("code");
+    let Some(provider) = find(&app, &name).filter(|_| !code.is_empty()) else {
+        return Ok(failed().into_response());
     };
-    let avatar = field(
-        &info,
-        if name == "github" {
-            "avatar_url"
-        } else {
-            "picture"
-        },
-    );
-    let verified = email_verified(name, &info);
-    let auto = name == "oidc" && setting("OIDC_AUTO_CREATE_USERS") == "true";
+    let redirect = match pending::take(&app, &headers, provider.kind, query.text("state"))? {
+        Pending::Missing => return Ok(failed().into_response()),
+        Pending::Foreign => failed(),
+        Pending::Started => complete(&app, provider, &base, code)?,
+    };
+    with_cookie(redirect, &pending::cleared(&base))
+}
+
+fn complete(app: &App, provider: &Provider, base: &str, code: &str) -> Result<Redirect> {
+    let profile = match provider.profile(base, code) {
+        Ok(profile) if profile.email.is_empty() => return Ok(Refusal::NoEmail.redirect(base)),
+        Ok(profile) => profile,
+        Err(error) => {
+            let name = provider.kind.name();
+            monitoring::log(&format!("Signing in through {name} failed: {error:#}"));
+            return Ok(Refusal::Failed.redirect(base));
+        }
+    };
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let existing = tx
-        .query_row(
-            "SELECT id FROM users WHERE oauth_provider=? AND oauth_user_id=?",
-            params![name, sub],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()?;
-    let user = if let Some(id) = existing {
-        id
-    } else if let Some(id) = tx
-        .query_row(
-            "SELECT id FROM users WHERE lower(email)=lower(?)",
-            [email],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()?
-    {
-        tx.execute(
-            "UPDATE users SET oauth_provider=?,oauth_user_id=?,avatar_url=? WHERE id=?",
-            params![name, sub, avatar, id],
-        )?;
-        id
-    } else {
-        if !auto&&!cloud_mode()&&tx.prepare("SELECT 1 FROM organizations")?.exists([])?&&(!verified||!tx.prepare("SELECT 1 FROM invitations WHERE lower(email)=lower(?) AND status='pending' AND expires_at>?")?.exists(params![email,now()])?){return Ok(failed(c,"invite_required"))}
-        let display = ["name", "nickname", "login"]
-            .into_iter()
-            .map(|k| field(&info, k))
-            .find(|x| !x.is_empty())
-            .unwrap_or(email);
-        tx.execute("INSERT INTO users(email,name,password,oauth_provider,oauth_user_id,avatar_url,created_at) VALUES(?,?,'',?,?,?,?)",params![email,display,name,sub,avatar,now()])?;
-        tx.last_insert_rowid()
+    let Some(user) = account(&tx, provider.kind, &profile)? else {
+        return Ok(Refusal::InviteRequired.redirect(base));
     };
-    if verified {
-        tx.execute("UPDATE users SET email_verified_at=? WHERE id=? AND password='' AND lower(email)=lower(?) AND email_verified_at IS NULL",params![now(),user,email])?;
-    }
-    let mut needs = !tx
-        .prepare("SELECT 1 FROM organization_users WHERE user_id=?")?
-        .exists([user])?;
-    let mapped = if name == "oidc" { role(&info) } else { None };
-    if auto && needs && !cloud_mode() {
-        let org = field(&info, &setting("OIDC_ORG_CLAIM"));
-        if let Some(id)=tx.query_row("SELECT id FROM organizations ORDER BY CASE WHEN name=? THEN 0 ELSE 1 END,id LIMIT 1",[org],|r|r.get::<_,i64>(0)).optional()?{
-            tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES(?,?,?,?)",params![user,id,mapped.unwrap_or("user"),now()])?;
-            needs=false;
-        }
-    } else if let Some(role) = mapped {
-        tx.execute(
-            "UPDATE organization_users SET role=? WHERE user_id=? AND role!='owner'",
-            params![role, user],
-        )?;
-    }
-    let email: String = tx.query_row("SELECT email FROM users WHERE id=?", [user], |r| r.get(0))?;
-    let token = auth::issue(app, &tx, user, &email, "", "", "")?;
+    let is_member = join(&tx, provider.kind, &profile, user)?;
+    let email: String = tx.query_row("SELECT email FROM users WHERE id=?", [user], |row| {
+        row.get(0)
+    })?;
+    let token = auth::session_token(app, user, &email)?;
     tx.commit()?;
-    Ok(redirect(format!(
-        "{}/auth/callback#token={}&needsSetup={needs}",
-        c.base,
-        field(&token, "access_token")
+    // The fragment stays in the browser, out of the logs of whatever is in between.
+    Ok(Redirect::to(&format!(
+        "{base}/auth/callback#token={token}&needsSetup={}",
+        !is_member
     )))
 }
 
-pub fn create(app: &App, c: &Call, user: i64) -> Result {
-    let setup = c.path == "auth/finish-setup";
-    let v: Value = parse(&c.body).map_err(|error| {
-        if setup {
-            error
-        } else {
-            err(400, "Organization name is required")
-        }
-    })?;
-    let name = field(&v, if setup { "organizationName" } else { "name" });
-    let timezone = field(&v, "timezone").trim();
-    if setup && (name.is_empty() || timezone.is_empty()) {
-        return Err(invalid());
+/// The account that belongs to a profile, which is created when its owner may have one.
+fn account(tx: &Connection, kind: Kind, profile: &Profile) -> Result<Option<i64>> {
+    let known = tx
+        .query_row(
+            "SELECT id FROM users WHERE oauth_provider=? AND oauth_user_id=?",
+            [kind.name(), &profile.subject],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let user = match known {
+        Some(user) => user,
+        None => match link(tx, kind, profile)? {
+            Some(user) => user,
+            None if may_register(tx, kind, profile)? => create(tx, kind, profile)?,
+            None => return Ok(None),
+        },
+    };
+    if profile.email_verified {
+        // Whoever set a password may not be who owns the address.
+        tx.execute(
+            "UPDATE users SET email_verified_at=?
+             WHERE id=? AND password='' AND lower(email)=lower(?) AND email_verified_at IS NULL",
+            params![now(), user, profile.email],
+        )?;
     }
-    if name.is_empty() {
-        return Err(err(400, "Organization name is required"));
+    Ok(Some(user))
+}
+
+/// Finds the account with the address of a profile, which signs in through the provider from now on.
+fn link(tx: &Connection, kind: Kind, profile: &Profile) -> Result<Option<i64>> {
+    let user: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM users WHERE lower(email)=lower(?)",
+            [&profile.email],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(user) = user {
+        tx.execute(
+            "UPDATE users SET oauth_provider=?,oauth_user_id=?,avatar_url=? WHERE id=?",
+            params![kind.name(), profile.subject, profile.avatar, user],
+        )?;
     }
-    let name = name.trim();
-    if !setup && !(1..=100).contains(&name.chars().count()) {
-        return Err(validation(
-            "Organization name must be between 1 and 100 characters",
-        ));
+    Ok(user)
+}
+
+/// A new user founds an organization or joins one, and an instance of its own has only one to found.
+fn may_register(tx: &Connection, kind: Kind, profile: &Profile) -> Result<bool> {
+    if kind == Kind::Oidc && creates_users() || organizations::may_found(tx)? {
+        return Ok(true);
     }
-    let timezone = if timezone.is_empty() { "UTC" } else { timezone };
-    if !setup && timezone.parse::<chrono_tz::Tz>().is_err() {
-        return Err(validation("Invalid timezone"));
-    }
-    let project = field(&v, "projectName");
-    let framework = field(&v, "framework");
-    if setup && project.is_empty() != framework.is_empty() {
-        return Err(err(
-            400,
-            "projectName and framework must be provided together",
-        ));
-    }
-    let mut db = app.db()?;
-    let tx = db.transaction()?;
-    if !setup {
-        ext::limit_organization(&tx, user)?;
-    }
-    if setup
-        && !tx
-            .prepare("SELECT 1 FROM users WHERE id=?")?
-            .exists([user])?
-    {
-        return Err(err(401, ""));
-    }
-    if setup
+    Ok(profile.email_verified
         && tx
-            .prepare("SELECT 1 FROM organization_users WHERE user_id=?")?
-            .exists([user])?
-    {
-        return Err(err(409, "Setup already complete"));
-    }
-    if !cloud_mode() && tx.prepare("SELECT 1 FROM organizations")?.exists([])? {
-        return Err(if setup {
-            err(
-                409,
-                "An organization already exists. Please ask an admin to invite you.",
-            )
-        } else {
-            validation(
-                "This instance already has an organization. Ask an administrator to invite you to it.",
-            )
-        });
-    }
-    let created_at = Utc::now();
-    let created_at_str = stamp(created_at);
+            .prepare(
+                "SELECT 1 FROM invitations
+                 WHERE lower(email)=lower(?) AND status='pending' AND expires_at>?",
+            )?
+            .exists(params![profile.email, now()])?)
+}
+
+fn create(tx: &Connection, kind: Kind, profile: &Profile) -> Result<i64> {
     tx.execute(
-        "INSERT INTO organizations(name,timezone,created_at) VALUES(?,?,?)",
-        params![name, timezone, created_at_str],
+        "INSERT INTO users(email,name,password,oauth_provider,oauth_user_id,avatar_url,created_at)
+         VALUES(?,?,'',?,?,?,?)",
+        params![
+            profile.email,
+            profile.name,
+            kind.name(),
+            profile.subject,
+            profile.avatar,
+            now()
+        ],
     )?;
-    let id = tx.last_insert_rowid();
-    tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES (?,?,'owner',?)",params![user,id,created_at_str])?;
-    let (user_email, user_name): (String, String) =
-        tx.query_row("SELECT email,name FROM users WHERE id=?", [user], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-    ext::organization_created(
-        &tx,
-        ext::CreatedOrg {
-            id,
-            name: name.into(),
-            timezone: timezone.into(),
-            created_at,
-        },
-        ext::CreatedUser {
-            id: user,
-            email: user_email,
-            name: user_name,
-        },
-        &c.cookies,
-    )?;
-    let mut result = json!({"id":id,"name":name,"role":"owner","timezone":timezone});
-    if setup {
-        if !project.is_empty() {
-            account::insert_project(&tx, id, project, framework, user, 400)?;
-        }
-        result = account::bundle(&tx, user, &c.base)?;
-        let token = auth::issue(app, &tx, user, field(&result["user"], "email"), "", "", "")?;
-        result["token"] = token["access_token"].clone();
-        result["project"] = result["projects"][0].clone();
-        if !project.is_empty() {
-            result["project"]["healthcheckPaths"] = Value::Null;
-            result["project"]["role"] = json!("");
-        }
+    Ok(tx.last_insert_rowid())
+}
+
+/// Gives a user the organization and the role their provider says. Returns whether they are in any.
+fn join(tx: &Connection, kind: Kind, profile: &Profile, user: i64) -> Result<bool> {
+    let is_member = tx
+        .prepare("SELECT 1 FROM organization_users WHERE user_id=?")?
+        .exists([user])?;
+    if kind != Kind::Oidc {
+        return Ok(is_member);
     }
-    tx.commit()?;
-    Ok(result)
+    let role = profile.role();
+    if is_member || !creates_users() || cloud_mode() {
+        if let Some(role) = role {
+            tx.execute(
+                "UPDATE organization_users SET role=? WHERE user_id=? AND role!='owner'",
+                params![role, user],
+            )?;
+        }
+        return Ok(is_member);
+    }
+    let organization: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM organizations ORDER BY CASE WHEN name=? THEN 0 ELSE 1 END,id LIMIT 1",
+            [profile.organization()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(organization) = organization else {
+        return Ok(false);
+    };
+    tx.execute(
+        "INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES(?,?,?,?)",
+        params![user, organization, role.unwrap_or("user"), now()],
+    )?;
+    Ok(true)
 }
 
 #[cfg(test)]
-mod verified_tests {
+mod tests {
     use super::*;
 
     #[test]
-    fn providers_vouch_for_emails_like_go() {
-        assert!(email_verified("github", &json!({})));
-        assert!(email_verified("google", &json!({"verified_email": true})));
-        assert!(email_verified("google", &json!({"email_verified": "TRUE"})));
-        assert!(email_verified("google", &json!({"email_verified": true})));
-        assert!(!email_verified("google", &json!({"email_verified": "yes"})));
-        assert!(email_verified("oidc", &json!({"email_verified": "True"})));
-        assert!(!email_verified("oidc", &json!({"verified_email": true})));
-        assert!(!email_verified("oidc", &json!({})));
+    fn a_pending_sign_in_is_not_among_the_other_cookies() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(other_cookies(&headers), "");
+        let sent = format!("a=1; {}=secret==;b=x=y", pending::COOKIE);
+        headers.insert(header::COOKIE, sent.parse().unwrap());
+        assert_eq!(other_cookies(&headers), "a=1; b=x=y");
+        assert!(cookies(&headers).any(|cookie| cookie == (pending::COOKIE, "secret==")));
     }
 }

@@ -42,7 +42,7 @@ pub struct App {
     pub issue_cooldowns: Mutex<HashMap<(i64, String), Instant>>,
     pub late_events: monitor::events::Late,
     pub histograms: Mutex<metrics::histogram::Cache>,
-    pub rotations: Mutex<HashMap<String, (Instant, Value)>>,
+    pub rotations: oauth::Rotations,
     /// Metric names known to be in the registry, by project.
     pub registered: ingest::Registry,
     pub known: Known,

@@ -32,9 +32,12 @@ pub use connection::{listen, reserve, serve};
 pub use legacy::Call;
 
 use crate::{
+    account,
     app::App,
+    auth, device,
     error::{Result, err},
-    ext, filters, frontend, groups, ingest, mcp, monitor, sdk, symbols,
+    ext, filters, frontend, groups, ingest, invitations, mcp, members, monitor, oauth, recovery,
+    sdk, setup, sso, symbols, tokens,
 };
 use extract::ClientIp;
 
@@ -45,6 +48,16 @@ pub fn router(app: Arc<App>) -> Router {
         .compress_when(SizeAbove::new(1024).and(DefaultPredicate::new()));
     Router::new()
         .merge(legacy::routes())
+        .merge(account::routes())
+        .merge(auth::routes())
+        .merge(device::routes())
+        .merge(invitations::routes())
+        .merge(members::routes())
+        .merge(oauth::routes())
+        .merge(recovery::routes())
+        .merge(setup::routes())
+        .merge(sso::routes())
+        .merge(tokens::routes())
         .merge(filters::routes())
         .merge(groups::routes())
         .merge(ingest::routes())

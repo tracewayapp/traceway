@@ -35,6 +35,7 @@ mod gobind;
 mod groups;
 mod http;
 mod ingest;
+mod invitations;
 mod issues;
 mod json;
 mod logs;

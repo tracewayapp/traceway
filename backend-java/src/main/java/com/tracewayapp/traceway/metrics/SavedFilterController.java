@@ -60,9 +60,6 @@ public final class SavedFilterController {
 
     public void create(Ctx c) {
         CreateRequest req = Bodies.bind(c, CreateRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         requirePage(req.page, 422);
         String name = validName(req.name);
         String query = canonicalQuery(req.page, req.query);
@@ -81,9 +78,6 @@ public final class SavedFilterController {
     public void update(Ctx c) {
         int id = id(c);
         UpdateRequest req = Bodies.bind(c, UpdateRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         SavedFilter filter = find(c, id);
         String name = filter.name();
         if (req.name != null) {

@@ -6,7 +6,7 @@ import com.tracewayapp.traceway.auth.BearerIdentity;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.binding.Binder;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.ingest.IngestPermission;
 import com.tracewayapp.traceway.ingest.IngestPermissions;
 import com.tracewayapp.traceway.json.GoJson;
@@ -122,27 +122,20 @@ final class SdkConfigController {
 
     void listRules(Ctx c) {
         Project project = project(c);
-        if (project == null) {
-            return;
-        }
         List<SdkConfigRule> rules = sdkConfigRepository.listRules(Db.tx(c), project.id());
         c.json(200, GoJson.h("data", rules, "heartbeatIntervalSeconds", heartbeatSeconds));
     }
 
     void createRule(Ctx c) throws Exception {
         Project project = project(c);
-        RuleRequest request = project == null ? null : bind(c, RuleRequest.class);
-        CanonicalRule rule = request == null ? null : canonical(c, request);
-        if (rule == null) {
-            return;
-        }
+        RuleRequest request = Bodies.bind(c, RuleRequest.class, "Invalid request body");
+        CanonicalRule rule = canonical(c, request);
         Handle tx = Db.tx(c);
         SdkConfigRepository repository = sdkConfigRepository;
         repository.lockProject(tx, project.id());
         List<SdkConfigRule> existing = repository.listRules(tx, project.id());
         if (existing.size() >= MAX_RULES) {
-            c.json(422, GoJson.error("a project can have at most " + MAX_RULES + " rules"));
-            return;
+            throw HttpException.invalid("a project can have at most " + MAX_RULES + " rules");
         }
         int position = existing.isEmpty() ? 0 : existing.getLast().position() + 1;
         Instant now = timestamp();
@@ -154,23 +147,17 @@ final class SdkConfigController {
 
     void updateRule(Ctx c) throws Exception {
         Project project = project(c);
-        Long id = project == null ? null : ruleId(c);
-        RuleRequest request = id == null ? null : bind(c, RuleRequest.class);
-        CanonicalRule change = request == null ? null : canonical(c, request);
-        if (change == null) {
-            return;
-        }
+        long id = ruleId(c);
+        RuleRequest request = Bodies.bind(c, RuleRequest.class, "Invalid request body");
+        CanonicalRule change = canonical(c, request);
         Handle tx = Db.tx(c);
         SdkConfigRepository repository = sdkConfigRepository;
         repository.lockProject(tx, project.id());
         SdkConfigRule rule = repository.findRule(tx, project.id(), id).orElse(null);
         if (rule == null) {
-            c.json(404, GoJson.error("Rule not found"));
-            return;
+            throw HttpException.notFound("Rule not found");
         }
-        if (!isBasedOn(c, request.expectedUpdatedAt, rule)) {
-            return;
-        }
+        requireBasedOn(c, request.expectedUpdatedAt, rule);
         SdkConfigRule updated = new SdkConfigRule(rule.id(), rule.projectId(), change.name, rule.position(),
                 Objects.requireNonNullElse(request.enabled, rule.enabled()), change.conditions, change.settings,
                 rule.createdBy(), rule.createdAt(), timestamp());
@@ -180,39 +167,31 @@ final class SdkConfigController {
     }
 
     /** Refuses an edit made from another version of the rule than the stored one; an agent has to name its version. */
-    private static boolean isBasedOn(Ctx c, String expectedUpdatedAt, SdkConfigRule rule) {
+    private static void requireBasedOn(Ctx c, String expectedUpdatedAt, SdkConfigRule rule) {
         if (expectedUpdatedAt.isEmpty()) {
             BearerIdentity identity = AuthContext.identity(c);
             if (identity != null && identity.isAgent()) {
-                c.json(422, GoJson.error("expectedUpdatedAt is required for agent updates; use updatedAt from the rule list"));
-                return false;
+                throw HttpException.invalid("expectedUpdatedAt is required for agent updates; use updatedAt from the rule list");
             }
-            return true;
+            return;
         }
         Instant expected;
         try {
             expected = GoJson.parseTime(expectedUpdatedAt).toInstant();
         } catch (IllegalArgumentException e) {
-            c.json(422, GoJson.error("expectedUpdatedAt must be an RFC3339 timestamp"));
-            return false;
+            throw HttpException.invalid("expectedUpdatedAt must be an RFC3339 timestamp");
         }
         if (!rule.updatedAt().equals(expected)) {
-            c.json(409, GoJson.error("Rule changed since it was read; list rules again and reapply the change"));
-            return false;
+            throw HttpException.conflict("Rule changed since it was read; list rules again and reapply the change");
         }
-        return true;
     }
 
     void deleteRule(Ctx c) {
         Project project = project(c);
-        Long id = project == null ? null : ruleId(c);
-        if (id == null) {
-            return;
-        }
+        long id = ruleId(c);
         Handle tx = Db.tx(c);
         if (sdkConfigRepository.findRule(tx, project.id(), id).isEmpty()) {
-            c.json(404, GoJson.error("Rule not found"));
-            return;
+            throw HttpException.notFound("Rule not found");
         }
         sdkConfigRepository.deleteRule(tx, project.id(), id);
         invalidateOnCommit(c, project.id());
@@ -221,18 +200,14 @@ final class SdkConfigController {
 
     void reorderRules(Ctx c) throws Exception {
         Project project = project(c);
-        ReorderRequest request = project == null ? null : bind(c, ReorderRequest.class);
-        if (request == null) {
-            return;
-        }
+        ReorderRequest request = Bodies.bind(c, ReorderRequest.class, "Invalid request body");
         Handle tx = Db.tx(c);
         SdkConfigRepository repository = sdkConfigRepository;
         repository.lockProject(tx, project.id());
         List<Long> ids = Objects.requireNonNullElse(request.ids, List.of());
         Set<Long> known = repository.listRules(tx, project.id()).stream().map(SdkConfigRule::id).collect(Collectors.toSet());
         if (ids.size() != known.size() || !new HashSet<>(ids).equals(known)) {
-            c.json(422, GoJson.error("ids must list every rule of the project exactly once"));
-            return;
+            throw HttpException.invalid("ids must list every rule of the project exactly once");
         }
         repository.setPositions(tx, project.id(), ids);
         invalidateOnCommit(c, project.id());
@@ -242,17 +217,13 @@ final class SdkConfigController {
     /** Shows the document a client with these attributes gets. It reads the database, so it reflects the last save. */
     void preview(Ctx c) throws Exception {
         Project project = project(c);
-        PreviewRequest request = project == null ? null : bind(c, PreviewRequest.class);
-        if (request == null) {
-            return;
-        }
+        PreviewRequest request = Bodies.bind(c, PreviewRequest.class, "Invalid request body");
         Map<String, String> attributes = new HashMap<>(Objects.requireNonNullElse(request.attributes, Map.of()));
         UUID instance = Uuids.NIL;
         if (!request.instanceUid.isEmpty()) {
             instance = Uuids.parse(request.instanceUid);
             if (instance == null) {
-                c.json(422, GoJson.error("instanceUid must be a UUID"));
-                return;
+                throw HttpException.invalid("instanceUid must be a UUID");
             }
             if (Objects.requireNonNullElse(attributes.get(INSTANCE_ID), "").isEmpty()) {
                 attributes.put(INSTANCE_ID, request.instanceUid);
@@ -281,9 +252,6 @@ final class SdkConfigController {
 
     void listCaptures(Ctx c) {
         Project project = project(c);
-        if (project == null) {
-            return;
-        }
         List<SdkCapture> captures = sdkConfigRepository.listCaptures(Db.tx(c), project.id(), CAPTURE_LIST_LIMIT);
         Instant now = Instant.now();
         c.json(200, GoJson.h("data", captures.stream().map(capture -> CaptureView.of(capture, now)).toList(),
@@ -292,34 +260,27 @@ final class SdkConfigController {
 
     void createCapture(Ctx c) throws Exception {
         Project project = project(c);
-        CaptureRequest request = project == null ? null : bind(c, CaptureRequest.class);
-        if (request == null) {
-            return;
-        }
+        CaptureRequest request = Bodies.bind(c, CaptureRequest.class, "Invalid request body");
         CaptureTarget target = Objects.requireNonNullElse(request.target, CaptureTarget.NONE);
         String key = target.attribute();
         String value = GoStrings.trimSpace(target.value);
         if (key.isEmpty() || value.isEmpty() || GoStrings.utf8Length(key) > MAX_TARGET_KEY_BYTES
                 || GoStrings.utf8Length(value) > MAX_TARGET_VALUE_BYTES) {
-            c.json(422, GoJson.error("target needs a kind (instance, user, session or attribute with a key) and a value"));
-            return;
+            throw HttpException.invalid("target needs a kind (instance, user, session or attribute with a key) and a value");
         }
         if (request.durationMinutes < 1 || request.durationMinutes > MAX_CAPTURE_MINUTES) {
-            c.json(422, GoJson.error("durationMinutes must be between 1 and " + MAX_CAPTURE_MINUTES));
-            return;
+            throw HttpException.invalid("durationMinutes must be between 1 and " + MAX_CAPTURE_MINUTES);
         }
         double lookback = Objects.requireNonNullElse(request.lookbackSeconds, DEFAULT_LOOKBACK_SECONDS);
         if (lookback < 0 || lookback > MAX_LOOKBACK_SECONDS) {
-            c.json(422, GoJson.error("lookbackSeconds must be between 0 and " + MAX_LOOKBACK_SECONDS));
-            return;
+            throw HttpException.invalid("lookbackSeconds must be between 0 and " + MAX_LOOKBACK_SECONDS);
         }
         Handle tx = Db.tx(c);
         SdkConfigRepository repository = sdkConfigRepository;
         repository.lockProject(tx, project.id());
         Instant now = Instant.now();
         if (repository.listActiveCaptures(tx, project.id(), now).size() >= MAX_ACTIVE_CAPTURES) {
-            c.json(422, GoJson.error("a project can have at most " + MAX_ACTIVE_CAPTURES + " active captures"));
-            return;
+            throw HttpException.invalid("a project can have at most " + MAX_ACTIVE_CAPTURES + " active captures");
         }
         String label = GoStrings.trimSpace(request.label);
         SdkCapture capture = new SdkCapture(null, null, null, Uuids.timeOrdered(), project.id(),
@@ -334,13 +295,9 @@ final class SdkConfigController {
 
     void cancelCapture(Ctx c) {
         Project project = project(c);
-        if (project == null) {
-            return;
-        }
         UUID id = Uuids.parse(c.param("id"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid capture id"));
-            return;
+            throw HttpException.badRequest("Invalid capture id");
         }
         sdkConfigRepository.cancelCapture(Db.tx(c), project.id(), id, Instant.now());
         invalidateOnCommit(c, project.id());
@@ -353,37 +310,25 @@ final class SdkConfigController {
     private Project project(Ctx c) {
         Project project = projectRepository.findById(Db.tx(c), AuthContext.projectId(c)).orElse(null);
         if (project == null || !SdkFrameworks.supportsRemoteConfig(project.framework())) {
-            c.json(403, GoJson.error("Remote SDK configuration is only available for browser, Flutter, iOS, Android and React Native projects"));
-            return null;
+            throw HttpException.forbidden("Remote SDK configuration is only available for browser, Flutter, iOS, Android and React Native projects");
         }
         return project;
     }
 
     /** The decoded body, or null once the request is answered. */
-    private static <T> T bind(Ctx c, Class<T> type) {
-        try {
-            return c.bindJson(type);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return null;
-        }
-    }
-
     private static CanonicalRule canonical(Ctx c, RuleRequest request) {
         try {
             return CanonicalRule.of(request);
         } catch (InvalidDocumentException e) {
-            c.json(422, GoJson.error(e.getMessage()));
-            return null;
+            throw HttpException.invalid(e.getMessage());
         }
     }
 
-    private static Long ruleId(Ctx c) {
+    private static long ruleId(Ctx c) {
         try {
             return Long.parseLong(c.param("id"));
         } catch (NumberFormatException e) {
-            c.json(400, GoJson.error("Invalid rule id"));
-            return null;
+            throw HttpException.badRequest("Invalid rule id");
         }
     }
 

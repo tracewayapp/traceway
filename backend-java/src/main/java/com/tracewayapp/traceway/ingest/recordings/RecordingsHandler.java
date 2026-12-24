@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.ingest.recordings;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.ingest.IngestBody;
@@ -11,7 +12,6 @@ import com.tracewayapp.traceway.ingest.IngestPermission;
 import com.tracewayapp.traceway.ingest.IngestPermissions;
 import com.tracewayapp.traceway.ingest.ReportEvent;
 import com.tracewayapp.traceway.ingest.ReportHooks;
-import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.symbolication.Symbolicator;
@@ -64,8 +64,7 @@ public final class RecordingsHandler implements Handler {
         }
         int count = request.segments() == null ? 0 : request.segments().size();
         if (count == 0 || count > MAX_SEGMENTS) {
-            c.json(400, GoJson.error("segments must hold between 1 and 100 recording segments"));
-            return;
+            throw HttpException.badRequest("segments must hold between 1 and 100 recording segments");
         }
         IngestPermission permission = ingestPermissions.of(project);
         if (permission.replay()) {

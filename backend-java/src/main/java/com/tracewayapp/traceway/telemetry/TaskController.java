@@ -1,9 +1,10 @@
 package com.tracewayapp.traceway.telemetry;
 
+import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.telemetry.model.Task;
 import com.tracewayapp.traceway.telemetry.read.ExceptionReads;
@@ -64,10 +65,7 @@ final class TaskController {
                   @OmitEmpty OccurrenceErrors.ThrownException exception, List<OccurrenceErrors.Message> messages) {}
 
     void list(Ctx c) {
-        TaskSearchRequest request = Requests.bind(c, TaskSearchRequest.class);
-        if (request == null) {
-            return;
-        }
+        TaskSearchRequest request = Bodies.bind(c, TaskSearchRequest.class);
         Page.Request page = Requests.page(request.pagination);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         c.json(200, Requests.answer(Failed.within("loading tasks", "error loading tasks",
@@ -75,10 +73,7 @@ final class TaskController {
     }
 
     void grouped(Ctx c) {
-        TaskSearchRequest request = Requests.bind(c, TaskSearchRequest.class);
-        if (request == null) {
-            return;
-        }
+        TaskSearchRequest request = Bodies.bind(c, TaskSearchRequest.class);
         Page.Request page = Requests.page(request.pagination);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         c.json(200, Requests.answer(Failed.within("loading grouped tasks", "error loading stats by name",
@@ -88,10 +83,7 @@ final class TaskController {
 
     void ofTask(Ctx c) {
         String task = Requests.requiredName(c, "task");
-        TaskInstancesRequest request = task == null ? null : Requests.bind(c, TaskInstancesRequest.class);
-        if (request == null) {
-            return;
-        }
+        TaskInstancesRequest request = Bodies.bind(c, TaskInstancesRequest.class);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         Page.Request page = Requests.page(request.pagination);
         Page<Task> found = Failed.within("loading task instances", "error loading tasks by name",
@@ -110,14 +102,12 @@ final class TaskController {
         UUID projectId = AuthContext.projectId(c);
         UUID id = Uuids.parse(c.param("taskId"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid taskId"));
-            return;
+            throw HttpException.badRequest("Invalid taskId");
         }
         Optional<Task> found = Failed.within("loading task", "error loading task",
                 () -> Requests.findNear(c, at -> taskReads.find(projectId, id, at)));
         if (found.isEmpty()) {
-            c.json(404, GoJson.error("Task not found"));
-            return;
+            throw HttpException.notFound("Task not found");
         }
         Task task = found.get();
         SpanLookup lookup = SpanLookup.under(projectId, task.traceId(), task.spanId(), task.recordedAt());

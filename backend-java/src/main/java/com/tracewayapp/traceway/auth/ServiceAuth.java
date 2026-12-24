@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.auth;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
@@ -27,13 +28,11 @@ public final class ServiceAuth {
     public void requireIngestToken(Ctx c) throws Exception {
         String header = c.header("Authorization");
         if (!header.startsWith("Bearer ")) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         Project p = projectCache.getByToken(header.substring(7));
         if (p == null) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         c.set(AuthContext.PROJECT, p);
         c.set(AuthContext.PROJECT_ID, p.id());
@@ -48,13 +47,11 @@ public final class ServiceAuth {
     public void requireUploadToken(Ctx c) throws Exception {
         String header = c.header("Authorization");
         if (!header.startsWith("Bearer ")) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         Project p = projectCache.getBySourceMapToken(header.substring(7));
         if (p == null) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         c.set(AuthContext.PROJECT, p);
         c.set(AuthContext.PROJECT_ID, p.id());

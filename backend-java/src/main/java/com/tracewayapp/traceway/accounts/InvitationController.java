@@ -13,7 +13,7 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.email.EmailService;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.binding.Binder;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Email;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.OneOf;
@@ -78,33 +78,23 @@ public final class InvitationController {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         int userId = AuthContext.userId(c);
-        InviteUserRequest request;
-        try {
-            request = c.bindJson(InviteUserRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        InviteUserRequest request = Bodies.bind(c, InviteUserRequest.class, "Invalid request body");
         if (organizationRepository.isUserMemberByEmail(tx, organizationId, request.email())) {
-            c.json(409, GoJson.error("User is already a member of this organization"));
-            return;
+            throw HttpException.conflict("User is already a member of this organization");
         }
         if (invitationRepository.hasPendingInvitation(tx, request.email(), organizationId)) {
-            c.json(409, GoJson.error("User already has a pending invitation"));
-            return;
+            throw HttpException.conflict("User already has a pending invitation");
         }
         int total = organizationRepository.countMembers(tx, organizationId)
                 + invitationRepository.findByOrganization(tx, organizationId).size();
         if (total >= MAX_MEMBERS_PER_ORG) {
-            c.json(409, GoJson.error("Organization has reached the maximum number of members"));
-            return;
+            throw HttpException.conflict("Organization has reached the maximum number of members");
         }
         if (accountHooks.memberLimit != null) {
             try {
                 accountHooks.memberLimit.check(tx, organizationId);
             } catch (ProjectHooks.LimitExceededException e) {
-                c.json(422, GoJson.error(e.getMessage()));
-                return;
+                throw HttpException.invalid(e.getMessage());
             }
         }
         User inviter = userRepository.findById(tx, userId).orElse(null);
@@ -159,21 +149,17 @@ public final class InvitationController {
         int organizationId = AuthContext.organizationId(c);
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid invitation ID"));
-            return;
+            throw HttpException.badRequest("Invalid invitation ID");
         }
         Invitation invitation = invitationRepository.findById(tx, id).orElse(null);
         if (invitation == null) {
-            c.json(404, GoJson.error("Invitation not found"));
-            return;
+            throw HttpException.notFound("Invitation not found");
         }
         if (invitation.organizationId() != organizationId) {
-            c.json(403, GoJson.error("Access denied"));
-            return;
+            throw HttpException.forbidden("Access denied");
         }
         if (!invitationRepository.deletePending(tx, id)) {
-            c.json(409, GoJson.error("The invitation has already been accepted. Remove the member instead."));
-            return;
+            throw HttpException.conflict("The invitation has already been accepted. Remove the member instead.");
         }
         c.json(200, GoJson.h("message", "Invitation revoked"));
     }
@@ -202,13 +188,11 @@ public final class InvitationController {
                     userRepository.emailExists(tx, inv.email()));
         });
         if (info == null) {
-            c.json(404, GoJson.error("Invitation not found"));
-            return;
+            throw HttpException.notFound("Invitation not found");
         }
         String gone = unusable(info.invitation());
         if (gone != null) {
-            c.json(410, GoJson.error(gone));
-            return;
+            throw new HttpException(410, gone);
         }
         c.json(200, new InvitationInfoResponse(info.invitation().email(), info.org().name(), info.inviter().name(),
                 info.exists(), info.invitation().role()));
@@ -217,26 +201,17 @@ public final class InvitationController {
     public void acceptInvitation(Ctx c) {
         Handle tx = Db.tx(c);
         String token = c.param("token");
-        AcceptInvitationRequest request;
-        try {
-            request = c.bindJson(AcceptInvitationRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        AcceptInvitationRequest request = Bodies.bind(c, AcceptInvitationRequest.class, "Invalid request body");
         Invitation invitation = invitationRepository.findByToken(tx, token).orElse(null);
         if (invitation == null) {
-            c.json(404, GoJson.error("Invitation not found"));
-            return;
+            throw HttpException.notFound("Invitation not found");
         }
         String gone = unusable(invitation);
         if (gone != null) {
-            c.json(410, GoJson.error(gone));
-            return;
+            throw new HttpException(410, gone);
         }
         if (userRepository.findByEmail(tx, invitation.email()).isPresent()) {
-            c.json(409, GoJson.error("User already exists. Please log in and accept the invitation."));
-            return;
+            throw HttpException.conflict("User already exists. Please log in and accept the invitation.");
         }
         String hashed;
         try {
@@ -247,9 +222,7 @@ public final class InvitationController {
         }
         User user = userRepository.create(tx, invitation.email(), request.name(), hashed);
         userRepository.markEmailVerified(tx, user.id(), invitation.email());
-        if (!join(c, tx, invitation, user.id())) {
-            return;
-        }
+        join(c, tx, invitation, user.id());
         String jwt = this.jwt.generateToken(user.id(), user.email());
         var projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, user.id()));
         c.json(201, new LoginResponse(jwt, "", 0, user.toResponse(), projects, null));
@@ -262,37 +235,29 @@ public final class InvitationController {
         String email = AuthContext.userEmail(c);
         Invitation invitation = invitationRepository.findByToken(tx, token).orElse(null);
         if (invitation == null) {
-            c.json(404, GoJson.error("Invitation not found"));
-            return;
+            throw HttpException.notFound("Invitation not found");
         }
         String gone = unusable(invitation);
         if (gone != null) {
-            c.json(410, GoJson.error(gone));
-            return;
+            throw new HttpException(410, gone);
         }
         if (!email.equals(invitation.email())) {
-            c.json(403, GoJson.error("This invitation was sent to a different email address. Please log in before trying to Accept the invitation."));
-            return;
+            throw HttpException.forbidden("This invitation was sent to a different email address. Please log in before trying to Accept the invitation.");
         }
-        if (!join(c, tx, invitation, userId)) {
-            return;
-        }
+        join(c, tx, invitation, userId);
         var projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, userId));
         c.json(200, GoJson.h("message", "You have joined the organization", "projects", projects));
     }
 
     /** {@code joinInvitedOrganization}: false when it answered. */
-    private boolean join(Ctx c, Handle tx, Invitation invitation, int userId) {
+    private void join(Ctx c, Handle tx, Invitation invitation, int userId) {
         if (organizationRepository.isUserMember(tx, invitation.organizationId(), userId)) {
-            c.json(409, GoJson.error("You are already a member of this organization"));
-            return false;
+            throw HttpException.conflict("You are already a member of this organization");
         }
         organizationRepository.addUser(tx, invitation.organizationId(), userId, invitation.role());
         if (!invitationRepository.markAccepted(tx, invitation.id())) {
-            c.json(410, GoJson.error("Invitation has already been used or revoked"));
-            return false;
+            throw new HttpException(410, "Invitation has already been used or revoked");
         }
-        return true;
     }
 
     private boolean canCreateOrganization(Handle tx) {
@@ -303,8 +268,7 @@ public final class InvitationController {
         Handle tx = Db.tx(c);
         User user = userRepository.findById(tx, AuthContext.userId(c)).orElse(null);
         if (user == null) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         boolean canCreate = canCreateOrganization(tx);
         List<PendingInvitation> invitations = new ArrayList<>();
@@ -324,27 +288,21 @@ public final class InvitationController {
         int userId = AuthContext.userId(c);
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid invitation ID"));
-            return;
+            throw HttpException.badRequest("Invalid invitation ID");
         }
         User user = userRepository.findById(tx, userId).orElse(null);
         if (user == null) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         Invitation invitation = invitationRepository.findById(tx, id).orElse(null);
         if (invitation == null || !invitation.email().equalsIgnoreCase(user.email()) || user.emailVerifiedAt() == null) {
-            c.json(404, GoJson.error("Invitation not found"));
-            return;
+            throw HttpException.notFound("Invitation not found");
         }
         String gone = unusable(invitation);
         if (gone != null) {
-            c.json(410, GoJson.error(gone));
-            return;
+            throw new HttpException(410, gone);
         }
-        if (!join(c, tx, invitation, userId)) {
-            return;
-        }
+        join(c, tx, invitation, userId);
         var projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, userId));
         var organizations = organizationRepository.findByUserIdWithRoles(tx, userId);
         c.json(200, GoJson.h("organizationId", invitation.organizationId(), "organizations", organizations, "projects", projects));

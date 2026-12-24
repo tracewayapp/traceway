@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.accounts.OrganizationRepository;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.util.GoFormat;
 import jakarta.inject.Inject;
@@ -39,8 +40,7 @@ public final class AgentGate {
     void authorize(Ctx c, BearerIdentity identity) throws Exception {
         AgentRoutes.Access access = AgentRoutes.access(c.method(), c.fullPath());
         if (access == null) {
-            c.abortWithStatusJson(403, GoJson.error(FORBIDDEN));
-            return;
+            throw HttpException.forbidden(FORBIDDEN);
         }
         if (access == AgentRoutes.Access.READ) {
             c.next();
@@ -48,13 +48,11 @@ public final class AgentGate {
         }
         if (!Scopes.WRITE.equals(identity.scope())) {
             c.header("WWW-Authenticate", "Bearer error=\"insufficient_scope\", scope=\"" + Scopes.WRITE + "\"");
-            c.abortWithStatusJson(403, GoJson.error(WRITE_SCOPE));
-            return;
+            throw HttpException.forbidden(WRITE_SCOPE);
         }
         UUID projectId = AuthContext.extractProjectId(c);
         if (projectId == null) {
-            c.abortWithStatusJson(400, GoJson.error("projectId is required"));
-            return;
+            throw HttpException.badRequest("projectId is required");
         }
         Optional<OrganizationRepository.AgentWritePolicy> policy;
         try {
@@ -64,8 +62,7 @@ public final class AgentGate {
             return;
         }
         if (policy.isEmpty()) {
-            c.abortWithStatusJson(403, GoJson.error("You do not have access to this project"));
-            return;
+            throw HttpException.forbidden("You do not have access to this project");
         }
         int organizationId = policy.get().organizationId();
         String org = c.param("organizationId");

@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.auth;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.accounts.Models.ActivePat;
 import com.tracewayapp.traceway.accounts.PersonalAccessTokenRepository;
 import com.tracewayapp.traceway.config.Log;
@@ -41,8 +42,7 @@ public final class AppAuth {
         c.limitBody(Bodies.MAX_TRANSACTIONAL_BODY_BYTES);
         String header = c.header("Authorization");
         if (!header.startsWith("Bearer ")) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         BearerIdentity identity;
         try {
@@ -52,8 +52,7 @@ public final class AppAuth {
             return;
         }
         if (identity == null) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         c.set(AuthContext.USER_ID, identity.userId());
         c.set(AuthContext.USER_EMAIL, identity.email());

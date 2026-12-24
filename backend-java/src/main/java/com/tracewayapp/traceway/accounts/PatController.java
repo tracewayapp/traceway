@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.auth.BearerIdentity;
 import com.tracewayapp.traceway.auth.Scopes;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.binding.Binder;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import jakarta.inject.Inject;
@@ -44,40 +44,28 @@ public final class PatController {
 
     public void create(Ctx c) {
         int userId = AuthContext.userId(c);
-        CreatePatRequest req;
-        try {
-            req = c.bindJson(CreatePatRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        CreatePatRequest req = Bodies.bind(c, CreatePatRequest.class, "Invalid request body");
         String name = req.name().strip();
         if (name.isEmpty()) {
-            c.json(422, GoJson.error("Name is required"));
-            return;
+            throw HttpException.invalid("Name is required");
         }
         if (name.codePointCount(0, name.length()) > 100) {
-            c.json(422, GoJson.error("Name must be 100 characters or fewer"));
-            return;
+            throw HttpException.invalid("Name must be 100 characters or fewer");
         }
         Integer days = req.expiresInDays();
         if (days != null && (days < 1 || days > 3650)) {
-            c.json(422, GoJson.error("Expiry must be between 1 and 3650 days"));
-            return;
+            throw HttpException.invalid("Expiry must be between 1 and 3650 days");
         }
         String scope = parseScope(req.scope());
         if (scope == null) {
-            c.json(422, GoJson.error("Access must be read or write"));
-            return;
+            throw HttpException.invalid("Access must be read or write");
         }
         BearerIdentity identity = AuthContext.identity(c);
         if (scope.equals(Scopes.WRITE) && identity != null && identity.isAgent()) {
-            c.json(403, GoJson.error("The CLI, MCP clients and personal access tokens can create read tokens only. Create a write token in the dashboard under Account > Personal Access Tokens."));
-            return;
+            throw HttpException.forbidden("The CLI, MCP clients and personal access tokens can create read tokens only. Create a write token in the dashboard under Account > Personal Access Tokens.");
         }
         if (scope.equals(Scopes.WRITE) && (days == null || days > MAX_WRITE_PAT_DAYS)) {
-            c.json(422, GoJson.error("Write tokens must expire within 90 days"));
-            return;
+            throw HttpException.invalid("Write tokens must expire within 90 days");
         }
         String token = AuthTokens.newPat(scope);
         String id = UUID.randomUUID().toString();
@@ -95,8 +83,7 @@ public final class PatController {
     public void revoke(Ctx c) {
         int rows = personalAccessTokenRepository.revoke(Db.tx(c), c.param("id"), AuthContext.userId(c));
         if (rows == 0) {
-            c.json(404, GoJson.error("not_found"));
-            return;
+            throw HttpException.notFound("not_found");
         }
         c.json(200, GoJson.h("status", "revoked"));
     }

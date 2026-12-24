@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.oncall;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.OncallModels.UserContactMethod;
@@ -45,14 +45,10 @@ final class UserNotificationRuleController {
     /** Replaces both chains; a step's position is its place in the list. */
     void put(Ctx c) {
         Chains request = Bodies.bind(c, Chains.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
         List<Step> high = OncallModels.nz(request.high);
         List<Step> low = OncallModels.nz(request.low);
         if (high.size() > MAX_STEPS || low.size() > MAX_STEPS) {
-            c.json(422, GoJson.error("A chain can have at most 10 steps."));
-            return;
+            throw HttpException.invalid("A chain can have at most 10 steps.");
         }
         Handle tx = Db.tx(c);
         int userId = AuthContext.userId(c);
@@ -63,8 +59,7 @@ final class UserNotificationRuleController {
             addChain(rules, userId, OncallModels.HIGH, high, methods);
             addChain(rules, userId, OncallModels.LOW, low, methods);
         } catch (InvalidException e) {
-            c.json(422, GoJson.error(e.getMessage()));
-            return;
+            throw HttpException.invalid(e.getMessage());
         }
         contactMethodRepository.replaceRules(tx, userId, rules);
         get(c);

@@ -7,7 +7,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.binding.Binder;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.OneOf;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
@@ -83,8 +83,7 @@ public final class OrganizationController {
             return m;
         });
         if (out == null) {
-            c.json(404, GoJson.error("Organization not found"));
-            return;
+            throw HttpException.notFound("Organization not found");
         }
         var node = GoJson.object();
         out.forEach((k, v) -> node.set(k, GoJson.MAPPER.valueToTree(v)));
@@ -93,16 +92,9 @@ public final class OrganizationController {
 
     public void updateAgentAccess(Ctx c) {
         int organizationId = AuthContext.organizationId(c);
-        UpdateAgentAccessRequest req;
-        try {
-            req = c.bindJson(UpdateAgentAccessRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request");
-            return;
-        }
+        UpdateAgentAccessRequest req = Bodies.bind(c, UpdateAgentAccessRequest.class, "Invalid request");
         if (req.agentWriteEnabled() == null) {
-            c.json(422, GoJson.error("agentWriteEnabled is required"));
-            return;
+            throw HttpException.invalid("agentWriteEnabled is required");
         }
         organizationRepository.setAgentWriteEnabled(Db.tx(c), organizationId, req.agentWriteEnabled());
         c.json(200, GoJson.h("agentWriteEnabled", req.agentWriteEnabled()));
@@ -122,34 +114,20 @@ public final class OrganizationController {
 
     public void updateSettings(Ctx c) {
         int organizationId = AuthContext.organizationId(c);
-        UpdateSettingsRequest req;
-        try {
-            req = c.bindJson(UpdateSettingsRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request");
-            return;
-        }
+        UpdateSettingsRequest req = Bodies.bind(c, UpdateSettingsRequest.class, "Invalid request");
         if (GoTime.loadLocation(req.timezone()) == null) {
-            c.json(400, GoJson.error("Invalid timezone"));
-            return;
+            throw HttpException.badRequest("Invalid timezone");
         }
         organizationRepository.updateTimezone(Db.tx(c), organizationId, req.timezone());
         c.json(200, GoJson.h("timezone", req.timezone()));
     }
 
     public void create(Ctx c) throws Exception {
-        CreateOrganizationRequest request;
-        try {
-            request = c.bindJson(CreateOrganizationRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Organization name is required");
-            return;
-        }
+        CreateOrganizationRequest request = Bodies.bind(c, CreateOrganizationRequest.class, "Organization name is required");
         String name = request.name().strip();
         int n = name.codePointCount(0, name.length());
         if (n < 1 || n > 100) {
-            c.json(422, GoJson.error("Organization name must be between 1 and 100 characters"));
-            return;
+            throw HttpException.invalid("Organization name must be between 1 and 100 characters");
         }
         String timezone = request.timezone().strip();
         if (timezone.isEmpty()) {
@@ -157,21 +135,18 @@ public final class OrganizationController {
         }
         String problem = GoTime.timezoneProblem(timezone);
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return;
+            throw HttpException.invalid(problem);
         }
         int userId = AuthContext.userId(c);
         Handle tx = Db.tx(c);
         if (!config.cloudMode() && organizationRepository.hasOrganizations(tx)) {
-            c.json(422, GoJson.error("This instance already has an organization. Ask an administrator to invite you to it."));
-            return;
+            throw HttpException.invalid("This instance already has an organization. Ask an administrator to invite you to it.");
         }
         if (accountHooks.organizationLimit != null) {
             try {
                 accountHooks.organizationLimit.check(tx, userId);
             } catch (ProjectHooks.LimitExceededException e) {
-                c.json(422, GoJson.error(e.getMessage()));
-                return;
+                throw HttpException.invalid(e.getMessage());
             }
         }
         User user = userRepository.findById(tx, userId).orElse(null);
@@ -194,36 +169,24 @@ public final class OrganizationController {
         String currentRole = AuthContext.userOrgRole(c);
         Integer target = GoFormat.atoi(c.param("userId"));
         if (target == null) {
-            c.json(400, GoJson.error("Invalid user ID"));
-            return;
+            throw HttpException.badRequest("Invalid user ID");
         }
-        UpdateMemberRoleRequest request;
-        try {
-            request = c.bindJson(UpdateMemberRoleRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        UpdateMemberRoleRequest request = Bodies.bind(c, UpdateMemberRoleRequest.class, "Invalid request body");
         String targetRole = organizationRepository.getUserRole(tx, organizationId, target);
         if (targetRole.isEmpty()) {
-            c.json(404, GoJson.error("User is not a member of this organization"));
-            return;
+            throw HttpException.notFound("User is not a member of this organization");
         }
         if (targetRole.equals("owner")) {
-            c.json(403, GoJson.error("Cannot change the owner's role"));
-            return;
+            throw HttpException.forbidden("Cannot change the owner's role");
         }
         if (targetRole.equals(currentRole)) {
-            c.json(403, GoJson.error("Only owners can change another admin's role"));
-            return;
+            throw HttpException.forbidden("Only owners can change another admin's role");
         }
         if (request.role().equals("admin") && !currentRole.equals("owner")) {
-            c.json(403, GoJson.error("Only owners can promote members to admin"));
-            return;
+            throw HttpException.forbidden("Only owners can promote members to admin");
         }
         if (target == currentUserId) {
-            c.json(403, GoJson.error("Cannot change your own role"));
-            return;
+            throw HttpException.forbidden("Cannot change your own role");
         }
         organizationRepository.updateUserRole(tx, organizationId, target, request.role());
         c.json(200, GoJson.h("message", "Role updated"));
@@ -235,26 +198,21 @@ public final class OrganizationController {
         int currentUserId = AuthContext.userId(c);
         Integer target = GoFormat.atoi(c.param("userId"));
         if (target == null) {
-            c.json(400, GoJson.error("Invalid user ID"));
-            return;
+            throw HttpException.badRequest("Invalid user ID");
         }
         if (target == currentUserId) {
-            c.json(403, GoJson.error("Cannot remove yourself from the organization"));
-            return;
+            throw HttpException.forbidden("Cannot remove yourself from the organization");
         }
         String currentRole = AuthContext.userOrgRole(c);
         String targetRole = organizationRepository.getUserRole(tx, organizationId, target);
         if (targetRole.isEmpty()) {
-            c.json(404, GoJson.error("User is not a member of this organization"));
-            return;
+            throw HttpException.notFound("User is not a member of this organization");
         }
         if (targetRole.equals("owner")) {
-            c.json(403, GoJson.error("Cannot remove the owner from the organization"));
-            return;
+            throw HttpException.forbidden("Cannot remove the owner from the organization");
         }
         if (targetRole.equals(currentRole)) {
-            c.json(403, GoJson.error("Cannot remove a member with the same role"));
-            return;
+            throw HttpException.forbidden("Cannot remove a member with the same role");
         }
         organizationRepository.removeUser(tx, organizationId, target);
         projectUserRoleRepository.deleteByOrganizationAndUser(tx, organizationId, target);
@@ -271,13 +229,11 @@ public final class OrganizationController {
         int organizationId = AuthContext.organizationId(c);
         Integer target = GoFormat.atoi(c.param("userId"));
         if (target == null) {
-            c.json(400, GoJson.error("Invalid user ID"));
-            return;
+            throw HttpException.badRequest("Invalid user ID");
         }
         String orgRole = organizationRepository.getUserRole(tx, organizationId, target);
         if (orgRole.isEmpty()) {
-            c.json(404, GoJson.error("User is not a member of this organization"));
-            return;
+            throw HttpException.notFound("User is not a member of this organization");
         }
         c.json(200, GoJson.h("orgRole", orgRole,
                 "projectRoles", projectUserRoleRepository.findByOrganizationAndUser(tx, organizationId, target)));
@@ -288,37 +244,26 @@ public final class OrganizationController {
         int organizationId = AuthContext.organizationId(c);
         Integer target = GoFormat.atoi(c.param("userId"));
         if (target == null) {
-            c.json(400, GoJson.error("Invalid user ID"));
-            return;
+            throw HttpException.badRequest("Invalid user ID");
         }
         UUID projectId = com.tracewayapp.traceway.util.Uuids.parse(c.param("projectId"));
         if (projectId == null) {
-            c.json(400, GoJson.error("Invalid project ID"));
-            return;
+            throw HttpException.badRequest("Invalid project ID");
         }
-        UpdateProjectRoleRequest request;
-        try {
-            request = c.bindJson(UpdateProjectRoleRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        UpdateProjectRoleRequest request = Bodies.bind(c, UpdateProjectRoleRequest.class, "Invalid request body");
         var project = projectRepository.findById(tx, projectId).orElse(null);
         if (project == null || project.organizationId() == null || project.organizationId() != organizationId) {
-            c.json(404, GoJson.error("Project not found in this organization"));
-            return;
+            throw HttpException.notFound("Project not found in this organization");
         }
         String targetRole = organizationRepository.getUserRole(tx, organizationId, target);
         if (targetRole.isEmpty()) {
-            c.json(404, GoJson.error("User is not a member of this organization"));
-            return;
+            throw HttpException.notFound("User is not a member of this organization");
         }
         if (request.role().equals("default")) {
             projectUserRoleRepository.delete(tx, projectId, target);
         } else {
             if (targetRole.equals("owner") || targetRole.equals("admin")) {
-                c.json(422, GoJson.error("Owners and admins always have full access to every project"));
-                return;
+                throw HttpException.invalid("Owners and admins always have full access to every project");
             }
             projectUserRoleRepository.upsert(tx, projectId, target, request.role());
         }

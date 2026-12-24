@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.accounts.Models.User;
 import com.tracewayapp.traceway.accounts.UserRepository;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.Nullable;
 import com.tracewayapp.traceway.oncall.OncallModels.Page;
@@ -47,9 +48,6 @@ final class AckController {
 
     void get(Ctx c) {
         Target target = load(c);
-        if (target == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         Page p = target.page;
         String project = projectRepository.findById(tx, p.projectId()).map(Project::name).orElse("");
@@ -62,9 +60,6 @@ final class AckController {
     /** Attributed to whom the delivery was sent. A second tap answers like the first. */
     void acknowledge(Ctx c) {
         Target target = load(c);
-        if (target == null) {
-            return;
-        }
         Integer userId = target.delivery.userId();
         if (target.page.status().equals(OncallModels.ACKNOWLEDGED)
                 || !pager.acknowledge(Db.tx(c), target.page.id(), userId, "link", Instant.now())) {
@@ -85,7 +80,6 @@ final class AckController {
                 return new Target(page, delivery);
             }
         }
-        c.json(404, GoJson.error("Page not found"));
-        return null;
+        throw HttpException.notFound("Page not found");
     }
 }

@@ -8,6 +8,7 @@ import com.tracewayapp.traceway.agentauth.DeviceAuthorizationRepository.DeviceAu
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 import jakarta.inject.Inject;
@@ -70,8 +71,7 @@ final class DeviceAuthController {
         forbidCaching(c);
         TokenRequest req = TokenRequest.bind(c);
         if (req == null) {
-            c.json(400, GoJson.error(OAuthError.INVALID_REQUEST));
-            return;
+            throw HttpException.badRequest(OAuthError.INVALID_REQUEST);
         }
         try {
             TokenSet tokens = switch (req.grantType()) {
@@ -99,18 +99,15 @@ final class DeviceAuthController {
     void lookup(Ctx c) {
         String userCode = c.query("user_code");
         if (userCode.isEmpty()) {
-            c.json(400, GoJson.error("user_code is required"));
-            return;
+            throw HttpException.badRequest("user_code is required");
         }
         DeviceAuthorization auth = db.main().withHandle(h -> deviceAuthorizationRepository.findByUserCode(h, userCode))
                 .orElse(null);
         if (auth == null) {
-            c.json(404, GoJson.error("not_found"));
-            return;
+            throw HttpException.notFound("not_found");
         }
         if (Instant.now().isAfter(auth.expiresAt())) {
-            c.json(410, GoJson.error("expired"));
-            return;
+            throw new HttpException(410, "expired");
         }
         c.json(200, new LookupResponse(auth.userCode(), auth.status(), clientName(auth.clientId()),
                 DeviceFlow.scopeOf(auth.clientId()), auth.createdAt(), auth.expiresAt(), Grantee
@@ -140,8 +137,7 @@ final class DeviceAuthController {
         } catch (Binder.BindException e) {
             // Answered below like a missing code.
         }
-        c.json(400, GoJson.error("user_code is required"));
-        return null;
+        throw HttpException.badRequest("user_code is required");
     }
 
     private static void answer(Ctx c, DeviceFlow.Decision decision, String status) {

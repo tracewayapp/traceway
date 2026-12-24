@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -101,24 +102,20 @@ final class OncallController {
 
     void updateSchedule(Ctx c) {
         OncallSchedule existing = load(c);
-        OncallSchedule schedule = existing == null ? null : bind(c, existing);
+        OncallSchedule schedule = bind(c, existing);
         if (schedule != null) {
             scheduleRepository.update(Db.tx(c), schedule);
             c.json(200, schedule);
         }
     }
 
-    /** The schedule with the request's values, or null when the request was rejected. */
+    /** The schedule with the request's values. */
     private OncallSchedule bind(Ctx c, OncallSchedule schedule) {
         ScheduleRequest request = Bodies.bind(c, ScheduleRequest.class, "Invalid request body");
-        if (request == null) {
-            return null;
-        }
         try {
             return valid(Db.tx(c), schedule, request);
         } catch (InvalidException e) {
-            c.json(422, GoJson.error(e.getMessage()));
-            return null;
+            throw HttpException.invalid(e.getMessage());
         }
     }
 
@@ -158,16 +155,12 @@ final class OncallController {
 
     void deleteSchedule(Ctx c) {
         OncallSchedule schedule = load(c);
-        if (schedule == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         List<String> policies = definitions.policiesReferencing(tx, schedule.organizationId(), "schedule", List
                 .of(schedule.id()));
         if (!policies.isEmpty()) {
-            c.json(422, GoJson.error("This schedule is used by escalation policy(ies): " + String.join(", ", policies)
-                    + ". Remove those steps first."));
-            return;
+            throw HttpException.invalid("This schedule is used by escalation policy(ies): " + String.join(", ", policies)
+                    + ". Remove those steps first.");
         }
         scheduleRepository.delete(tx, schedule.id());
         c.json(200, GoJson.h("message", "Schedule deleted"));
@@ -175,22 +168,16 @@ final class OncallController {
 
     void timeline(Ctx c) {
         OncallSchedule schedule = load(c);
-        if (schedule == null) {
-            return;
-        }
         Instant from = queryTime(c, "from");
         Instant to = from == null ? null : queryTime(c, "to");
         if (to == null) {
-            c.json(400, GoJson.error("Invalid or missing " + (from == null ? "from" : "to") + " parameter"));
-            return;
+            throw HttpException.badRequest("Invalid or missing " + (from == null ? "from" : "to") + " parameter");
         }
         if (!from.isBefore(to)) {
-            c.json(400, GoJson.error("from must be before to"));
-            return;
+            throw HttpException.badRequest("from must be before to");
         }
         if (Duration.between(from, to).compareTo(MAX_TIMELINE) > 0) {
-            c.json(400, GoJson.error("The timeline range can span at most 62 days"));
-            return;
+            throw HttpException.badRequest("The timeline range can span at most 62 days");
         }
         ScheduleDefinition def;
         try {
@@ -228,10 +215,7 @@ final class OncallController {
 
     void createOverride(Ctx c) {
         OncallSchedule schedule = load(c);
-        OverrideRequest request = schedule == null ? null : Bodies.bind(c, OverrideRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
+        OverrideRequest request = Bodies.bind(c, OverrideRequest.class, "Invalid request body");
         Handle tx = Db.tx(c);
         String problem = null;
         if (!request.startAt.isBefore(request.endAt)) {
@@ -242,8 +226,7 @@ final class OncallController {
             problem = "The covering user must be a member of the organization.";
         }
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return;
+            throw HttpException.invalid(problem);
         }
         Instant now = Instant.now();
         int userId = AuthContext.userId(c);
@@ -254,27 +237,21 @@ final class OncallController {
 
     void deleteOverride(Ctx c) {
         OncallSchedule schedule = load(c);
-        if (schedule == null) {
-            return;
-        }
         Integer id = GoFormat.atoi(c.param("overrideId"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid override ID"));
-            return;
+            throw HttpException.badRequest("Invalid override ID");
         }
         Handle tx = Db.tx(c);
         OncallOverride override = scheduleRepository.findOverride(tx, id)
                 .filter(o -> o.scheduleId() == schedule.id()).orElse(null);
         if (override == null) {
-            c.json(404, GoJson.error("Override not found"));
-            return;
+            throw HttpException.notFound("Override not found");
         }
         int userId = AuthContext.userId(c);
         String role = AuthContext.userOrgRole(c);
         if (!"owner".equals(role) && !"admin".equals(role) && !Objects.equals(override.createdBy(), userId)
                 && override.userId() != userId) {
-            c.json(403, GoJson.error("Only the creator, the covering user, or an admin can delete an override"));
-            return;
+            throw HttpException.forbidden("Only the creator, the covering user, or an admin can delete an override");
         }
         scheduleRepository.deleteOverride(tx, id);
         c.json(200, GoJson.h("message", "Override deleted"));
@@ -332,13 +309,12 @@ final class OncallController {
     private OncallSchedule load(Ctx c) {
         Integer id = GoFormat.atoi(c.param("scheduleId"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid schedule ID"));
-            return null;
+            throw HttpException.badRequest("Invalid schedule ID");
         }
         OncallSchedule schedule = scheduleRepository.findById(Db.tx(c), id)
                 .filter(s -> s.organizationId() == AuthContext.organizationId(c)).orElse(null);
         if (schedule == null) {
-            c.json(404, GoJson.error("Schedule not found"));
+            throw HttpException.notFound("Schedule not found");
         }
         return schedule;
     }

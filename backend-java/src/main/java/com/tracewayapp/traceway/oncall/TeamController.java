@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.accounts.OrganizationRepository;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.oncall.OncallModels.OncallSchedule;
@@ -78,17 +79,13 @@ final class TeamController {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         TeamRequest request = Bodies.bind(c, TeamRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
         List<Integer> members = OncallModels.nz(request.memberUserIds);
         List<UUID> projects = OncallModels.nz(request.projectIds);
         String problem = nameProblem(tx, organizationId, request.name, 0)
                 .or(() -> membersProblem(tx, organizationId, members))
                 .or(() -> projectsProblem(tx, organizationId, 0, projects)).orElse(null);
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return;
+            throw HttpException.invalid(problem);
         }
         TeamRepository repo = teamRepository;
         Instant now = Instant.now();
@@ -106,18 +103,14 @@ final class TeamController {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         Team team = load(c, organizationId);
-        TeamRequest request = team == null ? null : Bodies.bind(c, TeamRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
+        TeamRequest request = Bodies.bind(c, TeamRequest.class, "Invalid request body");
         String problem = nameProblem(tx, organizationId, request.name, team.id())
                 .or(() -> request.memberUserIds == null ? Optional.empty()
                         : membersProblem(tx, organizationId, request.memberUserIds))
                 .or(() -> request.projectIds == null ? Optional.empty()
                         : projectsProblem(tx, organizationId, team.id(), request.projectIds)).orElse(null);
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return;
+            throw HttpException.invalid(problem);
         }
         TeamRepository repo = teamRepository;
         Team updated = new Team(team.id(), organizationId, request.name, request.description, team.createdAt(), Instant.now());
@@ -135,22 +128,17 @@ final class TeamController {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         Team team = load(c, organizationId);
-        if (team == null) {
-            return;
-        }
         List<String> policies = definitions.policiesReferencing(tx, organizationId, "team", Set.of(team.id()));
         if (!policies.isEmpty()) {
-            c.json(422, GoJson.error("This team is used by escalation policy(ies): " + String.join(", ", policies)
-                    + ". Remove those steps first."));
-            return;
+            throw HttpException.invalid("This team is used by escalation policy(ies): " + String.join(", ", policies)
+                    + ". Remove those steps first.");
         }
         Set<Integer> schedules = scheduleRepository.listByTeam(tx, team.id()).stream().map(OncallSchedule::id)
                 .collect(Collectors.toSet());
         policies = definitions.policiesReferencing(tx, organizationId, "schedule", schedules);
         if (!policies.isEmpty()) {
-            c.json(422, GoJson.error("Deleting this team would delete schedules used by escalation policy(ies): "
-                    + String.join(", ", policies) + ". Remove those steps first."));
-            return;
+            throw HttpException.invalid("Deleting this team would delete schedules used by escalation policy(ies): "
+                    + String.join(", ", policies) + ". Remove those steps first.");
         }
         teamRepository.delete(tx, team.id());
         c.json(200, GoJson.h("message", "Team deleted"));
@@ -160,15 +148,11 @@ final class TeamController {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         Team team = load(c, organizationId);
-        MembersRequest request = team == null ? null : Bodies.bind(c, MembersRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
+        MembersRequest request = Bodies.bind(c, MembersRequest.class, "Invalid request body");
         List<Integer> members = OncallModels.nz(request.userIds);
         String problem = membersProblem(tx, organizationId, members).orElse(null);
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return;
+            throw HttpException.invalid(problem);
         }
         teamRepository.setMembers(tx, team.id(), members);
         c.json(200, GoJson.h("message", "Members updated"));
@@ -178,15 +162,11 @@ final class TeamController {
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         Team team = load(c, organizationId);
-        ProjectsRequest request = team == null ? null : Bodies.bind(c, ProjectsRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
+        ProjectsRequest request = Bodies.bind(c, ProjectsRequest.class, "Invalid request body");
         List<UUID> projects = OncallModels.nz(request.projectIds);
         String problem = projectsProblem(tx, organizationId, team.id(), projects).orElse(null);
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return;
+            throw HttpException.invalid(problem);
         }
         teamRepository.setProjects(tx, team.id(), projects);
         c.json(200, GoJson.h("message", "Projects updated"));
@@ -195,12 +175,11 @@ final class TeamController {
     private Team load(Ctx c, int organizationId) {
         Integer id = GoFormat.atoi(c.param("teamId"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid team ID"));
-            return null;
+            throw HttpException.badRequest("Invalid team ID");
         }
         Team team = teamRepository.findById(Db.tx(c), id).filter(t -> t.organizationId() == organizationId).orElse(null);
         if (team == null) {
-            c.json(404, GoJson.error("Team not found"));
+            throw HttpException.notFound("Team not found");
         }
         return team;
     }

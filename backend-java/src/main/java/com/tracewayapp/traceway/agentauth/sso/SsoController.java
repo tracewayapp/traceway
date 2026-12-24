@@ -17,9 +17,8 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.GoUrl;
-import com.tracewayapp.traceway.http.binding.Binder;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
-import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.InstanceUrl;
 import com.tracewayapp.traceway.projects.Project;
@@ -84,8 +83,7 @@ public final class SsoController {
     public void begin(Ctx c) {
         SsoProvider provider = sso.provider(c.param("provider"));
         if (provider == null) {
-            c.json(400, GoJson.error("Unknown OAuth provider"));
-            return;
+            throw HttpException.badRequest("Unknown OAuth provider");
         }
         String state = c.query("state");
         if (state.isEmpty()) {
@@ -219,36 +217,25 @@ public final class SsoController {
 
     /** Creates the organization, and optionally its first project, of an account that signed in without one. */
     public void finishSetup(Ctx c) throws Exception {
-        FinishSetupRequest request;
-        try {
-            request = c.bindJson(FinishSetupRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        FinishSetupRequest request = Bodies.bind(c, FinishSetupRequest.class, "Invalid request body");
         boolean wantsProject = !request.projectName().isEmpty() || !request.framework().isEmpty();
         if (wantsProject && (request.projectName().isEmpty() || request.framework().isEmpty())) {
-            c.json(400, GoJson.error("projectName and framework must be provided together"));
-            return;
+            throw HttpException.badRequest("projectName and framework must be provided together");
         }
         if (wantsProject && !ProjectValidation.VALID_FRAMEWORKS.contains(request.framework())) {
-            c.json(400, GoJson.error(ProjectValidation.INVALID_FRAMEWORK));
-            return;
+            throw HttpException.badRequest(ProjectValidation.INVALID_FRAMEWORK);
         }
         Handle tx = Db.tx(c);
         User user = userRepository.findById(tx, AuthContext.userId(c)).orElse(null);
         if (user == null) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         OrganizationRepository organizations = organizationRepository;
         if (!organizations.findByUserIdWithRoles(tx, user.id()).isEmpty()) {
-            c.json(409, GoJson.error("Setup already complete"));
-            return;
+            throw HttpException.conflict("Setup already complete");
         }
         if (!config.cloudMode() && organizations.hasOrganizations(tx)) {
-            c.json(409, GoJson.error("An organization already exists. Please ask an admin to invite you."));
-            return;
+            throw HttpException.conflict("An organization already exists. Please ask an admin to invite you.");
         }
         Organization org = organizations.create(tx, request.organizationName(), request.timezone());
         organizations.addUser(tx, org.id(), user.id(), "owner");

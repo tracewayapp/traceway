@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
@@ -55,9 +56,6 @@ public final class MetricQueryController {
     public void exemplars(Ctx c) {
         c.limitBody(MAX_BODY_BYTES);
         ExemplarsRequest req = Bodies.bind(c, ExemplarsRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         MetricQueryRequest.requireRange(req.from, req.to);
         MetricQueryRequest.requireFewFilters(req.tagFilters);
         Window window = new Window(AuthContext.projectId(c), req.from, req.to);
@@ -68,12 +66,8 @@ public final class MetricQueryController {
 
     public void updateRegistry(Ctx c) {
         RegistryRequest req = Bodies.bind(c, RegistryRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         if (!req.metricType.isEmpty() && !req.metricType.equals("gauge") && !req.metricType.equals("counter")) {
-            c.json(400, GoJson.error("metricType must be 'gauge' or 'counter'"));
-            return;
+            throw HttpException.badRequest("metricType must be 'gauge' or 'counter'");
         }
         UUID projectId = AuthContext.projectId(c);
         MetricRegistryRepository registry = metricRegistryRepository;

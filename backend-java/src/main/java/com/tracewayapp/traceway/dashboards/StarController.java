@@ -122,9 +122,6 @@ final class StarController {
 
     void reorder(Ctx c) {
         ReorderStarredRequest req = Bodies.bind(c, ReorderStarredRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         Map<Integer, StarredWidget> byId = Failed.to("reorder starred widgets",
                         () -> dashboardRepository.findStarred(tx, AuthContext.projectId(c))).stream()
@@ -147,9 +144,6 @@ final class StarController {
             throw HttpException.badRequest("Invalid starred widget id");
         }
         UpdateStarredLayoutRequest req = Bodies.bind(c, UpdateStarredLayoutRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         if (req.colSpan < 1 || req.colSpan > 3) {
             throw HttpException.invalid("Width must be between 1 and 3 columns.");
         }

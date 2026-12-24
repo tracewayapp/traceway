@@ -2,7 +2,7 @@ package com.tracewayapp.traceway.telemetry;
 
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.telemetry.model.LogRecord;
 import com.tracewayapp.traceway.telemetry.read.Breadcrumbs;
 import com.tracewayapp.traceway.telemetry.read.LogReads;
@@ -36,24 +36,20 @@ final class SessionTimelineController {
     void get(Ctx c) {
         UUID sessionId = Uuids.parse(c.param("sessionId"));
         if (sessionId == null) {
-            c.json(400, GoJson.error("Invalid session id"));
-            return;
+            throw HttpException.badRequest("Invalid session id");
         }
         Instant from = Requests.time(c.query("from"));
         Instant to = Requests.time(c.query("to"));
         if (from == null || to == null || to.isBefore(from)) {
-            c.json(400, GoJson.error("from and to must be RFC 3339 times, from before to"));
-            return;
+            throw HttpException.badRequest("from and to must be RFC 3339 times, from before to");
         }
         if (Duration.between(from, to).compareTo(MAX_WINDOW) > 0) {
-            c.json(422, GoJson.error("the timeline window can span at most 3 hours"));
-            return;
+            throw HttpException.invalid("the timeline window can span at most 3 hours");
         }
         // The end is the anchor for the moments before an exception, the start for a whole session.
         String anchor = c.query("anchor", "start");
         if (!anchor.equals("start") && !anchor.equals("end")) {
-            c.json(400, GoJson.error("anchor must be start or end"));
-            return;
+            throw HttpException.badRequest("anchor must be start or end");
         }
         Breadcrumbs query = new Breadcrumbs(AuthContext.projectId(c), sessionId.toString(), from, to, Breadcrumbs.LIMIT,
                 anchor.equals("end"));

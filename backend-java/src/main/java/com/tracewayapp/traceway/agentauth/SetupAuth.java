@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.agentauth;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.agentauth.SetupTokenRepository.ActiveSetupToken;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
@@ -26,14 +27,12 @@ public final class SetupAuth {
     public void requireSetupToken(Ctx c) throws Exception {
         String header = c.header("Authorization");
         if (!header.startsWith(BEARER + TOKEN_PREFIX)) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         String token = header.substring(BEARER.length());
         ActiveSetupToken active = db.main().withHandle(h -> setupTokenRepository.findActiveByToken(h, token)).orElse(null);
         if (active == null) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         c.set(AuthContext.USER_ID, active.userId());
         c.set(AuthContext.USER_EMAIL, active.email());

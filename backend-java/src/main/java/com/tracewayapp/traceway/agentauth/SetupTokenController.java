@@ -4,7 +4,6 @@ import com.tracewayapp.traceway.accounts.AuthTokens;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.InstanceUrl;
@@ -41,17 +40,9 @@ final class SetupTokenController {
     record CreateResponse(String token, String prefix, Instant expiresAt, int organizationId, String backendUrl) {}
 
     void create(Ctx c) {
-        CreateRequest req;
-        try {
-            req = c.bindJson(CreateRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        CreateRequest req = Bodies.bind(c, CreateRequest.class, "Invalid request body");
         Handle tx = Db.tx(c);
-        if (!projectController.requireOrgWrite(c, tx, req.organizationId())) {
-            return;
-        }
+        projectController.requireOrgWrite(c, tx, req.organizationId());
         int userId = AuthContext.userId(c);
         String token = AuthTokens.opaque(SetupAuth.TOKEN_PREFIX);
         String prefix = token.substring(0, PREFIX_LENGTH);

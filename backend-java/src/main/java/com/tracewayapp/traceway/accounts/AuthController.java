@@ -12,6 +12,7 @@ import com.tracewayapp.traceway.auth.Scopes;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.http.binding.Email;
 import com.tracewayapp.traceway.http.binding.Min;
@@ -83,21 +84,18 @@ public final class AuthController {
 
     public void login(Ctx c) {
         if (config.passwordLoginDisabled()) {
-            c.json(403, GoJson.error(PASSWORD_LOGIN_DISABLED));
-            return;
+            throw HttpException.forbidden(PASSWORD_LOGIN_DISABLED);
         }
         LoginRequest request;
         try {
             request = c.bindJson(LoginRequest.class);
         } catch (Binder.BindException e) {
-            c.json(401, GoJson.error("Invalid email or password"));
-            return;
+            throw new HttpException(401, "Invalid email or password");
         }
         Handle tx = Db.tx(c);
         User user = userRepository.findByEmail(tx, request.email()).orElse(null);
         if (user == null || !Passwords.check(request.password(), user.password())) {
-            c.json(401, GoJson.error("Invalid email or password"));
-            return;
+            throw new HttpException(401, "Invalid email or password");
         }
         String token;
         String refresh = "";
@@ -143,29 +141,19 @@ public final class AuthController {
 
     public void register(Ctx c) throws Exception {
         if (config.passwordLoginDisabled()) {
-            c.json(403, GoJson.error(PASSWORD_LOGIN_DISABLED));
-            return;
+            throw HttpException.forbidden(PASSWORD_LOGIN_DISABLED);
         }
-        RegisterRequest request;
-        try {
-            request = c.bindJson(RegisterRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        RegisterRequest request = Bodies.bind(c, RegisterRequest.class, "Invalid request body");
         String captcha = Turnstile.verify(config, request.captchaToken(), c.clientIP());
         if (captcha != null) {
-            c.json(400, GoJson.error(captcha));
-            return;
+            throw HttpException.badRequest(captcha);
         }
         Handle tx = Db.tx(c);
         if (!config.cloudMode() && organizationRepository.hasOrganizations(tx)) {
-            c.json(409, GoJson.error("You already have an Organization registered. Please use login."));
-            return;
+            throw HttpException.conflict("You already have an Organization registered. Please use login.");
         }
         if (userRepository.emailExists(tx, request.email())) {
-            c.json(409, GoJson.error("Email already exists"));
-            return;
+            throw HttpException.conflict("Email already exists");
         }
         String hashed;
         try {
@@ -181,14 +169,12 @@ public final class AuthController {
 
         boolean wantsProject = !request.projectName().isEmpty() || !request.framework().isEmpty();
         if (wantsProject && (request.projectName().isEmpty() || request.framework().isEmpty())) {
-            c.json(400, GoJson.error("projectName and framework must be provided together"));
-            return;
+            throw HttpException.badRequest("projectName and framework must be provided together");
         }
         Project project = null;
         if (wantsProject) {
             if (!ProjectValidation.VALID_FRAMEWORKS.contains(request.framework())) {
-                c.json(400, GoJson.error(ProjectValidation.INVALID_FRAMEWORK));
-                return;
+                throw HttpException.badRequest(ProjectValidation.INVALID_FRAMEWORK);
             }
             project = projectRepository.createWithOrganization(tx, request.projectName(), request.framework(), org.id());
             projectHooks.populateDashboards(tx, project, user.id());
@@ -209,13 +195,11 @@ public final class AuthController {
         Handle tx = Db.tx(c);
         int userId = AuthContext.userId(c);
         if (userId == 0) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         User user = userRepository.findById(tx, userId).orElse(null);
         if (user == null) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         List<ProjectView> projects = instanceUrl.apply(c, projectRepository.findAllViewsByUserId(tx, user.id()));
         var organizations = organizationRepository.findByUserIdWithRoles(tx, user.id());

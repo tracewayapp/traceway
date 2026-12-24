@@ -13,6 +13,7 @@ import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.email.MailAddress;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -91,9 +92,6 @@ final class ContactMethodController {
 
     void create(Ctx c) {
         Request request = Bodies.bind(c, Request.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         int userId = AuthContext.userId(c);
         String problem = smsUnavailable(request.methodType) ? SMS_UNAVAILABLE : problem(request.methodType, request.config);
@@ -102,8 +100,7 @@ final class ContactMethodController {
             problem = "You already have this contact method.";
         }
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return;
+            throw HttpException.invalid(problem);
         }
         // Only a phone number has to be proven.
         boolean sms = request.methodType.equals("sms");
@@ -119,26 +116,21 @@ final class ContactMethodController {
     void update(Ctx c) {
         Handle tx = Db.tx(c);
         UserContactMethod method = load(c, id -> contactMethodRepository.findById(tx, id).orElse(null));
-        Request request = method == null ? null : Bodies.bind(c, Request.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
+        Request request = Bodies.bind(c, Request.class, "Invalid request body");
         String type = request.methodType.isEmpty() ? method.methodType() : request.methodType;
         RawJson cfg = request.config == null ? method.config() : request.config;
         boolean typeChanged = !type.equals(method.methodType());
         if (request.config != null || typeChanged) {
             String problem = problem(type, cfg);
             if (problem != null) {
-                c.json(422, GoJson.error(problem));
-                return;
+                throw HttpException.invalid(problem);
             }
         }
         // Another number voids the verification; the rest of the document says nothing about it.
         boolean reverify = type.equals("sms")
                 && (typeChanged || !Escalator.phoneNumber(method.config()).equals(Escalator.phoneNumber(cfg)));
         if (reverify && smsUnavailable(type)) {
-            c.json(422, GoJson.error(SMS_UNAVAILABLE));
-            return;
+            throw HttpException.invalid(SMS_UNAVAILABLE);
         }
         boolean verified = !type.equals("sms") || method.verified() && !reverify;
         UserContactMethod updated = new UserContactMethod(method.id(), method.userId(), type, cfg,
@@ -153,8 +145,7 @@ final class ContactMethodController {
     /** Stores a fresh hashed code and queues its SMS. False when the number got too many codes, which is then answered. */
     private boolean beginVerification(Ctx c, Handle tx, UserContactMethod method) {
         if (SENDS.take(Escalator.phoneNumber(method.config())) != 0) {
-            c.json(429, GoJson.error("Too many verification codes were sent to this number recently. Try again in an hour."));
-            return false;
+            throw new HttpException(429, "Too many verification codes were sent to this number recently. Try again in an hour.");
         }
         String code = String.format("%06d", RANDOM.nextInt(1_000_000));
         String cancelKey = Outbox.verificationCancelKey(method.id());
@@ -172,10 +163,7 @@ final class ContactMethodController {
     void verify(Ctx c) {
         ContactMethodRepository repo = contactMethodRepository;
         UserContactMethod method = load(c, id -> db.transaction(tx -> repo.findById(tx, id)).orElse(null));
-        VerifyRequest request = method == null ? null : Bodies.bind(c, VerifyRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
+        VerifyRequest request = Bodies.bind(c, VerifyRequest.class, "Invalid request body");
         if (method.verified()) {
             c.json(200, GoJson.h("verified", true));
             return;
@@ -189,8 +177,7 @@ final class ContactMethodController {
             problem = "The code is not correct.";
         }
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return;
+            throw HttpException.invalid(problem);
         }
         db.transaction(tx -> {
             repo.markVerified(tx, method.id());
@@ -203,9 +190,6 @@ final class ContactMethodController {
     void resendCode(Ctx c) {
         Handle tx = Db.tx(c);
         UserContactMethod method = load(c, id -> contactMethodRepository.findById(tx, id).orElse(null));
-        if (method == null) {
-            return;
-        }
         String problem = null;
         if (!method.methodType().equals("sms")) {
             problem = "Only phone numbers need verification.";
@@ -215,8 +199,7 @@ final class ContactMethodController {
             problem = SMS_UNAVAILABLE;
         }
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return;
+            throw HttpException.invalid(problem);
         }
         if (beginVerification(c, tx, method)) {
             c.json(200, GoJson.h("message", "Verification code sent"));
@@ -237,16 +220,11 @@ final class ContactMethodController {
         User user = db.transaction(tx -> userRepository.findById(tx, AuthContext.userId(c))).orElse(null);
         UserContactMethod method = load(c, id -> user == null ? null
                 : db.transaction(tx -> contactMethodRepository.findById(tx, id)).orElse(null));
-        if (method == null) {
-            return;
-        }
         if (smsUnavailable(method.methodType())) {
-            c.json(422, GoJson.error(SMS_UNAVAILABLE));
-            return;
+            throw HttpException.invalid(SMS_UNAVAILABLE);
         }
         if (method.methodType().equals("sms") && !method.verified()) {
-            c.json(422, GoJson.error("Verify this phone number before testing it."));
-            return;
+            throw HttpException.invalid("Verify this phone number before testing it.");
         }
         RawJson cfg = method.methodType().equals("email")
                 ? Escalator.email(user.email(), Escalator.emailOverride(method.config())).config() : method.config();
@@ -262,17 +240,15 @@ final class ContactMethodController {
         UserContactMethod find(int id);
     }
 
-    /** The caller's own method, or null when the request was answered. */
+    /** The caller's own method. */
     private static UserContactMethod load(Ctx c, Finder finder) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid contact method ID"));
-            return null;
+            throw HttpException.badRequest("Invalid contact method ID");
         }
         UserContactMethod method = finder.find(id);
         if (method == null || method.userId() != AuthContext.userId(c)) {
-            c.json(404, GoJson.error("Contact method not found"));
-            return null;
+            throw HttpException.notFound("Contact method not found");
         }
         return method;
     }

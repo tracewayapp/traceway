@@ -1,9 +1,11 @@
 package com.tracewayapp.traceway.telemetry;
 
+import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
@@ -69,10 +71,7 @@ final class IssueController {
                   @OmitEmpty UUID sessionId) {}
 
     void grouped(Ctx c) {
-        ExceptionSearchRequest request = Requests.bind(c, ExceptionSearchRequest.class);
-        if (request == null) {
-            return;
-        }
+        ExceptionSearchRequest request = Bodies.bind(c, ExceptionSearchRequest.class);
         UUID projectId = AuthContext.projectId(c);
         Page.Request page = Requests.page(request.pagination);
         Page<ExceptionReads.Group> issues = Failed.within("loading grouped exceptions", "error loading exceptions",
@@ -94,15 +93,13 @@ final class IssueController {
         UUID projectId = AuthContext.projectId(c);
         String hash = c.param("hash");
         if (hash.isEmpty()) {
-            c.json(400, GoJson.error("exception hash is required"));
-            return;
+            throw HttpException.badRequest("exception hash is required");
         }
         Page.Request page = detailPage(c);
         Optional<ExceptionReads.Occurrences> found = Failed.within("loading exception by hash", "error loading the group",
                 () -> exceptionReads.ofHash(projectId, hash, page));
         if (found.isEmpty()) {
-            c.json(404, GoJson.error("Exception not found"));
-            return;
+            throw HttpException.notFound("Exception not found");
         }
         ExceptionReads.Group group = found.get().group();
         List<ExceptionStackTrace> rows = found.get().rows();
@@ -129,14 +126,12 @@ final class IssueController {
         UUID projectId = AuthContext.projectId(c);
         UUID id = Uuids.parse(c.param("exceptionId"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid exception id"));
-            return;
+            throw HttpException.badRequest("Invalid exception id");
         }
         Optional<ExceptionStackTrace> found = Failed.within("loading exception by id", "error loading the exception",
                 () -> Requests.findNear(c, at -> exceptionReads.find(projectId, id, at)));
         if (found.isEmpty()) {
-            c.json(404, GoJson.error("Exception not found"));
-            return;
+            throw HttpException.notFound("Exception not found");
         }
         ExceptionStackTrace exception = found.get();
         Map<String, Object> response = new TreeMap<>(Map.of("exception", exception));
@@ -152,29 +147,21 @@ final class IssueController {
         }
     }
 
-    /** The request, or null after answering what is wrong with it. */
+    /** The request. */
     private static ArchiveRequest bulkRequest(Ctx c, String action) {
         c.limitBody(MAX_BODY_BYTES);
-        ArchiveRequest request = Requests.bind(c, ArchiveRequest.class);
-        if (request == null) {
-            return null;
-        }
+        ArchiveRequest request = Bodies.bind(c, ArchiveRequest.class);
         if (request.hashes == null || request.hashes.isEmpty()) {
-            c.json(400, GoJson.error("hashes array is required"));
-            return null;
+            throw HttpException.badRequest("hashes array is required");
         }
         if (request.hashes.size() > MAX_BULK) {
-            c.json(422, GoJson.error("a maximum of " + MAX_BULK + " issues can be " + action + " at once"));
-            return null;
+            throw HttpException.invalid("a maximum of " + MAX_BULK + " issues can be " + action + " at once");
         }
         return request;
     }
 
     void archive(Ctx c) {
         ArchiveRequest request = bulkRequest(c, "archived");
-        if (request == null) {
-            return;
-        }
         UUID projectId = AuthContext.projectId(c);
         exceptionReads.archive(projectId, request.hashes);
         int resolved = request.resolvePages
@@ -184,9 +171,7 @@ final class IssueController {
 
     void unarchive(Ctx c) {
         ArchiveRequest request = bulkRequest(c, "unarchived");
-        if (request != null) {
-            exceptionReads.unarchive(AuthContext.projectId(c), request.hashes);
-            c.json(200, GoJson.h("unarchived", request.hashes.size()));
-        }
+        exceptionReads.unarchive(AuthContext.projectId(c), request.hashes);
+        c.json(200, GoJson.h("unarchived", request.hashes.size()));
     }
 }

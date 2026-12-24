@@ -3,8 +3,8 @@ package com.tracewayapp.traceway.telemetry;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.projects.Project;
 import com.tracewayapp.traceway.projects.ProjectRepository;
@@ -37,16 +37,14 @@ final class DistributedTraceController {
     void get(Ctx c) {
         String traceId = OtelIds.normalize(c.param("traceId"));
         if (!OtelIds.isTrace(traceId)) {
-            c.json(400, GoJson.error("Invalid traceId"));
-            return;
+            throw HttpException.badRequest("Invalid traceId");
         }
         Instant at = null;
         try {
             at = c.bindJson(DistributedTraceRequest.class).recordedAt;
         } catch (Binder.BindException e) {
             if (!e.getMessage().equals("EOF")) {
-                Bodies.rejectBindError(c, e, "Invalid distributed trace request");
-                return;
+                throw Bodies.unreadable(e, "Invalid distributed trace request");
             }
         }
         Map<UUID, String> projects = new LinkedHashMap<>();

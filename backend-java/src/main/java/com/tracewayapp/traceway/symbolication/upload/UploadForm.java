@@ -1,11 +1,11 @@
 package com.tracewayapp.traceway.symbolication.upload;
 
-import com.tracewayapp.traceway.http.BodyErrors;
+import com.tracewayapp.traceway.middleware.Bodies;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.http.multipart.MultipartException;
 import com.tracewayapp.traceway.http.multipart.MultipartForm;
-import com.tracewayapp.traceway.json.GoJson;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,29 +21,23 @@ final class UploadForm {
 
     private UploadForm() {}
 
-    /** Null after answering what is wrong with the body. */
     static MultipartForm read(Ctx c, long maxBytes) {
         c.guardBody(IDLE, TOTAL);
         if (c.requestBody().declaredLength() > maxBytes) {
-            tooLarge(c, maxBytes);
-            return null;
+            throw tooLarge(maxBytes);
         }
         c.limitBody(maxBytes);
         try {
             return read(c);
         } catch (IOException e) {
-            BodyErrors.Rejection rejection = BodyErrors.classify(e);
             // A form cut off by the cap fails in many ways; what the client has to know is the cap.
             if (c.requestBody().tooLarge()) {
-                tooLarge(c, maxBytes);
-            } else if (e instanceof MultipartException.TooLarge) {
-                c.json(422, GoJson.error("Too many files in one request; split the upload into smaller batches"));
-            } else if (rejection != null) {
-                c.json(rejection.status(), GoJson.error(rejection.message()));
-            } else {
-                c.json(400, GoJson.error("Failed to parse multipart form"));
+                throw tooLarge(maxBytes);
             }
-            return null;
+            if (e instanceof MultipartException.TooLarge) {
+                throw HttpException.invalid("Too many files in one request; split the upload into smaller batches");
+            }
+            throw Bodies.unreadable(e, "Failed to parse multipart form");
         }
     }
 
@@ -63,7 +57,7 @@ final class UploadForm {
         }
     }
 
-    private static void tooLarge(Ctx c, long maxBytes) {
-        c.json(413, GoJson.error("Total upload size exceeds " + (maxBytes >> 20) + "MB"));
+    private static HttpException tooLarge(long maxBytes) {
+        return new HttpException(413, "Total upload size exceeds " + (maxBytes >> 20) + "MB");
     }
 }

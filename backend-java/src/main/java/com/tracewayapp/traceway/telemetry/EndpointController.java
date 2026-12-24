@@ -1,8 +1,10 @@
 package com.tracewayapp.traceway.telemetry;
 
+import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.IntSize;
@@ -83,21 +85,17 @@ final class EndpointController {
     record Detail(Endpoint endpoint, GraphStatus spanGraphStatus, List<Span> spans, boolean hasSpans,
                   @OmitEmpty OccurrenceErrors.ThrownException exception, List<OccurrenceErrors.Message> messages) {}
 
-    /** The filter in upper case, or null after answering that it is not a method. */
+    /** The filter in upper case. */
     private static String method(Ctx c, String filter) {
         String method = filter.toUpperCase(Locale.ROOT);
         if (METHODS.contains(method)) {
             return method;
         }
-        c.json(422, GoJson.error("methodFilter must be an HTTP method such as GET or POST"));
-        return null;
+        throw HttpException.invalid("methodFilter must be an HTTP method such as GET or POST");
     }
 
     void list(Ctx c) {
-        EndpointSearchRequest request = Requests.bind(c, EndpointSearchRequest.class);
-        if (request == null) {
-            return;
-        }
+        EndpointSearchRequest request = Bodies.bind(c, EndpointSearchRequest.class);
         Page.Request page = Requests.page(request.pagination);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         c.json(200, Requests.answer(Failed.within("loading endpoints", "error loading endpoints",
@@ -105,11 +103,8 @@ final class EndpointController {
     }
 
     void grouped(Ctx c) {
-        EndpointSearchRequest request = Requests.bind(c, EndpointSearchRequest.class);
-        String method = request == null ? null : method(c, request.methodFilter);
-        if (method == null) {
-            return;
-        }
+        EndpointSearchRequest request = Bodies.bind(c, EndpointSearchRequest.class);
+        String method = method(c, request.methodFilter);
         Page.Request page = Requests.page(request.pagination);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         c.json(200, Requests.answer(Failed.within("loading grouped endpoints", "error loading stats",
@@ -119,10 +114,7 @@ final class EndpointController {
 
     void ofEndpoint(Ctx c) {
         String endpoint = Requests.requiredName(c, "endpoint");
-        EndpointInstancesRequest request = endpoint == null ? null : Requests.bind(c, EndpointInstancesRequest.class);
-        if (request == null) {
-            return;
-        }
+        EndpointInstancesRequest request = Bodies.bind(c, EndpointInstancesRequest.class);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         Page.Request page = Requests.page(request.pagination);
         Page<Endpoint> found = Failed.within("loading endpoint instances", "error loading endpoints",
@@ -140,11 +132,8 @@ final class EndpointController {
     }
 
     void chart(Ctx c) {
-        EndpointStackedChartRequest request = Requests.bind(c, EndpointStackedChartRequest.class);
-        String method = request == null ? null : method(c, request.methodFilter);
-        if (method == null) {
-            return;
-        }
+        EndpointStackedChartRequest request = Bodies.bind(c, EndpointStackedChartRequest.class);
+        String method = method(c, request.methodFilter);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         c.json(200, Failed.within("loading stacked chart", "error loading stacked chart data", () -> endpointReads.stackedChart(
                 window, request.intervalMinutes < 1 ? DEFAULT_CHART_INTERVAL : request.intervalMinutes,
@@ -161,7 +150,7 @@ final class EndpointController {
     }
 
     void setSlowThreshold(Ctx c) {
-        SetSlowEndpointRequest request = Requests.bind(c, SetSlowEndpointRequest.class);
+        SetSlowEndpointRequest request = Bodies.bind(c, SetSlowEndpointRequest.class);
         if (request != null) {
             endpointReads.setSlowThreshold(AuthContext.projectId(c), request.endpoint, request.offsetMs, request.reason);
             c.json(200, GoJson.h("offsetMs", request.offsetMs));
@@ -172,14 +161,12 @@ final class EndpointController {
         UUID projectId = AuthContext.projectId(c);
         UUID id = Uuids.parse(c.param("endpointId"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid endpointId"));
-            return;
+            throw HttpException.badRequest("Invalid endpointId");
         }
         Optional<Endpoint> found = Failed.within("loading endpoint", "error loading endpoint",
                 () -> Requests.findNear(c, at -> endpointReads.find(projectId, id, at)));
         if (found.isEmpty()) {
-            c.json(404, GoJson.error("Endpoint not found"));
-            return;
+            throw HttpException.notFound("Endpoint not found");
         }
         Endpoint endpoint = found.get();
         SpanLookup lookup = SpanLookup.under(projectId, endpoint.traceId(), endpoint.spanId(), endpoint.recordedAt());

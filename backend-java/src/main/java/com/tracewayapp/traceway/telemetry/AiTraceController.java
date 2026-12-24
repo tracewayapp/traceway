@@ -1,9 +1,11 @@
 package com.tracewayapp.traceway.telemetry;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.json.RawJson;
@@ -112,10 +114,7 @@ final class AiTraceController {
     }
 
     void grouped(Ctx c) {
-        AiTraceSearchRequest request = Requests.bind(c, AiTraceSearchRequest.class);
-        if (request == null) {
-            return;
-        }
+        AiTraceSearchRequest request = Bodies.bind(c, AiTraceSearchRequest.class);
         Page.Request page = Requests.page(request.pagination);
         c.json(200, Requests.answer(aiReads.grouped(new Window(AuthContext.projectId(c), request.fromDate, request.toDate),
                 new NameFilter(request.search, request.rootFilter, ""), page,
@@ -124,10 +123,7 @@ final class AiTraceController {
 
     void ofTraceName(Ctx c) {
         String traceName = Requests.requiredName(c, "traceName");
-        AiTraceInstancesRequest request = traceName == null ? null : Requests.bind(c, AiTraceInstancesRequest.class);
-        if (request == null) {
-            return;
-        }
+        AiTraceInstancesRequest request = Bodies.bind(c, AiTraceInstancesRequest.class);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         Page.Request page = Requests.page(request.pagination);
         Page<AiTrace> found =
@@ -150,13 +146,11 @@ final class AiTraceController {
         UUID projectId = AuthContext.projectId(c);
         UUID id = Uuids.parse(c.param("traceId"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid traceId"));
-            return;
+            throw HttpException.badRequest("Invalid traceId");
         }
         Optional<AiTrace> found = Requests.findNear(c, at -> aiReads.find(projectId, id, at));
         if (found.isEmpty()) {
-            c.json(404, GoJson.error("AI trace not found"));
-            return;
+            throw HttpException.notFound("AI trace not found");
         }
         AiTrace call = found.get();
         SpanGraph graph = spanGraphs.under(SpanLookup.under(projectId, call.traceId(), call.spanId(), call.recordedAt()));
@@ -177,10 +171,7 @@ final class AiTraceController {
     }
 
     void conversations(Ctx c) {
-        AiConversationSearchRequest request = Requests.bind(c, AiConversationSearchRequest.class);
-        if (request == null) {
-            return;
-        }
+        AiConversationSearchRequest request = Bodies.bind(c, AiConversationSearchRequest.class);
         Window window = new Window(AuthContext.projectId(c), request.fromDate, request.toDate);
         Page.Request page = Requests.page(request.pagination);
         AiReads.Conversations found = aiReads.conversations(window, new AiReads.ConversationFilter(request.search,
@@ -191,19 +182,14 @@ final class AiTraceController {
     }
 
     void conversation(Ctx c) {
-        AiConversationDetailRequest request = Requests.bind(c, AiConversationDetailRequest.class);
-        if (request == null) {
-            return;
-        }
+        AiConversationDetailRequest request = Bodies.bind(c, AiConversationDetailRequest.class);
         if (request.conversationId.isEmpty()) {
-            c.json(400, GoJson.error("conversationId is required"));
-            return;
+            throw HttpException.badRequest("conversationId is required");
         }
         List<AiTrace> calls = aiReads.ofConversation(AuthContext.projectId(c), request.conversationId, request.fromDate,
                 request.toDate);
         if (calls.isEmpty()) {
-            c.json(404, GoJson.error("Conversation not found"));
-            return;
+            throw HttpException.notFound("Conversation not found");
         }
         c.json(200, new Conversation(turns(calls), AiConversations.detail(calls)));
     }
@@ -232,10 +218,7 @@ final class AiTraceController {
     }
 
     void users(Ctx c) {
-        AiUserSearchRequest request = Requests.bind(c, AiUserSearchRequest.class);
-        if (request == null) {
-            return;
-        }
+        AiUserSearchRequest request = Bodies.bind(c, AiUserSearchRequest.class);
         Page.Request page = Requests.page(request.pagination);
         c.json(200, Requests.answer(aiReads.users(new Window(AuthContext.projectId(c), request.fromDate, request.toDate),
                 request.search, page, new SortOrder(request.orderBy, request.sortDirection)), page));

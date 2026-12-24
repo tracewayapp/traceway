@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.middleware;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Handle;
@@ -26,9 +27,7 @@ public final class Transactional {
     }
 
     public void handle(Ctx c) throws Exception {
-        if (!Bodies.bufferRequestBody(c, Bodies.MAX_TRANSACTIONAL_BODY_BYTES)) {
-            return;
-        }
+        Bodies.buffer(c, Bodies.MAX_TRANSACTIONAL_BODY_BYTES);
         Handle h;
         try {
             h = db.main().open();
@@ -42,6 +41,10 @@ public final class Transactional {
         try {
             try {
                 c.next();
+            } catch (HttpException refusal) {
+                // Answered with the headers the handler has set so far.
+                safeRollback(h);
+                throw refusal;
             } catch (Throwable t) {
                 safeRollback(h);
                 c.discard(before);

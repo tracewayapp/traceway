@@ -2,9 +2,9 @@ package com.tracewayapp.traceway.telemetry;
 
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.GoUrl;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
-import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.telemetry.read.AttributeFilter;
 import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.util.Pagination;
@@ -23,16 +23,6 @@ final class Requests {
     static final Instant ZERO_TIME = Instant.parse("0001-01-01T00:00:00Z");
 
     private record Moment(Instant recordedAt, Instant startedAt) {}
-
-    /** The body, or null after answering that it could not be read. */
-    static <T> T bind(Ctx c, Class<T> type) {
-        try {
-            return c.bindJson(type);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, e.getMessage());
-            return null;
-        }
-    }
 
     static Instant orZero(Instant time) {
         return time == null ? ZERO_TIME : time;
@@ -63,12 +53,11 @@ final class Requests {
         return found.isEmpty() && at != null ? find.apply(null) : found;
     }
 
-    /** A name in the query string, which clients escape twice; null after answering that it is missing. */
+    /** A name in the query string, which clients escape twice. */
     static String requiredName(Ctx c, String parameter) {
         String name = c.query(parameter);
         if (name.isEmpty()) {
-            c.json(400, GoJson.error(parameter + " is required"));
-            return null;
+            throw HttpException.badRequest(parameter + " is required");
         }
         try {
             return GoUrl.pathUnescape(name);

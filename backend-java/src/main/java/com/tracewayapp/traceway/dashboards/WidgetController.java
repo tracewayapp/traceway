@@ -42,9 +42,6 @@ final class WidgetController {
 
     void add(Ctx c) {
         AddWidgetRequest req = bind(c);
-        if (req == null) {
-            return;
-        }
         RawJson config = req.config == null ? RawJson.EMPTY_OBJECT : req.config;
         Widget draft = checked(req, config);
         Dashboard dashboard = dashboardAccess.writable(c);
@@ -63,9 +60,6 @@ final class WidgetController {
     /** A body without a config keeps the stored one. */
     void update(Ctx c) {
         AddWidgetRequest req = bind(c);
-        if (req == null) {
-            return;
-        }
         Widget draft = checked(req, req.config);
         Dashboard dashboard = dashboardAccess.writable(c);
         Definition definition = Definitions.stored(dashboard);
@@ -136,9 +130,6 @@ final class WidgetController {
 
     void reorder(Ctx c) {
         ReorderWidgetsRequest req = Bodies.bind(c, ReorderWidgetsRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         Dashboard dashboard = dashboardAccess.writable(c);
         Map<String, Widget> byId = Definitions.stored(dashboard).widgets().stream()
                 .collect(Collectors.toMap(Widget::id, Function.identity(), (a, b) -> b));

@@ -2,11 +2,12 @@ package com.tracewayapp.traceway.telemetry;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.IntSize;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.monitoring.Monitoring;
@@ -170,13 +171,12 @@ final class SpanController {
                 "Attribute keys cannot contain quotes or backslashes.");
     }
 
-    /** Runs the reads of a search within its time, or answers that it took too long and returns null. */
-    private static <T> T limited(Ctx c, Supplier<T> reads) {
+    /** Runs the reads of a search within its time, or answers that it took too long. */
+    private static <T> T limited(Supplier<T> reads) {
         try {
             return ReadDeadline.within(TIMEOUT, reads::get);
         } catch (DeadlineExceededException e) {
-            c.json(422, GoJson.error(TOO_SLOW));
-            return null;
+            throw HttpException.invalid(TOO_SLOW);
         }
     }
 
@@ -192,25 +192,19 @@ final class SpanController {
     }
 
     void search(Ctx c) {
-        SpanSearchRequest request = Requests.bind(c, SpanSearchRequest.class);
-        if (request == null) {
-            return;
-        }
+        SpanSearchRequest request = Bodies.bind(c, SpanSearchRequest.class);
         SpanSearch search;
         try {
             search = search(AuthContext.projectId(c), request);
         } catch (InvalidSearchException e) {
-            c.json(422, GoJson.error(e.getMessage()));
-            return;
+            throw HttpException.invalid(e.getMessage());
         }
         Page.Request page = Requests.page(request.pagination);
-        SearchResponse response = limited(c, () -> {
+        SearchResponse response = limited(() -> {
             Page<Span> found = find(search, request.orderBy, page);
             return new SearchResponse(found.rows(), Requests.pagination(page, found.total()), services(c, search));
         });
-        if (response != null) {
-            c.json(200, response);
-        }
+        c.json(200, response);
     }
 
     private Page<Span> find(SpanSearch search, String orderBy, Page.Request page) {
@@ -259,62 +253,46 @@ final class SpanController {
     }
 
     private static SpanReads.Charted charted(Ctx c, SpanChartRequest request) {
-        if (request == null) {
-            return null;
-        }
         try {
             SpanSearch search = search(AuthContext.projectId(c), request);
             requireKey(request.attribute);
             return new SpanReads.Charted(search, request.attribute);
         } catch (InvalidSearchException e) {
-            c.json(422, GoJson.error(e.getMessage()));
-            return null;
+            throw HttpException.invalid(e.getMessage());
         }
     }
 
     void series(Ctx c) {
-        SpanChartRequest request = Requests.bind(c, SpanChartRequest.class);
+        SpanChartRequest request = Bodies.bind(c, SpanChartRequest.class);
         SpanReads.Charted charted = charted(c, request);
-        if (charted == null) {
-            return;
-        }
         long step = LogHistogram.step(request.fromDate, request.toDate, LogHistogram.buckets(request.maxBuckets));
         TracedSpan span = span("charting spans", charted).set("spans.chart_step_seconds", step);
-        Charts.Series series = limited(c, () -> within(span, "error charting spans",
+        Charts.Series series = limited(() -> within(span, "error charting spans",
                 () -> Charts.series(spanReads, charted, step)));
-        if (series != null) {
-            c.json(200, series);
-        }
+        c.json(200, series);
     }
 
     void distribution(Ctx c) {
-        SpanChartRequest request = Requests.bind(c, SpanChartRequest.class);
+        SpanChartRequest request = Bodies.bind(c, SpanChartRequest.class);
         SpanReads.Charted charted = charted(c, request);
-        if (charted == null) {
-            return;
-        }
         TracedSpan span = span("charting span distribution", charted);
-        Charts.Distribution distribution = limited(c, () -> within(span, "error charting spans",
+        Charts.Distribution distribution = limited(() -> within(span, "error charting spans",
                 () -> Charts.distribution(spanReads, charted, ChartBinning.bins(request.bins),
                         request.attribute.isEmpty())));
-        if (distribution != null) {
-            c.json(200, distribution);
-        }
+        c.json(200, distribution);
     }
 
     void trace(Ctx c) {
         String traceId = GoStrings.toLower(c.param("traceId"));
         Instant at = Requests.time(c.query("at"));
         if (!OtelIds.isTrace(traceId) || at == null) {
-            c.json(400, GoJson.error("A trace needs a 32 character hexadecimal ID and an RFC 3339 `at` time."));
-            return;
+            throw HttpException.badRequest("A trace needs a 32 character hexadecimal ID and an RFC 3339 `at` time.");
         }
         List<TraceProject> readable = TraceProject.readable(db, projectRepository, c);
         SpanGraph graph = Failed.within("loading trace spans", "error loading trace spans", () -> spanGraphs.trace(
                 readable.stream().map(project -> SpanLookup.trace(project.id(), traceId, at)).toList()));
         if (graph.spans().isEmpty() && graph.status().state().equals(GraphStatus.COMPLETE)) {
-            c.json(404, GoJson.error("Trace not found"));
-            return;
+            throw HttpException.notFound("Trace not found");
         }
         Set<UUID> holding = graph.spans().stream().map(Span::projectId).collect(Collectors.toSet());
         c.json(200, new TraceResponse(graph.status(), graph.spans(),
@@ -326,15 +304,13 @@ final class SpanController {
         String spanId = GoStrings.toLower(c.param("spanId"));
         Instant at = Requests.time(c.query("at"));
         if (!OtelIds.isTrace(traceId) || !OtelIds.isSpan(spanId) || at == null) {
-            c.json(400, GoJson.error("Span attributes need a 32 character trace ID, a 16 or 32 character span ID and an RFC 3339"
-                    + " `at` time."));
-            return;
+            throw HttpException.badRequest("Span attributes need a 32 character trace ID, a 16 or 32 character span ID and an RFC 3339"
+                    + " `at` time.");
         }
         Optional<SpanAttributes> found =
                 spanGraphs.attributes(SpanLookup.under(AuthContext.projectId(c), traceId, spanId, at));
         if (found.isEmpty()) {
-            c.json(404, GoJson.error("Span not found"));
-            return;
+            throw HttpException.notFound("Span not found");
         }
         Map<String, String> values = found.get().values();
         c.json(200, new AttributesResponse(values == null ? Map.of() : values, found.get().omitted() != null));
@@ -345,18 +321,15 @@ final class SpanController {
         String traceId = GoStrings.toLower(c.param("traceId"));
         String spanId = GoStrings.toLower(c.param("spanId"));
         if (!OtelIds.isTrace(traceId) || !OtelIds.isSpan(spanId)) {
-            c.json(400, GoJson.error("Invalid OTLP trace/span ID"));
-            return;
+            throw HttpException.badRequest("Invalid OTLP trace/span ID");
         }
         Instant at = Requests.time(c.query("at"));
         if (at == null) {
-            c.json(400, GoJson.error("An RFC 3339 `at` time is required: span reads are held to 24 hours either side of it"));
-            return;
+            throw HttpException.badRequest("An RFC 3339 `at` time is required: span reads are held to 24 hours either side of it");
         }
         Optional<byte[]> stored = spanReads.otlp(AuthContext.projectId(c), traceId, spanId, at);
         if (stored.isEmpty() || stored.get().length == 0) {
-            c.json(404, GoJson.error("Span not found"));
-            return;
+            throw HttpException.notFound("Span not found");
         }
         c.data(200, "application/x-protobuf", ExportTraceServiceRequest.newBuilder()
                 .addResourceSpans(ResourceSpans.parseFrom(stored.get())).build().toByteArray());

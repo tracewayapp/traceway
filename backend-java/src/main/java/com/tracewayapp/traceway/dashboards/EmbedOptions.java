@@ -58,8 +58,7 @@ record EmbedOptions(Instant from, Instant to, Map<String, String> tagFilters, In
         } catch (JsonProcessingException e) {
             throw HttpException.badRequest(problem);
         } catch (IOException e) {
-            Bodies.rejectBindError(c, e, problem);
-            return null;
+            throw Bodies.unreadable(e, problem);
         }
     }
 

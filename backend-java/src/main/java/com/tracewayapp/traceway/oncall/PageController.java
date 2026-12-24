@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.alerting.IssueArchive;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
@@ -84,12 +85,8 @@ public final class PageController {
 
     void list(Ctx c) {
         ListRequest request = Bodies.bind(c, ListRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
         if (!STATUSES.contains(request.status)) {
-            c.json(400, GoJson.error("Invalid status filter"));
-            return;
+            throw HttpException.badRequest("Invalid status filter");
         }
         Handle tx = Db.tx(c);
         UUID projectId = AuthContext.projectId(c);
@@ -106,9 +103,6 @@ public final class PageController {
 
     void get(Ctx c) {
         Page page = load(c);
-        if (page == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         Map<Integer, OrganizationMember> members = oncallService.members(tx, page.organizationId());
         Map<String, String> users = new TreeMap<>();
@@ -119,9 +113,6 @@ public final class PageController {
 
     void acknowledge(Ctx c) {
         Page page = load(c);
-        if (page == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         if (pager.acknowledge(tx, page.id(), AuthContext.userId(c), "dashboard", Instant.now())) {
             c.json(200, GoJson.h("message", "Page acknowledged"));
@@ -134,9 +125,6 @@ public final class PageController {
 
     void resolve(Ctx c) throws Exception {
         Page page = load(c);
-        if (page == null) {
-            return;
-        }
         boolean archive = false;
         try {
             archive = c.bindJson(ResolveRequest.class).archiveIssue;
@@ -151,35 +139,27 @@ public final class PageController {
         if (archive) {
             String hash = page.issueHash();
             if (hash.isEmpty()) {
-                c.json(422, GoJson.error("This page is not linked to an issue"));
-                return;
+                throw HttpException.invalid("This page is not linked to an issue");
             }
-            if (!archive(c, tx, page.projectId(), Set.of(hash), "issue")) {
-                return;
-            }
+            archive(c, tx, page.projectId(), Set.of(hash), "issue");
         }
         c.json(200, GoJson.h("message", "Page resolved", "archivedIssue", archive));
     }
 
     /** Archiving is a write, unlike resolving. A refusal rolls the resolve back with it. */
-    private boolean archive(Ctx c, Handle tx, UUID projectId, Set<String> hashes, String noun) {
+    private void archive(Ctx c, Handle tx, UUID projectId, Set<String> hashes, String noun) {
         String role = projectRepository.getEffectiveRole(tx, projectId, AuthContext.userId(c));
         if (role == null || role.isEmpty() || role.equals("readonly")) {
-            c.abortWithStatusJson(403, GoJson.error("Your role in this project is read-only, so archiving the " + noun
-                    + " is not permitted."));
-            return false;
+            throw HttpException.forbidden("Your role in this project is read-only, so archiving the " + noun
+                    + " is not permitted.");
         }
         issueArchive.archive(projectId, hashes);
-        return true;
     }
 
     /** Pages of another project or in another state are skipped: a bulk action races the escalator and other responders. */
     void bulkAcknowledge(Ctx c) {
         AcknowledgeRequest request = bulk(c, AcknowledgeRequest.class);
         List<Long> ids = bulkIds(c, request == null ? null : request.ids, "acknowledged");
-        if (ids == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         Instant now = Instant.now();
         int acknowledged = 0;
@@ -195,9 +175,6 @@ public final class PageController {
     void bulkResolve(Ctx c) {
         BulkResolveRequest request = bulk(c, BulkResolveRequest.class);
         List<Long> ids = bulkIds(c, request == null ? null : request.ids, "resolved");
-        if (ids == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         Instant now = Instant.now();
         int resolved = 0;
@@ -210,8 +187,8 @@ public final class PageController {
                 hashes.add(page.issueHash());
             }
         }
-        if (!hashes.isEmpty() && !archive(c, tx, AuthContext.projectId(c), hashes, "issues")) {
-            return;
+        if (!hashes.isEmpty()) {
+            archive(c, tx, AuthContext.projectId(c), hashes, "issues");
         }
         c.json(200, GoJson.h("resolved", resolved, "archivedIssues", hashes.size()));
     }
@@ -226,12 +203,10 @@ public final class PageController {
 
     private static List<Long> bulkIds(Ctx c, List<Long> ids, String done) {
         if (ids == null || ids.isEmpty()) {
-            c.json(400, GoJson.error("ids array is required"));
-            return null;
+            throw HttpException.badRequest("ids array is required");
         }
         if (ids.size() > MAX_BULK) {
-            c.json(422, GoJson.error("a maximum of " + MAX_BULK + " pages can be " + done + " at once"));
-            return null;
+            throw HttpException.invalid("a maximum of " + MAX_BULK + " pages can be " + done + " at once");
         }
         return ids;
     }
@@ -246,12 +221,8 @@ public final class PageController {
     /** How many unresolved pages the issues opened, so the archive dialog can offer resolving them. */
     void unresolvedForIssues(Ctx c) {
         IssuesRequest request = Bodies.bind(c, IssuesRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
         if (request.hashes.size() > MAX_BULK) {
-            c.json(422, GoJson.error("a maximum of " + MAX_BULK + " issues can be checked at once"));
-            return;
+            throw HttpException.invalid("a maximum of " + MAX_BULK + " issues can be checked at once");
         }
         UUID projectId = AuthContext.projectId(c);
         c.json(200, GoJson.h("count", request.hashes.stream()
@@ -265,13 +236,12 @@ public final class PageController {
     private Page load(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid page ID"));
-            return null;
+            throw HttpException.badRequest("Invalid page ID");
         }
         UUID projectId = AuthContext.projectId(c);
         Page page = pageRepository.findById(Db.tx(c), id).filter(p -> p.projectId().equals(projectId)).orElse(null);
         if (page == null) {
-            c.json(404, GoJson.error("Page not found"));
+            throw HttpException.notFound("Page not found");
         }
         return page;
     }

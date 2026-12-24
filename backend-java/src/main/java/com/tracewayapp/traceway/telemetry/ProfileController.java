@@ -1,7 +1,9 @@
 package com.tracewayapp.traceway.telemetry;
 
+import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.profiling.FlameGraph;
 import com.tracewayapp.traceway.profiling.LabelAllowlist;
@@ -145,10 +147,7 @@ final class ProfileController {
     }
 
     void grouped(Ctx c) {
-        ProfileGroupedRequest request = Requests.bind(c, ProfileGroupedRequest.class);
-        if (request == null) {
-            return;
-        }
+        ProfileGroupedRequest request = Bodies.bind(c, ProfileGroupedRequest.class);
         String search = GoStrings.trimSpace(request.search);
         Page.Request page = Requests.page(request.pagination);
         c.json(200, Requests.answer(profileReads.grouped(
@@ -157,13 +156,9 @@ final class ProfileController {
     }
 
     void types(Ctx c) {
-        ProfileTypesRequest request = Requests.bind(c, ProfileTypesRequest.class);
-        if (request == null) {
-            return;
-        }
+        ProfileTypesRequest request = Bodies.bind(c, ProfileTypesRequest.class);
         if (request.serviceName.isEmpty()) {
-            c.json(400, GoJson.error("serviceName is required"));
-            return;
+            throw HttpException.badRequest("serviceName is required");
         }
         Instant from = request.fromDate;
         if (!request.toDate.equals(Requests.ZERO_TIME)) {
@@ -175,27 +170,18 @@ final class ProfileController {
 
     void dimensions(Ctx c) {
         Range range = range(c);
-        if (range != null) {
-            c.json(200, profileReads.dimensions(range));
-        }
+        c.json(200, profileReads.dimensions(range));
     }
 
     void labels(Ctx c) {
         Range range = range(c);
-        if (range != null) {
-            c.json(200, profileReads.labels(range, allowlist(c).keys()));
-        }
+        c.json(200, profileReads.labels(range, allowlist(c).keys()));
     }
 
-    /** Null after answering what is wrong with the request. */
     private static Range range(Ctx c) {
-        ProfileRangeRequest request = Requests.bind(c, ProfileRangeRequest.class);
-        if (request == null) {
-            return null;
-        }
+        ProfileRangeRequest request = Bodies.bind(c, ProfileRangeRequest.class);
         if (request.serviceName.isEmpty() || request.type.isEmpty()) {
-            c.json(400, GoJson.error("serviceName and type are required"));
-            return null;
+            throw HttpException.badRequest("serviceName and type are required");
         }
         return new Range(new Window(AuthContext.projectId(c), request.fromDate, request.toDate), request.serviceName, request.type);
     }
@@ -241,10 +227,7 @@ final class ProfileController {
 
     /** Reads a chart's request and answers what is wrong with it, or draws the chart. */
     private <T extends Chart> void chart(Ctx c, Class<T> type, BiConsumer<T, Selection> draw) {
-        T request = Requests.bind(c, type);
-        if (request == null) {
-            return;
-        }
+        T request = Bodies.bind(c, type);
         if (!request.isComplete()) {
             c.json(400, GoJson.error(type == ProfileSeriesBreakdownRequest.class
                     ? "serviceName, type and dimension are required" : "serviceName and type are required"));

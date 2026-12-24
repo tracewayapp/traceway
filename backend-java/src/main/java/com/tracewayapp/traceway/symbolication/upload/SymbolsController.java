@@ -1,9 +1,9 @@
 package com.tracewayapp.traceway.symbolication.upload;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.multipart.MultipartForm;
-import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.storage.ObjectStore;
 import com.tracewayapp.traceway.util.GoPath;
 import com.tracewayapp.traceway.util.GoQuote;
@@ -32,43 +32,27 @@ public final class SymbolsController {
         this.uploadListener = uploadListener;
     }
 
-    /** Why a file is refused, and with which status. */
-    private static final class RefusedException extends Exception {
-        private final int status;
-
-        RefusedException(int status, String message) {
-            super(message);
-            this.status = status;
-        }
-    }
-
     /** Files of other kinds are skipped. The ones before a refused file stay stored. */
     public void upload(Ctx c) {
         try (MultipartForm form = UploadForm.read(c, UploadForm.MAX_BYTES)) {
-            if (form == null) {
-                return;
-            }
             List<MultipartForm.File> files = form.files("files");
             if (files.isEmpty()) {
-                c.json(400, GoJson.error("No files uploaded"));
-                return;
+                throw HttpException.badRequest("No files uploaded");
             }
             int uploaded = 0;
             for (MultipartForm.File file : files) {
                 uploaded += store(AuthContext.projectId(c), form, file) ? 1 : 0;
             }
             c.json(200, Map.of("uploaded", uploaded));
-        } catch (RefusedException e) {
-            c.json(e.status, GoJson.error(e.getMessage()));
         } catch (IOException e) {
             c.abortWithError(500, new IOException("failed to store symbols: " + e.getMessage(), e));
         }
     }
 
     /** Whether the file is one of the kinds that are kept. */
-    private boolean store(UUID projectId, MultipartForm form, MultipartForm.File file) throws RefusedException, IOException {
+    private boolean store(UUID projectId, MultipartForm form, MultipartForm.File file) throws IOException {
         if (file.size() > MAX_FILE_BYTES) {
-            throw new RefusedException(400, "File " + file.name() + " exceeds 200MB limit");
+            throw HttpException.badRequest("File " + file.name() + " exceeds 200MB limit");
         }
         byte[] data = file.read();
         if (isMachO(data)) {
@@ -95,12 +79,12 @@ public final class SymbolsController {
         };
     }
 
-    private void storeIos(UUID projectId, String name, byte[] data) throws RefusedException, IOException {
+    private void storeIos(UUID projectId, String name, byte[] data) throws IOException {
         List<String> uuids;
         try {
             uuids = symbolFileReader.machOUuids(data);
         } catch (IOException e) {
-            throw new RefusedException(422, name + " is not a valid dSYM: " + e.getMessage());
+            throw HttpException.invalid(name + " is not a valid dSYM: " + e.getMessage());
         }
         for (String uuid : uuids) {
             String key = SymbolKeys.iosSymbols(projectId, uuid);
@@ -110,29 +94,29 @@ public final class SymbolsController {
     }
 
     private void storeAndroid(UUID projectId, MultipartForm form, String name, byte[] data)
-            throws RefusedException, IOException {
+            throws IOException {
         String uuid = form.value("proguard_uuid");
         if (uuid.isEmpty()) {
-            throw new RefusedException(400, "no proguard_uuid for " + name + "; pass a 'proguard_uuid' field (the build UUID)");
+            throw HttpException.badRequest("no proguard_uuid for " + name + "; pass a 'proguard_uuid' field (the build UUID)");
         }
         if (SymbolKeys.normalizeProguardUuid(uuid).isEmpty()) {
-            throw new RefusedException(422, "invalid proguard_uuid " + GoQuote.quote(uuid) + " for " + name);
+            throw HttpException.invalid("invalid proguard_uuid " + GoQuote.quote(uuid) + " for " + name);
         }
         if (!R8Mappings.namesAClass(data)) {
-            throw new RefusedException(422, name + " is not a valid R8/ProGuard mapping");
+            throw HttpException.invalid(name + " is not a valid R8/ProGuard mapping");
         }
         String key = SymbolKeys.androidMapping(projectId, uuid);
         objectStore.write(key, data);
         uploadListener.androidMappingStored(key);
     }
 
-    private void storeDart(UUID projectId, MultipartForm form, String name, byte[] data) throws RefusedException, IOException {
+    private void storeDart(UUID projectId, MultipartForm form, String name, byte[] data) throws IOException {
         String arch = form.value("arch").isEmpty() ? archOf(name) : form.value("arch");
         if (arch.isEmpty()) {
-            throw new RefusedException(400, "cannot determine arch for " + name + "; pass an 'arch' field");
+            throw HttpException.badRequest("cannot determine arch for " + name + "; pass an 'arch' field");
         }
         if (!SymbolKeys.isValidDartArch(arch)) {
-            throw new RefusedException(400, "invalid arch " + GoQuote.quote(arch) + " for " + name
+            throw HttpException.badRequest("invalid arch " + GoQuote.quote(arch) + " for " + name
                     + "; expected an architecture token like arm64, x64, arm, or ia32");
         }
         String key = SymbolKeys.dartSymbols(projectId, dartDebugId(form, name, data), arch);
@@ -141,19 +125,19 @@ public final class SymbolsController {
     }
 
     /** The build id in the file, else the one sent with it: iOS builds of Flutter have none in the file. */
-    private String dartDebugId(MultipartForm form, String name, byte[] data) throws RefusedException {
+    private String dartDebugId(MultipartForm form, String name, byte[] data) {
         String note;
         try {
             note = SymbolKeys.normalizeDebugId(symbolFileReader.dartBuildId(data));
         } catch (IOException e) {
-            throw new RefusedException(422, name + " is not a valid Dart symbols file: " + e.getMessage());
+            throw HttpException.invalid(name + " is not a valid Dart symbols file: " + e.getMessage());
         }
         String sent = SymbolKeys.normalizeDebugId(form.value("debug_id"));
         if (!note.isEmpty() && !sent.isEmpty() && !sent.equals(note)) {
-            throw new RefusedException(422, "debug_id " + sent + " does not match the build-id note " + note + " in " + name);
+            throw HttpException.invalid("debug_id " + sent + " does not match the build-id note " + note + " in " + name);
         }
         if (note.isEmpty() && sent.isEmpty()) {
-            throw new RefusedException(400, "no debug_id for " + name
+            throw HttpException.badRequest("no debug_id for " + name
                     + "; the file has no build-id note, so pass a 'debug_id' field (the Mach-O UUID)");
         }
         return note.isEmpty() ? sent : note;

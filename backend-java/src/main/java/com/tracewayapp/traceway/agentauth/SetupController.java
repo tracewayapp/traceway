@@ -9,6 +9,7 @@ import com.tracewayapp.traceway.agentauth.SetupPlanRepository.SetupPlanRow;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
@@ -74,8 +75,7 @@ final class SetupController {
         int organizationId = SetupAuth.organizationId(c);
         Organization org = organizationRepository.findById(tx, organizationId).orElse(null);
         if (org == null) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         List<SessionProject> projects = projectRepository.findByOrganizationId(tx, organizationId).stream()
                 .map(p -> new SessionProject(p.id(), p.name(), p.framework())).toList();
@@ -87,11 +87,9 @@ final class SetupController {
         try {
             plan = c.bindJson(SetupPlan.class).normalized();
         } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
+            throw Bodies.unreadable(e, "Invalid request body");
         } catch (SetupPlan.InvalidPlanException e) {
-            c.json(422, GoJson.error(e.getMessage()));
-            return;
+            throw HttpException.invalid(e.getMessage());
         }
         setupPlanRepository.replace(Db.tx(c), UUID.randomUUID().toString(), AuthContext.userId(c),
                 SetupAuth.organizationId(c), GoJson.encodeString(plan));
@@ -125,13 +123,10 @@ final class SetupController {
     void listDraft(Ctx c) throws IOException {
         Integer organizationId = GoFormat.atoi(c.query("organizationId"));
         if (organizationId == null) {
-            c.json(400, GoJson.error("organizationId is required"));
-            return;
+            throw HttpException.badRequest("organizationId is required");
         }
         Handle tx = Db.tx(c);
-        if (!projectController.requireOrgWrite(c, tx, organizationId)) {
-            return;
-        }
+        projectController.requireOrgWrite(c, tx, organizationId);
         SetupPlanRow plan = setupPlanRepository.findReviewable(tx, organizationId).orElse(null);
         DraftResponse draft = plan == null ? null : new DraftResponse(plan.id(), plan.status(),
                 GoJson.decode(plan.payload(), SetupPlan.class), plan.createdAt(), plan.email(), plan.rejectReason(),
@@ -141,9 +136,6 @@ final class SetupController {
 
     void approveDraft(Ctx c) throws Exception {
         SetupPlanRow plan = decidablePlan(c);
-        if (plan == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         int userId = AuthContext.userId(c);
         List<BatchProjectInput> inputs = GoJson.decode(plan.payload(), SetupPlan.class).projects().stream()
@@ -152,13 +144,11 @@ final class SetupController {
         try {
             results = projectBatch.create(tx, plan.organizationId(), userId, inputs);
         } catch (ProjectBatch.RejectedException e) {
-            c.json(422, GoJson.error(e.getMessage()));
-            return;
+            throw HttpException.invalid(e.getMessage());
         }
         String stored = GoJson.encodeString(results.stream().map(r -> new PlanResult(r.project().id(), r.status())).toList());
         if (setupPlanRepository.decide(tx, plan.id(), "approved", "", stored, userId, Instant.now()) == 0) {
-            alreadyDecided(c);
-            return;
+            throw alreadyDecided();
         }
         projectBatch.cacheOnCommit(c, results);
         c.json(200, GoJson.h("projects", projectBatch.response(c, results)));
@@ -166,17 +156,12 @@ final class SetupController {
 
     void rejectDraft(Ctx c) throws IOException {
         SetupPlanRow plan = decidablePlan(c);
-        if (plan == null) {
-            return;
-        }
         String reason = GoStrings.trimSpace(rejectReason(c.body()));
         if (GoFormat.runeCount(reason) > 500) {
-            c.json(422, GoJson.error("Reason must be 500 characters or fewer"));
-            return;
+            throw HttpException.invalid("Reason must be 500 characters or fewer");
         }
         if (setupPlanRepository.decide(Db.tx(c), plan.id(), "rejected", reason, "", AuthContext.userId(c), Instant.now()) == 0) {
-            alreadyDecided(c);
-            return;
+            throw alreadyDecided();
         }
         c.json(200, GoJson.h("status", "rejected"));
     }
@@ -209,20 +194,16 @@ final class SetupController {
         Handle tx = Db.tx(c);
         SetupPlanRow plan = setupPlanRepository.findById(tx, c.param("id")).orElse(null);
         if (plan == null) {
-            c.json(404, GoJson.error("Proposal not found"));
-            return null;
+            throw HttpException.notFound("Proposal not found");
         }
-        if (!projectController.requireOrgWrite(c, tx, plan.organizationId())) {
-            return null;
-        }
+        projectController.requireOrgWrite(c, tx, plan.organizationId());
         if (!plan.status().equals("pending")) {
-            alreadyDecided(c);
-            return null;
+            throw alreadyDecided();
         }
         return plan;
     }
 
-    private static void alreadyDecided(Ctx c) {
-        c.json(409, GoJson.error("This proposal was already decided"));
+    private static HttpException alreadyDecided() {
+        return HttpException.conflict("This proposal was already decided");
     }
 }

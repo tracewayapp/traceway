@@ -1,9 +1,11 @@
 package com.tracewayapp.traceway.telemetry;
 
+import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.GoType;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
@@ -75,15 +77,11 @@ final class SessionController {
     }
 
     void list(Ctx c) {
-        SessionSearchRequest request = Requests.bind(c, SessionSearchRequest.class);
-        if (request == null) {
-            return;
-        }
+        SessionSearchRequest request = Bodies.bind(c, SessionSearchRequest.class);
         UUID projectId = AuthContext.projectId(c);
         List<AttributeFilter> filters = new ArrayList<>(Requests.withKeys(request.attributeFilters));
         if (GoStrings.utf8Length(request.triggerId) > MAX_TRIGGER_ID) {
-            c.json(422, GoJson.error("Invalid trigger ID"));
-            return;
+            throw HttpException.invalid("Invalid trigger ID");
         }
         if (!request.triggerId.isEmpty()) {
             filters.add(recordedBy(request.triggerId));
@@ -92,8 +90,7 @@ final class SessionController {
         if (request.ruleId != 0) {
             Optional<List<String>> triggers = ruleTriggers(projectId, request.ruleId);
             if (triggers.isEmpty()) {
-                c.json(422, GoJson.error("The rule to filter by no longer exists"));
-                return;
+                throw HttpException.invalid("The rule to filter by no longer exists");
             }
             // A rule without triggers recorded no session.
             if (triggers.get().isEmpty()) {
@@ -147,7 +144,7 @@ final class SessionController {
     private static UUID sessionId(Ctx c) {
         UUID id = Uuids.parse(c.param("sessionId"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid sessionId"));
+            throw HttpException.badRequest("Invalid sessionId");
         }
         return id;
     }
@@ -155,14 +152,10 @@ final class SessionController {
     void detail(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         UUID id = sessionId(c);
-        if (id == null) {
-            return;
-        }
         Optional<Session> found = Failed.within("loading session", "error loading session",
                 () -> Requests.findNear(c, at -> sessionReads.find(projectId, id, at)));
         if (found.isEmpty()) {
-            c.json(404, GoJson.error("Session not found"));
-            return;
+            throw HttpException.notFound("Session not found");
         }
         Session session = found.get();
         List<ExceptionInfo> exceptions = Failed.within("loading session exceptions", "error loading session exceptions",
@@ -176,15 +169,11 @@ final class SessionController {
     void recording(Ctx c) {
         UUID projectId = AuthContext.projectId(c);
         UUID id = sessionId(c);
-        if (id == null) {
-            return;
-        }
         Instant startedAt = Requests.time(c.query("startedAt"));
         Optional<Session> found = Failed.within("loading session", "error loading session",
                 () -> Requests.findNear(startedAt, at -> sessionReads.find(projectId, id, at)));
         if (found.isEmpty()) {
-            c.json(404, GoJson.error("Session not found"));
-            return;
+            throw HttpException.notFound("Session not found");
         }
         Session session = found.get();
         List<SessionRecording> segments = onePerFile(SessionEnd.segmentsUntil(

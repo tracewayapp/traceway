@@ -129,9 +129,6 @@ final class DashboardController {
     void create(Ctx c) {
         c.limitBody(DashboardAccess.MAX_BODY_BYTES);
         CreateDashboardRequest req = Bodies.bind(c, CreateDashboardRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         int organizationId = dashboardAccess.targetOrganization(c, req.organizationId);
         dashboardAccess.requireOrganizationWrite(c, organizationId);
@@ -185,9 +182,6 @@ final class DashboardController {
     void update(Ctx c) {
         c.limitBody(DashboardAccess.MAX_BODY_BYTES);
         UpdateDashboardRequest req = Bodies.bind(c, UpdateDashboardRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         Dashboard dashboard = dashboardAccess.writable(c);
         String name = dashboard.name();
@@ -240,9 +234,6 @@ final class DashboardController {
 
     void apply(Ctx c) {
         ApplyDashboardRequest req = Bodies.bind(c, ApplyDashboardRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         Dashboard dashboard = dashboardAccess.writable(c);
         Set<UUID> added = new LinkedHashSet<>(req.projectIds);
         for (ProjectDashboard a : assignments(Db.tx(c), dashboard)) {
@@ -275,9 +266,6 @@ final class DashboardController {
 
     void copy(Ctx c) {
         CopyDashboardRequest req = Bodies.bind(c, CopyDashboardRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         Dashboard source = dashboardAccess.readable(c);
         int organizationId = req.organizationId == null ? source.organizationId() : req.organizationId;
@@ -306,9 +294,6 @@ final class DashboardController {
 
     void reorder(Ctx c) {
         ReorderDashboardsRequest req = Bodies.bind(c, ReorderDashboardsRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         Map<Integer, ProjectDashboard> current = Failed.to("reorder dashboards",
                         () -> dashboardRepository.findAssignmentsByProject(tx, AuthContext.projectId(c))).stream()

@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.accounts;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.binding.Binder;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import jakarta.inject.Inject;
@@ -61,8 +61,7 @@ public final class PreferencesController {
     public void get(Ctx c) {
         int userId = AuthContext.userId(c);
         if (userId == 0) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         var repo = userPreferenceRepository;
         SpanViewer viewer = repo.find(Db.tx(c), userId, SPAN_VIEWER).map(PreferencesController::storedSpanViewer)
@@ -74,19 +73,11 @@ public final class PreferencesController {
     public void putSpanViewer(Ctx c) {
         int userId = AuthContext.userId(c);
         if (userId == 0) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
-        SpanViewer pref;
-        try {
-            pref = c.bindJson(SpanViewer.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        SpanViewer pref = Bodies.bind(c, SpanViewer.class, "Invalid request body");
         if (!validLayout(pref.layout())) {
-            c.json(422, GoJson.error("layout must be tree or flame"));
-            return;
+            throw HttpException.invalid("layout must be tree or flame");
         }
         userPreferenceRepository.upsert(Db.tx(c), userId, SPAN_VIEWER, GoJson.encodeString(pref), now());
         c.json(200, pref);
@@ -95,19 +86,11 @@ public final class PreferencesController {
     public void putLanguage(Ctx c) {
         int userId = AuthContext.userId(c);
         if (userId == 0) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
-        Language pref;
-        try {
-            pref = c.bindJson(Language.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        Language pref = Bodies.bind(c, Language.class, "Invalid request body");
         if (!validLocale(pref.locale())) {
-            c.json(422, GoJson.error("locale must be empty (browser default) or one of " + String.join(", ", SUPPORTED_LOCALES)));
-            return;
+            throw HttpException.invalid("locale must be empty (browser default) or one of " + String.join(", ", SUPPORTED_LOCALES));
         }
         userPreferenceRepository.upsert(Db.tx(c), userId, LANGUAGE, GoJson.encodeString(pref), now());
         c.json(200, pref);

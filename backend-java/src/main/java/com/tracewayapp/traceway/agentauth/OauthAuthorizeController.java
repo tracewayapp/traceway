@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.agentauth.OauthClientRepository.OauthClient;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 import jakarta.inject.Inject;
@@ -74,13 +75,11 @@ final class OauthAuthorizeController {
     void lookup(Ctx c) {
         String clientId = c.query("client_id");
         if (clientId.isEmpty()) {
-            c.json(400, GoJson.error("client_id is required"));
-            return;
+            throw HttpException.badRequest("client_id is required");
         }
         OauthClient client = db.main().withHandle(h -> oauthClientRepository.findById(h, clientId)).orElse(null);
         if (client == null) {
-            c.json(404, GoJson.error("not_found"));
-            return;
+            throw HttpException.notFound("not_found");
         }
         c.json(200, new ClientLookupResponse(client.name(), Grantee.of(userRepository, organizationRepository, db, AuthContext
                 .userId(c))));

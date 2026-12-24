@@ -78,9 +78,6 @@ final class TransferController {
     void importDashboards(Ctx c) {
         c.limitBody(DashboardAccess.MAX_BODY_BYTES);
         ImportDashboardsRequest req = Bodies.bind(c, ImportDashboardsRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         boolean upsert = req.mode.equals("upsert");
         if (!upsert && !req.mode.isEmpty() && !req.mode.equals("create")) {
             throw HttpException.invalid("mode must be \"create\" or \"upsert\".");
@@ -189,9 +186,6 @@ final class TransferController {
     void importGrafana(Ctx c) {
         c.limitBody(DashboardAccess.MAX_BODY_BYTES);
         ImportGrafanaRequest req = Bodies.bind(c, ImportGrafanaRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         int organizationId = dashboardAccess.targetOrganization(c, req.organizationId);
         dashboardAccess.requireOrganizationWrite(c, organizationId);
 

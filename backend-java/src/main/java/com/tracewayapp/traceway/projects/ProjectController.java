@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.ResourceFiles;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.binding.Binder;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.OmitEmpty;
@@ -86,21 +86,13 @@ public final class ProjectController {
     }
 
     public void createProject(Ctx c) throws Exception {
-        CreateProjectRequest request;
-        try {
-            request = c.bindJson(CreateProjectRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, e.getMessage());
-            return;
-        }
+        CreateProjectRequest request = Bodies.bind(c, CreateProjectRequest.class);
         String msg = ProjectValidation.validateName(request.name());
         if (!msg.isEmpty()) {
-            c.json(422, GoJson.error(msg));
-            return;
+            throw HttpException.invalid(msg);
         }
         if (!ProjectValidation.VALID_FRAMEWORKS.contains(request.framework())) {
-            c.json(422, GoJson.error(ProjectValidation.INVALID_FRAMEWORK));
-            return;
+            throw HttpException.invalid(ProjectValidation.INVALID_FRAMEWORK);
         }
         UUID projectId = AuthContext.projectId(c);
         int userId = AuthContext.userId(c);
@@ -124,11 +116,9 @@ public final class ProjectController {
                 return p;
             });
         } catch (NoAccess e) {
-            c.json(403, GoJson.error("You don't have permission to create projects in this organization"));
-            return;
+            throw HttpException.forbidden("You don't have permission to create projects in this organization");
         } catch (ProjectHooks.LimitExceededException e) {
-            c.json(422, GoJson.error(e.getMessage()));
-            return;
+            throw HttpException.invalid(e.getMessage());
         }
         projectCache.addProject(project);
         ProjectView view = instanceUrl.apply(c, List.of(ProjectView.of(project, "", role[0]))).getFirst();
@@ -142,25 +132,16 @@ public final class ProjectController {
     }
 
     public void updateProject(Ctx c) {
-        UpdateProjectRequest request;
-        try {
-            request = c.bindJson(UpdateProjectRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, e.getMessage());
-            return;
-        }
+        UpdateProjectRequest request = Bodies.bind(c, UpdateProjectRequest.class);
         int nameLen = request.name().codePointCount(0, request.name().length());
         if (nameLen < 1 || nameLen > 100) {
-            c.json(422, GoJson.error("Project name must be between 1 and 100 characters"));
-            return;
+            throw HttpException.invalid("Project name must be between 1 and 100 characters");
         }
         if (!ProjectValidation.NAME.matcher(request.name()).matches()) {
-            c.json(422, GoJson.error("Project name can only contain letters, numbers, spaces, hyphens, and underscores"));
-            return;
+            throw HttpException.invalid("Project name can only contain letters, numbers, spaces, hyphens, and underscores");
         }
         if (!ProjectValidation.VALID_FRAMEWORKS.contains(request.framework())) {
-            c.json(422, GoJson.error(ProjectValidation.INVALID_FRAMEWORK));
-            return;
+            throw HttpException.invalid(ProjectValidation.INVALID_FRAMEWORK);
         }
         List<String> healthcheckPaths;
         List<String> labels;
@@ -172,8 +153,7 @@ public final class ProjectController {
             terms = request.aiFlaggedTerms() == null ? null : cleanFlaggedTerms(request.aiFlaggedTerms());
             languages = request.aiFlaggedLanguages() == null ? null : cleanLanguages(request.aiFlaggedLanguages());
         } catch (Unprocessable e) {
-            c.json(422, GoJson.error(e.getMessage()));
-            return;
+            throw HttpException.invalid(e.getMessage());
         }
         UUID projectId = AuthContext.projectId(c);
         Project project = db.transaction(tx -> projectRepository.update(tx, projectId, request.name(), request.framework(),
@@ -268,13 +248,7 @@ public final class ProjectController {
     }
 
     public void deleteProject(Ctx c) {
-        DeleteProjectRequest request;
-        try {
-            request = c.bindJson(DeleteProjectRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, e.getMessage());
-            return;
-        }
+        DeleteProjectRequest request = Bodies.bind(c, DeleteProjectRequest.class);
         UUID projectId = AuthContext.projectId(c);
         boolean matched = db.transaction(tx -> {
             Project p = projectRepository.findById(tx, projectId)
@@ -293,8 +267,7 @@ public final class ProjectController {
             return true;
         });
         if (!matched) {
-            c.json(422, GoJson.error("Project name does not match"));
-            return;
+            throw HttpException.invalid("Project name does not match");
         }
         projectCache.removeProject(projectId);
         c.json(200, GoJson.h());
@@ -310,17 +283,9 @@ public final class ProjectController {
     // ---- batch ---------------------------------------------------------------------------------------------
 
     public void batchCreateProjects(Ctx c) throws Exception {
-        BatchCreateProjectsRequest request;
-        try {
-            request = c.bindJson(BatchCreateProjectsRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        BatchCreateProjectsRequest request = Bodies.bind(c, BatchCreateProjectsRequest.class, "Invalid request body");
         Handle tx = Db.tx(c);
-        if (!requireOrgWrite(c, tx, request.organizationId())) {
-            return;
-        }
+        requireOrgWrite(c, tx, request.organizationId());
         try {
             List<ProjectBatch.Result> results = projectBatch.create(tx, request.organizationId(), AuthContext.userId(c), request
                     .projects());
@@ -332,16 +297,13 @@ public final class ProjectController {
     }
 
     /** {@code requireOrgWrite} (dashboards.controller.go): a member above readonly of the organization; false when it answered. */
-    public boolean requireOrgWrite(Ctx c, Handle tx, int organizationId) {
+    public void requireOrgWrite(Ctx c, Handle tx, int organizationId) {
         String role = organizationRepository.getUserRole(tx, organizationId, AuthContext.userId(c));
         if (role.isEmpty()) {
-            c.json(404, GoJson.error("Organization not found"));
-            return false;
+            throw HttpException.notFound("Organization not found");
         }
         if (role.equals("readonly")) {
-            c.json(403, GoJson.error("You have read-only access to this organization"));
-            return false;
+            throw HttpException.forbidden("You have read-only access to this organization");
         }
-        return true;
     }
 }

@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.middleware;
 import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.monitoring.Monitoring;
@@ -26,59 +27,53 @@ public final class Bodies {
 
     /** {@code BufferAuthBody}: reads the body (64 KB at most) before anything else may open a transaction. */
     public static final Handler BUFFER_AUTH_BODY = c -> {
-        if (bufferRequestBody(c, MAX_AUTH_BODY_BYTES)) {
-            c.next();
-        }
+        buffer(c, MAX_AUTH_BODY_BYTES);
+        c.next();
     };
 
     /**
-     * {@code bufferRequestBody}: reads the whole body into memory under {@code max}; answers 413, 408 or 400 and
-     * returns false when it cannot. A body already buffered is left alone.
+     * {@code bufferRequestBody}: reads the whole body into memory under {@code max}. One that is larger, stalls or breaks off
+     * ends the request with 413, 408 or 400. A body already buffered is left alone.
      */
-    public static boolean bufferRequestBody(Ctx c, long max) {
+    public static void buffer(Ctx c, long max) {
         if (c.bodyEmpty() || c.getBool(BUFFERED)) {
-            return true;
+            return;
         }
         c.limitBody(max);
         try {
             c.body();
         } catch (IOException e) {
-            BodyErrors.Rejection r = BodyErrors.classify(e);
-            if (r == null) {
-                r = new BodyErrors.Rejection(400, "Could not read request body");
-            }
-            c.abortWithStatusJson(r.status(), GoJson.error(r.message()));
-            return false;
+            throw unreadable(e, "Could not read request body");
         }
         c.set(BUFFERED, true);
-        return true;
     }
 
-    /**
-     * {@code RejectBindError}: 413/408 with a fixed message for a body that could not be read, else 400 with the
-     * fallback (handlers often pass the bind error's own message).
-     */
-    public static void rejectBindError(Ctx c, Throwable err, String fallback) {
-        BodyErrors.Rejection r = BodyErrors.classify(err);
-        if (r == null) {
-            c.json(400, GoJson.error(fallback));
-            return;
-        }
-        c.json(r.status(), GoJson.error(r.message()));
-    }
-
-    /** Binds the JSON body, or answers with {@link #rejectBindError} and returns null. */
+    /** Binds the JSON body. One that cannot be read ends the request: 413 or 408 with a fixed message, else 400 with the fallback. */
     public static <T> T bind(Ctx c, Class<T> type, String fallback) {
         try {
             return c.bindJson(type);
         } catch (Binder.BindException e) {
-            rejectBindError(c, e, fallback);
-            return null;
+            throw unreadable(e, fallback);
         }
     }
 
+    /** Binds the JSON body as {@link #bind(Ctx, Class, String)}, telling the client what is wrong with it. */
+    public static <T> T bind(Ctx c, Class<T> type) {
+        try {
+            return c.bindJson(type);
+        } catch (Binder.BindException e) {
+            throw unreadable(e, e.getMessage());
+        }
+    }
+
+    /** {@code RejectBindError}, for a handler that binds the body itself and often passes the error's own message. */
+    public static HttpException unreadable(Throwable err, String fallback) {
+        BodyErrors.Rejection rejection = BodyErrors.classify(err);
+        return rejection == null ? HttpException.badRequest(fallback) : new HttpException(rejection.status(), rejection.message());
+    }
+
     /**
-     * {@code RejectIngestBindError}: as {@link #rejectBindError} but a stalled body is a 503 with
+     * {@code RejectIngestBindError}: as {@link #unreadable} but a stalled body is a 503 with
      * {@code Retry-After: 2}, which OTLP exporters retry.
      */
     public static void rejectIngestBindError(Ctx c, Throwable err, String fallback) {

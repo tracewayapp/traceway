@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.alerting;
 
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.util.Pagination;
@@ -27,22 +28,17 @@ final class NotificationHistoryController {
 
     void list(Ctx c) {
         Request r = Bodies.bind(c, Request.class, "Invalid request body");
-        if (r == null) {
-            return;
-        }
         Instant from;
         Instant to;
         try {
             from = time(r.fromDate);
         } catch (IllegalArgumentException e) {
-            c.json(400, GoJson.error("Invalid fromDate format"));
-            return;
+            throw HttpException.badRequest("Invalid fromDate format");
         }
         try {
             to = time(r.toDate);
         } catch (IllegalArgumentException e) {
-            c.json(400, GoJson.error("Invalid toDate format"));
-            return;
+            throw HttpException.badRequest("Invalid toDate format");
         }
         long page = r.pagination.page();
         int size = r.pagination.pageSize();

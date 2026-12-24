@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.alerting.AlertModels.NotificationChannel;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -53,9 +54,6 @@ final class NotificationChannelController {
 
     void create(Ctx c) {
         Request request = bind(c);
-        if (request == null) {
-            return;
-        }
         int userId = AuthContext.userId(c);
         Instant now = Instant.now();
         NotificationChannel channel = new NotificationChannel(0, AuthContext.projectId(c), request.name, request.channelType,
@@ -66,16 +64,12 @@ final class NotificationChannelController {
     }
 
     void update(Ctx c) {
-        Integer id = id(c);
-        Request request = id == null ? null : bind(c);
-        if (request == null) {
-            return;
-        }
+        int id = id(c);
+        Request request = bind(c);
         Handle tx = Db.tx(c);
         NotificationChannel existing = find(tx, id, AuthContext.projectId(c));
         if (existing == null) {
-            c.json(404, GoJson.error("channel not found"));
-            return;
+            throw HttpException.notFound("channel not found");
         }
         NotificationChannel channel = new NotificationChannel(existing.id(), existing.projectId(), request.name,
                 request.channelType, request.config, request.enabled == null ? existing.enabled() : request.enabled,
@@ -85,10 +79,7 @@ final class NotificationChannelController {
     }
 
     void delete(Ctx c) {
-        Integer id = id(c);
-        if (id == null) {
-            return;
-        }
+        int id = id(c);
         Handle tx = Db.tx(c);
         if (find(tx, id, AuthContext.projectId(c)) != null) {
             notificationChannelRepository.delete(tx, id);
@@ -98,15 +89,11 @@ final class NotificationChannelController {
 
     /** Sends a test message now. An escalation channel opens a real page, so the whole loop is exercised. */
     void test(Ctx c) throws Exception {
-        Integer id = id(c);
-        if (id == null) {
-            return;
-        }
+        int id = id(c);
         UUID projectId = AuthContext.projectId(c);
         NotificationChannel channel = db.transaction(tx -> find(tx, id, projectId));
         if (channel == null) {
-            c.json(404, GoJson.error("channel not found"));
-            return;
+            throw HttpException.notFound("channel not found");
         }
         String error;
         if (channel.channelType().equals(Dispatch.ESCALATION)) {
@@ -127,10 +114,10 @@ final class NotificationChannelController {
         }
     }
 
-    private static Integer id(Ctx c) {
+    private static int id(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid channel id"));
+            throw HttpException.badRequest("Invalid channel id");
         }
         return id;
     }
@@ -139,12 +126,9 @@ final class NotificationChannelController {
         return notificationChannelRepository.findById(tx, id).filter(ch -> ch.projectId().equals(projectId)).orElse(null);
     }
 
-    /** The valid request, or null when it was answered. */
+    /** The valid request. */
     private Request bind(Ctx c) {
         Request r = Bodies.bind(c, Request.class, "Invalid request body");
-        if (r == null) {
-            return null;
-        }
         String name = GoStrings.trimSpace(r.name);
         String problem = nameProblem(name);
         if (problem == null && !TYPES.contains(r.channelType)) {
@@ -155,8 +139,7 @@ final class NotificationChannelController {
                     : adapters.problem(r.channelType, r.config);
         }
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return null;
+            throw HttpException.invalid(problem);
         }
         return new Request(name, r.enabled, r.channelType, r.config);
     }

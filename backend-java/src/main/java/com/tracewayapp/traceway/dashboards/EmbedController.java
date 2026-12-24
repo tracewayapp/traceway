@@ -54,9 +54,6 @@ final class EmbedController {
             throw HttpException.invalid("theme must be light or dark");
         }
         EmbedOptions options = EmbedOptions.read(c);
-        if (options == null) {
-            return;
-        }
         Instant expiresAt = options.expiry();
         EmbedView view = options.view(c.queryArray("timeframe"));
         UUID projectId = AuthContext.projectId(c);

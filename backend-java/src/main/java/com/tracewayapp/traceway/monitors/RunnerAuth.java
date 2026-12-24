@@ -5,7 +5,7 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
-import com.tracewayapp.traceway.json.GoJson;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.monitors.model.SyntheticRunner;
 import com.tracewayapp.traceway.monitors.store.SyntheticRunnerRepository;
 import com.tracewayapp.traceway.util.GoBytes;
@@ -53,14 +53,12 @@ public final class RunnerAuth implements Handler {
     @Override
     public void handle(Ctx c) throws Exception {
         if (secret.length == 0) {
-            c.abortWithStatusJson(401, GoJson.error("Runner support is not enabled on this instance: set SYNTHETICS_RUNNER_SECRET"));
-            return;
+            throw new HttpException(401, "Runner support is not enabled on this instance: set SYNTHETICS_RUNNER_SECRET");
         }
         String authorization = c.header("Authorization");
         if (!authorization.startsWith("Bearer ")
                 || !MessageDigest.isEqual(authorization.substring("Bearer ".length()).getBytes(StandardCharsets.UTF_8), secret)) {
-            c.abortWithStatusJson(401, GoJson.error("Invalid runner secret"));
-            return;
+            throw new HttpException(401, "Invalid runner secret");
         }
         String name = c.header(NAME_HEADER).strip();
         c.set(RUNNER, register(name.isEmpty() ? "unnamed" : GoBytes.head(name, MAX_NAME_BYTES), c.header(VERSION_HEADER)));

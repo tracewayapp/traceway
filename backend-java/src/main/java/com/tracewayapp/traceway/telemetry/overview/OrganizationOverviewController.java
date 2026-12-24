@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.DashboardAssignment;
 import com.tracewayapp.traceway.dashboards.DashboardRepository;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Required;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -121,24 +122,19 @@ public final class OrganizationOverviewController {
                 .collect(Collectors.toMap(DashboardAssignment::projectId, DashboardAssignment::dashboardId, (first, next) -> first));
     }
 
-    private static boolean isOrdered(Ctx c, Instant from, Instant to) {
-        if (from == null || to == null || !to.isBefore(from)) {
-            return true;
+    private static void requireOrdered(Instant from, Instant to) {
+        if (from != null && to != null && to.isBefore(from)) {
+            throw HttpException.invalid("The end of the range must not be before its start");
         }
-        c.json(422, GoJson.error("The end of the range must not be before its start"));
-        return false;
     }
 
     public void issues(Ctx c) {
         OrgIssuesRequest request = Bodies.bind(c, OrgIssuesRequest.class, INVALID_BODY);
-        if (request == null || !isOrdered(c, request.fromDate, request.toDate)) {
-            return;
-        }
+        requireOrdered(request.fromDate, request.toDate);
         Page.Request page = new Page.Request(request.pagination.page(), request.pagination.pageSize());
         int maxPages = MAX_ISSUES / page.size();
         if (page.number() > maxPages) {
-            c.json(422, GoJson.error("Only the first " + MAX_ISSUES + " issues can be paged; narrow the time range or search"));
-            return;
+            throw HttpException.invalid("Only the first " + MAX_ISSUES + " issues can be paged; narrow the time range or search");
         }
         List<OverviewProject> projects = db.transaction(tx -> OverviewProject.of(projectRepository, tx, AuthContext
                 .organizationId(c)));
@@ -152,17 +148,11 @@ public final class OrganizationOverviewController {
 
     public void pages(Ctx c) {
         OrgPagesRequest request = Bodies.bind(c, OrgPagesRequest.class, INVALID_BODY);
-        if (request == null) {
-            return;
-        }
         String status = request.status.isEmpty() ? "active" : request.status;
         if (!PAGE_STATUSES.contains(status)) {
-            c.json(400, GoJson.error("Invalid status filter"));
-            return;
+            throw HttpException.badRequest("Invalid status filter");
         }
-        if (!isOrdered(c, request.fromDate, request.toDate)) {
-            return;
-        }
+        requireOrdered(request.fromDate, request.toDate);
         Handle tx = Db.tx(c);
         int organizationId = AuthContext.organizationId(c);
         long page = request.pagination.page();
@@ -195,9 +185,7 @@ public final class OrganizationOverviewController {
 
     public void incidents(Ctx c) {
         OrgIncidentsRequest request = Bodies.bind(c, OrgIncidentsRequest.class, INVALID_BODY);
-        if (request == null || !isOrdered(c, request.fromDate, request.toDate)) {
-            return;
-        }
+        requireOrdered(request.fromDate, request.toDate);
         Handle tx = Db.tx(c);
         long page = request.pagination.page();
         int size = request.pagination.pageSize();

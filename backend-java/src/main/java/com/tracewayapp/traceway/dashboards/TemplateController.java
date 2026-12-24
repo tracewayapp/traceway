@@ -61,9 +61,6 @@ final class TemplateController {
 
     void install(Ctx c) throws InvalidTemplateException {
         InstallTemplateRequest req = Bodies.bind(c, InstallTemplateRequest.class, "Invalid request body");
-        if (req == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         DashboardTemplate template = Failed.to("find dashboard template",
                         () -> dashboardTemplateRepository.findByKey(tx, c.param("key")))

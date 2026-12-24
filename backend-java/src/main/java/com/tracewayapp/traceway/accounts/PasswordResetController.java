@@ -8,7 +8,7 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.email.EmailService;
 import com.tracewayapp.traceway.http.Ctx;
-import com.tracewayapp.traceway.http.binding.Binder;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Email;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
@@ -52,26 +52,16 @@ public final class PasswordResetController {
 
     public record PasswordResetTokenInfo(boolean valid, @OmitEmpty String email) {}
 
-    private boolean disabled(Ctx c) {
+    private void requirePasswordLogin() {
         if (config.passwordLoginDisabled()) {
-            c.json(403, GoJson.error(AuthController.PASSWORD_LOGIN_DISABLED));
-            return true;
+            throw HttpException.forbidden(AuthController.PASSWORD_LOGIN_DISABLED);
         }
-        return false;
     }
 
     public void forgotPassword(Ctx c) {
-        if (disabled(c)) {
-            return;
-        }
+        requirePasswordLogin();
         Handle tx = Db.tx(c);
-        ForgotPasswordRequest request;
-        try {
-            request = c.bindJson(ForgotPasswordRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        ForgotPasswordRequest request = Bodies.bind(c, ForgotPasswordRequest.class, "Invalid request body");
         User user = userRepository.findByEmail(tx, request.email()).orElse(null);
         if (user == null) {
             c.json(200, GoJson.h("message", SENT));
@@ -112,9 +102,7 @@ public final class PasswordResetController {
     }
 
     public void validateToken(Ctx c) {
-        if (disabled(c)) {
-            return;
-        }
+        requirePasswordLogin();
         String token = c.param("token");
         UserWithReset user = db.transaction(tx -> userRepository.findByPasswordResetToken(tx, token).orElse(null));
         if (user == null || user.passwordResetExpiresAt() == null || Instant.now().isAfter(user.passwordResetExpiresAt())) {
@@ -125,22 +113,13 @@ public final class PasswordResetController {
     }
 
     public void resetPassword(Ctx c) {
-        if (disabled(c)) {
-            return;
-        }
+        requirePasswordLogin();
         Handle tx = Db.tx(c);
         String token = c.param("token");
-        ResetPasswordRequest request;
-        try {
-            request = c.bindJson(ResetPasswordRequest.class);
-        } catch (Binder.BindException e) {
-            Bodies.rejectBindError(c, e, "Invalid request body");
-            return;
-        }
+        ResetPasswordRequest request = Bodies.bind(c, ResetPasswordRequest.class, "Invalid request body");
         UserWithReset user = userRepository.findByPasswordResetToken(tx, token).orElse(null);
         if (user == null || user.passwordResetExpiresAt() == null || Instant.now().isAfter(user.passwordResetExpiresAt())) {
-            c.json(400, GoJson.error("Invalid or expired reset token"));
-            return;
+            throw HttpException.badRequest("Invalid or expired reset token");
         }
         String hashed;
         try {

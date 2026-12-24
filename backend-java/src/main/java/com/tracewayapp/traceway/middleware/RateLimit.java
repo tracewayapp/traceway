@@ -96,9 +96,6 @@ public final class RateLimit {
                 return;
             }
             String grant = grantType(c);
-            if (grant == null) {
-                return;
-            }
             if (grant.equals("device_code") || grant.equals("urn:ietf:params:oauth:grant-type:device_code")) {
                 c.abortWithStatusJson(400, GoJson.error("slow_down"));
                 return;
@@ -108,9 +105,7 @@ public final class RateLimit {
     }
 
     private static String grantType(Ctx c) {
-        if (!Bodies.bufferRequestBody(c, Bodies.MAX_AUTH_BODY_BYTES)) {
-            return null;
-        }
+        Bodies.buffer(c, Bodies.MAX_AUTH_BODY_BYTES);
         if (c.bodyEmpty()) {
             return "";
         }

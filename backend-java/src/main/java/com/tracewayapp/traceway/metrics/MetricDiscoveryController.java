@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
 import com.tracewayapp.traceway.json.GoJson;
@@ -134,8 +135,7 @@ public final class MetricDiscoveryController {
         String name = c.query("name");
         String key = c.query("key");
         if (name.isEmpty() || key.isEmpty()) {
-            c.json(400, GoJson.error("name and key query params are required"));
-            return;
+            throw HttpException.badRequest("name and key query params are required");
         }
         Window window = lastWeek(AuthContext.projectId(c));
         TreeSet<String> values = new TreeSet<>(Failed.within("discover tag values: " + name + "." + key,
@@ -154,16 +154,14 @@ public final class MetricDiscoveryController {
     public void organization(Ctx c) {
         Integer organizationId = GoFormat.atoi(c.query("organizationId"));
         if (organizationId == null) {
-            c.json(400, GoJson.error("organizationId query param is required"));
-            return;
+            throw HttpException.badRequest("organizationId query param is required");
         }
         int userId = AuthContext.userId(c);
         List<Project> projects = Failed.to("list organization projects", () -> db.transaction(tx ->
                 organizationRepository.getUserRole(tx, organizationId, userId).isEmpty()
                         ? null : projectRepository.findByOrganizationId(tx, organizationId)));
         if (projects == null) {
-            c.json(404, GoJson.error("Organization not found"));
-            return;
+            throw HttpException.notFound("Organization not found");
         }
         Map<String, OrganizationMetric> merged = new LinkedHashMap<>();
         for (Project project : projects.subList(0, Math.min(projects.size(), MAX_ORGANIZATION_PROJECTS))) {

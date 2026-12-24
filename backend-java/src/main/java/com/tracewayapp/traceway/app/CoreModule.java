@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.db.ResourceFiles;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.http.Handler;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.Router;
 import com.tracewayapp.traceway.json.GoJson;
 import jakarta.inject.Inject;
@@ -99,12 +100,10 @@ public final class CoreModule implements Module {
         String path = c.path();
         String accept = c.header("Accept");
         if (path.startsWith("/api")) {
-            c.json(404, GoJson.error("Not found"));
-            return;
+            throw HttpException.notFound("Not found");
         }
         if (accept.contains("application/json") && !accept.contains("text/html") && !accept.contains("*/*")) {
-            c.json(404, GoJson.error("Not found"));
-            return;
+            throw HttpException.notFound("Not found");
         }
         String clean = path.startsWith("/") ? path.substring(1) : path;
         boolean isPage = clean.isEmpty() || clean.endsWith(".html");
@@ -144,8 +143,7 @@ public final class CoreModule implements Module {
         }
         byte[] index = file("index.html");
         if (index == null) {
-            c.json(404, GoJson.error("Not found"));
-            return;
+            throw HttpException.notFound("Not found");
         }
         if (statusPage != null) {
             String html = new String(index, StandardCharsets.UTF_8);

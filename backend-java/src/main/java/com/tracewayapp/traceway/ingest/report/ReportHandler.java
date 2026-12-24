@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.ingest.report;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Handler;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.http.binding.Binder;
 import com.tracewayapp.traceway.ingest.ClientLogLimiter;
 import com.tracewayapp.traceway.ingest.Healthchecks;
@@ -15,7 +16,6 @@ import com.tracewayapp.traceway.ingest.ReportHooks;
 import com.tracewayapp.traceway.ingest.SourceMapped;
 import com.tracewayapp.traceway.ingest.recordings.RecordingUploader;
 import com.tracewayapp.traceway.ingest.registry.MetricRegistrar;
-import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
@@ -98,8 +98,7 @@ public final class ReportHandler implements Handler {
         }
         String problem = request.problem();
         if (problem != null) {
-            c.json(400, GoJson.error(problem));
-            return;
+            throw HttpException.badRequest(problem);
         }
         MessageThrottle.Result admitted =
                 messageThrottle.apply(ClientLogLimiter.shared(), project, c.clientIP(), request, Instant.now());

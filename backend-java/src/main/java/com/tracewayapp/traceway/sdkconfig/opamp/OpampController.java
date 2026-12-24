@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.http.BodyErrors;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.ingest.IngestPermission;
 import com.tracewayapp.traceway.ingest.IngestPermissions;
 import com.tracewayapp.traceway.json.GoJson;
@@ -56,13 +57,11 @@ public final class OpampController {
 
     public void poll(Ctx c) {
         if (!c.contentType().equals(CONTENT_TYPE)) {
-            c.json(415, GoJson.error("OpAMP over HTTP needs Content-Type: application/x-protobuf; WebSocket is not supported"));
-            return;
+            throw new HttpException(415, "OpAMP over HTTP needs Content-Type: application/x-protobuf; WebSocket is not supported");
         }
         Project project = AuthContext.project(c);
         if (project == null || !SdkFrameworks.supportsRemoteConfig(project.framework())) {
-            c.json(403, GoJson.error("OpAMP is only available for browser, Flutter, iOS, Android and React Native projects"));
-            return;
+            throw HttpException.forbidden("OpAMP is only available for browser, Flutter, iOS, Android and React Native projects");
         }
         byte[] body = readBody(c);
         if (body == null) {

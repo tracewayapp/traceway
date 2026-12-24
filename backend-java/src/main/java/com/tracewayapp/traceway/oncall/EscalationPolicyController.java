@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.alerting.NotificationChannelRepository;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -64,19 +65,16 @@ final class EscalationPolicyController {
 
     void update(Ctx c) {
         EscalationPolicy existing = load(c);
-        EscalationPolicy policy = existing == null ? null : bind(c, existing);
+        EscalationPolicy policy = bind(c, existing);
         if (policy != null) {
             escalationPolicyRepository.update(Db.tx(c), policy);
             c.json(200, policy);
         }
     }
 
-    /** The policy with the request's name and definition, or null when the request was rejected. */
+    /** The policy with the request's name and definition. */
     private EscalationPolicy bind(Ctx c, EscalationPolicy policy) {
         Request request = Bodies.bind(c, Request.class, "Invalid request body");
-        if (request == null) {
-            return null;
-        }
         Handle tx = Db.tx(c);
         String name = GoStrings.trimSpace(request.name);
         String problem = null;
@@ -97,23 +95,18 @@ final class EscalationPolicyController {
                 problem = e.getMessage();
             }
         }
-        c.json(422, GoJson.error(problem));
-        return null;
+        throw HttpException.invalid(problem);
     }
 
     /** Refused while an escalation channel uses the policy, so a rule cannot silently stop paging. */
     void delete(Ctx c) {
         EscalationPolicy policy = load(c);
-        if (policy == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         List<String> channels = notificationChannelRepository.findEscalationByOrganization(tx, policy.organizationId())
                 .stream().filter(ch -> Pager.policyId(ch.config()) == policy.id()).map(NotificationChannel::name).toList();
         if (!channels.isEmpty()) {
-            c.json(422, GoJson.error("This policy is used by notification channel(s): " + String.join(", ", channels)
-                    + ". Remove those channels first."));
-            return;
+            throw HttpException.invalid("This policy is used by notification channel(s): " + String.join(", ", channels)
+                    + ". Remove those channels first.");
         }
         escalationPolicyRepository.delete(tx, policy.id());
         c.json(200, GoJson.h("message", "Escalation policy deleted"));
@@ -122,13 +115,12 @@ final class EscalationPolicyController {
     private EscalationPolicy load(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid policy ID"));
-            return null;
+            throw HttpException.badRequest("Invalid policy ID");
         }
         EscalationPolicy policy = escalationPolicyRepository.findById(Db.tx(c), id)
                 .filter(p -> p.organizationId() == AuthContext.organizationId(c)).orElse(null);
         if (policy == null) {
-            c.json(404, GoJson.error("Escalation policy not found"));
+            throw HttpException.notFound("Escalation policy not found");
         }
         return policy;
     }

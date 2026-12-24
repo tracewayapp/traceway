@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.alerting.AlertModels.NotificationRuleFiring;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.middleware.Bodies;
@@ -64,9 +65,7 @@ final class NotificationRuleController {
 
     void create(Ctx c) {
         Request r = bind(c);
-        if (r == null || rejected(c, r)) {
-            return;
-        }
+        requireValid(c, r);
         int userId = AuthContext.userId(c);
         Instant now = Instant.now();
         NotificationRule rule = new NotificationRule(0, AuthContext.projectId(c), r.channelId, r.name, r.ruleType, r.config,
@@ -77,20 +76,14 @@ final class NotificationRuleController {
     }
 
     void update(Ctx c) {
-        Integer id = id(c);
-        Request r = id == null ? null : bind(c);
-        if (r == null) {
-            return;
-        }
+        int id = id(c);
+        Request r = bind(c);
         Handle tx = Db.tx(c);
         NotificationRule existing = find(c, id, true);
         if (existing == null) {
-            c.json(404, GoJson.error("rule not found"));
-            return;
+            throw HttpException.notFound("rule not found");
         }
-        if (rejected(c, r)) {
-            return;
-        }
+        requireValid(c, r);
         // What fired under the old condition says nothing about the new one.
         boolean conditionChanged = !existing.ruleType().equals(r.ruleType) || existing.channelId() != r.channelId
                 || !RawJson.sameValue(existing.config(), r.config);
@@ -109,10 +102,7 @@ final class NotificationRuleController {
     }
 
     void delete(Ctx c) {
-        Integer id = id(c);
-        if (id == null) {
-            return;
-        }
+        int id = id(c);
         NotificationRule existing = find(c, id, true);
         if (existing != null) {
             Handle tx = Db.tx(c);
@@ -125,20 +115,13 @@ final class NotificationRuleController {
 
     /** Sets {@code enabled} when the body names it, else flips the rule. */
     void toggle(Ctx c) throws Exception {
-        Integer id = id(c);
-        if (id == null) {
-            return;
-        }
+        int id = id(c);
         NotificationRule existing = find(c, id, true);
         if (existing == null) {
-            c.json(404, GoJson.error("rule not found"));
-            return;
+            throw HttpException.notFound("rule not found");
         }
         ToggleRequest request = c.bodyEmpty() ? new ToggleRequest(null)
                 : Bodies.bind(c, ToggleRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
         boolean enabled = request.enabled == null ? !existing.enabled() : request.enabled;
         Handle tx = Db.tx(c);
         if (!enabled) {
@@ -149,25 +132,21 @@ final class NotificationRuleController {
     }
 
     void snooze(Ctx c) {
-        Integer id = id(c);
-        SnoozeRequest request = id == null ? null : Bodies.bind(c, SnoozeRequest.class, "Invalid request body");
-        if (request == null) {
-            return;
-        }
+        int id = id(c);
+        SnoozeRequest request = Bodies.bind(c, SnoozeRequest.class, "Invalid request body");
         NotificationRule existing = find(c, id, false);
         if (existing == null) {
-            c.json(404, GoJson.error("rule not found"));
-            return;
+            throw HttpException.notFound("rule not found");
         }
         Instant until = request.durationMinutes > 0 ? Instant.now().plus(Duration.ofMinutes(request.durationMinutes)) : null;
         notificationRuleRepository.updateSnoozedUntil(Db.tx(c), id, until);
         c.json(200, existing.withSnoozedUntil(until));
     }
 
-    private static Integer id(Ctx c) {
+    private static int id(Ctx c) {
         Integer id = GoFormat.atoi(c.param("id"));
         if (id == null) {
-            c.json(400, GoJson.error("Invalid rule id"));
+            throw HttpException.badRequest("Invalid rule id");
         }
         return id;
     }
@@ -178,12 +157,9 @@ final class NotificationRuleController {
                 .filter(r -> r.projectId().equals(AuthContext.projectId(c))).orElse(null);
     }
 
-    /** The request with its plain fields checked, or null when it was answered. */
+    /** The request with its plain fields checked. */
     private static Request bind(Ctx c) {
         Request r = Bodies.bind(c, Request.class, "Invalid request body");
-        if (r == null) {
-            return null;
-        }
         String name = GoStrings.trimSpace(r.name);
         String problem = NotificationChannelController.nameProblem(name);
         if (problem == null && !TYPES.contains(r.ruleType)) {
@@ -193,22 +169,20 @@ final class NotificationRuleController {
             problem = "Severity must be critical, warning, info, or empty for auto.";
         }
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
-            return null;
+            throw HttpException.invalid(problem);
         }
         return new Request(r.channelId, name, r.ruleType, r.config,
                 r.cooldownMinutes <= 0 ? DEFAULT_COOLDOWN_MINUTES : r.cooldownMinutes, r.severity);
     }
 
-    private boolean rejected(Ctx c, Request r) {
+    private void requireValid(Ctx c, Request r) {
         Handle tx = Db.tx(c);
         String problem = notificationChannelController.find(tx, r.channelId, AuthContext.projectId(c)) == null
                 ? "Channel not found in this project."
                 : ruleConfigs.problem(tx, AuthContext.projectId(c), r.ruleType, r.config);
         if (problem != null) {
-            c.json(422, GoJson.error(problem));
+            throw HttpException.invalid(problem);
         }
-        return problem != null;
     }
 
     /** Resolves the pages a rule's open alerts hold, and forgets the alerts: the rule is edited, disabled or deleted. */

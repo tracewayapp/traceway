@@ -121,9 +121,6 @@ public final class SloController {
 
     public void create(Ctx c) {
         Request body = Bodies.bind(c, Request.class, INVALID_BODY);
-        if (body == null) {
-            return;
-        }
         Handle tx = Db.tx(c);
         UUID projectId = AuthContext.projectId(c);
         Request r = body.checked();
@@ -144,9 +141,6 @@ public final class SloController {
     public void update(Ctx c) {
         int id = id(c);
         Request body = Bodies.bind(c, Request.class, INVALID_BODY);
-        if (body == null) {
-            return;
-        }
         Slo before = find(c, id);
         Handle tx = Db.tx(c);
         Request r = body.checked();
@@ -187,9 +181,6 @@ public final class SloController {
     public void series(Ctx c) {
         int id = id(c);
         SeriesRequest r = Bodies.bind(c, SeriesRequest.class, INVALID_BODY);
-        if (r == null) {
-            return;
-        }
         Instant now = Instant.now();
         Instant from = date(r.fromDate, "fromDate", now.minus(Duration.ofHours(24)));
         Instant to = date(r.toDate, "toDate", now);
@@ -217,9 +208,6 @@ public final class SloController {
 
     public void preview(Ctx c) throws IOException {
         PreviewRequest r = Bodies.bind(c, PreviewRequest.class, INVALID_BODY);
-        if (r == null) {
-            return;
-        }
         UUID projectId = AuthContext.projectId(c);
         SliDefinition sli = Failed.to("validate the SLO preview",
                 () -> SliDefinition.checked(syntheticCheckRepository, null, projectId, r.sliKind, r.sliConfig, r.bucketMinutes));

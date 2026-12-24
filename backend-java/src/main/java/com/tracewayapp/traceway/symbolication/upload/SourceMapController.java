@@ -1,9 +1,9 @@
 package com.tracewayapp.traceway.symbolication.upload;
 
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.multipart.MultipartForm;
-import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.storage.ObjectStore;
@@ -34,13 +34,9 @@ public final class SourceMapController {
     /** Files of other kinds are skipped, so a whole build directory can be sent. */
     public void upload(Ctx c) {
         try (MultipartForm form = read(c)) {
-            if (form == null) {
-                return;
-            }
             List<MultipartForm.File> files = form.files("files");
             if (files.isEmpty()) {
-                c.json(400, GoJson.error("No files uploaded"));
-                return;
+                throw HttpException.badRequest("No files uploaded");
             }
             store(c, files);
         }
@@ -58,8 +54,7 @@ public final class SourceMapController {
                     .filter(file -> EXTENSIONS.contains(GoPath.extension(file.name()))).toList();
             for (MultipartForm.File file : accepted) {
                 if (file.size() > MAX_FILE_BYTES) {
-                    c.json(400, GoJson.error("File " + file.name() + " exceeds 50MB limit"));
-                    return;
+                    throw HttpException.badRequest("File " + file.name() + " exceeds 50MB limit");
                 }
             }
             span.set("upload.store_concurrency", SourceMapUpload.CONCURRENCY);

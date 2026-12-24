@@ -2,12 +2,12 @@ package com.tracewayapp.traceway.profiling;
 
 import com.tracewayapp.traceway.auth.AuthContext;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.HttpException;
 import com.tracewayapp.traceway.ingest.IngestBody;
 import com.tracewayapp.traceway.ingest.IngestMetrics.Signal;
 import com.tracewayapp.traceway.ingest.IngestMetrics;
 import com.tracewayapp.traceway.ingest.IngestMiddleware;
 import com.tracewayapp.traceway.ingest.otlp.OtlpHttp;
-import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.profiling.pprof.PprofException;
 import com.tracewayapp.traceway.projects.Project;
@@ -54,8 +54,7 @@ public final class ProfileIngestController {
         try {
             decoded = PprofDecoder.decode(context, upload);
         } catch (PprofException e) {
-            c.json(400, GoJson.error("profiling: parse pprof: " + e.getMessage()));
-            return;
+            throw HttpException.badRequest("profiling: parse pprof: " + e.getMessage());
         }
         long started = System.nanoTime();
         ProfileRows rows = ProfileRows.of(project.id(), List.of(decoded));

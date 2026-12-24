@@ -5,7 +5,6 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
 import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.HttpException;
-import com.tracewayapp.traceway.json.GoJson;
 import com.tracewayapp.traceway.projects.ProjectRepository;
 import com.tracewayapp.traceway.util.GoFormat;
 import jakarta.inject.Inject;
@@ -37,13 +36,11 @@ public final class Access {
     public void requireProject(Ctx c) throws Exception {
         int userId = AuthContext.userId(c);
         if (userId == 0) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         UUID projectId = AuthContext.extractProjectId(c);
         if (projectId == null) {
-            c.abortWithStatus(400);
-            return;
+            throw HttpException.empty(400);
         }
         boolean access;
         try {
@@ -53,8 +50,7 @@ public final class Access {
             return;
         }
         if (!access) {
-            c.abortWithStatusJson(403, GoJson.error("Access denied"));
-            return;
+            throw HttpException.forbidden("Access denied");
         }
         c.set(AuthContext.PROJECT_ID, projectId);
         c.next();
@@ -64,13 +60,11 @@ public final class Access {
     public void requireWrite(Ctx c) throws Exception {
         int userId = AuthContext.userId(c);
         if (userId == 0) {
-            c.abortWithStatus(401);
-            return;
+            throw HttpException.empty(401);
         }
         UUID projectId = AuthContext.extractProjectId(c);
         if (projectId == null) {
-            c.abortWithStatus(400);
-            return;
+            throw HttpException.empty(400);
         }
         String role;
         try {
@@ -80,8 +74,7 @@ public final class Access {
             return;
         }
         if (role.equals("readonly") || role.isEmpty()) {
-            c.abortWithStatusJson(403, GoJson.error(READ_ONLY));
-            return;
+            throw HttpException.forbidden(READ_ONLY);
         }
         c.next();
     }

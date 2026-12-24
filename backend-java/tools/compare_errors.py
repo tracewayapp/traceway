@@ -49,8 +49,8 @@ def requests(ids, unique):
         yield metrics(dict(type=kind, query=query))
     yield "POST", "metrics/exemplars", dict(RANGE, name="rpc.duration")
     yield "POST", f"slos/{slo}/series", dict(fromDate=RANGE["from"], toDate=RANGE["to"])
-    for kind, config in [("endpoint", SLO["sliConfig"]), ("metric", dict(name="rpc.duration", aggregation="p95", op="lt", threshold=1)),
-                         ("metric", dict(type="promql", query="vector(1)", op="lt", threshold=1))]:
+    for kind, config in [("endpoint", SLO["sliConfig"]), ("metric", dict(name="rpc.duration", aggregation="p95", operator="lt", threshold=1)),
+                         ("metric", dict(type="promql", query="vector(1)", operator="lt", threshold=1))]:
         yield "POST", "slos/preview", dict(sliKind=kind, sliConfig=config, bucketMinutes=5)
     yield "PUT", "metrics/registry", dict(name="rpc.duration", description="d")
     yield "POST", f"dashboards/{one}/embed-token", {}

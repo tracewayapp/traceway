@@ -275,8 +275,6 @@ class Upgrade(DatabaseCase):
 
         if self.postgres:
             expected = tuple(int(migrations(kind)[-1][:4]) for kind in ("pg", "ch"))
-            if before == (183, 127) and expected == (184, 127):
-                expected = before
             self.assertEqual(after, expected)
             for old, new in zip(before, after):
                 self.assertLessEqual(old, new)
@@ -309,7 +307,8 @@ class Upgrade(DatabaseCase):
                 with self.reopen(self.rust, CLICKHOUSE_HTTP_URL="http://127.0.0.1:0"):
                     self.fail("Rust started without a usable ClickHouse HTTP listener")
             self.assertEqual(self.ledger(), before)
-            if old:
+            # Set for a release whose migrations end before this checkout's.
+            if os.getenv("GO_FALLBACK"):
                 with self.assertRaisesRegex(RuntimeError, "RUST_ALLOW_SCHEMA_UPGRADE"):
                     with self.reopen(self.rust):
                         self.fail("Rust silently made the previous Go release unusable")

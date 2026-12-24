@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, ensure};
 use chrono::Utc;
 use flate2::Crc;
 use rusqlite::Error;
@@ -109,10 +109,10 @@ fn migrate_main(
     may_upgrade: bool,
 ) -> anyhow::Result<()> {
     let applied = main_version(postgres, table)?;
-    let target = target(table, files, applied, may_upgrade)?;
+    check(table, files, applied, may_upgrade)?;
     for (name, sql) in files {
         let version = version(name)?;
-        if version > applied && version <= target {
+        if version > applied {
             postgres
                 .command(sql)
                 .with_context(|| format!("{table}/{name}"))?;
@@ -164,7 +164,7 @@ pub fn telemetry_version(clickhouse: &ClickHouse, may_upgrade: bool) -> anyhow::
         }
         None => 0,
     };
-    target("ClickHouse", CH, applied, may_upgrade)?;
+    check("ClickHouse", CH, applied, may_upgrade)?;
     Ok(applied)
 }
 
@@ -203,20 +203,16 @@ fn version(name: &str) -> anyhow::Result<i64> {
     number.parse().with_context(|| format!("migration {name}"))
 }
 
-/// The version to migrate to. A server refuses to start on a ledger ahead of its own migrations, so
-/// switching to this one must not advance it: an upgrade is a step of its own.
-fn target(
-    table: &str,
-    files: &[Migration],
-    applied: i64,
-    may_upgrade: bool,
-) -> anyhow::Result<i64> {
+/// Whether a ledger may be brought to the newest of `files`. A server refuses to start on a ledger
+/// ahead of its own migrations, so switching to this one must not advance it: an upgrade is a step
+/// of its own.
+fn check(table: &str, files: &[Migration], applied: i64, may_upgrade: bool) -> anyhow::Result<()> {
     let Some((newest, _)) = files.last() else {
-        return Ok(0);
+        return Ok(());
     };
     let latest = version(newest)?;
     if applied == 0 {
-        return Ok(latest);
+        return Ok(());
     }
     let is_known = files
         .iter()
@@ -225,19 +221,11 @@ fn target(
         is_known,
         "{table} version {applied} is unknown to this binary (latest {latest})"
     );
-    if may_upgrade || applied == latest {
-        return Ok(latest);
-    }
-    // All that is missing is an index the server can do without, so the 183 release can still start.
-    if table == LEDGER && applied == 183 && *newest == "0184_create_refresh_tokens_user_idx" {
-        eprintln!(
-            "Deferring PostgreSQL index 184, so that the release at 183 can still be started"
-        );
-        return Ok(applied);
-    }
-    bail!(
+    ensure!(
+        may_upgrade || applied == latest,
         "{table} needs migrations from {applied} to {latest}. Back up both stores and stage a matching Go release first. For an offline migration only, set RUST_ALLOW_SCHEMA_UPGRADE=true"
     );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -250,20 +238,15 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_of_servers_can_be_undone() {
-        let files = &[
-            ("0183_column", ""),
-            ("0184_create_refresh_tokens_user_idx", ""),
-        ];
-        assert_eq!(target(LEDGER, files, 0, false).unwrap(), 184);
-        assert_eq!(target(LEDGER, files, 183, false).unwrap(), 183);
-        assert_eq!(target(LEDGER, files, 183, true).unwrap(), 184);
-        assert_eq!(target(LEDGER, files, 184, false).unwrap(), 184);
-        assert!(target(LEDGER, files, 185, true).is_err());
-        assert!(target("extension", files, 183, false).is_err());
-        let other = &[("0183_x", ""), ("0184_other", "")];
-        assert!(target(LEDGER, other, 183, false).is_err());
-        assert!(target(LEDGER, PG, 177, false).is_err());
-        assert!(target("ClickHouse", CH, 122, false).is_err());
+    fn an_upgrade_has_to_be_asked_for() {
+        let files = &[("0183_column", ""), ("0184_index", "")];
+        for may_upgrade in [false, true] {
+            assert!(check(LEDGER, files, 0, may_upgrade).is_ok());
+            assert!(check(LEDGER, files, 184, may_upgrade).is_ok());
+            assert_eq!(check(LEDGER, files, 183, may_upgrade).is_ok(), may_upgrade);
+            assert!(check(LEDGER, files, 185, may_upgrade).is_err());
+        }
+        assert!(check(LEDGER, PG, 183, false).is_err());
+        assert!(check("ClickHouse", CH, 122, false).is_err());
     }
 }

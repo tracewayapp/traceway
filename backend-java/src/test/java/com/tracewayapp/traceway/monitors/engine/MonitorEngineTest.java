@@ -416,7 +416,9 @@ class MonitorEngineTest {
     private AtomicInteger holdFirstRequest(CountDownLatch started, CountDownLatch finish) {
         AtomicInteger count = new AtomicInteger();
         server.createContext("/", exchange -> {
-            if (count.incrementAndGet() == 1) {
+            // Desktop tools look for web servers by asking every port that opens.
+            boolean probe = exchange.getRequestHeaders().containsKey("X-Traceway-Synthetics");
+            if (probe && count.incrementAndGet() == 1) {
                 started.countDown();
                 try {
                     finish.await();

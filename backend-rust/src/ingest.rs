@@ -86,10 +86,7 @@ pub fn export(app: &App, c: &Received) -> Result<Response> {
         Signal::Report => Ok(receive::discarded(project)),
         _ => Err(err(413, "request body exceeds the size limit")),
     };
-    let report = c.signal == Signal::Report;
     let native = !c.signal.is_otlp();
-    let parse = report.then(|| monitoring::span("report.parse_body"));
-    let reading = report.then(|| monitoring::span("report.read_body"));
     let gunzip = Instant::now();
     let expanded;
     let data = if c.gzip {
@@ -109,10 +106,10 @@ pub fn export(app: &App, c: &Received) -> Result<Response> {
     } else {
         &c.body
     };
-    drop(reading);
-    if matches!(c.signal, Signal::Report | Signal::Recordings) {
-        let recordings = c.signal == Signal::Recordings;
-        return native::ingest(app, c.ip, (id, *org), data, recordings, *enabled, parse);
+    match c.signal {
+        Signal::Report => return native::report(app, project, c.ip, data),
+        Signal::Recordings => return native::recordings(app, project, data),
+        _ => {}
     }
     if matches!(c.signal, Signal::Pprof | Signal::Profiles) {
         return profiles::ingest(app, c, id, data);
@@ -373,6 +370,15 @@ pub fn otel_time(t: u64) -> String {
     stamp(DateTime::from_timestamp_nanos(
         (t as i64).max(FIRST_WHOLE_SECOND),
     ))
+}
+/// When something happened by a device's clock, in nanoseconds. A clock that is not set, or set past
+/// what the stores can hold, is no use: then it has just happened.
+pub fn received_at(nanos: u64) -> String {
+    if nanos == 0 || nanos > u64::from(u32::MAX) * 1_000_000_000 {
+        now()
+    } else {
+        otel_time(nanos)
+    }
 }
 pub fn otel_id(bytes: &[u8], n: usize) -> String {
     if bytes.len() == n && bytes.iter().any(|b| *b != 0) {

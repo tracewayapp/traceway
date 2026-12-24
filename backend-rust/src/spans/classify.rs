@@ -234,7 +234,8 @@ impl Healthchecks {
                 };
                 if kind == Promoted::Endpoint {
                     let endpoint = Endpoint::of(span);
-                    if endpoint.status < 400 && native::probe(&endpoint.name, &self.paths) {
+                    if endpoint.status < 400 && native::is_healthcheck(&endpoint.name, &self.paths)
+                    {
                         healthy.push(key(span));
                         continue;
                     }

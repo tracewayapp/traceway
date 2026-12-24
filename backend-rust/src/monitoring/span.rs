@@ -273,14 +273,10 @@ impl Ctx {
     }
 
     pub fn end(&self) {
-        self.end_at(now());
-    }
-
-    pub fn end_at(&self, end: u64) {
         let Some(mut span) = self.0.span.guard().take() else {
             return;
         };
-        span.end_time_unix_nano = end;
+        span.end_time_unix_nano = now();
         match self.0.root {
             None => send(self.0.hold.as_ref(), span),
             Some(Root::Request) => deliver(export::Event::Span(span)),
@@ -389,13 +385,6 @@ pub fn spanned<T>(name: &str, attributes: &[(&str, &str)], f: impl FnOnce() -> T
         guard
     });
     f()
-}
-
-/// A step under the current span that ran from `start` to `end`.
-pub fn record_span(name: &str, start: u64, end: u64) {
-    if let Some(parent) = current() {
-        finished(&parent, name, SpanKind::Internal, start, end, vec![], None);
-    }
 }
 
 /// Sets an attribute of the current span.

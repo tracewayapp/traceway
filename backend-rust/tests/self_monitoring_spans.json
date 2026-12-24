@@ -185,17 +185,8 @@
   "@ ingest.body.network_ms ingest.body.prefetched ingest.body.wire_bytes ingest.report.convert_ms ingest.report.rows ingest.report.store_ms organization_id project_id",
   "admission.wait ['admission.capacity=32']",
   "ingest.read_body []",
-  "report.convert_frames []",
-  "report.insert.endpoints []",
-  "report.insert.exceptions []",
-  "report.insert.metric_points []",
-  "report.insert.spans []",
-  "report.insert.tasks []",
-  "report.parse_body []",
-  "report.parse_body [] / report.decode_json ['report.body_bytes']",
-  "report.parse_body [] / report.read_body []",
-  "report.resolve_stack_traces []",
-  "report.upsert.sessions []"
+  "report.decode []",
+  "report.store []"
  ],
  "POST /api/sessions": [
   "@ ",

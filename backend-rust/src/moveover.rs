@@ -2,12 +2,6 @@
 //! `repositories/telemetry/move_over.go`: UTC days newest first, tables in owner order within a day,
 //! progress in `v2_move_over_days` so a pass stops and resumes.
 use super::*;
-use opentelemetry_proto::tonic::{
-    common::v1::{AnyValue, InstrumentationScope, KeyValue, any_value::Value as Field},
-    resource::v1::Resource,
-    trace::v1::{ResourceSpans, ScopeSpans, Span, Status},
-};
-use prost::Message;
 use std::{
     collections::{BTreeMap, HashSet},
     sync::atomic::{AtomicBool, Ordering},
@@ -585,129 +579,33 @@ fn map_span(row: &Legacy, owners: &Owners) -> SpanRow {
     span
 }
 
-fn attr(key: &str, value: &str) -> KeyValue {
-    KeyValue {
-        key: key.into(),
-        value: Some(AnyValue {
-            value: Some(Field::StringValue(value.into())),
-        }),
-        ..Default::default()
-    }
-}
-// OTLP span ids are eight bytes; a native 16-byte id maps through the same domain-separated hash as ingest.
-fn otlp_span_id(id: &str) -> Outcome<Vec<u8>> {
-    let raw = hex::decode(id).unwrap_or_default();
+fn insert_span(rows: &telemetry::Inserts<'_>, span: SpanRow) -> Outcome {
     anyhow::ensure!(
-        matches!(raw.len(), 8 | 16) && raw.iter().any(|b| *b != 0),
-        "invalid span ID {id:?}"
-    );
-    if raw.len() == 8 {
-        return Ok(raw);
-    }
-    let digest = Sha256::new()
-        .chain_update(b"traceway.native.span-id.v1:")
-        .chain_update(&raw)
-        .finalize();
-    let mut result = digest[..8].to_vec();
-    if result == [0; 8] {
-        result[7] = 1
-    }
-    Ok(result)
-}
-
-fn insert_span(rows: &telemetry::Inserts<'_>, s: &SpanRow) -> Outcome {
-    let trace = hex::decode(&s.trace).unwrap_or_default();
-    anyhow::ensure!(
-        trace.len() == 16 && trace.iter().any(|b| *b != 0),
+        hex::decode(&span.trace).is_ok_and(|id| id.len() == 16 && id.iter().any(|byte| *byte != 0)),
         "invalid trace ID {:?}",
-        s.trace
+        span.trace
     );
-    let start = nanos(s.start) as u64;
-    let end = start.wrapping_add_signed(s.duration);
-    let mut attributes: Vec<_> = s
-        .fields
-        .iter()
-        .filter(|(k, _)| {
-            !matches!(
-                k.as_str(),
-                "traceway.native.span_id" | "traceway.native.parent_span_id"
-            )
-        })
-        .map(|(k, v)| attr(k, v))
-        .collect();
-    if s.span.len() == 32 {
-        attributes.push(attr("traceway.native.span_id", &s.span));
+    for id in [&span.span, &span.parent] {
+        let missing = id.is_empty() && std::ptr::eq(id, &span.parent);
+        anyhow::ensure!(
+            missing || native::export_id(id).is_some(),
+            "invalid span ID {id:?}"
+        );
     }
-    if s.parent.len() == 32 {
-        attributes.push(attr("traceway.native.parent_span_id", &s.parent));
-    }
-    let resource = Resource {
-        attributes: if s.service.is_empty() {
-            vec![]
-        } else {
-            vec![attr("service.name", &s.service)]
-        },
-        ..Default::default()
+    let project = span.project.to_string();
+    let span = native::Span {
+        trace: &span.trace,
+        id: &span.span,
+        parent: &span.parent,
+        name: &span.name,
+        kind: span.kind,
+        status: span.status,
+        service: &span.service,
+        start: nanos(span.start) as u64,
+        duration: span.duration,
+        attributes: span.fields,
     };
-    let raw = Span {
-        trace_id: trace,
-        span_id: otlp_span_id(&s.span)?,
-        parent_span_id: if s.parent.is_empty() {
-            vec![]
-        } else {
-            otlp_span_id(&s.parent)?
-        },
-        name: s.name.clone(),
-        kind: s.kind,
-        start_time_unix_nano: start,
-        end_time_unix_nano: end,
-        attributes,
-        status: (s.status != 0).then_some(Status {
-            code: s.status,
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    let metadata = json!({"attributes":ingest::attrs(&resource.attributes)});
-    let payload = ResourceSpans {
-        resource: Some(resource),
-        scope_spans: vec![ScopeSpans {
-            scope: Some(InstrumentationScope::default()),
-            spans: vec![raw],
-            ..Default::default()
-        }],
-        ..Default::default()
-    }
-    .encode_to_vec();
-    let mut fields = s.fields.clone();
-    fields.remove("traceway.debug_ids");
-    if let Some(session) = fields.get_mut("session.id")
-        && let Ok(id) = Uuid::parse_str(session)
-    {
-        *session = id.to_string();
-    }
-    let at = if start == 0 || start > 4_294_967_295_000_000_000 {
-        now()
-    } else {
-        ingest::otel_time(start)
-    };
-    rows.span(&s.project.to_string(),&s.trace,"span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp",telemetry::params![
-        s.span,
-        s.parent,
-        s.name,
-        s.kind,
-        s.status,
-        s.service,
-        start.to_string(),
-        end.to_string(),
-        s.duration,
-        at,
-        json!(fields),
-        metadata,
-        json!({"attributes":{}}),
-        payload
-    ])?;
-    Ok(())
+    span.insert(rows, &project).map_err(fail)
 }
 
 fn insert_entity(rows: &telemetry::Inserts<'_>, table: &str, e: &Entity) -> Outcome {
@@ -963,7 +861,7 @@ impl Mover<'_> {
         let mut db = self.app.store().map_err(fail)?;
         let tx = db.transaction()?;
         let stored = telemetry::Inserts::new(&tx);
-        for span in &spans {
+        for span in spans {
             insert_span(&stored, span)?;
         }
         for entity in &entities {

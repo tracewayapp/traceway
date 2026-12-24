@@ -147,7 +147,7 @@ pub fn install_panic_hook() {
 /// them, and an update of a library or of this module must not regroup them.
 fn frames(backtrace: &Backtrace) -> String {
     const FILES: [&str; 4] = ["exception.rs", "span.rs", "sql.rs", "task.rs"];
-    const FUNCTIONS: [&str; 5] = ["internal", "storage_error", "err", "from", "into"];
+    const FUNCTIONS: [&str; 3] = ["internal", "storage", "from"];
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let monitoring = source.join("monitoring");
     let text = backtrace.to_string();
@@ -170,7 +170,8 @@ fn frames(backtrace: &Backtrace) -> String {
         };
         let file = absolute(file);
         let function = without_generics(name);
-        let function = function.rsplit("::").next().unwrap_or(&function);
+        let mut path = function.rsplit("::").filter(|part| !part.is_empty());
+        let function = path.next().unwrap_or(&function);
         if file.starts_with(&source)
             && !FUNCTIONS.contains(&function)
             && !FILES.iter().any(|name| file == monitoring.join(name))

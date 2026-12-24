@@ -52,7 +52,7 @@ pub struct App {
 pub struct Known {
     pub tokens: memory::Memory<ingest::Project>,
     pub probes: memory::Memory<(bool, Value)>,
-    pub native: memory::Memory<(bool, Value, String)>,
+    pub native: memory::Memory<native::Settings>,
     pub languages: memory::Memory<(Value, Value)>,
     pub profiles: memory::Memory<(String, Value)>,
 }

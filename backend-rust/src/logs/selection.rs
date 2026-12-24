@@ -101,21 +101,29 @@ impl Selection {
 
     /// The test of `log_records` and what it binds.
     pub fn records(&self, app: &App, project: &Project) -> Result<(String, Vec<String>)> {
+        if !self.whole_trace {
+            return self.records_of(vec![project.id.clone()]);
+        }
         let trace = self.trace()?;
         self.check_search()?;
-        if self.whole_trace && trace.is_empty() {
+        if trace.is_empty() {
             return Err(err(400, "wholeTrace requires a traceId"));
         }
-        let mut args = if self.whole_trace {
-            app.read()?
-                .prepare("SELECT id FROM projects WHERE organization_id=?")?
-                .query_map([project.org], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?
-        } else {
-            vec![project.id.clone()]
-        };
-        let projects = vec!["?"; args.len()].join(",");
-        let mut sql = format!("project_id IN ({projects}) AND timestamp>=? AND timestamp<=?");
+        let projects = app
+            .read()?
+            .prepare("SELECT id FROM projects WHERE organization_id=?")?
+            .query_map([project.org], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        self.records_of(projects)
+    }
+
+    /// `records` of these projects, whichever the request is about.
+    pub fn records_of(&self, projects: Vec<String>) -> Result<(String, Vec<String>)> {
+        let trace = self.trace()?;
+        self.check_search()?;
+        let marks = vec!["?"; projects.len()].join(",");
+        let mut args = projects;
+        let mut sql = format!("project_id IN ({marks}) AND timestamp>=? AND timestamp<=?");
         args.extend([stamp(self.from_date), stamp(self.to_date)]);
         if self.min_severity > 0 {
             sql += " AND severity_number>=?";

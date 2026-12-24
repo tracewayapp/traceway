@@ -8,7 +8,7 @@ mod usage;
 
 #[cfg(feature = "pgch")]
 pub use crate::remote::preflight_connections;
-pub use crate::{Connection, Error, Result, monitoring::ClientSpan};
+pub use crate::{Connection, Error, Result, json::from_client, monitoring::ClientSpan};
 pub use context::{AgentWrite, AuthIdentity, Context, ProjectAccess};
 pub(crate) use hooks::*;
 pub use rusqlite::{OptionalExtension, params, params_from_iter};

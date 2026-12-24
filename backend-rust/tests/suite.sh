@@ -48,6 +48,7 @@ python3 tests/paging.py
 python3 tests/slo.py
 python3 tests/parity_dash.py
 python3 tests/overview.py
+python3 tests/explore.py
 python3 tests/profiles.py
 python3 tests/shutdown.py
 python3 tests/frontend.py

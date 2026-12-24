@@ -49,6 +49,20 @@ pub fn epoch(column: &str) -> String {
     }
 }
 
+/// How many buckets of `duration_bucket` there are to every doubling.
+pub const DURATION_BUCKETS: u32 = 16;
+
+/// The bucket of a duration, each a little wider than the one before. A percentile read from them
+/// is within 2.2 % of the exact one.
+pub fn duration_bucket(column: &str) -> String {
+    if cfg!(any(feature = "duckdb", feature = "pgch")) {
+        format!("CAST(floor(log2(greatest({column},1))*{DURATION_BUCKETS}) AS BIGINT)")
+    } else {
+        // `sqlite::reader` defines it: bundled SQLite has no logarithm.
+        format!("duration_bucket({column})")
+    }
+}
+
 pub fn bucket(step: i64) -> String {
     bucket_of("recorded_at", step)
 }

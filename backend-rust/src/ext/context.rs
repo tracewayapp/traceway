@@ -7,7 +7,7 @@ use crate::{
     http::{
         Bare,
         endpoint::{Access, Agent, Role, Target},
-        extract::{self, bearer},
+        extract::bearer,
     },
     monitor, monitoring, origin,
     peers::changed,
@@ -148,11 +148,6 @@ impl Context {
 
     fn identity(&self, headers: &HeaderMap) -> Result<auth::Identity> {
         auth::identity(&self.0, bearer(headers))
-    }
-
-    /// Reads a JSON object, in which a `null` member is one the client left out.
-    pub fn decode_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
-        extract::json(data)
     }
 
     /// Runs a write route agents may call: the agent gate in front of `handler`, and a row in

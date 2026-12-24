@@ -22,6 +22,7 @@ use crate::{
     telemetry::{self, params_from_iter},
     time::display_date,
 };
+pub use charts::{Histogram, HistogramRequest};
 use selection::Selection;
 
 const MAX_PAGE_SIZE: u32 = 500;
@@ -49,19 +50,19 @@ pub fn routes() -> Router<Arc<App>> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ListRequest {
+pub struct ListRequest {
     #[serde(flatten)]
-    selection: Selection,
+    pub selection: Selection,
     #[serde(default)]
     order_by: String,
     #[serde(default)]
     sort_direction: String,
-    pagination: Page,
+    pub pagination: Page,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Record {
+pub struct Record {
     id: String,
     project_id: String,
     timestamp: String,
@@ -125,27 +126,44 @@ fn list(
     ] {
         monitoring::attr(key, &value);
     }
-    let counting = monitoring::span("counting logs");
-    let count: usize = db.query_row(
-        &format!("SELECT count(*) FROM log_records WHERE {sql}"),
-        params_from_iter(&args),
-        |row| row.get(0),
-    )?;
-    drop(counting);
-    let order = match request.order_by.as_str() {
-        "severity_number" => "severity_number",
-        "service_name" => "service_name",
-        _ => "timestamp",
-    };
-    let direction = if request.sort_direction.eq_ignore_ascii_case("asc") {
-        "ASC"
-    } else {
-        "DESC"
-    };
-    let mut data = vec![];
-    if count > 0 {
+    let (data, count) = request.read(&db, &sql, args)?;
+    Ok(Json(Paginated {
+        data,
+        pagination: page.of(count),
+    }))
+}
+
+impl ListRequest {
+    /// The page of the records that pass the test `sql`, and how many do in all.
+    pub fn read(
+        &self,
+        db: &telemetry::Connection,
+        sql: &str,
+        args: Vec<String>,
+    ) -> Result<(Vec<Record>, usize)> {
+        let counting = monitoring::span("counting logs");
+        let count = db.query_row(
+            &format!("SELECT count(*) FROM log_records WHERE {sql}"),
+            params_from_iter(&args),
+            |row| row.get(0),
+        )?;
+        drop(counting);
+        if count == 0 {
+            return Ok((vec![], 0));
+        }
         let _fetching = monitoring::span("fetching logs");
-        data = db
+        let order = match self.order_by.as_str() {
+            "severity_number" => "severity_number",
+            "service_name" => "service_name",
+            _ => "timestamp",
+        };
+        let direction = if self.sort_direction.eq_ignore_ascii_case("asc") {
+            "ASC"
+        } else {
+            "DESC"
+        };
+        let page = self.pagination;
+        let records = db
             .prepare_cached(&format!(
                 "SELECT * FROM log_records WHERE {sql} ORDER BY {order} {direction},id LIMIT ? OFFSET ?"
             ))?
@@ -157,9 +175,6 @@ fn list(
                 Record::read,
             )?
             .collect::<telemetry::Result<_>>()?;
+        Ok((records, count))
     }
-    Ok(Json(Paginated {
-        data,
-        pagination: page.of(count),
-    }))
 }

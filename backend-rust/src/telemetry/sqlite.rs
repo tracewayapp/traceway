@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::types::FromSql;
+use rusqlite::{functions::FunctionFlags, types::FromSql};
 
-use super::{Connection, Result, params_from_iter};
+use super::{Connection, DURATION_BUCKETS, Result, params_from_iter};
 use crate::{SQLITE_TELEMETRY, database, monitoring::sql};
 
 fn file(path: &str) -> String {
@@ -32,8 +32,18 @@ pub fn reader(
         database::telemetry_settings(&db)?;
         // What must not wait for a writer must not be one.
         db.execute_batch("PRAGMA query_only=ON")?;
+        define_duration_bucket(&db)?;
         sql::hook(&db, true);
         Ok(db)
+    })
+}
+
+fn define_duration_bucket(db: &Connection) -> Result<()> {
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    db.create_scalar_function("duration_bucket", 1, flags, |call| {
+        let nanos: i64 = call.get(0)?;
+        let doublings = (nanos.max(1) as f64).log2();
+        Ok((doublings * f64::from(DURATION_BUCKETS)).floor() as i64)
     })
 }
 

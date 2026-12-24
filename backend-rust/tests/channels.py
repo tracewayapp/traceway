@@ -1,7 +1,7 @@
 """Local protocol receivers. The third-party credentials are deliberately fictitious."""
 from email import policy
 from email.parser import BytesParser
-from http.server import HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from queue import Queue
 from socketserver import TCPServer, StreamRequestHandler
 import json
@@ -48,7 +48,8 @@ class Channels(unittest.TestCase):
         self.sink = self.receiver(HTTPServer, Endpoint)
         self.url = f"http://127.0.0.2:{self.sink.server_port}/"
         self.c = self.enterContext(fresh(SMTP_ENABLED="true", SMTP_HOST="127.0.0.1",
-            SMTP_PORT=str(self.mail.server_address[1]),SMTP_FROM="test@example.com"))
+            SMTP_PORT=str(self.mail.server_address[1]),SMTP_FROM="test@example.com",
+            HEALTH_DEEP_TOKEN="test-operator-key"))
         self.org=self.c.register()["organizations"][0]["id"]
 
     def create(self, kind, config, status=201):
@@ -75,6 +76,49 @@ class Channels(unittest.TestCase):
     def raw(self, path, kind, config, status):
         body = ('{"name":"n","%s":"%s","config":%s}' % ("channelType" if path.startswith("notification") else "methodType", kind, config)).encode()
         return self.c.call("POST", path, body, scoped=True, status=status)
+
+    def test_webhook_host(self):
+        """A webhook can name the host its receiver answers to, and its headers replace the usual ones."""
+        seen = Queue()
+        codes = []
+        class Receiver(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                seen.put([(name.lower(),value) for name,value in self.headers.items()])
+                self.send_response(codes.pop(0) if codes else 200)
+                self.end_headers()
+        receiver = self.receiver(HTTPServer, Receiver)
+        url = f"http://127.0.0.2:{receiver.server_port}/"
+        headers = {"host":" hooks.example.com:8443\t","content-type":"application/vnd.test+json","X-Team":"ops"}
+        hook = self.create("webhook",dict(url=url,headers=headers))
+        def deliver(status=200):
+            self.c.call("POST",f'notification-channels/{hook["id"]}/test',{},scoped=True,status=status)
+            return seen.get(timeout=8)
+        got = deliver()
+        for name, value in [("host","hooks.example.com:8443"),("content-type","application/vnd.test+json"),("x-team","ops")]:
+            self.assertEqual([v for n,v in got if n==name],[value])
+        for bad, reason in [({"Host":"not a host"},"invalid webhook Host header"),({"HOST":"a/b"},"invalid webhook Host header"),
+                            ({"Host":"a.example","host":"b.example"},"Host only once")]:
+            with self.subTest(headers=bad):
+                self.assertIn(reason,self.create("webhook",dict(url=url,headers=bad),422)["error"])
+        # A delivery its receiver refused is over; one that met a busy receiver waits for the next try.
+        self.c.call("POST","notification-rules",dict(name="Hook",channelId=hook["id"],ruleType="new_error",config={}),
+                    scoped=True,status=201)
+        def outbox():
+            found = self.c.call("GET","health/deep",token="test-operator-key")["outbox"]
+            return found["failedRows"],found["pending"]
+        for code, error, state in [(410,"GoneError",(1,0)),(503,"BusyError",(1,1))]:
+            codes.append(code)
+            row = dict(recordedAt=iso(time.time()),stackTrace=f"{error}: failure")
+            self.c.call("POST","report",dict(collectionFrames=[dict(stackTraces=[row])]),token=self.c.ingest)
+            seen.get(timeout=8)
+            for _ in range(50):
+                if outbox() == state:
+                    break
+                time.sleep(.1)
+            self.assertEqual(outbox(),state)
 
     def test_config_decoding(self):
         for kind, config in [

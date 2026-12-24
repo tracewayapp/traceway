@@ -1,5 +1,7 @@
 //! Old telemetry of the embedded stores, which know no expiry of their own.
 
+#[cfg(not(feature = "duckdb"))]
+use std::thread;
 use std::{sync::Arc, time::Duration};
 
 use chrono::{DateTime, Days, Utc};
@@ -39,8 +41,15 @@ const MINUTE: Duration = Duration::from_secs(60);
 const RECLAIM: &str = if cfg!(feature = "duckdb") {
     "CHECKPOINT"
 } else {
-    "PRAGMA incremental_vacuum;PRAGMA optimize;PRAGMA wal_checkpoint(TRUNCATE)"
+    "PRAGMA optimize;PRAGMA wal_checkpoint(TRUNCATE)"
 };
+
+/// Pages SQLite moves out of its file at a time, and the pause in which others can write. A writer
+/// of another process looks for the lock every 100 ms.
+#[cfg(not(feature = "duckdb"))]
+const PAGES: usize = 1000;
+#[cfg(not(feature = "duckdb"))]
+const PAUSE: Duration = Duration::from_millis(150);
 
 /// How long telemetry is kept, and the variable that says so.
 pub fn days() -> (Option<u32>, &'static str) {
@@ -95,8 +104,33 @@ fn run(app: &App, days: Option<u32>) -> Result<()> {
             "retention: metric_histograms compaction failed: {e}"
         ));
     }
+    #[cfg(not(feature = "duckdb"))]
+    free_pages(app)?;
     app.store()?.execute_batch(RECLAIM)?;
     Ok(())
+}
+
+/// Moves the pages of deleted rows out of the file, which gets shorter at the next checkpoint.
+#[cfg(not(feature = "duckdb"))]
+fn free_pages(app: &App) -> Result<()> {
+    let _freeing = monitoring::span("incremental_vacuum");
+    while vacuum(&*app.store()?)? == PAGES {
+        thread::sleep(PAUSE);
+    }
+    Ok(())
+}
+
+/// Frees up to `PAGES` pages and answers how many.
+#[cfg(not(feature = "duckdb"))]
+fn vacuum(db: &telemetry::Connection) -> telemetry::Result<usize> {
+    let mut statement = db.prepare(&format!("PRAGMA incremental_vacuum({PAGES})"))?;
+    // Every row it answers is one freed page: reading fewer frees fewer.
+    let mut rows = statement.query([])?;
+    let mut freed = 0;
+    while rows.next()?.is_some() {
+        freed += 1;
+    }
+    Ok(freed)
 }
 
 fn prune(app: &App, limit: DateTime<Utc>) {
@@ -134,4 +168,34 @@ fn cap_logs(app: &App, rows: i64) {
             }
         }
     });
+}
+
+#[cfg(all(test, not(feature = "duckdb")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deleted_rows_leave_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let db = telemetry::open(path.to_str().unwrap()).unwrap();
+        let fill = "CREATE TABLE filling(text);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3000)
+            INSERT INTO filling SELECT hex(zeroblob(4000)) FROM n;";
+        db.execute_batch(fill).unwrap();
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        let size = || {
+            let file = dir.path().join("a_telemetry.db");
+            file.metadata().unwrap().len()
+        };
+        let full = size();
+        db.execute_batch("DELETE FROM filling").unwrap();
+        let mut passes = 0;
+        while vacuum(&db).unwrap() == PAGES {
+            passes += 1;
+        }
+        db.execute_batch(RECLAIM).unwrap();
+        assert!(passes >= 5, "{passes}");
+        assert!(size() < full / 10, "{} of {full}", size());
+    }
 }

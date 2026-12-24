@@ -57,8 +57,8 @@ pub struct Trace {
 }
 
 #[derive(Serialize)]
-struct Named {
-    id: String,
+pub(super) struct Named {
+    pub id: String,
     name: String,
 }
 
@@ -82,6 +82,32 @@ fn lookup<'a>(
         .map_err(|_| err(400, required))
 }
 
+/// The trace a request for all of one is about.
+pub(super) fn requested<'a>(
+    project: &'a Project,
+    trace: &'a str,
+    query: &Query,
+) -> Result<Lookup<'a>> {
+    if !valid_trace(trace) {
+        return Err(err(400, TRACE_REQUIRED));
+    }
+    lookup(&project.id, trace, query, TRACE_REQUIRED)
+}
+
+/// The projects of the organization, all of which a trace can pass through.
+pub(super) fn projects(app: &App, project: &Project) -> Result<Vec<Named>> {
+    let db = app.read()?;
+    let mut statement =
+        db.prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY created_at")?;
+    let projects = statement.query_map([project.org], |row| {
+        Ok(Named {
+            id: row.get(0)?,
+            name: row.get(1)?,
+        })
+    })?;
+    Ok(projects.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn whole(
     State(app): State<Arc<App>>,
     project: Project,
@@ -89,20 +115,8 @@ pub fn whole(
     query: Query,
 ) -> Result<Json<Trace>> {
     let trace = trace.to_ascii_lowercase();
-    if !valid_trace(&trace) {
-        return Err(err(400, TRACE_REQUIRED));
-    }
-    let lookup = lookup(&project.id, &trace, &query, TRACE_REQUIRED)?;
-    let projects = app
-        .read()?
-        .prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY created_at")?
-        .query_map([project.org], |row| {
-            Ok(Named {
-                id: row.get(0)?,
-                name: row.get(1)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let lookup = requested(&project, &trace, &query)?;
+    let projects = projects(&app, &project)?;
     let read = {
         let db = app.view(None)?;
         let _clock = clock(&db);

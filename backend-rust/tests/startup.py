@@ -1,4 +1,5 @@
 """Non-HTTP contracts checked across shutdown and restart."""
+import contextlib
 import os
 from pathlib import Path
 import secrets
@@ -7,6 +8,7 @@ import json
 import tempfile
 import time
 import unittest
+import uuid
 
 from server import serve, logs, AT, PAGE, iso
 
@@ -116,6 +118,33 @@ projects: [{name: Shop, token: aaaaaaabbbbbbbbb}]
                 self.assertEqual(len(res['data']),n)
                 self.assertEqual(list(storage.glob('*/x/old')),[storage/'maps/x/old'])
                 self.assertEqual(len(list(storage.glob('*/x/fresh'))),4)
+
+    def test_retention_shrinks_the_file(self):
+        with self.run_server() as c:
+            c.register()
+            project = c.project
+        path = self.home/'traceway_telemetry.db'
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            self.assertEqual(db.execute("PRAGMA auto_vacuum").fetchone(),(2,))
+            db.executemany("INSERT INTO log_records(id,project_id,timestamp,body) VALUES(?,?,?,?)",
+                ((str(uuid.uuid4()),project,iso(AT-86400*5),'x'*3500) for _ in range(6000)))
+        full = path.stat().st_size
+        self.assertGreater(full,20_000_000)
+        with self.run_server(SQLITE_RETENTION_DAYS='1'):
+            for _ in range(200):
+                if path.stat().st_size < full/5:
+                    break
+                time.sleep(.1)
+            self.assertLess(path.stat().st_size,full/5)
+
+    def test_an_old_file_is_reported(self):
+        with contextlib.closing(sqlite3.connect(self.home/'traceway_telemetry.db')) as db:
+            db.execute("CREATE TABLE anything(id)")
+        with self.run_server() as c:
+            c.output.seek(0)
+            text = c.output.read().decode()
+        self.assertIn("was created without auto-vacuum",text)
+        self.assertIn("sqlite#reclaiming-disk-space",text)
 
 
 if __name__ == '__main__':

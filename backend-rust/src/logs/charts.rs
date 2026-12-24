@@ -30,7 +30,7 @@ const MAX_KEY: usize = 256;
 #[serde(rename_all = "camelCase")]
 pub struct HistogramRequest {
     #[serde(flatten)]
-    selection: Selection,
+    pub selection: Selection,
     #[serde(default)]
     max_buckets: i64,
 }
@@ -107,41 +107,62 @@ pub fn histogram(
     let selection = &request.selection;
     selection.check_range()?;
     let (sql, args) = selection.records(&app, &project)?;
-    let (from, to) = (selection.from_date, selection.to_date);
-    let step = interval(from, to, request.max_buckets);
     let _loading = monitoring::span("loading log histogram");
-    note(selection, Some(("logs.histogram_step_seconds", step)));
-    let first = from.timestamp().div_euclid(step);
-    let last = to.timestamp().div_euclid(step);
-    let mut buckets: Vec<_> = (first..=last)
-        .map(|slot| Bucket {
-            start: DateTime::from_timestamp(slot * step, 0),
-            ..Bucket::default()
-        })
-        .collect();
-    let slot = telemetry::bucket_of("timestamp", step);
-    let db = app.view(None)?;
-    let mut statement = db.prepare(&format!(
-        "SELECT {slot} AS slot,{LEVEL_SQL} AS level,count(*) FROM log_records WHERE {sql} GROUP BY slot,level"
-    ))?;
-    let mut rows = statement.query(params_from_iter(&args))?;
-    let mut total = 0;
-    while let Some(row) = rows.next()? {
-        let slot = row.get::<_, i64>(0)?.div_euclid(step) - first;
-        let bucket = usize::try_from(slot)
-            .ok()
-            .and_then(|at| buckets.get_mut(at));
-        if let Some(bucket) = bucket {
-            let count = row.get(2)?;
-            *bucket.level(row.get(1)?) = count;
-            total += count;
-        }
+    note(
+        selection,
+        Some(("logs.histogram_step_seconds", request.step())),
+    );
+    Ok(Json(request.read(&*app.view(None)?, &sql, &args)?))
+}
+
+impl HistogramRequest {
+    /// The seconds of an interval.
+    fn step(&self) -> i64 {
+        let Selection {
+            from_date, to_date, ..
+        } = self.selection;
+        interval(from_date, to_date, self.max_buckets)
     }
-    Ok(Json(Histogram {
-        interval_seconds: step,
-        total,
-        buckets,
-    }))
+
+    /// Counts the records that pass the test `sql`.
+    pub fn read(
+        &self,
+        db: &telemetry::Connection,
+        sql: &str,
+        args: &[String],
+    ) -> Result<Histogram> {
+        let step = self.step();
+        let first = self.selection.from_date.timestamp().div_euclid(step);
+        let last = self.selection.to_date.timestamp().div_euclid(step);
+        let mut buckets: Vec<_> = (first..=last)
+            .map(|slot| Bucket {
+                start: DateTime::from_timestamp(slot * step, 0),
+                ..Bucket::default()
+            })
+            .collect();
+        let slot = telemetry::bucket_of("timestamp", step);
+        let mut statement = db.prepare(&format!(
+            "SELECT {slot} AS slot,{LEVEL_SQL} AS level,count(*) FROM log_records WHERE {sql} GROUP BY slot,level"
+        ))?;
+        let mut rows = statement.query(params_from_iter(args))?;
+        let mut total = 0;
+        while let Some(row) = rows.next()? {
+            let slot = row.get::<_, i64>(0)?.div_euclid(step) - first;
+            let bucket = usize::try_from(slot)
+                .ok()
+                .and_then(|at| buckets.get_mut(at));
+            if let Some(bucket) = bucket {
+                let count = row.get(2)?;
+                *bucket.level(row.get(1)?) = count;
+                total += count;
+            }
+        }
+        Ok(Histogram {
+            interval_seconds: step,
+            total,
+            buckets,
+        })
+    }
 }
 
 pub fn series(

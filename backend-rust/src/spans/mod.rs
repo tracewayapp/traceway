@@ -3,11 +3,14 @@
 mod classify;
 mod columns;
 mod ingest;
+mod list;
 mod row;
+mod scope;
 mod search;
+mod service_map;
 mod trace;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     Router,
@@ -16,12 +19,24 @@ use axum::{
 
 use crate::{
     app::App,
+    details::graph::over_limit,
+    error::{Error, validation},
     http::endpoint::{Role, allow},
+    monitoring,
 };
 
 pub use classify::has_exception;
 pub use ingest::{export, spans, storable_time};
+pub use list::{Trace, Traces};
 pub use row::{START, SpanRow, started, winning};
+pub use service_map::{ServiceMap, Source};
+
+/// What one read may hold in ClickHouse's memory.
+const SETTINGS: &str = if cfg!(feature = "pgch") {
+    " SETTINGS max_memory_usage=1073741824"
+} else {
+    ""
+};
 
 pub fn routes() -> Router<Arc<App>> {
     use Role::Project;
@@ -40,6 +55,10 @@ pub fn routes() -> Router<Arc<App>> {
             get(allow(Project, trace::whole).agents_read()),
         )
         .route(
+            "/api/spans/traces/{traceId}/service-map",
+            get(allow(Project, service_map::of_trace)),
+        )
+        .route(
             "/api/spans/traces/{traceId}/spans/{spanId}/attributes",
             get(allow(Project, trace::span_attributes).agents_read()),
         )
@@ -47,6 +66,15 @@ pub fn routes() -> Router<Arc<App>> {
             "/api/otel/spans/{traceId}/{spanId}",
             get(allow(Project, trace::raw).agents_read()),
         )
+}
+
+/// Refuses with `message` what the store gave up on, instead of failing.
+pub fn unread(error: impl Into<Error>, until: Instant, message: &str) -> Error {
+    let error = error.into();
+    let stopped = error.status() == 504 || over_limit(&error.to_string());
+    let slow = stopped || Instant::now() >= until;
+    monitoring::attr("spans.read_limit_hit", &slow.to_string());
+    if slow { validation(message) } else { error }
 }
 
 pub fn valid_trace(id: &str) -> bool {

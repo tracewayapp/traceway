@@ -12,15 +12,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
+    SETTINGS,
     row::{START, SpanRow, winning},
-    valid_trace,
+    unread, valid_trace,
 };
 use crate::{
     account::Project,
     app::App,
     charts::{self, Chart, Distribution, Measure, Series},
     details::graph::over_limit,
-    error::{Error, Result, validation},
+    error::{Result, validation},
     http::{
         extract::Body,
         page::{Page, Paginated},
@@ -36,12 +37,7 @@ const MAX_FILTERS: usize = 10;
 const MAX_KEY: usize = 256;
 const MAX_SERVICES: usize = 100;
 
-/// What one search or chart may hold in ClickHouse's memory.
-const SETTINGS: &str = if cfg!(feature = "pgch") {
-    " SETTINGS max_memory_usage=1073741824"
-} else {
-    ""
-};
+const TOO_SLOW: &str = "The search took too long. Narrow the time range or add a filter.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,7 +139,7 @@ pub fn list(
             params_from_iter(&args),
             |row| row.get(0),
         )
-        .map_err(|error| unread(error, until))?;
+        .map_err(|error| unread(error, until, TOO_SLOW))?;
     let read = || {
         db.prepare(&format!(
             "SELECT * FROM {sql} ORDER BY {order},trace_id,span_id LIMIT {} OFFSET {}{SETTINGS}",
@@ -153,7 +149,7 @@ pub fn list(
         .query_map(params_from_iter(&args), SpanRow::read)?
         .collect::<telemetry::Result<_>>()
     };
-    let data = read().map_err(|error| unread(error, until))?;
+    let data = read().map_err(|error| unread(error, until, TOO_SLOW))?;
     monitoring::attr("spans.total", &count.to_string());
     drop(searching);
     let services = services(&db, &args[..3]).unwrap_or_else(|error| {
@@ -238,19 +234,8 @@ fn chart<T>(
         time: "recorded_at",
         measure,
         settings: SETTINGS,
-        failed: &|error| unread(error, until),
+        failed: &|error| unread(error, until, TOO_SLOW),
     })
-}
-
-/// A read the store gave up on asks for a narrower search instead of failing.
-fn unread(error: telemetry::Error, until: Instant) -> Error {
-    let slow = Instant::now() >= until || over_limit(&error.to_string());
-    monitoring::attr("spans.read_limit_hit", &slow.to_string());
-    if slow {
-        validation("The search took too long. Narrow the time range or add a filter.")
-    } else {
-        error.into()
-    }
 }
 
 fn check_key(key: &str) -> Result<()> {

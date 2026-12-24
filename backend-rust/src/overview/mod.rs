@@ -1,6 +1,7 @@
 //! What is going on: in a project, over all projects of an organization, and in this server itself.
 
 mod charts;
+mod explore;
 mod health;
 mod home;
 mod issues;
@@ -58,6 +59,22 @@ pub fn routes() -> Router<Arc<App>> {
         .route(
             "/api/organizations/{organizationId}/overview/issues",
             post(allow(Member, issues::list).agents_read()),
+        )
+        .route(
+            "/api/organizations/{organizationId}/overview/logs",
+            post(allow(Member, explore::logs)),
+        )
+        .route(
+            "/api/organizations/{organizationId}/overview/logs/histogram",
+            post(allow(Member, explore::logs_histogram)),
+        )
+        .route(
+            "/api/organizations/{organizationId}/overview/traces",
+            post(allow(Member, explore::traces)),
+        )
+        .route(
+            "/api/organizations/{organizationId}/overview/service-map",
+            post(allow(Member, explore::service_map)),
         )
         .route("/api/health/deep", get(public(health::read)))
 }

@@ -99,7 +99,7 @@ impl Adapter {
                     .send(message)
                     .map_err(|error| error.to_string().into());
             }
-            Self::Webhook(webhook) => return webhook.send(message).map_err(Failure::from),
+            Self::Webhook(webhook) => return webhook.send(message),
             // The issue stays open for whoever works on it.
             Self::GitHub(_) if message.recovered => return Ok(()),
             _ => (),

@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.dashboards.backfill;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tracewayapp.traceway.alerting.ClosesDatabases;
@@ -93,9 +94,10 @@ class DashboardBackfillsTest {
         Dashboard converted = dashboards(server.project).get(1);
         assertEquals(server.organization, converted.organizationId());
         assertEquals("", converted.description());
+        assertNull(converted.templateKey(), "a migrated group was not installed from a template");
         List<Widget> widgets = Definitions.parse(converted.definition()).widgets();
         assertEquals(List.of("A", "B"), widgets.stream().map(Widget::title).toList());
-        assertEquals(new RawJson(SOURCES), widgets.get(0).config());
+        assertTrue(RawJson.sameValue(new RawJson(SOURCES), widgets.get(0).config()));
         for (Widget w : widgets) {
             assertTrue(w.id().matches("w_[0-9a-f]{8}"), w.id());
         }
@@ -180,9 +182,12 @@ class DashboardBackfillsTest {
         DashboardBackfills.run();
 
         List<Widget> after = widgets(dashboard);
-        String cpu = after.get(0).config().text();
+        String cpu = RawJson.treeOrNull(after.get(0).config()).toString();
         assertTrue(cpu.contains("\"complement\":true") && cpu.contains("\"showLegend\":true"), cpu);
-        assertEquals(before.subList(1, 4), after.subList(1, 4));
+        assertEquals(before.stream().map(Widget::id).toList(), after.stream().map(Widget::id).toList());
+        for (int i = 1; i < before.size(); i++) {
+            assertTrue(RawJson.sameValue(before.get(i).config(), after.get(i).config()), before.get(i).id());
+        }
     }
 
     @Test
@@ -202,7 +207,7 @@ class DashboardBackfillsTest {
         DashboardBackfills.run();
 
         for (Widget w : widgets(dashboard)) {
-            String config = w.config().text();
+            String config = RawJson.treeOrNull(w.config()).toString();
             if (w.title().equals("Filesystem Utilization") || w.id().equals("w_jsonb")) {
                 assertTrue(config.contains("\"tagFilters\":{\"mode\":\"rw\"}") && !config.contains("\"state\""), config);
             } else {
@@ -227,7 +232,7 @@ class DashboardBackfillsTest {
 
         List<Dashboard> tabs = dashboards(react);
         assertEquals(2, tabs.size());
-        assertEquals("{\"schemaVersion\":1,\"widgets\":[]}", tabs.get(0).definition().text());
+        assertTrue(RawJson.sameValue(new RawJson("{\"schemaVersion\":1,\"widgets\":[]}"), tabs.get(0).definition()));
         assertEquals("browser-performance", tabs.get(1).templateKey());
         assertEquals(5, number("SELECT COUNT(*) FROM project_dashboards"));
 

@@ -54,7 +54,8 @@ final class Issues {
         List<Row> candidates = new ArrayList<>();
         long total = 0;
         for (OverviewProject project : projects) {
-            Page<Group> found = partial.read("issues of project " + project.id(), new Page<>(List.of(), 0),
+            Page<Group> found = partial.read("org overview issues: project " + project.id(),
+                    "issues of project " + project.id(), new Page<>(List.of(), 0),
                     () -> ExceptionReads.get().grouped(new Window(project.id(), from, to), search,
                             new Page.Request(1, (int) page.number() * page.size()), orderBy));
             total += found.total();
@@ -82,7 +83,7 @@ final class Issues {
         Map<UUID, Map<String, List<ExceptionReads.TrendPoint>>> trends = new HashMap<>();
         rows.stream().collect(Collectors.groupingBy(Row::projectId, Collectors.mapping(row -> row.issue.exceptionHash(),
                 Collectors.toList()))).forEach((project, hashes) -> trends.put(project, partial.read(
-                        "issue trends of project " + project, Map.of(), () -> ExceptionReads.get().hourlyTrends(
+                        "org overview issue trends: project " + project, "issue trends of project " + project, Map.of(), () -> ExceptionReads.get().hourlyTrends(
                                 new Window(project, now.minus(Duration.ofHours(24)), now), hashes))));
         return rows.stream().map(row -> row.withTrend(
                 trends.get(row.projectId).getOrDefault(row.issue.exceptionHash(), List.of()))).toList();

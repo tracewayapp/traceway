@@ -14,7 +14,10 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
 import java.sql.Statement;
+import java.time.Duration;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -22,6 +25,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * ({@link DriverErrors}).
  */
 public final class InstrumentedDataSource extends DelegatingDataSource implements AutoCloseable, java.io.Closeable {
+    private static final Duration LONGEST_WAIT = Duration.ofMinutes(10);
+    /** SQL states of a pooled connection that turned out to be dead, which says nothing about connecting again. */
+    private static final Set<String> CONNECTION_DIED = Set.of("08003", "08006", "57P01");
+
     private final HikariDataSource pool;
     private final StatementSpans.Target target;
     private final Dialect dialect;
@@ -56,13 +63,33 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         boolean waits = now != null && now.getActiveConnections() >= pool.getMaximumPoolSize();
         long start = System.nanoTime();
         try {
-            return proxy(Connection.class, new ConnectionHandler(pool.getConnection()));
+            return proxy(Connection.class, new ConnectionHandler(borrow()));
         } catch (SQLException e) {
             throw DriverErrors.translate(e);
         } finally {
             if (waits) {
                 this.waits.incrementAndGet();
                 waitedNanos.addAndGet(System.nanoTime() - start);
+            }
+        }
+    }
+
+    /**
+     * Waits as long as every connection is in use, like {@code database/sql}, and fails as soon as the server refuses a new
+     * one: Hikari's timeout carries the last failure of a connection, and none when the pool was only busy.
+     */
+    private Connection borrow() throws SQLException {
+        long deadline = System.nanoTime() + LONGEST_WAIT.toNanos();
+        while (true) {
+            try {
+                return pool.getConnection();
+            } catch (SQLTransientConnectionException e) {
+                if (e.getCause() instanceof SQLException refused && !CONNECTION_DIED.contains(String.valueOf(refused.getSQLState()))) {
+                    throw refused;
+                }
+                if (pool.isClosed() || System.nanoTime() - deadline >= 0) {
+                    throw e;
+                }
             }
         }
     }

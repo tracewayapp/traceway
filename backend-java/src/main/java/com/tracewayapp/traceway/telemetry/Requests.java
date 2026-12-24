@@ -8,6 +8,7 @@ import com.tracewayapp.traceway.middleware.Bodies;
 import com.tracewayapp.traceway.telemetry.read.AttributeFilter;
 import com.tracewayapp.traceway.telemetry.read.Page;
 import com.tracewayapp.traceway.util.Pagination;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -87,6 +88,12 @@ final class Requests {
 
     static List<AttributeFilter> withKeys(List<AttributeFilter> filters) {
         return filters == null ? List.of() : filters.stream().filter(filter -> !filter.key().isEmpty()).toList();
+    }
+
+    /** The length of a time range as spans carry it. */
+    static long seconds(Instant from, Instant to) {
+        Duration range = Duration.between(from, to);
+        return (long) Math.rint(range.getSeconds() + range.getNano() / 1e9);
     }
 
     static Page.Request page(Pagination.Body pagination) {

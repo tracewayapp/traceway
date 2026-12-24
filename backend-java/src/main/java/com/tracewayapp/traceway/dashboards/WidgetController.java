@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.dashboards.DashboardModels.Widget;
 import com.tracewayapp.traceway.dashboards.Definitions.InvalidWidgetException;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.http.Ctx;
+import com.tracewayapp.traceway.http.Failed;
 import com.tracewayapp.traceway.http.Refusal;
 import com.tracewayapp.traceway.http.binding.Min;
 import com.tracewayapp.traceway.http.binding.Required;
@@ -116,7 +117,8 @@ final class WidgetController {
         if (index >= 0) {
             List<Widget> widgets = new ArrayList<>(definition.widgets());
             widgets.remove(index);
-            DashboardRepository.get().unstarWidgetEverywhere(Db.tx(c), dashboard.id(), widgetId);
+            Failed.to("delete starred widget",
+                    () -> DashboardRepository.get().unstarWidgetEverywhere(Db.tx(c), dashboard.id(), widgetId));
             save(c, dashboard, widgets);
         }
         c.json(200, GoJson.h("deleted", true));
@@ -136,7 +138,7 @@ final class WidgetController {
     }
 
     private static void save(Ctx c, Dashboard dashboard, List<Widget> widgets) {
-        DashboardRepository.get().update(Db.tx(c),
-                dashboard.edited(dashboard.name(), dashboard.description(), Definitions.write(widgets)));
+        Failed.to("update dashboard definition", () -> DashboardRepository.get().update(Db.tx(c),
+                dashboard.edited(dashboard.name(), dashboard.description(), Definitions.write(widgets))));
     }
 }

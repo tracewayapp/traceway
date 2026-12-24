@@ -60,6 +60,10 @@ final class RangeCall {
 
     /** The position of an argument for annotations. Prometheus loses that of a subquery when it evaluates it. */
     PositionRange position(int argument) {
+        return position(call, argument);
+    }
+
+    static PositionRange position(Expr.Call call, int argument) {
         Expr arg = call.args.get(argument);
         return arg instanceof Expr.Subquery ? PositionRange.ZERO : arg.range();
     }

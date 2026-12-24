@@ -38,7 +38,8 @@ final class Parameters {
         if (seconds.isNaN() || seconds.isInfinite()) {
             throw invalidTime(value);
         }
-        double bounded = Math.clamp(seconds, -MAX_SECONDS, MAX_SECONDS);
+        // Go converts what an int64 cannot hold to the smallest one.
+        double bounded = seconds >= 0x1p63 ? -MAX_SECONDS : Math.clamp(seconds, -MAX_SECONDS, MAX_SECONDS);
         long whole = (long) bounded;
         // Halves round away from zero.
         double millis = Math.copySign(Math.floor(Math.abs((bounded - whole) * 1e3) + 0.5), bounded);

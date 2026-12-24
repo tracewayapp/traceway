@@ -1,5 +1,5 @@
-//! The compiled indexes (`.tw`) Go keeps beside each uploaded file, byte for byte: either server
-//! reads what the other wrote, so a stack resolves the same whichever one is running.
+//! The parts all compiled indexes (`.tw`) are made of. An index is kept beside each uploaded
+//! file and shared with the Go server, so its bytes are a contract.
 
 use std::collections::HashMap;
 
@@ -70,7 +70,7 @@ impl Table {
     }
 }
 
-/// The first of `count` records for which `after` holds, as sort.Search finds it.
+/// The first of `count` sorted records for which `after` holds; `count` when none does.
 pub fn search(count: usize, after: impl Fn(usize) -> bool) -> usize {
     let (mut low, mut high) = (0, count);
     while low < high {

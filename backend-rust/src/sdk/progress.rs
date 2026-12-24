@@ -1,7 +1,24 @@
-use super::*;
-use std::collections::{BTreeMap, HashSet};
-use std::sync::mpsc::{SyncSender, sync_channel};
-use unwind::Lock;
+//! How far each capture got on the clients it matched, noted without making a poll or an upload wait
+//! for the main database.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{
+        Arc, Mutex,
+        mpsc::{SyncSender, sync_channel},
+    },
+    time::{Duration, Instant},
+};
+
+use rusqlite::params;
+use uuid::Uuid;
+
+use crate::{
+    app::App,
+    error::Result,
+    monitoring, now,
+    unwind::{self, Lock},
+};
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub enum Stage {
@@ -97,7 +114,7 @@ impl Progress {
                 while woken.recv().is_ok() {
                     let Some(app) = weak.upgrade() else { break };
                     let batch = shared.guard().pending.clone();
-                    let written = crate::unwind::tick(|| {
+                    let written = unwind::tick(|| {
                         monitoring::task("captureprogress.record", |t| {
                             if batch.is_empty() {
                                 t.skip();

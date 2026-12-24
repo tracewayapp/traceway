@@ -1,15 +1,15 @@
-//! Source maps: Go's parser and the `.tw` index it compiles from a map and its bundle.
+//! Source maps, and the `.tw` index compiled from a map and its bundle.
+
+use std::{borrow::Cow, collections::HashMap};
+
+use serde::{Deserialize, de::Error};
+use serde_json::value::RawValue;
 
 use super::{
     flat::{Interner, Table, search, u32_at},
     scopes,
 };
-use serde::{
-    Deserialize, Deserializer,
-    de::{Error, IgnoredAny, MapAccess, Visitor},
-};
-use serde_json::value::RawValue;
-use std::{borrow::Cow, collections::HashMap, fmt};
+use crate::json::or_default;
 
 const NONE: u32 = u32::MAX;
 const MAGIC: [u8; 8] = *b"TWSM\x01\0\0\0";
@@ -32,80 +32,38 @@ struct Map<'a> {
     tokens: Vec<Token>,
 }
 
-struct Text<'a>(Cow<'a, str>);
-impl<'de: 'a, 'a> Deserialize<'de> for Text<'a> {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = Cow<'de, str>;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a string")
-            }
-            fn visit_borrowed_str<E>(self, s: &'de str) -> Result<Self::Value, E> {
-                Ok(s.into())
-            }
-            fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> {
-                Ok(s.to_owned().into())
-            }
-        }
-        d.deserialize_str(V).map(Text)
-    }
-}
-#[derive(Default)]
+/// A JSON string, borrowed from the map unless it has escapes in it.
+#[derive(Deserialize)]
+struct Text<'a>(#[serde(borrow)] Cow<'a, str>);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Raw<'a> {
-    root: Option<Text<'a>>,
+    #[serde(borrow)]
+    source_root: Option<Text<'a>>,
+    #[serde(borrow, default, deserialize_with = "or_default")]
     sources: Vec<Option<Text<'a>>>,
+    /// Kept raw: some generators write numbers among the names.
+    #[serde(borrow, default, deserialize_with = "or_default")]
     names: Vec<&'a RawValue>,
+    #[serde(borrow)]
     mappings: Option<Text<'a>>,
+    #[serde(borrow)]
     sections: Option<Vec<Section<'a>>>,
-}
-// Go matches a key ignoring case, keeps the last of two and leaves a field alone on null.
-impl<'de: 'a, 'a> Deserialize<'de> for Raw<'a> {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = Raw<'de>;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a source map")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Raw<'de>, A::Error> {
-                let mut raw = Raw::default();
-                while let Some(key) = map.next_key::<Text>()? {
-                    match key.0.to_ascii_lowercase().as_str() {
-                        "version" => {
-                            map.next_value::<Option<i64>>()?;
-                        }
-                        "sourceroot" => raw.root = map.next_value()?,
-                        "sources" => {
-                            raw.sources = map.next_value::<Option<_>>()?.unwrap_or_default()
-                        }
-                        "names" => raw.names = map.next_value::<Option<_>>()?.unwrap_or_default(),
-                        "mappings" => raw.mappings = map.next_value()?,
-                        "sections" => raw.sections = map.next_value()?,
-                        _ => {
-                            map.next_value::<IgnoredAny>()?;
-                        }
-                    }
-                }
-                Ok(raw)
-            }
-        }
-        d.deserialize_map(V)
-    }
 }
 #[derive(Deserialize)]
 struct Section<'a> {
-    #[serde(default)]
-    offset: Option<Offset>,
-    #[serde(default, borrow)]
+    #[serde(default, deserialize_with = "or_default")]
+    offset: Offset,
+    #[serde(borrow)]
     map: Option<&'a RawValue>,
 }
 #[derive(Deserialize, Default)]
 struct Offset {
-    #[serde(default)]
-    line: Option<u32>,
-    #[serde(default)]
-    column: Option<u32>,
+    #[serde(default, deserialize_with = "or_default")]
+    line: u32,
+    #[serde(default, deserialize_with = "or_default")]
+    column: u32,
 }
 
 fn parse(data: &[u8]) -> serde_json::Result<Map<'_>> {
@@ -117,14 +75,13 @@ fn parse(data: &[u8]) -> serde_json::Result<Map<'_>> {
                 .map
                 .ok_or_else(|| Error::custom("section without an embedded map"))?;
             let inner = parse(inner.get().as_bytes())?;
-            let offset = section.offset.unwrap_or_default();
-            let (line, col) = (offset.line.unwrap_or(0), offset.column.unwrap_or(0));
+            let Offset { line, column } = section.offset;
             let (sources, names) = (map.sources.len() as u32, map.names.len() as u32);
             map.sources.extend(inner.sources);
             map.names.extend(inner.names);
             map.tokens.extend(inner.tokens.into_iter().map(|mut t| {
                 if t.line == 0 {
-                    t.col = t.col.wrapping_add(col)
+                    t.col = t.col.wrapping_add(column)
                 }
                 t.line = t.line.wrapping_add(line);
                 if t.source != NONE {
@@ -137,7 +94,7 @@ fn parse(data: &[u8]) -> serde_json::Result<Map<'_>> {
             }));
         }
     } else {
-        let root = raw.root.map(|r| r.0).unwrap_or_default();
+        let root = raw.source_root.map(|r| r.0).unwrap_or_default();
         map.sources = raw
             .sources
             .into_iter()

@@ -34,11 +34,11 @@ pub use legacy::Call;
 use crate::{
     account, ai,
     app::App,
-    auth, details, device,
+    auth, dashboards, details, device,
     error::{Result, err},
     ext, filters, frontend, groups, ingest, invitations, issues, logs, mcp, members, metrics,
-    monitor, oauth, overview, profiles, query, recovery, sdk, sessions, setup, spans, sso, symbols,
-    tokens,
+    monitor, oauth, overview, post_mortems, profiles, query, recovery, sdk, sessions, setup, spans,
+    sso, symbols, tokens,
 };
 use extract::ClientIp;
 
@@ -52,6 +52,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(account::routes())
         .merge(ai::routes())
         .merge(auth::routes())
+        .merge(dashboards::routes())
         .merge(details::routes())
         .merge(device::routes())
         .merge(invitations::routes())
@@ -70,6 +71,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(monitor::runner::routes())
         .merge(metrics::routes())
         .merge(overview::routes())
+        .merge(post_mortems::routes())
         .merge(profiles::routes())
         .merge(query::routes())
         .merge(sessions::routes())

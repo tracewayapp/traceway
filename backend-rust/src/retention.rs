@@ -153,7 +153,7 @@ fn storage_dirs(announce: bool) -> Vec<(&'static str, PathBuf, u64)> {
             if announce && name != "profiles" {
                 monitoring::capture(format!(
                     "retention: refusing to clean shallow {name} dir {} — set STORAGE_PATH to a dedicated directory",
-                    sdk::doc::go_quote(&path.to_string_lossy())
+                    format_args!("{:?}", path.to_string_lossy())
                 ));
             }
             continue;

@@ -1,18 +1,39 @@
-use super::*;
-use crate::http::{
-    any_origin,
-    body::{self, Pace},
-    cross_origin,
-    extract::{self, bearer},
-    scope::blocking,
+//! The OpAMP endpoint SDKs poll for their configuration, over plain HTTP.
+
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+    sync::Arc,
+    time::Duration,
 };
+
 use axum::{
-    extract::State,
-    http::{HeaderName, Method, header},
+    Router,
+    extract::{Request, State},
+    http::{HeaderName, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::post,
 };
 use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value::Value as Field};
 use prost::Message;
-use std::io::Read;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::{check, evaluate::evaluate, progress::Stage};
+use crate::{
+    app::App,
+    error::{Result, err},
+    ext,
+    http::{
+        any_origin,
+        body::{self, Pace},
+        cross_origin,
+        extract::{self, bearer},
+        scope::blocking,
+    },
+    ingest,
+    json::canonical,
+};
 
 #[derive(Message)]
 struct Agent {
@@ -152,7 +173,7 @@ fn attribute(v: &AnyValue) -> Option<String> {
         if out.len() + s.len() + 3 > 1024 {
             return None;
         }
-        let encoded = crate::json::canonical(&s).ok()?;
+        let encoded = canonical(&s).ok()?;
         if out.len() > 1 {
             out.push(',');
         }
@@ -164,12 +185,11 @@ fn attribute(v: &AnyValue) -> Option<String> {
     out.push(']');
     Some(out)
 }
-/// Identifying attributes win over non-identifying ones of the same key, which only fill what is left of the limit.
-fn flatten(d: Description) -> Query {
-    let mut attrs = Query::new();
-    let add = |kvs: Vec<KeyValue>,
-               kept: Option<&std::collections::HashSet<String>>,
-               attrs: &mut Query| {
+/// The attributes by key. Of a key given both ways the identifying one wins, and the others only
+/// fill what is left of the limit.
+fn flatten(d: Description) -> Attributes {
+    let mut attrs = Attributes::new();
+    let add = |kvs: Vec<KeyValue>, kept: Option<&HashSet<String>>, attrs: &mut Attributes| {
         for kv in kvs {
             if kept.is_some_and(|k| k.contains(&kv.key)) || kv.key.is_empty() || kv.key.len() > 128
             {
@@ -188,13 +208,15 @@ fn flatten(d: Description) -> Query {
     add(d.other, Some(&kept), &mut attrs);
     attrs
 }
+type Attributes = HashMap<String, String>;
+
 const NOT_CONFIGURABLE: &str =
     "OpAMP is only available for browser, Flutter, iOS, Android and React Native projects";
 const MAX_MESSAGE: usize = 64 << 10;
 const BAD_UID: &str = "instance_uid must be 16 bytes and match the OpAMP-Instance-UID header";
 
-pub fn routes() -> axum::Router<Arc<App>> {
-    let routes = axum::Router::new().route("/api/otel/v1/opamp", axum::routing::post(receive));
+pub fn routes() -> Router<Arc<App>> {
+    let routes = Router::new().route("/api/otel/v1/opamp", post(receive));
     let cors = any_origin([Method::POST])
         .allow_headers([
             header::CONTENT_TYPE,
@@ -302,14 +324,14 @@ fn poll(
         });
         return Ok(response.response());
     };
-    let interval = result["heartbeatIntervalSeconds"].as_u64().unwrap_or(300);
+    let interval = result.heartbeat_interval_seconds;
     response.settings = Some(Offers {
         hash: Sha256::digest(interval.to_string()).to_vec(),
         opamp: Some(Heartbeat { interval }),
     });
     if msg.capabilities & 2 != 0 {
         let status = msg.status.unwrap_or_default();
-        let body = policy::render("settings", &result["settings"]).into_bytes();
+        let body = result.settings.get().as_bytes().to_vec();
         let hash = Sha256::digest(&body).to_vec();
         let applied = status.hash == hash && status.status == 1;
         if status.hash != hash {
@@ -324,13 +346,10 @@ fn poll(
                 hash,
             })
         }
-        for id in array(&result["matchedCaptures"])
-            .iter()
-            .filter_map(Value::as_str)
-        {
-            app.progress.mark(p, id, progress::Stage::Delivered);
+        for id in &result.matched_captures {
+            app.progress.mark(p, id, Stage::Delivered);
             if applied {
-                app.progress.mark(p, id, progress::Stage::Applied);
+                app.progress.mark(p, id, Stage::Applied);
             }
         }
     }
@@ -348,7 +367,7 @@ mod tests {
         }
     }
     #[test]
-    fn flattens_like_go() {
+    fn of_an_attribute_the_last_identifying_value_counts() {
         use opentelemetry_proto::tonic::common::v1::ArrayValue;
         let array = |values: Vec<Field>| {
             Field::ArrayValue(ArrayValue {

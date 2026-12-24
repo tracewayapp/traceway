@@ -1,776 +1,473 @@
-pub mod embed;
-use super::*;
-use account::Project;
-use serde::Serialize;
-use std::collections::HashSet;
+//! Dashboards: tabs of widgets that an organization owns and any of its projects can show.
 
+mod access;
+mod board;
+mod definition;
+mod embed;
 mod grafana;
+mod home;
+mod import;
+mod templates;
 mod widgets;
-#[cfg(feature = "pgch")]
-use remote::Row;
-#[cfg(not(feature = "pgch"))]
-use rusqlite::Row;
 
-/// Go decodes a JSON null into a field as its zero value.
-fn nullable<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(
-    d: D,
-) -> std::result::Result<T, D::Error> {
-    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+use std::{collections::HashSet, sync::Arc};
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{delete, get, post, put},
+};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use access::{Destination, check_member, check_writer, no_organization};
+use board::{Board, Draft, Summary, check_name, cut_name, free_name, name_taken};
+use definition::{Definition, Widget};
+pub use templates::populate;
+
+use crate::{
+    Connection,
+    account::{self, Project},
+    app::App,
+    auth::Identity,
+    error::{Result, err},
+    http::{
+        endpoint::{Role, allow},
+        extract::{Body, Query},
+    },
+};
+
+const MAX_BODY: usize = 5 << 20;
+
+pub fn routes() -> Router<Arc<App>> {
+    use Role::{Project, ProjectWriter, User};
+    Router::new()
+        .route(
+            "/api/dashboards",
+            get(allow(Project, list).agents_read()).post(allow(User, create).body_limit(MAX_BODY)),
+        )
+        .route(
+            "/api/dashboards/library",
+            get(allow(User, library).agents_read()),
+        )
+        .route("/api/dashboards/export", get(allow(User, export_all)))
+        .route(
+            "/api/dashboards/import",
+            post(
+                allow(User, import::import)
+                    .agents_write()
+                    .body_limit(MAX_BODY),
+            ),
+        )
+        .route(
+            "/api/dashboards/import/grafana",
+            post(allow(User, grafana::import).body_limit(MAX_BODY)),
+        )
+        .route(
+            "/api/dashboards/populate-defaults",
+            post(allow(ProjectWriter, templates::populate_defaults)),
+        )
+        .route(
+            "/api/dashboards/reorder",
+            put(allow(ProjectWriter, home::reorder_dashboards)),
+        )
+        .route(
+            "/api/dashboards/starred",
+            get(allow(Project, home::starred).agents_read()),
+        )
+        .route(
+            "/api/dashboards/{id}",
+            get(allow(User, show).agents_read())
+                .put(allow(User, update).body_limit(MAX_BODY))
+                .delete(allow(User, remove)),
+        )
+        .route(
+            "/api/dashboards/{id}/export",
+            get(allow(User, export).agents_read()),
+        )
+        .route("/api/dashboards/{id}/apply", put(allow(User, apply)))
+        .route(
+            "/api/dashboards/{id}/apply/{projectId}",
+            delete(allow(User, withdraw)),
+        )
+        .route("/api/dashboards/{id}/copy", post(allow(User, copy)))
+        .route(
+            "/api/dashboards/{id}/widgets",
+            post(allow(User, widgets::add)),
+        )
+        .route(
+            "/api/dashboards/{id}/widgets/reorder",
+            put(allow(User, widgets::reorder)),
+        )
+        .route(
+            "/api/dashboards/{id}/widgets/{wid}",
+            put(allow(User, widgets::update)).delete(allow(User, widgets::remove)),
+        )
+        .route(
+            "/api/dashboards/{id}/widgets/{wid}/star",
+            put(allow(ProjectWriter, home::star)),
+        )
+        .route(
+            "/api/starred-widgets/reorder",
+            put(allow(ProjectWriter, home::reorder_starred)),
+        )
+        .route(
+            "/api/starred-widgets/{id}",
+            put(allow(ProjectWriter, home::resize)),
+        )
+        .route(
+            "/api/dashboard-templates",
+            get(allow(User, templates::list).agents_read()),
+        )
+        .route(
+            "/api/dashboard-templates/{key}/install",
+            post(allow(User, templates::install)),
+        )
+        .merge(embed::routes())
 }
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Widget {
-    #[serde(deserialize_with = "nullable")]
-    id: String,
-    #[serde(deserialize_with = "nullable")]
-    title: String,
-    #[serde(deserialize_with = "nullable")]
-    widget_type: String,
-    config: Value,
+
+/// The project the dashboard has open, which it names in every request. On a route about the
+/// dashboards of an organization, one the user cannot reach is as good as none.
+fn open_project(app: &App, query: &Query, user: &Identity) -> Result<Option<Project>> {
+    let project = query.get("projectId").map(String::as_str);
+    match account::access(app, project, user.id) {
+        Ok(project) => Ok(Some(project)),
+        Err(refused) if matches!(refused.status(), 400 | 403) => Ok(None),
+        Err(failed) => Err(failed),
+    }
 }
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Definition {
-    #[serde(deserialize_with = "nullable")]
-    schema_version: i64,
-    #[serde(deserialize_with = "nullable")]
-    widgets: Vec<Widget>,
+
+/// The project a new dashboard is for, if the request names one.
+fn target_project(app: &App, query: &Query, user: &Identity) -> Result<Option<Project>> {
+    query
+        .get("projectId")
+        .map(|project| account::access(app, Some(project), user.id))
+        .transpose()
 }
-const UNSUPPORTED: &str =
-    "Unsupported dashboard schemaVersion. This server supports schemaVersion 1.";
-fn definition(raw: Value) -> Result<Definition> {
-    let mut def: Definition = if raw.is_null() {
-        Definition::default()
-    } else {
-        serde_json::from_value(raw).map_err(|_| validation("Invalid dashboard definition JSON."))?
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectDashboards {
+    can_populate_defaults: bool,
+    dashboards: Vec<Summary>,
+    framework: String,
+}
+
+fn list(State(app): State<Arc<App>>, project: Project) -> Result<Json<ProjectDashboards>> {
+    let db = app.read()?;
+    let framework: String = db.query_row(
+        "SELECT framework FROM projects WHERE id=?",
+        [&project.id],
+        |row| row.get(0),
+    )?;
+    let dashboards = summaries(Board::of_project(&db, &project.id)?);
+    Ok(Json(ProjectDashboards {
+        can_populate_defaults: dashboards.is_empty()
+            && templates::default_key(&framework).is_some(),
+        dashboards,
+        framework,
+    }))
+}
+
+fn summaries(boards: Vec<Board>) -> Vec<Summary> {
+    boards.into_iter().map(Board::summary).collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LibraryEntry {
+    id: i64,
+    name: String,
+    description: String,
+    template_key: Option<String>,
+    widget_count: usize,
+    applied_project_ids: Vec<String>,
+    updated_at: String,
+}
+
+/// Every dashboard of every organization the user is in.
+fn library(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Value>> {
+    let db = app.read()?;
+    let organizations = db
+        .prepare(
+            "SELECT o.id,o.name,m.role FROM organizations o
+            JOIN organization_users m ON m.organization_id=o.id WHERE m.user_id=? ORDER BY o.id",
+        )?
+        .query_map([user.id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, String, String)>>>()?;
+    let organizations = organizations
+        .into_iter()
+        .map(|(id, name, role)| {
+            let entry = |board: Board| {
+                Ok(LibraryEntry {
+                    applied_project_ids: board.projects(&db)?,
+                    id: board.id,
+                    name: board.name,
+                    description: board.description,
+                    template_key: board.template_key,
+                    widget_count: board.definition.widgets.len(),
+                    updated_at: board.updated_at,
+                })
+            };
+            let boards = Board::of_organization(&db, id)?.into_iter().map(entry);
+            let dashboards = boards.collect::<Result<Vec<_>>>()?;
+            Ok(json!({"id": id, "name": name, "role": role, "dashboards": dashboards}))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Json(json!({"organizations": organizations})))
+}
+
+/// Every dashboard of an organization as one file.
+fn export_all(State(app): State<Arc<App>>, user: Identity, query: Query) -> Result<Json<Value>> {
+    let organization = query
+        .text("organizationId")
+        .parse()
+        .map_err(|_| err(400, "organizationId query param is required"))?;
+    let db = app.read()?;
+    check_member(&db, organization, user.id, no_organization)?;
+    let dashboards: Vec<_> = Board::of_organization(&db, organization)?
+        .into_iter()
+        .map(Board::export)
+        .collect();
+    Ok(Json(json!({"schemaVersion": 1, "dashboards": dashboards})))
+}
+
+fn export(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path(id): Path<i64>,
+) -> Result<Json<board::Export>> {
+    let board = Board::visible(&*app.read()?, id, user.id)?;
+    Ok(Json(board.export()))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Detail {
+    id: i64,
+    organization_id: i64,
+    name: String,
+    description: String,
+    template_key: Option<String>,
+    created_at: String,
+    updated_at: String,
+    applied_project_ids: Vec<String>,
+    widgets: Vec<ShownWidget>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShownWidget {
+    #[serde(flatten)]
+    widget: Widget,
+    is_starred: bool,
+}
+
+fn show(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    query: Query,
+    Path(id): Path<i64>,
+) -> Result<Json<Detail>> {
+    let project = open_project(&app, &query, &user)?;
+    let db = app.read()?;
+    let board = Board::visible(&db, id, user.id)?;
+    let starred = match project {
+        Some(project) => starred_widgets(&db, &project, id)?,
+        None => HashSet::new(),
     };
-    def.clean(true)?;
-    Ok(def)
+    Ok(Json(Detail {
+        applied_project_ids: board.projects(&db)?,
+        id,
+        organization_id: board.organization,
+        name: board.name,
+        description: board.description,
+        template_key: board.template_key,
+        created_at: board.created_at,
+        updated_at: board.updated_at,
+        widgets: board
+            .definition
+            .widgets
+            .into_iter()
+            .map(|widget| ShownWidget {
+                is_starred: starred.contains(&widget.id),
+                widget,
+            })
+            .collect(),
+    }))
 }
-fn dashboard_name(name: &str) -> Result<String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(validation("Name is required."));
-    }
-    if name.chars().count() > 100 {
-        return Err(validation("Name must be 100 characters or fewer."));
-    }
-    Ok(name.into())
+
+fn starred_widgets(db: &Connection, project: &Project, dashboard: i64) -> Result<HashSet<String>> {
+    let starred = db
+        .prepare(
+            "SELECT widget_id FROM starred_dashboard_widgets WHERE dashboard_id=? AND project_id=?",
+        )?
+        .query_map(params![dashboard, project.id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(starred)
 }
-impl Definition {
-    fn clean(&mut self, validate: bool) -> Result<()> {
-        if !(0..=1).contains(&self.schema_version) {
-            return Err(validation(UNSUPPORTED));
-        }
-        self.schema_version = 1;
-        if self.widgets.len() > 100 {
-            return Err(validation("A dashboard can have at most 100 widgets."));
-        }
-        let mut ids = HashSet::new();
-        for w in &mut self.widgets {
-            w.title = w.title.trim().into();
-            w.widget_type = w.widget_type.trim().into();
-            if w.widget_type.is_empty() {
-                w.widget_type = "line_chart".into()
-            }
-            if validate {
-                w.validate()?
-            }
-            if w.id.is_empty()
-                || w.id.len() > 20
-                || !w
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                || !ids.insert(w.id.clone())
-            {
-                loop {
-                    w.id = format!("w_{}", &Uuid::new_v4().simple().to_string()[..8]);
-                    if ids.insert(w.id.clone()) {
-                        break;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Input {
+struct Create {
     organization_id: Option<i64>,
+    name: String,
+    description: String,
+    definition: Option<Value>,
+    apply_to_project_ids: Option<Vec<Uuid>>,
+}
+
+fn create(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    query: Query,
+    Body(input): Body<Create>,
+) -> Result<(StatusCode, Json<Summary>)> {
+    let project = target_project(&app, &query, &user)?;
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let destination = Destination::new(
+        &tx,
+        user.id,
+        input.organization_id,
+        input.apply_to_project_ids,
+        project,
+    )?;
+    let draft = Draft {
+        organization: destination.organization,
+        name: check_name(&input.name)?,
+        description: input.description,
+        template_key: None,
+        definition: match input.definition {
+            Some(definition) => Definition::read(definition)?,
+            None => Definition::new(vec![]),
+        },
+    };
+    let board = draft.create(&tx, user.id)?;
+    board.apply(&tx, user.id, &destination.projects)?;
+    tx.commit()?;
+    Ok((StatusCode::CREATED, Json(board.summary())))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Update {
     name: Option<String>,
     description: Option<String>,
     definition: Option<Value>,
-    apply_to_project_ids: Option<Vec<Uuid>>,
-    project_ids: Option<Vec<Uuid>>,
-    grafana: Value,
-    mode: String,
-    data: Value,
 }
-struct Board {
-    id: i64,
-    org: i64,
-    name: String,
-    description: String,
-    key: Option<String>,
-    created: String,
-    updated: String,
-    def: Definition,
-}
-// Go writes JSON as bytes, which SQLite stores as a BLOB even for a TEXT column.
-const COLUMNS: &str = "d.id,d.organization_id,d.name,d.description,d.template_key,d.created_at,d.updated_at,CAST(d.definition AS TEXT) AS definition";
-fn decode(r: &Row) -> rusqlite::Result<Board> {
-    let def: Definition = serde_json::from_str(&r.get::<_, String>(7)?)
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    Ok(Board {
-        id: r.get(0)?,
-        org: r.get(1)?,
-        name: r.get(2)?,
-        description: r.get(3)?,
-        key: r.get(4)?,
-        created: display_date(r.get(5)?),
-        updated: display_date(r.get(6)?),
-        def,
-    })
-}
-fn missing() -> Error {
-    err(404, "Dashboard not found")
-}
-fn denied() -> Error {
-    err(403, "You have read-only access to this organization")
-}
-fn org_role(db: &Connection, org: i64, user: i64, write: bool) -> Result<String> {
-    let role: String = db
-        .query_row(
-            "SELECT role FROM organization_users WHERE organization_id=? AND user_id=?",
-            [org, user],
-            |r| r.get(0),
-        )
-        .optional()?
-        .ok_or_else(missing)?;
-    if write && role == "readonly" {
-        return Err(denied());
+
+fn update(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path(id): Path<i64>,
+    Body(input): Body<Update>,
+) -> Result<Json<Summary>> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let mut board = Board::editable(&tx, id, user.id)?;
+    if let Some(name) = input.name {
+        board.rename(&tx, &name)?;
     }
-    Ok(role)
+    if let Some(description) = input.description {
+        board.description = description;
+    }
+    if let Some(definition) = input.definition {
+        board.definition = Definition::read(definition)?;
+    }
+    board.save(&tx)?;
+    tx.commit()?;
+    Ok(Json(board.summary()))
 }
-fn org_write(db: &Connection, org: i64, user: i64) -> Result<()> {
-    org_role(db, org, user, true).map_err(|e| {
-        if e.status() == 404 {
-            err(404, "Organization not found")
-        } else {
-            e
+
+/// Deleting what is gone, or what the user cannot see, is not an error.
+fn remove(State(app): State<Arc<App>>, user: Identity, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let db = app.db()?;
+    match Board::editable(&db, id, user.id) {
+        Ok(_) => {
+            db.execute("DELETE FROM dashboards WHERE id=?", [id])?;
         }
-    })?;
-    Ok(())
-}
-fn writable(db: &Connection, user: i64, id: &str) -> Result<()> {
-    let role: Option<String> = db.query_row("SELECT CASE WHEN m.role IN ('owner','admin') THEN m.role ELSE COALESCE(r.role,m.role) END FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id LEFT JOIN project_user_roles r ON r.project_id=p.id AND r.user_id=m.user_id WHERE p.id=? AND m.user_id=?",params![id,user],|r|r.get(0)).optional()?;
-    if role.is_none_or(|r| r == "readonly") {
-        return Err(err(403, "You do not have write access to this project"));
+        Err(missing) if missing.status() == 404 => {}
+        Err(refused) => return Err(refused),
     }
-    Ok(())
+    Ok(Json(json!({"deleted": true})))
 }
-fn project_write(db: &Connection, org: i64, user: i64, id: &str) -> Result<()> {
-    if !db
-        .prepare("SELECT 1 FROM projects WHERE id=? AND organization_id=?")?
-        .exists(params![id, org])?
-    {
-        return Err(validation(
-            "All projects must belong to the dashboard's organization.",
-        ));
-    }
-    writable(db, user, id)
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Apply {
+    project_ids: Vec<Uuid>,
 }
-fn find(db: &Connection, id: i64) -> Result<Option<Board>> {
-    Ok(db
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM dashboards d WHERE d.id=?"),
-            [id],
-            decode,
-        )
-        .optional()?)
+
+/// Sets which projects show the dashboard.
+fn apply(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path(id): Path<i64>,
+    Body(input): Body<Apply>,
+) -> Result<Json<Value>> {
+    let projects: Vec<_> = input.project_ids.iter().map(Uuid::to_string).collect();
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    Board::editable(&tx, id, user.id)?.apply_only(&tx, user.id, &projects)?;
+    tx.commit()?;
+    Ok(Json(json!({"applied": true})))
 }
-fn load(db: &Connection, id: i64) -> Result<Board> {
-    find(db, id)?.ok_or_else(missing)
+
+/// Takes the dashboard off one project, which its members decide even when they may only read the
+/// organization's dashboards.
+fn withdraw(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path((id, project)): Path<(i64, Uuid)>,
+) -> Result<Json<Value>> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    Board::visible(&tx, id, user.id)?.withdraw(&tx, user.id, &project.to_string())?;
+    tx.commit()?;
+    Ok(Json(json!({"removed": true})))
 }
-fn library(db: &Connection, org: i64) -> Result<Vec<Board>> {
-    Ok(db
-        .prepare(&format!(
-            "SELECT {COLUMNS} FROM dashboards d WHERE d.organization_id=? ORDER BY d.name,d.id"
-        ))?
-        .query_map([org], decode)?
-        .collect::<rusqlite::Result<_>>()?)
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Copy {
+    organization_id: Option<i64>,
+    name: String,
+    apply_to_project_ids: Vec<Uuid>,
 }
-fn project_boards(db: &Connection, p: &str) -> Result<Vec<Board>> {
-    Ok(db.prepare(&format!("SELECT {COLUMNS} FROM dashboards d JOIN project_dashboards a ON a.dashboard_id=d.id WHERE a.project_id=? ORDER BY a.position,a.id"))?.query_map([p],decode)?.collect::<rusqlite::Result<_>>()?)
-}
-fn taken(db: &Connection, org: i64, name: &str, exclude: i64) -> Result<bool> {
-    let same = filters::same_name(name);
-    Ok(db
-        .prepare("SELECT name FROM dashboards WHERE organization_id=? AND id<>?")?
-        .query_map(params![org, exclude], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?
+
+fn copy(
+    State(app): State<Arc<App>>,
+    user: Identity,
+    Path(id): Path<i64>,
+    Body(input): Body<Copy>,
+) -> Result<(StatusCode, Json<Summary>)> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let source = Board::visible(&tx, id, user.id)?;
+    let organization = input.organization_id.unwrap_or(source.organization);
+    check_writer(&tx, organization, user.id, no_organization)?;
+    let name = match input.name.trim() {
+        "" => source.name,
+        name => cut_name(name),
+    };
+    let draft = Draft {
+        organization,
+        name: free_name(&tx, organization, &name, " (copy)")?.ok_or_else(name_taken)?,
+        description: source.description,
+        template_key: source.template_key,
+        definition: source.definition,
+    };
+    let board = draft.create(&tx, user.id)?;
+    let projects: Vec<_> = input
+        .apply_to_project_ids
         .iter()
-        .any(|n| same.is_match(n)))
-}
-impl Board {
-    fn summary(&self) -> Value {
-        json!({"id":self.id,"name":self.name,"description":self.description,"organizationId":self.org,"templateKey":self.key})
-    }
-    fn export(&self) -> Value {
-        let mut v = json!({"schemaVersion":1,"name":self.name});
-        if !self.description.is_empty() {
-            v["description"] = json!(self.description)
-        }
-        v["widgets"] = json!(self.def.widgets);
-        v
-    }
-    fn save(&mut self, db: &Connection, user: i64) -> Result<()> {
-        self.name = dashboard_name(&self.name)?;
-        if taken(db, self.org, &self.name, self.id)? {
-            return Err(validation("A dashboard with this name already exists."));
-        }
-        self.updated = now();
-        let data = json!(self.def).to_string();
-        if self.id == 0 {
-            self.created = self.updated.clone();
-            self.id=db.query_row("INSERT INTO dashboards(organization_id,name,description,definition,template_key,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id",params![self.org,self.name,self.description,data,self.key,user,self.created,self.updated],|r|r.get(0))?;
-        } else {
-            for w in load(db, self.id)?.def.widgets {
-                if !self.def.widgets.iter().any(|a| a.id == w.id) {
-                    db.execute("DELETE FROM starred_dashboard_widgets WHERE dashboard_id=? AND widget_id=?",params![self.id,w.id])?;
-                }
-            }
-            db.execute(
-                "UPDATE dashboards SET name=?,description=?,definition=?,updated_at=? WHERE id=?",
-                params![self.name, self.description, data, self.updated, self.id],
-            )?;
-        }
-        Ok(())
-    }
-    fn applied(&self, db: &Connection) -> Result<Vec<String>> {
-        Ok(db
-            .prepare("SELECT project_id FROM project_dashboards WHERE dashboard_id=? ORDER BY id")?
-            .query_map([self.id], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?)
-    }
-    fn remove(&self, db: &Connection, user: i64, project: &str) -> Result<()> {
-        writable(db, user, project)?;
-        db.execute(
-            "DELETE FROM starred_dashboard_widgets WHERE project_id=? AND dashboard_id=?",
-            params![project, self.id],
-        )?;
-        db.execute(
-            "DELETE FROM project_dashboards WHERE project_id=? AND dashboard_id=?",
-            params![project, self.id],
-        )?;
-        Ok(())
-    }
-    fn apply(&self, db: &Connection, user: i64, ids: &[String], replace: bool) -> Result<()> {
-        let current = self.applied(db)?;
-        if replace {
-            for old in &current {
-                if !ids.contains(old) {
-                    self.remove(db, user, old)?
-                }
-            }
-        }
-        let mut seen = HashSet::new();
-        for id in ids {
-            if !seen.insert(id) || replace && current.contains(id) {
-                continue;
-            }
-            project_write(db, self.org, user, id)?;
-            db.execute("INSERT INTO project_dashboards(project_id,dashboard_id,position,created_at) VALUES(?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM project_dashboards WHERE project_id=?),?) ON CONFLICT(project_id,dashboard_id) DO NOTHING",params![id,self.id,id,now()])?;
-        }
-        Ok(())
-    }
-}
-fn default_key(framework: &str) -> Option<&'static str> {
-    Some(match framework {
-        "opentelemetry" => "traceway-otel-agent",
-        "gin" | "fiber" | "chi" | "fasthttp" | "stdlib" | "custom" => "golang",
-        "react" | "svelte" | "vuejs" | "jquery" => "browser-performance",
-        "flutter" => "flutter-performance",
-        "react-native" => "react-native-performance",
-        "android" | "ios" => "mobile-performance",
-        _ => return None,
-    })
-}
-fn install(db: &Connection, org: i64, user: i64, key: &str, project: &str) -> Result<Board> {
-    let (base, description, data): (String, String, String) = db
-        .query_row(
-            "SELECT name,description,definition FROM dashboard_templates WHERE key=?",
-            [key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?
-        .ok_or(err(404, "Dashboard template not found"))?;
-    let mut name = base.trim().chars().take(100).collect::<String>();
-    if !project.is_empty() && taken(db, org, &name, 0)? {
-        name = format!("{name} · {project}").chars().take(100).collect()
-    }
-    let stem = name.clone();
-    for i in 2.. {
-        if !taken(db, org, &name, 0)? {
-            break;
-        }
-        let suffix = format!(" {i}");
-        name = stem.chars().take(100 - suffix.len()).collect::<String>() + &suffix;
-    }
-    let mut def: Definition = serde_json::from_str(&data).map_err(internal)?;
-    def.clean(false)?;
-    let mut board = Board {
-        id: 0,
-        org,
-        name,
-        description,
-        key: Some(key.into()),
-        created: String::new(),
-        updated: String::new(),
-        def,
-    };
-    board.save(db, user)?;
-    Ok(board)
-}
-pub fn populate(
-    db: &Connection,
-    org: i64,
-    user: i64,
-    id: &str,
-    name: &str,
-    framework: &str,
-) -> Result {
-    let mut items = vec![];
-    if let Some(key) = default_key(framework) {
-        let b = install(db, org, user, key, name)?;
-        b.apply(db, user, &[id.into()], false)?;
-        items.push(b.summary());
-    }
-    Ok(json!({"dashboards":items}))
-}
-fn templates(db: &Connection, c: &Call) -> Result {
-    let search = get(&c.query, "search").trim().to_lowercase();
-    let category = get(&c.query, "category").trim();
-    let mut items = vec![];
-    let mut stmt=db.prepare("SELECT key,name,description,category,definition FROM dashboard_templates ORDER BY category,name")?;
-    let mut rows = stmt.query([])?;
-    while let Some(r) = rows.next()? {
-        let (key, name, desc, cat): (String, String, String, String) =
-            (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-        if (!category.is_empty() && !category.eq_ignore_ascii_case(&cat))
-            || ![&key, &name, &desc, &cat]
-                .iter()
-                .any(|s| s.to_lowercase().contains(&search))
-        {
-            continue;
-        }
-        let def: Definition = serde_json::from_str(&r.get::<_, String>(4)?).map_err(internal)?;
-        items.push(json!({"key":key,"name":name,"description":desc,"category":cat,"widgetCount":def.widgets.len()}));
-    }
-    Ok(json!({"templates":items}))
-}
-fn organizations(db: &Connection, user: i64) -> Result {
-    let mut list = vec![];
-    let mut stmt=db.prepare("SELECT o.id,o.name,m.role FROM organizations o JOIN organization_users m ON m.organization_id=o.id WHERE m.user_id=? ORDER BY o.id")?;
-    let mut rows = stmt.query([user])?;
-    while let Some(r) = rows.next()? {
-        let id = r.get(0)?;
-        let mut boards = vec![];
-        for b in library(db, id)? {
-            boards.push(json!({"id":b.id,"name":b.name,"description":b.description,"templateKey":b.key,"widgetCount":b.def.widgets.len(),"appliedProjectIds":b.applied(db)?,"updatedAt":b.updated}))
-        }
-        list.push(json!({"id":id,"name":r.get::<_,String>(1)?,"role":r.get::<_,String>(2)?,"dashboards":boards}))
-    }
-    Ok(json!({"organizations":list}))
-}
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Export {
-    #[serde(deserialize_with = "nullable")]
-    schema_version: i64,
-    #[serde(deserialize_with = "nullable")]
-    name: String,
-    #[serde(deserialize_with = "nullable")]
-    description: String,
-    #[serde(deserialize_with = "nullable")]
-    widgets: Vec<Widget>,
-}
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Bundle {
-    #[serde(deserialize_with = "nullable")]
-    schema_version: i64,
-    #[serde(deserialize_with = "nullable")]
-    dashboards: Vec<Export>,
-}
-fn imported(data: &Value) -> Result<Vec<Export>> {
-    if data.is_null() {
-        return Err(validation("The file contains no dashboards."));
-    }
-    if let Ok(bundle) = Bundle::deserialize(data)
-        && !bundle.dashboards.is_empty()
-    {
-        if !(0..=1).contains(&bundle.schema_version) {
-            return Err(validation(UNSUPPORTED));
-        }
-        return Ok(bundle.dashboards);
-    }
-    let doc = Export::deserialize(data)
-        .map_err(|_| validation("The file is not valid dashboard JSON."))?;
-    if doc.widgets.is_empty() && doc.name.trim().is_empty() {
-        return Err(validation("The file contains no dashboards."));
-    }
-    Ok(vec![doc])
-}
-fn import(
-    db: &Connection,
-    org: i64,
-    user: i64,
-    docs: Vec<Export>,
-    upsert: bool,
-    projects: &[String],
-) -> Result {
-    let mut result = vec![];
-    let mut updated = 0;
-    for (i, doc) in docs.into_iter().enumerate() {
-        let numbered = |e: Error| validation(&format!("Dashboard {}: {}", i + 1, e.message()));
-        if !(0..=1).contains(&doc.schema_version) {
-            return Err(numbered(validation(UNSUPPORTED)));
-        }
-        let name = dashboard_name(&doc.name).map_err(numbered)?;
-        let mut def = Definition {
-            schema_version: 1,
-            widgets: doc.widgets,
-        };
-        def.clean(true).map_err(|e| {
-            validation(&format!(
-                "Dashboard {}: {}",
-                grafana::quote(&name),
-                e.message()
-            ))
-        })?;
-        let existing = if upsert {
-            let same = filters::same_name(&name);
-            library(db, org)?
-                .into_iter()
-                .find(|b| same.is_match(&b.name))
-        } else {
-            None
-        };
-        let mut b = if let Some(mut old) = existing {
-            old.def = def;
-            old.description = doc.description;
-            updated += 1;
-            old
-        } else {
-            let mut unique = name.clone();
-            while taken(db, org, &unique, 0)? {
-                unique += " (imported)";
-                if unique.len() > 100 {
-                    return Err(validation(&format!(
-                        "A dashboard named {} already exists.",
-                        grafana::quote(&name)
-                    )));
-                }
-            }
-            Board {
-                id: 0,
-                org,
-                name: unique,
-                description: doc.description,
-                key: None,
-                def,
-                created: String::new(),
-                updated: String::new(),
-            }
-        };
-        b.save(db, user)?;
-        b.apply(db, user, projects, false)?;
-        result.push(b.summary());
-    }
-    Ok(json!({"created":result.len()-updated,"dashboards":result,"updated":updated}))
-}
-fn projects(ids: &Option<Vec<Uuid>>, p: Option<&Project>) -> Vec<String> {
-    ids.as_ref()
-        .map(|ids| ids.iter().map(ToString::to_string).collect())
-        .unwrap_or_else(|| p.into_iter().map(|p| p.id.clone()).collect())
-}
-/// Whether the request is about an organization's dashboards alone. The dashboard sends its current project with
-/// every request, so on a route that needs none, one the user cannot reach must not refuse the request.
-pub fn unscoped(app: &App, c: &Call, user: i64) -> bool {
-    let owned = !matches!(
-        c.path.as_str(),
-        "dashboards/populate-defaults" | "dashboards/starred" | "dashboards/reorder"
-    ) && !(c.path == "dashboards" && c.method == "GET")
-        && !c.path.ends_with("/embed-token")
-        && !c.path.ends_with("/star");
-    let applies = c.path == "dashboards" || c.path.ends_with("/install");
-    owned
-        && (!c.query.contains_key("projectId")
-            || !applies
-                && account::access(app, c.project_id(), user)
-                    .is_err_and(|e| matches!(e.status(), 400 | 403)))
-}
-pub fn handle(
-    db: &Connection,
-    c: &Call,
-    p: Option<&Project>,
-    identity: &auth::Identity,
-    parts: &[&str],
-) -> Result {
-    let user = identity.id;
-    let method = c.method.as_str();
-    if c.body.len() > 5 << 20 {
-        return Err(err(413, "Request body too large"));
-    }
-    match (method, parts) {
-        ("GET", ["dashboards", "library"]) => return organizations(db, user),
-        ("GET", ["dashboard-templates"]) => return templates(db, c),
-        ("GET", ["dashboards", "export"]) => {
-            let org = get(&c.query, "organizationId")
-                .parse()
-                .map_err(|_| err(400, "organizationId query param is required"))?;
-            org_role(db, org, user, false).map_err(|e| {
-                if e.status() == 404 {
-                    err(404, "Organization not found")
-                } else {
-                    e
-                }
-            })?;
-            return Ok(
-                json!({"schemaVersion":1,"dashboards":library(db,org)?.iter().map(Board::export).collect::<Vec<_>>()}),
-            );
-        }
-        ("GET", ["dashboards"]) | ("POST", ["dashboards", "populate-defaults"]) => {
-            let p = p.ok_or_else(invalid)?;
-            let (name, framework): (String, String) = db.query_row(
-                "SELECT name,framework FROM projects WHERE id=?",
-                [&p.id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            let items = project_boards(db, &p.id)?
-                .iter()
-                .map(Board::summary)
-                .collect::<Vec<_>>();
-            if method == "POST" {
-                if p.readonly {
-                    return Err(denied());
-                }
-                if !items.is_empty() {
-                    return Err(validation("Project already has dashboards."));
-                }
-                org_write(db, p.org, user)?;
-                if default_key(&framework).is_none() {
-                    return Err(validation(
-                        "No default dashboards are available for this project's framework.",
-                    ));
-                }
-                return populate(db, p.org, user, &p.id, &name, &framework);
-            }
-            return Ok(
-                json!({"canPopulateDefaults":items.is_empty()&&default_key(&framework).is_some(),"dashboards":items,"framework":framework}),
-            );
-        }
-        ("POST", ["dashboard-templates", key, "install"]) => {
-            #[derive(Default, Deserialize)]
-            #[serde(default, rename_all = "camelCase")]
-            struct Install {
-                organization_id: Option<i64>,
-                project_ids: Option<Vec<Uuid>>,
-            }
-            let req = parse::<Install>(&c.body)?;
-            if !db
-                .prepare("SELECT 1 FROM dashboard_templates WHERE key=?")?
-                .exists([key])?
-            {
-                return Err(err(404, "Template not found"));
-            }
-            let org = req
-                .organization_id
-                .or(p.map(|p| p.org))
-                .ok_or_else(|| validation("An organization is required."))?;
-            org_write(db, org, user)?;
-            let board = install(db, org, user, key, "")?;
-            board.apply(db, user, &projects(&req.project_ids, p), false)?;
-            return Ok(board.summary());
-        }
-        (
-            "POST",
-            ["dashboards"] | ["dashboards", "import", "grafana"] | ["dashboards", "import"],
-        ) => {
-            let raw: Value = parse(&c.body)?;
-            let req: Input = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
-            let docs = match parts {
-                ["dashboards", "import"] => {
-                    if raw.get("data").is_none() {
-                        return Err(invalid());
-                    }
-                    if !matches!(req.mode.as_str(), "" | "create" | "upsert") {
-                        return Err(validation("mode must be \"create\" or \"upsert\"."));
-                    }
-                    imported(&req.data)?
-                }
-                ["dashboards", "import", "grafana"] if raw.get("grafana").is_none() => {
-                    return Err(invalid());
-                }
-                _ => vec![],
-            };
-            if identity.kind != "session"
-                && (req.organization_id.is_some() || req.apply_to_project_ids.is_some())
-            {
-                return Err(validation(
-                    "Agent imports use the selected project's organization and apply only to that project; omit organizationId and applyToProjectIds.",
-                ));
-            }
-            let org = req
-                .organization_id
-                .or(p.map(|p| p.org))
-                .ok_or_else(|| validation("An organization is required."))?;
-            org_write(db, org, user)?;
-            let ids = projects(&req.apply_to_project_ids, p);
-            if parts.len() == 3 {
-                return grafana::convert(db, user, org, &ids, &req.grafana);
-            }
-            if parts.len() == 2 {
-                return import(db, org, user, docs, req.mode == "upsert", &ids);
-            }
-            let name = dashboard_name(&req.name.unwrap_or_default())?;
-            if taken(db, org, &name, 0)? {
-                return Err(validation("A dashboard with this name already exists."));
-            }
-            let def = definition(req.definition.unwrap_or_default())?;
-            let mut b = Board {
-                id: 0,
-                org,
-                name,
-                description: req.description.unwrap_or_default(),
-                def,
-                key: None,
-                created: String::new(),
-                updated: String::new(),
-            };
-            b.save(db, user)?;
-            b.apply(db, user, &ids, false)?;
-            return Ok(b.summary());
-        }
-        ("GET", ["dashboards", "starred"])
-        | ("PUT", ["starred-widgets", _] | ["dashboards", "reorder"]) => {
-            return widgets::home(db, c, p.ok_or_else(invalid)?, parts[1]);
-        }
-        _ => {}
-    }
-    let ["dashboards", id, tail @ ..] = parts else {
-        return Err(missing());
-    };
-    let mut req = match (method, tail) {
-        ("PUT", [] | ["apply"]) | ("POST", ["copy"]) => Some(parse::<Input>(&c.body)?),
-        _ => None,
-    };
-    if matches!((method, tail), ("PUT", ["apply"]))
-        && req.as_ref().is_some_and(|r| r.project_ids.is_none())
-    {
-        return Err(invalid());
-    }
-    let change = widgets::request(c, tail)?;
-    let id = id.parse().map_err(|_| err(400, "Invalid dashboard id"))?;
-    // Deleting what is gone, or what the caller cannot see, is not an error.
-    let mut b = match find(db, id)? {
-        None if method == "DELETE" && tail.is_empty() => return Ok(json!({"deleted":true})),
-        b => b.ok_or_else(missing)?,
-    };
-    let read = matches!(
-        (method, tail),
-        ("GET", _) | (_, ["widgets", _, "star"]) | ("POST", ["copy"]) | ("DELETE", ["apply", _])
-    );
-    if let Err(e) = org_role(db, b.org, user, !read) {
-        if method == "DELETE" && tail.is_empty() && e.status() == 404 {
-            return Ok(json!({"deleted":true}));
-        }
-        return Err(e);
-    }
-    match (method, tail) {
-        ("GET", ["export"]) => Ok(b.export()),
-        ("GET", []) => {
-            let mut v = json!({"id":b.id,"organizationId":b.org,"name":b.name,"description":b.description,"templateKey":b.key,
-                "createdAt":b.created,"updatedAt":b.updated,"appliedProjectIds":b.applied(db)?});
-            let stars=db.prepare("SELECT widget_id FROM starred_dashboard_widgets WHERE dashboard_id=? AND project_id=?")?.query_map(params![b.id,p.map(|x|x.id.as_str())],|r|r.get(0))?.collect::<rusqlite::Result<HashSet<String>>>()?;
-            v["widgets"] = Value::Array(
-                b.def
-                    .widgets
-                    .iter()
-                    .map(|w| {
-                        let mut val = json!(w);
-                        val["isStarred"] = json!(stars.contains(&w.id));
-                        val
-                    })
-                    .collect(),
-            );
-            Ok(v)
-        }
-        ("PUT", []) => {
-            let req = req.take().unwrap_or_default();
-            if let Some(name) = req.name {
-                let name = dashboard_name(&name)?;
-                if taken(db, b.org, &name, b.id)? {
-                    return Err(validation("A dashboard with this name already exists."));
-                }
-                b.name = name
-            }
-            if let Some(desc) = req.description {
-                b.description = desc
-            }
-            if let Some(raw) = req.definition.filter(|d| !d.is_null()) {
-                b.def = definition(raw)?
-            }
-            b.save(db, user)?;
-            Ok(b.summary())
-        }
-        ("DELETE", []) => {
-            db.execute("DELETE FROM dashboards WHERE id=?", [b.id])?;
-            Ok(json!({"deleted":true}))
-        }
-        ("PUT", ["apply"]) => {
-            let req = req.take().unwrap_or_default();
-            if req.project_ids.is_none() {
-                return Err(invalid());
-            }
-            b.apply(db, user, &projects(&req.project_ids, p), true)?;
-            Ok(json!({"applied":true}))
-        }
-        ("DELETE", ["apply", pid]) => {
-            b.remove(
-                db,
-                user,
-                &Uuid::parse_str(pid)
-                    .map_err(|_| err(400, "Invalid project id"))?
-                    .to_string(),
-            )?;
-            Ok(json!({"removed":true}))
-        }
-        ("POST", ["copy"]) => {
-            let req = req.take().unwrap_or_default();
-            b.id = 0;
-            b.org = req.organization_id.unwrap_or(b.org);
-            org_write(db, b.org, user)?;
-            if let Some(name) = req.name.filter(|n| !n.trim().is_empty()) {
-                b.name = name.trim().to_string()
-            }
-            b.name = b.name.chars().take(100).collect();
-            while taken(db, b.org, &b.name, 0)? {
-                b.name += " (copy)";
-                if b.name.len() > 100 {
-                    return Err(validation("A dashboard with this name already exists."));
-                }
-            }
-            b.save(db, user)?;
-            if req.apply_to_project_ids.is_some() {
-                b.apply(db, user, &projects(&req.apply_to_project_ids, p), false)?
-            }
-            Ok(b.summary())
-        }
-        (_, ["widgets", path @ ..]) => widgets::edit(db, c, p, user, b, path, change),
-        _ => Err(missing()),
-    }
+        .map(Uuid::to_string)
+        .collect();
+    board.apply(&tx, user.id, &projects)?;
+    tx.commit()?;
+    Ok((StatusCode::CREATED, Json(board.summary())))
 }

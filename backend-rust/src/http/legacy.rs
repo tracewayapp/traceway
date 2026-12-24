@@ -27,10 +27,6 @@ impl FromRequest<Arc<App>> for Call {
         let query: Vec<(String, String)> = url::form_urlencoded::parse(raw.as_bytes())
             .into_owned()
             .collect();
-        let all = |name: &str| {
-            let named = query.iter().filter(|(key, _)| key == name);
-            named.map(|(_, value)| value.clone()).collect::<Vec<_>>()
-        };
         let path = parts.uri.path().strip_prefix("/api/").unwrap_or_default();
         let call = Self {
             project: parts.extensions.get().cloned(),
@@ -42,8 +38,6 @@ impl FromRequest<Arc<App>> for Call {
             path: percent_encoding::percent_decode_str(path)
                 .decode_utf8_lossy()
                 .into_owned(),
-            timeframes: all("timeframe").len(),
-            tags: all("tag"),
             query: query.iter().rev().cloned().collect(),
             raw,
             token: bearer(&parts.headers).to_owned(),

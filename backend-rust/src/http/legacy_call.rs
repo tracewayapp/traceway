@@ -23,8 +23,6 @@ pub struct Call {
     pub path: String,
     pub query: Query,
     pub raw: String,
-    pub tags: Vec<String>,
-    pub timeframes: usize,
     pub token: String,
     pub body: Vec<u8>,
     pub form: bool,
@@ -47,7 +45,7 @@ impl Call {
         self.method == "GET"
             || matches!(
                 self.path.as_str(),
-                "pages" | "pages/for-issues" | "sdk-config/preview"
+                "pages" | "pages/for-issues"
             )
             || self.path.starts_with("organizations/")
                 && self.path.ends_with("/overview/pages")
@@ -65,8 +63,7 @@ impl Call {
             )
         );
         let resource = self.path.split('/').next().unwrap_or_default();
-        let created = matches!(route, ("POST", "sdk-config/rules" | "sdk-config/captures"))
-            || (route.0 == "POST"
+        let created = (route.0 == "POST"
                 && monitor::paging::agent(self).is_some_and(|(path, _)| {
                     matches!(
                         path,
@@ -77,19 +74,11 @@ impl Call {
                             | "organizations/:organizationId/escalation-policies"
                     )
                 }))
-            || created
-            || (route.0 == "POST"
-                && matches!(
-                    resource,
-                    "post-mortems" | "dashboards" | "dashboard-templates"
-                ));
+            || created;
         let value = match route {
             ("GET", p) if p.starts_with("status/") => return monitor::status::public(app, self),
             ("GET" | "POST", p) if p.starts_with("ack/") => {
                 monitor::paging::ack_link(app, self, &p[4..])?
-            }
-            ("GET", path) if path.starts_with("embedded-dashboards/") => {
-                dashboards::embed::read(app, self)?
             }
             ("GET", path) if path == "email-preview" || path.starts_with("email-preview/") => {
                 return monitor::mail::preview(self);
@@ -113,48 +102,9 @@ impl Call {
                             }
                         }
                     }
-                    _ if matches!(resource, "dashboard-templates" | "dashboards")
-                        && dashboards::unscoped(app, self, user.id)
-                        && !(user.kind != "session"
-                            && documents::agent(self).is_some_and(|r| r.1)) =>
-                    {
-                        let mut db = app.serve(self)?;
-                        let tx = db.transaction()?;
-                        let result = dashboards::handle(
-                            &tx,
-                            self,
-                            None,
-                            user,
-                            &self.path.split('/').collect::<Vec<_>>(),
-                        )?;
-                        tx.commit()?;
-                        result
-                    }
                     _ => {
                         let project = account::access(app, self.project_id(), user.id)?;
                         match route {
-                            ("POST", path)
-                                if path.starts_with("dashboards/")
-                                    && path.ends_with("/embed-token") =>
-                            {
-                                dashboards::embed::issue(
-                                    app,
-                                    self,
-                                    &project,
-                                    path[11..].trim_end_matches("/embed-token"),
-                                )?
-                            }
-
-                            _ if matches!(
-                                resource,
-                                "dashboards"
-                                    | "dashboard-templates"
-                                    | "starred-widgets"
-                                    | "post-mortems"
-                            ) =>
-                            {
-                                documents::handle(app, self, &project, user)?
-                            }
                             ("GET", "synthetics/output" | "synthetics/screenshot") => {
                                 return monitor::runner::artifact(&project.id, self);
                             }
@@ -162,9 +112,6 @@ impl Call {
                                 monitor::handle(app, self, &project, user)?
                             }
                             _ if resource == "slos" => slo::handle(app, self, &project, user)?,
-                            _ if resource == "sdk-config" => {
-                                sdk::handle(app, self, &project, user)?
-                            }
                             _ => return Err(err(404, "")),
                         }
                     }
@@ -184,14 +131,8 @@ impl Call {
 }
 
 
-fn ip_limit(method: &str, route: &str) -> Option<u32> {
-    Some(match (method, route) {
-        ("POST", "/ack/:token") => 10,
-        ("GET", "/status/:slug" | "/ack/:token") => 30,
-        ("GET", "/status/:slug/logo" | "/embedded-dashboards/:uuid") => 60,
-        ("GET", "/embedded-dashboards/:uuid/widgets/:wid") => 600,
-        _ => return None,
-    })
+fn ip_limit(_: &str, _: &str) -> Option<u32> {
+    None
 }
 
 fn user_limit(method: &str, route: &str) -> Option<(u32, u64)> {

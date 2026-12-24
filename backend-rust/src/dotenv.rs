@@ -179,7 +179,7 @@ mod tests {
 
     // Every expectation is what godotenv 1.5.1 returned for the same file.
     #[test]
-    fn values_read_like_go() {
+    fn quotes_comments_and_expansions() {
         for (file, want) in [
             ("A=Company SSO", "Company SSO"),
             ("A=Alerts <a@example.com> # who", "Alerts <a@example.com>"),

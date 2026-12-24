@@ -446,6 +446,26 @@ class SloWorkerTest {
                 new SliBucket(start.plusSeconds(600), 1, 1)), SliceReader.read(load(slo.id()), start, end));
     }
 
+    @Test
+    void aCounterReadsTheSameWhereverTheReadStarts() throws Exception {
+        change("INSERT INTO metric_registry (project_id, name, metric_type, unit, description, created_at)"
+                + " VALUES (?, 'requests', 'counter', '', '', ?)", project, now);
+        SqliteMetricPointRepository points = new SqliteMetricPointRepository();
+        points.insert(List.of(point("requests", 100, minute.minusSeconds(40 * 60)), point("requests", 150, minute.minusSeconds(30 * 60)),
+                point("requests", 10, minute.minusSeconds(20 * 60)), point("requests", 30, minute.minusSeconds(60))));
+        Slo slo = create("metric", promql("requests", 100), 99, 1);
+        List<Duration> windows = List.of(Duration.ofHours(1), Duration.ofMinutes(1));
+        for (Duration window : windows) {
+            assertEquals(1, SliceReader.read(slo, minute.minus(window), minute).getLast().good(), window::toString);
+        }
+
+        // PromQL drops empty labels, which would merge these two counters into a total that depends on where the read starts.
+        points.insert(List.of(new MetricPoint(project, "requests", 30, Map.of("node", ""), minute.minusSeconds(60))));
+        for (Duration window : windows) {
+            assertThrows(SliQuery.ProblemException.class, () -> SliceReader.read(slo, minute.minus(window), minute), window::toString);
+        }
+    }
+
     private static void log(UUID project, Instant at) {
         LogRecordRepository.get().insert(List.of(new LogRecord(UUID.randomUUID(), project, at, "", "", 0, "", 0, "api", "failed",
                 "", Map.of(), "", "", "", Map.of(), Map.of())));

@@ -9,6 +9,8 @@ import com.tracewayapp.traceway.ingest.registry.MetricRegistryRepository;
 import com.tracewayapp.traceway.ingest.registry.RegisteredMetric;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.metrics.MetricQueryRequest.Item;
+import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.projects.ProjectCache;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.widget.WidgetQueries;
@@ -25,6 +27,8 @@ import com.tracewayapp.traceway.telemetry.read.ReadDeadline;
 import com.tracewayapp.traceway.telemetry.read.TimePoint;
 import com.tracewayapp.traceway.telemetry.read.Window;
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.http.Failed;
+import com.tracewayapp.traceway.util.GoQuote;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -91,7 +95,15 @@ public final class MetricQueries {
         clientProject = ClientSide.is(ProjectCache.getById(projectId));
         List<Result> results = new ArrayList<>();
         for (Item q : request.queries()) {
-            results.add(WidgetQueries.isQuerySource(q.type()) ? evaluate(q) : read(q));
+            boolean query = WidgetQueries.isQuerySource(q.type());
+            try {
+                results.add(query ? evaluate(q) : read(q));
+            } catch (Refusal | DeadlineExceededException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                throw Failed.at(query ? "failed to evaluate " + LANGUAGES.get(q.type()) + " " + GoQuote.quote(q.query())
+                        : "failed to query metric " + q.name(), e);
+            }
         }
         return new Response(results, request.intervalMinutes());
     }
@@ -99,9 +111,11 @@ public final class MetricQueries {
     private Result evaluate(Item q) {
         Set<String> counters = registry.values().stream().filter(r -> r.metricType().equals("counter"))
                 .map(RegisteredMetric::name).collect(Collectors.toSet());
-        WidgetResult result = WidgetQueries.run(q.type(), new WidgetRequest(projectId, q.query(), q.filters(), counters,
-                request.from(), request.to(), request.intervalMinutes(), q.instant(), request.wholeRange(), hideQueryText,
-                interruption));
+        WidgetResult result;
+        try (TracedSpan _ = Monitoring.startSpan("query " + q.type())) {
+            result = WidgetQueries.run(q.type(), new WidgetRequest(projectId, q.query(), q.filters(), counters, request.from(),
+                    request.to(), request.intervalMinutes(), q.instant(), request.wholeRange(), hideQueryText, interruption));
+        }
         if (result.failed()) {
             throw new Refusal(result.status(), hideQueryText && result.status() == 422 ? HIDDEN_PROBLEM : result.problem());
         }
@@ -114,11 +128,24 @@ public final class MetricQueries {
         String unit = registered == null ? "" : registered.unit();
         Metric catalog = MetricCatalog.find(q.name());
         if (isDistribution(q.name(), aggregation, registered, catalog)) {
-            return distribution(q, aggregation, unit.isEmpty() && catalog != null ? catalog.unit() : unit, catalog);
+            try (TracedSpan _ = Monitoring.startSpan(spanName(q, aggregation))) {
+                return distribution(q, aggregation, unit.isEmpty() && catalog != null ? catalog.unit() : unit, catalog);
+            }
         }
         if (HistogramAggregation.isHistogramOnly(aggregation)) {
             throw new Refusal(422, aggregation + " needs a distribution metric, and " + q.name() + " is not one");
         }
+        try (TracedSpan _ = Monitoring.startSpan(spanName(q, aggregation))) {
+            return points(q, aggregation, unit);
+        }
+    }
+
+    private static String spanName(Item q, String aggregation) {
+        return "query metric: " + q.name() + " agg=" + aggregation + (q.groupBy().isEmpty() ? "" : " group=" + q.groupBy())
+                + (q.filters().isEmpty() ? "" : " filters=" + q.filters().size());
+    }
+
+    private Result points(Item q, String aggregation, String unit) {
         MetricReads.Query query = new MetricReads.Query(window, q.name(), request.intervalMinutes(), aggregation, q.filters(),
                 q.groups(), MAX_GROUPS);
         MetricReads.Groups read = MetricReads.get().query(query);

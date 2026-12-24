@@ -44,6 +44,8 @@ docker run -d -p 8082:8082 -v traceway-java:/data -e JWT_SECRET="$(openssl rand 
 
 The second command starts the image as a user would and checks sign-up, ingest, reads, the dashboard and a restart. `/data` holds the databases and stored files; the `pgch` image keeps files in `/app/storage`. The server runs as user 10001, unlike the Go image, so a volume the Go image used needs `chown -R 10001:10001` once.
 
+Give the `duckdb` image at least 2 GB of memory and set `DUCKDB_MEMORY_LIMIT` to about half of it. The Java heap (512 MB by default, `TRACEWAY_JAVA_OPTS`) comes on top of DuckDB's own memory: in a 1 GB container with a 500 MB limit, uploads of 4,096 log records got the server killed for memory.
+
 ## Tests
 
 `mvn package` runs the unit tests. Behavior is checked from outside, with the suites in [`../backend-rust/tests`](../backend-rust/tests) that also run against Go:

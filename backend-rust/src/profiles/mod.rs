@@ -12,7 +12,6 @@ mod series;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env,
     sync::Arc,
 };
 
@@ -23,9 +22,9 @@ pub use ingest::ingest;
 
 use crate::{
     app::App,
+    environment,
     error::Result,
     http::endpoint::{Role::Project, allow},
-    moveover,
 };
 
 type Labels = BTreeMap<String, String>;
@@ -69,8 +68,7 @@ pub fn routes() -> Router<Arc<App>> {
 
 /// Whether the original upload of a pprof profile is kept beside its rows.
 pub fn archives() -> bool {
-    env::var("PROFILE_ARCHIVE_RAW")
-        .is_ok_and(|v| moveover::parse_bool(v.trim()).unwrap_or_default())
+    environment::flag("PROFILE_ARCHIVE_RAW").unwrap_or_default()
 }
 
 /// The name of a project, and the labels its profiles keep.

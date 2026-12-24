@@ -22,9 +22,10 @@ same suite with `SERVER=<scratch>/traceway`. Run one suite at a time (memory is 
 
 ```
 com.tracewayapp.traceway
-  Main                 startup order of cmd/run.go
-  app/                 Module, Modules (the one list of modules), CoreModule (static files, /health, /version),
-                       Bootstrap (BOOTSTRAP_FILE), StatusDomains
+  Main                 the standalone server
+  ext/                 the public API: extensions, and the server inside another application
+  app/                 Server (startup order of cmd/run.go), Module, Modules (the one list of modules), CoreModule (static files, /health, /version),
+                       Bootstrap (BOOTSTRAP_FILE), Seed, StatusDomains
   http/                Jetty server, Router (gin semantics), Ctx (gin.Context), RequestBody, binding/
   json/                GoJson (encoding/json + gin), @OmitEmpty, @Nullable
   monitoring/          self-monitoring: Monitoring (the API every domain calls), request and statement spans, reporters
@@ -36,7 +37,7 @@ com.tracewayapp.traceway
   email/               EmailService (SendEmail), GoTemplate (the .gohtml templates, shared with Go)
   util/                Uuids, Pagination, GoTime
   accounts/ projects/  ported domains
-  agentauth/ ingest/ telemetry/ queries/ dashboards/ alerting/ oncall/ monitors/ sdkconfig/ mcp/   to port
+  agentauth/ ingest/ telemetry/ queries/ dashboards/ alerting/ oncall/ monitors/ slo/ sdkconfig/ symbolication/ mcp/ ops/
 ```
 
 One package per domain. A domain owns its `*Module`, controllers, models, repositories and workers; it touches
@@ -225,5 +226,4 @@ helpers (`trustedProxyList()`, `publicBaseUrlOrDev()`, `sizeMB`, `pollSeconds`).
 
 Unit tests under `src/test/java` for logic with Go-defined output (see `GoJsonTest`, `JwtTest`, `RouterTest`,
 `MigrationsTest`). Behavior is proven with the harness: run the suite that covers your domain and compare with the Go
-binary when a result is unclear. Known differences that are not bugs to fix: zstd response compression is not offered
-(gzip only), and no embedded API.
+binary when a result is unclear. Differences that are not bugs to fix are in [README.md](README.md#known-differences).

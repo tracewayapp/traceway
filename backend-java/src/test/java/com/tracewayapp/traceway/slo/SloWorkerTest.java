@@ -450,7 +450,7 @@ class SloWorkerTest {
     void aCounterReadsTheSameWhereverTheReadStarts() throws Exception {
         change("INSERT INTO metric_registry (project_id, name, metric_type, unit, description, created_at)"
                 + " VALUES (?, 'requests', 'counter', '', '', ?)", project, now);
-        SqliteMetricPointRepository points = new SqliteMetricPointRepository();
+        MetricPointRepository points = MetricPointRepository.get();
         points.insert(List.of(point("requests", 100, minute.minusSeconds(40 * 60)), point("requests", 150, minute.minusSeconds(30 * 60)),
                 point("requests", 10, minute.minusSeconds(20 * 60)), point("requests", 30, minute.minusSeconds(60))));
         Slo slo = create("metric", promql("requests", 100), 99, 1);

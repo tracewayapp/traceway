@@ -471,6 +471,7 @@
 		</div>
 
 		<FilterBar
+			section="incidents"
 			search={incidentSearch}
 			searchPlaceholder={m.org_incidents_search_placeholder()}
 			onApply={handleIncidentFilterApply}

@@ -77,6 +77,19 @@ export type UpdateUrlOptions = {
 	pushToHistory?: boolean;
 };
 
+let keepEntry = false;
+
+// Applying filters pushes a history entry. Ones the page itself puts back on arrival must not, or
+// Back would first stop at the same page without them.
+export function withoutNewHistoryEntry(run: () => void): void {
+	keepEntry = true;
+	try {
+		run();
+	} finally {
+		keepEntry = false;
+	}
+}
+
 export function updateUrl(
 	params: Record<string, string | string[] | null | undefined>,
 	options: UpdateUrlOptions = {}
@@ -107,7 +120,7 @@ export function updateUrl(
 	const newUrl = `${window.location.pathname}?${urlParams.toString()}`;
 
 	gotoHref(newUrl, {
-		replaceState: !pushToHistory,
+		replaceState: !pushToHistory || keepEntry,
 		noScroll: true,
 		keepFocus: true
 	});

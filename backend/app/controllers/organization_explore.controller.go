@@ -81,7 +81,8 @@ func orgExplorePagination(pagination PaginationParams, total int64) Pagination {
 }
 
 type orgLogsRequest struct {
-	ProjectIds []uuid.UUID `json:"projectIds"`
+	Suggest    *shared.FilterSuggestion `json:"suggest,omitempty"`
+	ProjectIds []uuid.UUID              `json:"projectIds"`
 	LogFilterRequest
 	SortDirection string           `json:"sortDirection"`
 	Pagination    PaginationParams `json:"pagination" binding:"required"`
@@ -115,6 +116,16 @@ func (c organizationExploreController) Logs(ctx *gin.Context) {
 	}
 	params, ok := c.logParams(ctx, projectIds, &request.LogFilterRequest)
 	if !ok {
+		return
+	}
+	if request.Suggest != nil {
+		filterSuggestions(ctx, request.Suggest, request.FromDate, request.ToDate, func(queryCtx context.Context) ([]string, error) {
+			// Without projects the query would fall back to the single project ID, which is not set here.
+			if len(projectIds) == 0 {
+				return []string{}, nil
+			}
+			return telemetry.LogRecordRepository.Suggest(queryCtx, params, *request.Suggest)
+		})
 		return
 	}
 	if len(projectIds) == 0 {

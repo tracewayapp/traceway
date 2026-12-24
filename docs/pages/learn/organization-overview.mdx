@@ -111,8 +111,8 @@ Issues from every project in the selected time range, with the project each belo
 The **Explore** group of the sidebar holds the same tools a project has, across every project of the organization.
 
 - **Traces** lists the requests that pass through more than one project, with the time each service spent in them. Change the **Projects** filter to **Any number of projects** to see all of them.
-- **Logs** is one stream of log lines from every project. The buttons above it show how many lines each project has and narrow the list to one.
-- **Dashboards** lists every dashboard of the organization and the projects that show it.
+- **Logs** is one stream of log lines from every project. The buttons above it show how many lines each project has and narrow the list to one. The [filter bar](/learn/logs#searching-logs) takes a level, service, trace ID and attributes, with the same operators and suggestions as a project's Logs.
+- **Dashboards** lists every dashboard of the organization and the projects that show it. Search by name or filter by project.
 - **Service Map** shows which service calls which, and the databases, queues and hosts they depend on. Dots move along the connections: closer dots mean more calls, faster dots mean quicker answers, and red dots are failed calls. Choose a service to see its connections and open its traces. **Cards** shows the project, calls and failures of every service, **Tiles** fits more services on the screen, with zoom and an overview to move around in. The button next to them pauses the dots.
 
 A [trace](/learn/traces) has its own service map above its spans: where the request started, which services it reached and how long each call took.

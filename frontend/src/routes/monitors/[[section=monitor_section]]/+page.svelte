@@ -269,6 +269,7 @@
 
 	{#if activeTab === 'monitors'}
 		<FilterBar
+			saved="monitors"
 			search={searchQuery}
 			searchPlaceholder={m.monitors_search_placeholder()}
 			fields={filterFields}

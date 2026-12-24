@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -40,6 +41,11 @@ type LogPaginationParams struct {
 
 // LogFilterRequest is the selection shared by the log list and its histogram.
 type LogFilterRequest struct {
+	ServiceOp        shared.FieldOperator        `json:"serviceOp"`
+	ScopeOp          shared.FieldOperator        `json:"scopeOp"`
+	TraceIdOp        shared.FieldOperator        `json:"traceIdOp"`
+	SpanIdOp         shared.FieldOperator        `json:"spanIdOp"`
+	BodyOp           shared.FieldOperator        `json:"bodyOp"`
 	FromDate         time.Time                   `json:"fromDate"`
 	ToDate           time.Time                   `json:"toDate"`
 	Search           string                      `json:"search"`
@@ -51,10 +57,12 @@ type LogFilterRequest struct {
 	SpanId           string                      `json:"spanId"`
 	ScopeName        string                      `json:"scopeName"`
 	Body             string                      `json:"body"`
+	FieldFilters     []shared.FieldFilter        `json:"fieldFilters"`
 	AttributeFilters []LogAttributeFilterRequest `json:"attributeFilters"`
 }
 
 type LogSearchRequest struct {
+	Suggest *shared.FilterSuggestion `json:"suggest,omitempty"`
 	LogFilterRequest
 	OrderBy       string              `json:"orderBy"`
 	SortDirection string              `json:"sortDirection"`
@@ -108,6 +116,12 @@ func (l logController) List(c *gin.Context) {
 
 	params, ok := l.searchParams(c, projectId, &request.LogFilterRequest)
 	if !ok {
+		return
+	}
+	if request.Suggest != nil {
+		filterSuggestions(c, request.Suggest, request.FromDate, request.ToDate, func(ctx context.Context) ([]string, error) {
+			return telemetry.LogRecordRepository.Suggest(ctx, params, *request.Suggest)
+		})
 		return
 	}
 	params.OrderBy = request.OrderBy
@@ -311,10 +325,34 @@ func (l logController) answerChartError(c *gin.Context, ctx context.Context, err
 // params. It writes the error response itself and returns false when the request
 // must stop.
 func (l logController) searchParams(c *gin.Context, projectId uuid.UUID, request *LogFilterRequest) (telemetry.LogSearchParams, bool) {
+	if !request.ServiceOp.Valid(request.ServiceName != "", true) ||
+		!request.ScopeOp.Valid(request.ScopeName != "", true) ||
+		!request.TraceIdOp.Valid(request.TraceId != "", false) ||
+		!request.SpanIdOp.Valid(request.SpanId != "", false) ||
+		!request.BodyOp.Valid(request.Body != "", false) ||
+		(request.WholeTrace && request.TraceIdOp == "!=") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid log field operator"})
+		return telemetry.LogSearchParams{}, false
+	}
 	if request.TraceId != "" {
 		request.TraceId = shared.NormalizeTraceId(request.TraceId)
 		if !validTraceHex(request.TraceId) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid traceId"})
+			return telemetry.LogSearchParams{}, false
+		}
+	}
+
+	if len(request.FieldFilters) > shared.MaxFieldFilters {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": fmt.Sprintf("A search takes at most %d filters on built-in fields.", shared.MaxFieldFilters)})
+		return telemetry.LogSearchParams{}, false
+	}
+	fieldFilters := slices.Clone(request.FieldFilters)
+	for i, f := range fieldFilters {
+		if f.Field == "traceId" {
+			fieldFilters[i].Value = shared.NormalizeTraceId(f.Value)
+		}
+		if !f.ValidForLogs() || (f.Field == "traceId" && !validTraceHex(fieldFilters[i].Value)) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid log field filter"})
 			return telemetry.LogSearchParams{}, false
 		}
 	}
@@ -328,11 +366,12 @@ func (l logController) searchParams(c *gin.Context, projectId uuid.UUID, request
 	}
 	if request.Search != "" && searchType == "body" {
 		hasSelector := request.MinSeverity > 0 ||
-			request.ServiceName != "" ||
-			request.TraceId != "" ||
-			request.SpanId != "" ||
-			request.ScopeName != "" ||
-			request.Body != "" ||
+			(request.ServiceName != "" && (request.ServiceOp == "" || request.ServiceOp == "=")) ||
+			(request.TraceId != "" && (request.TraceIdOp == "" || request.TraceIdOp == "=")) ||
+			(request.SpanId != "" && (request.SpanIdOp == "" || request.SpanIdOp == "=")) ||
+			(request.ScopeName != "" && (request.ScopeOp == "" || request.ScopeOp == "=")) ||
+			(request.Body != "" && (request.BodyOp == "" || request.BodyOp == "=")) ||
+			slices.ContainsFunc(fieldFilters, shared.FieldFilter.Selects) ||
 			len(request.AttributeFilters) > 0
 		rangeTooWide := request.ToDate.Sub(request.FromDate) > shared.UnscopedBodySearchRange
 		if !hasSelector && rangeTooWide {
@@ -359,6 +398,11 @@ func (l logController) searchParams(c *gin.Context, projectId uuid.UUID, request
 	}
 
 	params := telemetry.LogSearchParams{
+		ServiceOp:        request.ServiceOp,
+		ScopeOp:          request.ScopeOp,
+		TraceIdOp:        request.TraceIdOp,
+		SpanIdOp:         request.SpanIdOp,
+		BodyOp:           request.BodyOp,
 		ProjectId:        projectId,
 		FromDate:         request.FromDate,
 		ToDate:           request.ToDate,
@@ -370,6 +414,7 @@ func (l logController) searchParams(c *gin.Context, projectId uuid.UUID, request
 		SpanId:           request.SpanId,
 		ScopeName:        request.ScopeName,
 		Body:             request.Body,
+		FieldFilters:     fieldFilters,
 		AttributeFilters: attrFilters,
 	}
 	if request.WholeTrace && request.TraceId == "" {

@@ -70,6 +70,7 @@
 	const filterConfig = $derived({
 		...attributeConfig(filters, rules),
 		suggest: loadSuggestions,
+		severalValues: true,
 		parse: (...args: Parameters<ReturnType<typeof attributeConfig>['parse']>) => {
 			const [key, value, operator, existing, editing] = args;
 			const result = parseAttributeInput(rules, key, value, operator, existing, editing);
@@ -286,6 +287,7 @@
 	</PageHeader>
 
 	<FilterBar
+		saved="visitor-paths"
 		showSearch={false}
 		attributes={filterConfig}
 		noun={m.sessions_noun()}

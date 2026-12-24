@@ -9,8 +9,7 @@ import {
 } from '$lib/utils/attribute-filters';
 import type { AttributeConfig } from './fields';
 
-// How a page's attribute filters are checked before they are staged. Each page differs
-// only in these rules; the editor, the pills and the drawer are the same everywhere.
+// Apply the same page-specific attribute rules to chips and raw queries.
 export type AttributeRules = {
 	operators: readonly OperatorOption[];
 	hint?: string;

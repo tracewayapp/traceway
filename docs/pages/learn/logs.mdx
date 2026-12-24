@@ -88,28 +88,43 @@ A few details:
 
 ## Searching Logs
 
+Type in the filter bar and press Enter to search log messages. Below that first row the bar also offers what else the text could mean: typing `pay` suggests **Service is payments** next to **Message contains pay**. Click the empty bar to see every field and attribute.
+
+Each filter becomes a pill that reads as a sentence, such as **Service is not payments** or **Level is at least WARN**. You can type it that way too: `service is not payments` and `service!=payments` do the same. Enter takes the highlighted suggestion, which is the best match for what you typed, so `service is pay` finds `payments`. Choose **Exactly** at the end of the list to use the typed text as it is.
+
+- Click the field, the comparison or the value of a pill to change that part. The other filters stay as they are, and the suggested values take them into account.
+- With the value open, **← / →** in the empty box switch the comparison, or **Alt + ← / →** when it holds text. **↑ / ↓** move through the suggestions and Escape cancels.
+- Backspace in the empty bar opens the last pill, and pressing it again steps back through its parts before it removes the pill. The × removes a pill right away.
+- **Clear** removes every filter, and **Undo** brings them back.
+
+Filters combine, also on the same field: **Service is not payments** and **Service is not inventory** hide both services. When two filters can never match the same log, such as two different **Service is** values, the pills are outlined and a note under the bar says why nothing matches.
+
+The **⋯** menu shows the whole query with **Edit as text**, for example `serviceName:api minSeverity:17 @log.city=Kazan text:"gateway timeout"`. Use quotes for values with spaces. **Copy filters** copies that text, and pasting it into an empty bar turns it back into pills. The menu also sets when suggestions are looked up.
+
+The browser remembers the last applied filters, including the search text, separately for each account, project and page, and offers the ones before them under **Recent**. Opening a filtered link takes priority. **Clear** also forgets the remembered filters. Use [Saved filters](#saved-filters) to share a named query.
+
+Older links and saved filters can include a **Search in** pill that directs the text search to the service name or trace ID. Remove that pill to search log messages again.
+
 The **Logs** page supports filtering and search across all three attribute layers plus the body:
 
-- **Severity threshold**: keep only records at or above a minimum level (e.g. `WARN+` hides INFO and below).
-- **Service**: exact match on `service.name`.
-- **Trace**: exact match on the hex trace ID.
+- **Severity threshold**: keep only records at or above a minimum level (**is at least** `WARN` hides INFO and below).
+- **Service** and **Scope** support **is** (`=`), **is not** (`!=`), **contains** (`~=`) and **doesn't contain** (`!~=`).
+- **Trace ID**, **Span ID** and **Exact message** support **is** and **is not**.
 - **Body search**: full-text search over the log message. Single-token queries use a token-bloom index for speed; multi-word or punctuation-heavy queries fall back to substring matching.
-- **Attribute filters**: match on any `resource.*`, `scope.*`, or log attribute key, with equals, not equals, contains or not contains, or on whether the key is there at all.
+- **Attribute filters**: match on any `resource.*`, `scope.*`, or log attribute key, with the same four comparisons, or on whether the key is there at all.
 - **Time range**: pick from presets (24h, 7d, 30d) or a custom window, or drag across the [volume chart](#log-volume).
 
-All filters combine. Results load newest first, and a "Load more" button at the end of the list fetches older records in the same query.
+All filters combine, and each except the severity threshold and the body search can be used more than once, up to 20 in all beside the attributes. Results load newest first, and a "Load more" button at the end of the list fetches older records in the same query.
 
 ### Attribute Filters
 
-Click **Add filter** to open the filter dialog. Enter a key with its layer prefix, pick the operator, and set the value. The **Not equals** operator excludes matching logs, which is useful for muting a noisy logger or a known-chatty endpoint.
+Type an attribute key with its layer prefix in the filter bar, such as `log.city`, or pick one from the suggestions. Then choose or type a value; click **is** in the pill to pick another comparison. You can also type the whole condition at once: `log.city is not Kazan` or `log.city!=Kazan`. **is not** excludes matching logs, which is useful for muting a noisy logger or a known-chatty endpoint.
 
-**Key exists** and **Key does not exist** match on the key alone and take no value: `log.retries` exists keeps the logs that carry a `retries` attribute, whatever its value, and does not exist keeps the others. Value filters that exclude (not equals, not contains) also keep logs without the key.
+**exists** and **doesn't exist** match on the key alone and take no value: `log.retries exists` keeps the logs that carry a `retries` attribute, whatever its value, and `log.retries doesn't exist` keeps the others. Value filters that exclude (**is not**, **doesn't contain**) also keep logs without the key.
 
-<img src="/logs/logs-filter-dialog-negative.png" alt="Attribute filter dialog with the Not equals operator selected" style={{ maxWidth: '520px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1024} height={744} decoding="async" loading="lazy" />
+<img src="/logs/logs-attribute-filter.png" alt="Adding an attribute filter in the filter bar, with the comparison is not and suggested values below" style={{ maxWidth: '520px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={964} height={508} decoding="async" loading="lazy" />
 
-Active filters show as pills under the search bar. Exclusion pills render the operator in red. Click a pill's key or value to edit it, its operator to switch to another one in place, or its X to remove it.
-
-<img src="/logs/logs-filter-pills-zoom.png" alt="Filter pills: log.Label not equals Labeler, log.NodeId equals 7, and log.retries? exists" style={{ maxWidth: '700px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={992} height={72} decoding="async" loading="lazy" />
+To change the comparison of an attribute filter, click it in the pill and pick another one. The value stays.
 
 ### Filtering from a Log Row
 
@@ -140,15 +155,21 @@ When an attribute holds a number, its menu also offers **Chart values**. A chart
 
 ## Saved Filters
 
-**Saved filters**, at the right of the filter pills, keeps the filters you use often. **Save current filters** stores the search, the severity, the service and attribute filters and an open chart under a name. Tick **Include the time range** to store the range too; without it, a saved filter applies to whatever range is selected when you open it.
+Open **Saved filters** next to the search bar and choose **Save current filters**. Give the applied query a name and choose who can use it. Draft text stays out of the saved filter.
 
-<img src="/logs/logs-saved-filters.png" alt="The saved filters menu, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={832} height={598} decoding="async" loading="lazy" />
+- **Personal** is the default. Only you can see, edit or delete the filter. It follows your account across devices, even if you have read-only access to the project.
+- **Shared** makes the filter available to everyone in the project. Anyone with project write access can create, edit or delete shared filters. Filters saved before personal filters were introduced stay shared.
 
-- Saved filters belong to the project and are shared with everyone who can open it. Members with read-only access can apply them but not save, change or delete them.
-- Click a saved filter to apply it. While the page shows exactly what a saved filter selects, the button carries its name.
-- The pencil renames a saved filter or replaces what it selects with the current filters. The bin deletes it for everyone.
-- Names are unique within a project, ignoring case, and a project holds at most 100 saved filters.
-- The [span explorer](/learn/spans#span-explorer) has the same attribute operators, charts and saved filters for spans.
+The line under each name shows the saved conditions in the order of their pills. Hover over a shortened line to see the full query. Older log searches also show whether they search a service name or trace ID.
+
+On Logs and [Spans](/learn/spans#saved-filters), links and saved filters keep the order of the pills and the chart. Select **Include the time range** to restore the period too. Other project filter bars, including Sessions and Visitor Paths, restore the search conditions in order and keep the current time range.
+
+<img src="/logs/logs-saved-filters.png" alt="The saved filters menu, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={816} height={674} decoding="async" loading="lazy" />
+
+- Select a saved filter to run it. The button shows its name while the query matches.
+- Use the pencil to rename a filter. Select **Replace its filters with the current ones** to update its conditions. Editing the pills alone leaves the saved filter unchanged.
+- To share a personal filter, apply it and save a new **Shared** copy. Deleting a shared filter removes it for the whole project.
+- Each project page has its own lists. Each user can save up to 100 personal filters per page. The project can have up to 100 shared filters per page. Names are unique within each list, ignoring case.
 
 ## Live Tail
 

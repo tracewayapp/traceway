@@ -6,12 +6,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// SavedFilter is a named set of filters of one dashboard page, shared by the
-// members of its project. Query is the page's URL query string (without the
-// project id), so applying one is the same as opening a link.
+// A nil OwnerId means project-wide. CreatedBy records authorship only: removing
+// a user cascades their private filters and keeps the filters they shared.
 type SavedFilter struct {
 	Id        int       `json:"id" lit:"id"`
 	ProjectId uuid.UUID `json:"projectId" lit:"project_id"`
+	OwnerId   *int      `json:"ownerId" lit:"owner_id"`
 	Page      string    `json:"page" lit:"page"`
 	Name      string    `json:"name" lit:"name"`
 	Query     string    `json:"query" lit:"query"`
@@ -23,6 +23,7 @@ type SavedFilter struct {
 type SavedFilterListItem struct {
 	Id            int       `json:"id" lit:"id"`
 	ProjectId     uuid.UUID `json:"projectId" lit:"project_id"`
+	OwnerId       *int      `json:"ownerId" lit:"owner_id"`
 	Page          string    `json:"page" lit:"page"`
 	Name          string    `json:"name" lit:"name"`
 	Query         string    `json:"query" lit:"query"`

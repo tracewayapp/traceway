@@ -4,6 +4,7 @@ import MonitorPage from './[checkId]/+page.svelte';
 import PostMortemPage from './post-mortems/[id]/+page.svelte';
 
 const { get, post, put } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
+vi.mock('$app/state', () => import('../../test/mocks/page-url.svelte'));
 vi.mock('$lib/api', () => ({ api: { get, post, put } }));
 vi.mock('$lib/state/projects.svelte', async (original) => ({
 	...(await original<typeof import('$lib/state/projects.svelte')>()),

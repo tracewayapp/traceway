@@ -98,8 +98,8 @@
 			anyLabel: m.org_traces_scope_across(),
 			narrowsByDefault: true,
 			options: [
-				{ value: 'across', label: m.org_traces_scope_across(), pill: m.org_traces_scope_across() },
-				{ value: 'all', label: m.org_traces_scope_all(), pill: m.org_traces_scope_all() }
+				{ value: 'across', label: m.org_traces_scope_across() },
+				{ value: 'all', label: m.org_traces_scope_all() }
 			]
 		},
 		{
@@ -110,7 +110,14 @@
 			maxKey: 'maxMs',
 			unit: 'ms'
 		},
-		{ kind: 'text', key: 'service', label: m.org_traces_filter_service() },
+		{
+			kind: 'text',
+			key: 'service',
+			examples: [
+				...new Set(traces.flatMap((trace) => trace.parts.map((part) => part.serviceName)))
+			].filter(Boolean),
+			label: m.org_traces_filter_service()
+		},
 		traceIdField('traceId', m.org_traces_trace_hint())
 	]);
 

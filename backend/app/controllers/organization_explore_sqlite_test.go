@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,8 +108,9 @@ func newExploreFixture(t *testing.T) exploreFixture {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	services := map[uuid.UUID]string{f.web.Id: "web", f.api.Id: "api", f.foreign.Id: "secret"}
 	record := func(project uuid.UUID, severity uint8, body string) models.LogRecord {
-		return models.LogRecord{Id: uuid.New(), ProjectId: project, Timestamp: at, SeverityNumber: severity, Body: body, ServiceName: "api"}
+		return models.LogRecord{Id: uuid.New(), ProjectId: project, Timestamp: at, SeverityNumber: severity, Body: body, ServiceName: services[project]}
 	}
 	if err := telemetry.LogRecordRepository.InsertAsync(t.Context(), []models.LogRecord{
 		record(f.web.Id, 9, "clicked pay"), record(f.api.Id, 17, "payment refused"), record(f.api.Id, 9, "payment accepted"), record(f.foreign.Id, 17, "secret payment"),
@@ -153,6 +155,24 @@ func TestOrganizationLogs(t *testing.T) {
 	f.overview(t, "logs/histogram", fmt.Sprintf(`,"projectIds":[%q]`, f.web.Id), &volume)
 	if volume.Total != 1 || volume.ProjectCounts[f.api.Id] != 2 || volume.ProjectCounts[f.web.Id] != 1 || len(volume.ProjectCounts) != 2 {
 		t.Fatalf("the chart follows the selection, the counts cover every project: %+v", volume)
+	}
+	f.overview(t, "logs", `,"minSeverity":9,"serviceName":"ap","serviceOp":"!~="`, &logs)
+	if len(logs.Data) != 1 || logs.Data[0].Body != "clicked pay" {
+		t.Fatalf("excluding a service leaves the others: %+v", logs.Data)
+	}
+	var found struct {
+		Suggestions []string `json:"suggestions"`
+	}
+	f.overview(t, "logs", `,"suggest":{"field":"serviceName"}`, &found)
+	if !slices.Equal(found.Suggestions, []string{"api", "web"}) {
+		t.Fatalf("suggestions of both projects and no other: %v", found.Suggestions)
+	}
+	f.overview(t, "logs", fmt.Sprintf(`,"projectIds":[%q],"suggest":{"field":"serviceName"}`, f.web.Id), &found)
+	if !slices.Equal(found.Suggestions, []string{"web"}) {
+		t.Fatalf("suggestions follow the selected project: %v", found.Suggestions)
+	}
+	if code := f.overview(t, "logs", fmt.Sprintf(`,"projectIds":[%q],"suggest":{"field":"serviceName"}`, f.foreign.Id), nil); code != http.StatusUnprocessableEntity {
+		t.Errorf("suggestions of another organization's project answer %d", code)
 	}
 	if code := f.call(t, f.member, http.MethodPost, fmt.Sprintf("/organizations/%d/overview/logs", f.org), `{"pagination":{"page":1,"pageSize":20}}`, nil); code != http.StatusUnprocessableEntity {
 		t.Errorf("logs without a range answer %d", code)

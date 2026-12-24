@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { fetchSuggestions } from '$lib/components/traceway/filter-bar/requests';
+	import type { Suggestions } from '$lib/components/traceway/filter-bar/query';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
@@ -161,6 +163,18 @@
 		storedValueRules('user.id', 'u_42', m.endpoints_traces_filter_noun())
 	);
 
+	const suggest: Suggestions = (next, target, signal) =>
+		fetchSuggestions(
+			`/endpoints/endpoint?endpoint=${encodeURIComponent(data.endpoint)}`,
+			{
+				fromDate: getFromDateTimeUTC(),
+				toDate: getToDateTimeUTC(),
+				search: next.search,
+				attributeFilters: next.attributes
+			},
+			target,
+			signal
+		);
 	function handleFilterApply(next: FilterApply) {
 		searchQuery = next.search;
 		attributeFilters = next.attributes;
@@ -569,6 +583,8 @@
 		{/if}
 
 		<FilterBar
+			saved="endpoint-traces"
+			{suggest}
 			search={searchQuery}
 			searchPlaceholder={m.endpoints_search_attributes_placeholder()}
 			attributes={attributeConfig(attributeFilters, attributeRules)}

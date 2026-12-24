@@ -13,11 +13,15 @@
 	import { TracewayTableHeader } from '$lib/components/ui/traceway-table-header';
 	import {
 		FilterBar,
+		attributeConfig,
+		comparison,
 		describeTimeRange,
 		traceIdField,
 		type FilterApply,
 		type FilterField
 	} from '$lib/components/traceway/filter-bar';
+	import type { Suggestions } from '$lib/components/traceway/filter-bar/query';
+	import { fetchOrganizationSuggestions } from '$lib/components/traceway/filter-bar/requests';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import TableContainer from '$lib/components/traceway/table-container.svelte';
@@ -30,8 +34,18 @@
 	import ProjectFilter from '$lib/components/organization/project-filter.svelte';
 	import ProjectName from '$lib/components/organization/project-name.svelte';
 	import { getErrorMessage } from '$lib/utils/errors';
+	import { fieldFilterBody, fieldFilterParams } from '$lib/utils/field-filters';
 	import { formatDateTime } from '$lib/utils/formatters';
 	import { hrefWithParams } from '$lib/utils/links';
+	import {
+		formatLogAttributeFilter,
+		fromFlatLogFilter,
+		LOG_ATTRIBUTE_RULES,
+		readLogSearchFilters,
+		toFlatLogFilter,
+		type LogAttributeFilter
+	} from '$lib/utils/log-filters';
+	import { logLevelOptions } from '$lib/utils/log-levels';
 	import { onOrganizationPage } from '$lib/utils/organization-page.svelte';
 	import { TimeRangeState } from '$lib/utils/time-range-state.svelte';
 	import { updateUrl } from '$lib/utils/url-params';
@@ -54,13 +68,7 @@
 	// A phone has room for the message alone, so the other columns move above it.
 	const phone = new IsMobile();
 	const COLUMNS = $derived(phone.current ? 2 : 5);
-	const LEVELS = [
-		['5', () => m.logs_level_debug()],
-		['9', () => m.logs_level_info()],
-		['13', () => m.logs_level_warn()],
-		['17', () => m.logs_level_error()],
-		['21', () => m.logs_level_fatal()]
-	] as const;
+	const LEVELS = logLevelOptions();
 
 	const timezone = $derived(getTimezone());
 	const range = new TimeRangeState('24h');
@@ -68,12 +76,19 @@
 	function readFilters() {
 		const params = new URLSearchParams(window.location.search);
 		const level = params.get('minSeverity') ?? '';
+		const shared = readLogSearchFilters(params);
 		return {
 			project: params.get('project') ?? '',
 			search: params.get('search') ?? '',
-			level: LEVELS.some(([value]) => value === level) ? level : '0',
+			level: LEVELS.some(({ value }) => value === level) ? level : '0',
 			service: params.get('service') ?? '',
-			traceId: params.get('traceId') ?? ''
+			serviceOp: shared.operators.serviceOp,
+			traceId: params.get('traceId') ?? '',
+			traceIdOp: shared.operators.traceIdOp,
+			fieldFilters: shared.fieldFilters.filter(
+				({ key }) => key === 'serviceName' || key === 'traceId'
+			),
+			attributes: shared.attributeFilters
 		};
 	}
 
@@ -97,15 +112,77 @@
 			label: m.org_logs_col_level(),
 			emptyValue: '0',
 			inSearch: true,
-			options: LEVELS.map(([value, label]) => ({
-				value,
-				label: m.org_logs_level_option({ level: label() }),
-				pill: m.org_logs_level_pill({ level: label() })
-			}))
+			operatorWord: m.shell_filter_at_least(),
+			options: LEVELS
 		},
-		{ kind: 'text', key: 'service', label: m.org_logs_filter_service() },
-		traceIdField('traceId', m.org_logs_trace_hint())
+		{
+			kind: 'text',
+			key: 'serviceName',
+			alias: 'service',
+			comparison: comparison('serviceOp', true),
+			remote: true,
+			suggestInSearch: true,
+			label: m.org_logs_filter_service(),
+			placeholder: m.logs_filter_service_placeholder()
+		},
+		{
+			...traceIdField('traceId', m.org_logs_trace_hint()),
+			comparison: comparison('traceIdOp'),
+			remote: true
+		}
 	]);
+
+	function selection(next: FilterApply) {
+		const service = (next.values.serviceName ?? '').trim();
+		const traceId = (next.values.traceId ?? '').trim();
+		return {
+			search: next.search.trim(),
+			level: next.values.level || '0',
+			service,
+			serviceOp: service ? next.values.serviceOp || '' : '',
+			traceId,
+			traceIdOp: traceId ? next.values.traceIdOp || '' : '',
+			fieldFilters: next.fieldFilters ?? [],
+			attributes: next.attributes.flatMap(fromFlatLogFilter)
+		};
+	}
+
+	function filterBody(from: ReturnType<typeof selection>) {
+		return {
+			fromDate: range.fromUTC(),
+			toDate: range.toUTC(),
+			projectIds: filters.project ? [filters.project] : [],
+			search: from.search,
+			searchType: 'body',
+			minSeverity: Number(from.level),
+			serviceName: from.service,
+			serviceOp: from.serviceOp,
+			traceId: from.traceId,
+			traceIdOp: from.traceIdOp,
+			fieldFilters: fieldFilterBody(from.fieldFilters),
+			attributeFilters: from.attributes
+		};
+	}
+
+	// The project's Logs page reads the same parameters.
+	const filterParams = () => ({
+		search: filters.search,
+		minSeverity: filters.level === '0' ? null : filters.level,
+		service: filters.service,
+		serviceOp: filters.serviceOp,
+		traceId: filters.traceId,
+		traceIdOp: filters.traceIdOp,
+		field: fieldFilterParams(filters.fieldFilters),
+		attr: filters.attributes.map((f: LogAttributeFilter) => formatLogAttributeFilter(f))
+	});
+
+	const suggest: Suggestions = (next, target, signal) =>
+		fetchOrganizationSuggestions(
+			`/organizations/${organizationContext.organizationId}/overview/logs`,
+			filterBody(selection(next)),
+			target,
+			signal
+		);
 
 	async function load(pushToHistory = false) {
 		const organizationId = organizationContext.organizationId;
@@ -119,23 +196,11 @@
 			{
 				...range.urlParams(),
 				project: filters.project,
-				search: filters.search,
-				minSeverity: filters.level === '0' ? null : filters.level,
-				service: filters.service,
-				traceId: filters.traceId
+				...filterParams()
 			},
 			{ pushToHistory }
 		);
-		const body = {
-			fromDate: range.fromUTC(),
-			toDate: range.toUTC(),
-			projectIds: filters.project ? [filters.project] : [],
-			search: filters.search,
-			searchType: 'body',
-			minSeverity: Number(filters.level),
-			serviceName: filters.service,
-			traceId: filters.traceId
-		};
+		const body = filterBody(filters);
 		const base = `/organizations/${organizationId}/overview/logs`;
 		const [found, charted] = await Promise.allSettled([
 			api.post(base, { ...body, pagination: { page, pageSize } }),
@@ -187,10 +252,7 @@
 		hrefWithParams('/logs', {
 			projectId: log.projectId,
 			...range.urlParams(),
-			search: filters.search,
-			minSeverity: filters.level === '0' ? null : filters.level,
-			service: filters.service,
-			traceId: filters.traceId
+			...filterParams()
 		});
 
 	const traceHref = (log: LogRow) =>
@@ -228,15 +290,19 @@
 	<FilterBar
 		search={filters.search}
 		searchPlaceholder={m.org_logs_search_placeholder()}
+		searchLabel={m.logs_search_type_message()}
+		fieldFilters={filters.fieldFilters}
+		{suggest}
 		{fields}
-		values={{ level: filters.level, service: filters.service, traceId: filters.traceId }}
-		onApply={(next: FilterApply) =>
-			apply({
-				search: next.search.trim(),
-				level: next.values.level || '0',
-				service: (next.values.service ?? '').trim(),
-				traceId: (next.values.traceId ?? '').trim()
-			})}
+		values={{
+			level: filters.level,
+			serviceName: filters.service,
+			serviceOp: filters.serviceOp,
+			traceId: filters.traceId,
+			traceIdOp: filters.traceIdOp
+		}}
+		attributes={attributeConfig(filters.attributes.map(toFlatLogFilter), LOG_ATTRIBUTE_RULES)}
+		onApply={(next: FilterApply) => apply(selection(next))}
 		disabled={loading}
 		noun={m.org_logs_noun()}
 		rangeLabel={describeTimeRange(range.preset)}

@@ -17,9 +17,11 @@ export function resolveHref(href: string): string {
 
 export function hrefWithParams(
 	path: string,
-	params: Record<string, string | null | undefined>
+	params: Record<string, string | string[] | null | undefined>
 ): string {
 	const query = new URLSearchParams();
-	for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+	for (const [key, value] of Object.entries(params)) {
+		for (const item of Array.isArray(value) ? value : [value]) if (item) query.append(key, item);
+	}
 	return query.size ? `${path}?${query}` : path;
 }

@@ -10,11 +10,11 @@ import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.queries.promql.engine.Interruption;
 import com.tracewayapp.traceway.queries.promql.labels.Matcher;
+import com.tracewayapp.traceway.telemetry.OnEmbeddedStores;
 import com.tracewayapp.traceway.telemetry.TelemetryDatabase;
 import com.tracewayapp.traceway.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.telemetry.model.HistogramCell;
 import com.tracewayapp.traceway.telemetry.model.MetricPoint;
-import com.tracewayapp.traceway.telemetry.store.EmbeddedRepositories;
 import com.tracewayapp.traceway.telemetry.store.MetricHistogramRepository;
 import com.tracewayapp.traceway.telemetry.store.MetricPointRepository;
 import java.nio.file.Path;
@@ -33,22 +33,27 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The cases of Go's metric_series_repository_test.go. */
-class SqliteMetricStoreTest {
+@OnEmbeddedStores
+class EmbeddedMetricStoreTest {
     private static final Instant BASE = Instant.parse("2026-01-02T10:00:00Z");
     private static final Interruption NONE = Interruption.after(Duration.ofMinutes(1));
     private static final String SEPARATOR = "\u001f";
 
     @TempDir
     Path directory;
+    private final Storage storage;
     private TelemetryDatabase databases;
-    private SqliteMetricStore store;
+    private MetricStore store;
     private final UUID project = UUID.randomUUID();
+
+    EmbeddedMetricStoreTest(Storage storage) {
+        this.storage = storage;
+    }
 
     @BeforeEach
     void open() {
-        databases = new TelemetryDatabase(directory, Storage.SQLITE);
-        EmbeddedRepositories.register(Storage.SQLITE);
-        store = new SqliteMetricStore(Db.telemetry());
+        databases = new TelemetryDatabase(directory, storage);
+        store = EmbeddedMetricStore.of(Db.telemetry());
     }
 
     @AfterEach

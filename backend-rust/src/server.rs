@@ -213,7 +213,9 @@ async fn serve(
     } else {
         "Email service initialized in log-only mode (SMTP disabled)"
     });
-    monitor::start(&app);
+    // It reads telemetry, which must not hold up a thread of the runtime.
+    let monitored = app.clone();
+    monitoring::blocking(move || monitor::start(&monitored)).await?;
     ingest::Registry::start(&app);
     slo::start(&app, wakeups);
     retention::start(&app);

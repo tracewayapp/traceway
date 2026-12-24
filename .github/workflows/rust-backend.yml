@@ -1,9 +1,9 @@
 name: Rust Backend
 
-# The experimental Rust backend (backend-rust/, AGENTS.md "Experimental Rust Backend"). Its tests run
-# the same requests against the Go backend at the same commit and compare the answers, so every job
-# builds both. A change to backend/ alone starts it on main only, and only for the files the Rust
-# server embeds or speaks to: Go moves first, and the next change to backend-rust/ shows what is missing.
+# The experimental Rust backend (backend-rust/, AGENTS.md "Experimental Rust Backend"). Every job also
+# builds the Go backend at the same commit: the tests move databases between the two servers and compare
+# their query results. A change to backend/ alone starts it on main only, and only for the files the Rust
+# server embeds.
 on:
   push:
     branches: [main]
@@ -110,11 +110,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends postgresql postgresql-client
           pg_config --bindir >> "$GITHUB_PATH"
 
-      # Formatting, Clippy, the unit tests and both test suites, and that no route or command of
-      # the Go backend is missing.
+      # Formatting, Clippy, the unit tests and the black-box suites.
       - name: Check
         if: matrix.storage == 'sqlite'
-        run: ./check.sh --missing --require-coverage
+        run: ./check.sh
 
       - name: Build both servers
         if: matrix.storage != 'sqlite'

@@ -1,6 +1,24 @@
 # Behavior and edge cases
 
-Reference commit `dfb7d4a21`, default Go build. Most tests start with empty files and a fresh signing secret. The startup tests also exercise configured services, bootstrap files and existing data. All data is synthetic. The test runner accepts SERVER and an optional RESTART path for cross-language storage checks.
+What this server answers where that is not obvious, and the suite in `tests/` that holds it. The tests start with empty files, a fresh signing secret and synthetic data.
+
+## Where this server differs from Go
+
+The two share their routes, JSON fields, stored formats, hashes, tokens and environment variables. These answers differ on purpose, because the Go one follows from its libraries rather than from the product.
+
+| Area | This server |
+|---|---|
+| Methods | A known path with the wrong method answers 405 with `Allow`. `HEAD` works wherever `GET` does. A trailing slash is another path, not a redirect. |
+| Bodies | A body must be one JSON object. Keys match exactly, a top-level `null` member counts as left out, and nothing may follow the object. The error says what is wrong and where. Nesting stops at 128 levels, in protobuf at 100. |
+| Order of checks | A malformed body or id answers 400 before anything is looked up. An id that is 0 or negative is simply not found. |
+| Dates | A list without `fromDate` starts at the beginning. One without `toDate` answers 400. |
+| Empty lists | `[]`, never `null`. |
+| Encodings | Uploads may be gzipped or plain. Text with broken UTF-8 or half a surrogate pair is repaired, not refused. |
+| Limits | A request target over 64 KiB answers 414. `Retry-After` is sent where waiting helps. A query may hold 16 KiB and 250 operators and brackets. |
+| PromQL and LogQL | Parse errors come without positions. `format_query` has its own layout. `offset nan` and an empty `match[]={}` are refused. |
+| MCP | JSON-RPC's own error codes. A second event stream of a session answers 409, a foreign `Host` 403. |
+| Outbound requests | They follow `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` and use the certificates of the system. |
+| Self-monitoring | Errors read `<step>: <cause>` and their frames name Rust functions, so an instance that switches servers gets its own issues once. |
 
 ## Observed boundaries
 
@@ -16,7 +34,7 @@ Reference commit `dfb7d4a21`, default Go build. Most tests start with empty file
 | Metrics | Three OTLP gauge points 0, 1, 2 give mean 1, min 0, max 2, sum 3, count 3, last 2. Whole-range timestamp is the lower bound. Count uses unit count. Grouping and discovery expose room and server_name. | Missing tag match gives an empty series map. Unknown aggregation, missing name, reversed dates, over 50 queries or over 20 filters give 422. |
 | Restart | Existing JWT, language, password and six log rows survive a process restart with the same signing key and files. | Tests switch binaries only after stopping the writer. Never run two instances over the same files. |
 
-The table covers `tests/contract.py`. Additional tests below use the same request fixtures on Go and Rust wherever the feature exists in the pinned commit.
+The table covers `tests/contract.py`.
 
 ## CLI and agent access
 

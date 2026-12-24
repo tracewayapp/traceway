@@ -12,11 +12,13 @@ Checkout breaks, so you open your logs and search for `ERROR`. A few lines show 
 
 Every logging library invents its own names and numbers. Python puts errors at 40. Syslog puts them at 3, and counts backwards so lower means worse. As soon as logs from different services end up in one place, searching by level name starts missing things.
 
-OpenTelemetry solves this by putting every library on one 1-to-24 scale. On that scale, `ERROR` is 17.
+OpenTelemetry puts them all on the same scale, from 1 to 24. On that scale, `ERROR` is 17.
 
-## The six levels
+Which seems like an odd choice when there are only six levels.
 
-OpenTelemetry splits the scale into six levels, with four numbers per level. The first three are for normal operation and the last three are for problems:
+## Why ERROR is 17
+
+OpenTelemetry gives each level four numbers. The four levels below `ERROR` take up 1 through 16, so `ERROR` starts at 17.
 
 - **TRACE (1–4):** Step-by-step detail, like individual function calls inside a request.
 - **DEBUG (5–8):** Extra context for troubleshooting, like a cache miss.
@@ -25,43 +27,39 @@ OpenTelemetry splits the scale into six levels, with four numbers per level. The
 - **ERROR (17–20):** Something failed, like a card payment timing out or an unhandled exception.
 - **FATAL (21–24):** The app can't keep going, like a worker exiting because it lost its database.
 
-Higher always means worse, and `0` means no level was set. Since this comes from OpenTelemetry's [log data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-severitynumber), the numbers mean the same thing in every tool that speaks OTel.
+Higher means more severe. OpenTelemetry's [log data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-severitynumber) reserves `0` for an unspecified severity.
 
-## Why ERROR is 17
+But why give each level four numbers?
 
-The number 17 is just simple math. Four levels sit below `ERROR`, each gets four numbers (1 through 16), so `ERROR` starts at 17.
+Say your proxy uses syslog. It can report Error, Critical and Alert. If all three became 17, how would you ask for everything at least as serious as Critical?
 
-Those extra three slots per level exist for libraries with finer-grained levels. Syslog has Error, Critical, and Alert, so they map to [17, 18, and 19](https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/logs/data-model-appendix.md#appendix-b-severitynumber-example-mappings) (`ERROR`, `ERROR2`, `ERROR3`). Libraries with a single error level just use 17.
-
-That's why filtering for `17` and up catches every error and fatal across your stack, as long as the log actually arrived with a number.
+OpenTelemetry's [example mapping](https://opentelemetry.io/docs/specs/otel/logs/data-model-appendix/#appendix-b-severitynumber-example-mappings) gives them 17, 18 and 19 (`ERROR`, `ERROR2`, `ERROR3`). Now you can use `>= 18` for Critical and above, or `>= 17` for all three plus anything fatal.
 
 ## Severity text and severity number
 
-An OpenTelemetry log record stores the level in two fields: `severity_text` for whatever word the library wrote (`SEVERE`, `crit`, `warn`), and `severity_number` for where it sits on the 1–24 scale.
+An OpenTelemetry log record can carry both the word the library wrote (`severity_text`, like `SEVERE`, `crit` or `warn`) and its place on the 1–24 scale (`severity_number`).
 
-Going back to our payment service, Java only wrote `SEVERE`. The OpenTelemetry Java agent mapped that to `17` on the way out, so the log arrives with both. Searching for `"ERROR"` misses it; filtering for `>= 17` catches it.
+Going back to our payment service, Java only wrote `SEVERE`. The OpenTelemetry Java agent mapped that to `17` on the way out, so the log arrives with both. Filtering for `"ERROR"` misses it. Filtering for `>= 17` catches it.
 
 ## Try it on a mixed log stream
 
-It's easier to see how this plays out on real-looking data. Here are twelve log lines from a few different services in an online shop. Click through the filters to see what shows up, and see if you can spot the one error line that even `>= 17` misses.
+Here are twelve log lines from a few different services in an online shop. Try the text filter first, then switch to `>= 17`. Can you spot the one error that slips past both?
 
 <SeverityFilter />
 
-A few things jump out:
-
 - **`severity_text = "ERROR"` only finds two lines.** It catches inventory and the browser, while missing `SEVERE` from payments, `crit` from the proxy, and `FATAL` from the billing worker.
-- **`severity_number >= 17` finds five.** Every error and fatal shows up regardless of how the service named it.
+- **`severity_number >= 17` finds five.** The payment service, proxy and billing worker all show up now.
 - **`severity_number = 0` reveals two unnumbered lines.** The mailer has `ERROR` sitting in its message body, and the backup job has `WARNING` as text, yet both arrived with `0`. Both `>= 13` and `>= 17` skip them.
 
 ## Why two lines have no number
 
-How a log gets shipped decides whether it picks up a severity number along the way:
+Follow the payment, backup and mailer logs from the code that wrote them to the fields you can filter on.
 
 <LineJourney />
 
-**Payments uses a standard logger.** The OpenTelemetry Java agent hooks into it and fills in `17` automatically, so you never have to write the number yourself. Browser SDKs do the same thing.
+**Payments uses a standard logger.** The OpenTelemetry Java agent hooks into it and fills in `17` automatically, so you never have to write the number yourself.
 
-**The backup job emits OTel logs directly.** Because it skipped a logging library, nothing filled in the number for it. With the [OpenTelemetry JS SDK](https://opentelemetry.io/docs/languages/js/), the fix is adding `severityNumber`:
+**The backup job emits OTel logs directly.** Because it skipped a logging library, nothing filled in the number for it. With the [OpenTelemetry JS SDK](https://opentelemetry.io/docs/languages/js/), the fix is to add `severityNumber`.
 
 ```js
 import { logs, SeverityNumber } from "@opentelemetry/api-logs";
@@ -77,36 +75,36 @@ logger.emit({
 
 **The mailer writes plain text to a file.** To the log shipper, `ERROR` is just the first word of a string. If you're collecting logs from files with the OpenTelemetry Collector, you have to [configure a severity parser](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/pkg/stanza/docs/types/severity.md) so it knows where to look.
 
-Plain `console.log` and `console.error` on a server have the exact same problem and usually land at `0`. In your own services, using a leveled logger like Pino or Python's `logging` with its OTel integration saves you from dealing with any of this.
+The same thing can happen with `console.log` and `console.error` if you collect the output as plain text. A leveled logger like Pino or Python's `logging` with its OTel integration can fill in the number for you.
 
-## What counts as an error
+## What counts as an error?
 
-Instrumentation handles the numbers, but you still decide which level to log at. A simple way to pick is to ask who got hurt:
+Instrumentation handles the numbers, but you still decide which level to log at. I like to ask, **who got hurt?**
 
 - **Nobody → WARN.** A request failed, a retry succeeded, and the user never noticed.
 - **A user → ERROR.** Someone's payment failed, even if everyone else's worked fine.
 - **The app itself → FATAL.** The process can't reach its database and has to shut down.
 
-If your app was right to reject something, like an invalid coupon code, keep it at `WARN` or `INFO` rather than `ERROR`.
+Of course, if last night's backup failed, I'd log an `ERROR` even if nobody's noticed yet. I'd rather find out now than the day I need to restore it.
+
+If your app was right to reject something, like an invalid coupon code, `INFO` or `WARN` is usually enough.
 
 ## The same filter on real logs
 
-Here's what the same filter looks like on 1,902 real logs from our demo store (which intentionally fails a lot) on Traceway's [Logs page](https://docs.tracewayapp.com/learn/logs):
+Our demo store fails a lot on purpose. Here are 1,902 of its logs on Traceway's [Logs page](https://docs.tracewayapp.com/learn/logs).
 
 ![The Logs page of the demo store over about 12 minutes: 1,902 logs, of which 120 errors, 963 warnings and 819 info lines. The level picker says Any level.](/blog/why-error-is-17/logs-page.webp)
 
-Switching the level picker to `ERROR+` (`>= 17`) drops everything down to the 120 errors:
+Switching the level picker to `ERROR+` (`>= 17`) leaves 120 errors.
 
 ![The same page with the level picker set to ERROR+: 120 logs, all of them errors.](/blog/why-error-is-17/logs-errors.webp)
 
-Notice how many of those say "checkout attempted with empty cart". By the rule above, that should really be a warning, since the store was right to block it. A severity filter can only be as accurate as the levels your code emits.
+Notice how many of those say “checkout attempted with empty cart”?
 
-You can also turn that same filter into an alert when errors start spiking. Here's [how to set that up in Traceway](https://docs.tracewayapp.com/learn/slos#promql-and-logql-objectives).
+Apparently, we should take our own advice.
 
-## When to filter by number
+The store was right to block the checkout. I'd log that at `INFO`. What I'd like to know is how someone with an empty cart got as far as the checkout button.
 
-Whenever logs from more than one language or library share a stream, filter on `severity_number`. If everything comes from one logger, text works fine too, as long as you remember to include levels above `ERROR` like `FATAL`.
-
-Just keep in mind that `severity_number` can't fix missing metadata or bad log levels. Check your `0`s occasionally so silent failures don't slip through, and be deliberate about what you mark as an error.
+Whenever logs from different services end up in one place, filter by `severity_number`. And every once in a while, check your `0`s. You might be surprised by what's hiding in there.
 
 If you have any questions or want to leave feedback, you can always email me at [jovan@tracewayapp.com](mailto:jovan@tracewayapp.com).

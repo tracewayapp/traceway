@@ -6,35 +6,42 @@ mod schema;
 pub(super) mod stdio;
 mod tools;
 
-use super::*;
-use catalog::Edition;
-use message::{Error, Message, Outcome, Payload, Reply, params, result};
-use plan::field;
-use reqwest::blocking::Client;
-use serde::Deserialize;
-use std::{
-    borrow::Cow,
-    io::{BufRead, Write},
-    time::Duration,
+use crate::{
+    VERSION,
+    api::{Api, Body, Instance, Method, Query},
+    commands::sre,
+    edition::Edition,
+    error::{Failure, Hint, Kind, Result, usage},
+    plan::field,
 };
+use message::{Error, Message, Outcome, Payload, Reply, params, result};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::borrow::Cow;
 
 /// The revisions of MCP this server speaks, newest first.
 pub const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-enum Access {
-    Profile(Box<Session>),
-    Bearer {
-        client: Client,
-        endpoint: String,
-        token: String,
-    },
+/// An instance, asked with a token that nothing renews.
+struct Bearer {
+    instance: Instance,
+    token: String,
+}
+
+impl Api for Bearer {
+    fn send(&mut self, method: Method, path: &str, query: Query, body: Body) -> Result {
+        self.instance.send(&self.token, method, path, query, &body)
+    }
 }
 
 pub struct Server {
-    access: Access,
+    api: Box<dyn Api + Send>,
+    /// The address of the instance as its users know it.
     base: String,
+    /// The project of the calls that name none, or nothing.
     project: String,
-    write: bool,
+    edition: Edition,
+    /// What to do about a token that the instance no longer takes.
     auth_hint: String,
     /// The version of this program, as `initialize` reports it.
     version: &'static str,
@@ -72,20 +79,16 @@ impl Server {
         token: String,
         project: String,
         write: bool,
-    ) -> std::result::Result<Self, reqwest::Error> {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(40))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+    ) -> reqwest::Result<Self> {
+        let instance = Instance::new(&endpoint)?;
         Ok(Self {
-            access: Access::Bearer {
-                client,
-                endpoint,
-                token,
-            },
+            api: Box::new(Bearer { instance, token }),
             base,
             project,
-            write,
+            edition: match write {
+                true => Edition::Write,
+                false => Edition::Read,
+            },
             auth_hint: "the access token was rejected; re-authenticate this MCP connection from your client (OAuth clients refresh automatically; PAT setups need a new token)".into(),
             version: VERSION,
             protocol: None,
@@ -156,7 +159,7 @@ impl Server {
                 format!("{method:?} is invalid before the session is initialized"),
             ));
         }
-        let edition = self.edition();
+        let texts = self.texts();
         match method {
             "initialize" => self.initialize(params(&message.params)?),
             "ping" | "logging/setLevel" => result(&json!({})),
@@ -171,20 +174,20 @@ impl Server {
                         "invalid cursor: {method} answers everything in one page"
                     )));
                 }
-                Ok(Cow::Borrowed(&edition.lists[method]))
+                Ok(Cow::Borrowed(&texts.lists[method]))
             }
             "tools/call" => self.call(params(&message.params)?),
-            "prompts/get" => prompt(edition, params(&message.params)?),
+            "prompts/get" => prompt(texts, params(&message.params)?),
             "skills/get" => {
                 let Resource { uri } = params(&message.params)?;
-                let skill = edition.skills.get(&uri);
+                let skill = texts.skills.get(&uri);
                 let skill =
                     skill.ok_or_else(|| Error::params(format!("no skill is served at {uri:?}")))?;
                 Ok(Cow::Borrowed(&skill.0))
             }
             "resources/read" => {
                 let Resource { uri } = params(&message.params)?;
-                let document = edition
+                let document = texts
                     .documents
                     .get(&uri)
                     .ok_or_else(|| Error::params("resource not found").with(json!({"uri": uri})))?;
@@ -194,8 +197,8 @@ impl Server {
         }
     }
 
-    fn edition(&self) -> &'static Edition {
-        catalog::edition(self.write, sre::is_cloud(&self.base))
+    fn texts(&self) -> &'static catalog::Edition {
+        catalog::edition(self.edition.can_write(), sre::is_cloud(&self.base))
     }
 
     fn initialize(&mut self, asked: Initialize) -> Outcome {
@@ -210,7 +213,7 @@ impl Server {
             .find(|version| *version == asked.protocol_version)
             .unwrap_or(VERSIONS[0]);
         self.protocol = Some(protocol);
-        let mut hello = self.edition().initialize.clone();
+        let mut hello = self.texts().initialize.clone();
         hello["protocolVersion"] = json!(protocol);
         hello["serverInfo"]["version"] = json!(self.version);
         let written_for = if sre::is_cloud(&self.base) {
@@ -225,7 +228,7 @@ impl Server {
 
     /// Runs a tool. What goes wrong inside it is a result too, for the model to read.
     fn call(&mut self, call: Named) -> Outcome {
-        let tools = &self.edition().tools;
+        let tools = &self.texts().tools;
         let tool = tools
             .iter()
             .find(|tool| tool.name == call.name)
@@ -247,40 +250,23 @@ impl Server {
     }
 
     fn explain(&self, failure: &Failure) -> String {
-        let (kind, hint) = match failure.kind {
-            "usage_error" => ("invalid_argument", ""),
-            "token_expired" => (failure.kind, self.auth_hint.as_str()),
-            "connection_failed" => (failure.kind, failure.hint.as_str()),
-            kind => (kind, ""),
-        };
-        let mut text = format!("error={kind}: {}", failure.message);
-        if !hint.is_empty() {
-            text += &format!(". Hint: {hint}");
-        }
-        text
-    }
-
-    fn request(
-        &mut self,
-        method: &str,
-        path: &str,
-        params: &[(&str, &str)],
-        body: Option<Value>,
-    ) -> Result {
-        match &mut self.access {
-            Access::Profile(s) => s.method(method, path, params, body),
-            Access::Bearer {
-                client,
-                endpoint,
-                token,
-            } => session::send_method(client, endpoint, path, token, params, body.as_ref(), method),
+        let Failure { kind, message, .. } = failure;
+        match (kind, &failure.hint) {
+            (Kind::Usage, _) => format!("error=invalid_argument: {message}"),
+            (Kind::TokenExpired, _) => {
+                format!("error={kind}: {message}. Hint: {}", self.auth_hint)
+            }
+            (Kind::ConnectionFailed, Hint::Say(hint)) => {
+                format!("error={kind}: {message}. Hint: {hint}")
+            }
+            _ => format!("error={kind}: {message}"),
         }
     }
 }
 
 /// Fills in the one argument each prompt takes.
-fn prompt(edition: &Edition, asked: Named) -> Outcome {
-    let prompt = edition
+fn prompt(texts: &catalog::Edition, asked: Named) -> Outcome {
+    let prompt = texts
         .prompts
         .iter()
         .find(|prompt| prompt.name == asked.name)

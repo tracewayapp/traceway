@@ -1,6 +1,7 @@
 //! The records the server keeps and answers with. They know neither HTTP nor SQL.
 
 pub mod attribute_filter;
+pub mod filter;
 pub mod issue;
 pub mod name;
 pub mod organization;

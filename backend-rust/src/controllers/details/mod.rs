@@ -19,10 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
-    controllers::{
-        ai,
-        filters::{Listing, Source, Suggest},
-    },
+    controllers::{ai, filters::suggestions},
     db::telemetry::{self, params_from_iter},
     error::{Result, err, validation},
     middleware::{
@@ -31,13 +28,16 @@ use crate::{
     },
     models::{
         attribute_filter::AttributeFilter,
+        filter::{Listing, Suggest},
         page::{Page, Paginated},
         project::Project,
         run::Kind,
         span::Graph,
     },
     monitoring,
-    repositories::telemetry::{attributes, scope::Scope, span_graph::Graphs, spans::Lookup},
+    repositories::telemetry::{
+        attributes, scope::Scope, span_graph::Graphs, spans::Lookup, suggestions::Source,
+    },
     time::{date, display_date, stamp},
 };
 use stats::Stats;
@@ -271,12 +271,12 @@ fn endpoint_requests(
         list.pagination.check()?;
         let scope = list.named_scope(&project, Kind::Endpoint, &name);
         let source = Source {
-            from: &scope.from,
+            from: scope.from,
             args: scope.args,
             fields: &[],
             attributes: &[(ATTRIBUTES, "")],
         };
-        let suggestions = suggest.read(&app, (list.from_date, list.to_date), source)?;
+        let suggestions = suggestions(&app, suggest, (list.from_date, list.to_date), source)?;
         return Ok(Json(Listing::Suggestions(suggestions)));
     }
     let loading = monitoring::span("loading endpoint instances");

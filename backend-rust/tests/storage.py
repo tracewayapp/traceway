@@ -3,7 +3,6 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import secrets
-import socket
 import subprocess
 import sys
 import tempfile
@@ -45,15 +44,14 @@ def databases():
                 for _ in range(300):
                     if server.poll() is not None:
                         raise RuntimeError((path/"ch.log").read_text()[-2000:])
-                    try:
-                        with socket.create_connection(("127.0.0.1", int(ch)), timeout=.5):
-                            break
-                    except OSError:
-                        time.sleep(.05)
+                    # It may take a connection and drop it before it answers.
+                    created = subprocess.run(["clickhouse", "client", "--host", "127.0.0.1", "--port", ch, "--password", password,
+                        "--query", "CREATE DATABASE IF NOT EXISTS traceway_test"], cwd=d, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if created.returncode == 0:
+                        break
+                    time.sleep(.05)
                 else:
-                    raise TimeoutError("ClickHouse failed to listen")
-                run("clickhouse", "client", "--host", "127.0.0.1", "--port", ch, "--password", password,
-                    "--query", "CREATE DATABASE traceway_test")
+                    raise TimeoutError("ClickHouse failed to start")
                 yield dict(DB_TYPE="postgres", POSTGRES_HOST="127.0.0.1", POSTGRES_PORT=pg,
                            POSTGRES_USERNAME="traceway", POSTGRES_PASSWORD=password,
                            POSTGRES_DATABASE="postgres", POSTGRES_SSLMODE="disable",

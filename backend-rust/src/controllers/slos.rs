@@ -25,7 +25,7 @@ use crate::{
     models::{
         project::Project,
         sli::Sli,
-        slo::{Settings, Slo, align, instant, sum},
+        slo::{Count, Settings, Slices, Slo, align, instant, sum},
     },
     monitoring,
     notifications::rules::edit,
@@ -238,12 +238,21 @@ fn delete(
     Ok(Json(json!({"deleted": true})))
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PreviewRequest {
+    #[serde(flatten)]
+    definition: Definition,
+    /// Also answer the counts of each hour that has any.
+    hourly: bool,
+}
+
 fn preview(
     State(app): State<Arc<App>>,
     project: Project,
-    Body(definition): Body<Definition>,
+    Body(request): Body<PreviewRequest>,
 ) -> Result<Json<Value>> {
-    let (sli, minutes) = definition.checked()?;
+    let (sli, minutes) = request.definition.checked()?;
     let step = minutes * 60;
     let to = align(Utc::now().timestamp(), step);
     let from = to - slo::DAY;
@@ -262,13 +271,17 @@ fn preview(
         _ => error,
     })?;
     let sum = sum(&slices, from);
-    Ok(Json(json!({
+    let mut answer = json!({
         "from": instant(from),
         "to": instant(to),
         "good": sum.good,
         "total": sum.total,
         "sli": sum.ratio().map(|ratio| 100. * ratio),
-    })))
+    });
+    if request.hourly {
+        answer["hourly"] = points(by_hour(&slices));
+    }
+    Ok(Json(answer))
 }
 
 #[derive(Default, Deserialize)]
@@ -302,9 +315,20 @@ fn series(
         minutes => minutes.min(1440),
     };
     let step = 60 * asked.max(((to - from) as u64).div_ceil(60 * MOST_POINTS as u64) as i64);
-    let points: Vec<_> = slo_buckets::read(&*app.view(None)?, (&project.id, id), (from, to), step)?
-        .into_iter()
-        .map(|(at, count)| json!({"bucket": instant(at), "good": count.good, "total": count.total}))
-        .collect();
-    Ok(Json(json!({"buckets": points})))
+    let buckets = slo_buckets::read(&*app.view(None)?, (&project.id, id), (from, to), step)?;
+    Ok(Json(json!({"buckets": points(buckets)})))
+}
+
+fn points(counts: impl IntoIterator<Item = (i64, Count)>) -> Value {
+    let point = |(at, count): (i64, Count)| json!({"bucket": instant(at), "good": count.good, "total": count.total});
+    counts.into_iter().map(point).collect()
+}
+
+/// The counts of each hour, without those that have none.
+fn by_hour(slices: &Slices) -> Slices {
+    let mut hours = Slices::new();
+    for (at, count) in slices.iter().filter(|(_, count)| count.total > 0) {
+        *hours.entry(align(*at, 3600)).or_default() += *count;
+    }
+    hours
 }

@@ -1,7 +1,7 @@
 import time
 import unittest
 from native import frame
-from server import fresh, WINDOW
+from server import fresh, iso, WINDOW
 
 
 class Objectives(unittest.TestCase):
@@ -24,6 +24,7 @@ class Objectives(unittest.TestCase):
                 result = request("POST","/preview",dict(sliKind=kind,sliConfig=cfg,bucketMinutes=5))
                 self.assertEqual((result["good"],result["total"]),(good,total))
                 self.assertEqual(result["sli"],100*good/total if total else None)
+                self.assertNotIn("hourly",result)
         data = dict(name=" API ",windowDays=7,sliKind="endpoint",sliConfig=dict(good="availability"),targetPercent=95)
         for update in [dict(name=""),dict(windowDays=99),dict(targetPercent=100),
                        dict(sliKind="monitor",sliConfig=dict(checkIds=[99])),
@@ -53,6 +54,22 @@ class Objectives(unittest.TestCase):
         self.assertEqual(request("DELETE",path),{"deleted":True})
         request("GET",path,status=404)
         self.assertEqual(request("GET")["slos"],[])
+
+    def test_preview_by_hour(self):
+        c = self.enterContext(fresh())
+        c.register()
+        hour = int(time.time())//3600*3600-7200
+        data = frame()
+        data["collectionFrames"] = [dict(metrics=[dict(name="queue.depth",value=1,recordedAt=iso(at),tags={})
+                                                  for at in (hour-3600,hour+300,hour+3000)])]
+        c.call("POST","report",data,token=c.ingest)
+        body = dict(sliKind="metric",bucketMinutes=5,hourly=True,
+                    sliConfig=dict(metricName="queue.depth",aggregation="avg",operator="lt",threshold=5))
+        result = c.call("POST","slos/preview",body,scoped=True)
+        self.assertEqual([(b["bucket"],b["good"],b["total"]) for b in result["hourly"]],
+                         [(iso(hour-3600),1,1),(iso(hour),2,2)])
+        body["sliConfig"]["metricName"] = "nothing"
+        self.assertEqual(c.call("POST","slos/preview",body,scoped=True)["hourly"],[])
 
     def test_keys(self):
         c = self.enterContext(fresh())

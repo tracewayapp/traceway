@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
 
+use super::store::project_snapshots::SERVER_NAME;
 use crate::{
     db::telemetry,
     error::Result,
@@ -16,6 +17,17 @@ use crate::{
 const METRICS: &str = "'cpu.used_pcnt','mem.total','mem.used','system.cpu.utilization',
     'system.memory.utilization','system.filesystem.utilization','system.network.io'";
 const WINDOW: Duration = Duration::minutes(30);
+
+/// Whether a server reported since then.
+pub fn any_since(db: &telemetry::Connection, project: &str, since: DateTime<Utc>) -> Result<bool> {
+    let sql = format!(
+        "SELECT count(*) FROM (SELECT 1 FROM metric_points
+            WHERE project_id=? AND name IN ('system.cpu.utilization','cpu.used_pcnt') AND recorded_at>=?
+                AND {SERVER_NAME}<>'' LIMIT 1) found"
+    );
+    let found: i64 = db.query_row(&sql, [project.to_owned(), stamp(since)], |row| row.get(0))?;
+    Ok(found > 0)
+}
 
 /// The servers by their names, as of the last half hour.
 pub fn hosts(

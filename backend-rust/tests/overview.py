@@ -68,7 +68,7 @@ class Overview(unittest.TestCase):
         data["collectionFrames"][0]["metrics"].append(dict(name="cpu.used_pcnt",value=5,recordedAt=iso(AT)))
         c.call("POST","report",data,token=c.ingest)
         servers = c.call("GET",root+"overview/servers")
-        self.assertEqual(keys(servers),fields("partial,refreshedAt,servers"))
+        self.assertEqual(keys(servers),fields("partial,refreshedAt,servers,hadServers"))
         self.assertEqual(keys(servers["servers"][0]),fields("serverName,projectId,projectName,cpuPct,memoryPct,diskPct,"
             "networkRxBps,networkTxBps,lastReportedAt,trend,telemetrySource,dashboardId,hostName,hostId,hostArch,"
             "osType,osDescription,cloudProvider,cloudRegion,k8sClusterName,k8sNodeName"))
@@ -119,6 +119,18 @@ class Organization(unittest.TestCase):
         busy, agent, _ = servers
         self.assertEqual([busy[k] for k in ("cpuPct","diskPct","networkRxBps","networkTxBps")],[25,40,110,20])
         self.assertEqual((agent["cpuPct"],agent["telemetrySource"]),(100,"sdk"))
+
+    def test_servers_are_remembered(self):
+        """The page keeps its list of servers for a week after the last report."""
+        now, day = int(time.time()), 86400
+        read = lambda: (lambda answer: (len(answer["servers"]),answer["hadServers"]))(self.c.call("GET",self.root+"servers"))
+        self.assertEqual(read(),(0,False))
+        for name, ago, expected in (("queue.depth",60,(0,False)),("cpu.used_pcnt",8*day,(0,False)),
+                                    ("cpu.used_pcnt",6*day,(0,True)),("cpu.used_pcnt",60,(1,True))):
+            self.c.call("POST","otel/v1/metrics",dict(resourceMetrics=[dict(
+                scopeMetrics=[dict(metrics=[gauge(name,[(now-ago,40.,{})])])],
+                resource=dict(attributes=[dict(key="service.name",value=dict(stringValue="web"))]))]),token=self.c.ingest)
+            self.assertEqual(read(),expected,(name,ago))
 
     def test_issues(self):
         """Without an order, or with one the list does not know, the issue seen last comes first."""

@@ -4,29 +4,27 @@ use std::{
     env,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicI64, AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
 
-use chrono::Utc;
-use rusqlite::params;
+use chrono::{TimeDelta, Utc};
 use serde_json::{Value, json};
 
-#[cfg(feature = "pgch")]
-use super::shards;
-use super::{
-    Slo, buckets,
-    count::{self, Slices, Window, align, instant},
-    sli::Sli,
-};
+use super::{count::Window, shards};
 use crate::{
-    Row,
     app::App,
+    db::dialect::SHARED,
     error::{Error, Result, err, internal},
+    models::{
+        sli::Sli,
+        slo::{self, Numbers, Objective, Progress, Slices, Slo, align, seconds},
+    },
     monitoring,
-    time::{date, display_date, now, stamp},
+    repositories::{telemetry::slo_buckets, transactional::slos},
+    time::now,
     unwind::{Lock, tick},
 };
 
@@ -37,36 +35,9 @@ const CHUNK: i64 = 6 * HOUR;
 /// What reading older history may take of one tick, for all objectives together.
 const BACKFILL: Duration = Duration::from_secs(5);
 
-/// An objective as the worker reads it.
-struct Objective {
-    slo: Slo,
-    /// Slices before the newest ones that no pass has read yet.
-    gap: Option<(i64, i64)>,
-}
-
-impl Objective {
-    fn read(row: &Row) -> rusqlite::Result<Self> {
-        let time = |column: &str| {
-            row.get::<_, Option<String>>(column)
-                .map(|at| seconds(&at.map(display_date)))
-        };
-        Ok(Self {
-            slo: Slo::read(row)?,
-            gap: time("gap_from")?.zip(time("gap_to")?),
-        })
-    }
-
-    /// A timed-out objective keeps its old numbers, and resumes where it stopped on the next tick.
-    fn late(&self, timeout: Duration) -> Error {
-        err(
-            504,
-            &format!("SLO {} timed out after {timeout:?}", self.slo.id),
-        )
-    }
-}
-
-fn seconds(time: &Option<String>) -> Option<i64> {
-    date(time.as_deref()?).ok().map(|time| time.timestamp())
+/// A timed-out objective keeps its old numbers, and resumes where it stopped on the next tick.
+fn late(slo: &Slo, timeout: Duration) -> Error {
+    err(504, &format!("SLO {} timed out after {timeout:?}", slo.id))
 }
 
 /// What one pass over an objective took.
@@ -151,7 +122,7 @@ impl Run<'_> {
         let started = Instant::now();
         if slo.last_bucket_at.is_none() {
             // The slices of an earlier definition.
-            buckets::clear(self.app, &slo.project_id, slo.id)?;
+            slo_buckets::clear(&*self.app.store()?, &slo.project_id, slo.id)?;
         }
         let fresh = self.count(started + self.timeout)?;
         let mut pass = Pass {
@@ -179,7 +150,7 @@ impl Run<'_> {
                 until: Some(until),
             }
             .count(self.app)
-            .map_err(|error| error.or_overdue(until, self.objective.late(self.timeout)))
+            .map_err(|error| error.or_overdue(until, late(&self.objective.slo, self.timeout)))
         };
 
         let mut start = align(self.to - DAY, self.step);
@@ -198,7 +169,7 @@ impl Run<'_> {
         for at in (start..self.to).step_by(CHUNK as usize) {
             slices.extend(read(at, self.to.min(at + CHUNK))?);
             if Instant::now() > until {
-                return Err(self.objective.late(self.timeout));
+                return Err(late(&self.objective.slo, self.timeout));
             }
         }
 
@@ -245,75 +216,52 @@ impl Run<'_> {
         let slo = &self.objective.slo;
         let key = (slo.project_id.as_str(), slo.id);
         let _publishing = self.app.slo_publish.guard();
-        #[cfg(feature = "pgch")]
-        if !shards::owns(self.app, slo.id)? {
+        if SHARED && !shards::owns(self.app, slo.id)? {
             return Ok(());
         }
-        let current = self
-            .app
-            .db()?
-            .prepare("SELECT 1 FROM slos WHERE id=? AND revision=? AND enabled=true")?
-            .exists(params![slo.id, slo.revision])?;
-        if !current {
+        if !slos::is_current(&*self.app.db()?, slo)? {
             return Ok(());
         }
         let started = Instant::now();
         let until = started + self.timeout;
         let window = (self.from, self.to);
-        let mut slices = buckets::read(self.app, key, window, self.step, Some(until))
-            .map_err(|error| error.or_overdue(until, self.objective.late(self.timeout)))?;
+        let mut slices = self
+            .app
+            .view(Some(until))
+            .and_then(|db| slo_buckets::read(&db, key, window, self.step))
+            .map_err(|error| error.or_overdue(until, late(&self.objective.slo, self.timeout)))?;
         pass.publishing = started.elapsed();
 
         let started = Instant::now();
-        buckets::write(self.app, key, &fresh.slices)?;
+        if !fresh.slices.is_empty() {
+            slo_buckets::write(&mut *self.app.store()?, key, &fresh.slices)?;
+        }
         pass.storing = started.elapsed();
 
         let started = Instant::now();
         slices.extend(&fresh.slices);
         let numbers = Numbers::new(slo.target_percent / 100., &slices, self.from, self.to);
-        let time = |at: i64| stamp(instant(at));
-        self.app.db()?.execute(
-            "UPDATE slos SET status=?,current_sli=?,budget_remaining=?,burn_rate_1h=?,burn_rate_6h=?,
-                computed_at=?,history_from=?,last_bucket_at=?,gap_from=?,gap_to=?
-            WHERE id=? AND revision=? AND enabled=true",
-            params![
-                numbers.status,
-                numbers.sli.map(|sli| 100. * sli),
-                numbers.budget_remaining,
-                numbers.burn_rate_1h,
-                numbers.burn_rate_6h,
-                now(),
-                time(fresh.history),
-                time(self.to),
-                fresh.gap.map(|gap| time(gap.0)),
-                fresh.gap.map(|gap| time(gap.1)),
-                slo.id,
-                slo.revision
-            ],
-        )?;
+        let progress = Progress {
+            history: fresh.history,
+            to: self.to,
+            gap: fresh.gap,
+        };
+        slos::publish(&*self.app.db()?, slo, &numbers, &progress, &now())?;
         pass.publishing += started.elapsed();
         pass.published = true;
         Ok(())
     }
 }
 
-struct Numbers {
-    status: &'static str,
-    sli: Option<f64>,
-    budget_remaining: Option<f64>,
-    burn_rate_1h: Option<f64>,
-    burn_rate_6h: Option<f64>,
-}
-
 impl Numbers {
     /// `target` is the share of events that have to be good.
     fn new(target: f64, slices: &Slices, from: i64, to: i64) -> Self {
-        let sli = count::sum(slices, from).ratio();
+        let sli = slo::sum(slices, from).ratio();
         let allowed = 1. - target;
         // How many times faster than allowed the last seconds spent the budget.
         let burn_rate = |seconds| {
             sli?;
-            let last = count::sum(slices, to - seconds);
+            let last = slo::sum(slices, to - seconds);
             Some((last.total - last.good) as f64 / last.total.max(1) as f64 / allowed)
         };
         Self {
@@ -379,21 +327,14 @@ fn millis(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.
 }
 
-fn objectives(app: &App) -> Result<Vec<Objective>> {
-    let objectives = app
-        .read()?
-        .prepare("SELECT * FROM slos WHERE enabled=true")?
-        .query_map([], Objective::read)?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(objectives)
-}
-
 fn refresh(app: &App, settings: &Settings) -> Result<bool> {
-    #[cfg(feature = "pgch")]
-    let owned = shards::claim(app, settings.interval)?;
-    let mut objectives = objectives(app)?;
-    #[cfg(feature = "pgch")]
-    {
+    let owned = if SHARED {
+        Some(shards::claim(app, settings.interval)?)
+    } else {
+        None
+    };
+    let mut objectives = slos::enabled(&*app.read()?)?;
+    if let Some(owned) = owned {
         app.health
             .slo_owned
             .store(owned.len() as u64, Ordering::Relaxed);
@@ -447,17 +388,28 @@ fn refresh(app: &App, settings: &Settings) -> Result<bool> {
     Ok(count > 0 || pruned)
 }
 
-#[cfg(feature = "pgch")]
-fn pruned(_: &App) -> bool {
-    false
-}
-
-#[cfg(not(feature = "pgch"))]
 fn pruned(app: &App) -> bool {
-    buckets::prune(app).unwrap_or_else(|error| {
+    prune(app).unwrap_or_else(|error| {
         monitoring::capture_error("failed to prune slo buckets", &error);
         false
     })
+}
+
+/// Deletes slices no objective can reach any more, once a day. ClickHouse does it by itself.
+fn prune(app: &App) -> Result<bool> {
+    const RETENTION_DAYS: i64 = 120;
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    if slo_buckets::EXPIRES {
+        return Ok(false);
+    }
+    let now = Utc::now();
+    if now.timestamp() - LAST.load(Ordering::Relaxed) < DAY {
+        return Ok(false);
+    }
+    let oldest = now - TimeDelta::days(RETENTION_DAYS);
+    slo_buckets::delete_before(&*app.store()?, oldest)?;
+    LAST.store(now.timestamp(), Ordering::Relaxed);
+    Ok(true)
 }
 
 fn report(app: &App, slo: &Slo, error: Option<&Error>) {
@@ -526,7 +478,7 @@ pub fn start(app: &Arc<App>, wakeups: Receiver<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::slo::count::Count;
+    use crate::models::slo::Count;
 
     #[test]
     fn settings_are_bounded() {

@@ -54,6 +54,8 @@ pub mod session_recording_reasons;
 pub mod session_recordings;
 pub mod session_timeline;
 pub mod sessions;
+pub mod slo_buckets;
+pub mod slo_counts;
 pub mod slow_endpoints;
 pub mod span_graph;
 pub mod span_scope;

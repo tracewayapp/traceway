@@ -8,9 +8,9 @@ use std::{
 
 use tokio::{runtime::Handle, task::JoinHandle};
 
-#[cfg(feature = "pgch")]
-use crate::slo;
-use crate::{app::App, client_metrics, error::Result, ext, monitoring, unwind};
+use crate::{
+    app::App, client_metrics, db::dialect::SHARED, error::Result, ext, monitoring, slo, unwind,
+};
 
 /// Stores the recordings and client metrics that wait, and hands SLO shards and claimed monitor runs
 /// back. Self-monitoring keeps exporting throughout, with a snapshot halfway, and shuts down last.
@@ -20,8 +20,9 @@ pub fn finish_work(app: &Arc<App>, deadline: Instant, recordings: Option<JoinHan
     work.start(finish_recordings(recordings));
     work.start(flush_metrics);
     work.start(|app| report("monitor handoff failed", app.executor.stop(app)));
-    #[cfg(feature = "pgch")]
-    work.start(|app| report("SLO handoff failed", slo::shards::release(app)));
+    if SHARED {
+        work.start(|app| report("SLO handoff failed", slo::shards::release(app)));
+    }
 
     let monitored = app.reporter.is_some();
     if monitored && !work.wait(left() / 2) {

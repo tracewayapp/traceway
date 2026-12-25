@@ -9,6 +9,9 @@ pub use crate::db::remote::params_from_iter;
 #[cfg(not(feature = "pgch"))]
 pub use rusqlite::params_from_iter;
 
+/// Whether several servers can share the main database. A SQLite file has one.
+pub const SHARED: bool = cfg!(feature = "pgch");
+
 /// Makes a read of a row wait for the transactions that change it. SQLite has a single writer anyway.
 pub const EDIT_LOCK: &str = if cfg!(feature = "pgch") {
     " FOR NO KEY UPDATE"

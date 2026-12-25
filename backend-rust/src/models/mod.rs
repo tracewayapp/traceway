@@ -46,6 +46,8 @@ pub mod session;
 pub mod session_recording;
 pub mod session_timeline;
 pub mod setup;
+pub mod sli;
+pub mod slo;
 pub mod span;
 pub mod span_filter;
 pub mod status_page;

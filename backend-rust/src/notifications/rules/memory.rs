@@ -11,9 +11,11 @@ use chrono::{DateTime, TimeDelta, Utc};
 use super::impact;
 use crate::{
     app::App,
-    db::telemetry,
     error::Result,
-    repositories::transactional::{notification_rules, outbox},
+    repositories::{
+        telemetry::fired_notifications,
+        transactional::{notification_rules, outbox},
+    },
     time::{date, display_date},
     unwind::Lock,
 };
@@ -86,13 +88,7 @@ impl Memory {
                 *last = (*last).max(at);
             }
         };
-        app.view(None)?
-            .prepare(
-                "SELECT rule_id,max(fired_at) FROM fired_notifications
-                WHERE status='sent' GROUP BY rule_id",
-            )?
-            .query_map(telemetry::params![], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<telemetry::Result<Vec<(i64, String)>>>()?
+        fired_notifications::last_sent(&*app.view(None)?)?
             .into_iter()
             .for_each(|(rule, at)| note(rule, at));
         let db = app.read()?;

@@ -7,13 +7,11 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::params;
-
 use crate::{
     app::App,
     error::Result,
     monitoring,
-    time::now,
+    repositories::transactional::metric_registry,
     unwind::{Lock, tick},
 };
 
@@ -125,10 +123,7 @@ impl Registry {
         let mut db = app.db()?;
         let transaction = db.transaction()?;
         for ((project, name), (kind, unit)) in names {
-            transaction.execute(
-                "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
-                params![project, name, kind, unit, now()],
-            )?;
+            metric_registry::add(&transaction, project, name, kind, unit)?;
         }
         transaction.commit()?;
         drop(db);

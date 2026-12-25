@@ -12,19 +12,20 @@ use super::{
     span::Span,
 };
 use crate::{
-    controllers::sessions,
-    db::telemetry::{Inserts, params},
+    db::telemetry::Inserts,
     error::Result,
-    ingest::exceptions::source,
     notifications,
+    repositories::telemetry::{
+        endpoints::{self, NewRequest},
+        issues::{self, NewOccurrence},
+        metric_points,
+        sessions::{self, NewSession},
+        tasks::{self, NewRun},
+    },
     services::fingerprint,
     symbols,
     time::stamp,
 };
-
-const TASK: &str = "id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name";
-const ENDPOINT: &str = "id,project_id,trace_id,span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream";
-const METRIC: &str = "project_id,name,value,tags,recorded_at";
 
 /// `SPAN_KIND_INTERNAL` and `SPAN_KIND_SERVER` of OpenTelemetry.
 const INTERNAL: i32 = 1;
@@ -70,23 +71,24 @@ impl Rows<'_, '_> {
         let trace = id.simple().to_string();
         let at = recorded(run.recorded_at);
         let attributes = json!(run.attributes);
+        let id_text = id.to_string();
         if run.is_task {
-            self.inserts.add(
-                "tasks_v2",
-                TASK,
-                params![
-                    id.to_string(),
-                    self.project,
-                    trace,
-                    trace,
-                    run.endpoint,
-                    run.duration,
-                    at,
-                    run.client_ip,
+            tasks::insert(
+                self.inserts,
+                NewRun {
+                    id: &id_text,
+                    project: self.project,
+                    trace: &trace,
+                    span: &trace,
+                    parent: None,
+                    task: &run.endpoint,
+                    duration: run.duration,
+                    recorded_at: &at,
+                    client_ip: &run.client_ip,
                     attributes,
-                    self.version,
-                    self.server
-                ],
+                    version: self.version,
+                    server: self.server,
+                },
             )?;
         } else {
             // Scanners ask for any number of paths that do not exist.
@@ -95,25 +97,25 @@ impl Rows<'_, '_> {
                 _ => &run.endpoint,
             };
             let stream = run.attributes.get("traceway.is_stream");
-            self.inserts.add(
-                "endpoints_v2",
-                ENDPOINT,
-                params![
-                    id.to_string(),
-                    self.project,
-                    trace,
-                    trace,
+            endpoints::insert(
+                self.inserts,
+                NewRequest {
+                    id: &id_text,
+                    project: self.project,
+                    trace: &trace,
+                    span: &trace,
+                    parent: None,
                     endpoint,
-                    run.duration,
-                    at,
-                    run.status_code.clamp(0, i16::MAX.into()),
-                    run.body_size.clamp(0, i32::MAX.into()),
-                    run.client_ip,
+                    duration: run.duration,
+                    recorded_at: &at,
+                    status: run.status_code.clamp(0, i16::MAX.into()) as i16,
+                    body_size: run.body_size.clamp(0, i32::MAX.into()) as i32,
+                    client_ip: &run.client_ip,
                     attributes,
-                    self.version,
-                    self.server,
-                    stream.is_some_and(|stream| stream == "true")
-                ],
+                    version: self.version,
+                    server: self.server,
+                    is_stream: stream.is_some_and(|stream| stream == "true"),
+                },
             )?;
         }
         Span {
@@ -160,7 +162,7 @@ impl Rows<'_, '_> {
             if client {
                 attrs.insert("traceway.sdk.generation".into(), "1".into());
             }
-            sessions::Session {
+            NewSession {
                 id: Uuid::parse_str(&session.id)
                     .unwrap_or_else(|_| Uuid::new_v4())
                     .to_string(),
@@ -189,28 +191,27 @@ impl Rows<'_, '_> {
             .stacks
             .resolve(self.project, exception.stack_trace, &exception.debug_ids);
         let hash = fingerprint::hash(&stack, exception.is_message);
-        self.inserts.add(
-            "exceptions_v2",
-            source::EXCEPTION,
-            params![
-                key.to_string(),
-                self.project,
-                trace,
-                trace,
-                if exception.is_task {
+        issues::insert(
+            self.inserts,
+            NewOccurrence {
+                id: key.to_string(),
+                project: self.project,
+                trace: &trace,
+                span: &trace,
+                trace_type: if exception.is_task {
                     "task"
                 } else {
                     "endpoint"
                 },
-                hash,
-                stack,
-                recorded(exception.recorded_at),
-                json!(exception.attributes),
-                self.version,
-                self.server,
-                exception.is_message,
-                session.map(|id| id.to_string())
-            ],
+                hash: &hash,
+                stack: &stack,
+                recorded_at: recorded(exception.recorded_at),
+                attributes: json!(exception.attributes),
+                version: self.version,
+                server: self.server,
+                is_message: exception.is_message,
+                session: session.map(|id| id.to_string()),
+            },
         )?;
         self.events
             .add(hash, &stack, self.version, exception.is_message);
@@ -222,16 +223,13 @@ impl Rows<'_, '_> {
         if !self.server.is_empty() {
             tags.insert("server_name".into(), self.server.into());
         }
-        self.inserts.add(
-            "metric_points",
-            METRIC,
-            params![
-                self.project,
-                metric.name,
-                metric.value,
-                json!(tags),
-                recorded(metric.recorded_at)
-            ],
+        metric_points::insert(
+            self.inserts,
+            self.project,
+            &metric.name,
+            metric.value,
+            json!(tags),
+            recorded(metric.recorded_at),
         )?;
         Ok(())
     }

@@ -3,11 +3,10 @@
 mod detail;
 mod list;
 mod playback;
-mod store;
 mod timeline;
 mod visitor;
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use axum::{
     Router,
@@ -29,10 +28,8 @@ use crate::{
 };
 
 pub use playback::{Playback, clip};
-pub use store::{Batch, Session, save};
 
 type Time = DateTime<Utc>;
-type Attributes = BTreeMap<String, String>;
 
 /// The longest a session can last: the SDK's hour and some slack. Older SDKs kept uploading under
 /// the id of a session that had ended.

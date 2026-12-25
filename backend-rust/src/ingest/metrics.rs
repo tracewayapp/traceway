@@ -18,10 +18,11 @@ use super::{
 };
 use crate::{
     app::App,
-    db::telemetry::{Inserter, params},
+    db::telemetry,
     error::Result,
     histograms::{Batch, Cache, Sample},
     models::histogram::Histogram,
+    repositories::telemetry::metric_points,
     unwind::Lock,
 };
 
@@ -76,11 +77,10 @@ pub fn store(app: &App, project: &str, batch: ExportMetricsServiceRequest) -> Re
     let mut cache = app.histograms.guard();
     let transaction = db.transaction()?;
     let (points, mut histograms, names) = {
-        let columns = "project_id,name,value,tags,recorded_at";
         let mut rows = Rows {
             project,
             cache: &cache,
-            points: Inserter::new(&transaction, "metric_points", columns),
+            points: metric_points::Writer::new(&transaction),
             histograms: Batch::default(),
             names: Names::default(),
         };
@@ -95,10 +95,7 @@ pub fn store(app: &App, project: &str, batch: ExportMetricsServiceRequest) -> Re
     // before the write, which may take a while, and forgotten again if the write fails.
     let undo = histograms.commit(&mut cache);
     drop(cache);
-    #[cfg(feature = "pgch")]
-    let written = transaction.commit_in_order(&["metric_points", "metric_histograms"]);
-    #[cfg(not(feature = "pgch"))]
-    let written = transaction.commit();
+    let written = telemetry::commit_in_order(transaction, &["metric_points", "metric_histograms"]);
     if let Err(error) = written {
         undo.revert(&mut app.histograms.guard());
         return Err(error.into());
@@ -111,7 +108,7 @@ pub fn store(app: &App, project: &str, batch: ExportMetricsServiceRequest) -> Re
 struct Rows<'a, 'db> {
     project: &'a str,
     cache: &'a Cache,
-    points: Inserter<'db>,
+    points: metric_points::Writer<'db>,
     histograms: Batch,
     names: Names,
 }
@@ -195,14 +192,8 @@ impl Rows<'_, '_> {
     }
 
     fn point(&mut self, name: &str, value: f64, tags: &Tags, at: u64) -> Result<()> {
-        self.points.add(params![
-            self.project,
-            name,
-            value,
-            json!(tags),
-            otel_time(at)
-        ])?;
-        Ok(())
+        self.points
+            .add(self.project, name, value, json!(tags), otel_time(at))
     }
 
     /// Its average and its count are metrics of their own besides.

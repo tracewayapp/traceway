@@ -12,3 +12,11 @@ pub const SETTINGS: &str = "";
 /// The start of a span's database statement and its HTTP status.
 pub const PREVIEW: &str = r#"substr(coalesce(json_extract(span_attributes,'$."db.query.text"'),json_extract(span_attributes,'$."db.statement"'),''),1,240) AS statement_preview,
 substr(coalesce(nullif(json_extract(span_attributes,'$."http.response.status_code"'),''),json_extract(span_attributes,'$."http.status_code"'),''),1,8) AS http_status"#;
+
+/// One column to find the spans of a trace by, which only DuckDB has.
+pub fn trace_key(_: &str, _: &str) -> Option<String> {
+    None
+}
+
+/// Whether one insert takes the spans of only so many days.
+pub const LIMITS_DAYS: bool = false;

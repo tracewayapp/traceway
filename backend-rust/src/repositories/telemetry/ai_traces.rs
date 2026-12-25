@@ -1,6 +1,7 @@
 //! AI traces: one row per call of a model, by the name of their trace or one by one.
 
 use chrono::{DateTime, Duration, Utc};
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
@@ -240,4 +241,82 @@ pub fn read(row: &telemetry::Row) -> Result<Call> {
 pub fn names(column: &str) -> impl Iterator<Item = String> {
     let names = column.split(',').filter(|name| !name.is_empty());
     names.map(str::to_owned)
+}
+
+/// A call to store.
+pub struct NewCall<'a> {
+    pub id: &'a str,
+    pub project: &'a str,
+    pub trace: &'a str,
+    pub span: &'a str,
+    pub parent: &'a str,
+    pub recorded_at: &'a str,
+    pub duration: i64,
+    pub status_code: u8,
+    pub model: &'a str,
+    pub response_model: &'a str,
+    pub provider: &'a str,
+    pub operation: &'a str,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub total_tokens: i64,
+    pub cached_tokens: i64,
+    pub reasoning_tokens: i64,
+    pub input_cost: f64,
+    pub output_cost: f64,
+    pub total_cost: f64,
+    pub trace_name: &'a str,
+    pub user: &'a str,
+    pub finish_reason: &'a str,
+    pub server: &'a str,
+    pub version: &'a str,
+    pub storage_key: &'a str,
+    pub attributes: Value,
+    pub conversation: &'a str,
+    pub tool_calls: i64,
+    /// Separated by commas, as are the terms.
+    pub tool_names: &'a str,
+    pub flagged_terms: &'a str,
+}
+
+pub fn insert(rows: &telemetry::Inserts, call: NewCall) -> telemetry::Result<()> {
+    rows.add(
+        "ai_traces_v2",
+        "id,project_id,trace_id,span_id,parent_span_id,recorded_at,duration,status_code,model,response_model,provider,operation,input_tokens,output_tokens,total_tokens,cached_tokens,reasoning_tokens,input_cost,output_cost,total_cost,trace_name,user_id,finish_reason,server_name,app_version,storage_key,attributes,is_root,conversation_id,tool_call_count,tool_names,flagged,flagged_terms",
+        telemetry::params![
+            call.id,
+            call.project,
+            call.trace,
+            call.span,
+            call.parent,
+            call.recorded_at,
+            call.duration,
+            call.status_code,
+            call.model,
+            call.response_model,
+            call.provider,
+            call.operation,
+            call.input_tokens,
+            call.output_tokens,
+            call.total_tokens,
+            call.cached_tokens,
+            call.reasoning_tokens,
+            call.input_cost,
+            call.output_cost,
+            call.total_cost,
+            call.trace_name,
+            call.user,
+            call.finish_reason,
+            call.server,
+            call.version,
+            call.storage_key,
+            call.attributes,
+            call.parent.is_empty(),
+            call.conversation,
+            call.tool_calls,
+            call.tool_names,
+            !call.flagged_terms.is_empty(),
+            call.flagged_terms
+        ],
+    )
 }

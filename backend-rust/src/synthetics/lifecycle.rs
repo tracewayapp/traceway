@@ -6,10 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusqlite::params;
 use uuid::Uuid;
 
-use crate::{app::App, error::Result, time::now};
+use crate::{app::App, error::Result, repositories::transactional::check_runs};
 
 /// How long a shutdown waits for the probes that are under way.
 const GRACE: Duration = Duration::from_secs(2);
@@ -59,13 +58,7 @@ impl Executor {
         while self.running.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }
-        // The run keeps its owner until somebody else claims it, so a late result still counts.
-        app.db()?.execute(
-            "UPDATE check_runs SET status='queued',claimed_at=NULL
-            WHERE status='claimed' AND claimed_by=? AND expires_at>? AND expires_at>created_at
-            AND EXISTS(SELECT 1 FROM synthetic_checks WHERE id=check_runs.check_id AND enabled=true)",
-            params![self.owner, now()],
-        )?;
+        check_runs::hand_over(&*app.db()?, &self.owner)?;
         Ok(())
     }
 }

@@ -18,6 +18,7 @@ use crate::{
     Connection, Row,
     app::App,
     controllers::notification_channels,
+    db::dialect::{EDIT_LOCK, config_column},
     error::{Result, err, invalid, validation},
     json::same,
     middleware::{
@@ -25,8 +26,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::{self, Body, Raw},
     },
-    models::project::Project,
-    notifications::{EDIT_LOCK, Name, config_column},
+    models::{name::Name, project::Project},
     oncall,
     time::{display_date, now, stamp},
 };

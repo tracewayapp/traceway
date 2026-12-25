@@ -1,3 +1,4 @@
+pub mod dialect;
 #[cfg(not(feature = "pgch"))]
 pub mod embedded;
 pub mod peers;

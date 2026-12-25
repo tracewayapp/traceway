@@ -76,3 +76,22 @@ pub fn bucket_of(column: &str, step: i64) -> String {
         format!("({seconds}-(({seconds}%{step}+{step})%{step}))")
     }
 }
+
+/// How many rows pass `test`.
+pub fn tally(test: &str) -> String {
+    format!("CAST(sum(CASE WHEN {test} THEN 1 ELSE 0 END) AS BIGINT)")
+}
+
+/// Whether the store computes quantiles.
+pub const QUANTILES: bool = cfg!(any(feature = "duckdb", feature = "pgch"));
+
+/// SQLite has no quantile function: it selects 0 here and `groups::runs` reads the durations.
+pub fn quantile(column: &str, q: f64) -> String {
+    if cfg!(feature = "pgch") {
+        format!("quantile({q})({column})")
+    } else if cfg!(feature = "duckdb") {
+        format!("quantile_cont({column},{q})")
+    } else {
+        "0".into()
+    }
+}

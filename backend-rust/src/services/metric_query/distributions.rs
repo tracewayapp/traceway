@@ -4,14 +4,12 @@ use std::collections::BTreeMap;
 
 use chrono::DateTime;
 
-use super::query::{Aggregation, MAX_GROUPS, Point, Reader, Series, Source};
+use super::{Aggregation, MAX_GROUPS, Point, Reader, Series, Source};
 use crate::{
     client_metrics,
     error::{Result, invalid, validation},
-};
-use crate::{
-    histograms,
-    histograms::{Histogram, Points},
+    models::histogram::{self, Histogram, Points},
+    repositories::telemetry::metric_histograms,
 };
 
 pub(super) fn read(
@@ -44,7 +42,7 @@ pub(super) fn read(
         _ => unit,
     };
     let step = reader.interval * 60;
-    let (groups, truncated_groups) = histograms::groups(
+    let (groups, truncated_groups) = metric_histograms::groups(
         reader.db,
         reader.project,
         &source.name,
@@ -54,7 +52,7 @@ pub(super) fn read(
         |dims| {
             reader.check_time()?;
             let mut filters = source.tag_filters.iter();
-            if !filters.all(|(key, value)| histograms::matches(dims, key, value)) {
+            if !filters.all(|(key, value)| histogram::matches(dims, key, value)) {
                 return Ok(None);
             }
             if source.group_by.is_empty() {
@@ -77,7 +75,7 @@ pub(super) fn read(
             }]
         } else {
             let (from, to) = (reader.from.timestamp(), reader.to.timestamp());
-            let points = histograms::spread(points, step, from, to).into_iter();
+            let points = histogram::spread(points, step, from, to).into_iter();
             let points = points.map(|(at, h)| {
                 Ok(Point {
                     timestamp: DateTime::from_timestamp(at, 0).ok_or_else(invalid)?,

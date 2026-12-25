@@ -9,7 +9,7 @@ use crate::{
     app::App,
     db::telemetry::{self, Inserter, epoch, params},
     error::{Result, internal, invalid},
-    histograms::Histogram,
+    models::histogram::Histogram,
     time::stamp,
 };
 

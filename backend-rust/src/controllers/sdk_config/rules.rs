@@ -8,74 +8,32 @@ use axum::{
     http::StatusCode,
 };
 use chrono::{SecondsFormat, Utc};
-use rusqlite::params;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{check, conditions::Conditions, heartbeat, lock, settings::Settings};
 use crate::{
-    Connection, Row,
+    Connection,
     app::App,
     db::peers::changed,
     error::{Error, Result, err, validation},
     middleware::{auth::Identity, extract::Body},
-    models::project::Project,
-    time::{date, display_date},
+    models::{
+        project::Project,
+        sdk_config::{Rule, RuleFields},
+    },
+    repositories::transactional::{projects, sdk_config},
+    sdk::{check, conditions::Conditions, heartbeat, settings::Settings},
+    time::date,
 };
 
 const MAX_RULES: usize = 50;
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Rule {
-    pub id: i64,
-    project_id: String,
-    pub name: String,
-    position: i64,
-    pub enabled: bool,
-    pub conditions: Value,
-    pub settings: Value,
-    created_by: Option<i64>,
-    created_at: String,
-    updated_at: String,
-}
-
-impl Rule {
-    fn read(row: &Row) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: row.get("id")?,
-            project_id: row.get("project_id")?,
-            name: row.get("name")?,
-            position: row.get("position")?,
-            enabled: row.get("enabled")?,
-            conditions: row.get("conditions")?,
-            settings: row.get("settings")?,
-            created_by: row.get("created_by")?,
-            created_at: display_date(row.get("created_at")?),
-            updated_at: display_date(row.get("updated_at")?),
-        })
-    }
-
-    /// The rules of a project in the order they apply, a later one over an earlier one.
-    pub fn of(db: &Connection, project: &str) -> Result<Vec<Self>> {
-        let rules = db
-            .prepare(
-                "SELECT id,project_id,name,position,enabled,conditions,
-                    settings,created_by,created_at,updated_at
-                FROM sdk_config_rules WHERE project_id=? ORDER BY position,id",
-            )?
-            .query_map([project], Self::read)?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(rules)
-    }
-
-    fn find(db: &Connection, project: &Project, id: i64) -> Result<Self> {
-        let rules = Self::of(db, &project.id)?;
-        rules
-            .into_iter()
-            .find(|rule| rule.id == id)
-            .ok_or_else(missing)
-    }
+fn find(db: &Connection, project: &Project, id: i64) -> Result<Rule> {
+    let rules = sdk_config::rules(db, &project.id)?;
+    rules
+        .into_iter()
+        .find(|rule| rule.id == id)
+        .ok_or_else(missing)
 }
 
 fn missing() -> Error {
@@ -86,7 +44,7 @@ pub fn list(State(app): State<Arc<App>>, project: Project) -> Result<Json<Value>
     let db = app.read()?;
     check(&db, &project.id)?;
     Ok(Json(json!({
-        "data": Rule::of(&db, &project.id)?,
+        "data": sdk_config::rules(&db, &project.id)?,
         "heartbeatIntervalSeconds": heartbeat(),
     })))
 }
@@ -127,6 +85,17 @@ impl Input {
     }
 }
 
+impl Checked {
+    fn fields(&self, enabled: bool) -> RuleFields<'_> {
+        RuleFields {
+            name: &self.name,
+            enabled,
+            conditions: &self.conditions,
+            settings: &self.settings,
+        }
+    }
+}
+
 /// Microseconds, which PostgreSQL keeps whole: a client sends the time back to say what it changes.
 fn timestamp() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
@@ -142,31 +111,16 @@ pub fn create(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     check(&tx, &project.id)?;
-    lock(&tx, &project)?;
-    let rules = Rule::of(&tx, &project.id)?;
+    projects::lock(&tx, &project.id)?;
+    let rules = sdk_config::rules(&tx, &project.id)?;
     if rules.len() >= MAX_RULES {
         return Err(validation("a project can have at most 50 rules"));
     }
     let position = rules.last().map_or(0, |rule| rule.position + 1);
     let at = timestamp();
-    let id = tx.query_row(
-        "INSERT INTO sdk_config_rules(project_id,name,position,enabled,conditions,settings,
-            created_by,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
-        params![
-            project.id,
-            input.name,
-            position,
-            input.enabled.unwrap_or(true),
-            input.conditions,
-            input.settings,
-            user.id,
-            at,
-            at
-        ],
-        |row| row.get(0),
-    )?;
-    let rule = Rule::find(&tx, &project, id)?;
+    let fields = input.fields(input.enabled.unwrap_or(true));
+    let id = sdk_config::insert_rule(&tx, &project.id, &fields, position, user.id, &at)?;
+    let rule = find(&tx, &project, id)?;
     changed(&tx, "sdk_config_changed", &project.id)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(rule)))
@@ -184,8 +138,8 @@ pub fn update(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     check(&tx, &project.id)?;
-    lock(&tx, &project)?;
-    let old = Rule::find(&tx, &project, id)?;
+    projects::lock(&tx, &project.id)?;
+    let old = find(&tx, &project, id)?;
     if expected.is_empty() && user.kind != "session" {
         return Err(validation(
             "expectedUpdatedAt is required for agent updates; use updatedAt from the rule list",
@@ -201,20 +155,9 @@ pub fn update(
             ));
         }
     }
-    tx.execute(
-        "UPDATE sdk_config_rules SET name=?,enabled=?,conditions=?,settings=?,updated_at=?
-        WHERE id=? AND project_id=?",
-        params![
-            input.name,
-            input.enabled.unwrap_or(old.enabled),
-            input.conditions,
-            input.settings,
-            timestamp(),
-            id,
-            project.id
-        ],
-    )?;
-    let rule = Rule::find(&tx, &project, id)?;
+    let fields = input.fields(input.enabled.unwrap_or(old.enabled));
+    sdk_config::update_rule(&tx, &project.id, id, &fields, &timestamp())?;
+    let rule = find(&tx, &project, id)?;
     changed(&tx, "sdk_config_changed", &project.id)?;
     tx.commit()?;
     Ok(Json(rule))
@@ -228,12 +171,8 @@ pub fn delete(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     check(&tx, &project.id)?;
-    lock(&tx, &project)?;
-    let deleted = tx.execute(
-        "DELETE FROM sdk_config_rules WHERE project_id=? AND id=?",
-        params![project.id, id],
-    )?;
-    if deleted == 0 {
+    projects::lock(&tx, &project.id)?;
+    if !sdk_config::delete_rule(&tx, &project.id, id)? {
         return Err(missing());
     }
     changed(&tx, "sdk_config_changed", &project.id)?;
@@ -255,8 +194,8 @@ pub fn reorder(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     check(&tx, &project.id)?;
-    lock(&tx, &project)?;
-    let rules = Rule::of(&tx, &project.id)?;
+    projects::lock(&tx, &project.id)?;
+    let rules = sdk_config::rules(&tx, &project.id)?;
     let known: HashSet<_> = rules.iter().map(|rule| rule.id).collect();
     if ids.len() != rules.len() || ids.iter().copied().collect::<HashSet<_>>() != known {
         return Err(validation(
@@ -264,10 +203,7 @@ pub fn reorder(
         ));
     }
     for (position, id) in ids.into_iter().enumerate() {
-        tx.execute(
-            "UPDATE sdk_config_rules SET position=? WHERE project_id=? AND id=?",
-            params![position as i64, project.id, id],
-        )?;
+        sdk_config::place_rule(&tx, &project.id, id, position as i64)?;
     }
     changed(&tx, "sdk_config_changed", &project.id)?;
     tx.commit()?;

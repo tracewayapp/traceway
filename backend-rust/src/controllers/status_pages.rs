@@ -10,24 +10,26 @@ use axum::{
 };
 use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
 use regex::Regex;
-use rusqlite::{OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
 
 use crate::{
-    Connection, Row,
+    Connection,
     app::App,
-    db::dialect::EDIT_LOCK,
     error::{Result, err, internal, validation},
     middleware::{
         auth::Identity,
         endpoint::{Role, allow},
         extract::{self, Body, Raw},
     },
-    models::name::Name,
+    models::{name::Name, status_page::StatusPage},
+    repositories::transactional::{
+        status_pages::{self, Settings},
+        synthetic_checks,
+    },
     storage,
-    time::{date, display_date, stamp},
+    time::{date, stamp},
 };
 
 const MAX_LOGO: usize = 1 << 20;
@@ -57,90 +59,45 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StatusPage {
-    pub id: i64,
-    pub organization_id: i64,
-    slug: String,
-    pub name: String,
-    is_public: bool,
-    pub check_ids: Value,
-    pub description: String,
-    pub logo_key: String,
-    custom_domain: String,
-    created_at: String,
-    updated_at: String,
+/// The page, or a 404.
+fn found(page: Option<StatusPage>) -> Result<StatusPage> {
+    page.ok_or_else(|| err(404, "Status page not found"))
 }
 
-impl StatusPage {
-    pub fn read(row: &Row) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: row.get("id")?,
-            organization_id: row.get("organization_id")?,
-            slug: row.get("slug")?,
-            name: row.get("name")?,
-            is_public: row.get("is_public")?,
-            check_ids: row.get("check_ids")?,
-            description: row.get("description")?,
-            logo_key: row.get("logo_key")?,
-            custom_domain: row.get("custom_domain")?,
-            created_at: display_date(row.get("created_at")?),
-            updated_at: display_date(row.get("updated_at")?),
-        })
-    }
+pub fn find(db: &Connection, org: i64, id: i64) -> Result<StatusPage> {
+    found(status_pages::find(db, org, id)?)
+}
 
-    pub fn find(db: &Connection, org: i64, id: i64) -> Result<Self> {
-        Self::select(db, org, id, "")
-    }
+fn lock(tx: &Connection, org: i64, id: i64) -> Result<StatusPage> {
+    found(status_pages::lock(tx, org, id)?)
+}
 
-    fn lock(tx: &Connection, org: i64, id: i64) -> Result<Self> {
-        Self::select(tx, org, id, EDIT_LOCK)
-    }
+/// The time to store with a change. Clients tell versions apart by it, so it always moves on.
+fn next_revision(page: &StatusPage) -> Result<String> {
+    let previous = date(&page.updated_at)?;
+    let next = previous + TimeDelta::microseconds(1);
+    Ok(stamp(next.max(Utc::now()).trunc_subsecs(6)))
+}
 
-    fn select(db: &Connection, org: i64, id: i64, lock: &str) -> Result<Self> {
-        db.query_row(
-            &format!("SELECT * FROM status_pages WHERE organization_id=? AND id=?{lock}"),
-            [org, id],
-            Self::read,
-        )
-        .optional()?
-        .ok_or_else(|| err(404, "Status page not found"))
-    }
-
-    /// The monitors on the page, in their order.
-    pub fn checks(&self) -> impl Iterator<Item = i64> {
-        let ids = self.check_ids.as_array();
-        ids.into_iter().flatten().filter_map(Value::as_i64)
-    }
-
-    /// The time to store with a change. Clients tell versions apart by it, so it always moves on.
-    fn next_revision(&self) -> Result<String> {
-        let previous = date(&self.updated_at)?;
-        let next = previous + TimeDelta::microseconds(1);
-        Ok(stamp(next.max(Utc::now()).trunc_subsecs(6)))
-    }
-
-    /// Refuses a change that was made to another version than this one.
-    fn expect(&self, version: &str, user: &Identity) -> Result<()> {
-        if version.is_empty() {
-            if user.kind == "session" {
-                return Ok(());
-            }
-            return Err(validation(
-                "expectedUpdatedAt is required for agent updates. Use updatedAt from the status page list.",
-            ));
+/// Refuses a change that was made to another version than this one.
+fn expect_version(page: &StatusPage, version: &str, user: &Identity) -> Result<()> {
+    if version.is_empty() {
+        if user.kind == "session" {
+            return Ok(());
         }
-        let version = DateTime::parse_from_rfc3339(version)
-            .map_err(|_| validation("expectedUpdatedAt must be an RFC3339 timestamp."))?;
-        if version != date(&self.updated_at)? {
-            return Err(err(
-                409,
-                "Status page changed since it was read. List status pages again and review the changes before saving.",
-            ));
-        }
-        Ok(())
+        return Err(validation(
+            "expectedUpdatedAt is required for agent updates. Use updatedAt from the status page list.",
+        ));
     }
+    let version = DateTime::parse_from_rfc3339(version)
+        .map_err(|_| validation("expectedUpdatedAt must be an RFC3339 timestamp."))?;
+    if version != date(&page.updated_at)? {
+        return Err(err(
+            409,
+            "Status page changed since it was read. List status pages again and review the changes before saving.",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -207,35 +164,32 @@ impl Edit {
 
     /// `id` is that of the page, or 0 for a new one.
     fn check_references(&self, tx: &Connection, org: i64, id: i64) -> Result<()> {
-        let mut own = tx.prepare(
-            "SELECT 1 FROM synthetic_checks c JOIN projects p ON p.id=c.project_id
-            WHERE p.organization_id=? AND c.id=?",
-        )?;
-        for check in &self.check_ids {
-            if !own.exists([org, *check])? {
-                return Err(validation(
-                    "One of the selected checks does not belong to this organization.",
-                ));
-            }
+        if !synthetic_checks::belong_to(tx, org, &self.check_ids)? {
+            return Err(validation(
+                "One of the selected checks does not belong to this organization.",
+            ));
         }
-        let slug = params![self.slug, id];
-        if tx
-            .prepare("SELECT 1 FROM status_pages WHERE slug=? AND id<>?")?
-            .exists(slug)?
-        {
+        if status_pages::slug_taken(tx, &self.slug, id)? {
             return Err(validation("This slug is already taken."));
         }
-        let domain = params![self.custom_domain, id];
-        if !self.custom_domain.is_empty()
-            && tx
-                .prepare("SELECT 1 FROM status_pages WHERE custom_domain=? AND id<>?")?
-                .exists(domain)?
-        {
+        let domain = self.custom_domain.as_str();
+        if !domain.is_empty() && status_pages::domain_taken(tx, domain, id)? {
             return Err(validation(
                 "This custom domain is already used by another status page.",
             ));
         }
         Ok(())
+    }
+
+    fn settings(&self) -> Settings<'_> {
+        Settings {
+            slug: &self.slug,
+            name: self.name.as_str(),
+            is_public: self.is_public,
+            check_ids: &self.check_ids,
+            description: &self.description,
+            custom_domain: &self.custom_domain,
+        }
     }
 }
 
@@ -248,11 +202,7 @@ fn own_hosts<'a>(url: &'a Option<Url>, headers: &'a HeaderMap) -> Vec<&'a str> {
 }
 
 fn list(State(app): State<Arc<App>>, Path(org): Path<i64>) -> Result<Json<Value>> {
-    let pages = app
-        .read()?
-        .prepare("SELECT * FROM status_pages WHERE organization_id=? ORDER BY name,id")?
-        .query_map([org], StatusPage::read)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let pages = status_pages::list(&*app.read()?, org)?;
     Ok(Json(json!({"statusPages": pages})))
 }
 
@@ -267,23 +217,9 @@ fn create(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     input.check_references(&tx, org, 0)?;
-    let id = tx.query_row(
-        "INSERT INTO status_pages(organization_id,slug,name,is_public,check_ids,description,custom_domain,
-            created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?8) RETURNING id",
-        params![
-            org,
-            input.slug,
-            input.name.as_str(),
-            input.is_public,
-            json!(input.check_ids),
-            input.description,
-            input.custom_domain,
-            stamp(Utc::now().trunc_subsecs(6))
-        ],
-        |row| row.get(0),
-    )?;
-    let page = StatusPage::find(&tx, org, id)?;
+    let at = stamp(Utc::now().trunc_subsecs(6));
+    let id = status_pages::insert(&tx, org, &input.settings(), &at)?;
+    let page = find(&tx, org, id)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(page)))
 }
@@ -298,35 +234,18 @@ fn update(
     let input = input.normalized();
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let old = StatusPage::lock(&tx, org, id)?;
-    old.expect(&input.expected_updated_at, &user)?;
+    let old = lock(&tx, org, id)?;
+    expect_version(&old, &input.expected_updated_at, &user)?;
     input.check(&own_hosts(&Url::parse(&app.url).ok(), &headers))?;
     input.check_references(&tx, org, id)?;
-    tx.execute(
-        "UPDATE status_pages SET slug=?,name=?,is_public=?,check_ids=?,description=?,custom_domain=?,
-        updated_at=? WHERE id=?",
-        params![
-            input.slug,
-            input.name.as_str(),
-            input.is_public,
-            json!(input.check_ids),
-            input.description,
-            input.custom_domain,
-            old.next_revision()?,
-            id
-        ],
-    )?;
-    let page = StatusPage::find(&tx, org, id)?;
+    status_pages::update(&tx, id, &input.settings(), &next_revision(&old)?)?;
+    let page = find(&tx, org, id)?;
     tx.commit()?;
     Ok(Json(page))
 }
 
 fn delete(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Result<Json<Value>> {
-    let deleted = app.db()?.execute(
-        "DELETE FROM status_pages WHERE organization_id=? AND id=?",
-        [org, id],
-    )?;
-    if deleted == 0 {
+    if !status_pages::delete(&*app.db()?, org, id)? {
         return Err(err(404, "Status page not found"));
     }
     Ok(Json(json!({"deleted": true})))
@@ -348,7 +267,7 @@ fn upload_logo(
     Path((org, id)): Path<(i64, i64)>,
     Raw(logo): Raw,
 ) -> Result<Json<StatusPage>> {
-    StatusPage::find(&*app.read()?, org, id)?;
+    find(&*app.read()?, org, id)?;
     if logo.len() > MAX_LOGO {
         return Err(validation("The logo must be 1MB or smaller."));
     }
@@ -360,12 +279,9 @@ fn upload_logo(
     storage::write(&key, &logo).map_err(internal)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let old = StatusPage::lock(&tx, org, id)?;
-    tx.execute(
-        "UPDATE status_pages SET logo_key=?,updated_at=? WHERE id=?",
-        params![key, old.next_revision()?, id],
-    )?;
-    let page = StatusPage::find(&tx, org, id)?;
+    let old = lock(&tx, org, id)?;
+    status_pages::set_logo(&tx, id, &key, &next_revision(&old)?)?;
+    let page = find(&tx, org, id)?;
     tx.commit()?;
     Ok(Json(page))
 }

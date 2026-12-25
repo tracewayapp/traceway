@@ -1,9 +1,16 @@
 //! What only DuckDB understands.
 
+pub mod ai_conversations;
 pub mod attributes;
 pub mod charts;
+pub mod grouped;
 pub mod issues;
+pub mod metric_exemplars;
+pub mod metric_histograms;
+pub mod metric_names;
+pub mod metric_points;
 pub mod run_groups;
+pub mod session_recording_reasons;
 pub mod span_graph;
 pub mod spans;
 pub mod suggestions;

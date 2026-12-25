@@ -16,10 +16,10 @@ use super::{
 use crate::{
     app::App,
     error::{Result, internal, validation},
-    histograms,
-    histograms::{Dims, Histogram},
     json,
+    models::histogram::{Dims, Histogram},
     notifications::message::{Alert, window},
+    repositories::telemetry::metric_histograms,
     sdk,
     time::now,
 };
@@ -201,7 +201,7 @@ fn releases(app: &App, rule: &Rule, settings: &Settings, window: &Window) -> Res
         [] => &mix[..],
         keys => keys,
     };
-    let (series, _) = histograms::groups(
+    let (series, _) = metric_histograms::groups(
         &*app.view(None)?,
         &rule.project,
         &settings.metric_name,

@@ -19,7 +19,6 @@ use prost::Message;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{check, evaluate::evaluate, progress::Stage};
 use crate::{
     app::App,
     error::{Result, err},
@@ -30,7 +29,9 @@ use crate::{
         cors::{any_origin, cross_origin},
         extract::{self, bearer},
     },
+    models::sdk_config::Stage,
     scope::blocking,
+    sdk::{check, evaluate::evaluate},
 };
 
 #[derive(Message)]

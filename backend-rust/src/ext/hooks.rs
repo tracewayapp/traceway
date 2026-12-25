@@ -14,12 +14,15 @@ use crate::{
 };
 use axum::{extract::Request, response::Response};
 use std::{
+    future::Future,
     net::IpAddr,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    task::{self, Poll, Wake, Waker},
 };
+use tokio::sync::Notify;
 
 fn installed() -> Option<&'static Extensions> {
     super::INSTALLED.get()
@@ -65,7 +68,38 @@ pub async fn handle_route(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Res
     let Some(handler) = installed().and_then(|e| e.route.as_ref()) else {
         return Err(err(404, "Not found"));
     };
-    handler(Context(app), ip, req).await
+    off_runtime(handler(Context(app), ip, req)).await?
+}
+
+struct Woken(Notify);
+
+impl Wake for Woken {
+    fn wake(self: Arc<Self>) {
+        self.0.notify_one();
+    }
+}
+
+/// Runs a future of an extension on the threads that may block. Between two awaits it waits for
+/// databases, which on a thread of the runtime would hold up every connection. While it awaits, it
+/// has no thread, so slow uploads do not use them up.
+pub async fn off_runtime<F>(future: F) -> Result<F::Output>
+where
+    F: Future<Output: Send> + Send + 'static,
+{
+    let woken = Arc::new(Woken(Notify::new()));
+    let mut future = Box::pin(future);
+    loop {
+        let waker = Waker::from(woken.clone());
+        let polled = monitoring::blocking(move || {
+            let polled = future.as_mut().poll(&mut task::Context::from_waker(&waker));
+            (future, polled)
+        });
+        match polled.await.map_err(internal)? {
+            (_, Poll::Ready(output)) => return Ok(output),
+            (unfinished, Poll::Pending) => future = unfinished,
+        }
+        woken.0.notified().await;
+    }
 }
 
 fn run_limit(hook: Option<&LimitHook>, tx: &Connection, id: i64) -> Result<()> {
@@ -192,7 +226,29 @@ pub fn shut_down() {
 
 #[cfg(test)]
 mod tests {
-    use super::matches_route;
+    use super::{matches_route, off_runtime};
+    use std::{thread, time::Duration};
+
+    #[test]
+    fn an_extension_that_blocks_holds_up_nobody() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let blocks = tokio::spawn(off_runtime(async {
+                thread::sleep(Duration::from_millis(300));
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                thread::sleep(Duration::from_millis(300));
+                7
+            }));
+            for _ in 0..20 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert!(!blocks.is_finished());
+            assert_eq!(blocks.await.unwrap().unwrap(), 7);
+        });
+    }
 
     #[test]
     fn a_route_matches_whole_segments() {

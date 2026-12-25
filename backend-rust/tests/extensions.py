@@ -5,7 +5,9 @@ import json
 import os
 from pathlib import Path
 import secrets
+import subprocess
 import tempfile
+from threading import Thread
 import time
 import unittest
 
@@ -164,6 +166,31 @@ class Extensions(unittest.TestCase):
             second = Client(c.conn.port)
             second.register(email="fail@example.com", organizationName="FailOrg")
             self.assertEqual(state(c)["notes"], 2)
+
+    def test_a_route_that_waits_holds_up_nobody(self):
+        settings = json.loads(os.environ["TEST_DATABASES"])
+        sql = "BEGIN; LOCK TABLE example_ext_notes IN ACCESS EXCLUSIVE MODE; SELECT 'locked'; SELECT pg_sleep(4); COMMIT;"
+        with application() as c:
+            other = subprocess.Popen(
+                ["psql", "-qAt", "-h", "127.0.0.1", "-p", settings["POSTGRES_PORT"], "-U", settings["POSTGRES_USERNAME"],
+                 "-d", settings["POSTGRES_DATABASE"], "-c", sql],
+                env=dict(os.environ, PGPASSWORD=settings["POSTGRES_PASSWORD"]), stdout=subprocess.PIPE)
+            self.addCleanup(other.stdout.close)
+            self.addCleanup(other.wait, 20)
+            time.sleep(1)
+            answers = []
+            waiting = [Thread(target=lambda: answers.append(raw(c, "GET", "/api/example/state")[0])) for _ in range(16)]
+            for thread in waiting:
+                thread.start()
+            time.sleep(.3)
+            for _ in range(8):
+                started = time.time()
+                self.assertEqual(raw(c, "GET", "/health")[0], 200)
+                self.assertLess(time.time()-started, .5)
+            self.assertEqual(answers, [], "the requests did not wait")
+            for thread in waiting:
+                thread.join(20)
+            self.assertEqual(answers, [200]*16)
 
     def test_bootstrap(self):
         with tempfile.TemporaryDirectory() as d:

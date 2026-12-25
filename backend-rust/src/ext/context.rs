@@ -1,4 +1,5 @@
 //! What the routes and tasks of an extension may ask of the server.
+use super::hooks;
 #[cfg(feature = "pgch")]
 use crate::db::{pool, remote};
 use crate::{
@@ -31,6 +32,7 @@ use std::{
     sync::{Arc, MutexGuard},
     time::Duration,
 };
+use tokio::task::JoinHandle;
 
 /// Authenticated user identity from `Context::authenticate`.
 #[derive(Clone, Debug)]
@@ -315,6 +317,14 @@ impl Context {
         T: Send + 'static,
     {
         monitoring::blocking(f).await.map_err(internal)?
+    }
+
+    /// Starts a task that may use the databases between its awaits, as route handlers do.
+    pub fn spawn<F>(future: F) -> JoinHandle<Result<F::Output>>
+    where
+        F: Future<Output: Send> + Send + 'static,
+    {
+        tokio::spawn(hooks::off_runtime(future))
     }
 
     pub fn stamp(at: DateTime<Utc>) -> String {

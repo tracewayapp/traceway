@@ -191,9 +191,29 @@ func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met
 	default:
 		return false, false, nil
 	}
+	var sentElsewhere *models.NotificationCooldown
 	changed, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
+		evaluated, err := lockEvaluatedRule(tx, rule.Id, rule.RuleType, rule.ChannelId, rule.Config)
+		if err != nil || evaluated.outdated || (fire && evaluated.held) {
+			return false, err
+		}
+		if fire {
+			// A rule marked as firing whose alert is then refused stays silent
+			// if this instance stops before it takes the mark back.
+			last, err := transactional.NotificationCooldownRepository.FindLatest(tx, rule.Id)
+			if err != nil {
+				return false, err
+			}
+			if last != nil && now.Sub(last.LastFiredAt) < evaluated.rule.Cooldown() {
+				sentElsewhere = last
+				return false, nil
+			}
+		}
 		return transactional.NotificationRuleStateRepository.Transition(tx, rule.Id, fire, now)
 	})
+	if sentElsewhere != nil {
+		cooldowns.seed(map[int]time.Time{rule.Id: sentElsewhere.LastFiredAt})
+	}
 	if err != nil || !changed {
 		return false, false, err
 	}

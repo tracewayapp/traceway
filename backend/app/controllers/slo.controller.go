@@ -504,6 +504,11 @@ func (ctrl *sloController) Delete(ctx *gin.Context) {
 		if sloRuleTarget(rule.RuleType, rule.Config) != sloId {
 			continue
 		}
+		// An alert under way locks the rule before its page, so this must too.
+		if _, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id); err != nil {
+			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to lock rule of deleted SLO: %w", err))
+			return
+		}
 		if _, err := oncall.AutoResolveByDedupKeyTx(tx, rule.Id, notifications.SLODedupToken(sloId), now); err != nil {
 			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to resolve pages for deleted SLO: %w", err))
 			return

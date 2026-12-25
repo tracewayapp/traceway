@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -84,6 +85,118 @@ func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, msg
 	}
 	outbox.Wake()
 	return true
+}
+
+type polledOutcome int
+
+const (
+	alertSent polledOutcome = iota
+	// Another instance sent it within the cooldown.
+	alertSentElsewhere
+	// The rule's condition was edited since the evaluation. The edit reset the
+	// rule's stored state, so the caller must not touch it.
+	alertOutdated
+	// Nobody was told: the rule was snoozed or switched off, or the send failed.
+	alertUnsent
+)
+
+// dispatchPolled commits a polled rule's notification like dispatch, but only
+// if no instance has sent it within the rule's cooldown: every instance
+// evaluates every polled rule, and the in-memory cooldown is per instance.
+// token is empty for a rule that sends one notification per evaluation, since
+// two instances can name different subjects for the same alert.
+func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChannel, msg Message, token string) polledOutcome {
+	var delivery transactionalRuleDelivery
+	var sentElsewhere *models.NotificationCooldown
+
+	outcome, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (polledOutcome, error) {
+		evaluated, err := lockEvaluatedRule(tx, rule.Id, rule.RuleType, rule.ChannelId, rule.Config)
+		if err != nil {
+			return alertUnsent, err
+		}
+		if evaluated.outdated {
+			return alertOutdated, nil
+		}
+		if evaluated.held {
+			return alertUnsent, nil
+		}
+		current, channel := evaluated.rule, evaluated.channel
+		// Postgres refuses a NUL or invalid UTF-8, which an endpoint can carry.
+		claimed, err := transactional.NotificationCooldownRepository.Claim(tx, rule.Id, sanitizeForDB(token), current.Cooldown(), time.Now().UTC())
+		if err != nil {
+			return alertUnsent, err
+		}
+		if !claimed {
+			sentElsewhere, err = transactional.NotificationCooldownRepository.FindLatest(tx, rule.Id)
+			return alertSentElsewhere, err
+		}
+		// The rule's name and severity and the channel may have been edited
+		// since the rules were read.
+		latest := *rule
+		latest.Name, latest.Severity = current.Name, current.Severity
+		latest.ChannelName, latest.ChannelType = channel.Name, channel.ChannelType
+		delivery.rule = &latest
+		return alertSent, delivery.persist(tx, channel, prepareRuleMessage(&latest, msg))
+	})
+	if err != nil {
+		recordFiredNotification(rule, prepareRuleMessage(rule, msg), "failed", err.Error())
+		traceway.CaptureException(fmt.Errorf("failed to schedule notification (rule=%d, channel=%s): %w", rule.Id, rule.ChannelName, err))
+		return alertUnsent
+	}
+	if sentElsewhere != nil {
+		cooldowns.seed(map[int]time.Time{rule.Id: sentElsewhere.LastFiredAt})
+	}
+	if outcome == alertSent {
+		cooldowns.recordFire(rule.Id)
+		delivery.afterCommit()
+	}
+	return outcome
+}
+
+type evaluatedRule struct {
+	rule     *models.NotificationRule
+	channel  *models.NotificationChannel
+	outdated bool
+	held     bool
+}
+
+// lockEvaluatedRule locks a rule and compares it with what an evaluation read:
+// outdated when its condition was edited or it is gone, held when it may not
+// notify right now. An evaluation of an outdated rule must not store state,
+// because the edit reset it for the new condition, and one of a held rule must
+// not record an alert as reported, or the alert is never sent.
+func lockEvaluatedRule(tx *sql.Tx, ruleId int, ruleType string, channelId int, config json.RawMessage) (evaluatedRule, error) {
+	current, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, ruleId)
+	if err != nil {
+		return evaluatedRule{}, err
+	}
+	if current == nil || conditionEdited(ruleType, channelId, config, current) {
+		return evaluatedRule{outdated: true}, nil
+	}
+	channel, err := transactional.NotificationChannelRepository.FindById(tx, channelId)
+	if err != nil {
+		return evaluatedRule{}, err
+	}
+	if channel == nil {
+		return evaluatedRule{}, fmt.Errorf("channel %d not found", channelId)
+	}
+	snoozed := current.SnoozedUntil != nil && current.SnoozedUntil.After(time.Now())
+	return evaluatedRule{rule: current, channel: channel, held: !current.Enabled || snoozed || !channel.Enabled}, nil
+}
+
+// conditionEdited compares the parts of a rule whose edit resets its state and
+// cooldown. A new name or severity does not make an evaluation wrong.
+func conditionEdited(ruleType string, channelId int, config json.RawMessage, current *models.NotificationRule) bool {
+	return current.RuleType != ruleType || current.ChannelId != channelId || !SameRuleConfig(current.Config, config)
+}
+
+// SameRuleConfig ignores the order of the keys and the spacing.
+func SameRuleConfig(a, b json.RawMessage) bool {
+	var left, right any
+	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
+		return false
+	}
+	return reflect.DeepEqual(left, right)
 }
 
 func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) Message {

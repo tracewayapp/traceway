@@ -33,18 +33,6 @@ func TestValidateSLIDefinitionRequiresAMetricThreshold(t *testing.T) {
 	}
 }
 
-func TestSameRuleConfigIgnoresKeyOrder(t *testing.T) {
-	a := json.RawMessage(`{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":14.4}`)
-	b := json.RawMessage(`{"burnRateThreshold":14.4,"shortWindowMinutes":5,"longWindowMinutes":60,"sloId":1}`)
-	if !sameRuleConfig(a, b) {
-		t.Fatal("reordered keys should compare equal")
-	}
-	c := json.RawMessage(`{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`)
-	if sameRuleConfig(a, c) {
-		t.Fatal("a changed threshold should compare different")
-	}
-}
-
 func TestValidateSLIDefinitionSpanAttributesMatchTheExplorer(t *testing.T) {
 	cases := map[string]string{
 		`{"attributes":[{"key":"tenant","value":""}],"good":"availability"}`:     "An attribute filter needs a value.",

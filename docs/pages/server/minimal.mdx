@@ -81,6 +81,7 @@ This image is the only one that supports several backend instances behind a load
 
 - **Project tokens.** Each instance keeps the project list in memory to validate SDK tokens. Creating, updating or deleting a project, or rotating a source map token, sends a PostgreSQL `NOTIFY` on the `project_cache_changed` channel inside the write transaction, and every instance listening on that channel reloads the list. An instance that lost its database connection reloads the list as soon as the connection is back, so a change made while it was disconnected is not missed.
 - **Background workers.** The notification outbox, the on-call escalator, the synthetics scheduler and the one-time dashboards backfill take a PostgreSQL advisory lock per tick, so only one instance drains the queue or pages someone even though every instance runs the workers.
+- **Alert cooldowns.** Every instance evaluates the threshold rules. The one that sends a notification records its time in PostgreSQL in the same transaction, and the others stay quiet until the rule's cooldown has passed.
 
 What the deployment needs:
 

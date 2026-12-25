@@ -193,6 +193,9 @@ func TestSLORecoveryDoesNotRestartTheCooldown(t *testing.T) {
 	cooldowns.mu.Lock()
 	cooldowns.fired[fixture.Rule.Id] = time.Now().Add(-40 * time.Minute)
 	cooldowns.mu.Unlock()
+	if _, err := db.DB.Exec("UPDATE notification_rule_cooldowns SET last_fired_at = ? WHERE rule_id = ?", time.Now().UTC().Add(-40*time.Minute), fixture.Rule.Id); err != nil {
+		t.Fatal(err)
+	}
 
 	seedBuckets(t, fixture, 60, 100, 100)
 	evaluatePolledRules(ctx)
@@ -371,12 +374,12 @@ func TestSLORuleStateTransitionsOnce(t *testing.T) {
 func TestSLORuleRetriesWhenTheSendFails(t *testing.T) {
 	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 0)
 	seedBuckets(t, fixture, 60, 90, 100)
-	if _, err := db.DB.Exec(`UPDATE notification_channels SET channel_type = 'escalation', config = '{"policyId":1}'`); err != nil {
+	if _, err := db.DB.Exec("UPDATE notification_channels SET channel_type = 'escalation', config = ?", []byte(`{"policyId":1}`)); err != nil {
 		t.Fatal(err)
 	}
-	previous := pageOpener
-	pageOpener = nil
-	t.Cleanup(func() { pageOpener = previous })
+	previous := rulePager
+	rulePager = nil
+	t.Cleanup(func() { rulePager = previous })
 
 	evaluatePolledRules(context.Background())
 	if ruleState(t, fixture.Rule.Id) {

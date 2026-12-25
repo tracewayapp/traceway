@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <!-- The server's own lines (config.Log) say themselves when something is wrong. -->
+  <appender name="SERVER" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{yyyy/MM/dd HH:mm:ss} [%logger] %msg%n</pattern>
+    </encoder>
+  </appender>
+  <appender name="LIBRARIES" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{yyyy/MM/dd HH:mm:ss} [%logger{0}] %level: %msg%n</pattern>
+    </encoder>
+  </appender>
+  <logger name="tracewaybackend" level="INFO" additivity="false">
+    <appender-ref ref="SERVER"/>
+  </logger>
+  <root level="WARN">
+    <appender-ref ref="LIBRARIES"/>
+  </root>
+</configuration>

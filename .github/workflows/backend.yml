@@ -32,7 +32,9 @@ jobs:
     name: Test (dual SQLite)
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Without a build cache the job can need more than 20 minutes, and a job that
+    # is cut off saves no cache for the next one.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: backend
@@ -108,7 +110,7 @@ jobs:
         env:
           CGO_ENABLED: "1"
         # The SQLite telemetry package can take over 10 minutes under -race
-        # on hosted runners. The whole job still has a 20-minute deadline.
+        # on hosted runners. The whole job still has a 30-minute deadline.
         run: go test -race -timeout=15m -count=1 ./...
 
   duckdb:

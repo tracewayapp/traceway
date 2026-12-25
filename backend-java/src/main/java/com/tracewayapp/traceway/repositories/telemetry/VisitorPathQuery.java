@@ -1,0 +1,56 @@
+package com.tracewayapp.traceway.repositories.telemetry;
+
+import com.tracewayapp.traceway.models.telemetry.search.AttributeFilter;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Which sessions the visitor paths follow.
+ *
+ * @param maxSteps how many routes of a session count, {@link Integer#MAX_VALUE} for all
+ * @param suggest null for the paths themselves
+ */
+public record VisitorPathQuery(UUID projectId, Instant from, Instant to, List<AttributeFilter> filters, int maxSteps,
+        @Nullable Suggest suggest) {
+    /** The key of a filter on the name of an event rather than on one of its attributes. */
+    public static final String EVENT_NAME = "event.name";
+
+    /** Attribute keys when {@code key} is empty, else the values of that key that contain the lower-case {@code search}. */
+    public record Suggest(String key, String search) {}
+
+    /** The range holds more events than one read may load. */
+    public static final class TooMuchDataException extends RuntimeException {
+        TooMuchDataException() {
+            super("too many visitor path events in the selected period");
+        }
+    }
+
+    public boolean needsAttributes() {
+        return suggest != null || filters.stream().anyMatch(filter -> !filter.key().equals(EVENT_NAME));
+    }
+
+    /**
+     * The rows, besides page views and the ends of sessions, that filters and suggestions are read from. Only those inside
+     * the range count.
+     */
+    public Sql filterRows() {
+        return filterRows(Sql.of("?", from));
+    }
+
+    /** @param start {@code from} as the store compares it */
+    public Sql filterRows(Sql start) {
+        if (needsAttributes()) {
+            return Sql.of(" OR timestamp >= ").add(start);
+        }
+        if (filters.isEmpty()) {
+            return Sql.of("");
+        }
+        if (filters.stream().anyMatch(AttributeFilter::contains)) {
+            return Sql.of(" OR (timestamp >= ").add(start).add(" AND event_name <> '')");
+        }
+        return Sql.of(" OR (timestamp >= ").add(start).add(" AND event_name IN ")
+                .addIn(filters.stream().map(AttributeFilter::value).toList()).add(")");
+    }
+}

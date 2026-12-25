@@ -1,0 +1,17 @@
+# A query and a part of why it is refused.
+ => empty
+count() > 2 => starts with a spanset filter
+{ .a = } => expected a value
+{ .a = 1 => expected "}"
+{ foo = 1 } => unknown identifier
+{ span:bogus = 1 } => unknown intrinsic
+{ .a =~ 1 } => string regular expression
+{ .a =~ "(" } => invalid regular expression
+{ } | quantile_over_time(duration) => at least one quantile
+{ } | quantile_over_time(duration, 2) => between 0 and 1
+{ } | rate() | topk(0) => positive whole number
+{ .a = "unterminated } => unterminated
+{ .a = 1 } $ => unexpected character
+{ parent.span.a = 1 } => not supported
+{ } | compare({ status = error }) | topk(2) => compare
+{ } | compare({ status = error }, 2000) => 1 and 1000

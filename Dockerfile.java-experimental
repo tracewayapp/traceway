@@ -1,0 +1,93 @@
+# ==============================================================================
+# Traceway in Java, experimental (backend-java/, image traceway-java-experimental)
+# One Dockerfile for the three storage combinations, chosen with STORAGE:
+#   sqlite  main and telemetry databases in SQLite, no external services (default)
+#   duckdb  SQLite main database, DuckDB telemetry database
+#   pgch    PostgreSQL and ClickHouse, which you run
+# The jar is the same in all three; STORAGE only selects what the image starts.
+# ==============================================================================
+ARG NODE_VERSION=26
+ARG STORAGE=sqlite
+
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS frontend-builder
+
+WORKDIR /app/frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+
+RUN npm ci
+
+COPY frontend/ ./
+
+ENV CLOUD_MODE=false
+RUN npm run build
+
+# ==============================================================================
+FROM maven:3.9-eclipse-temurin-25 AS backend-builder
+
+WORKDIR /app/backend-java
+
+COPY backend-java/pom.xml ./
+COPY backend-java/bin/make-launchers.sh bin/
+COPY backend-java/src/main/ src/main/
+# What the jar packages from the Go tree, which holds the only copy.
+COPY backend/app/migrations/ /app/backend/app/migrations/
+COPY backend/app/services/emailtemplates/ /app/backend/app/services/emailtemplates/
+COPY backend/app/services/contentflag/terms/ /app/backend/app/services/contentflag/terms/
+COPY cli/pkg/mcpserver/knowledge/ /app/cli/pkg/mcpserver/knowledge/
+COPY cli/pkg/skills/ /app/cli/pkg/skills/
+COPY --from=frontend-builder /app/frontend/build /app/backend/static/frontend/
+
+RUN --mount=type=cache,id=traceway-java-maven,target=/root/.m2 \
+    mvn -q -B package -Dmaven.test.skip=true \
+    && java -Djarmode=tools -jar target/traceway-java.jar extract --destination /traceway
+
+# The native libraries of other systems are most of what the server weighs.
+RUN apt-get update && apt-get install -y --no-install-recommends zip binutils \
+    && cd /traceway/lib \
+    && zip -q -d duckdb_jdbc-*.jar 'libduckdb_java.so_osx*' 'libduckdb_java.so_windows*' \
+    && zip -q -d sqlite-jdbc-*.jar 'org/sqlite/native/Mac/*' 'org/sqlite/native/Windows/*' 'org/sqlite/native/FreeBSD/*' \
+    && zip -q -d zstd-jni-*.jar 'win/*' 'darwin/*' 'freebsd/*' 'aix/*' \
+    && case "$(dpkg --print-architecture)" in \
+         amd64) zip -q -d duckdb_jdbc-*.jar 'libduckdb_java.so_linux_arm64' ;; \
+         arm64) zip -q -d duckdb_jdbc-*.jar 'libduckdb_java.so_linux_amd64' ;; \
+       esac
+
+# "jdeps --print-module-deps" on the jar and its libraries, and jdk.zipfs, which lists the resources in it.
+RUN jlink --add-modules java.base,java.compiler,java.desktop,java.instrument,java.net.http,java.prefs,java.scripting,java.security.jgss,java.sql.rowset,jdk.jfr,jdk.management,jdk.unsupported,jdk.zipfs \
+    --strip-debug --no-header-files --no-man-pages --compress zip-6 --output /jre
+
+# ==============================================================================
+FROM debian:trixie-slim AS base
+
+RUN apt-get update -o Acquire::Retries=3 -o APT::Update::Error-Mode=any && apt-get install -y --no-install-recommends ca-certificates tzdata wget libstdc++6 && rm -rf /var/lib/apt/lists/*
+
+COPY --from=backend-builder /jre /opt/jre
+COPY --from=backend-builder /traceway /app
+
+# Embedded databases and their blobs share /data; the pgch image keeps the blobs in /app/storage, like the Go one.
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin traceway \
+    && mkdir -p /data /app/storage && chown traceway:traceway /data /app/storage
+
+WORKDIR /app
+USER traceway
+
+ENV STORAGE_TYPE=local STORAGE_PATH=/data/storage TRACEWAY_JAVA_OPTS="-Xmx512m -XX:+UseSerialGC"
+
+EXPOSE 80 8082
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=300s --retries=3 \
+    CMD wget -qO- http://localhost/health || exit 1
+
+ENTRYPOINT ["/bin/sh", "-c", "exec /opt/jre/bin/java $TRACEWAY_JAVA_OPTS --enable-native-access=ALL-UNNAMED -jar /app/traceway-java.jar"]
+
+FROM base AS sqlite
+ENV TRACEWAY_STORAGE=sqlite DB_TYPE=sqlite SQLITE_PATH=/data/traceway.db
+
+FROM base AS duckdb
+ENV TRACEWAY_STORAGE=duckdb DB_TYPE=sqlite SQLITE_PATH=/data/traceway.db
+
+FROM base AS pgch
+ENV TRACEWAY_STORAGE=pgch DB_TYPE=postgres STORAGE_PATH=/app/storage
+
+FROM ${STORAGE}

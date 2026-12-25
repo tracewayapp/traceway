@@ -30,6 +30,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -300,6 +301,39 @@ class MonitorEngineTest {
         executor(quiet).executeBatch(now.plusSeconds(1), HTTP, 1);
         assertEquals(2, requests.get());
         checks.forEach(check -> assertEquals("up", onlyResult(check).status()));
+    }
+
+    @Test
+    void stoppingKillsTheBrowserScriptUnderWayAndRecordsNothing() throws Exception {
+        SyntheticCheck check = db.check("browser", "{\"script\":\"x\"}", 60, 1, now.plusSeconds(3600));
+        db.enqueue(check, now, now.plusSeconds(60));
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch killed = new CountDownLatch(1);
+        AtomicBoolean ended = new AtomicBoolean();
+        Probe script = (ctx, _) -> {
+            ctx.closeOnEnd(killed::countDown);
+            started.countDown();
+            awaitQuietly(killed);
+            ended.set(true);
+            return ProbeResult.down(0, "the test run exceeded its timeout and was killed");
+        };
+        Executor old = new Executor(db.db, parts.get(CheckRunRepository.class), parts.get(SyntheticCheckRepository.class),
+                Map.of("browser", script), quiet, () -> { });
+        CompletableFuture<Void> batch = async(() -> old.executeBatch(now, Set.of("browser"), 1));
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+
+        old.stop(Duration.ofSeconds(1));
+        assertTrue(ended.get(), "the process may end once stop returns");
+        batch.get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(), db.results(check));
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @ParameterizedTest

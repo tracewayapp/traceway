@@ -1,8 +1,10 @@
 package com.tracewayapp.traceway.services.synthetics.browser;
 
+import com.tracewayapp.traceway.net.CallContext;
 import com.tracewayapp.traceway.util.Quoting;
 import com.tracewayapp.traceway.util.Utf8;
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -70,6 +72,23 @@ final class Commands {
 
     /** The last {@code limit} bytes a process prints, and whether it ended well. */
     record Finished(String output, boolean ok) {}
+
+    /** Runs a program that leads a process group. The end of the context and an interrupt kill it with its whole family. */
+    static Finished run(CallContext ctx, ProcessBuilder program, int limit) throws IOException, InterruptedException {
+        Process process = program.start();
+        process.getOutputStream().close();
+        Closeable kill = ctx.closeOnEnd(() -> killGroup(process));
+        try {
+            return collect(process, limit);
+        } catch (InterruptedException e) {
+            killGroup(process);
+            // The caller may end this process next, or delete the directory the program writes to.
+            process.onExit().join();
+            throw e;
+        } finally {
+            ctx.release(kill);
+        }
+    }
 
     /** Waits for the process; its output is cut off shortly after it ended, whoever still holds it. */
     static Finished collect(Process process, int limit) throws InterruptedException {

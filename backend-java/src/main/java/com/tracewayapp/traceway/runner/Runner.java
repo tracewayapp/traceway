@@ -184,7 +184,14 @@ public final class Runner {
         } catch (BrowserException e) {
             result = new RunnerClient.Result("down", millisSince(started), "browser run failed to start: " + e.getMessage(),
                     "", "");
-            Monitoring.captureOnSpan("browser run %d (check %d) failed to start".formatted(job.runId(), job.checkId()), e);
+            if (!stopping) {
+                Monitoring.captureOnSpan("browser run %d (check %d) failed to start".formatted(job.runId(), job.checkId()), e);
+            }
+        }
+        if (stopping) {
+            // Killed with the runner, which says nothing about the site. The server gives the run to somebody else.
+            say("run %d (check %d): stopped", job.runId(), job.checkId());
+            return;
         }
         say("run %d (check %d): %s", job.runId(), job.checkId(), result.status());
         Monitoring.setAttribute("status", result.status());

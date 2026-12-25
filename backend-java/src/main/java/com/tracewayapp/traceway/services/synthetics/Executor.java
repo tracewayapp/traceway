@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
@@ -27,11 +28,14 @@ import tools.jackson.core.JacksonException;
  * Claims queued runs for this process, probes them and stores the outcomes.
  *
  * <p>Every executor claims under a name of its own. {@link #stop} ends claiming, lets probes under way finish for a
- * moment and puts the rest back into the queue for the next process, so a deploy does not leave a gap in the history.
+ * moment, kills the browser scripts that are left and puts the rest back into the queue for the next process, so a deploy
+ * does not leave a gap in the history.
  */
 final class Executor {
     private static final int CLAIM_BATCH = 50;
     private static final Duration DRAIN = Duration.ofSeconds(2);
+    /** How long killed browser scripts may take to die and to leave no directory behind. */
+    private static final Duration KILL = Duration.ofMillis(500);
     private static final Set<String> REPEATABLE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
     record Claimed(CheckRun run, SyntheticCheck check) {}
@@ -56,6 +60,8 @@ final class Executor {
     private final Runnable wake;
 
     private final Set<Thread> claiming = new HashSet<>();
+    /** The browser scripts under way. They lead process groups of their own, so they would outlive this process. */
+    private final Set<CallContext> scripts = new HashSet<>();
     private int runningBatches;
     private boolean hasClaimed;
     private volatile boolean stopping;
@@ -174,7 +180,10 @@ final class Executor {
             if (!mayRepeat(item.check()) && !closePickupWindow(item.run())) {
                 return;
             }
-            finisher.finish(item.run(), owner, probe(item.check()));
+            Optional<Outcome> outcome = probe(item.check());
+            if (outcome.isPresent()) {
+                finisher.finish(item.run(), owner, outcome.get());
+            }
         } catch (Exception e) {
             Log.error("synthetic run " + item.run().id(), e);
         }
@@ -208,14 +217,41 @@ final class Executor {
         };
     }
 
-    private Outcome probe(SyntheticCheck check) {
+    /** Empty for a browser script that was killed with this process, which says nothing about the site. */
+    private Optional<Outcome> probe(SyntheticCheck check) {
         Instant started = Instant.now();
         Probe probe = probes.get(check.checkType());
         ProbeResult result;
         try (CallContext ctx = CallContext.withTimeout(RunLimits.timeout(check))) {
-            result = probe == null ? ProbeResult.down(0, "unknown check type " + check.checkType()) : probe.run(ctx, check);
+            if (probe == null) {
+                result = ProbeResult.down(0, "unknown check type " + check.checkType());
+            } else if (check.checkType().equals(CheckType.BROWSER)) {
+                result = runScript(ctx, probe, check);
+            } else {
+                result = probe.run(ctx, check);
+            }
+            if (CallContext.CANCELED.equals(ctx.failure())) {
+                return Optional.empty();
+            }
         }
-        return new Outcome(result, "embedded", started);
+        return Optional.of(new Outcome(result, "embedded", started));
+    }
+
+    private ProbeResult runScript(CallContext ctx, Probe probe, SyntheticCheck check) {
+        synchronized (this) {
+            scripts.add(ctx);
+            if (stopping) {
+                ctx.cancel();
+            }
+        }
+        try {
+            return probe.run(ctx, check);
+        } finally {
+            synchronized (this) {
+                scripts.remove(ctx);
+                notifyAll();
+            }
+        }
     }
 
     // ---- stopping --------------------------------------------------------------------------------------------
@@ -232,6 +268,8 @@ final class Executor {
                     return;
                 }
                 await(() -> runningBatches == 0, drained);
+                scripts.forEach(CallContext::cancel);
+                await(scripts::isEmpty, Math.min(deadline, System.nanoTime() + KILL.toNanos()));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;

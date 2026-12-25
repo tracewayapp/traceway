@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.services.synthetics.browser;
 
 import com.tracewayapp.traceway.net.CallContext;
 import com.tracewayapp.traceway.util.Quoting;
-import java.io.Closeable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -151,11 +150,7 @@ public final class Playwright {
         Commands.Finished finished;
         try {
             setEnvironment(builder.environment(), run, report, env);
-            Process process = builder.start();
-            process.getOutputStream().close();
-            Closeable kill = ctx.closeOnEnd(() -> Commands.killGroup(process));
-            finished = Commands.collect(process, MAX_OUTPUT_BYTES);
-            ctx.release(kill);
+            finished = Commands.run(ctx, builder, MAX_OUTPUT_BYTES);
         } catch (IOException | IllegalArgumentException e) {
             finished = new Commands.Finished("", false);
         } catch (InterruptedException e) {

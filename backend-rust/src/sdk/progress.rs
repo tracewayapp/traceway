@@ -10,23 +10,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusqlite::params;
 use uuid::Uuid;
 
 use crate::{
     app::App,
     error::Result,
+    models::sdk_config::Stage,
     monitoring,
+    repositories::transactional::sdk_config,
     time::now,
     unwind::{self, Lock},
 };
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
-pub enum Stage {
-    Delivered,
-    Applied,
-    Received,
-}
 type Mark = (String, String, Stage);
 
 /// What waits for the writer. A stage noted while it is full is noted again by a later poll or batch.
@@ -89,17 +84,7 @@ fn write(app: &App, marks: &HashMap<Mark, String>) -> Result<()> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
     for ((p, id, stage), at) in marks {
-        let col = match stage {
-            Stage::Received => "received_at",
-            Stage::Delivered => "delivered_at",
-            Stage::Applied => "applied_at",
-        };
-        tx.execute(
-            &format!(
-                "UPDATE sdk_captures SET {col}=? WHERE project_id=? AND id=? AND {col} IS NULL"
-            ),
-            params![at, p, id],
-        )?;
+        sdk_config::mark_capture(&tx, p, id, *stage, at)?;
     }
     tx.commit()?;
     Ok(())

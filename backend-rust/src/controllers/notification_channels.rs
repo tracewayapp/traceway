@@ -30,6 +30,7 @@ use crate::{
     models::name::Name,
     notifications::{adapters::Adapter, delivery},
     oncall::{self, EscalationChannel},
+    repositories::transactional::escalation_policies,
 };
 
 const ESCALATION: &str = "escalation";
@@ -135,7 +136,7 @@ impl Edit {
             if policy == 0 {
                 return Err(validation("An escalation policy is required."));
             }
-            if !oncall::policy_belongs_to(tx, project, policy)? {
+            if !escalation_policies::belongs_to(tx, project, policy)? {
                 return Err(validation(
                     "Escalation policy not found in this project's organization.",
                 ));

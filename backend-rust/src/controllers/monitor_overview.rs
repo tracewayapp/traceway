@@ -15,8 +15,8 @@ use crate::{
     error::Result,
     middleware::endpoint::{Role, allow},
     models::check_result::{Range, Summary},
-    monitoring, oncall,
-    repositories::transactional::synthetic_checks,
+    monitoring,
+    repositories::transactional::{pages, synthetic_checks},
     synthetics::results,
 };
 
@@ -37,7 +37,7 @@ pub fn routes() -> Router<Arc<App>> {
 fn counts(State(app): State<Arc<App>>, Path(org): Path<i64>) -> Result<Json<Value>> {
     let db = app.read()?;
     let down = synthetic_checks::down_in_organization(&db, org)?;
-    let pages = oncall::open_in_organization(&db, org)?;
+    let pages = pages::open_in_organization(&db, org)?;
     Ok(Json(
         json!({"openPagesCount": pages, "downMonitorsCount": down}),
     ))

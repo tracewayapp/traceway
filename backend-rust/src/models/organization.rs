@@ -100,3 +100,10 @@ pub struct ProjectRole {
     /// Missing when the role in the organization applies.
     pub role: Option<OrgRole>,
 }
+
+/// How to call and write to a member.
+#[derive(Clone, Serialize)]
+pub struct Person {
+    pub name: String,
+    pub email: String,
+}

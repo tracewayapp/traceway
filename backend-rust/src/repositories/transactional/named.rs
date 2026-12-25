@@ -28,13 +28,7 @@ pub fn exists(db: &Connection, kind: Named, org: i64, id: i64) -> Result<bool> {
 }
 
 /// Whether one other than `id` has this name.
-pub fn taken(
-    db: &Connection,
-    kind: Named,
-    org: i64,
-    name: &str,
-    id: Option<i64>,
-) -> Result<bool> {
+pub fn taken(db: &Connection, kind: Named, org: i64, name: &str, id: Option<i64>) -> Result<bool> {
     let table = kind.table();
     db.prepare(&format!(
         "SELECT 1 FROM {table} WHERE organization_id=? AND lower(name)=lower(?) AND id<>?"

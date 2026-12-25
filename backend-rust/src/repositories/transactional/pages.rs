@@ -176,11 +176,7 @@ pub fn open_in_organization(db: &Connection, org: i64) -> Result<i64> {
 }
 
 /// How many unresolved pages are about these issues.
-pub fn count_for_issues(
-    db: &Connection,
-    project: &str,
-    hashes: &BTreeSet<&String>,
-) -> Result<i64> {
+pub fn count_for_issues(db: &Connection, project: &str, hashes: &BTreeSet<&String>) -> Result<i64> {
     let kinds = ABOUT_ISSUES.map(|kind| format!("'{kind}'")).join(",");
     let mut count = db.prepare(&format!(
         "SELECT count(*) FROM pages WHERE project_id=? AND status<>'resolved' AND rule_type IN ({kinds})

@@ -25,7 +25,11 @@ use crate::{
     time::now,
 };
 use crate::{
-    middleware::auth::{ACCESS_SECONDS, Identity, Scope, session_token},
+    middleware::{
+        auth::{ACCESS_SECONDS, Identity, session_token},
+        passwords,
+    },
+    models::credential::Scope,
     services::{captcha, password, registration},
 };
 
@@ -39,7 +43,7 @@ pub fn routes() -> Router<Arc<App>> {
             "/api/register",
             post(public(register).per_ip(10).body_limit(64 << 10)),
         )
-        .route_layer(from_fn(password::required))
+        .route_layer(from_fn(passwords::required))
         .route("/api/me/login-bundle", get(allow(Role::User, bundle)))
 }
 

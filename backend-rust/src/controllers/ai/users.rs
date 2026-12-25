@@ -12,7 +12,6 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::groups,
     db::telemetry,
     error::Result,
     middleware::extract::Body,
@@ -72,7 +71,7 @@ pub(super) fn grouped(
             ("total_calls", whole_sum("u.calls")),
             ("avg_turns", "avg(u.calls)".into()),
             ("min_turns", "min(u.calls)".into()),
-            ("median_turns", groups::quantile("u.calls", 0.5)),
+            ("median_turns", telemetry::quantile("u.calls", 0.5)),
             ("avg_conversation_cost", "avg(u.cost)".into()),
             ("total_cost", "sum(u.cost)".into()),
             ("flagged_conversation_count", whole_sum("u.flag")),
@@ -121,7 +120,7 @@ pub(super) fn grouped(
         }));
     }
     let mut all = users.all(&db)?;
-    if !groups::QUANTILES {
+    if !telemetry::QUANTILES {
         let turns = format!(
             "SELECT 0,e.user_id,count(*) {} {by_conversation}",
             scope.from

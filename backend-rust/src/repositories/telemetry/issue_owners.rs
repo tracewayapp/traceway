@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use chrono::TimeDelta;
 
+use super::{span_graph::parents, spans::Lookup};
 use crate::{
-    controllers::details::graph::{Lookup, parents},
     db::telemetry::{self, params_from_iter},
     error::Result,
     models::issue::Owner,

@@ -25,10 +25,11 @@ use crate::{
     error::{Error, Result, err},
     middleware::cors::cross_origin,
     middleware::{
-        auth::{self, Identity, Scope},
+        auth::{self, Identity},
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Query, Raw, json as parse},
     },
+    models::credential::Scope,
     services::mcp,
     time::{now, stamp},
 };

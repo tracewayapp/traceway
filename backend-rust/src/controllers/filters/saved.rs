@@ -24,6 +24,7 @@ use crate::{
     models::{project::Project, saved_filter::SavedFilter},
     monitoring,
     repositories::transactional::saved_filters::{self, NewFilter},
+    services::names::same_name,
     time::now,
 };
 
@@ -216,12 +217,6 @@ fn refuse_taken(name: &str, others: &[String]) -> Result<()> {
         return Err(validation("A saved filter with this name already exists"));
     }
     Ok(())
-}
-
-/// Matches `name` in any case.
-pub fn same_name(name: &str) -> regex::Regex {
-    let pattern = format!(r"\A(?i:{})\z", regex::escape(name));
-    regex::Regex::new(&pattern).expect("an escaped name")
 }
 
 /// What of a page's query string is worth keeping, in one order.

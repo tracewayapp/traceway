@@ -13,7 +13,8 @@ use rusqlite::OptionalExtension;
 use crate::{
     app::App,
     error::{Error, Result, err, internal},
-    middleware::{extract::text, scope::blocking},
+    middleware::extract::text,
+    scope::blocking,
 };
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));

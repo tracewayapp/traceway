@@ -1,9 +1,11 @@
 pub mod captcha;
+pub mod dashboards;
 pub mod fingerprint;
 pub mod grafana;
 pub mod issue_owner;
 pub mod mail;
 pub mod mcp;
+pub mod names;
 pub mod password;
 pub mod project_access;
 pub mod registration;

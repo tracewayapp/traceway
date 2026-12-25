@@ -9,12 +9,15 @@ use serde::{Deserialize, Serialize};
 use super::method;
 use crate::{
     app::App,
-    controllers::groups::{Kind, QUANTILES, Scope, percentile, quantile, runs},
-    db::telemetry::{self, params_from_iter},
+    db::telemetry::{self, QUANTILES, params_from_iter, quantile},
     error::{Result, invalid},
     middleware::extract::Body,
-    models::project::Project,
+    models::{project::Project, run::Kind},
     monitoring,
+    repositories::telemetry::{
+        quantiles::{percentile, runs},
+        scope::Scope,
+    },
 };
 
 const SHOWN: usize = 5;

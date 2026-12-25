@@ -1,9 +1,9 @@
-//! Log records: a page of them, and how many there are.
+//! Log records: storing them, a page of them, and how many there are.
 
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
     charts::{Chart, Measure},
@@ -258,4 +258,69 @@ pub fn chart<'a>(
         settings: "",
         failed,
     }
+}
+
+/// A record to store.
+pub struct NewRecord<'a> {
+    pub id: String,
+    pub project: &'a str,
+    pub at: String,
+    pub trace: &'a str,
+    pub span: &'a str,
+    pub trace_flags: u8,
+    pub severity_text: String,
+    pub severity: u8,
+    pub service: &'a str,
+    pub body: &'a str,
+    pub resource_schema_url: &'a str,
+    pub resource: &'a str,
+    pub scope_schema_url: &'a str,
+    pub scope_name: &'a str,
+    pub scope_version: &'a str,
+    pub scope: &'a str,
+    pub attributes: Value,
+}
+
+/// Stores records.
+pub struct Writer<'a>(telemetry::Inserter<'a>);
+
+impl<'a> Writer<'a> {
+    pub fn new(db: &'a telemetry::Connection) -> Self {
+        let columns = "id,project_id,timestamp,trace_id,span_id,trace_flags,severity_text,severity_number,service_name,body,resource_schema_url,resource_attributes,scope_schema_url,scope_name,scope_version,scope_attributes,log_attributes";
+        Self(telemetry::Inserter::new(db, "log_records", columns))
+    }
+
+    pub fn add(&mut self, record: NewRecord) -> telemetry::Result<()> {
+        self.0.add(telemetry::params![
+            record.id,
+            record.project,
+            record.at,
+            record.trace,
+            record.span,
+            record.trace_flags,
+            record.severity_text,
+            record.severity,
+            record.service,
+            record.body,
+            record.resource_schema_url,
+            record.resource,
+            record.scope_schema_url,
+            record.scope_name,
+            record.scope_version,
+            record.scope,
+            record.attributes
+        ])
+    }
+
+    pub fn finish(self) -> telemetry::Result<()> {
+        self.0.finish()
+    }
+}
+
+/// Deletes the oldest records past the newest `rows`, and tells how many those were. Those of one
+/// instant stay together.
+pub fn cap(db: &telemetry::Connection, rows: i64) -> telemetry::Result<usize> {
+    const SQL: &str = "DELETE FROM log_records WHERE timestamp <
+        (SELECT timestamp FROM log_records ORDER BY timestamp DESC LIMIT 1 OFFSET ?)";
+    db.execute(SQL, [rows - 1])
 }

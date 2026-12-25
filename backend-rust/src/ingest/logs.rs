@@ -24,7 +24,7 @@ use crate::{
     models::project::TokenProject,
     monitoring,
     notifications::Events,
-    repositories::telemetry::log_records::{NewRecord, Writer},
+    repositories::telemetry::logs::{NewRecord, Writer},
     sdk, symbols,
 };
 

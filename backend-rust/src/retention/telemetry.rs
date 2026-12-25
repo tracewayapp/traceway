@@ -11,7 +11,7 @@ use crate::{
     db::telemetry,
     error::Result,
     monitoring,
-    repositories::telemetry::{expiry, log_records, session_recording_reasons},
+    repositories::telemetry::{expiry, logs, session_recording_reasons},
     time::stamp,
 };
 
@@ -118,7 +118,7 @@ fn delete(
 /// Deletes the oldest log records past the newest `rows`. Those of one instant stay together.
 fn cap_logs(app: &App, rows: i64) {
     monitoring::task("retention.log_cap", |task| {
-        match delete(app, |db| log_records::cap(db, rows)) {
+        match delete(app, |db| logs::cap(db, rows)) {
             Ok(0) => task.skip(),
             Ok(_) => {}
             Err(e) => {

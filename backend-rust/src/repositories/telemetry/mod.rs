@@ -32,7 +32,6 @@ pub mod issues;
 pub mod legacy_traces;
 pub mod log_level;
 pub mod log_record_logql;
-pub mod log_records;
 pub mod logs;
 pub mod metric_exemplars;
 pub mod metric_histogram_hours;

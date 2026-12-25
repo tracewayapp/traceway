@@ -2,22 +2,25 @@
 
 use std::sync::atomic::Ordering;
 
-use rusqlite::{OptionalExtension, params};
-
-use super::{probe::Measurement, queue::Claim};
+use super::probe::Measurement;
 use crate::{
     Connection,
     app::App,
-    controllers::checks::Check,
-    db::telemetry,
     error::{Error, Result},
     models::{
+        check_run::Claim,
         message::{self, Email, Message, Severity},
         notification_rule::{Kind, Rule},
+        synthetic_check::Check,
     },
     monitoring,
     notifications::delivery::PageHistory,
-    repositories::transactional::notification_rules,
+    repositories::{
+        telemetry::check_results::{self, NewResult},
+        transactional::{
+            check_incidents, check_runs, incident_updates, notification_rules, synthetic_checks,
+        },
+    },
     time::now,
 };
 
@@ -39,15 +42,10 @@ impl Outcome<'_> {
         let at = now();
         let mut db = app.db()?;
         let tx = db.transaction()?;
-        let check = match Check::lock(&tx, &run.project, run.check) {
-            Err(error) if error.status() == 404 => return Ok(false),
-            check => check?,
+        let Some(check) = synthetic_checks::lock(&tx, &run.project, run.check)? else {
+            return Ok(false);
         };
-        let held = tx.execute(
-            "DELETE FROM check_runs WHERE id=? AND claimed_by=? AND claimed_by<>''",
-            params![run.id, run.owner],
-        )?;
-        if held == 0 {
+        if !check_runs::finish(&tx, run)? {
             return Ok(false);
         }
         let history = self.advance(&tx, app, &check, &at)?;
@@ -93,12 +91,8 @@ impl Outcome<'_> {
         } else {
             old
         };
-        tx.execute(
-            "UPDATE synthetic_checks SET last_run_at=?,consecutive_failures=?,current_status=?,
-                last_state_change_at=coalesce(?,last_state_change_at)
-            WHERE id=?",
-            params![at, failures, new, (new != old).then_some(at), check.id],
-        )?;
+        let changed = (new != old).then_some(at);
+        synthetic_checks::set_state(tx, check.id, at, failures, new, changed)?;
         if old == new || (old != "down" && new != "down") {
             return Ok(vec![]);
         }
@@ -107,37 +101,20 @@ impl Outcome<'_> {
     }
 
     fn change_incident(&self, tx: &Connection, check: &Check, at: &str) -> Result<()> {
-        let open: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM check_incidents WHERE check_id=? AND resolved_at IS NULL
-                ORDER BY id DESC LIMIT 1",
-                [check.id],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let open = check_incidents::open(tx, check.id)?;
         let (incident, status) = match (self.passed(), open) {
             (true, Some(open)) => {
-                tx.execute(
-                    "UPDATE check_incidents SET resolved_at=? WHERE id=?",
-                    params![at, open],
-                )?;
+                check_incidents::resolve(tx, open, at)?;
                 (open, "resolved")
             }
             (false, None) => {
-                let opened = tx.query_row(
-                    "INSERT INTO check_incidents(project_id,check_id,started_at,error_message)
-                    VALUES(?,?,?,?) RETURNING id",
-                    params![check.project_id, check.id, at, self.error()],
-                    |row| row.get(0),
-                )?;
+                let (project, error) = (&check.project_id, self.error());
+                let opened = check_incidents::insert_found(tx, project, check.id, at, error)?;
                 (opened, "investigating")
             }
             _ => return Ok(()),
         };
-        tx.execute(
-            "INSERT INTO incident_updates(incident_id,status,created_at) VALUES(?,?,?)",
-            params![incident, status, at],
-        )?;
+        incident_updates::insert_found(tx, incident, status, at)?;
         Ok(())
     }
 
@@ -212,27 +189,22 @@ impl Outcome<'_> {
 
     fn record(&self, app: &App, check: &Check, at: &str) -> Result<(), Error> {
         let measured = self.measured;
-        app.store()?.execute(
-            "INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,
-            latency_ms,status_code,error_message,executed_by,tls_days_remaining,screenshot_key,output_key)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            telemetry::params![
-                check.project_id,
-                check.id,
-                self.run.id,
-                check.check_type.as_str(),
-                self.run.scheduled_for,
-                at,
-                if self.passed() { "up" } else { "down" },
-                measured.latency_ms,
-                measured.status_code,
-                self.error(),
-                self.executor,
-                measured.tls_days.unwrap_or(-1),
-                self.screenshot,
-                self.output
-            ],
-        )?;
-        Ok(())
+        let new = NewResult {
+            project: &check.project_id,
+            check: check.id,
+            run: self.run.id,
+            check_type: check.check_type.as_str(),
+            recorded_at: &self.run.scheduled_for,
+            executed_at: at,
+            status: if self.passed() { "up" } else { "down" },
+            latency_ms: measured.latency_ms,
+            status_code: measured.status_code,
+            error_message: self.error(),
+            executed_by: self.executor,
+            tls_days_remaining: measured.tls_days.unwrap_or(-1),
+            screenshot_key: self.screenshot,
+            output_key: self.output,
+        };
+        check_results::insert(&*app.store()?, &new)
     }
 }

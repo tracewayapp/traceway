@@ -10,9 +10,9 @@ use std::{
 use super::{ESCALATOR, OUTBOX, Signal, delivery, events, rules};
 use crate::{
     app::App,
-    controllers::runners,
     error::Result,
     monitoring, oncall,
+    synthetics::browser,
     synthetics::{outcome::Outcome, probe::Probe, queue},
     unwind,
 };
@@ -133,8 +133,8 @@ fn start_scheduler(app: &Arc<App>) {
     let period = Duration::from_secs(seconds.unwrap_or(15));
     monitoring::log(&format!(
         "Starting synthetics scheduler (interval: {period:?}, browser mode: {}, sandbox: {})",
-        runners::mode(),
-        runners::sandbox()
+        browser::mode(),
+        browser::sandbox()
     ));
     let app: Weak<App> = Arc::downgrade(app);
     thread::spawn(move || {

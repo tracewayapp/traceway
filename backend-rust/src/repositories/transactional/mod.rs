@@ -2,8 +2,11 @@
 //! statements here, so each is written once.
 
 pub mod agent_write_events;
+pub mod check_incidents;
+pub mod check_runs;
 pub mod dashboard_templates;
 pub mod dashboards;
+pub mod incident_updates;
 pub mod notification_channels;
 pub mod notification_rule_firings;
 pub mod notification_rule_states;
@@ -14,9 +17,13 @@ pub mod outbox;
 pub mod page_notifications;
 pub mod pages;
 pub mod personal_access_tokens;
+pub mod post_mortems;
 pub mod project_user_roles;
 pub mod projects;
 pub mod refresh_tokens;
 pub mod saved_filters;
 pub mod slos;
 pub mod starred_dashboard_widgets;
+pub mod status_pages;
+pub mod synthetic_checks;
+pub mod synthetic_runners;

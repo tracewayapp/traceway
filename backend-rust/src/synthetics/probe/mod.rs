@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use chrono::Utc;
 use openssl::{asn1::Asn1Time, x509::X509};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub use http::Http;
@@ -19,33 +19,10 @@ pub use tcp::Tcp;
 use crate::{
     error::{Result, validation},
     json::object,
+    models::synthetic_check::Kind,
 };
 
 const MAX_SCRIPT: usize = 100 << 10;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    Http,
-    Tcp,
-    Browser,
-}
-
-impl Kind {
-    pub fn parse(name: &str) -> Option<Self> {
-        [Self::Http, Self::Tcp, Self::Browser]
-            .into_iter()
-            .find(|kind| kind.as_str() == name)
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Http => "http",
-            Self::Tcp => "tcp",
-            Self::Browser => "browser",
-        }
-    }
-}
 
 #[derive(PartialEq)]
 pub enum Probe {

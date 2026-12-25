@@ -104,10 +104,7 @@ func evaluateAiTraceCostEvent(ctx context.Context, rule *models.NotificationRule
 			continue
 		}
 		msg := buildAiTraceCostMessage(at.TraceName, at.TotalCost, cfg.ThresholdCost, projectName)
-		// Record before dispatch: a persistently failing dispatch retries once
-		// per cooldown window, never on every ingest event.
-		dedup.record(dedupKey)
-		dispatch(ctx, rule, msg)
+		dispatchEvent(ctx, rule, dedupKey, msg)
 	}
 }
 
@@ -157,10 +154,7 @@ func evaluateAiConversationCostEvent(ctx context.Context, rule *models.Notificat
 			continue
 		}
 		msg := buildAiConversationCostMessage(conversationId, cost, cfg.ThresholdCost, projectName)
-		// Record before dispatch: a persistently failing dispatch retries once
-		// per cooldown window, never on every ingest event.
-		dedup.record(aiConversationCostDedupKey(rule.Id, conversationId))
-		dispatch(ctx, rule, msg)
+		dispatchEvent(ctx, rule, aiConversationCostDedupKey(rule.Id, conversationId), msg)
 	}
 }
 
@@ -200,8 +194,7 @@ func evaluateAiFlaggedContentEvent(ctx context.Context, rule *models.Notificatio
 		}
 		msg := buildAiFlaggedContentMessage(at.ConversationId, at.UserId, matched, projectName)
 		msg.DedupToken = subject
-		dedup.record(dedupKey)
-		dispatch(ctx, rule, msg)
+		dispatchEvent(ctx, rule, dedupKey, msg)
 	}
 }
 

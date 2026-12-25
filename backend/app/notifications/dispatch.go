@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -27,63 +28,112 @@ func sanitizeForDB(s string) string {
 	return s
 }
 
-// dispatch durably commits the notification: escalation rules open a page,
-// everything else lands in the outbox for the drain worker to deliver with
-// retries. It performs no network I/O. Returns true only when the commitment
-// is persisted; callers use it to gate dedup recording, and the cooldown is
-// recorded here at enqueue time (the durable promise) so a rule cannot
-// re-fire while the outbox is still retrying.
-func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, msg Message) bool {
-	msg = prepareRuleMessage(rule, msg)
+// dispatchGuard decides, inside the transaction that commits a notification,
+// whether this instance may send it. What it writes commits with the
+// notification or not at all.
+type dispatchGuard func(tx *sql.Tx) (bool, error)
 
-	channel, dbErr := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationChannel, error) {
-		return transactional.NotificationChannelRepository.FindById(tx, rule.ChannelId)
+var (
+	errHeldBack           = errors.New("notification held back")
+	errChannelUnavailable = errors.New("failed to load channel")
+)
+
+// claimCooldown lets one of the instances evaluating a rule send its alert, and
+// none again until the cooldown is over. token names what the alert is about
+// when the rule cools down per error, trace name or conversation; it is empty
+// when the whole rule does. held, if not nil, learns when the alert that is
+// still cooling down was sent.
+func claimCooldown(rule *models.NotificationRuleWithChannel, token string, held func(lastFiredAt time.Time)) dispatchGuard {
+	cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
+	return func(tx *sql.Tx) (bool, error) {
+		claimed, lastFiredAt, err := transactional.NotificationRuleCooldownRepository.Claim(tx, rule.Id, token, cooldown, time.Now().UTC())
+		if err == nil && !claimed && held != nil {
+			held(lastFiredAt)
+		}
+		return claimed, err
+	}
+}
+
+// dispatch durably commits the messages of one alert, all or none: escalation
+// rules open a page, everything else lands in the outbox for the drain worker
+// to deliver with retries. It performs no network I/O. Returns true only when
+// the messages are persisted; false also when a guard held them back, which is
+// not a failure and leaves no trace.
+//
+// The rule's row is locked before anything else. That serializes the instances
+// alerting on one rule, and it is the order a rule edit locks in too: a page
+// references its rule, so claiming first could deadlock with an edit.
+func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, messages []Message, guards ...dispatchGuard) bool {
+	prepared := make([]Message, len(messages))
+	for i, msg := range messages {
+		prepared[i] = prepareRuleMessage(rule, msg)
+	}
+
+	target := *rule
+	delivery := transactionalRuleDelivery{rule: &target}
+	_, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (struct{}, error) {
+		current, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if current == nil || !current.Enabled {
+			return struct{}{}, errHeldBack
+		}
+		channel, err := transactional.NotificationChannelRepository.FindById(tx, rule.ChannelId)
+		if err != nil || channel == nil {
+			return struct{}{}, errChannelUnavailable
+		}
+		target.ChannelName, target.ChannelType = channel.Name, channel.ChannelType
+		for _, allowed := range guards {
+			ok, err := allowed(tx)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if !ok {
+				return struct{}{}, errHeldBack
+			}
+		}
+		for _, msg := range prepared {
+			if err := delivery.persist(tx, channel, msg); err != nil {
+				return struct{}{}, err
+			}
+		}
+		return struct{}{}, nil
 	})
-	if dbErr != nil || channel == nil {
-		recordFiredNotification(rule, msg, "failed", "failed to load channel")
+	if errors.Is(err, errHeldBack) {
 		return false
 	}
-
-	// Escalation channels do not send anything themselves: they open (or
-	// dedup into) an on-call page, and the escalator + outbox do all
-	// notifying. The page open is itself the durable commitment.
-	if channel.ChannelType == "escalation" {
-		if pageOpener == nil {
-			recordFiredNotification(rule, msg, "failed", "escalation pager not initialized")
-			return false
-		}
-		opened, err := pageOpener(ctx, channel.Config, rule, msg)
-		if err != nil {
-			recordFiredNotification(rule, msg, "failed", err.Error())
-			traceway.CaptureException(fmt.Errorf("failed to open page (rule=%d): %w", rule.Id, err))
-			return false
-		}
-		cooldowns.recordFire(rule.Id)
-		status := "sent"
-		if !opened {
-			status = "deduped"
-		}
-		recordFiredNotification(rule, msg, status, "")
-		return true
-	}
-
-	_, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (int, error) {
-		return enqueueRuleMessage(tx, rule, channel, msg)
-	})
 	if err != nil {
-		// No outbox row exists, so the terminal hook can never record this
+		reason := err.Error()
+		if !errors.Is(err, errChannelUnavailable) {
+			if target.ChannelType != "escalation" {
+				reason = "failed to enqueue: " + reason
+			}
+			traceway.CaptureException(fmt.Errorf("failed to schedule notification (rule=%d, channel=%s): %w", rule.Id, target.ChannelName, err))
+		}
+		// Nothing was committed, so the terminal hook can never record this
 		// delivery; the audit row must be written here or the notification
 		// vanishes from the history entirely.
-		recordFiredNotification(rule, msg, "failed", "failed to enqueue: "+err.Error())
-		traceway.CaptureException(fmt.Errorf("failed to enqueue notification (rule=%d, channel=%s): %w", rule.Id, rule.ChannelName, err))
+		for _, msg := range prepared {
+			recordFiredNotification(&target, msg, "failed", reason)
+		}
 		return false
 	}
-
-	if !msg.Recovered {
-		cooldowns.recordFire(rule.Id)
-	}
-	outbox.Wake()
+	delivery.afterCommit()
 	return true
+}
+
+// dispatchEvent sends the alert of an on-ingest rule about one error, trace
+// name or conversation, at most once per cooldown over all instances.
+func dispatchEvent(ctx context.Context, rule *models.NotificationRuleWithChannel, dedupKey string, msg Message) {
+	// Record before dispatch: a persistently failing dispatch retries once
+	// per cooldown window, never on every ingest event.
+	dedup.record(dedupKey)
+	token := strings.TrimPrefix(dedupKey, ruleStatePrefix(rule.Id))
+	dispatch(ctx, rule, []Message{msg}, claimCooldown(rule, token, func(lastFiredAt time.Time) {
+		// Counting from now would keep this instance quiet past the cooldown.
+		dedup.recordAt(dedupKey, lastFiredAt)
+	}))
 }
 
 func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) Message {

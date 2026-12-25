@@ -27,11 +27,6 @@ type sloRuleFixture struct {
 func setupSLORuleDB(t *testing.T, ruleType, config string, cooldownMinutes int) *sloRuleFixture {
 	t.Helper()
 	dbtest.SetupSQLite(t)
-	t.Cleanup(func() {
-		cooldowns.mu.Lock()
-		cooldowns.fired = make(map[int]time.Time)
-		cooldowns.mu.Unlock()
-	})
 	fixture := &sloRuleFixture{}
 	_, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
 		project, err := transactional.ProjectRepository.Create(tx, "api", "gin")
@@ -164,7 +159,7 @@ func TestSLOBurnRateHonoursCooldown(t *testing.T) {
 	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 15)
 	ctx := context.Background()
 	seedBuckets(t, fixture, 60, 90, 100)
-	cooldowns.recordFire(fixture.Rule.Id)
+	setCooldown(t, fixture.Rule.Id, time.Now())
 
 	result, err := evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || result.Fired {
@@ -173,9 +168,7 @@ func TestSLOBurnRateHonoursCooldown(t *testing.T) {
 	if ruleState(t, fixture.Rule.Id) {
 		t.Fatal("a suppressed fire must not be recorded as firing")
 	}
-	cooldowns.mu.Lock()
-	delete(cooldowns.fired, fixture.Rule.Id)
-	cooldowns.mu.Unlock()
+	setCooldown(t, fixture.Rule.Id, time.Now().Add(-20*time.Minute))
 	result, err = evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || !result.Fired {
 		t.Fatalf("fires once the cooldown passed: %+v, %v", result, err)
@@ -190,9 +183,7 @@ func TestSLORecoveryDoesNotRestartTheCooldown(t *testing.T) {
 	if !ruleState(t, fixture.Rule.Id) {
 		t.Fatal("expected the first fire")
 	}
-	cooldowns.mu.Lock()
-	cooldowns.fired[fixture.Rule.Id] = time.Now().Add(-40 * time.Minute)
-	cooldowns.mu.Unlock()
+	setCooldown(t, fixture.Rule.Id, time.Now().Add(-40*time.Minute))
 
 	seedBuckets(t, fixture, 60, 100, 100)
 	evaluatePolledRules(ctx)
@@ -374,9 +365,9 @@ func TestSLORuleRetriesWhenTheSendFails(t *testing.T) {
 	if _, err := db.DB.Exec(`UPDATE notification_channels SET channel_type = 'escalation', config = '{"policyId":1}'`); err != nil {
 		t.Fatal(err)
 	}
-	previous := pageOpener
-	pageOpener = nil
-	t.Cleanup(func() { pageOpener = previous })
+	previous := rulePager
+	rulePager = nil
+	t.Cleanup(func() { rulePager = previous })
 
 	evaluatePolledRules(context.Background())
 	if ruleState(t, fixture.Rule.Id) {

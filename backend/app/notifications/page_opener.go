@@ -8,23 +8,13 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 )
 
-// PageOpener opens an on-call page for a rule that targets an escalation
-// channel, reporting whether a new page was opened (false = deduped into one
-// already unresolved). It is implemented by the oncall package and registered
-// from cmd/run.go; the indirection exists because notifications cannot import
-// oncall (oncall imports this package for Message and the adapters).
-type PageOpener func(ctx context.Context, channelConfig json.RawMessage, rule *models.NotificationRuleWithChannel, msg Message) (opened bool, err error)
-
-var pageOpener PageOpener
-
-func RegisterPageOpener(opener PageOpener) {
-	pageOpener = opener
-}
-
 // RulePager opens a rule's escalation page, or resolves it for a recovery
 // message, inside the caller's transaction, so the page commits with the state
-// that will later close it: a grouped metric rule's firing rows, or a
-// monitor's transition. wake starts the escalator after that commit.
+// that belongs to it: a rule's cooldown, a grouped metric rule's firing rows,
+// or a monitor's transition. It reports whether a new page was opened (false =
+// deduped into one already unresolved). It is implemented by the oncall package
+// and registered from cmd/run.go, because oncall imports this package. wake
+// starts the escalator after that commit.
 type RulePager func(*sql.Tx, json.RawMessage, *models.NotificationRuleWithChannel, Message) (bool, error)
 
 var rulePager RulePager

@@ -10,29 +10,6 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
-type cooldownTracker struct {
-	mu    sync.RWMutex
-	fired map[int]time.Time
-}
-
-var cooldowns = &cooldownTracker{fired: make(map[int]time.Time)}
-
-func (m *cooldownTracker) canFire(ruleId int, cooldownMinutes int) bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	last, ok := m.fired[ruleId]
-	if !ok {
-		return true
-	}
-	return time.Since(last) > time.Duration(cooldownMinutes)*time.Minute
-}
-
-func (m *cooldownTracker) recordFire(ruleId int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.fired[ruleId] = time.Now()
-}
-
 func ruleStatePrefix(ruleId int) string {
 	return fmt.Sprintf("%d:", ruleId)
 }
@@ -57,11 +34,9 @@ func metricSeriesDedupKey(ruleId int, groupKey string) string {
 	return ruleStatePrefix(ruleId) + "metric_series:" + groupKey
 }
 
+// ClearRuleState forgets what this instance remembers about a rule. The caller
+// deletes the state all instances share.
 func ClearRuleState(ruleId int) {
-	cooldowns.mu.Lock()
-	delete(cooldowns.fired, ruleId)
-	cooldowns.mu.Unlock()
-
 	prefix := ruleStatePrefix(ruleId)
 	dedup.mu.Lock()
 	for k := range dedup.seen {
@@ -70,26 +45,10 @@ func ClearRuleState(ruleId int) {
 		}
 	}
 	dedup.mu.Unlock()
-
-	impactStateMu.Lock()
-	for k := range impactState {
-		if strings.HasPrefix(k, prefix) {
-			delete(impactState, k)
-		}
-	}
-	impactStateMu.Unlock()
 }
 
-func (m *cooldownTracker) seed(entries map[int]time.Time) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for id, t := range entries {
-		if existing, ok := m.fired[id]; !ok || t.After(existing) {
-			m.fired[id] = t
-		}
-	}
-}
-
+// dedupTracker spares an instance the work of an alert it knows to be cooling
+// down. It decides nothing: claimCooldown does, for all instances.
 type dedupTracker struct {
 	mu   sync.RWMutex
 	seen map[string]time.Time
@@ -105,9 +64,13 @@ func (m *dedupTracker) isDuplicate(key string, cooldown time.Duration) bool {
 }
 
 func (m *dedupTracker) record(key string) {
+	m.recordAt(key, time.Now())
+}
+
+func (m *dedupTracker) recordAt(key string, at time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.seen[key] = time.Now()
+	m.seen[key] = at
 }
 
 func (m *dedupTracker) purgeExpired(maxAge time.Duration) {

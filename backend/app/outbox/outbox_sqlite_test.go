@@ -348,20 +348,10 @@ func TestCancelBeatsInFlightSend(t *testing.T) {
 	}
 }
 
-func TestLastEnqueuedPerRuleAndHealthAndPrune(t *testing.T) {
+func TestHealthAndPrune(t *testing.T) {
 	setupOutboxDB(t)
 	ruleId := 7
 	enqueueTest(t, Delivery{Kind: models.OutboxKindRule, AdapterType: "slack", Message: testMessage("x"), RuleId: &ruleId})
-
-	last, err := db.ExecuteTransaction(func(tx *sql.Tx) (map[int]time.Time, error) {
-		return transactional.OutboxRepository.LastEnqueuedPerRule(tx)
-	})
-	if err != nil {
-		t.Fatalf("last enqueued: %v", err)
-	}
-	if _, ok := last[ruleId]; !ok {
-		t.Errorf("expected rule %d in seeding map, got %v", ruleId, last)
-	}
 
 	stats, err := HealthSnapshot(context.Background())
 	if err != nil {

@@ -173,7 +173,12 @@ func recoverDisabledSLO(ctx context.Context, rule *models.NotificationRule, enti
 }
 
 func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met bool, clear bool, now time.Time) (fire bool, recover bool, err error) {
+	var lastFire *models.NotificationRuleCooldown
 	state, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationRuleState, error) {
+		var err error
+		if lastFire, err = transactional.NotificationRuleCooldownRepository.FindForRule(tx, rule.Id); err != nil {
+			return nil, err
+		}
 		return transactional.NotificationRuleStateRepository.Find(tx, rule.Id)
 	})
 	if err != nil {
@@ -182,7 +187,7 @@ func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met
 	firing := state != nil && state.Firing
 	switch {
 	case !firing && met:
-		if !cooldowns.canFire(rule.Id, rule.CooldownMinutes) {
+		if lastFire.CoolingDown(time.Duration(rule.CooldownMinutes)*time.Minute, now) {
 			return false, false, nil
 		}
 		fire = true
@@ -219,7 +224,7 @@ func dispatchRecovery(ctx context.Context, rule *models.NotificationRuleWithChan
 		}
 		return
 	}
-	dispatch(ctx, rule, msg)
+	dispatch(ctx, rule, []Message{msg})
 }
 
 func windowLabel(minutes int) string {

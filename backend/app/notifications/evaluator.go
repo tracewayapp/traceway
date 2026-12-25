@@ -9,7 +9,6 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
-	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
@@ -22,11 +21,12 @@ type EvalResult struct {
 	Recoveries []Message
 	// Grouped metric deliveries commit with their firing state.
 	seriesCommitted bool
+	// guard commits what the evaluation found together with its messages.
+	guard dispatchGuard
 }
 
 func StartEvaluator(ctx context.Context) {
 	config.Logln("Starting notification evaluator")
-	seedCooldowns(ctx)
 	startDedupPurger(ctx)
 	registerReportHook()
 	go startPolledLoop(ctx)
@@ -34,27 +34,6 @@ func StartEvaluator(ctx context.Context) {
 
 func pollInterval() time.Duration {
 	return config.PollSeconds(config.Config.NotificationPollSeconds, 60)
-}
-
-func seedCooldowns(ctx context.Context) {
-	entries, err := telemetry.FiredNotificationRepository.FindLastFiredPerRule(ctx)
-	if err != nil {
-		traceway.CaptureExceptionContext(ctx, fmt.Errorf("failed to seed notification cooldowns: %w", err))
-	} else {
-		cooldowns.seed(entries)
-	}
-
-	// Backstop: fired_notifications rows only exist once an outcome is
-	// terminal, so a crash between enqueue and delivery would otherwise let
-	// the rule re-fire immediately at boot while its outbox row still exists.
-	enqueued, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (map[int]time.Time, error) {
-		return transactional.OutboxRepository.LastEnqueuedPerRule(tx)
-	})
-	if err != nil {
-		traceway.CaptureExceptionContext(ctx, fmt.Errorf("failed to seed notification cooldowns from outbox: %w", err))
-		return
-	}
-	cooldowns.seed(enqueued)
 }
 
 func startPolledLoop(ctx context.Context) {
@@ -74,7 +53,12 @@ func startPolledLoop(ctx context.Context) {
 }
 
 func evaluatePolledRules(ctx context.Context) {
+	var cooldowns map[int]*models.NotificationRuleCooldown
 	rules, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) ([]*models.NotificationRuleWithChannel, error) {
+		var err error
+		if cooldowns, err = transactional.NotificationRuleCooldownRepository.FindRuleWide(tx); err != nil {
+			return nil, err
+		}
 		return transactional.NotificationRuleRepository.FindEnabledPolledRules(tx)
 	})
 	if err != nil {
@@ -91,7 +75,9 @@ func evaluatePolledRules(ctx context.Context) {
 			continue
 		}
 
-		if !statefulRuleTypes[rule.RuleType] && !isPerSeriesRule(rule.RuleType, rule.Config) && !cooldowns.canFire(rule.Id, rule.CooldownMinutes) {
+		perSeries := isPerSeriesRule(rule.RuleType, rule.Config)
+		cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
+		if !statefulRuleTypes[rule.RuleType] && !perSeries && cooldowns[rule.Id].CoolingDown(cooldown, time.Now()) {
 			continue
 		}
 
@@ -128,11 +114,18 @@ func evaluatePolledRules(ctx context.Context) {
 			continue
 		}
 		if result.Fired {
-			if len(result.Messages) > 0 {
-				for _, msg := range result.Messages {
-					dispatch(ctx, rule, msg)
-				}
-			} else if !dispatch(ctx, rule, result.Message) && statefulRuleTypes[rule.RuleType] {
+			messages := result.Messages
+			if len(messages) == 0 {
+				messages = []Message{result.Message}
+			}
+			var guards []dispatchGuard
+			if !perSeries {
+				guards = append(guards, claimCooldown(rule, "", nil))
+			}
+			if result.guard != nil {
+				guards = append(guards, result.guard)
+			}
+			if !dispatch(ctx, rule, messages, guards...) && statefulRuleTypes[rule.RuleType] {
 				rollBackRuleState(ctx, rule.Id)
 			}
 		}

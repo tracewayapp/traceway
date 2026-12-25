@@ -90,3 +90,17 @@ func (f *NotificationRuleFiring) NotifiedAt() time.Time {
 	}
 	return f.Since
 }
+
+// NotificationRuleCooldown is when a rule last alerted, about one thing (an
+// error, a trace name, a conversation) or, with an empty TokenKey, at all. All
+// instances share it, so one of them alerting holds back the others.
+type NotificationRuleCooldown struct {
+	Id          int       `lit:"id"`
+	RuleId      int       `lit:"rule_id"`
+	TokenKey    string    `lit:"token_key"`
+	LastFiredAt time.Time `lit:"last_fired_at"`
+}
+
+func (c *NotificationRuleCooldown) CoolingDown(cooldown time.Duration, now time.Time) bool {
+	return c != nil && cooldown > 0 && now.Sub(c.LastFiredAt) < cooldown
+}

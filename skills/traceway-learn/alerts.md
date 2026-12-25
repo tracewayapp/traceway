@@ -52,7 +52,7 @@ The numbers in brackets are what the evaluator uses when a setting is missing. T
 | **Endpoint P95** / **Endpoint P99** | The percentile exceeds a threshold | Endpoint or `*` for all, threshold 500 ms, lookback 5 min | Warning |
 | **Apdex Drop** | Apdex falls below a threshold | Threshold 0.85, lookback 15 min, min requests | Warning, Critical below 0.5 |
 | **Throughput Drop** | Requests drop versus the baseline window just before, scaled to the same length. No baseline traffic, no alert. | Drop 50%, lookback 15 min, baseline 60 min | Warning, Critical at 80% or more |
-| **Impact Score Critical / High / Medium** | An endpoint newly enters the level (0.75, 0.50, 0.25) over the trailing 24 hours. Fires once on entry, again only after it leaves and comes back. The first run after a restart or edit only records the baseline. | Min requests 50 | Critical / Warning / Info |
+| **Impact Score Critical / High / Medium** | An endpoint newly enters the level (0.75, 0.50, 0.25) over the trailing 24 hours. Fires once on entry, again only after it leaves and comes back. The first run after the rule is created or its condition is edited only records the baseline; a restart keeps it. | Min requests 50 | Critical / Warning / Info |
 | **Task Duration** | A task's P95 duration exceeds a threshold | Task or `*`, threshold 30000 ms, lookback 30 min | Warning |
 | **Task Failure Rate** | The share of task runs with an exception on their own span exceeds a percentage | Task or `*`, threshold 10%, lookback 60 min, min executions 5 | Warning, Critical at 2x |
 | **Metric Threshold** | An aggregated metric violates a comparison. No data in the window, no alert. | Metric, aggregation (avg, max, min, sum, p95, p99, last), operator (gt, gte, lt, lte, eq), value 90, lookback 5 min | Warning, Critical when 20% past the value, recovery Info for a grouped series |
@@ -80,7 +80,7 @@ Apdex uses fixed bands: satisfied up to 750 ms, tolerating up to 1500 ms, anythi
 Cooldowns differ by kind:
 
 - **Polled rules** have one cooldown per rule. After it fires, it is not evaluated again until the cooldown ends. This cooldown survives restarts.
-- **Ingest rules** cool down per item: per exception hash, trace name or conversation. Two different new errors a minute apart both alert. The same error does not alert again within its cooldown. This memory is in process only, so a restart can let the same item alert once more.
+- **Ingest rules** cool down per item: per exception hash, trace name or conversation. Two different new errors a minute apart both alert. The same error does not alert again within its cooldown. This cooldown survives restarts too. With several backend instances, all of them share every cooldown, so each alert is sent once.
 - **Monitor Down** has no cooldown: it alerts once when a monitor goes down and once when it recovers. Each new outage alerts immediately; use the monitor's consecutive-failure threshold to reduce flapping alerts. If one rule's alert cannot be queued, the monitor still changes state and the other rules still alert; that rule's history shows the notification as failed with the reason.
 - The cooldown cannot be 0. Empty or 0 becomes 15 minutes.
 - **Changing** a rule's type, channel or condition resets its cooldown and its per-item memory, so the new settings apply at once. Renaming it, changing its cooldown or severity, or toggling it does not.

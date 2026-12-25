@@ -154,28 +154,6 @@ func (r *outboxRepository) ReclaimStaleSending(tx *sql.Tx, cutoff time.Time, now
 	return lit.UpdateNative(tx, query, args...)
 }
 
-// LastEnqueuedPerRule backstops cooldown seeding at boot: the newest outbox
-// row per rule regardless of status (fired_notifications only exists once an
-// outcome is terminal). The max is folded in Go because SQLite loses column
-// type affinity on aggregates; the table is small (terminal rows are pruned).
-func (r *outboxRepository) LastEnqueuedPerRule(tx *sql.Tx) (map[int]time.Time, error) {
-	rows, err := lit.SelectNamed[models.OutboxRuleEnqueue](
-		tx,
-		"SELECT rule_id, created_at AS last_enqueued_at FROM notification_outbox WHERE rule_id IS NOT NULL",
-		lit.P{},
-	)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[int]time.Time, len(rows))
-	for _, row := range rows {
-		if existing, ok := result[row.RuleId]; !ok || row.LastEnqueuedAt.After(existing) {
-			result[row.RuleId] = row.LastEnqueuedAt
-		}
-	}
-	return result, nil
-}
-
 func (r *outboxRepository) CountsForHealth(tx *sql.Tx) (*models.OutboxHealthCounts, error) {
 	return lit.SelectSingleNamed[models.OutboxHealthCounts](
 		tx,

@@ -188,7 +188,6 @@ func run(standalone bool, opts ...Option) {
 
 	outbox.RegisterSender(notifications.AdapterSend)
 	outbox.RegisterTerminalHook(notifications.OnOutboxTerminal)
-	notifications.RegisterPageOpener(oncall.OpenPageFromDispatch)
 	notifications.RegisterRulePager(oncall.ApplyRulePage, oncall.Wake)
 	notifications.RegisterPageResolver(oncall.AutoResolveByDedupKey)
 	synthetics.RegisterTransitionWriter(notifications.PersistCheckStateChange)

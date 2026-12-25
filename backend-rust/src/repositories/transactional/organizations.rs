@@ -1,10 +1,12 @@
 //! Organizations and who is in them.
 
+use std::collections::BTreeMap;
+
 use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection,
-    models::organization::{Member, Membership, OrgRole, Organization},
+    models::organization::{Member, Membership, OrgRole, Organization, Person},
     time::display_date,
 };
 
@@ -160,4 +162,49 @@ pub fn roles_of_user(db: &Connection, user: i64) -> Result<Vec<(i64, String, Str
     )?
     .query_map([user], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
     .collect()
+}
+
+/// The timezone of an organization, which old ones may not have.
+pub fn timezone(db: &Connection, id: i64) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT timezone FROM organizations WHERE id=?",
+        [id],
+        |row| row.get(0),
+    )
+}
+
+/// The names of the members, by their ids.
+pub fn member_names(db: &Connection, organization: i64) -> Result<BTreeMap<i64, String>> {
+    db.prepare(
+        "SELECT u.id,u.name FROM users u JOIN organization_users m ON m.user_id=u.id
+        WHERE m.organization_id=?",
+    )?
+    .query_map([organization], |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect()
+}
+
+/// The names and addresses of the members, by their ids.
+pub fn people(db: &Connection, organization: i64) -> Result<BTreeMap<i64, Person>> {
+    db.prepare(
+        "SELECT u.id,u.name,u.email FROM organization_users m JOIN users u ON u.id=m.user_id
+        WHERE m.organization_id=?",
+    )?
+    .query_map([organization], |row| {
+        let (name, email) = (row.get(1)?, row.get(2)?);
+        Ok((row.get(0)?, Person { name, email }))
+    })?
+    .collect()
+}
+
+pub fn person(db: &Connection, organization: i64, user: i64) -> Result<Option<Person>> {
+    db.query_row(
+        "SELECT u.email,u.name FROM users u JOIN organization_users m ON m.user_id=u.id
+        WHERE m.organization_id=? AND u.id=?",
+        [organization, user],
+        |row| {
+            let (email, name) = (row.get(0)?, row.get(1)?);
+            Ok(Person { name, email })
+        },
+    )
+    .optional()
 }

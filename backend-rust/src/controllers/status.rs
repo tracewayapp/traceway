@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use axum::Router;
 
+use super::{incidents, monitor_overview, public_status, status_pages};
 use crate::app::App;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
-        .merge(crate::controllers::incidents::routes())
-        .merge(crate::controllers::monitor_overview::routes())
-        .merge(crate::controllers::status_pages::routes())
-        .merge(crate::controllers::public_status::routes())
+        .merge(incidents::routes())
+        .merge(monitor_overview::routes())
+        .merge(status_pages::routes())
+        .merge(public_status::routes())
 }

@@ -101,28 +101,20 @@ func evaluatePolledRules(ctx context.Context) {
 			continue
 		}
 
-		if result == nil || result.seriesCommitted {
+		if result == nil || result.seriesCommitted || (!result.Fired && !result.Recovered) {
 			continue
 		}
-		if result.Recovered {
-			dispatch(ctx, rule, []Message{result.Message})
-			continue
+		messages := result.Messages
+		if len(messages) == 0 {
+			messages = []Message{result.Message}
 		}
-		if result.Fired {
-			messages := result.Messages
-			if len(messages) == 0 {
-				messages = []Message{result.Message}
-			}
-			guards := []dispatchGuard{unchangedRule(rule)}
-			if !perSeries {
-				guards = append(guards, claimCooldown(rule, ""))
-			}
-			if result.guard != nil {
-				guards = append(guards, result.guard)
-			}
-			if !dispatch(ctx, rule, messages, guards...) && statefulRuleTypes[rule.RuleType] {
-				rollBackRuleState(ctx, rule.Id)
-			}
+		guards := []dispatchGuard{unchangedRule(rule)}
+		if result.Fired && !perSeries {
+			guards = append(guards, claimCooldown(rule, ""))
 		}
+		if result.guard != nil {
+			guards = append(guards, result.guard)
+		}
+		dispatch(ctx, rule, messages, guards...)
 	}
 }

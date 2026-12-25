@@ -440,7 +440,7 @@ func unnotifiedReleaseFindings(ctx context.Context, ruleId int, release string, 
 	if err != nil {
 		return nil, nil, err
 	}
-	return fresh, swapRuleDetail(ruleId, state.Detail, string(encoded)), nil
+	return fresh, swapRuleDetail(ruleId, state, string(encoded)), nil
 }
 
 func buildReleaseRegressionMessage(cfg releaseRegressionConfig, newest, previous, segment string, current, baseline float64, adjusted bool, projectName string) Message {

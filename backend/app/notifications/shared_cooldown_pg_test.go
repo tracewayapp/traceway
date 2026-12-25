@@ -107,6 +107,32 @@ func TestOneOfManyInstancesAlertsPostgres(t *testing.T) {
 	}
 }
 
+// waitUntilBlocked returns once another connection waits for a lock the given
+// backend holds, and fails if passed closes first.
+func waitUntilBlocked(t *testing.T, holder int, passed <-chan struct{}) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		var blocked bool
+		if err := db.DB.QueryRow("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))", holder).Scan(&blocked); err != nil {
+			t.Error(err)
+			return
+		}
+		if blocked {
+			return
+		}
+		select {
+		case <-passed:
+			t.Error("the alert claimed its cooldown while the rule was being edited")
+			return
+		case <-deadline:
+			t.Error("the alert never reached the rule's lock")
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
 // An edit resets the cooldown. An alert that is under way must neither claim it
 // in between nor claim it again afterwards.
 func TestAlertWaitsForARuleEditPostgres(t *testing.T) {
@@ -120,17 +146,17 @@ func TestAlertWaitsForARuleEditPostgres(t *testing.T) {
 	var wg sync.WaitGroup
 	sent := false
 	inTx(t, func(tx *sql.Tx) (struct{}, error) {
+		var editor int
+		if err := tx.QueryRow("SELECT pg_backend_pid()").Scan(&editor); err != nil {
+			return struct{}{}, err
+		}
 		if _, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id); err != nil {
 			return struct{}{}, err
 		}
 		wg.Go(func() {
 			sent = dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, unchangedRule(rule), claimCooldown(rule, ""), signal)
 		})
-		select {
-		case <-claimed:
-			t.Error("the alert claimed its cooldown while the rule was being edited")
-		case <-time.After(300 * time.Millisecond):
-		}
+		waitUntilBlocked(t, editor, claimed)
 		return struct{}{}, transactional.NotificationRuleRepository.UpdateEnabled(tx, rule.Id, true)
 	})
 	wg.Wait()

@@ -120,7 +120,7 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 		return nil, err
 	}
 	next := string(encoded)
-	advance := swapRuleDetail(rule.Id, state.Detail, next)
+	advance := swapRuleDetail(rule.Id, state, next)
 
 	var crossed []string
 	if hasBaseline {

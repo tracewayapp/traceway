@@ -318,6 +318,36 @@ func TestImpactRuleReportsEachCrossingOnceOverAllInstances(t *testing.T) {
 	expect("coming back is a new crossing", 4)
 }
 
+// A write that was held up can find the detail back at the value it started
+// from, with other changes in between.
+func TestSwapNeedsTheRowItLoaded(t *testing.T) {
+	fixture := setupDispatchDB(t)
+	ctx := context.Background()
+	swap := func(from models.NotificationRuleState, next string) bool {
+		t.Helper()
+		return inTx(t, swapRuleDetail(fixture.Rule.Id, from, next))
+	}
+	load := func() models.NotificationRuleState {
+		t.Helper()
+		state, err := loadRuleState(ctx, fixture.Rule.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	none := load()
+	if !swap(none, "a") || swap(none, "a") {
+		t.Fatal("only the first write may create the state")
+	}
+	delayed := load()
+	if !swap(delayed, "b") || !swap(load(), "a") {
+		t.Fatal("a swap from the current state should apply")
+	}
+	if swap(delayed, "c") {
+		t.Fatal("the detail is the same again, but the row is not the one that was loaded")
+	}
+}
+
 // The impact rules of a project share a scan for up to 30 seconds, in which
 // another instance may have reported what the scan does not show yet.
 func TestImpactRuleDoesNotJudgeByAScanOlderThanItsState(t *testing.T) {

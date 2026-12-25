@@ -12,7 +12,6 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 	"github.com/tracewayapp/traceway/backend/v2/app/slo"
-	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
 var statefulRuleTypes = map[string]bool{
@@ -98,16 +97,16 @@ func evaluateSLOBurnRate(ctx context.Context, rule *models.NotificationRule, pro
 	met := long.Total > 0 && longBurn >= cfg.BurnRateThreshold && shortBurn >= cfg.BurnRateThreshold
 	clear := longBurn < cfg.BurnRateThreshold || shortBurn < cfg.BurnRateThreshold
 
-	fire, recover, err := transitionRuleState(ctx, rule, met, clear, now)
+	fire, recover, err := nextRuleState(ctx, rule, met, clear, now)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case fire:
-		return &EvalResult{Fired: true, Message: buildSLOBurnRateMessage(entity, longBurn, shortBurn, cfg.LongWindowMinutes, cfg.ShortWindowMinutes, cfg.BurnRateThreshold, getProjectName(ctx, projectId))}, nil
+		return &EvalResult{Fired: true, Message: buildSLOBurnRateMessage(entity, longBurn, shortBurn, cfg.LongWindowMinutes, cfg.ShortWindowMinutes, cfg.BurnRateThreshold, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, true, now)}, nil
 	case recover:
 		detail := fmt.Sprintf("The burn rate is back to %.1fx over the last %s and %.1fx over the last %s (threshold %.1fx).", longBurn, windowLabel(cfg.LongWindowMinutes), shortBurn, windowLabel(cfg.ShortWindowMinutes), cfg.BurnRateThreshold)
-		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId))}, nil
+		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, false, now)}, nil
 	}
 	return &EvalResult{}, nil
 }
@@ -140,19 +139,19 @@ func evaluateSLOBudgetConsumed(ctx context.Context, rule *models.NotificationRul
 	met := ok && consumed >= cfg.ConsumedPercent
 	clear := !ok || consumed < cfg.ConsumedPercent
 
-	fire, recover, err := transitionRuleState(ctx, rule, met, clear, now)
+	fire, recover, err := nextRuleState(ctx, rule, met, clear, now)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case fire:
-		return &EvalResult{Fired: true, Message: buildSLOBudgetConsumedMessage(entity, consumed, cfg.ConsumedPercent, getProjectName(ctx, projectId))}, nil
+		return &EvalResult{Fired: true, Message: buildSLOBudgetConsumedMessage(entity, consumed, cfg.ConsumedPercent, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, true, now)}, nil
 	case recover:
 		detail := fmt.Sprintf("%.1f%% of the %d-day error budget is consumed, below the %.0f%% line again.", consumed, entity.WindowDays, cfg.ConsumedPercent)
 		if !ok {
 			detail = fmt.Sprintf("The SLO has no data in its %d-day window.", entity.WindowDays)
 		}
-		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId))}, nil
+		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, false, now)}, nil
 	}
 	return &EvalResult{}, nil
 }
@@ -165,14 +164,17 @@ func sliceAligned(minutes, bucketMinutes int) int {
 }
 
 func recoverDisabledSLO(ctx context.Context, rule *models.NotificationRule, entity *models.SLO, projectId uuid.UUID, now time.Time) (*EvalResult, error) {
-	_, recover, err := transitionRuleState(ctx, rule, false, true, now)
+	_, recover, err := nextRuleState(ctx, rule, false, true, now)
 	if err != nil || !recover {
 		return &EvalResult{}, err
 	}
-	return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, "The SLO was disabled.", getProjectName(ctx, projectId))}, nil
+	return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, "The SLO was disabled.", getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, false, now)}, nil
 }
 
-func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met bool, clear bool, now time.Time) (fire bool, recover bool, err error) {
+// nextRuleState decides whether a rule starts or stops firing. It stores nothing:
+// the result carries transitionRule as its guard, so the state changes with the
+// alert or the recovery that reports it, or is found again by the next poll.
+func nextRuleState(ctx context.Context, rule *models.NotificationRule, met bool, clear bool, now time.Time) (fire bool, recover bool, err error) {
 	var lastFired *time.Time
 	state, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationRuleState, error) {
 		state, err := transactional.NotificationRuleStateRepository.Find(tx, rule.Id)
@@ -184,33 +186,15 @@ func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met
 	if err != nil {
 		return false, false, err
 	}
-	firing := state != nil && state.Firing
-	switch {
-	case !firing && met:
-		if models.CoolingDown(lastFired, models.CooldownDuration(rule.CooldownMinutes), now) {
-			return false, false, nil
-		}
-		fire = true
-	case firing && clear:
-		recover = true
-	default:
-		return false, false, nil
+	if state != nil && state.Firing {
+		return false, clear, nil
 	}
-	changed, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
-		return transactional.NotificationRuleStateRepository.Transition(tx, rule.Id, fire, now)
-	})
-	if err != nil || !changed {
-		return false, false, err
-	}
-	return fire, recover, nil
+	return met && !models.CoolingDown(lastFired, models.CooldownDuration(rule.CooldownMinutes), now), false, nil
 }
 
-func rollBackRuleState(ctx context.Context, ruleId int) {
-	_, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
-		return transactional.NotificationRuleStateRepository.Transition(tx, ruleId, false, time.Now().UTC())
-	})
-	if err != nil {
-		traceway.CaptureException(fmt.Errorf("failed to roll back the state of rule %d after a failed send: %w", ruleId, err))
+func transitionRule(ruleId int, firing bool, now time.Time) dispatchGuard {
+	return func(tx *sql.Tx) (bool, error) {
+		return transactional.NotificationRuleStateRepository.Transition(tx, ruleId, firing, now)
 	}
 }
 

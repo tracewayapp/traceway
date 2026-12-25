@@ -22,10 +22,10 @@ func loadRuleState(ctx context.Context, ruleId int) (models.NotificationRuleStat
 	return *state, nil
 }
 
-// swapRuleDetail replaces the Detail loadRuleState returned, unless another instance
-// did first. As a guard it commits with the alert that reports the change, so a
+// swapRuleDetail replaces the Detail of a state loadRuleState returned, unless another
+// instance did first. As a guard it commits with the alert that reports the change, so a
 // change whose alert was not sent is found again by the next evaluation.
-func swapRuleDetail(ruleId int, previous, next string) dispatchGuard {
+func swapRuleDetail(ruleId int, previous models.NotificationRuleState, next string) dispatchGuard {
 	return func(tx *sql.Tx) (bool, error) {
 		return transactional.NotificationRuleStateRepository.SwapDetail(tx, ruleId, previous, next, time.Now().UTC())
 	}

@@ -5,6 +5,7 @@ package notifications
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -93,7 +94,7 @@ func TestSLOBurnRateFiresOnceAndRecovers(t *testing.T) {
 	ctx := context.Background()
 	seedBuckets(t, fixture, 60, 90, 100)
 
-	result, err := evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +108,7 @@ func TestSLOBurnRateFiresOnceAndRecovers(t *testing.T) {
 		t.Fatal("firing state not persisted")
 	}
 
-	result, err = evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err = evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func TestSLOBurnRateFiresOnceAndRecovers(t *testing.T) {
 	}
 
 	seedBuckets(t, fixture, 60, 100, 100)
-	result, err = evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err = evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func TestSLOBurnRateFiresOnceAndRecovers(t *testing.T) {
 	if ruleState(t, fixture.Rule.Id) {
 		t.Fatal("firing state not cleared")
 	}
-	result, err = evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err = evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || result.Fired || result.Recovered {
 		t.Fatalf("a recovered SLO is quiet: %+v, %v", result, err)
 	}
@@ -144,12 +145,12 @@ func TestSLOBurnRateCriticalAndShortWindow(t *testing.T) {
 	if err := telemetry.SLOBucketRepository.Upsert(ctx, clean); err != nil {
 		t.Fatal(err)
 	}
-	result, err := evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || result.Fired {
 		t.Fatalf("short window must also burn: %+v, %v", result, err)
 	}
 	seedBuckets(t, fixture, 60, 80, 100)
-	result, err = evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err = evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || !result.Fired || result.Message.Severity != SeverityCritical {
 		t.Fatalf("20x against 6x is critical: %+v, %v", result, err)
 	}
@@ -161,7 +162,7 @@ func TestSLOBurnRateHonoursCooldown(t *testing.T) {
 	seedBuckets(t, fixture, 60, 90, 100)
 	setCooldown(t, fixture.Rule.Id, time.Now())
 
-	result, err := evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || result.Fired {
 		t.Fatalf("cooldown suppresses the fire: %+v, %v", result, err)
 	}
@@ -169,7 +170,7 @@ func TestSLOBurnRateHonoursCooldown(t *testing.T) {
 		t.Fatal("a suppressed fire must not be recorded as firing")
 	}
 	setCooldown(t, fixture.Rule.Id, time.Now().Add(-20*time.Minute))
-	result, err = evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err = evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || !result.Fired {
 		t.Fatalf("fires once the cooldown passed: %+v, %v", result, err)
 	}
@@ -217,17 +218,17 @@ func TestSLOBudgetConsumedFiresAndRecovers(t *testing.T) {
 	ctx := context.Background()
 	setBudgetRemaining(t, fixture, budget(15))
 
-	result, err := evaluateSLOBudgetConsumed(ctx, fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBudgetConsumed, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || !result.Fired || result.Message.Severity != SeverityWarning {
 		t.Fatalf("expected a warning fire: %+v, %v", result, err)
 	}
 	setBudgetRemaining(t, fixture, budget(50))
-	result, err = evaluateSLOBudgetConsumed(ctx, fixture.Rule, fixture.ProjectId)
+	result, err = evaluateAndCommit(t, evaluateSLOBudgetConsumed, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || !result.Recovered {
 		t.Fatalf("half the budget back is a recovery: %+v, %v", result, err)
 	}
 	setBudgetRemaining(t, fixture, budget(-100))
-	result, err = evaluateSLOBudgetConsumed(ctx, fixture.Rule, fixture.ProjectId)
+	result, err = evaluateAndCommit(t, evaluateSLOBudgetConsumed, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || !result.Fired || result.Message.Severity != SeverityCritical {
 		t.Fatalf("an exhausted budget is critical: %+v, %v", result, err)
 	}
@@ -249,7 +250,7 @@ func TestSLOBurnRateShortWindowCoversOneSlice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +263,7 @@ func TestSLORuleRecoversWhenSLODisabled(t *testing.T) {
 	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 0)
 	ctx := context.Background()
 	seedBuckets(t, fixture, 60, 90, 100)
-	if result, err := evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId); err != nil || !result.Fired {
+	if result, err := evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId); err != nil || !result.Fired {
 		t.Fatalf("expected a fire: %+v %v", result, err)
 	}
 	_, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
@@ -273,14 +274,14 @@ func TestSLORuleRecoversWhenSLODisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !result.Recovered || ruleState(t, fixture.Rule.Id) {
 		t.Fatalf("disabling the SLO must end the firing episode: %+v", result)
 	}
-	result, err = evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err = evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || result.Recovered || result.Fired {
 		t.Fatalf("a disabled SLO stays quiet afterwards: %+v %v", result, err)
 	}
@@ -290,11 +291,11 @@ func TestSLOBudgetConsumedRecoveryWithoutData(t *testing.T) {
 	fixture := setupSLORuleDB(t, "slo_budget_consumed", `{"sloId":1,"consumedPercent":80}`, 0)
 	ctx := context.Background()
 	setBudgetRemaining(t, fixture, budget(10))
-	if result, err := evaluateSLOBudgetConsumed(ctx, fixture.Rule, fixture.ProjectId); err != nil || !result.Fired {
+	if result, err := evaluateAndCommit(t, evaluateSLOBudgetConsumed, ctx, fixture.Rule, fixture.ProjectId); err != nil || !result.Fired {
 		t.Fatalf("expected a fire: %+v, %v", result, err)
 	}
 	setBudgetRemaining(t, fixture, nil)
-	result, err := evaluateSLOBudgetConsumed(ctx, fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBudgetConsumed, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || !result.Recovered {
 		t.Fatalf("an SLO without data recovers: %+v, %v", result, err)
 	}
@@ -307,7 +308,7 @@ func TestSLORuleHoldsWhileTheHistoryIsRecomputed(t *testing.T) {
 	fixture := setupSLORuleDB(t, "slo_budget_consumed", `{"sloId":1,"consumedPercent":80}`, 0)
 	ctx := context.Background()
 	setBudgetRemaining(t, fixture, budget(10))
-	if result, err := evaluateSLOBudgetConsumed(ctx, fixture.Rule, fixture.ProjectId); err != nil || !result.Fired {
+	if result, err := evaluateAndCommit(t, evaluateSLOBudgetConsumed, ctx, fixture.Rule, fixture.ProjectId); err != nil || !result.Fired {
 		t.Fatalf("expected a fire: %+v, %v", result, err)
 	}
 	_, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
@@ -316,7 +317,7 @@ func TestSLORuleHoldsWhileTheHistoryIsRecomputed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := evaluateSLOBudgetConsumed(ctx, fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBudgetConsumed, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || result.Recovered || result.Fired {
 		t.Fatalf("a definition change must not send a recovery before the worker recomputed the SLO: %+v, %v", result, err)
 	}
@@ -329,11 +330,11 @@ func TestSLOBurnRateRecoversOnTheShortWindow(t *testing.T) {
 	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 0)
 	ctx := context.Background()
 	seedBuckets(t, fixture, 60, 90, 100)
-	if result, err := evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId); err != nil || !result.Fired {
+	if result, err := evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId); err != nil || !result.Fired {
 		t.Fatalf("expected a fire: %+v, %v", result, err)
 	}
 	seedBuckets(t, fixture, 5, 100, 100)
-	result, err := evaluateSLOBurnRate(ctx, fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBurnRate, ctx, fixture.Rule, fixture.ProjectId)
 	if err != nil || !result.Recovered {
 		t.Fatalf("a clean short window ends the episode although the hour still burns: %+v, %v", result, err)
 	}
@@ -374,7 +375,7 @@ func TestSLORuleRetriesWhenTheSendFails(t *testing.T) {
 		t.Fatal("a rule whose page could not be opened must not stay firing")
 	}
 
-	result, err := evaluateSLOBurnRate(context.Background(), fixture.Rule, fixture.ProjectId)
+	result, err := evaluateAndCommit(t, evaluateSLOBurnRate, context.Background(), fixture.Rule, fixture.ProjectId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,5 +403,67 @@ func TestSLORecoveryResolvesThePageOfAnEscalationRule(t *testing.T) {
 	}
 	if len(paged) != 2 || paged[0] || !paged[1] {
 		t.Fatalf("expected the page to open and then to resolve during the cooldown, got recovered = %v", paged)
+	}
+}
+
+// The transition commits with the message that reports it, so a recovery that
+// could not be stored is due again.
+func TestSLORecoveryIsRetriedWhenThePageCannotBeResolved(t *testing.T) {
+	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 15)
+	if _, err := db.DB.Exec("UPDATE notification_channels SET channel_type = 'escalation', config = ?", []byte(`{"policyId":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	stubRulePager(t, func(_ *sql.Tx, _ *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+		if msg.Recovered {
+			attempts++
+			if attempts == 1 {
+				return false, errors.New("main DB hiccup")
+			}
+		}
+		return true, nil
+	})
+	seedBuckets(t, fixture, 60, 90, 100)
+	evaluatePolledRules(context.Background())
+	seedBuckets(t, fixture, 60, 100, 100)
+	evaluatePolledRules(context.Background())
+	if !ruleState(t, fixture.Rule.Id) {
+		t.Fatal("the rule recovered although its page is still open")
+	}
+	evaluatePolledRules(context.Background())
+	if attempts != 2 || ruleState(t, fixture.Rule.Id) {
+		t.Fatalf("the next poll should resolve the page: %d attempts", attempts)
+	}
+}
+
+// One instance evaluates the rule, then an edit and another instance's alert
+// land before it sends. What it found is out of date and must not touch the
+// state of the alert that is out.
+func TestOutdatedSLOEvaluationLeavesTheNewerAlertFiring(t *testing.T) {
+	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 15)
+	ctx := context.Background()
+	seedBuckets(t, fixture, 60, 90, 100)
+	t.Cleanup(func() { polledEvaluators["slo_burn_rate"] = evaluateSLOBurnRate })
+	polledEvaluators["slo_burn_rate"] = func(ctx context.Context, rule *models.NotificationRule, projectId uuid.UUID) (*EvalResult, error) {
+		outdated, err := evaluateSLOBurnRate(ctx, rule, projectId)
+		polledEvaluators["slo_burn_rate"] = evaluateSLOBurnRate
+		inTx(t, func(tx *sql.Tx) (struct{}, error) {
+			if err := transactional.NotificationRuleStateRepository.Delete(tx, rule.Id); err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, transactional.NotificationRuleRepository.UpdateEnabled(tx, rule.Id, true)
+		})
+		evaluatePolledRules(ctx)
+		return outdated, err
+	}
+
+	evaluatePolledRules(ctx)
+	if got := len(outboxRows(t)); got != 1 || !ruleState(t, fixture.Rule.Id) {
+		t.Fatalf("expected the newer alert alone, still firing: %d deliveries", got)
+	}
+	seedBuckets(t, fixture, 60, 100, 100)
+	evaluatePolledRules(ctx)
+	if got := len(outboxRows(t)); got != 2 {
+		t.Fatalf("the newer alert never recovered: %d deliveries", got)
 	}
 }

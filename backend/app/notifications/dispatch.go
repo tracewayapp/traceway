@@ -145,7 +145,6 @@ func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) M
 	msg.Subject = sanitizeForDB(msg.Subject)
 	msg.Body = sanitizeForDB(msg.Body)
 	msg.URL = sanitizeForDB(msg.URL)
-	msg.DedupToken = sanitizeForDB(msg.DedupToken)
 	msg.RuleType = rule.RuleType
 	msg.RuleName = rule.Name
 	// The rule's severity grades the alert, not the notice that closes it.

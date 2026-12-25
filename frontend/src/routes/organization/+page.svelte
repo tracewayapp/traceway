@@ -15,9 +15,32 @@
 		const organizationId = organizationContext.organizationId;
 		const projects = organizationContext.projects;
 		if (organizationId === null || projects.length === 0) return;
-		void health.load(organizationId, projects);
-		const timer = setInterval(() => void health.load(organizationId, projects), REFRESH_MS);
-		return () => clearInterval(timer);
+		let busy = false;
+		let loadedAt = 0;
+		const load = async () => {
+			if (busy) return;
+			busy = true;
+			loadedAt = Date.now();
+			try {
+				await health.load(organizationId, projects);
+			} finally {
+				busy = false;
+			}
+		};
+		const refresh = () => {
+			if (!document.hidden) void load();
+		};
+		const refreshIfStale = () => {
+			if (Date.now() - loadedAt >= REFRESH_MS) refresh();
+		};
+		void load();
+		const timer = setInterval(refresh, REFRESH_MS);
+		document.addEventListener('visibilitychange', refreshIfStale);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', refreshIfStale);
+			health.stop();
+		};
 	});
 
 	const items = $derived(health.list(organizationContext.projects));

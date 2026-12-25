@@ -10,26 +10,21 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::pages::{Page, users};
-#[cfg(feature = "pgch")]
-use crate::db::remote::params_from_iter;
 use crate::{
     Connection,
     app::App,
-    db::telemetry,
     error::{Result, validation},
     middleware::{
         endpoint::{Role, allow},
         extract::Body,
     },
     models::{
+        oncall_page::{Page, PageFilter, Status},
         page::{self, Paginated, Pagination},
         project::Project,
     },
-    time::stamp,
+    repositories::transactional::{organizations, pages},
 };
-#[cfg(not(feature = "pgch"))]
-use rusqlite::params_from_iter;
 
 pub fn routes() -> Router<Arc<App>> {
     use Role::{Member, Project};
@@ -41,77 +36,12 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Status {
-    /// Open or acknowledged.
-    Active,
-    Open,
-    Acknowledged,
-    Resolved,
-    #[serde(rename = "")]
-    Any,
-}
-
-/// Which pages of an organization a list shows.
-struct Filter {
-    conditions: String,
-    values: Vec<String>,
-}
-
-impl Filter {
-    fn of(org: i64) -> Self {
-        Self {
-            conditions: "p.organization_id=?1".into(),
-            values: vec![org.to_string()],
-        }
-    }
-
-    /// Adds a condition on `?`, which can refer to its value more than once.
-    fn and(&mut self, condition: &str, value: String) {
-        self.values.push(value);
-        let place = format!("?{}", self.values.len());
-        self.conditions += &format!(" AND {}", condition.replace('?', &place));
-    }
-
-    fn status(&mut self, status: Status) {
-        match status {
-            Status::Any => (),
-            Status::Active => self.conditions += " AND p.status<>'resolved'",
-            Status::Open => self.and("p.status=?", "open".into()),
-            Status::Acknowledged => self.and("p.status=?", "acknowledged".into()),
-            Status::Resolved => self.and("p.status=?", "resolved".into()),
-        }
-    }
-
-    fn read(&self, db: &Connection, page: page::Page) -> Result<Paginated<Page>> {
-        let rows = format!(
-            "FROM pages p JOIN projects pr ON pr.id=p.project_id WHERE {}",
-            self.conditions
-        );
-        let total = db.query_row(
-            &format!("SELECT count(*) {rows}"),
-            params_from_iter(self.values.iter()),
-            |row| row.get(0),
-        )?;
-        let data = db
-            .prepare(&format!(
-                "SELECT p.*,pr.name AS project_name {rows} ORDER BY p.created_at DESC,p.id DESC
-                LIMIT {} OFFSET {}",
-                page.size(),
-                page.offset()
-            ))?
-            .query_map(params_from_iter(self.values.iter()), |row| {
-                let mut page = Page::read(row)?;
-                page.project_name = row.get("project_name")?;
-                Ok(page)
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(Paginated {
-            data,
-            pagination: page.of(total),
-        })
-    }
+fn read(db: &Connection, filter: &PageFilter, page: page::Page) -> Result<Paginated<Page>> {
+    let (data, total) = pages::list(db, filter, page)?;
+    Ok(Paginated {
+        data,
+        pagination: page.of(total),
+    })
 }
 
 #[derive(Deserialize)]
@@ -126,12 +56,17 @@ fn list(
     Body(input): Body<List>,
 ) -> Result<Json<Paginated<Page>>> {
     let page = input.pagination.check()?;
-    let mut filter = Filter::of(project.org);
-    filter.and("p.project_id=?", project.id);
-    filter.status(input.status.unwrap_or(Status::Any));
+    let filter = PageFilter {
+        organization: project.org,
+        project: Some(&project.id),
+        search: "",
+        from: None,
+        to: None,
+        status: input.status.unwrap_or(Status::Any),
+    };
     let db = app.read()?;
-    let mut pages = filter.read(&db, page)?;
-    let users = users(&db, project.org)?;
+    let mut pages = read(&db, &filter, page)?;
+    let users = organizations::member_names(&db, project.org)?;
     let named = |page: Page| {
         let mut page = page.named(&users);
         // Everybody knows the project they are in.
@@ -174,39 +109,25 @@ fn of_organization(
             "The end of the range must not be before its start",
         ));
     }
-    let mut filter = Filter::of(org);
     let search = input.search.to_lowercase();
-    if !search.is_empty() {
-        filter.and(
-            "(lower(p.subject) LIKE ? ESCAPE '\\' OR lower(p.rule_name) LIKE ? ESCAPE '\\')",
-            telemetry::like_pattern(&search),
-        );
-    }
-    if let Some(from) = input.from_date {
-        filter.and("p.created_at>=?", stamp(from));
-    }
-    if let Some(to) = input.to_date {
-        filter.and("p.created_at<=?", stamp(to));
-    }
-    filter.status(match input.status {
-        None | Some(Status::Any) => Status::Active,
-        Some(status) => status,
-    });
+    let filter = PageFilter {
+        organization: org,
+        project: None,
+        search: &search,
+        from: input.from_date,
+        to: input.to_date,
+        status: match input.status {
+            None | Some(Status::Any) => Status::Active,
+            Some(status) => status,
+        },
+    };
     let db = app.read()?;
-    let Paginated { data, pagination } = filter.read(&db, page)?;
-    let users = users(&db, org)?;
+    let Paginated { data, pagination } = read(&db, &filter, page)?;
+    let users = organizations::member_names(&db, org)?;
     let data = data.into_iter().map(|page| page.named(&users)).collect();
     Ok(Json(OrganizationPages {
         data,
         pagination,
-        open_pages_count: open_in_organization(&db, org)?,
+        open_pages_count: pages::open_in_organization(&db, org)?,
     }))
-}
-
-pub fn open_in_organization(db: &Connection, org: i64) -> Result<i64> {
-    Ok(db.query_row(
-        "SELECT count(*) FROM pages WHERE organization_id=? AND status='open'",
-        [org],
-        |row| row.get(0),
-    )?)
 }

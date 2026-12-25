@@ -4,6 +4,11 @@ use serde_json::Value;
 
 use crate::Connection;
 
+#[cfg(feature = "pgch")]
+pub use crate::db::remote::params_from_iter;
+#[cfg(not(feature = "pgch"))]
+pub use rusqlite::params_from_iter;
+
 /// Makes a read of a row wait for the transactions that change it. SQLite has a single writer anyway.
 pub const EDIT_LOCK: &str = if cfg!(feature = "pgch") {
     " FOR NO KEY UPDATE"

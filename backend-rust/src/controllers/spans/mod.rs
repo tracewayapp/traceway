@@ -1,4 +1,4 @@
-//! Spans: how uploads store them, and the span explorer.
+//! The span explorer, whole traces and their service maps.
 
 mod search;
 mod service_map;

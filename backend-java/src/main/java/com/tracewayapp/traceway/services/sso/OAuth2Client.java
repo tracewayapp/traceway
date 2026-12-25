@@ -1,10 +1,9 @@
 package com.tracewayapp.traceway.services.sso;
 
 import com.tracewayapp.traceway.util.UrlText;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -79,24 +78,22 @@ final class OAuth2Client {
     }
 
     private Token post(Map<String, String> params, SecretIn where) throws SsoException {
-        HttpRequest.Builder request = ProviderHttp.request(tokenEndpoint)
-                .header("Content-Type", "application/x-www-form-urlencoded");
+        Map<String, String> headers = new HashMap<>(Map.of("Content-Type", "application/x-www-form-urlencoded"));
         Map<String, String> form = params;
         if (where == SecretIn.HEADER) {
             String credentials = UrlText.queryEscape(clientId) + ":" + UrlText.queryEscape(clientSecret);
-            request.header("Authorization",
+            headers.put("Authorization",
                     "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8)));
         } else {
             form = new TreeMap<>(params);
             form.put("client_id", clientId);
             form.put("client_secret", clientSecret);
         }
-        HttpResponse<byte[]> response = ProviderHttp.send(
-                request.POST(HttpRequest.BodyPublishers.ofString(encode(form))).build());
-        if (response.statusCode() < 200 || response.statusCode() > 299) {
-            throw new SsoException("cannot fetch token: status " + response.statusCode());
+        ProviderHttp.Answer answer = ProviderHttp.send("POST", tokenEndpoint, headers, encode(form));
+        if (answer.status() < 200 || answer.status() > 299) {
+            throw new SsoException("cannot fetch token: status " + answer.status());
         }
-        return parse(response.headers().firstValue("Content-Type").orElse(""), response.body());
+        return parse(answer.contentType(), answer.body());
     }
 
     static Token parse(String contentType, byte[] body) throws SsoException {

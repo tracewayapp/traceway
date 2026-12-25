@@ -3,12 +3,11 @@ package com.tracewayapp.traceway.services.accounts;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.error.ApiException;
 import com.tracewayapp.traceway.json.Json;
+import com.tracewayapp.traceway.net.CallContext;
+import com.tracewayapp.traceway.net.HttpClient;
 import com.tracewayapp.traceway.util.UrlText;
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
@@ -16,7 +15,9 @@ import tools.jackson.core.JacksonException;
 /** Cloudflare's captcha, which registration asks for when {@code TURNSTILE_SECRET_KEY} is set. */
 @Service
 class Turnstile {
-    private static final URI VERIFY = URI.create("https://challenges.cloudflare.com/turnstile/v0/siteverify");
+    private static final String VERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+    private static final HttpClient CLIENT = new HttpClient(HttpClient.Options.DEFAULT);
+    private static final int MAX_VERDICT = 1 << 20;
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
     private final String secret;
@@ -41,16 +42,13 @@ class Turnstile {
     private boolean verify(String answer, String address) {
         String form = "remoteip=" + UrlText.queryEscape(address) + "&response=" + UrlText.queryEscape(answer)
                 + "&secret=" + UrlText.queryEscape(secret);
-        HttpRequest request = HttpRequest.newBuilder(VERIFY).timeout(TIMEOUT)
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(form)).build();
-        try (HttpClient client = HttpClient.newBuilder().connectTimeout(TIMEOUT).build()) {
-            byte[] verdict = client.send(request, HttpResponse.BodyHandlers.ofByteArray()).body();
-            return Json.tree(verdict).path("success").asBoolean(false);
+        try (CallContext ctx = CallContext.withTimeout(TIMEOUT)) {
+            HttpClient.Request request = HttpClient.Request.of("POST", VERIFY, form.getBytes(StandardCharsets.UTF_8));
+            request.headers().set("Content-Type", "application/x-www-form-urlencoded");
+            try (HttpClient.Response response = CLIENT.send(ctx, request)) {
+                return Json.tree(response.body().readNBytes(MAX_VERDICT)).path("success").asBoolean(false);
+            }
         } catch (IOException | JacksonException e) {
-            return false;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
             return false;
         }
     }

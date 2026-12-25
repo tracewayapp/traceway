@@ -11,7 +11,9 @@ For whoever carries a change of `backend/` over. Everything in the tables is por
 | `auth`, `password_reset` | `LoginController`, `AuthController`, `PasswordResetService` |
 | `user_preference` | `AccountController`, `PreferenceService` |
 | `organization`, `member`, `invitation` | `OrganizationController`, `MemberController`, `OrganizationInvitationController`, `InvitationController` |
-| `organization_overview` | `OrganizationOverviewController`, `services/overview` |
+| `organization_overview`, `organization_explore` | `OrganizationOverviewController`, `services/overview` |
+| `filter_suggestions.go`, `field_operator.go` | `SuggestionService`, `FieldFilters`, `FieldCondition` |
+| `service_map.go`, `trace_list.go` | `ServiceMaps`, `TraceLists` |
 | `limits.go` | `PlanLimits` |
 | `project`, `project_batch.go`, `instance_url.go` | `ProjectController`, `ProjectBatch`, `InstanceUrl` |
 | `pat`, `agent_connection` | `PersonalAccessTokenController`, `AgentConnectionController` |
@@ -24,7 +26,7 @@ For whoever carries a change of `backend/` over. Everything in the tables is por
 | `dashboard_embed` | `EmbedController` |
 | `metrics`, `metric_query`, `metric_promql.go`, `metric_logql.go`, `metric_traceql.go` | `MetricPageController`, `MetricQueryController`, `MetricDiscoveryController`; `services/metrics` |
 | `prometheus_api`, `loki_api` | `PrometheusController`, `LokiController` |
-| `saved_filter` | `SavedFilterController` |
+| `saved_filter` | `SavedFilterController`, `SavedQuery`, `SavedChip` |
 | `endpoint`, `endpoint_detail`, `task`, `task_detail`, `trace_exceptions.go` | `EndpointController`, `TaskController` |
 | `exception_stack_trace` | `IssueController` |
 | `ai_trace` | `AiTraceController`, `AiConversationController` |

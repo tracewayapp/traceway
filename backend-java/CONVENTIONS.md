@@ -195,7 +195,8 @@ functions, no history. Constants instead of repeated literals. Lines of at most 
 
 `Parts.of(db)` makes any bean for a test with the server's own wiring, `@Transactional` included: `parts.get(SloService.class)`, and
 `parts.with(ObjectStore.class, fake)` puts in one of the test's own. `TelemetryDatabase` brings fresh databases, and
-`@OnEmbeddedStores` runs a test on SQLite and DuckDB. `TestServer` has an organization with two members and a project in them.
+`@OnEmbeddedStores` runs a test on SQLite and DuckDB; `@OnTelemetryStores` adds ClickHouse when `TEST_CLICKHOUSE_URL` names a
+disposable server. `TestServer` has an organization with two members and a project in them.
 
 What a client sees is proven by the acceptance suites in `backend-rust/tests`, which run the packaged server. Run the ones of your
 area, on all three storages when SQL changed. Differences that are meant are in [README.md](README.md#known-differences).

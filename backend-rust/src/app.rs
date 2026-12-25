@@ -72,7 +72,7 @@ pub struct App {
     pub views: Views,
     pub telemetry: Mutex<telemetry::Connection>,
     #[cfg(feature = "duckdb")]
-    pub log_writers: ingest::Writers,
+    pub log_writers: telemetry::Writers,
     pub secret: String,
     /// The address people open the dashboard at, if it is configured.
     pub url: String,
@@ -155,6 +155,32 @@ impl App {
     #[cfg(not(feature = "pgch"))]
     pub fn store(&self) -> Result<MutexGuard<'_, telemetry::Connection>> {
         monitoring::TELEMETRY_POOL.lock(&self.telemetry)
+    }
+
+    /// Telemetry for an upload of log records, which DuckDB inserts side by side. Events can upsert
+    /// sessions or link issues, and such transactions must follow one another.
+    #[cfg(feature = "duckdb")]
+    pub fn log_store(
+        &self,
+        has_events: impl FnOnce() -> bool,
+    ) -> Result<MutexGuard<'_, telemetry::Connection>> {
+        match has_events() {
+            true => self.store(),
+            false => Ok(self.log_writers.acquire()),
+        }
+    }
+
+    #[cfg(feature = "pgch")]
+    pub fn log_store(&self, _: impl FnOnce() -> bool) -> Result<remote::Lease> {
+        self.store()
+    }
+
+    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+    pub fn log_store(
+        &self,
+        _: impl FnOnce() -> bool,
+    ) -> Result<MutexGuard<'_, telemetry::Connection>> {
+        self.store()
     }
 
     /// Telemetry for a read. In the embedded builds it cannot write and waits for no writer; past

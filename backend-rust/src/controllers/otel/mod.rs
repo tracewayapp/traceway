@@ -37,7 +37,6 @@ use crate::{
     scope::blocking,
 };
 
-pub use signals::accepted;
 use signals::retryable;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

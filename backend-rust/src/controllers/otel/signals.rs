@@ -21,7 +21,6 @@ use super::{Received, Signal, discarded};
 use crate::{
     app::App,
     client_logs, compression,
-    controllers::profiles,
     error::{Error, Result, err},
     ext,
     ingest::{
@@ -29,7 +28,7 @@ use crate::{
         spans::{self, Unstored},
     },
     models::project::TokenProject,
-    monitoring,
+    monitoring, profiling,
     unwind::Lock,
 };
 
@@ -56,7 +55,7 @@ pub fn import(app: &App, upload: &Received) -> Result<Response> {
     match upload.signal {
         Signal::Report => report(app, upload, &data),
         Signal::Recordings => recordings(app, project, &data),
-        Signal::Pprof | Signal::Profiles => profiles::ingest(app, upload, &project.id, &data),
+        Signal::Pprof | Signal::Profiles => profiles(app, upload, &data),
         Signal::Traces => traces(app, upload, &data),
         Signal::Logs => logs(app, upload, &data),
         Signal::Metrics if project.client => client_metrics(app, upload, &data),
@@ -82,7 +81,7 @@ fn decompress<'a>(app: &App, upload: &'a Received) -> Result<Option<Cow<'a, [u8]
 }
 
 /// The answer to an OpenTelemetry upload that was stored whole.
-pub fn accepted(protobuf: bool) -> Response {
+fn accepted(protobuf: bool) -> Response {
     if protobuf {
         ([(header::CONTENT_TYPE, "application/x-protobuf")], "").into_response()
     } else {
@@ -147,6 +146,12 @@ fn logs(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     }
     meter.stored(data.len());
     Ok(logs_answer(outcome.dropped, upload.protobuf))
+}
+
+fn profiles(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
+    let query = (upload.signal == Signal::Pprof).then_some(&upload.query);
+    profiling::ingest(app, &upload.project.id, data, query, upload.protobuf)?;
+    Ok(accepted(upload.protobuf && query.is_none()))
 }
 
 fn metrics(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {

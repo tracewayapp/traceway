@@ -15,7 +15,6 @@ use serde_json::{Map, Value};
 use super::Signal;
 use crate::{
     app::App,
-    db::telemetry,
     error::Result,
     ext,
     json::or_default,
@@ -24,9 +23,9 @@ use crate::{
         notification_rule::{Kind, Rule},
     },
     monitoring,
-    repositories::transactional::notification_rules,
+    repositories::{telemetry::issues, transactional::notification_rules},
     services::issue_owner,
-    time::{date, display_date},
+    time::date,
     unwind::{self, Lock},
 };
 
@@ -198,25 +197,8 @@ struct Issue {
 impl Issue {
     fn find(app: &App, project: &str, hash: &str, arrived: i64) -> Result<Self> {
         let store = app.view(None)?;
-        let archived: i64 = store.query_row(
-            "SELECT count(*) FROM archived_exceptions WHERE project_id=? AND exception_hash=?",
-            telemetry::params![project, hash],
-            |row| row.get(0),
-        )?;
-        let archived = archived > 0;
-        let since = if archived {
-            "AND recorded_at>(SELECT max(archived_at) FROM archived_exceptions
-                WHERE project_id=?1 AND exception_hash=?2)"
-        } else {
-            ""
-        };
-        let occurrences: i64 = store.query_row(
-            &format!(
-                "SELECT count(*) FROM exceptions_v2 WHERE project_id=?1 AND exception_hash=?2 {since}"
-            ),
-            telemetry::params![project, hash],
-            |row| row.get(0),
-        )?;
+        let archived = issues::is_archived(&store, project, hash)?;
+        let occurrences = issues::count(&store, project, hash, archived)?;
         Ok(Self {
             new: occurrences <= arrived,
             archived,
@@ -246,43 +228,30 @@ struct Occurrence {
 
 impl Occurrence {
     fn newest(app: &App, project: &str, hash: String) -> Result<Self> {
-        let (trace, span, recorded, mut occurrence) = app.view(None)?.query_row(
-            "SELECT id,trace_id,span_id,stack_trace,recorded_at,app_version,server_name,attributes
-            FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT 1",
-            telemetry::params![project, hash],
-            |row| {
-                let attributes = match row.get("attributes")? {
-                    Value::Object(attributes) => attributes,
-                    _ => Map::new(),
-                };
-                let occurrence = Self {
-                    id: row.get("id")?,
-                    project: project.into(),
-                    hash: hash.clone(),
-                    at: String::new(),
-                    stack: row.get("stack_trace")?,
-                    version: row.get("app_version")?,
-                    server: row.get("server_name")?,
-                    trace_label: "Endpoint",
-                    trace_name: String::new(),
-                    attributes,
-                };
-                let trace: String = row.get("trace_id")?;
-                let span: String = row.get("span_id")?;
-                Ok((trace, span, display_date(row.get("recorded_at")?), occurrence))
-            },
-        )?;
-        let at = date(&recorded)?;
-        occurrence.at = at.format("%Y-%m-%d %H:%M:%S UTC").to_string();
-        let owner =
-            issue_owner::find(app, project, &trace, &span, &recorded).unwrap_or_else(|error| {
-                let id = &occurrence.id;
+        let newest = issues::newest(&*app.view(None)?, project, &hash)?;
+        let recorded = &newest.recorded_at;
+        let at = date(recorded)?;
+        let owner = issue_owner::find(app, project, &newest.trace_id, &newest.span_id, recorded)
+            .unwrap_or_else(|error| {
+                let id = &newest.id;
                 monitoring::capture_error(
                     &format!("failed to resolve the entity of exception {id} for a notification"),
                     &error,
                 );
                 None
             });
+        let mut occurrence = Self {
+            id: newest.id,
+            project: project.into(),
+            hash,
+            at: at.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+            stack: newest.stack_trace,
+            version: newest.app_version,
+            server: newest.server_name,
+            trace_label: "Endpoint",
+            trace_name: String::new(),
+            attributes: newest.attributes,
+        };
         if let Some(owner) = owner {
             occurrence.trace_name = owner.name;
             occurrence.trace_label = match owner.trace_type {

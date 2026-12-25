@@ -18,10 +18,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use super::{
-    extract::{BodyLimit, ClientIp, Query, bearer},
-    scope::blocking,
-};
+use super::extract::{BodyLimit, ClientIp, Query, bearer};
+use crate::scope::blocking;
 use crate::{
     app::App,
     error::{Result, err},

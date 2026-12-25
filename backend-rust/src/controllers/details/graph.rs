@@ -17,8 +17,8 @@ use crate::{
     controllers::spans::{START, SpanRow, winning},
     db::telemetry::{self, params_from_iter},
     error::{Result, internal, interrupted, invalid},
-    middleware::scope::abandoned,
     monitoring,
+    scope::abandoned,
     time::stamp,
 };
 

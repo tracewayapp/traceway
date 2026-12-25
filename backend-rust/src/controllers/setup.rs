@@ -30,8 +30,8 @@ use crate::{
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body, Query, bearer},
         origin,
-        scope::blocking,
     },
+    scope::blocking,
     time::{display_date, now, stamp},
 };
 use traceway_cli::plan;

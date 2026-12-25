@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -123,6 +124,8 @@ public final class ClickHouse {
 
     public ClickHouse(String url, String user, String password, String database, AsyncInserts asyncInserts) {
         HttpClient.Builder http = HttpClient.newBuilder()
+                // With the client's own pool a request waits forever once the system refuses another thread.
+                .executor(Executors.newVirtualThreadPerTaskExecutor())
                 .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .version(HttpClient.Version.HTTP_1_1);

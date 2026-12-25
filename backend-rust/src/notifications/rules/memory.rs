@@ -13,6 +13,7 @@ use crate::{
     app::App,
     db::telemetry,
     error::Result,
+    repositories::transactional::{notification_rules, outbox},
     time::{date, display_date},
     unwind::Lock,
 };
@@ -70,7 +71,7 @@ impl Memory {
         self.cooldowns.guard().remove(&(rule, token.into()));
     }
 
-    /// Starts over with a rule that was changed or removed.
+    /// Starts over with a rule that was changed or removed, after the commit.
     pub fn forget(&self, rule: i64) {
         self.cooldowns.guard().retain(|(id, _), _| *id != rule);
         self.impact.forget(rule);
@@ -95,18 +96,10 @@ impl Memory {
             .into_iter()
             .for_each(|(rule, at)| note(rule, at));
         let db = app.read()?;
-        db.prepare(
-            "SELECT rule_id,created_at FROM notification_outbox
-            WHERE rule_id IS NOT NULL AND kind='rule'",
-        )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?
-        .into_iter()
-        .for_each(|(rule, at)| note(rule, at));
-        let rules = db
-            .prepare("SELECT id,cooldown_minutes FROM notification_rules")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
+        outbox::alerts(&db)?
+            .into_iter()
+            .for_each(|(rule, at)| note(rule, at));
+        let rules = notification_rules::cooldowns(&db)?;
         let mut cooldowns = self.cooldowns.guard();
         for (rule, minutes) in rules {
             if let Some(until) = fired.get(&rule).and_then(|at| left_since(*at, minutes)) {

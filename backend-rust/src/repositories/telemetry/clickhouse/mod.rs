@@ -5,6 +5,7 @@ pub mod attributes;
 pub mod charts;
 pub mod grouped;
 pub mod issues;
+pub mod logs;
 pub mod metric_exemplars;
 pub mod metric_histograms;
 pub mod metric_names;

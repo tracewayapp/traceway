@@ -4,7 +4,7 @@ use serde_json::json;
 use url::Url;
 
 use super::{Answer, Failure, required};
-use crate::{json::or_default, notifications::message::Message};
+use crate::{json::or_default, models::message::Message};
 
 const MAX_TITLE: usize = 256;
 const MAX_BODY: usize = 65536;

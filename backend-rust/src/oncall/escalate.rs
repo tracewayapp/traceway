@@ -17,6 +17,7 @@ use crate::{
     models::{
         contact_method::ContactMethod,
         escalation_policy::{Definition, Step, Target},
+        message::{self, Email, Message, Severity},
         oncall_page::Page,
         organization::Person,
     },
@@ -24,7 +25,6 @@ use crate::{
     notifications::{
         ESCALATOR, OUTBOX,
         delivery::{self, Purpose},
-        message::{self, Email, Message, Severity},
     },
     repositories::transactional::{
         escalation_policies, notification_channels, organizations,

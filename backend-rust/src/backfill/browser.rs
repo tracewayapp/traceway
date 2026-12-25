@@ -5,7 +5,8 @@ use std::{collections::HashMap, mem, sync::LazyLock};
 use super::{edit_installed, lock, template};
 use crate::{
     Connection,
-    controllers::dashboards::{self, Definition, Widget},
+    models::dashboard::{Definition, Widget},
+    services::dashboards::templates,
 };
 
 const TEMPLATE: &str = "browser-performance";
@@ -36,7 +37,7 @@ pub fn add_dashboards(db: &Connection) -> anyhow::Result<usize> {
             )?
             .exists([project.as_str(), TEMPLATE])?;
         if !shows_it {
-            dashboards::add_template(db, *organization, project, name, TEMPLATE)?;
+            templates::add(db, *organization, project, name, TEMPLATE)?;
             added += 1;
         }
     }

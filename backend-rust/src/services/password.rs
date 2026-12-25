@@ -2,9 +2,7 @@
 
 use std::env;
 
-use axum::{extract::Request, middleware::Next, response::Response};
-
-use crate::error::{Result, err, internal, invalid};
+use crate::error::{Result, internal, invalid};
 
 /// bcrypt ignores what comes after this many bytes.
 const MAX_BYTES: usize = 72;
@@ -37,17 +35,6 @@ pub fn is_email(text: &str) -> bool {
 /// Whether accounts sign in with a password here, and not through SSO alone.
 pub fn enabled() -> bool {
     env::var("DISABLE_PASSWORD_LOGIN").as_deref() != Ok("true")
-}
-
-/// The layer around everything that only makes sense where passwords do.
-pub async fn required(request: Request, next: Next) -> Result<Response> {
-    if !enabled() {
-        return Err(err(
-            403,
-            "Password login is disabled. Please use SSO to sign in.",
-        ));
-    }
-    Ok(next.run(request).await)
 }
 
 #[cfg(test)]

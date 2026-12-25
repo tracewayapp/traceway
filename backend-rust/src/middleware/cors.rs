@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::{Router, http::Method};
 use tower_http::cors::{Any, CorsLayer};
 
-use crate::{app::App, controllers::wrong_method};
+use crate::{app::App, middleware::method::wrong_method};
 
 /// Lets pages of any origin call a route. The credential is in a header a page has to know, so there
 /// is no cookie to protect.

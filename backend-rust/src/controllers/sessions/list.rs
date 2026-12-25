@@ -10,18 +10,19 @@ use serde_json::Value;
 use super::{Activity, IDLE, MAX, Reason, Shown, TABLE, Time, days_around, placeholders};
 use crate::{
     app::App,
-    controllers::filters::{Listing, Source, Suggest, Suggestions},
+    controllers::filters::suggestions,
     db::telemetry,
     error::{Result, validation},
     json::or_default,
     middleware::extract::Body,
     models::{
         attribute_filter::AttributeFilter,
+        filter::{Listing, Suggest, Suggestions},
         page::{Page, Paginated},
         project::Project,
     },
     monitoring,
-    repositories::telemetry::attributes,
+    repositories::telemetry::{attributes, suggestions::Source},
     time::stamp,
 };
 
@@ -79,12 +80,12 @@ pub(super) fn read(
     let mut query = search.query(&project.id, &triggers);
     if let Some(suggest) = &search.suggest {
         let source = Source {
-            from: &query.sql,
+            from: query.sql,
             args: query.args,
             fields: &[],
             attributes: &[("sessions.attributes", "")],
         };
-        let suggestions = suggest.read(&app, (search.from_date, search.to_date), source)?;
+        let suggestions = suggestions(&app, suggest, (search.from_date, search.to_date), source)?;
         return Ok(Json(Listing::Suggestions(suggestions)));
     }
     let db = app.view(None)?;

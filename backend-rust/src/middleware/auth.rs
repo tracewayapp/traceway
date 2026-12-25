@@ -3,68 +3,26 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
-use rusqlite::{
-    OptionalExtension, ToSql, params,
-    types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef},
-};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::models::project::Project;
 use crate::{
     app::App,
     error::{Result, err, internal},
     middleware::endpoint::{Access, Agent, Role, Target},
+    models::{credential::Scope, project::Project},
     monitoring,
-    repositories::transactional::organizations,
-    services::project_access,
+    repositories::transactional::{
+        agent_write_events::{self, NewEvent},
+        organizations, personal_access_tokens,
+    },
+    services::{project_access, token_usage},
     time::now,
 };
 
-pub use crate::services::captcha::verify as verify_captcha;
-pub use crate::services::token_usage::start_touches;
-
 const SESSION_SECONDS: i64 = 7 * 86400;
 pub const ACCESS_SECONDS: i64 = 900;
-
-/// What an agent's credential may do.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
-pub enum Scope {
-    #[serde(rename = "traceway:read")]
-    Read,
-    #[serde(rename = "traceway:write")]
-    Write,
-}
-
-impl Scope {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "traceway:read",
-            Self::Write => "traceway:write",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        [Self::Read, Self::Write]
-            .into_iter()
-            .find(|scope| scope.as_str() == name)
-    }
-}
-
-impl FromSql for Scope {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        let name = value.as_str()?;
-        Self::parse(name)
-            .ok_or_else(|| FromSqlError::Other(format!("unknown scope {name:?}").into()))
-    }
-}
-
-impl ToSql for Scope {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(self.as_str().into())
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 struct Claims {
@@ -120,28 +78,16 @@ pub fn identity(app: &App, token: &str) -> Result<Identity> {
 }
 
 fn personal(app: &App, token: &str) -> Result<Identity> {
-    let found = app
-        .read()?
-        .query_row(
-            "SELECT p.user_id,u.email,p.id,p.scope,p.last_used_at
-             FROM personal_access_tokens p JOIN users u ON u.id=p.user_id
-             WHERE p.token_hash=? AND p.revoked=false AND (p.expires_at IS NULL OR p.expires_at>?)",
-            params![hash(token), now()],
-            |row| {
-                let identity = Identity {
-                    id: row.get(0)?,
-                    email: row.get(1)?,
-                    kind: "pat",
-                    reference: row.get(2)?,
-                    scope: row.get(3)?,
-                };
-                Ok((identity, row.get::<_, Option<String>>(4)?))
-            },
-        )
-        .optional()?;
-    let (identity, last_used) = found.ok_or_else(|| err(401, ""))?;
-    crate::services::token_usage::touch(&identity.reference, last_used.as_deref());
-    Ok(identity)
+    let found = personal_access_tokens::bearer(&*app.read()?, &hash(token), &now())?;
+    let bearer = found.ok_or_else(|| err(401, ""))?;
+    token_usage::touch(&bearer.token, bearer.last_used_at.as_deref());
+    Ok(Identity {
+        id: bearer.user,
+        email: bearer.email,
+        kind: "pat",
+        reference: bearer.token,
+        scope: bearer.scope,
+    })
 }
 
 fn signed(app: &App, token: &str) -> Result<Identity> {
@@ -262,11 +208,7 @@ fn check(app: &App, session: &Session, target: &Target, role: Role) -> Result<()
         if target.organization.is_some() && organization().ok() != Some(project.org) {
             return Err(err(403, OTHER_ORGANIZATION));
         }
-        let enabled = app.read()?.query_row(
-            "SELECT agent_write_enabled FROM organizations WHERE id=?",
-            [project.org],
-            |r| r.get::<_, bool>(0),
-        )?;
+        let enabled = organizations::agents_may_write(&*app.read()?, project.org)?;
         if !enabled {
             return Err(err(403, AGENT_WRITES_OFF));
         }
@@ -297,24 +239,18 @@ pub fn record_agent_write(app: &App, session: &Session, target: &Target, status:
     };
     let user = &session.user;
     let recorded = app.db().and_then(|db| {
-        db.execute(
-            "INSERT INTO agent_write_events(id,organization_id,project_id,user_id,credential_kind,
-                credential_ref,method,route,path,status_code,created_at)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            params![
-                Uuid::new_v4().to_string(),
-                project.org,
-                project.id,
-                user.id,
-                user.kind,
-                user.reference,
-                target.method,
-                target.route,
-                target.path,
-                status,
-                now()
-            ],
-        )?;
+        let event = NewEvent {
+            organization: project.org,
+            project: &project.id,
+            user: user.id,
+            credential_kind: user.kind,
+            credential_ref: &user.reference,
+            method: &target.method,
+            route: &target.route,
+            path: &target.path,
+            status,
+        };
+        agent_write_events::insert(&db, &Uuid::new_v4().to_string(), &event, &now())?;
         Ok(())
     });
     if let Err(error) = recorded {

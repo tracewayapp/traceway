@@ -10,14 +10,15 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{
-    board::Board,
-    definition::{Widget, check_config, check_type},
-};
 use crate::{
     app::App,
     error::{Error, Result, err, validation},
     middleware::{auth::Identity, extract::Body},
+    models::dashboard::Widget,
+    services::dashboards::{
+        self,
+        definition::{check_config, check_type},
+    },
 };
 
 #[derive(Deserialize)]
@@ -59,7 +60,7 @@ pub fn add(
     input.check()?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let mut board = Board::editable(&tx, id, user.id)?;
+    let mut board = dashboards::editable(&tx, id, user.id)?;
     board.definition.widgets.push(Widget {
         id: String::new(),
         title: input.title,
@@ -67,7 +68,7 @@ pub fn add(
         config,
     });
     board.definition.complete()?;
-    board.save(&tx)?;
+    dashboards::save(&tx, &mut board)?;
     tx.commit()?;
     let added = board.definition.widgets.pop().ok_or_else(no_widget)?;
     Ok((StatusCode::CREATED, Json(added)))
@@ -82,7 +83,7 @@ pub fn update(
     input.check()?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let mut board = Board::editable(&tx, id, user.id)?;
+    let mut board = dashboards::editable(&tx, id, user.id)?;
     let widgets = &mut board.definition.widgets;
     let changed = widgets
         .iter_mut()
@@ -98,7 +99,7 @@ pub fn update(
     changed.title = input.title;
     changed.widget_type = input.widget_type;
     let changed = changed.clone();
-    board.save(&tx)?;
+    dashboards::save(&tx, &mut board)?;
     tx.commit()?;
     Ok(Json(changed))
 }
@@ -111,11 +112,11 @@ pub fn remove(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let mut board = Board::editable(&tx, id, user.id)?;
+    let mut board = dashboards::editable(&tx, id, user.id)?;
     let before = board.definition.widgets.len();
     board.definition.widgets.retain(|w| w.id != widget);
     if board.definition.widgets.len() < before {
-        board.save(&tx)?;
+        dashboards::save(&tx, &mut board)?;
         tx.commit()?;
     }
     Ok(Json(json!({"deleted": true})))
@@ -135,7 +136,7 @@ pub fn reorder(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let mut board = Board::editable(&tx, id, user.id)?;
+    let mut board = dashboards::editable(&tx, id, user.id)?;
     let widgets = &mut board.definition.widgets;
     let named: HashSet<_> = widget_ids.iter().collect();
     let known: HashSet<_> = widgets.iter().map(|w| &w.id).collect();
@@ -145,7 +146,7 @@ pub fn reorder(
         ));
     }
     widgets.sort_by_key(|w| widget_ids.iter().position(|id| *id == w.id));
-    board.save(&tx)?;
+    dashboards::save(&tx, &mut board)?;
     tx.commit()?;
     Ok(Json(json!({"reordered": true})))
 }

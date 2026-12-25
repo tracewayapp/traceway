@@ -10,7 +10,7 @@ use crate::{
     models::filter::FieldFilter,
 };
 
-pub use saved::{routes, same_name};
+pub use saved::routes;
 pub use suggest::suggestions;
 
 const MAX_FILTERS: usize = 20;

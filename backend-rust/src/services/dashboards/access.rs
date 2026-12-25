@@ -1,13 +1,12 @@
 //! Who may see and change the dashboards of an organization, and put them on its projects.
 
-use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::{
     Connection,
     error::{Error, Result, err, validation},
     models::{organization::OrgRole, project::Project},
-    repositories::transactional::organizations,
+    repositories::transactional::{organizations, projects},
 };
 
 pub fn no_dashboard() -> Error {
@@ -44,18 +43,7 @@ pub fn check_writer(
 /// Refuses who may not change the project. A member's role can differ there from the one in the
 /// organization.
 pub fn check_project_writer(db: &Connection, user: i64, project: &str) -> Result<()> {
-    let role: Option<String> = db
-        .query_row(
-            "SELECT CASE WHEN m.role IN ('owner','admin') THEN m.role
-                ELSE COALESCE(r.role,m.role) END
-            FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id
-            LEFT JOIN project_user_roles r ON r.project_id=p.id AND r.user_id=m.user_id
-            WHERE p.id=? AND m.user_id=?",
-            params![project, user],
-            |row| row.get(0),
-        )
-        .optional()?;
-    match role.as_deref() {
+    match projects::role(db, project, user)?.as_deref() {
         None | Some("readonly") => Err(err(403, "You do not have write access to this project")),
         Some(_) => Ok(()),
     }

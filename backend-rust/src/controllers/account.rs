@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use axum::Router;
-use rusqlite::OptionalExtension;
 use serde::Serialize;
 
 use crate::{
@@ -11,9 +10,8 @@ use crate::{
     app::App,
     error::{Result, err},
     middleware::origin,
-    models::{organization::Membership, project::Details},
-    repositories::transactional::{organizations, projects},
-    time::display_date,
+    models::{organization::Membership, project::Details, user::User},
+    repositories::transactional::{organizations, projects, users},
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -41,33 +39,10 @@ pub struct Bundle {
     pub organizations: Vec<Membership>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct User {
-    id: i64,
-    email: String,
-    name: String,
-    created_at: String,
-}
-
 impl Bundle {
     /// Everything but a token.
     pub fn read(db: &Connection, user: i64, base: &str) -> Result<Self> {
-        let account = db
-            .query_row(
-                "SELECT email,name,created_at FROM users WHERE id=?",
-                [user],
-                |row| {
-                    Ok(User {
-                        id: user,
-                        email: row.get(0)?,
-                        name: row.get(1)?,
-                        created_at: display_date(row.get(2)?),
-                    })
-                },
-            )
-            .optional()?
-            .ok_or_else(|| err(401, ""))?;
+        let account = users::find(db, user)?.ok_or_else(|| err(401, ""))?;
         let organizations = organizations::of_user(db, user)?;
         Ok(Self {
             token: String::new(),

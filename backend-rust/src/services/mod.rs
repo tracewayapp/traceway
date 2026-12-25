@@ -8,6 +8,7 @@ pub mod mcp;
 pub mod names;
 pub mod password;
 pub mod project_access;
+pub mod projects;
 pub mod registration;
 pub mod sso;
 pub mod token_usage;

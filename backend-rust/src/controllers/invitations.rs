@@ -10,15 +10,14 @@ use axum::{
     routing::{delete, get, post},
 };
 use chrono::{TimeDelta, Utc};
-use rusqlite::{OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    Connection, Row,
+    Connection,
     app::App,
-    controllers::{account::Bundle, password_reset},
+    controllers::account::Bundle,
     error::{Error, Result, err, invalid},
     ext,
     middleware::{
@@ -26,10 +25,13 @@ use crate::{
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body},
     },
-    models::organization::OrgRole,
-    repositories::transactional::organizations,
-    services::{password, registration},
-    time::{date, display_date, now, stamp},
+    models::{invitation::Invitation, organization::OrgRole, user::Address},
+    repositories::transactional::{
+        invitations::{self, NewInvitation},
+        organizations, users,
+    },
+    services::{mail, password, registration},
+    time::{now, stamp},
 };
 
 const LIFETIME: TimeDelta = TimeDelta::days(7);
@@ -61,106 +63,28 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 
-/// An invitation as the managers of the organization see it.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Invitation {
-    id: i64,
-    organization_id: i64,
-    email: String,
-    role: OrgRole,
-    invited_by: i64,
-    inviter_name: String,
-    status: String,
-    expires_at: String,
-    created_at: String,
-    #[serde(skip)]
-    organization_name: String,
-}
-
-impl Invitation {
-    const SELECT: &str = "SELECT i.id,i.organization_id,i.email,i.role,i.invited_by,i.status,
-            i.expires_at,i.created_at,u.name,o.name
-        FROM invitations i JOIN users u ON u.id=i.invited_by
-        JOIN organizations o ON o.id=i.organization_id";
-
-    fn read(row: &Row) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: row.get(0)?,
-            organization_id: row.get(1)?,
-            email: row.get(2)?,
-            role: row.get(3)?,
-            invited_by: row.get(4)?,
-            status: row.get(5)?,
-            expires_at: display_date(row.get(6)?),
-            created_at: display_date(row.get(7)?),
-            inviter_name: row.get(8)?,
-            organization_name: row.get(9)?,
-        })
-    }
-
-    pub fn pending(db: &Connection, organization: i64) -> Result<Vec<Self>> {
-        let invitations = db
-            .prepare(&format!(
-                "{} WHERE i.organization_id=? AND i.status='pending' ORDER BY i.created_at DESC",
-                Self::SELECT
-            ))?
-            .query_map([organization], Self::read)?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(invitations)
-    }
-
-    fn by_token(db: &Connection, token: &str) -> Result<Self> {
-        db.query_row(
-            &format!("{} WHERE i.token=?", Self::SELECT),
-            [token],
-            Self::read,
-        )
-        .optional()?
+fn by_token(db: &Connection, token: &str) -> Result<Invitation> {
+    invitations::by_token(db, token)?
         .ok_or_else(not_found)?
         .open()
-    }
+}
 
-    fn by_id(db: &Connection, id: i64) -> Result<Option<Self>> {
-        Ok(db
-            .query_row(&format!("{} WHERE i.id=?", Self::SELECT), [id], Self::read)
-            .optional()?)
+fn accept(tx: &Connection, invitation: &Invitation, user: i64) -> Result<()> {
+    if organizations::role(tx, invitation.organization_id, user)?.is_some() {
+        return Err(err(409, "You are already a member of this organization"));
     }
-
-    /// The invitation, if it can still be accepted.
-    fn open(self) -> Result<Self> {
-        if self.status != "pending" {
-            return Err(err(410, "Invitation has already been used or expired"));
-        }
-        if date(&self.expires_at)? <= Utc::now() {
-            return Err(err(410, "Invitation has expired"));
-        }
-        Ok(self)
+    // It can be revoked in the meantime, and then only one of the two may succeed.
+    if !invitations::accept(tx, invitation.id, &now())? {
+        return Err(err(410, "Invitation has already been used or revoked"));
     }
-
-    fn is_for(&self, email: &str) -> bool {
-        self.email.eq_ignore_ascii_case(email)
-    }
-
-    fn accept(&self, tx: &Connection, user: i64) -> Result<()> {
-        if organizations::role(tx, self.organization_id, user)?.is_some() {
-            return Err(err(409, "You are already a member of this organization"));
-        }
-        // It can be revoked in the meantime, and then only one of the two may succeed.
-        let accepted = tx.execute(
-            "UPDATE invitations SET status='accepted',accepted_at=? WHERE id=? AND status='pending'",
-            params![now(), self.id],
-        )?;
-        if accepted != 1 {
-            return Err(err(410, "Invitation has already been used or revoked"));
-        }
-        tx.execute(
-            "INSERT INTO organization_users(organization_id,user_id,role,created_at)
-             VALUES(?,?,?,?)",
-            params![self.organization_id, user, self.role, now()],
-        )?;
-        Ok(())
-    }
+    organizations::add_invited(
+        tx,
+        invitation.organization_id,
+        user,
+        invitation.role,
+        &now(),
+    )?;
+    Ok(())
 }
 
 fn not_found() -> Error {
@@ -171,7 +95,7 @@ fn list(
     State(app): State<Arc<App>>,
     Path(organization): Path<i64>,
 ) -> Result<Json<Vec<Invitation>>> {
-    Invitation::pending(&*app.read()?, organization).map(Json)
+    Ok(Json(invitations::pending(&*app.read()?, organization)?))
 }
 
 #[derive(Deserialize)]
@@ -194,27 +118,18 @@ fn invite(
     check_invitable(&tx, organization, &email)?;
     ext::limit_member(&tx, organization)?;
     let token = Uuid::new_v4().to_string();
-    tx.execute(
-        "INSERT INTO invitations(organization_id,email,role,token,invited_by,status,expires_at,
-            created_at)
-         VALUES(?,?,?,?,?,'pending',?,?)",
-        params![
-            organization,
-            email,
-            role,
-            token,
-            user.id,
-            stamp(Utc::now() + LIFETIME),
-            now()
-        ],
-    )?;
-    let (name, inviter): (String, String) = tx.query_row(
-        "SELECT o.name,u.name FROM organizations o JOIN users u ON u.id=? WHERE o.id=?",
-        [user.id, organization],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let new = NewInvitation {
+        organization,
+        email: &email,
+        role,
+        token: &token,
+        invited_by: user.id,
+        expires_at: &stamp(Utc::now() + LIFETIME),
+    };
+    invitations::insert(&tx, &new, &now())?;
+    let (name, inviter) = organizations::names(&tx, organization, user.id)?;
     tx.commit()?;
-    password_reset::deliver(
+    mail::send_later(
         &email,
         json!({
             "Subject": format!("You've been invited to join {name} on Traceway"),
@@ -228,30 +143,13 @@ fn invite(
 }
 
 fn check_invitable(db: &Connection, organization: i64, email: &str) -> Result<()> {
-    if db
-        .prepare(
-            "SELECT 1 FROM organization_users m JOIN users u ON m.user_id=u.id
-             WHERE m.organization_id=? AND lower(u.email)=lower(?)",
-        )?
-        .exists(params![organization, email])?
-    {
+    if organizations::has_address(db, organization, email)? {
         return Err(err(409, "User is already a member of this organization"));
     }
-    if db
-        .prepare(
-            "SELECT 1 FROM invitations WHERE organization_id=? AND email=? AND status='pending'",
-        )?
-        .exists(params![organization, email])?
-    {
+    if invitations::is_pending(db, organization, email)? {
         return Err(err(409, "User already has a pending invitation"));
     }
-    let taken: i64 = db.query_row(
-        "SELECT (SELECT count(*) FROM organization_users WHERE organization_id=?)
-            +(SELECT count(*) FROM invitations WHERE organization_id=? AND status='pending')",
-        [organization, organization],
-        |row| row.get(0),
-    )?;
-    if taken >= MAX_MEMBERS {
+    if organizations::places_taken(db, organization)? >= MAX_MEMBERS {
         return Err(err(
             409,
             "Organization has reached the maximum number of members",
@@ -265,22 +163,11 @@ fn revoke(
     Path((organization, id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>> {
     let db = app.db()?;
-    let owner: i64 = db
-        .query_row(
-            "SELECT organization_id FROM invitations WHERE id=?",
-            [id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or_else(not_found)?;
+    let owner = invitations::organization(&db, id)?.ok_or_else(not_found)?;
     if owner != organization {
         return Err(err(403, "Access denied"));
     }
-    let revoked = db.execute(
-        "DELETE FROM invitations WHERE id=? AND status='pending'",
-        [id],
-    )?;
-    if revoked == 0 {
+    if !invitations::delete_pending(&db, id)? {
         return Err(err(
             409,
             "The invitation has already been accepted. Remove the member instead.",
@@ -289,21 +176,15 @@ fn revoke(
     Ok(Json(json!({"message": "Invitation revoked"})))
 }
 
-fn has_account(db: &Connection, email: &str) -> Result<bool> {
-    Ok(db
-        .prepare("SELECT 1 FROM users WHERE email=?")?
-        .exists([email])?)
-}
-
 /// What the page behind the link in the message shows.
 fn show(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Json<Value>> {
     let db = app.read()?;
-    let invitation = Invitation::by_token(&db, &token)?;
+    let invitation = by_token(&db, &token)?;
     Ok(Json(json!({
         "email": invitation.email,
         "organizationName": invitation.organization_name,
         "inviterName": invitation.inviter_name,
-        "existsAsUser": has_account(&db, &invitation.email)?,
+        "existsAsUser": users::exists(&db, &invitation.email)?,
         "role": invitation.role,
     })))
 }
@@ -325,8 +206,8 @@ fn sign_up(
         return Err(invalid());
     }
     let check = |db: &Connection| {
-        let invitation = Invitation::by_token(db, &token)?;
-        if has_account(db, &invitation.email)? {
+        let invitation = by_token(db, &token)?;
+        if users::exists(db, &invitation.email)? {
             return Err(err(
                 409,
                 "User already exists. Please log in and accept the invitation.",
@@ -340,40 +221,16 @@ fn sign_up(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let invitation = check(&tx)?;
-    let user = tx.query_row(
-        "INSERT INTO users(name,email,password,created_at,email_verified_at) VALUES(?,?,?,?,?)
-         RETURNING id",
-        params![input.name, invitation.email, hash, now(), now()],
-        |row| row.get(0),
-    )?;
-    invitation.accept(&tx, user)?;
+    let user = users::insert_verified(&tx, &invitation.email, &input.name, &hash, &now())?;
+    accept(&tx, &invitation, user)?;
     let mut bundle = Bundle::read(&tx, user, &base)?;
     bundle.token = auth::session_token(&app, user, &invitation.email)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(bundle)))
 }
 
-/// The address of an account, and whether its owner is known to own it.
-struct Address {
-    email: String,
-    verified: bool,
-}
-
-impl Address {
-    fn of(db: &Connection, user: i64) -> Result<Self> {
-        db.query_row(
-            "SELECT email,email_verified_at IS NOT NULL FROM users WHERE id=?",
-            [user],
-            |row| {
-                Ok(Self {
-                    email: row.get(0)?,
-                    verified: row.get(1)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or_else(|| err(401, ""))
-    }
+fn address(db: &Connection, user: i64) -> Result<Address> {
+    users::address(db, user)?.ok_or_else(|| err(401, ""))
 }
 
 fn join_by_link(
@@ -384,15 +241,15 @@ fn join_by_link(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let address = Address::of(&tx, user.id)?;
-    let invitation = Invitation::by_token(&tx, &token)?;
+    let address = address(&tx, user.id)?;
+    let invitation = by_token(&tx, &token)?;
     if !invitation.is_for(&address.email) {
         return Err(err(
             403,
             "This invitation was sent to a different email address. Please log in before trying to Accept the invitation.",
         ));
     }
-    invitation.accept(&tx, user.id)?;
+    accept(&tx, &invitation, user.id)?;
     let bundle = Bundle::read(&tx, user.id, &base)?;
     tx.commit()?;
     Ok(Json(json!({
@@ -405,16 +262,11 @@ fn join_by_link(
 /// an address is not told what was sent to it.
 fn own(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Value>> {
     let db = app.read()?;
-    let address = Address::of(&db, user.id)?;
+    let address = address(&db, user.id)?;
     let invitations: Vec<Value> = if address.verified {
-        db.prepare(&format!(
-            "{} WHERE lower(i.email)=lower(?) AND i.status='pending' AND i.expires_at>?
-             ORDER BY i.created_at DESC",
-            Invitation::SELECT
-        ))?
-        .query_map(params![address.email, now()], |row| {
-            let invitation = Invitation::read(row)?;
-            Ok(json!({
+        let open = invitations::open_for(&db, &address.email, &now())?.into_iter();
+        open.map(|invitation| {
+            json!({
                 "id": invitation.id,
                 "organizationId": invitation.organization_id,
                 "organizationName": invitation.organization_name,
@@ -422,9 +274,9 @@ fn own(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Value>> {
                 "role": invitation.role,
                 "expiresAt": invitation.expires_at,
                 "createdAt": invitation.created_at,
-            }))
-        })?
-        .collect::<rusqlite::Result<_>>()?
+            })
+        })
+        .collect()
     } else {
         vec![]
     };
@@ -442,12 +294,12 @@ fn join(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let address = Address::of(&tx, user.id)?;
-    let invitation = Invitation::by_id(&tx, id)?
+    let address = address(&tx, user.id)?;
+    let invitation = invitations::find(&tx, id)?
         .filter(|invitation| address.verified && invitation.is_for(&address.email))
         .ok_or_else(not_found)?
         .open()?;
-    invitation.accept(&tx, user.id)?;
+    accept(&tx, &invitation, user.id)?;
     let bundle = Bundle::read(&tx, user.id, &base)?;
     tx.commit()?;
     Ok(Json(json!({

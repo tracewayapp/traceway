@@ -53,6 +53,23 @@ pub fn agents_may_write(db: &Connection, id: i64) -> Result<bool> {
     )
 }
 
+/// Whether there is no organization and no user.
+pub fn is_new_instance(db: &Connection) -> Result<bool> {
+    db.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM organizations) AND NOT EXISTS(SELECT 1 FROM users)",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Lets one instance at a time decide whether a database is new, until the transaction ends.
+#[cfg_attr(not(feature = "pgch"), allow(unused_variables))]
+pub fn lock_bootstrap(db: &Connection) -> Result<()> {
+    #[cfg(feature = "pgch")]
+    db.query_row("SELECT pg_advisory_xact_lock(824737010)", [], |_| Ok(()))?;
+    Ok(())
+}
+
 /// Stores an organization and returns its id.
 pub fn insert(db: &Connection, name: &str, timezone: &str, at: &str) -> Result<i64> {
     db.execute(
@@ -69,6 +86,69 @@ pub fn add_owner(db: &Connection, id: i64, user: i64, at: &str) -> Result<()> {
         params![user, id, at],
     )?;
     Ok(())
+}
+
+/// `role` is the name of one: an instance can be told what a provider's mean.
+pub fn add_member(db: &Connection, id: i64, user: i64, role: &str, at: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES(?,?,?,?)",
+        params![user, id, role, at],
+    )?;
+    Ok(())
+}
+
+/// Adds somebody who accepted an invitation.
+pub fn add_invited(db: &Connection, id: i64, user: i64, role: OrgRole, at: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO organization_users(organization_id,user_id,role,created_at)
+             VALUES(?,?,?,?)",
+        params![id, user, role, at],
+    )?;
+    Ok(())
+}
+
+/// The organization with a name, else the oldest one.
+pub fn named_or_oldest(db: &Connection, name: &str) -> Result<Option<i64>> {
+    db.query_row(
+        "SELECT id FROM organizations ORDER BY CASE WHEN name=? THEN 0 ELSE 1 END,id LIMIT 1",
+        [name],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+/// The name of an organization and the one of a user.
+pub fn names(db: &Connection, id: i64, user: i64) -> Result<(String, String)> {
+    db.query_row(
+        "SELECT o.name,u.name FROM organizations o JOIN users u ON u.id=? WHERE o.id=?",
+        [user, id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
+/// The members of an organization and the people who are invited to it.
+pub fn places_taken(db: &Connection, id: i64) -> Result<i64> {
+    db.query_row(
+        "SELECT (SELECT count(*) FROM organization_users WHERE organization_id=?)
+            +(SELECT count(*) FROM invitations WHERE organization_id=? AND status='pending')",
+        [id, id],
+        |row| row.get(0),
+    )
+}
+
+/// Whether somebody with this address, however it is capitalized, is in an organization.
+pub fn has_address(db: &Connection, id: i64, email: &str) -> Result<bool> {
+    db.prepare(
+        "SELECT 1 FROM organization_users m JOIN users u ON m.user_id=u.id
+             WHERE m.organization_id=? AND lower(u.email)=lower(?)",
+    )?
+    .exists(params![id, email])
+}
+
+/// Whether a user is in any organization.
+pub fn any_of(db: &Connection, user: i64) -> Result<bool> {
+    db.prepare("SELECT 1 FROM organization_users WHERE user_id=?")?
+        .exists([user])
 }
 
 /// The role of a user in an organization, if they are a member.
@@ -126,6 +206,15 @@ pub fn set_role(db: &Connection, organization: i64, user: i64, role: OrgRole) ->
     db.execute(
         "UPDATE organization_users SET role=? WHERE organization_id=? AND user_id=?",
         params![role, organization, user],
+    )?;
+    Ok(())
+}
+
+/// Gives a user a role in all of their organizations, except in those they own.
+pub fn set_role_in_all(db: &Connection, user: i64, role: &str) -> Result<()> {
+    db.execute(
+        "UPDATE organization_users SET role=? WHERE user_id=? AND role!='owner'",
+        params![role, user],
     )?;
     Ok(())
 }

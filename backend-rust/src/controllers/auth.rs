@@ -9,13 +9,12 @@ use axum::{
     middleware::from_fn,
     routing::{get, post},
 };
-use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 
 use crate::{
     Connection,
     app::App,
-    controllers::{account::Bundle, oauth, organizations::FirstProject, projects, sso},
+    controllers::{account::Bundle, oauth, organizations::FirstProject},
     error::{Result, err, invalid},
     ext,
     middleware::{
@@ -30,7 +29,8 @@ use crate::{
         passwords,
     },
     models::credential::Scope,
-    services::{captcha, password, registration},
+    repositories::transactional::users,
+    services::{captcha, password, projects, registration, sso::cookies::other_cookies},
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -71,14 +71,7 @@ fn login(
 ) -> Result<Json<Bundle>> {
     let refused = || err(401, "Invalid email or password");
     let input: Login = parse(&body).map_err(|_| refused())?;
-    let account: Option<(i64, String)> = app
-        .read()?
-        .query_row(
-            "SELECT id,password FROM users WHERE email=?",
-            [&input.email],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
+    let account = users::credentials(&*app.read()?, &input.email)?;
     let (user, _) = account
         .filter(|(_, hash)| password::matches(&input.password, hash))
         .ok_or_else(refused)?;
@@ -134,12 +127,9 @@ fn register(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     may_register(&tx, &input.email)?;
-    tx.execute(
-        "INSERT INTO users(email,name,password,created_at) VALUES (?,?,?,?)",
-        params![input.email, input.name, hash, now()],
-    )?;
+    let id = users::insert(&tx, &input.email, &input.name, &hash, &now())?;
     let owner = ext::CreatedUser {
-        id: tx.last_insert_rowid(),
+        id,
         email: input.email,
         name: input.name,
     };
@@ -149,10 +139,10 @@ fn register(
         owner,
         &input.organization_name,
         &input.timezone,
-        &sso::other_cookies(&headers),
+        &other_cookies(&headers),
     )?;
     if let Some((name, framework)) = project {
-        projects::insert(&tx, organization, name, framework, user)?;
+        projects::create(&tx, organization, name, framework, user)?;
     }
     let mut bundle = Bundle::read(&tx, user, &base)?.with_first_project();
     bundle.token = session_token(&app, user, &email)?;
@@ -174,10 +164,7 @@ fn may_register(db: &Connection, email: &str) -> Result<()> {
             "You already have an Organization registered. Please use login.",
         ));
     }
-    if db
-        .prepare_cached("SELECT 1 FROM users WHERE email=?")?
-        .exists([email])?
-    {
+    if users::exists(db, email)? {
         return Err(err(409, "Email already exists"));
     }
     Ok(())

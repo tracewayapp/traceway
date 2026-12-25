@@ -2,7 +2,7 @@ use reqwest::blocking::{Client, RequestBuilder};
 use serde::Deserialize;
 
 use super::{Answer, Failure, required};
-use crate::notifications::message::Message;
+use crate::models::message::Message;
 
 const MAX_TEXT: usize = 4096;
 const TRUNCATED: &str = "\n\n[truncated]";

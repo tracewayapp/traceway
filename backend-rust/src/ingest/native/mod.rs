@@ -13,10 +13,6 @@ use std::{
     time::Instant,
 };
 
-use axum::{
-    Json,
-    response::{IntoResponse, Response},
-};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use uuid::Uuid;
@@ -26,9 +22,11 @@ use crate::{
     client_logs,
     db::telemetry,
     error::{Result, err},
-    ext,
-    ingest::{self, Project},
-    json, monitoring, notifications, sdk,
+    ext, ingest, json,
+    models::project::TokenProject,
+    monitoring, notifications,
+    repositories::transactional::projects,
+    sdk,
 };
 use report::{Exception, Report, Run, id};
 use rows::{Rows, Stacks};
@@ -45,11 +43,8 @@ pub type Settings = (bool, Value, String);
 
 fn settings(app: &App, project: &str) -> Result<Settings> {
     app.known.native.or_last(project, || {
-        Ok(app.lookup()?.query_row(
-            "SELECT drop_healthy_healthchecks,healthcheck_paths,framework FROM projects WHERE id=?",
-            [project],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?)
+        let db = app.lookup()?;
+        Ok(projects::healthchecks_and_framework(&db, project)?)
     })
 }
 
@@ -89,8 +84,8 @@ impl Healthchecks {
     }
 }
 
-/// Stores a report, all of it or nothing.
-pub fn report(app: &App, project: &Project, ip: IpAddr, data: &[u8]) -> Result<Response> {
+/// Stores a report, all of it or nothing, and answers how many of its messages it dropped.
+pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Result<usize> {
     let started = Instant::now();
     let report: Report = monitoring::spanned("decoding the report", &[], || decode(data))?;
     let decoded = started.elapsed();
@@ -244,16 +239,11 @@ pub fn report(app: &App, project: &Project, ip: IpAddr, data: &[u8]) -> Result<R
     events.publish(app, &project.id);
     // Recordings are metered on their own.
     upload.stored(data.len().saturating_sub(recorded_bytes));
-    let mut answer = Json(serde_json::Map::new()).into_response();
-    if outcome.dropped > 0 {
-        let headers = answer.headers_mut();
-        headers.insert("X-Traceway-Dropped-Logs", outcome.dropped.into());
-    }
-    Ok(answer)
+    Ok(outcome.dropped)
 }
 
 /// Hands the segments of an upload to the workers that write them.
-pub fn recordings(app: &App, project: &Project, data: &[u8]) -> Result<Response> {
+pub fn recordings(app: &App, project: &TokenProject, data: &[u8]) -> Result<()> {
     let upload: replay::Upload = decode(data)?;
     if !(1..=MAX_SEGMENTS).contains(&upload.segments.len()) {
         let message = "segments must hold between 1 and 100 recording segments";
@@ -263,7 +253,7 @@ pub fn recordings(app: &App, project: &Project, data: &[u8]) -> Result<Response>
     let allowed = meter.allowed;
     if !allowed.replay {
         meter.limited();
-        return Ok(Json(serde_json::Map::new()).into_response());
+        return Ok(());
     }
     let (.., framework) = settings(app, &project.id)?;
     let resolve = project.symbols && is_javascript(&framework);
@@ -280,7 +270,7 @@ pub fn recordings(app: &App, project: &Project, data: &[u8]) -> Result<Response>
         }
     }
     meter.stored(0);
-    Ok(Json(serde_json::Map::new()).into_response())
+    Ok(())
 }
 
 /// The types and units of the metrics these SDKs collect themselves.

@@ -1,5 +1,7 @@
 //! The ingest endpoints: who may upload, how much, and how many at once.
 
+mod signals;
+
 use std::{
     collections::HashMap,
     net::IpAddr,
@@ -18,20 +20,25 @@ use axum::{
 use serde_json::json;
 use tokio::sync::Semaphore;
 
-use crate::ingest::Project;
 use crate::{
     app::App,
     client_metrics,
     error::{Error, Result, err, internal},
     middleware::{
         admission::Admission,
+        auth,
         body::{Pace, Parts, too_large},
         cors::{any_origin, cross_origin},
         extract::{ClientIp, Query, bearer, text},
     },
+    models::project::TokenProject,
     monitoring,
+    repositories::transactional::projects,
     scope::blocking,
 };
+
+pub use signals::accepted;
+use signals::retryable;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Signal {
@@ -48,7 +55,7 @@ pub enum Signal {
 /// An upload that was read, before it is decompressed and decoded.
 pub struct Received {
     pub signal: Signal,
-    pub project: Project,
+    pub project: TokenProject,
     pub ip: IpAddr,
     pub country: String,
     pub gzip: bool,
@@ -66,7 +73,7 @@ impl Signal {
     }
 
     /// The most bytes an upload may have, compressed or not.
-    pub fn limit(self, app: &App, project: &Project) -> usize {
+    pub fn limit(self, app: &App, project: &TokenProject) -> usize {
         match self {
             // A browser or an app sends the metrics of one page or screen.
             Self::Metrics if project.client => 64 << 10,
@@ -154,7 +161,7 @@ async fn receive(app: Arc<App>, signal: Signal, ip: IpAddr, request: Request) ->
     // The slot goes with the work, which goes on when the client hangs up.
     blocking(move || {
         let _held = (slot, prefetched, serving);
-        let result = crate::ingest::import(&app, &upload);
+        let result = signals::import(&app, &upload);
         if result.as_ref().is_err_and(|error| error.status() == 500) {
             app.health.failures.fetch_add(1, Ordering::Relaxed);
         }
@@ -165,7 +172,7 @@ async fn receive(app: Arc<App>, signal: Signal, ip: IpAddr, request: Request) ->
 
 /// The project a token uploads to. Looking it up can wait for the main database, which has few
 /// sessions, so a flood of uploads queues here instead of holding a thread each.
-pub async fn authorized(app: &Arc<App>, token: &str) -> Result<Project> {
+pub async fn authorized(app: &Arc<App>, token: &str) -> Result<TokenProject> {
     static TURNS: Semaphore = Semaphore::const_new(12);
     let asked = Instant::now();
     let turn = TURNS.acquire().await.map_err(internal)?;
@@ -173,9 +180,27 @@ pub async fn authorized(app: &Arc<App>, token: &str) -> Result<Project> {
     let token = token.to_owned();
     blocking(move || {
         let _turn = turn;
-        crate::ingest::authorize(&app, &token, asked)
+        authorize(&app, &token, asked)
     })
     .await?
+}
+
+/// `asked` is when the upload began to wait for its turn here.
+fn authorize(app: &App, token: &str, asked: Instant) -> Result<TokenProject> {
+    if token.is_empty() {
+        return Err(err(401, ""));
+    }
+    let find = || {
+        let db = app.lookup_asked(asked)?;
+        projects::by_token(&db, token)?.ok_or_else(|| err(401, ""))
+    };
+    let project = app.known.tokens.or_last(&auth::hash(token), find);
+    let project = project.map_err(retryable)?;
+    monitoring::request_attr("project_id", &project.id);
+    if let Some(org) = project.org {
+        monitoring::request_attr("organization_id", &org.to_string());
+    }
+    Ok(project)
 }
 
 /// Holds off the end of the server until the upload is stored. The server's own telemetry is
@@ -260,7 +285,7 @@ fn record_unread(error: &Error, length: &str) {
     monitoring::count("traceway.ingest.body_rejected", 1, &[("reason", reason)]);
 }
 
-pub fn discarded(project: &Project) -> Response {
+fn discarded(project: &TokenProject) -> Response {
     monitoring::request_attr("ingest.rejection_reason", "body_too_large");
     monitoring::request_attr("ingest.oversized_discarded", "true");
     monitoring::count(

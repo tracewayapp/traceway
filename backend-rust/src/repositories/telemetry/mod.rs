@@ -25,6 +25,8 @@ pub mod fields;
 pub mod grouped;
 pub mod issue_owners;
 pub mod issues;
+pub mod log_level;
+pub mod logs;
 pub mod metric_exemplars;
 pub mod metric_histograms;
 pub mod metric_names;

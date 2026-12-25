@@ -7,13 +7,14 @@ use chrono::{TimeDelta, Utc};
 use duckdb::OptionalExt;
 #[cfg(not(feature = "duckdb"))]
 use rusqlite::OptionalExtension;
+use serde_json::{Map, Value};
 
 use super::store::issues::{GROUPED, STACK};
 use crate::{
     db::telemetry::{self, params, params_from_iter},
     error::Result,
     models::{
-        issue::{Hour, Issue, IssueFilter, Occurrence},
+        issue::{Hour, Issue, IssueFilter, Occurrence, ReportedOccurrence},
         page::Page,
     },
     time::{display_date, stamp},
@@ -196,6 +197,58 @@ fn read(row: &telemetry::Row) -> telemetry::Result<Occurrence> {
         is_message: row.get("is_message")?,
         session_id: row.get("session_id")?,
     })
+}
+
+/// The newest occurrence of an issue, which has one.
+pub fn newest(db: &telemetry::Connection, project: &str, hash: &str) -> Result<ReportedOccurrence> {
+    let newest = db.query_row(
+        "SELECT id,trace_id,span_id,stack_trace,recorded_at,app_version,server_name,attributes
+        FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT 1",
+        params![project, hash],
+        |row| {
+            Ok(ReportedOccurrence {
+                attributes: match row.get("attributes")? {
+                    Value::Object(attributes) => attributes,
+                    _ => Map::new(),
+                },
+                id: row.get("id")?,
+                stack_trace: row.get("stack_trace")?,
+                app_version: row.get("app_version")?,
+                server_name: row.get("server_name")?,
+                trace_id: row.get("trace_id")?,
+                span_id: row.get("span_id")?,
+                recorded_at: display_date(row.get("recorded_at")?),
+            })
+        },
+    )?;
+    Ok(newest)
+}
+
+pub fn is_archived(db: &telemetry::Connection, project: &str, hash: &str) -> Result<bool> {
+    let archived: i64 = db.query_row(
+        "SELECT count(*) FROM archived_exceptions WHERE project_id=? AND exception_hash=?",
+        params![project, hash],
+        |row| row.get(0),
+    )?;
+    Ok(archived > 0)
+}
+
+/// How often an issue occurred, or if it is `archived` how often since then.
+pub fn count(db: &telemetry::Connection, project: &str, hash: &str, archived: bool) -> Result<i64> {
+    let since = if archived {
+        "AND recorded_at>(SELECT max(archived_at) FROM archived_exceptions
+            WHERE project_id=?1 AND exception_hash=?2)"
+    } else {
+        ""
+    };
+    let occurrences = db.query_row(
+        &format!(
+            "SELECT count(*) FROM exceptions_v2 WHERE project_id=?1 AND exception_hash=?2 {since}"
+        ),
+        params![project, hash],
+        |row| row.get(0),
+    )?;
+    Ok(occurrences)
 }
 
 /// Hides an issue until it occurs again.

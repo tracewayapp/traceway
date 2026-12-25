@@ -9,15 +9,13 @@ use serde_json::Value;
 use super::critical_if;
 use crate::{
     app::App,
-    db::telemetry::params,
     error::{Result, internal},
     json,
     models::{
         message::{Alert, Email, Flagged, Message, Severity},
         notification_rule::{Kind, Rule},
     },
-    repositories::transactional::notification_rules,
-    time::stamp,
+    repositories::{telemetry::ai_traces, transactional::notification_rules},
 };
 
 #[derive(Deserialize)]
@@ -105,17 +103,8 @@ fn conversation_cost(
         return Ok(None);
     }
     let now = Utc::now();
-    let cost: f64 = app.view(None)?.query_row(
-        "SELECT COALESCE(SUM(total_cost),0) FROM ai_traces_v2
-        WHERE project_id=? AND conversation_id=? AND recorded_at BETWEEN ? AND ?",
-        params![
-            rule.project,
-            id,
-            stamp(now - TimeDelta::days(1)),
-            stamp(now)
-        ],
-        |row| row.get(0),
-    )?;
+    let day_ago = now - TimeDelta::days(1);
+    let cost = ai_traces::conversation_cost(&*app.view(None)?, &rule.project, id, day_ago, now)?;
     if cost < limit {
         return Ok(None);
     }

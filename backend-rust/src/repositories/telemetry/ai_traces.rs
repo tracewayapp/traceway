@@ -1,17 +1,17 @@
 //! AI traces: one row per call of a model, by the name of their trace or one by one.
 
+use crate::{
+    db::telemetry::{self, params},
+    error::{Result, err},
+    models::ai_trace::{Call, CallStats, Group, Search},
+    time::stamp,
+};
 use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 
 use super::{
     grouped::{self, Grouped, number, quantiles, whole_sum},
     scope::Scope,
-};
-use crate::{
-    db::telemetry,
-    error::{Result, err},
-    models::ai_trace::{Call, CallStats, Group, Search},
-    time::stamp,
 };
 
 /// Turns of a conversation that are shown.
@@ -240,4 +240,21 @@ pub fn read(row: &telemetry::Row) -> Result<Call> {
 pub fn names(column: &str) -> impl Iterator<Item = String> {
     let names = column.split(',').filter(|name| !name.is_empty());
     names.map(str::to_owned)
+}
+
+/// What the calls of a conversation cost between two times, in dollars.
+pub fn conversation_cost(
+    db: &telemetry::Connection,
+    project: &str,
+    conversation: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<f64> {
+    let cost = db.query_row(
+        "SELECT COALESCE(SUM(total_cost),0) FROM ai_traces_v2
+        WHERE project_id=? AND conversation_id=? AND recorded_at BETWEEN ? AND ?",
+        params![project, conversation, stamp(from), stamp(to)],
+        |row| row.get(0),
+    )?;
+    Ok(cost)
 }

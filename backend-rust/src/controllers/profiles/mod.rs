@@ -1,25 +1,20 @@
 //! Profiles: where a program spends its time and memory, as samples of its stacks.
 
-mod ingest;
-pub mod read;
+mod graph;
+mod read;
+mod series;
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::sync::Arc;
 
 use axum::{Router, routing::post};
-use serde_json::Value;
-
-pub use ingest::ingest;
 
 use crate::{
     app::App,
-    error::Result,
+    error::{Result, err},
     middleware::endpoint::{Role::Project, allow},
+    models::profile::{Samples, Selection},
+    profiling::project,
 };
-
-pub type Labels = BTreeMap<String, String>;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -41,39 +36,47 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route(
             "/api/profiles/flamegraph",
-            post(allow(Project, crate::profiling::graph::flame).agents_read()),
+            post(allow(Project, graph::flame).agents_read()),
         )
         .route(
             "/api/profiles/top",
-            post(allow(Project, crate::profiling::graph::top).agents_read()),
+            post(allow(Project, graph::top).agents_read()),
         )
-        .route(
-            "/api/profiles/pprof",
-            post(allow(Project, crate::profiling::graph::download)),
-        )
+        .route("/api/profiles/pprof", post(allow(Project, graph::download)))
         .route(
             "/api/profiles/series",
-            post(allow(Project, crate::profiling::series::read).agents_read()),
+            post(allow(Project, series::read).agents_read()),
         )
         .route(
             "/api/profiles/series/breakdown",
-            post(allow(Project, crate::profiling::series::breakdown).agents_read()),
+            post(allow(Project, series::breakdown).agents_read()),
         )
 }
 
-/// The name of a project, and the labels its profiles keep.
-fn project(app: &App, id: &str) -> Result<(String, BTreeSet<String>)> {
-    let (name, extra): (String, Value) = app.known.profiles.or_last(id, || {
-        Ok(app.lookup()?.query_row(
-            "SELECT name,profile_label_allowlist FROM projects WHERE id=?",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?)
-    })?;
-    let extra = extra.as_array().into_iter().flatten();
-    let labels = extra
-        .filter_map(|label| Some(label.as_str()?.trim().to_owned()))
-        .chain(["endpoint".to_owned()])
-        .collect();
-    Ok((name, labels))
+impl Selection {
+    fn check(&self) -> Result<()> {
+        if self.service_name.is_empty() || self.kind.is_empty() {
+            return Err(err(400, "serviceName and type are required"));
+        }
+        Ok(())
+    }
+}
+
+impl Samples {
+    fn check(&self, app: &App, id: &str) -> Result<()> {
+        self.of.check()?;
+        let (_, allowed) = project(app, id)?;
+        if !self.labels.keys().all(|key| allowed.contains(key)) {
+            let message = "label filter key is not in the project's profile label allowlist";
+            return Err(err(400, message));
+        }
+        if [&self.app_version, &self.server_name]
+            .iter()
+            .any(|name| name.chars().count() > 200)
+        {
+            let message = "appVersion and serverName must be at most 200 characters";
+            return Err(err(400, message));
+        }
+        Ok(())
+    }
 }

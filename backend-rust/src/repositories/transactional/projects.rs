@@ -416,3 +416,12 @@ pub fn by_source_map_token(db: &Connection, token: &str) -> Result<Option<String
     )
     .optional()
 }
+
+/// The name of a project, and the labels its profiles keep besides those that all do.
+pub fn profile_labels(db: &Connection, id: &str) -> Result<(String, Value)> {
+    db.query_row(
+        "SELECT name,profile_label_allowlist FROM projects WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}

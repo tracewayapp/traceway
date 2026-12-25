@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Window, critical_if,
-    metric::{LAG, MAX_SERIES, SEPARATOR, has_tags, is_percentile, labels, quantile},
+    metric::{LAG, has_tags, is_percentile, labels, quantile},
 };
 use crate::{
     app::App,
@@ -21,7 +21,13 @@ use crate::{
         message::{Alert, window},
         notification_rule::Rule,
     },
-    repositories::{telemetry::metric_histograms, transactional::notification_rule_states},
+    repositories::{
+        telemetry::{
+            metric_histograms,
+            metric_samples::{MAX_SERIES, SEPARATOR},
+        },
+        transactional::notification_rule_states,
+    },
     sdk,
     time::now,
 };

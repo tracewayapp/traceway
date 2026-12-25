@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::page::Page;
 
@@ -62,6 +62,18 @@ pub struct Occurrence {
     pub is_message: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+}
+
+/// What an alert tells of an occurrence.
+pub struct ReportedOccurrence {
+    pub id: String,
+    pub trace_id: String,
+    pub span_id: String,
+    pub stack_trace: String,
+    pub recorded_at: String,
+    pub app_version: String,
+    pub server_name: String,
+    pub attributes: Map<String, Value>,
 }
 
 /// The request, task run or AI call an exception happened in.

@@ -9,7 +9,7 @@ use super::{
     scope::Scope,
 };
 use crate::{
-    db::telemetry,
+    db::telemetry::{self, params},
     error::{Result, err},
     models::ai_trace::{Call, CallStats, Group, Search},
     time::stamp,
@@ -241,6 +241,23 @@ pub fn read(row: &telemetry::Row) -> Result<Call> {
 pub fn names(column: &str) -> impl Iterator<Item = String> {
     let names = column.split(',').filter(|name| !name.is_empty());
     names.map(str::to_owned)
+}
+
+/// What the calls of a conversation cost between two times, in dollars.
+pub fn conversation_cost(
+    db: &telemetry::Connection,
+    project: &str,
+    conversation: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<f64> {
+    let cost = db.query_row(
+        "SELECT COALESCE(SUM(total_cost),0) FROM ai_traces_v2
+        WHERE project_id=? AND conversation_id=? AND recorded_at BETWEEN ? AND ?",
+        params![project, conversation, stamp(from), stamp(to)],
+        |row| row.get(0),
+    )?;
+    Ok(cost)
 }
 
 /// A call to store.

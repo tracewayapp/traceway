@@ -5,45 +5,14 @@ use serde::Deserialize;
 use super::{Window, critical_if, endpoints_page};
 use crate::{
     app::App,
-    db::telemetry::{self, params_from_iter},
     error::Result,
     models::{
+        endpoint::RequestCounts,
         message::{Alert, Severity, window},
         notification_rule::Rule,
     },
-    time::stamp,
+    repositories::telemetry::endpoints::{self, Requests},
 };
-
-/// What an Apdex score is satisfied with, in nanoseconds. It tolerates twice that.
-const SATISFIED: i64 = 750_000_000;
-
-/// A percentile of the durations in `rows` in milliseconds, or `None` without any.
-pub fn percentile(
-    db: &telemetry::Connection,
-    rows: &str,
-    values: &[String],
-    quantile: f64,
-) -> Result<Option<f64>> {
-    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-    return Ok(telemetry::quantiles::<i64>(
-        db,
-        &format!("SELECT 0 AS k,duration/1e6 AS v FROM {rows}"),
-        values,
-        &[quantile],
-    )?
-    .into_values()
-    .next()
-    .map(|quantiles| quantiles[0]));
-    #[cfg(any(feature = "duckdb", feature = "pgch"))]
-    Ok(db.query_row(
-        &format!(
-            "SELECT {} FROM {rows}",
-            telemetry::quantile("duration/1e6", quantile)
-        ),
-        params_from_iter(values),
-        |row| row.get(0),
-    )?)
-}
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -56,77 +25,21 @@ struct Settings {
     threshold_ms: f64,
 }
 
-/// Requests of a project, or of one endpoint.
-struct Requests {
-    rows: String,
-    values: Vec<String>,
+fn during(rule: &Rule, period: &Window) -> Requests {
+    Requests::during(&rule.project, period.from, period.to)
 }
 
-#[derive(Debug, Default)]
-struct Counts {
-    total: i64,
-    failed: i64,
-    satisfied: i64,
-    tolerated: i64,
-}
-
-impl Counts {
-    fn failure_rate(&self) -> f64 {
-        100. * self.failed as f64 / self.total as f64
-    }
-
-    fn apdex(&self) -> f64 {
-        (self.satisfied as f64 + self.tolerated as f64 / 2.) / self.total as f64
-    }
-}
-
-impl Requests {
-    fn during(rule: &Rule, period: &Window) -> Self {
-        Self {
-            rows: "endpoints_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?".into(),
-            values: vec![rule.project.clone(), stamp(period.from), stamp(period.to)],
-        }
-    }
-
-    fn to(mut self, endpoint: &str) -> Self {
-        self.rows += " AND endpoint=?";
-        self.values.push(endpoint.into());
-        self
-    }
-
-    /// `None` when there are too few to judge.
-    fn count(&self, app: &App, least: i64) -> Result<Option<Counts>> {
-        let tally = |test: &str| format!("coalesce({},0)", telemetry::tally(test));
-        let counts = app.view(None)?.query_row(
-            &format!(
-                "SELECT count(*),{},{},{} FROM {}",
-                tally("status_code>=500"),
-                tally(&format!("status_code<500 AND duration<={SATISFIED}")),
-                tally(&format!(
-                    "status_code<500 AND duration>{SATISFIED} AND duration<={}",
-                    SATISFIED * 2
-                )),
-                self.rows
-            ),
-            params_from_iter(&self.values),
-            |row| {
-                Ok(Counts {
-                    total: row.get(0)?,
-                    failed: row.get(1)?,
-                    satisfied: row.get(2)?,
-                    tolerated: row.get(3)?,
-                })
-            },
-        )?;
-        Ok((counts.total >= least.max(1)).then_some(counts))
-    }
+/// `None` when there are too few to judge.
+fn count(app: &App, requests: &Requests, least: i64) -> Result<Option<RequestCounts>> {
+    let counts = endpoints::count(&*app.view(None)?, requests)?;
+    Ok((counts.total >= least.max(1)).then_some(counts))
 }
 
 pub fn error_rate(app: &App, rule: &Rule) -> Result<()> {
     let settings: Settings = rule.settings()?;
     let period = Window::last(settings.lookback_minutes, 5);
-    let requests = Requests::during(rule, &period);
-    let Some(counts) = requests.count(app, settings.min_requests)? else {
+    let requests = during(rule, &period);
+    let Some(counts) = count(app, &requests, settings.min_requests)? else {
         return Ok(());
     };
     let (rate, limit) = (counts.failure_rate(), settings.threshold_percent);
@@ -155,8 +68,8 @@ pub fn endpoint_error_rate(app: &App, rule: &Rule) -> Result<()> {
     let settings: Settings = rule.settings()?;
     let period = Window::last(settings.lookback_minutes, 10);
     let endpoint = settings.endpoint.as_str();
-    let requests = Requests::during(rule, &period).to(endpoint);
-    let Some(counts) = requests.count(app, settings.min_requests)? else {
+    let requests = during(rule, &period).to(endpoint);
+    let Some(counts) = count(app, &requests, settings.min_requests)? else {
         return Ok(());
     };
     let (rate, limit) = (counts.failure_rate(), settings.threshold_percent);
@@ -182,8 +95,8 @@ pub fn endpoint_error_rate(app: &App, rule: &Rule) -> Result<()> {
 pub fn apdex(app: &App, rule: &Rule) -> Result<()> {
     let settings: Settings = rule.settings()?;
     let period = Window::last(settings.lookback_minutes, 15);
-    let requests = Requests::during(rule, &period);
-    let Some(counts) = requests.count(app, settings.min_requests)? else {
+    let requests = during(rule, &period);
+    let Some(counts) = count(app, &requests, settings.min_requests)? else {
         return Ok(());
     };
     let (score, limit, total) = (counts.apdex(), settings.threshold_apdex, counts.total);
@@ -212,7 +125,7 @@ pub fn latency(app: &App, rule: &Rule, name: &str, quantile: f64) -> Result<()> 
     let settings: Settings = rule.settings()?;
     let period = Window::last(settings.lookback_minutes, 5);
     let limit = settings.threshold_ms;
-    let mut requests = Requests::during(rule, &period);
+    let mut requests = during(rule, &period);
     let endpoint = match settings.endpoint.as_str() {
         "" | "*" => "all endpoints",
         endpoint => {
@@ -220,13 +133,11 @@ pub fn latency(app: &App, rule: &Rule, name: &str, quantile: f64) -> Result<()> 
             endpoint
         }
     };
-    // A stream stays open for as long as somebody listens.
-    requests.rows += " AND is_stream=false";
-    if requests.count(app, settings.min_requests)?.is_none() {
+    let requests = requests.without_streams();
+    if count(app, &requests, settings.min_requests)?.is_none() {
         return Ok(());
     }
-    let Requests { rows, values } = requests;
-    let latency = percentile(&*app.view(None)?, &rows, &values, quantile)?;
+    let latency = endpoints::percentile(&*app.view(None)?, &requests, quantile)?;
     let Some(latency) = latency.filter(|latency| *latency >= limit) else {
         return Ok(());
     };

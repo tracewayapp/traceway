@@ -14,6 +14,7 @@ pub mod metric_points;
 pub mod metric_rollup_repair;
 pub mod metric_series;
 pub mod otel_span_traceql;
+pub mod profiles;
 pub mod run_groups;
 pub mod runs;
 pub mod session_recording_reasons;

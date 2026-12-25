@@ -3,6 +3,8 @@
 package controllers
 
 import (
+	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 
@@ -76,5 +78,82 @@ func TestServerRowsReadDiskFromHostmetricsFilesystemPoints(t *testing.T) {
 	}
 	if got, ok := disk["no-filesystem-host"]; !ok || got != nil {
 		t.Errorf("a host without filesystem metrics should have a row and an empty Disk, got present=%v value=%v", ok, got)
+	}
+}
+
+func TestServersRemembersAServerForSevenDays(t *testing.T) {
+	f := setupAgentFixture(t)
+	_, _, session := f.member(t, "servers@example.com", "user")
+	path := "/api/organizations/" + itoa(f.orgId) + "/overview/servers"
+	read := func() (servers []any, hadServers bool) {
+		t.Helper()
+		rec := f.do(t, session, http.MethodGet, path, nil)
+		var response struct {
+			Servers    []any
+			HadServers bool
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("servers: %d %s", rec.Code, rec.Body)
+		}
+		return response.Servers, response.HadServers
+	}
+	report := func(ago time.Duration) {
+		t.Helper()
+		if err := telemetry.MetricPointRepository.InsertAsync(t.Context(), []models.MetricPoint{{
+			ProjectId: f.project.Id, Name: models.MetricNameSystemCPUUtilization, Value: 0.9,
+			Tags: map[string]string{"server_name": "web-1", "state": "idle"}, RecordedAt: time.Now().UTC().Add(-ago),
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		ago     time.Duration
+		servers int
+		had     bool
+	}{{8 * 24 * time.Hour, 0, false}, {6 * 24 * time.Hour, 0, true}, {time.Minute, 1, true}} {
+		report(step.ago)
+		if servers, had := read(); len(servers) != step.servers || had != step.had {
+			t.Errorf("after a report %v ago: %d servers, hadServers %v, want %d and %v", step.ago, len(servers), had, step.servers, step.had)
+		}
+	}
+}
+
+func TestSLOPreviewAnswersByHourWhenAsked(t *testing.T) {
+	f := setupAgentFixture(t)
+	_, _, session := f.member(t, "hourly@example.com", "user")
+	path := "/api/slos/preview?projectId=" + f.project.Id.String()
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	points := []models.MetricPoint{}
+	for _, at := range []time.Time{hour.Add(-time.Hour), hour.Add(5 * time.Minute), hour.Add(50 * time.Minute)} {
+		points = append(points, models.MetricPoint{ProjectId: f.project.Id, Name: "queue.depth", Value: 1, Tags: map[string]string{}, RecordedAt: at})
+	}
+	if err := telemetry.MetricPointRepository.InsertAsync(t.Context(), points); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"sliKind": "metric", "bucketMinutes": 5, "sliConfig": map[string]any{
+		"metricName": "queue.depth", "aggregation": "avg", "operator": "lt", "threshold": 5,
+	}}
+	type preview struct {
+		Total  int64
+		Hourly []struct {
+			Bucket      time.Time
+			Good, Total int64
+		}
+	}
+	read := func() (response preview) {
+		t.Helper()
+		rec := f.do(t, session, http.MethodPost, path, body)
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("preview: %d %s", rec.Code, rec.Body)
+		}
+		return response
+	}
+	if response := read(); response.Total != 3 || response.Hourly != nil {
+		t.Fatalf("a preview that did not ask for hours: %+v", response)
+	}
+	body["hourly"] = true
+	hourly := read().Hourly
+	if len(hourly) != 2 || !hourly[0].Bucket.Equal(hour.Add(-time.Hour)) || hourly[0].Total != 1 || !hourly[1].Bucket.Equal(hour) || hourly[1].Total != 2 || hourly[1].Good != 2 {
+		t.Fatalf("hourly buckets: %+v", hourly)
 	}
 }

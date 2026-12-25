@@ -146,7 +146,7 @@ export default function RumPage() {
                 src="/images/rum-sessions-triggers.png"
                 alt="Sessions list filtered to one recording rule, each session tagged with the trigger that recorded it"
                 width={2880}
-                height={1620}
+                height={1888}
                 sizes="(min-width: 1024px) 58vw, 100vw"
                 priority
                 fetchPriority="high"

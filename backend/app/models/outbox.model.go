@@ -41,6 +41,11 @@ type OutboxDelivery struct {
 	SentAt             *time.Time `json:"sentAt" lit:"sent_at"`
 }
 
+type OutboxRuleEnqueue struct {
+	RuleId         int       `lit:"rule_id"`
+	LastEnqueuedAt time.Time `lit:"last_enqueued_at"`
+}
+
 type OutboxHealthCounts struct {
 	PendingCount int `lit:"pending_count"`
 	SendingCount int `lit:"sending_count"`

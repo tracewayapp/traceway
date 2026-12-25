@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/notifications"
 	"github.com/tracewayapp/traceway/backend/v2/app/oncall"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 	"github.com/tracewayapp/traceway/backend/v2/app/slo"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
@@ -59,6 +61,7 @@ type sloPreviewRequest struct {
 	SliKind       string          `json:"sliKind"`
 	SliConfig     json.RawMessage `json:"sliConfig"`
 	BucketMinutes int             `json:"bucketMinutes"`
+	Hourly        bool            `json:"hourly"`
 }
 
 type sloDefinition struct {
@@ -501,7 +504,7 @@ func (ctrl *sloController) Delete(ctx *gin.Context) {
 		if sloRuleTarget(rule.RuleType, rule.Config) != sloId {
 			continue
 		}
-		// An alert locks its rule and then the page, so this must too.
+		// An alert under way locks the rule before its page, so this must too.
 		if _, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id); err != nil {
 			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to lock rule of deleted SLO: %w", err))
 			return
@@ -614,7 +617,31 @@ func (ctrl *sloController) Preview(ctx *gin.Context) {
 	if sli, ok := window.SLI(); ok {
 		response["sli"] = sli * 100
 	}
+	if req.Hourly {
+		response["hourly"] = hourlyBuckets(points)
+	}
 	ctx.JSON(http.StatusOK, response)
+}
+
+func hourlyBuckets(points []shared.SLOBucketPoint) []shared.SLOBucketPoint {
+	hours := make([]shared.SLOBucketPoint, 0, 25)
+	index := map[time.Time]int{}
+	for _, point := range points {
+		if point.Total == 0 {
+			continue
+		}
+		hour := point.Bucket.UTC().Truncate(time.Hour)
+		i, ok := index[hour]
+		if !ok {
+			i = len(hours)
+			index[hour] = i
+			hours = append(hours, shared.SLOBucketPoint{Bucket: hour})
+		}
+		hours[i].Good += point.Good
+		hours[i].Total += point.Total
+	}
+	sort.Slice(hours, func(i, j int) bool { return hours[i].Bucket.Before(hours[j].Bucket) })
+	return hours
 }
 
 func (ctrl *sloController) BreachedCount(ctx *gin.Context) {

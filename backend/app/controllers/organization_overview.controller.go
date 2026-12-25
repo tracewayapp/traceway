@@ -28,6 +28,10 @@ var OrganizationOverviewController = organizationOverviewController{}
 
 const orgOverviewMaxIssueFetch = 1000
 
+// The Overview keeps its list of servers this long after the last one reported, so an outage of the
+// only server does not take the list off the page.
+const orgServersRememberedFor = 7 * 24 * time.Hour
+
 // orgOverviewProjects loads the organization's projects in one short
 // transaction: the fan-out handlers run their telemetry queries outside any
 // tx so the single-connection SQLite main DB is never held across them.
@@ -375,6 +379,22 @@ func loadProjectServerRows(ctx context.Context, project *models.Project, dashboa
 	return result, nil
 }
 
+// orgHadServers answers true when it cannot tell, which keeps the list of servers on the page.
+func orgHadServers(ctx context.Context, projects []*models.Project, since time.Time) bool {
+	names := []string{models.MetricNameSystemCPUUtilization, models.MetricNameCpuUsage}
+	for _, project := range projects {
+		found, err := telemetry.MetricPointRepository.AnyServerSince(ctx, project.Id, names, since)
+		if err != nil {
+			traceway.CaptureException(traceway.NewStackTraceErrorf("failed to look for servers of project %s: %w", project.Id, err))
+			return true
+		}
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *organizationOverviewController) Servers(ctx *gin.Context) {
 	organizationId := middleware.GetOrganizationId(ctx)
 	projects, err := orgOverviewProjects(ctx, organizationId)
@@ -408,7 +428,8 @@ func (c *organizationOverviewController) Servers(ctx *gin.Context) {
 		return servers[i].LastReportedAt.After(servers[j].LastReportedAt)
 	})
 
-	ctx.JSON(http.StatusOK, gin.H{"servers": servers, "refreshedAt": now, "partial": partial})
+	hadServers := len(servers) > 0 || partial || orgHadServers(ctx, projects, now.Add(-orgServersRememberedFor))
+	ctx.JSON(http.StatusOK, gin.H{"servers": servers, "hadServers": hadServers, "refreshedAt": now, "partial": partial})
 }
 
 type orgIssueRow struct {

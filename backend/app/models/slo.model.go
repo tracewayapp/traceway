@@ -114,8 +114,7 @@ type NotificationRuleState struct {
 	Firing    bool       `json:"firing" lit:"firing"`
 	Since     *time.Time `json:"since" lit:"since"`
 	UpdatedAt time.Time  `json:"updatedAt" lit:"updated_at"`
-	// Detail is what a rule that notifies once per something remembers: the release and segments
-	// already reported, or the endpoints that were at the impact level.
+	// Detail is what a rule that notifies once per something (a release and segment) has already notified.
 	Detail string `json:"-" lit:"detail"`
 }
 

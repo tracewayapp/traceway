@@ -22,32 +22,29 @@ func (r *notificationRuleStateRepository) Find(tx *sql.Tx, ruleId int) (*models.
 	)
 }
 
-// Transition starts or ends a rule's firing episode, but only while its row is still the one the caller loaded
-// (a zero previous means there was none). A recovery that was held up must not end an episode that began since.
-func (r *notificationRuleStateRepository) Transition(tx *sql.Tx, ruleId int, previous models.NotificationRuleState, firing bool, now time.Time) (bool, error) {
+func (r *notificationRuleStateRepository) Transition(tx *sql.Tx, ruleId int, firing bool, now time.Time) (bool, error) {
 	var since any
 	if firing {
 		since = now.UTC()
 	}
-	if previous.Id == 0 {
-		return execAffected(tx, "INSERT INTO notification_rule_states (rule_id, firing, since, updated_at) VALUES (:rule_id, :firing, :since, :updated_at) ON CONFLICT(rule_id) DO NOTHING",
-			lit.P{"rule_id": ruleId, "firing": firing, "since": since, "updated_at": now.UTC()})
+	params := lit.P{"rule_id": ruleId, "firing": firing, "since": since, "updated_at": now.UTC()}
+	changed, err := execAffected(tx, "UPDATE notification_rule_states SET firing = :firing, since = :since, updated_at = :updated_at WHERE rule_id = :rule_id AND firing <> :firing", params)
+	if err != nil || changed {
+		return changed, err
 	}
-	return execAffected(tx, "UPDATE notification_rule_states SET firing = :firing, since = :since, updated_at = :updated_at WHERE id = :id AND firing <> :firing AND updated_at = :loaded_at",
-		lit.P{"id": previous.Id, "firing": firing, "since": since, "loaded_at": previous.UpdatedAt.UTC(), "updated_at": now.UTC()})
+	return execAffected(tx, "INSERT INTO notification_rule_states (rule_id, firing, since, updated_at) VALUES (:rule_id, :firing, :since, :updated_at) ON CONFLICT(rule_id) DO NOTHING", params)
 }
 
-// SwapDetail replaces what a rule remembers about its last notifications, but only while its row is still the
-// one the caller loaded (a zero previous means there was none). Two instances evaluating the same rule both
-// try; one swap applies, and only that instance notifies. The detail alone would not do: it can be back at an
-// earlier value after others changed it.
-func (r *notificationRuleStateRepository) SwapDetail(tx *sql.Tx, ruleId int, previous models.NotificationRuleState, next string, now time.Time) (bool, error) {
-	if previous.Id == 0 {
-		return execAffected(tx, "INSERT INTO notification_rule_states (rule_id, firing, updated_at, detail) VALUES (:rule_id, :firing, :updated_at, :next) ON CONFLICT(rule_id) DO NOTHING",
-			lit.P{"rule_id": ruleId, "firing": false, "next": next, "updated_at": now.UTC()})
+// SwapDetail replaces what a rule remembers about its last notifications, but only while it still reads
+// previous. Two instances evaluating the same rule both try; one swap applies, and only that instance notifies.
+func (r *notificationRuleStateRepository) SwapDetail(tx *sql.Tx, ruleId int, previous, next string, now time.Time) (bool, error) {
+	params := lit.P{"rule_id": ruleId, "previous": previous, "next": next, "updated_at": now.UTC()}
+	changed, err := execAffected(tx, "UPDATE notification_rule_states SET detail = :next, updated_at = :updated_at WHERE rule_id = :rule_id AND detail = :previous", params)
+	if err != nil || changed || previous != "" {
+		return changed, err
 	}
-	return execAffected(tx, "UPDATE notification_rule_states SET detail = :next, updated_at = :updated_at WHERE id = :id AND detail = :previous AND updated_at = :loaded_at",
-		lit.P{"id": previous.Id, "previous": previous.Detail, "loaded_at": previous.UpdatedAt.UTC(), "next": next, "updated_at": now.UTC()})
+	return execAffected(tx, "INSERT INTO notification_rule_states (rule_id, firing, updated_at, detail) VALUES (:rule_id, :firing, :updated_at, :next) ON CONFLICT(rule_id) DO NOTHING",
+		lit.P{"rule_id": ruleId, "firing": false, "next": next, "updated_at": now.UTC()})
 }
 
 func execAffected(tx *sql.Tx, namedQuery string, params lit.P) (bool, error) {

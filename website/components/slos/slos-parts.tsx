@@ -16,8 +16,8 @@ type ShotDef = { src: string; width: number; height: number; alt: string };
 export const SLOS_SHOTS = {
   storefrontObjectives: {
     src: "/images/slos/slos-storefront-objectives.webp",
-    width: 2880,
-    height: 1800,
+    width: 3120,
+    height: 2046,
     alt: "The Shoply Storefront SLOs page: crash-free sessions for all versions and for release 0.2.0, and interaction, INP, LCP and route change objectives, each with its target, window, current SLI, budget left and burn rate",
   },
   checkoutApiObjectives: {
@@ -66,27 +66,27 @@ type CropDef = { shot: ShotKey; rect: [number, number, number, number]; alt: str
 export const SLOS_CROPS = {
   metricRows: {
     shot: "storefrontObjectives",
-    rect: [546, 1020, 1446, 438],
+    rect: [546, 1098, 1471, 437],
     alt: "Three frontend objectives of the Shoply Storefront: INP under 200 ms, LCP under 2.5 s and route changes under 1 s, each a metric objective over 7 days",
   },
   sessionRows: {
     shot: "storefrontObjectives",
-    rect: [546, 502, 1446, 372],
+    rect: [546, 434, 1471, 372],
     alt: "Two crash-free session objectives of the Shoply Storefront: one across all versions and one for release 0.2.0 that is rolling out, both at 99% over 7 days",
   },
   storefrontTable: {
     shot: "storefrontObjectives",
-    rect: [546, 502, 2284, 1101],
+    rect: [546, 434, 2524, 1101],
     alt: "Every objective of the Shoply Storefront: two crash-free session objectives and five metric objectives on interactions, INP, LCP and route changes, with their current SLI, budget left and burn rate",
   },
   checkoutApiRows: {
     shot: "checkoutApiObjectives",
-    rect: [546, 502, 1290, 371],
+    rect: [546, 434, 1290, 371],
     alt: "Two objectives of checkout-api: Checkout availability on an endpoint and Storefront availability on a monitor, both at 99.9% over 30 days",
   },
   checkoutApiRowsWide: {
     shot: "checkoutApiObjectives",
-    rect: [546, 502, 2404, 371],
+    rect: [546, 434, 2404, 371],
     alt: "Two objectives of checkout-api: Checkout availability on an endpoint at 85.53% with its budget overspent, and Storefront availability on a monitor at 100.00%",
   },
   ruleTop: {

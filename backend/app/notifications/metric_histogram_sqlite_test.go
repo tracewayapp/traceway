@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tracewayapp/traceway/backend/v2/app/db"
+	"github.com/tracewayapp/traceway/backend/v2/app/dbtest"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
@@ -75,8 +77,25 @@ func TestMetricThresholdReadsDistributions(t *testing.T) {
 	}
 }
 
+// storeReleaseRule saves the rule a test evaluates: what it reported is only
+// remembered while the stored rule still is the one that was evaluated.
+func storeReleaseRule(t *testing.T, projectId uuid.UUID, id int, config string) *models.NotificationRule {
+	t.Helper()
+	now := time.Now().UTC()
+	if _, err := db.DB.Exec("INSERT OR IGNORE INTO projects (id, name, token, framework, created_at) VALUES (?, 'web', ?, 'react', ?)", projectId.String(), projectId.String(), now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec("INSERT OR IGNORE INTO notification_channels (id, project_id, name, channel_type, config, enabled, created_at, updated_at) VALUES (1, ?, 'Ops', 'slack', ?, TRUE, ?, ?)", projectId.String(), []byte(`{}`), now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec("INSERT OR IGNORE INTO notification_rules (id, project_id, channel_id, name, rule_type, config, enabled, cooldown_minutes, created_at, updated_at) VALUES (?, ?, 1, 'regression', 'metric_release_regression', ?, TRUE, 60, ?, ?)", id, projectId.String(), []byte(config), now, now); err != nil {
+		t.Fatal(err)
+	}
+	return &models.NotificationRule{Id: id, ProjectId: projectId, ChannelId: 1, RuleType: "metric_release_regression", CooldownMinutes: 60, Config: json.RawMessage(config)}
+}
+
 func TestReleaseRegressionComparesTheNewestRelease(t *testing.T) {
-	setupNotificationsTestDB(t)
+	dbtest.SetupSQLite(t)
 	ctx := context.Background()
 	projectId := uuid.New()
 	now := time.Now()
@@ -91,16 +110,12 @@ func TestReleaseRegressionComparesTheNewestRelease(t *testing.T) {
 	release("4.2.0", 2*time.Hour, 2600, 150)
 
 	rule := func(id int, extra string) *models.NotificationRule {
-		return &models.NotificationRule{Id: id, CooldownMinutes: 60, Config: json.RawMessage(fmt.Sprintf(`{"metricName":"browser.web_vital.lcp"%s}`, extra))}
+		return storeReleaseRule(t, projectId, id, fmt.Sprintf(`{"metricName":"browser.web_vital.lcp"%s}`, extra))
 	}
-	if unsent, err := evaluateMetricReleaseRegression(ctx, rule(7100, ""), projectId); err != nil || !unsent.Fired {
-		t.Fatalf("a 44%% slower release did not fire: %+v (err %v)", unsent, err)
-	}
-	result, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, rule(7100, ""), projectId)
+	result, err := evaluateMetricReleaseRegression(ctx, rule(7100, ""), projectId)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The alert above was never sent, so it is due again.
 	if !result.Fired || len(result.Messages) != 1 {
 		t.Fatalf("a 44%% slower release did not fire: %+v", result)
 	}
@@ -111,46 +126,86 @@ func TestReleaseRegressionComparesTheNewestRelease(t *testing.T) {
 		t.Errorf("compared against the wrong release: %q", body)
 	}
 
-	again, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, rule(7100, ""), projectId)
+	again, err := evaluateMetricReleaseRegression(ctx, rule(7100, ""), projectId)
 	if err != nil || again.Fired {
 		t.Errorf("the same release fired twice (err %v)", err)
 	}
 	// Once per release, whatever the cooldown: nothing the rule remembers lives in the process.
 	noCooldown := rule(7100, "")
 	noCooldown.CooldownMinutes = 0
-	if repeated, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, noCooldown, projectId); err != nil || repeated.Fired {
+	if repeated, err := evaluateMetricReleaseRegression(ctx, noCooldown, projectId); err != nil || repeated.Fired {
 		t.Errorf("the same release fired again with no cooldown (err %v)", err)
 	}
-	tolerant, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, rule(7101, `,"thresholdPercent":60`), projectId)
+	tolerant, err := evaluateMetricReleaseRegression(ctx, rule(7101, `,"thresholdPercent":60`), projectId)
 	if err != nil || tolerant.Fired {
 		t.Errorf("fired under its threshold (err %v)", err)
 	}
-	early, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, rule(7102, `,"minCount":1000`), projectId)
+	early, err := evaluateMetricReleaseRegression(ctx, rule(7102, `,"minCount":1000`), projectId)
 	if err != nil || early.Fired {
 		t.Errorf("judged a release before it had enough observations (err %v)", err)
 	}
 
 	// The next release is a new report, and the rule then remembers that one.
 	release("4.3.0", time.Hour, 4000, 150)
-	if next, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, noCooldown, projectId); err != nil || !next.Fired || !containsAll(next.Messages[0].Subject, "4.3.0") {
+	if next, err := evaluateMetricReleaseRegression(ctx, noCooldown, projectId); err != nil || !next.Fired || !containsAll(next.Messages[0].Subject, "4.3.0") {
 		t.Errorf("a newer, slower release did not fire: %+v (err %v)", next, err)
 	}
-	if repeated, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, noCooldown, projectId); err != nil || repeated.Fired {
+	if repeated, err := evaluateMetricReleaseRegression(ctx, noCooldown, projectId); err != nil || repeated.Fired {
 		t.Errorf("the newer release fired twice (err %v)", err)
+	}
+}
+
+// A release counts as reported only when its alert can go out. A rule snoozed or
+// edited while it was evaluated reports the release afterwards.
+func TestReleaseRegressionIsNotUsedUpByARuleThatCannotNotify(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	projectId := uuid.New()
+	now := time.Now()
+	insertObservations(t, projectId, "browser.web_vital.lcp", now.Add(-3*24*time.Hour), map[string]string{"service.version": "1.0.0"}, 1800, 5)
+	insertObservations(t, projectId, "browser.web_vital.lcp", now.Add(-30*time.Minute), map[string]string{"service.version": "1.0.0"}, 1800, 400)
+	insertObservations(t, projectId, "browser.web_vital.lcp", now.Add(-30*time.Minute), map[string]string{"service.version": "1.1.0"}, 4000, 200)
+	rule := storeReleaseRule(t, projectId, 7400, `{"metricName":"browser.web_vital.lcp"}`)
+	fires := func(rule *models.NotificationRule) bool {
+		t.Helper()
+		result, err := evaluateMetricReleaseRegression(context.Background(), rule, projectId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Fired
+	}
+	update := func(set string, args ...any) {
+		t.Helper()
+		if _, err := db.DB.Exec("UPDATE notification_rules SET "+set+" WHERE id = 7400", args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	update("snoozed_until = ?", now.UTC().Add(time.Hour))
+	if fires(rule) {
+		t.Fatal("a snoozed rule must not report the release")
+	}
+	edited := *rule
+	edited.Config = json.RawMessage(`{"metricName":"browser.web_vital.lcp","thresholdPercent":20}`)
+	update("snoozed_until = NULL, config = ?", []byte(edited.Config))
+	if fires(rule) {
+		t.Fatal("an evaluation of the old condition must not report the release")
+	}
+	if !fires(&edited) {
+		t.Fatal("the release was never reported")
 	}
 }
 
 // A hotfix ships within the hour of the release it fixes. First appearances are read
 // by the hour, so the version numbers decide which of the two is the new one.
 func TestReleaseRegressionTellsApartReleasesOfTheSameHour(t *testing.T) {
-	setupNotificationsTestDB(t)
+	dbtest.SetupSQLite(t)
 	projectId := uuid.New()
 	at := time.Now().Add(-10 * time.Minute).Truncate(time.Hour).Add(-time.Hour)
 	insertObservations(t, projectId, "browser.web_vital.inp", at.Add(5*time.Minute), map[string]string{"service.version": "4.9.0"}, 60, 200)
 	insertObservations(t, projectId, "browser.web_vital.inp", at.Add(20*time.Minute), map[string]string{"service.version": "4.10.0"}, 700, 200)
 
-	rule := &models.NotificationRule{Id: 7150, CooldownMinutes: 60, Config: json.RawMessage(`{"metricName":"browser.web_vital.inp","lookbackMinutes":180}`)}
-	result, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, context.Background(), rule, projectId)
+	rule := storeReleaseRule(t, projectId, 7150, `{"metricName":"browser.web_vital.inp","lookbackMinutes":180}`)
+	result, err := evaluateMetricReleaseRegression(context.Background(), rule, projectId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +218,7 @@ func TestReleaseRegressionTellsApartReleasesOfTheSameHour(t *testing.T) {
 }
 
 func TestReleaseRegressionIsNotFooledByADifferentDeviceMix(t *testing.T) {
-	setupNotificationsTestDB(t)
+	dbtest.SetupSQLite(t)
 	ctx := context.Background()
 	projectId := uuid.New()
 	now := time.Now()
@@ -180,9 +235,9 @@ func TestReleaseRegressionIsNotFooledByADifferentDeviceMix(t *testing.T) {
 	observe("5.1.0", "desktop", 30*time.Minute, 1200, 20)
 
 	rule := func(id int, extra string) *models.NotificationRule {
-		return &models.NotificationRule{Id: id, CooldownMinutes: 60, Config: json.RawMessage(fmt.Sprintf(`{"metricName":"browser.web_vital.lcp"%s}`, extra))}
+		return storeReleaseRule(t, projectId, id, fmt.Sprintf(`{"metricName":"browser.web_vital.lcp"%s}`, extra))
 	}
-	result, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, rule(7200, ""), projectId)
+	result, err := evaluateMetricReleaseRegression(ctx, rule(7200, ""), projectId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,21 +247,21 @@ func TestReleaseRegressionIsNotFooledByADifferentDeviceMix(t *testing.T) {
 
 	// Now the new release really is slower on phones.
 	observe("5.1.0", "phone", 20*time.Minute, 4400, 3000)
-	whole, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, rule(7201, ""), projectId)
+	whole, err := evaluateMetricReleaseRegression(ctx, rule(7201, ""), projectId)
 	if err != nil || !whole.Fired || len(whole.Messages) != 1 {
 		t.Fatalf("a real regression did not fire: %+v (err %v)", whole, err)
 	}
 	if body := whole.Messages[0].Body; !containsAll(body, "5.1.0", "5.0.0", "same mix") {
 		t.Errorf("body %q", body)
 	}
-	bySegment, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, rule(7202, `,"groupBy":["device.form_factor"]`), projectId)
+	bySegment, err := evaluateMetricReleaseRegression(ctx, rule(7202, `,"groupBy":["device.form_factor"]`), projectId)
 	if err != nil || !bySegment.Fired || len(bySegment.Messages) != 1 {
 		t.Fatalf("by form factor: %+v (err %v)", bySegment, err)
 	}
 	if subject := bySegment.Messages[0].Subject; !containsAll(subject, "5.1.0", "device.form_factor=phone") {
 		t.Errorf("subject %q", subject)
 	}
-	again, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, rule(7202, `,"groupBy":["device.form_factor"]`), projectId)
+	again, err := evaluateMetricReleaseRegression(ctx, rule(7202, `,"groupBy":["device.form_factor"]`), projectId)
 	if err != nil || again.Fired {
 		t.Errorf("the same segment fired twice inside the cooldown (err %v)", err)
 	}
@@ -245,7 +300,7 @@ func TestReleaseRegressionNeedsMoreThanChance(t *testing.T) {
 	if current, baseline := newest.Quantile(0.75), previous.Quantile(0.75); current <= baseline*1.1 {
 		t.Fatalf("the test needs a p75 that looks regressed: %v against %v", current, baseline)
 	}
-	result, err := evaluateAndCommit(t, evaluateMetricReleaseRegression, ctx, &models.NotificationRule{Id: 7300, CooldownMinutes: 60, Config: json.RawMessage(config)}, projectId)
+	result, err := evaluateMetricReleaseRegression(ctx, &models.NotificationRule{Id: 7300, CooldownMinutes: 60, Config: json.RawMessage(config)}, projectId)
 	if err != nil {
 		t.Fatal(err)
 	}

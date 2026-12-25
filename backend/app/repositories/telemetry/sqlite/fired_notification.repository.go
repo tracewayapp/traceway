@@ -151,4 +151,27 @@ func (r *firedNotificationRepository) FindByProject(ctx context.Context, project
 	return items, total, nil
 }
 
+func (r *firedNotificationRepository) FindLastFiredPerRule(ctx context.Context) (map[int]time.Time, error) {
+	rows, err := db.TelemetryDB.QueryContext(ctx, "SELECT rule_id, MAX(fired_at) FROM fired_notifications WHERE status = 'sent' GROUP BY rule_id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[int]time.Time)
+	for rows.Next() {
+		var ruleId int
+		var firedAt sqlitetypes.SQLiteTime
+		if err := rows.Scan(&ruleId, &firedAt); err != nil {
+			return nil, err
+		}
+		result[ruleId] = firedAt.Time
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
 var FiredNotificationRepository = &firedNotificationRepository{}

@@ -9,13 +9,13 @@ import { CLOUD_REGISTER_URL } from "@/lib/home-facts";
 
 export const SYMBOLICATOR_DOCS = "https://docs.tracewayapp.com/symbolicator";
 
-// The issue page down to its replay card: sidebar, title, the frame mapped to CheckoutPage.jsx.
+// The whole issue page: sidebar, title, the frame mapped to CheckoutPage.jsx.
 const ISSUE_CROP = {
   src: "/images/stack-traces/stack-traces-issue-detail.webp",
   alt: "A minified React TypeError in Shoply Storefront, its stack trace resolved to ../../src/CheckoutPage.jsx at line 10:40 with 9 react-dom library frames folded",
   width: 2880,
-  height: 1800,
-  box: { x: 0, y: 0, w: 2880, h: 1200 },
+  height: 1888,
+  box: { x: 0, y: 0, w: 2880, h: 1888 },
 };
 
 // Split hero: a short line for frontend and mobile developers, a web issue and an Android trace beside it.

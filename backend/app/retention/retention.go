@@ -27,7 +27,6 @@ func Start(ctx context.Context) {
 	startOAuthSessionsPrune(ctx)
 	startAuthTokensPrune(ctx)
 	startOutboxPrune(ctx)
-	startNotificationCooldownsPrune(ctx)
 	moveOverWindow := 0
 	if db.IsSQLite() {
 		moveOverWindow = telemetryDays

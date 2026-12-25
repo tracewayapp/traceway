@@ -34,8 +34,7 @@ type metricsSender struct{}
 func (metricsSender) Name() string { return "metrics" }
 func (metricsSender) Path() string { return "/api/otel/v1/metrics" }
 
-func (metricsSender) BuildBody(rng *mathrand.Rand, batchSize int) ([]byte, error) {
-	now := time.Now().UTC()
+func (metricsSender) BuildBody(rng *mathrand.Rand, batchSize int, now time.Time) ([]byte, error) {
 	resourceAttrs := []*commonpb.KeyValue{
 		strAttr("service.name", "bench-loadgen"),
 		strAttr("service.version", "1.0.0"),

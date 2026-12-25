@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en" class="dark" style="color-scheme: dark; background: #0f1013">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Traceway</title>
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="alternate icon" href="/favicon.ico" sizes="any" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<script>
+			// Default to dark; honor stored preference if the user has set one.
+			// An embedded dashboard takes ?theme= from the page that frames it.
+			try {
+				var stored =
+					location.pathname === '/embed/dashboard'
+						? new URLSearchParams(location.search).get('theme')
+						: localStorage.getItem('traceway_theme');
+				if (stored === 'light') {
+					document.documentElement.classList.remove('dark');
+					document.documentElement.style.colorScheme = 'light';
+					document.documentElement.style.background = '';
+				}
+			} catch (e) {}
+		</script>
+		<style>
+			#splash {
+				position: fixed;
+				inset: 0;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				color: #71717a;
+				pointer-events: none;
+			}
+			html.dark #splash {
+				color: #fff;
+			}
+			#splash svg {
+				width: 4.5rem;
+				height: 4.5rem;
+			}
+			#splash .outer-ring {
+				animation: splash-spin 3s linear infinite;
+				transform-origin: 250px 250px;
+			}
+			#splash .middle-ring {
+				animation: splash-spin-reverse 2s linear infinite;
+				transform-origin: 250px 250px;
+			}
+			#splash .inner-ring {
+				animation: splash-spin 1.2s linear infinite;
+				transform-origin: 250px 250px;
+			}
+			@keyframes splash-spin {
+				from {
+					transform: rotate(0deg);
+				}
+				to {
+					transform: rotate(360deg);
+				}
+			}
+			@keyframes splash-spin-reverse {
+				from {
+					transform: rotate(0deg);
+				}
+				to {
+					transform: rotate(-360deg);
+				}
+			}
+		</style>
+		<link href="../_app/immutable/entry/start.Pllivhsi.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BwoR1-E8.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/D8XerTZr.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DIeogL5L.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/-UyI9lYi.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/W9-n7Ga-.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DGem6uLd.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B0XwC4Ot.js" rel="modulepreload">
+		<link href="../_app/immutable/entry/app.UNKShyMV.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/PPVm8Dsz.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C2Z0MIsr.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Bq-rPRmx.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DsnmJJEf.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/FZ592zEV.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CBm8qtee.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/8hPg9jYq.js" rel="modulepreload">
+		<link href="../_app/immutable/nodes/0.BtABpTmQ.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/rT5DKZmO.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/G2n3gkRj.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/m0vWAYZa.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Ct613DQR.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/X3IlxhkH.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B2WFpgTT.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/1YyFosb1.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CKl0FZKX.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C6_Jf8Z0.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/MoAUtczG.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/-sDjrRf9.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DU5zA7IU.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CT31v0np.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DJCwLSge.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B0CGpWes.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B3ydDXSF.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/t5Wm3hOc.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BZ-jwXu4.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BG_FPqFu.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/D4osB-0g.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DvGde7id.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/bKdKxMIZ.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/ZfzH9est.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B8htSvda.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DCnwbrX9.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Cp6DLeIx.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DHxpzVxD.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Bby-OEGS.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CGD2lrgp.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/aVod68WY.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C3yAaDM9.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BQNqRhZq.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DLJTvrlP.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C4W86J9c.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DznhV-d-.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C6Fuhuuf.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/D-Q_kp8d.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CqMCVSVw.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/D4nvgagz.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/69_IOA4Y.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/OMekOwpC.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CXcsgoYA.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/3Whlgs-P.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DuuNf3tP.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C909L5G3.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/0mI0IxvY.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DnVTT9HF.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DE1pUZYk.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/avR9hsp1.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/wEyF-BOp.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DMy4C64c.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CAOOP23n.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B6VWRhGH.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CMVJcC8_.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DQoTjefw.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Yl2iK1VC.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CfGjJ8pP.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DfoiEwIX.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BQFrXCfw.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BEgTxKJA.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B9ahYjSN.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CjEf-LOP.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CwIh9DXj.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Dg8VJpKz.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C4MzVpbG.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BDLx5lPK.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/nRKf-Mv7.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DfNU0Ik7.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B1rQHB_G.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DcdvTSGQ.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CHk1b9MP.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DV86sn9e.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DryjyQH0.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CfsnBSFE.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/D2EmxmDV.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/H8625QyY.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/XANHFRE7.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CHwV_Am1.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/ChbHeyPm.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CyNDcL06.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Qi_mhhG_.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DNhTr7rY.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DDOVZLj6.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/G1kcUhVc.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C1FGCZD-.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CNRolMGQ.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/eA4k3eRQ.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Di5Uf8kx.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/9q2Jim8Z.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BTg02Awv.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Bt3kgbr4.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DgTBcTco.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/A3z-Nigr.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DP5RagcG.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BoBFmLyQ.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BhlrI0-N.js" rel="modulepreload">
+		<link href="../_app/immutable/nodes/2.CPgnypMT.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/D6d321-y.js" rel="modulepreload">
+		<link href="../_app/immutable/nodes/42.CVoQHKSt.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B2YO0Arr.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C63foXPc.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/ChaLATWB.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Bt4Ncx-a.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/b2Xa51Nt.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/LJpRnZvG.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C5gJdbuH.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BETYxW5h.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/D-738eaX.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/mlHAH0Db.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Bkra9K9Q.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DtnEP5MQ.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BkkNiIkd.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BeZfExxR.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/tmUnIDBF.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CApkuwIt.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DsDCQsiD.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/h-5gTAQ_.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B-ZsX-Dc.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/ZURxda-z.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DFZ4wDfy.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CrhLEeyI.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DHuF8fD1.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DivH7jay.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/lTLoXWGC.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CpmfCWs2.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/fErkrsg7.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CHuL5lZi.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Dl_zizUe.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/2Wcsat1i.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/DtIgXyR9.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/C6gJKgYt.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/XePQzl6G.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BB39J_wR.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BtvQJfxS.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/Dqp2FnrI.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/BVCnk-mt.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/CW9jC2kJ.js" rel="modulepreload">
+		<link href="../_app/immutable/chunks/B5VH4njt.js" rel="modulepreload">
+		
+		<link href="../_app/immutable/assets/select-trigger.CV-KWLNP.css" rel="stylesheet">
+		<link href="../_app/immutable/assets/status-page-view.WD1BhGpa.css" rel="stylesheet">
+		<link href="../_app/immutable/assets/0.BW7mEJ4k.css" rel="stylesheet">
+		<link href="../_app/immutable/assets/loading-circle.B7eue_J4.css" rel="stylesheet">
+		<link href="../_app/immutable/assets/attributes-grid.54oNMo7k.css" rel="stylesheet">
+		<link href="../_app/immutable/assets/quick-filter.Dbtt2RPW.css" rel="stylesheet">
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div id="splash">
+			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500">
+				<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="31.25">
+					<g class="outer-ring">
+						<path
+							d="M250 41.67c115.06 0 208.33 93.27 208.33 208.33c0 37.94-10.15 73.54-27.88 104.17M104.17 101.23A207.71 207.71 0 0 0 41.67 250c0 115.06 93.27 208.33 208.33 208.33c37.94 0 73.54-10.15 104.17-27.88"
+						/>
+					</g>
+					<g class="middle-ring">
+						<path
+							d="M104.17 250c0 30.98 9.67 59.71 26.15 83.33M250 104.17a145.83 145.83 0 1 1-62.5 277.63"
+						/>
+					</g>
+					<g class="inner-ring">
+						<path d="M250 333.33a83.33 83.33 0 0 0 0-166.67" />
+					</g>
+				</g>
+			</svg>
+		</div>
+		<div style="display: contents">
+			<script>
+				{
+					__sveltekit_ovs0jf = {
+						base: new URL("..", location).pathname.slice(0, -1)
+					};
+
+					const element = document.currentScript.parentElement;
+
+					Promise.all([
+						import("../_app/immutable/entry/start.Pllivhsi.js"),
+						import("../_app/immutable/entry/app.UNKShyMV.js")
+					]).then(([kit, app]) => {
+						kit.start(app, element);
+					});
+				}
+			</script>
+		</div>
+	</body>
+</html>

@@ -53,7 +53,7 @@ export function McpTools() {
             src="/images/stack-traces/stack-traces-issue-detail.webp"
             alt="An issue in Traceway: TypeError: Cannot read properties of null (reading 'percent') at CheckoutPage.jsx line 10, with the team on call, the linked session and its context"
             width={2880}
-            height={1800}
+            height={1888}
           />
           <div className="flex flex-col">
             <ul className="space-y-6">

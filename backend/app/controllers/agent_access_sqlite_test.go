@@ -611,6 +611,48 @@ func TestNotificationRuleToggle_explicitStateIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestNotificationRuleUpdate_changedConditionEndsTheCooldown(t *testing.T) {
+	f := setupAgentFixture(t)
+	f.setAgentWrites(t, true)
+	token := f.pat(t, models.ScopeWrite)
+	scope := "?projectId=" + f.project.Id.String()
+	now := time.Now().UTC()
+	rule := &models.NotificationRule{ProjectId: f.project.Id, Name: "errors", RuleType: "error_rate_threshold", Config: json.RawMessage(`{"thresholdPercent":5}`), Enabled: true, CooldownMinutes: 60, CreatedAt: now, UpdatedAt: now}
+	_, err := db.ExecuteTransaction(func(tx *sql.Tx) (bool, error) {
+		var err error
+		if rule.ChannelId, err = transactional.NotificationChannelRepository.Create(tx, &models.NotificationChannel{ProjectId: f.project.Id, Name: "Ops", ChannelType: "slack", Config: json.RawMessage(`{}`), Enabled: true, CreatedAt: now, UpdatedAt: now}); err != nil {
+			return false, err
+		}
+		if rule.Id, err = transactional.NotificationRuleRepository.Create(tx, rule); err != nil {
+			return false, err
+		}
+		return transactional.NotificationCooldownRepository.Claim(tx, rule.Id, "", time.Hour, now)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := func(threshold int) *models.NotificationCooldown {
+		t.Helper()
+		body := map[string]any{"name": "renamed", "channelId": rule.ChannelId, "ruleType": rule.RuleType, "config": map[string]any{"thresholdPercent": threshold}, "cooldownMinutes": 60}
+		if rec := f.do(t, token, "PUT", "/api/notification-rules/"+itoa(rule.Id)+scope, body); rec.Code != 200 {
+			t.Fatalf("update = %d %s", rec.Code, rec.Body.String())
+		}
+		cooldown, err := db.ExecuteTransaction(func(tx *sql.Tx) (*models.NotificationCooldown, error) {
+			return transactional.NotificationCooldownRepository.FindLatest(tx, rule.Id)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cooldown
+	}
+	if update(5) == nil {
+		t.Fatal("a rename must keep the cooldown")
+	}
+	if update(10) != nil {
+		t.Fatal("a changed condition must end the cooldown")
+	}
+}
+
 func TestPostMortemUpdate_staleExpectedUpdatedAtConflicts(t *testing.T) {
 	f := setupAgentFixture(t)
 	session, err := services.GenerateToken(f.userId, "agent@example.com")

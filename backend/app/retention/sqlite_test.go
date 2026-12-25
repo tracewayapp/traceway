@@ -6,13 +6,16 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/tracewayapp/lit/v2"
+	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	_ "modernc.org/sqlite"
 )
@@ -130,6 +133,50 @@ func TestRunSQLiteRetention_AlreadyCancelledContextIsNoOp(t *testing.T) {
 	runSQLiteRetention(ctx, 30)
 
 	assertCount(t, db.TelemetryDB, "endpoints", 1)
+}
+
+// onLogLine calls found, at the moment it is logged, for every line with the text.
+type onLogLine struct {
+	text  string
+	found func()
+}
+
+func (w onLogLine) Write(line []byte) (int, error) {
+	if strings.Contains(string(line), w.text) {
+		w.found()
+	}
+	return len(line), nil
+}
+
+// The memory and disk check in CI (benchmarks/loadgen footprint) takes this line as
+// the sign that the pass is over.
+func TestRunSQLiteRetention_LogsTheEndOfAPass(t *testing.T) {
+	setupRetentionTestDB(t)
+	last := telemetryRetentionTargets[len(telemetryRetentionTargets)-1]
+	insertWithTime(t, db.TelemetryDB, last.table, last.column, time.Now().UTC().AddDate(0, 0, -45))
+
+	prev := config.LoggingEnabled
+	config.LoggingEnabled = true
+	var leftWhenLogged []int
+	log.SetOutput(onLogLine{"Telemetry retention pass finished in ", func() {
+		leftWhenLogged = append(leftWhenLogged, countRows(t, db.TelemetryDB, last.table))
+	}})
+	t.Cleanup(func() {
+		log.SetOutput(os.Stderr)
+		config.LoggingEnabled = prev
+	})
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	runSQLiteRetention(cancelled, 30)
+	if len(leftWhenLogged) != 0 {
+		t.Error("a cancelled pass logged that it finished")
+	}
+
+	runSQLiteRetention(context.Background(), 30)
+	if len(leftWhenLogged) != 1 || leftWhenLogged[0] != 0 {
+		t.Errorf("expired rows left at each log line: %v, want one line with 0", leftWhenLogged)
+	}
 }
 
 func TestRunSQLiteRetention_PrunesProfilingTables(t *testing.T) {

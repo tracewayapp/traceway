@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -60,11 +59,9 @@ type Page struct {
 
 // RulePageDedupKey is shared by escalation pages and the firing rows that close them.
 // PostgreSQL pages allow 300 characters. Keep the existing byte limit so old pages still match.
-// PostgreSQL also refuses a NUL and invalid UTF-8, which client-supplied names can hold. Such a
-// token becomes a digest too, because cleaning it could make it equal to another one.
 func RulePageDedupKey(ruleID int, token string) string {
 	prefix := strconv.Itoa(ruleID) + "|"
-	if len(prefix)+len(token) <= 300 && utf8.ValidString(token) && !strings.ContainsRune(token, 0) {
+	if len(prefix)+len(token) <= 300 {
 		return prefix + token
 	}
 	sum := sha256.Sum256([]byte(token))

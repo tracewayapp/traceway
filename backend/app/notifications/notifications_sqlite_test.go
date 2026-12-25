@@ -47,6 +47,33 @@ func TestCountOccurrences(t *testing.T) {
 	}
 }
 
+func TestCooldownSeed(t *testing.T) {
+	tracker := &cooldownTracker{fired: make(map[int]time.Time)}
+	t1 := time.Now().Add(-2 * time.Hour)
+	t2 := time.Now().Add(-1 * time.Hour)
+
+	tracker.seed(map[int]time.Time{1: t1, 2: t2})
+	if got := tracker.fired[1]; !got.Equal(t1) {
+		t.Errorf("seed on empty tracker: fired[1] = %v, expected %v", got, t1)
+	}
+	if got := tracker.fired[2]; !got.Equal(t2) {
+		t.Errorf("seed on empty tracker: fired[2] = %v, expected %v", got, t2)
+	}
+
+	tracker.recordFire(3)
+	recorded := tracker.fired[3]
+	tracker.seed(map[int]time.Time{3: time.Now().Add(-3 * time.Hour)})
+	if got := tracker.fired[3]; !got.Equal(recorded) {
+		t.Errorf("seed overwrote newer recordFire time: got %v, expected %v", got, recorded)
+	}
+
+	newer := time.Now().Add(time.Hour)
+	tracker.seed(map[int]time.Time{1: newer})
+	if got := tracker.fired[1]; !got.Equal(newer) {
+		t.Errorf("seed did not update with newer time: got %v, expected %v", got, newer)
+	}
+}
+
 func TestWindowP99MatchesNearestRank(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "p99.db")
 	conn, err := sql.Open("sqlite", dbPath)

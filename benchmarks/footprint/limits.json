@@ -1,0 +1,26 @@
+{
+  "sqlite": {
+    "idle_memory_mb": { "measured": 20, "limit": 30 },
+    "replay_peak_memory_mb": { "measured": 36, "limit": 54 },
+    "ingest_peak_memory_mb": { "measured": 377, "limit": 566 },
+    "ingest_peak_disk_mb": { "measured": 5677, "limit": 8516, "note": "about 2100 on runners where checkpoints keep up with ingest; does not show checkpoints that stopped working" },
+    "reads_peak_memory_mb": { "measured": 226, "limit": 339 },
+    "restart_default_settings_peak_memory_mb": { "measured": 861, "note": "no limit until #592 lowers the defaults" },
+    "filled_disk_mb": { "measured": 668, "limit": 1002 },
+    "retention_peak_memory_mb": { "measured": 82, "limit": 123 },
+    "retained_disk_mb": { "measured": 73, "limit": 110 },
+    "retained_disk_percent": { "measured": 11, "limit": 17 }
+  },
+  "duckdb": {
+    "idle_memory_mb": { "measured": 29, "limit": 44 },
+    "replay_peak_memory_mb": { "measured": 51, "limit": 77 },
+    "ingest_peak_memory_mb": { "measured": 494, "limit": 741 },
+    "ingest_peak_disk_mb": { "measured": 149, "limit": 224 },
+    "reads_peak_memory_mb": { "measured": 178, "limit": 267 },
+    "restart_default_settings_peak_memory_mb": { "measured": 17, "note": "no limit until #592 lowers the defaults" },
+    "filled_disk_mb": { "measured": 130, "limit": 195 },
+    "retention_peak_memory_mb": { "measured": 67, "limit": 101 },
+    "retained_disk_mb": { "measured": 133, "note": "no limit yet: expired spans do not give their space back" },
+    "retained_disk_percent": { "measured": 113, "note": "no limit yet: expired spans do not give their space back" }
+  }
+}

@@ -52,10 +52,9 @@ func (r *notificationRuleRepository) FindEnabledPolledRules(tx *sql.Tx) ([]*mode
 	return lit.Select[models.NotificationRuleWithChannel](
 		tx,
 		`SELECT r.id, r.project_id, r.channel_id, r.name, r.rule_type, r.config, r.enabled, r.cooldown_minutes, r.severity, r.snoozed_until, r.created_by, r.created_at, r.updated_at,
-			c.name as channel_name, c.channel_type as channel_type, d.last_fired_at as last_fired_at
+			c.name as channel_name, c.channel_type as channel_type
 		FROM notification_rules r
 		JOIN notification_channels c ON c.id = r.channel_id
-		LEFT JOIN notification_rule_cooldowns d ON d.rule_id = r.id AND d.token_key = ''
 		WHERE r.enabled = true AND c.enabled = true
 			AND r.rule_type NOT IN ('new_error', 'error_regression', 'ai_trace_cost', 'ai_conversation_cost', 'ai_flagged_content', 'check_down')`,
 	)

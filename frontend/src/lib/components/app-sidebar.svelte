@@ -59,6 +59,8 @@
 	import { resolveHref } from '$lib/utils/links';
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
 	import ProjectPickerDialog from '$lib/components/project-picker-dialog.svelte';
+	import SidebarFlyout from '$lib/components/sidebar-flyout.svelte';
+	import { SidebarFlyouts } from '$lib/components/sidebar-flyouts.svelte';
 	import { cn } from '$lib/utils';
 	import * as m from '$lib/paraglide/messages';
 
@@ -523,6 +525,13 @@
 	const items = $derived(groups.flatMap((group) => group.items));
 
 	const sidebar = useSidebar();
+	const iconMode = $derived(!sidebar.isMobile && sidebar.state === 'collapsed');
+
+	// In icon mode the sub-pages of an item open beside its icon.
+	const flyouts = new SidebarFlyouts();
+	$effect(() => {
+		if (!iconMode) flyouts.open(null);
+	});
 
 	const homeItem = $derived(items[0]);
 	const homeHref = $derived.by(() => {
@@ -554,12 +563,30 @@
 		return (named ?? item.children[0])?.id ?? null;
 	}
 
-	// Explicit opens and closes; an item nobody toggled is open while it is active.
+	// Explicit opens and closes; an item nobody toggled is open while it is active,
+	// until the project or organization changes, after which everything starts closed.
 	let toggled = $state<Record<string, boolean>>({});
+	let collapseAll = $state(false);
 
 	function isOpen(item: SidebarItem): boolean {
-		return toggled[item.id] ?? isActive(item);
+		return toggled[item.id] ?? (!collapseAll && isActive(item));
 	}
+
+	const scopeKey = $derived(
+		organizationContext.active
+			? `organization:${organizationContext.organizationId}`
+			: `project:${projectsState.currentProjectId}`
+	);
+	let previousScopeKey: string | null = null;
+
+	$effect(() => {
+		const key = scopeKey;
+		if (previousScopeKey !== null && previousScopeKey !== key) {
+			toggled = {};
+			collapseAll = true;
+		}
+		previousScopeKey = key;
+	});
 
 	function navigate(event: MouseEvent, href: string, stickyParams: string[]) {
 		event.preventDefault();
@@ -577,7 +604,13 @@
 			item.action();
 			return;
 		}
-		if (item.children) toggled[item.id] = true;
+		// In icon mode a click opens the flyout and gets here only when it has no links, such as the
+		// dashboards before they load.
+		if (item.children && !iconMode) {
+			event.preventDefault();
+			toggled[item.id] = !isOpen(item);
+			return;
+		}
 		navigate(event, item.href, item.stickyParams);
 	}
 
@@ -641,7 +674,9 @@
 	$effect(() => {
 		const projectId = projectsState.currentProjectId;
 		if (organizationContext.active || !projectId || !dashboardLinks) return;
-		if (isOpen(allItems.dashboards)) void dashboardsNav.load(projectId);
+		if (isOpen(allItems.dashboards) || flyouts.openId === allItems.dashboards.id) {
+			void dashboardsNav.load(projectId);
+		}
 	});
 
 	// On a short screen the current page's item can sit outside the visible part of the menu.
@@ -817,39 +852,51 @@
 							{@const open = !!sidebarItem.children && isOpen(sidebarItem)}
 							{@const activeChild = activeChildId(sidebarItem)}
 							<Sidebar.SidebarMenuItem data-testid="sidebar-item-{sidebarItem.id}">
-								<Sidebar.SidebarMenuButton
-									isActive={active && !activeChild}
-									class={cn(
-										'h-8 group-data-[collapsible=icon]:h-9',
-										active && activeChild && 'font-semibold'
-									)}
-									tooltipContent={sidebarItem.title}
-									tooltipContentProps={navFlyoutProps(active)}
-									aria-expanded={sidebarItem.children ? open : undefined}
+								<SidebarFlyout
+									{flyouts}
+									id={sidebarItem.id}
+									title={sidebarItem.title}
+									links={sidebarItem.children ?? []}
+									activeId={activeChild}
+									enabled={iconMode}
+									labelProps={navFlyoutProps(active)}
+									onNavigate={(e, href) => navigate(e, href, sidebarItem.stickyParams)}
 									onclick={(e) => openItem(e, sidebarItem)}
 								>
-									<sidebarItem.Icon />
-									<span>{sidebarItem.title}</span>
-								</Sidebar.SidebarMenuButton>
+									{#snippet trigger({ props })}
+										<Sidebar.SidebarMenuButton
+											{...props}
+											isActive={active && (iconMode || !activeChild)}
+											class={cn(
+												'h-8 group-data-[collapsible=icon]:h-9',
+												active && activeChild && 'font-semibold'
+											)}
+											aria-expanded={sidebarItem.children
+												? iconMode
+													? flyouts.openId === sidebarItem.id
+													: open
+												: undefined}
+										>
+											<sidebarItem.Icon />
+											<span>{sidebarItem.title}</span>
+											{#if sidebarItem.children}
+												<ChevronRight
+													aria-hidden="true"
+													data-testid="sidebar-toggle-{sidebarItem.id}"
+													class={cn(
+														'ml-auto size-4! text-muted-foreground transition-transform duration-150 group-data-[collapsible=icon]:hidden',
+														open && 'rotate-90',
+														active && !activeChild && 'text-sidebar-accent-foreground'
+													)}
+												/>
+											{/if}
+										</Sidebar.SidebarMenuButton>
+									{/snippet}
+								</SidebarFlyout>
 								{#if badge > 0}
 									<span
 										class="pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-destructive ring-2 ring-sidebar group-data-[collapsible=icon]:block"
 									></span>
-								{/if}
-								{#if sidebarItem.children}
-									<Sidebar.SidebarMenuAction
-										class="text-muted-foreground"
-										aria-label={open
-											? m.shell_nav_collapse({ title: sidebarItem.title })
-											: m.shell_nav_expand({ title: sidebarItem.title })}
-										aria-expanded={open}
-										data-testid="sidebar-toggle-{sidebarItem.id}"
-										onclick={() => (toggled[sidebarItem.id] = !open)}
-									>
-										<ChevronRight
-											class={cn('transition-transform duration-150', open && 'rotate-90')}
-										/>
-									</Sidebar.SidebarMenuAction>
 								{/if}
 								{#if badge > 0}
 									<Sidebar.MenuBadge

@@ -20,7 +20,8 @@ import (
 type signalSender interface {
 	Name() string
 	Path() string
-	BuildBody(rng *rand.Rand, batchSize int) ([]byte, error)
+	// BuildBody dates its rows at now, or up to a few seconds before it.
+	BuildBody(rng *rand.Rand, batchSize int, now time.Time) ([]byte, error)
 	ParseRejected(respBody []byte) int
 }
 
@@ -53,6 +54,18 @@ func randomString(rng *rand.Rand, n int) string {
 	return string(b)
 }
 
+// newOTLPRequest builds the POST for one gzipped export request.
+func newOTLPRequest(ctx context.Context, cfg config, sender signalSender, gz []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.target+sender.Path(), bytes.NewReader(gz))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-protobuf")
+	req.Header.Set("Content-Encoding", "gzip")
+	req.Header.Set("Authorization", "Bearer "+cfg.projectToken)
+	return req, nil
+}
+
 // sendOneOTLP performs one POST cycle for a generic signalSender. The ingester
 // calls this in its worker loop. attemptedItems is bumped before the request
 // goes out so that drops on the wire still count toward "attempted"; rejected
@@ -69,7 +82,7 @@ func sendOneOTLP(
 	rejectedItems *atomic.Int64,
 	okItems *atomic.Int64,
 ) {
-	body, err := sender.BuildBody(rng, batchSize)
+	body, err := sender.BuildBody(rng, batchSize, time.Now().UTC())
 	if err != nil {
 		stats.Record(0, err)
 		return
@@ -80,14 +93,11 @@ func sendOneOTLP(
 		return
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.target+sender.Path(), bytes.NewReader(gz))
+	req, err := newOTLPRequest(ctx, cfg, sender, gz)
 	if err != nil {
 		stats.Record(0, err)
 		return
 	}
-	req.Header.Set("Content-Type", "application/x-protobuf")
-	req.Header.Set("Content-Encoding", "gzip")
-	req.Header.Set("Authorization", "Bearer "+cfg.projectToken)
 
 	attemptedItems.Add(int64(batchSize))
 

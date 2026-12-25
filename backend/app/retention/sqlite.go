@@ -105,7 +105,12 @@ func startSQLiteRetention(ctx context.Context, days int, source string) {
 
 func runSQLiteRetention(ctx context.Context, days int) {
 	traceway.RunTask(ctx, "retention.telemetry", func(ctx context.Context) {
+		start := time.Now()
 		pruneTelemetry(ctx, days)
+		if ctx.Err() == nil {
+			// benchmarks/loadgen waits for this line to know that a pass is over.
+			config.LogfContext(ctx, "Telemetry retention pass finished in %s", time.Since(start).Round(time.Millisecond))
+		}
 	})
 }
 

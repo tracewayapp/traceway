@@ -2,7 +2,6 @@ package models
 
 import (
 	"encoding/json"
-	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,6 +35,10 @@ type NotificationRule struct {
 	UpdatedAt       time.Time       `json:"updatedAt" lit:"updated_at"`
 }
 
+func (r *NotificationRule) Cooldown() time.Duration {
+	return time.Duration(r.CooldownMinutes) * time.Minute
+}
+
 type NotificationHistoryEntry struct {
 	RuleId       int       `json:"ruleId"`
 	RuleType     string    `json:"ruleType"`
@@ -67,8 +70,6 @@ type NotificationRuleWithChannel struct {
 	UpdatedAt       time.Time       `json:"updatedAt" lit:"updated_at"`
 	ChannelName     string          `json:"channelName" lit:"channel_name"`
 	ChannelType     string          `json:"channelType" lit:"channel_type"`
-	// LastFiredAt is the rule-wide cooldown. Only the polled evaluator's query reads it.
-	LastFiredAt *time.Time `json:"-" lit:"last_fired_at"`
 }
 
 // NotificationRuleFiring is an alert a rule sent and has not yet closed, keyed
@@ -94,22 +95,12 @@ func (f *NotificationRuleFiring) NotifiedAt() time.Time {
 	return f.Since
 }
 
-// NotificationRuleCooldown is when a rule last alerted, about one thing (an
-// error, a trace name, a conversation) or, with an empty TokenKey, at all. All
-// instances share it, so one of them alerting holds back the others.
-type NotificationRuleCooldown struct {
-	Id          int       `lit:"id"`
-	RuleId      int       `lit:"rule_id"`
-	TokenKey    string    `lit:"token_key"`
-	LastFiredAt time.Time `lit:"last_fired_at"`
-}
-
-// CooldownDuration converts a rule's cooldown setting, which has no upper limit,
-// without overflowing into a negative duration.
-func CooldownDuration(minutes int) time.Duration {
-	return time.Duration(min(int64(minutes), math.MaxInt64/int64(time.Minute))) * time.Minute
-}
-
-func CoolingDown(lastFiredAt *time.Time, cooldown time.Duration, now time.Time) bool {
-	return lastFiredAt != nil && cooldown > 0 && now.Sub(*lastFiredAt) < cooldown
+// NotificationCooldown is when a polled rule last sent a notification. It
+// is kept in the main DB because every instance evaluates every polled rule.
+// DedupKey tells apart the notifications one evaluation can send.
+type NotificationCooldown struct {
+	Id          int       `json:"id" lit:"id"`
+	RuleId      int       `json:"ruleId" lit:"rule_id"`
+	DedupKey    string    `json:"dedupKey" lit:"dedup_key"`
+	LastFiredAt time.Time `json:"lastFiredAt" lit:"last_fired_at"`
 }

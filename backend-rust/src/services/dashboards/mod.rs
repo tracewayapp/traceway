@@ -33,8 +33,10 @@ pub fn cut_name(name: &str) -> String {
     name.trim().chars().take(MAX_NAME).collect()
 }
 
-/// The dashboard of an organization with this name, in capitals or not.
+/// The dashboard of an organization with this name, in capitals or not. Until the transaction ends, no
+/// other server adds one.
 pub fn named(db: &Connection, organization: i64, name: &str) -> Result<Option<i64>> {
+    dashboards::lock_names(db, organization)?;
     let same = same_name(name);
     let names = dashboards::names(db, organization)?;
     let found = names.into_iter().find(|(_, name)| same.is_match(name));

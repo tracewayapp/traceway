@@ -175,6 +175,7 @@ fn check_incident(
             "The linked incident belongs to a different project.",
         ));
     }
+    check_incidents::lock(db, incident)?;
     if post_mortems::incident_taken(db, incident, own)? {
         return Err(validation("This incident already has a post-mortem."));
     }

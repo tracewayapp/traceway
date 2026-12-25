@@ -19,7 +19,7 @@ const READY: &str = "SELECT c.*,r.id AS run,r.scheduled_for FROM check_runs r
 
 /// Lets one server at a time queue runs.
 pub fn lock_schedule(tx: &Connection) -> Result<()> {
-    dialect::take_turn(tx, "SELECT pg_advisory_xact_lock(824737004)")
+    dialect::take_turn(tx, "SELECT pg_advisory_xact_lock(824737004)", &[])
 }
 
 pub fn waiting(db: &Connection, check: i64) -> Result<bool> {

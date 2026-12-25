@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from http.client import HTTPConnection
 from pathlib import Path
 
 from server import PAGE, Client, fresh, serve
@@ -100,6 +101,47 @@ class Replicas(unittest.TestCase):
             for thread in threads:
                 thread.join()
         self.assertEqual(failed, [])
+
+    def test_two_servers_take_the_same_name(self):
+        """One of them waits and then refuses, or picks another name."""
+        secret = secrets.token_hex(32)
+        with (tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two,
+              serve(os.environ["SERVER"], Path(one), secret) as a, serve(os.environ["SERVER"], Path(two), secret) as b):
+            org = a.register()["organizations"][0]["id"]
+            check = dict(name="Shop", checkType="http", intervalSeconds=3600, timeoutSeconds=3, enabled=False,
+                         failureThreshold=2, config=dict(url="https://example.invalid"))
+            check = a.call("POST", "synthetics/checks", check, scoped=True, status=201)["id"]
+            page = a.call("POST", f"organizations/{org}/status-pages", dict(name="S", slug="shop", checkIds=[check]), status=201)
+            incidents = f"organizations/{org}/status-pages/{page['id']}/incidents"
+
+            def together(path, *bodies):
+                barrier, statuses = threading.Barrier(2), [0, 0]
+
+                def send(i, c):
+                    conn = HTTPConnection("127.0.0.1", c.conn.port, timeout=30)
+                    barrier.wait()
+                    conn.request("POST", f"/api/{path}?projectId={a.project}", json.dumps(bodies[i]),
+                                 {"Content-Type": "application/json", "Authorization": "Bearer " + a.token})
+                    statuses[i] = conn.getresponse().status
+                    conn.close()
+                threads = [threading.Thread(target=send, args=pair) for pair in enumerate([a, b])]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+                return tuple(sorted(statuses))
+            seen = {"dashboard": set(), "project": set(), "import": set(), "post-mortem": set()}
+            for n in range(15):
+                board = dict(name=f"D{n}", organizationId=org)
+                seen["dashboard"].add(together("dashboards", board, board))
+                seen["project"].add(together("projects", *(dict(name=f"P{n}{x}", framework="react") for x in "ab")))
+                document = dict(organizationId=org, data=dict(name=f"I{n}", schemaVersion=1, widgets=[]))
+                seen["import"].add(together("dashboards/import", document, document))
+                incident = a.call("POST", incidents, dict(title="Down"), status=201)["id"]
+                post_mortem = dict(title="Why", incidentId=incident)
+                seen["post-mortem"].add(together("post-mortems", post_mortem, post_mortem))
+            self.assertEqual(seen, {"dashboard": {(201, 422)}, "project": {(201, 201)}, "import": {(201, 201)},
+                                    "post-mortem": {(201, 422)}})
 
     def test_pages_open_while_another_server_locks_a_row(self):
         """A write that waits for the row must not hold up what only reads."""

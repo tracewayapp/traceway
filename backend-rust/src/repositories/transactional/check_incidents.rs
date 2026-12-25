@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Result, params, types::Value};
 use crate::{
     Connection, Row,
     db::{
-        dialect::{params_from_iter, time_column},
+        dialect::{EDIT_LOCK, params_from_iter, time_column},
         telemetry,
     },
     models::{
@@ -253,6 +253,15 @@ pub fn set_times(
         ],
     )?;
     Ok(())
+}
+
+/// Lets one post-mortem at a time be linked to an incident.
+pub fn lock(tx: &Connection, id: i64) -> Result<()> {
+    tx.query_row(
+        &format!("SELECT id FROM check_incidents WHERE id=?{EDIT_LOCK}"),
+        [id],
+        |_| Ok(()),
+    )
 }
 
 pub fn delete(db: &Connection, id: i64) -> Result<()> {

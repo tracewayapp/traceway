@@ -55,9 +55,9 @@ pub fn time_column(at: &str) -> String {
 /// Waits until no other server holds `lock`, a statement of PostgreSQL that takes one until the
 /// transaction ends. SQLite has a single writer anyway.
 #[cfg_attr(not(feature = "pgch"), allow(unused_variables))]
-pub fn take_turn(tx: &Connection, lock: &str) -> rusqlite::Result<()> {
+pub fn take_turn(tx: &Connection, lock: &str, of: &[i64]) -> rusqlite::Result<()> {
     #[cfg(feature = "pgch")]
-    tx.query_row(lock, [], |_| Ok(()))?;
+    tx.query_row(lock, params_from_iter(of), |_| Ok(()))?;
     Ok(())
 }
 

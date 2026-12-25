@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::{
     Connection, Row,
-    db::dialect::time_column,
+    db::dialect::{take_turn, time_column},
     error::{Result, internal},
     json::canonical,
     models::{
@@ -64,6 +64,13 @@ pub fn of_project(db: &Connection, project: &str) -> Result<Vec<Dashboard>> {
             ORDER BY a.position,a.id",
         &project,
     )
+}
+
+/// Before a name is chosen: waits until no other server is choosing one in the organization. Go takes
+/// the same lock.
+pub fn lock_names(tx: &Connection, organization: i64) -> Result<()> {
+    let lock = "SELECT pg_advisory_xact_lock(824738,?)";
+    Ok(take_turn(tx, lock, &[organization])?)
 }
 
 /// The ids and names of an organization's dashboards.

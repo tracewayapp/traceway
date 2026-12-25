@@ -356,7 +356,7 @@ pub fn insert_test(db: &Connection, new: &NewTestPage, at: &str) -> Result<bool>
 
 /// Lets one server at a time escalate.
 pub fn lock_escalation(tx: &Connection) -> Result<()> {
-    dialect::take_turn(tx, "SELECT pg_advisory_xact_lock(824737002)")
+    dialect::take_turn(tx, "SELECT pg_advisory_xact_lock(824737002)", &[])
 }
 
 /// The pages that are due to their next step.

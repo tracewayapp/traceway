@@ -23,15 +23,22 @@ export interface HealthServer {
 	level: HealthLevel;
 }
 
+export interface TrendPoint {
+	timestamp: Date;
+	value: number;
+}
+
 export interface ProjectHealth {
 	project: Project;
 	client: boolean;
 	level: HealthLevel;
 	reasons: HealthReasonItem[];
 	errors: number;
-	errorTrend: { timestamp: Date; value: number }[];
+	errorTrend: TrendPoint[];
 	traffic: number | null;
+	trafficTrend: TrendPoint[];
 	successPct: number | null;
+	speedMs: number | null;
 	monitorsUp: number;
 	monitorsTotal: number;
 	servers: HealthServer[];
@@ -72,6 +79,7 @@ export interface TrafficPreview {
 	good: number;
 	total: number;
 	sli: number;
+	hourly?: { bucket: string; total: number }[];
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -96,16 +104,18 @@ function serverProblem(server: OrgServer, now: number): string | null {
 	return null;
 }
 
-function hourlyErrors(issues: OrgIssue[], now: number) {
+function byHour(points: { timestamp: string; count: number }[], now: number): TrendPoint[] {
 	const start = Math.floor(now / HOUR_MS) * HOUR_MS - 23 * HOUR_MS;
 	const buckets = Array.from({ length: 24 }, () => 0);
-	for (const issue of issues) {
-		for (const point of issue.hourlyTrend) {
-			const index = Math.floor((new Date(point.timestamp).getTime() - start) / HOUR_MS);
-			if (index >= 0 && index < 24) buckets[index] += point.count;
-		}
+	for (const point of points) {
+		const index = Math.floor((new Date(point.timestamp).getTime() - start) / HOUR_MS);
+		if (index >= 0 && index < 24) buckets[index] += point.count;
 	}
 	return buckets.map((value, i) => ({ timestamp: new Date(start + i * HOUR_MS), value }));
+}
+
+export function projectHref(project: Project): string {
+	return `/?projectId=${project.id}`;
 }
 
 export function lastDay(now: number) {
@@ -131,14 +141,19 @@ export interface ProjectHealthInput {
 	checks: OrgCheck[];
 	pages: OrgPage[];
 	issues: OrgIssue[];
-	perProject: { slos: SloRow[]; traffic: TrafficPreview | null }[];
+	perProject: { slos: SloRow[]; traffic: TrafficPreview | null; speedMs?: number | null }[];
 }
 
 export function trafficStats(
-	traffic: TrafficPreview | null
-): Pick<ProjectHealth, 'traffic' | 'successPct'> {
+	traffic: TrafficPreview | null,
+	now: number
+): Pick<ProjectHealth, 'traffic' | 'trafficTrend' | 'successPct'> {
 	return {
 		traffic: traffic?.total ?? null,
+		trafficTrend: byHour(
+			(traffic?.hourly ?? []).map(({ bucket, total }) => ({ timestamp: bucket, count: total })),
+			now
+		),
 		successPct: traffic && traffic.total > 0 ? traffic.sli : null
 	};
 }
@@ -154,7 +169,7 @@ export function buildProjectHealth({
 }: ProjectHealthInput): Record<string, ProjectHealth> {
 	const next: Record<string, ProjectHealth> = {};
 	projects.forEach((project, index) => {
-		const { slos, traffic } = perProject[index];
+		const { slos, traffic, speedMs = null } = perProject[index];
 		const own = <T extends { projectId: string }>(rows: T[]) =>
 			rows.filter((row) => row.projectId === project.id);
 		const link = (path: string) =>
@@ -230,8 +245,12 @@ export function buildProjectHealth({
 			level: reasons.some((r) => r.level === 'down') ? 'down' : reasons.length ? 'warn' : 'ok',
 			reasons,
 			errors: projectIssues.reduce((sum, issue) => sum + issue.count, 0),
-			errorTrend: hourlyErrors(projectIssues, now),
-			...trafficStats(traffic),
+			errorTrend: byHour(
+				projectIssues.flatMap((issue) => issue.hourlyTrend),
+				now
+			),
+			...trafficStats(traffic, now),
+			speedMs,
 			monitorsUp: checks.filter((c) => c.currentStatus === 'up').length,
 			monitorsTotal: checks.length,
 			servers: projectServers

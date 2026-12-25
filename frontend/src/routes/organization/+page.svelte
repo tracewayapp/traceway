@@ -2,14 +2,30 @@
 	import { organizationContext } from '$lib/state/organization-context.svelte';
 	import { ProjectHealthState } from '$lib/state/project-health.svelte';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
+	import { RefreshCw } from '@lucide/svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { formatRelativeTimeAgo } from '$lib/utils/formatters';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import ProjectsHealthBoard from '$lib/components/organization/projects-health-board.svelte';
+	import ProjectsHealthRows from '$lib/components/organization/projects-health-rows.svelte';
 	import ServersOverview from '$lib/components/organization/servers-overview.svelte';
 	import PartialNotice from '$lib/components/organization/partial-notice.svelte';
 	import * as m from '$lib/paraglide/messages';
 
 	const REFRESH_MS = 60 * 1000;
 	const health = new ProjectHealthState();
+	let refreshing = $state(false);
+
+	async function refreshNow() {
+		const organizationId = organizationContext.organizationId;
+		if (organizationId === null || refreshing) return;
+		refreshing = true;
+		try {
+			await health.load(organizationId, organizationContext.projects, { recount: true });
+		} finally {
+			refreshing = false;
+		}
+	}
 
 	$effect(() => {
 		const organizationId = organizationContext.organizationId;
@@ -18,7 +34,7 @@
 		let busy = false;
 		let loadedAt = 0;
 		const load = async () => {
-			if (busy) return;
+			if (busy || (loadedAt > 0 && refreshing)) return;
 			busy = true;
 			loadedAt = Date.now();
 			try {
@@ -55,7 +71,21 @@
 </script>
 
 <div class="space-y-6">
-	<PageHeader title={m.org_home_title()} description={items.length > 0 ? summary : undefined} />
+	<PageHeader title={m.org_home_title()} description={items.length > 0 ? summary : undefined}>
+		{#snippet actions()}
+			{#if health.hasServers === false}
+				{#if health.refreshedAt}
+					<span class="text-xs text-muted-foreground">
+						{m.org_servers_updated({ time: formatRelativeTimeAgo(health.refreshedAt) })}
+					</span>
+				{/if}
+				<Button variant="outline" size="sm" disabled={refreshing} onclick={refreshNow}>
+					<RefreshCw class="size-4 {refreshing ? 'animate-spin' : ''}" />
+					{m.org_servers_refresh()}
+				</Button>
+			{/if}
+		{/snippet}
+	</PageHeader>
 
 	{#if health.partial}
 		<PartialNotice message={m.org_home_load_failed()} />
@@ -65,11 +95,13 @@
 		<div class="flex h-48 items-center justify-center">
 			<LoadingCircle size="xlg" />
 		</div>
+	{:else if health.hasServers === false}
+		<ProjectsHealthRows {items} />
 	{:else}
 		<ProjectsHealthBoard {items} />
 	{/if}
 
-	{#if organizationContext.hasBackendProjects}
+	{#if health.hasServers}
 		<ServersOverview />
 	{/if}
 </div>

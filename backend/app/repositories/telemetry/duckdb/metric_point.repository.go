@@ -277,6 +277,27 @@ func (r *metricPointRepository) GetDistinctServers(ctx context.Context, projectI
 	return servers, nil
 }
 
+// AnyServerSince reports whether a server sent one of the named metrics since the given time.
+func (r *metricPointRepository) AnyServerSince(ctx context.Context, projectId uuid.UUID, names []string, since time.Time) (bool, error) {
+	for _, name := range names {
+		query, args, err := lit.ParseNamedQuery(db.Driver,
+			`SELECT EXISTS (SELECT 1 FROM metric_points
+			WHERE project_id = :project_id AND name = :name AND recorded_at >= :since AND server_name != '')`,
+			lit.P{"project_id": projectId, "name": name, "since": since.UTC()})
+		if err != nil {
+			return false, err
+		}
+		var found bool
+		if err := db.TelemetryDB.QueryRowContext(ctx, query, args...).Scan(&found); err != nil {
+			return false, err
+		}
+		if found {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (r *metricPointRepository) LatestPerServer(ctx context.Context, projectId uuid.UUID, name string, since time.Time) ([]models.ServerLatestPoint, error) {
 	query, args, err := lit.ParseNamedQuery(db.Driver,
 		`SELECT server_name AS sn,

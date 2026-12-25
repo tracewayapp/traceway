@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('$lib/api', () => ({ api }));
@@ -106,4 +106,94 @@ it('stops counting when the page is left', async () => {
 	void loading;
 	await Promise.resolve();
 	expect(api.post).not.toHaveBeenCalled();
+});
+
+describe('without servers', () => {
+	const calls = (path: string) => api.post.mock.calls.filter(([called]) => called === path);
+	const respond = (hadServers: boolean) => {
+		api.get.mockImplementation(async (path: string) =>
+			path.endsWith('/servers') ? { servers: [], hadServers } : {}
+		);
+		const preview = api.post.getMockImplementation()!;
+		api.post.mockImplementation(async (path: string, body, options) => {
+			if (path === '/spans/distribution') {
+				if (failing.has(`${options.projectId} speed`)) throw new Error('timeout');
+				return { numeric: 10, p95: 142 };
+			}
+			if (path === '/metrics/query') {
+				return { results: [{ series: { __all__: [{ timestamp: '', value: 1100 }] } }] };
+			}
+			return preview(path, body, options);
+		});
+	};
+
+	it('reads how fast each project is, by what the project measures', async () => {
+		respond(false);
+		const health = new ProjectHealthState();
+		await health.load(1, [
+			projects[0],
+			{ ...projects[1], framework: 'svelte' },
+			{ ...projects[2], framework: 'flutter' }
+		]);
+
+		expect(health.hasServers).toBe(false);
+		expect(health.byProject.p0.speedMs).toBe(142);
+		expect(health.byProject.p1.speedMs).toBe(1100);
+		expect(calls('/metrics/query').map(([, body]) => body.queries[0].name)).toEqual([
+			'browser.web_vital.lcp',
+			'app.start.duration'
+		]);
+	});
+
+	it('keeps the servers of an organization whose servers went quiet, and reads no speed', async () => {
+		respond(true);
+		const health = new ProjectHealthState();
+		await health.load(1, projects);
+
+		expect(health.hasServers).toBe(true);
+		expect(calls('/spans/distribution')).toHaveLength(0);
+	});
+
+	it('keeps the layout when the servers cannot be read', async () => {
+		respond(false);
+		const health = new ProjectHealthState();
+		await health.load(1, projects);
+		api.get.mockRejectedValue(new Error('timeout'));
+		await health.load(1, projects);
+		expect(health.hasServers).toBe(false);
+
+		await health.load(2, projects);
+		expect(health.hasServers).toBe(true);
+	});
+
+	it('has no servers when every project is an app or a website', async () => {
+		respond(true);
+		const health = new ProjectHealthState();
+		await health.load(1, [{ ...projects[0], framework: 'flutter' }]);
+		expect(health.hasServers).toBe(false);
+	});
+
+	it('tries a failed speed again on the next refresh and keeps the traffic', async () => {
+		respond(false);
+		failing.add('p1 speed');
+		const health = new ProjectHealthState();
+		await health.load(1, projects);
+		expect(health.partial).toBe(true);
+		expect(health.byProject.p1).toMatchObject({ traffic: 10, speedMs: null });
+
+		failing.clear();
+		previews = [];
+		await health.load(1, projects);
+		expect(previews).toEqual(['p1']);
+		expect(health.byProject.p1.speedMs).toBe(142);
+		expect(health.partial).toBe(false);
+	});
+
+	it('counts again when asked to, before five minutes have passed', async () => {
+		respond(false);
+		const health = new ProjectHealthState();
+		await health.load(1, projects);
+		await health.load(1, projects, { recount: true });
+		expect(previews).toHaveLength(12);
+	});
 });

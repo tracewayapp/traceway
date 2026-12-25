@@ -24,7 +24,7 @@ fi
 
 case ${STORAGE:-sqlite} in
     sqlite) server="$here/bin/traceway-java" ;;
-    duckdb) server="$here/bin/traceway-java-duckdb" ;;
+    duckdb) server="$here/bin/traceway-java-duckdb"; export TEST_TELEMETRY=duckdb ;;
     pgch) server="$here/bin/traceway-java-pgch" ;;
     *) echo "STORAGE must be sqlite, duckdb or pgch" >&2; exit 2 ;;
 esac

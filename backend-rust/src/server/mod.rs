@@ -154,7 +154,7 @@ async fn serve(
         #[cfg(not(feature = "pgch"))]
         views: views::open(&telemetry_db, &path)?,
         #[cfg(feature = "duckdb")]
-        log_writers: ingest::Writers::new(&telemetry_db)?,
+        log_writers: telemetry::Writers::new(&telemetry_db)?,
         telemetry: Mutex::new(telemetry_db),
         secret,
         url: origin::configured(),

@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use super::store::issues::{GROUPED, STACK};
 use crate::{
-    db::telemetry::{self, params, params_from_iter},
+    db::telemetry::{self, Inserts, params, params_from_iter},
     error::Result,
     models::{
         issue::{Hour, Issue, IssueFilter, Occurrence, ReportedOccurrence},
@@ -262,4 +262,43 @@ pub fn unarchive(db: &telemetry::Connection, project: &str, hash: &str) -> Resul
     db.prepare_cached("DELETE FROM archived_exceptions WHERE project_id=? AND exception_hash=?")?
         .execute(params![project, hash])?;
     Ok(())
+}
+
+/// An occurrence to store.
+pub struct NewOccurrence<'a> {
+    pub id: String,
+    pub project: &'a str,
+    pub trace: &'a str,
+    pub span: &'a str,
+    pub trace_type: &'a str,
+    pub hash: &'a str,
+    pub stack: &'a str,
+    pub recorded_at: String,
+    pub attributes: Value,
+    pub version: &'a str,
+    pub server: &'a str,
+    pub is_message: bool,
+    pub session: Option<String>,
+}
+
+pub fn insert(rows: &Inserts, occurrence: NewOccurrence) -> telemetry::Result<()> {
+    rows.add(
+        "exceptions_v2",
+        "id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id",
+        params![
+            occurrence.id,
+            occurrence.project,
+            occurrence.trace,
+            occurrence.span,
+            occurrence.trace_type,
+            occurrence.hash,
+            occurrence.stack,
+            occurrence.recorded_at,
+            occurrence.attributes,
+            occurrence.version,
+            occurrence.server,
+            occurrence.is_message,
+            occurrence.session
+        ],
+    )
 }

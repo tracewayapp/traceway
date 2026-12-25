@@ -1,6 +1,7 @@
 //! Runs of background tasks.
 
 use chrono::{DateTime, Utc};
+use serde_json::Value;
 
 use super::store::durations;
 use crate::{
@@ -59,4 +60,62 @@ pub fn count_failed(db: &telemetry::Connection, runs: &Runs) -> Result<i64> {
         |row| row.get(0),
     )?;
     Ok(failed)
+}
+
+/// A run to store.
+pub struct NewRun<'a> {
+    pub id: &'a str,
+    pub project: &'a str,
+    pub trace: &'a str,
+    pub span: &'a str,
+    /// The span it is in, empty for the root of a trace. The SDKs before OpenTelemetry know none.
+    pub parent: Option<&'a str>,
+    pub task: &'a str,
+    pub duration: i64,
+    pub recorded_at: &'a str,
+    pub client_ip: &'a str,
+    pub attributes: Value,
+    pub version: &'a str,
+    pub server: &'a str,
+}
+
+pub fn insert(rows: &telemetry::Inserts, run: NewRun) -> telemetry::Result<()> {
+    let Some(parent) = run.parent else {
+        return rows.add(
+            "tasks_v2",
+            "id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name",
+            telemetry::params![
+                run.id,
+                run.project,
+                run.trace,
+                run.span,
+                run.task,
+                run.duration,
+                run.recorded_at,
+                run.client_ip,
+                run.attributes,
+                run.version,
+                run.server
+            ],
+        );
+    };
+    rows.add(
+        "tasks_v2",
+        "id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root",
+        telemetry::params![
+            run.id,
+            run.project,
+            run.trace,
+            run.span,
+            parent,
+            run.task,
+            run.duration,
+            run.recorded_at,
+            run.client_ip,
+            run.attributes,
+            run.version,
+            run.server,
+            parent.is_empty()
+        ],
+    )
 }

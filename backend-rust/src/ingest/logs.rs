@@ -1,12 +1,6 @@
 //! Log records, and what the browser and app SDKs report as events among them: errors, sessions
 //! and page performance.
 
-#[cfg(feature = "duckdb")]
-use std::sync::{
-    Mutex, MutexGuard,
-    atomic::{AtomicUsize, Ordering},
-};
-
 use opentelemetry_proto::tonic::{
     collector::logs::v1::ExportLogsServiceRequest,
     common::v1::KeyValue,
@@ -23,19 +17,18 @@ use super::{
 use crate::{
     app::App,
     client_logs, client_metrics,
-    db::telemetry::{self, Inserter, Inserts},
+    db::telemetry::{self, Inserts},
     error::Result,
     ext,
     ingest::exceptions::source::Source,
     models::project::TokenProject,
     monitoring,
     notifications::Events,
+    repositories::telemetry::log_records::{NewRecord, Writer},
     sdk, symbols,
 };
 
 type Fields = std::collections::BTreeMap<String, String>;
-
-const COLUMNS: &str = "id,project_id,timestamp,trace_id,span_id,trace_flags,severity_text,severity_number,service_name,body,resource_schema_url,resource_attributes,scope_schema_url,scope_name,scope_version,scope_attributes,log_attributes";
 
 /// Stores the records that `outcome` left in `batch`.
 pub fn store(
@@ -47,10 +40,7 @@ pub fn store(
 ) -> Result<()> {
     let project = sender.project;
     let events = Events::new(meter);
-    #[cfg(feature = "duckdb")]
-    let mut db = connection(app, &batch)?;
-    #[cfg(not(feature = "duckdb"))]
-    let mut db = app.store()?;
+    let mut db = app.log_store(|| has_events(&batch))?;
     let transaction = db.transaction()?;
     let rows = Inserts::new(&transaction);
     let mut vitals = vec![];
@@ -60,7 +50,7 @@ pub fn store(
             kept: meter.allowed.data,
             events: &events,
             rows: &rows,
-            logs: Inserter::new(&transaction, "log_records", COLUMNS),
+            logs: Writer::new(&transaction),
             captures: Default::default(),
             sessions: Default::default(),
         };
@@ -73,15 +63,15 @@ pub fn store(
     sessions.write(&transaction, &project.id, sender.ip)?;
     outcome.record(&rows, &project.id, &events)?;
     rows.finish()?;
-    #[cfg(feature = "pgch")]
-    transaction.commit_in_order(&[
-        "session_recording_reasons",
-        "log_records",
-        "sessions",
-        "exceptions_v2",
-    ])?;
-    #[cfg(not(feature = "pgch"))]
-    transaction.commit()?;
+    telemetry::commit_in_order(
+        transaction,
+        &[
+            "session_recording_reasons",
+            "log_records",
+            "sessions",
+            "exceptions_v2",
+        ],
+    )?;
     drop(db);
     // Only once the upload is stored: a client resends one that failed.
     client_metrics::observe(app, &project.id, sender.ip, sender.country, vitals);
@@ -96,7 +86,7 @@ struct Import<'a, 'db> {
     kept: bool,
     events: &'a Events<'a>,
     rows: &'a Inserts<'db>,
-    logs: Inserter<'db>,
+    logs: Writer<'db>,
     captures: sdk::progress::Captures,
     sessions: sessions::Batch,
 }
@@ -217,26 +207,26 @@ impl Import<'_, '_> {
             return Ok(vitals);
         }
         let severity = u8::try_from(record.severity_number).unwrap_or_default();
-        self.logs.add(telemetry::params![
-            Uuid::new_v4().to_string(),
-            project.id,
-            otel_time(at),
-            trace,
-            span,
+        self.logs.add(NewRecord {
+            id: Uuid::new_v4().to_string(),
+            project: &project.id,
+            at: otel_time(at),
+            trace: &trace,
+            span: &span,
             // The low byte holds the W3C trace flags.
-            record.flags as u8,
-            severity_text(&record.severity_text, severity),
+            trace_flags: record.flags as u8,
+            severity_text: severity_text(&record.severity_text, severity),
             severity,
-            origin.service,
-            body,
-            origin.schema_url,
-            origin.json,
-            scope.schema_url,
-            scope.name,
-            scope.version,
-            scope.attributes,
-            json!(fields)
-        ])?;
+            service: &origin.service,
+            body: &body,
+            resource_schema_url: &origin.schema_url,
+            resource: &origin.json,
+            scope_schema_url: &scope.schema_url,
+            scope_name: &scope.name,
+            scope_version: &scope.version,
+            scope: &scope.attributes,
+            attributes: json!(fields),
+        })?;
         Ok(vitals)
     }
 }
@@ -264,44 +254,12 @@ fn severity_text(text: &str, number: u8) -> String {
     }
 }
 
-/// Connections that only insert log records, which DuckDB does side by side.
-#[cfg(feature = "duckdb")]
-pub struct Writers {
-    next: AtomicUsize,
-    connections: Vec<Mutex<telemetry::Connection>>,
-}
-
-#[cfg(feature = "duckdb")]
-impl Writers {
-    pub fn new(db: &telemetry::Connection) -> anyhow::Result<Self> {
-        let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        let connections = (0..cores.min(4)).map(|_| Ok(Mutex::new(db.try_clone()?)));
-        Ok(Self {
-            connections: connections.collect::<anyhow::Result<_>>()?,
-            next: AtomicUsize::default(),
-        })
-    }
-
-    fn acquire(&self) -> MutexGuard<'_, telemetry::Connection> {
-        let next = self.next.fetch_add(1, Ordering::Relaxed);
-        crate::unwind::connection(&self.connections[next % self.connections.len()])
-    }
-}
-
-/// Events can upsert sessions or link issues, and such transactions must follow one another.
-#[cfg(feature = "duckdb")]
-fn connection<'a>(
-    app: &'a App,
-    batch: &ExportLogsServiceRequest,
-) -> Result<MutexGuard<'a, telemetry::Connection>> {
+/// Whether any of the records is an event.
+fn has_events(batch: &ExportLogsServiceRequest) -> bool {
     let scopes = batch.resource_logs.iter().flat_map(|r| &r.scope_logs);
     let mut records = scopes.flat_map(|scope| &scope.log_records);
-    let has_events = records.any(|record| {
+    records.any(|record| {
         let mut attributes = record.attributes.iter();
         !record.event_name.is_empty() || attributes.any(|a| a.key == "event.name")
-    });
-    match has_events {
-        true => app.store(),
-        false => Ok(app.log_writers.acquire()),
-    }
+    })
 }

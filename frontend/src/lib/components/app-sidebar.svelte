@@ -554,12 +554,30 @@
 		return (named ?? item.children[0])?.id ?? null;
 	}
 
-	// Explicit opens and closes; an item nobody toggled is open while it is active.
+	// Explicit opens and closes; an item nobody toggled is open while it is active,
+	// until the project or organization changes, after which everything starts closed.
 	let toggled = $state<Record<string, boolean>>({});
+	let collapseAll = $state(false);
 
 	function isOpen(item: SidebarItem): boolean {
-		return toggled[item.id] ?? isActive(item);
+		return toggled[item.id] ?? (!collapseAll && isActive(item));
 	}
+
+	const scopeKey = $derived(
+		organizationContext.active
+			? `organization:${organizationContext.organizationId}`
+			: `project:${projectsState.currentProjectId}`
+	);
+	let previousScopeKey: string | null = null;
+
+	$effect(() => {
+		const key = scopeKey;
+		if (previousScopeKey !== null && previousScopeKey !== key) {
+			toggled = {};
+			collapseAll = true;
+		}
+		previousScopeKey = key;
+	});
 
 	function navigate(event: MouseEvent, href: string, stickyParams: string[]) {
 		event.preventDefault();
@@ -577,7 +595,13 @@
 			item.action();
 			return;
 		}
-		if (item.children) toggled[item.id] = true;
+		// In icon mode the sub-list is hidden, so the icon is the only way in.
+		const iconMode = !sidebar.isMobile && sidebar.state === 'collapsed';
+		if (item.children && !iconMode) {
+			event.preventDefault();
+			toggled[item.id] = !isOpen(item);
+			return;
+		}
 		navigate(event, item.href, item.stickyParams);
 	}
 
@@ -830,26 +854,22 @@
 								>
 									<sidebarItem.Icon />
 									<span>{sidebarItem.title}</span>
+									{#if sidebarItem.children}
+										<ChevronRight
+											aria-hidden="true"
+											data-testid="sidebar-toggle-{sidebarItem.id}"
+											class={cn(
+												'ml-auto size-4! text-muted-foreground transition-transform duration-150 group-data-[collapsible=icon]:hidden',
+												open && 'rotate-90',
+												active && !activeChild && 'text-sidebar-accent-foreground'
+											)}
+										/>
+									{/if}
 								</Sidebar.SidebarMenuButton>
 								{#if badge > 0}
 									<span
 										class="pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-destructive ring-2 ring-sidebar group-data-[collapsible=icon]:block"
 									></span>
-								{/if}
-								{#if sidebarItem.children}
-									<Sidebar.SidebarMenuAction
-										class="text-muted-foreground"
-										aria-label={open
-											? m.shell_nav_collapse({ title: sidebarItem.title })
-											: m.shell_nav_expand({ title: sidebarItem.title })}
-										aria-expanded={open}
-										data-testid="sidebar-toggle-{sidebarItem.id}"
-										onclick={() => (toggled[sidebarItem.id] = !open)}
-									>
-										<ChevronRight
-											class={cn('transition-transform duration-150', open && 'rotate-90')}
-										/>
-									</Sidebar.SidebarMenuAction>
 								{/if}
 								{#if badge > 0}
 									<Sidebar.MenuBadge

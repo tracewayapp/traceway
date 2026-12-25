@@ -33,6 +33,25 @@ pub const SKIP_LOCKED: &str = if cfg!(feature = "pgch") {
     ""
 };
 
+/// A time of `time::stamp` as the main database keeps it. Go's SQLite driver writes
+/// `2006-01-02 15:04:05.9 +0000 UTC`, and SQLite compares times as text, so both servers have to
+/// write the same. The tables of credentials and sign-ins hold RFC 3339 in both, without this.
+#[cfg(not(feature = "pgch"))]
+pub fn time_column(at: &str) -> String {
+    let at = at.strip_suffix('Z').unwrap_or(at).replacen('T', " ", 1);
+    let shown = if at.contains('.') {
+        at.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &at
+    };
+    format!("{shown} +0000 UTC")
+}
+
+#[cfg(feature = "pgch")]
+pub fn time_column(at: &str) -> String {
+    at.to_owned()
+}
+
 /// Waits until no other server holds `lock`, a statement of PostgreSQL that takes one until the
 /// transaction ends. SQLite has a single writer anyway.
 #[cfg_attr(not(feature = "pgch"), allow(unused_variables))]
@@ -52,4 +71,24 @@ pub fn config_column(config: &Value) -> Vec<u8> {
 #[cfg(feature = "pgch")]
 pub fn config_column(config: &Value) -> String {
     config.to_string()
+}
+
+#[cfg(all(test, not(feature = "pgch")))]
+mod tests {
+    use super::time_column;
+    use crate::time::display_date;
+
+    #[test]
+    fn times_sort_with_those_of_the_go_server() {
+        let stored = time_column("2026-12-25T05:47:49.300000000Z");
+        assert_eq!(stored, "2026-12-25 05:47:49.3 +0000 UTC");
+        assert_eq!(
+            time_column("2026-12-25T05:47:50.000000000Z"),
+            "2026-12-25 05:47:50 +0000 UTC"
+        );
+        // Go keeps the reading of its monotonic clock with some.
+        let later = "2026-12-25 05:47:49.307554976 +0000 UTC m=+3602.063622361";
+        assert!(stored.as_str() < later && *later < *time_column("2026-12-25T05:47:50Z"));
+        assert_eq!(display_date(stored), "2026-12-25T05:47:49.3Z");
+    }
 }

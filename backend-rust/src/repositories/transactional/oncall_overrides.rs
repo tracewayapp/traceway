@@ -2,7 +2,10 @@
 
 use rusqlite::{OptionalExtension, Result, params};
 
-use crate::{Connection, Row, models::oncall_schedule::Override, time::display_date};
+use crate::{
+    Connection, Row, db::dialect::time_column, models::oncall_schedule::Override,
+    time::display_date,
+};
 
 fn read(row: &Row) -> Result<Override> {
     Ok(Override {
@@ -43,7 +46,14 @@ pub fn insert(
     db.query_row(
         "INSERT INTO oncall_overrides(schedule_id,user_id,start_at,end_at,created_by,created_at)
         VALUES(?,?,?,?,?,?) RETURNING id",
-        params![schedule, user, start, end, created_by, at],
+        params![
+            schedule,
+            user,
+            time_column(start),
+            time_column(end),
+            created_by,
+            time_column(at)
+        ],
         |row| row.get(0),
     )
 }

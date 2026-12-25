@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     models::sdk_config::{Capture, NewCapture, Rule, RuleFields, Stage},
     time::{date, display_date, now},
 };
@@ -67,8 +68,8 @@ pub fn insert_rule(
             rule.conditions,
             rule.settings,
             user,
-            at,
-            at
+            time_column(at),
+            time_column(at)
         ],
         |row| row.get(0),
     )
@@ -89,7 +90,7 @@ pub fn update_rule(
             rule.enabled,
             rule.conditions,
             rule.settings,
-            at,
+            time_column(at),
             id,
             project
         ],
@@ -125,7 +126,7 @@ pub fn captures(db: &Connection, project: &str) -> Result<Vec<Capture>> {
                     created_at DESC
                 LIMIT 50",
     )?
-    .query_map(params![project, now()], read_capture)?
+    .query_map(params![project, time_column(&now())], read_capture)?
     .collect()
 }
 
@@ -167,9 +168,9 @@ pub fn insert_capture(db: &Connection, capture: &NewCapture) -> Result<()> {
             capture.label,
             capture.conditions,
             capture.actions,
-            capture.expires_at,
+            time_column(capture.expires_at),
             capture.created_by,
-            now()
+            time_column(&now())
         ],
     )?;
     Ok(())
@@ -179,7 +180,7 @@ pub fn cancel_capture(db: &Connection, project: &str, id: &str) -> Result<()> {
     db.execute(
         "UPDATE sdk_captures SET cancelled_at=?
         WHERE project_id=? AND id=? AND cancelled_at IS NULL",
-        params![now(), project, id],
+        params![time_column(&now()), project, id],
     )?;
     Ok(())
 }
@@ -199,7 +200,7 @@ pub fn mark_capture(
     };
     db.execute(
         &format!("UPDATE sdk_captures SET {col}=? WHERE project_id=? AND id=? AND {col} IS NULL"),
-        params![at, project, id],
+        params![time_column(at), project, id],
     )?;
     Ok(())
 }

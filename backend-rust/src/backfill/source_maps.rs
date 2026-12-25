@@ -4,7 +4,7 @@ use std::{collections::HashSet, sync::Arc, thread};
 
 use rusqlite::params;
 
-use crate::{app::App, monitoring, storage, symbols, time::now};
+use crate::{app::App, db::dialect::time_column, monitoring, storage, symbols, time::now};
 
 pub fn start(app: &Arc<App>) {
     let app = app.clone();
@@ -73,7 +73,7 @@ fn move_project(app: &App, project: &str) -> anyhow::Result<()> {
     }
     app.db()?.execute(
         "INSERT INTO source_map_flatten_migrations(project_id,migrated_at) VALUES(?,?)",
-        params![project, now()],
+        params![project, time_column(&now())],
     )?;
     Ok(())
 }

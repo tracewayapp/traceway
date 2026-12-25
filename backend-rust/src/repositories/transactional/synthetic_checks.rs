@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     Connection, Row,
-    db::dialect::EDIT_LOCK,
+    db::dialect::{EDIT_LOCK, time_column},
     models::synthetic_check::{Check, Kind},
     time::display_date,
 };
@@ -164,7 +164,7 @@ pub fn insert(
             settings.timeout_seconds,
             settings.config,
             settings.failure_threshold,
-            at
+            time_column(at)
         ],
         |row| row.get(0),
     )
@@ -181,7 +181,7 @@ pub fn update(db: &Connection, id: i64, settings: &Settings, at: &str) -> Result
             settings.timeout_seconds,
             settings.config,
             settings.failure_threshold,
-            at,
+            time_column(at),
             id
         ],
     )?;
@@ -199,14 +199,14 @@ pub fn due(tx: &Connection, at: &str) -> Result<Vec<Check>> {
         "SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=?
         ORDER BY next_run_at LIMIT {BATCH}"
     ))?
-    .query_map([at], read)?
+    .query_map([time_column(at)], read)?
     .collect()
 }
 
 pub fn set_next_run(tx: &Connection, id: i64, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE synthetic_checks SET next_run_at=? WHERE id=?",
-        params![at, id],
+        params![time_column(at), id],
     )?;
     Ok(())
 }
@@ -224,7 +224,13 @@ pub fn set_state(
         "UPDATE synthetic_checks SET last_run_at=?,consecutive_failures=?,current_status=?,
             last_state_change_at=coalesce(?,last_state_change_at)
         WHERE id=?",
-        params![at, failures, status, changed, id],
+        params![
+            time_column(at),
+            failures,
+            status,
+            changed.map(time_column),
+            id
+        ],
     )?;
     Ok(())
 }

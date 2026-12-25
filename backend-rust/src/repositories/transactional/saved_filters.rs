@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     models::saved_filter::{ListedFilter, SavedFilter},
     time::display_date,
 };
@@ -84,7 +85,7 @@ pub fn insert(db: &Connection, new: &NewFilter, at: &str) -> Result<i64> {
     db.execute(
         "INSERT INTO saved_filters(project_id,owner_id,page,name,query,created_by,created_at,updated_at)
         VALUES (?,?,?,?,?,?,?,?)",
-        params![new.project, new.owner, new.page, new.name, new.query, new.created_by, at, at],
+        params![new.project, new.owner, new.page, new.name, new.query, new.created_by, time_column(at), time_column(at)],
     )?;
     Ok(db.last_insert_rowid())
 }
@@ -99,7 +100,7 @@ pub fn update(
 ) -> Result<()> {
     db.execute(
         "UPDATE saved_filters SET name=?,query=?,updated_at=? WHERE project_id=? AND id=?",
-        params![name, query, at, project, id],
+        params![name, query, time_column(at), project, id],
     )?;
     Ok(())
 }

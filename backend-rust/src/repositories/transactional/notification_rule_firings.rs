@@ -4,6 +4,7 @@ use rusqlite::params;
 
 use crate::{
     Connection,
+    db::dialect::time_column,
     error::Result,
     models::notification_rule::Firing,
     time::{date, display_date},
@@ -48,7 +49,7 @@ pub fn open(
         "INSERT INTO notification_rule_firing(rule_id,token,page_key,since,last_notified_at)
         VALUES(?1,?2,?3,?4,?4) ON CONFLICT(rule_id,page_key)
         DO UPDATE SET last_notified_at=excluded.last_notified_at,silent_since=NULL",
-        params![rule, token, page_key, at],
+        params![rule, token, page_key, time_column(at)],
     )?;
     Ok(())
 }
@@ -71,7 +72,7 @@ pub fn set_silent(
 ) -> rusqlite::Result<()> {
     db.execute(
         "UPDATE notification_rule_firing SET silent_since=? WHERE rule_id=? AND token=?",
-        params![since, rule, token],
+        params![since.map(time_column), rule, token],
     )?;
     Ok(())
 }

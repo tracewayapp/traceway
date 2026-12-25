@@ -3,7 +3,10 @@
 use rusqlite::{OptionalExtension, Result, params};
 use serde_json::Value;
 
-use crate::{Connection, Row, models::oncall_schedule::Schedule, time::display_date};
+use crate::{
+    Connection, Row, db::dialect::time_column, models::oncall_schedule::Schedule,
+    time::display_date,
+};
 
 fn read(row: &Row) -> Result<Schedule> {
     Ok(Schedule {
@@ -69,7 +72,7 @@ pub fn insert(db: &Connection, org: i64, settings: &Settings, user: i64, at: &st
             settings.timezone,
             settings.definition,
             user,
-            at
+            time_column(at)
         ],
         |row| row.get(0),
     )
@@ -85,7 +88,7 @@ pub fn update(db: &Connection, id: i64, settings: &Settings, at: &str) -> Result
             settings.description,
             settings.timezone,
             settings.definition,
-            at,
+            time_column(at),
             id
         ],
     )?;
@@ -107,7 +110,7 @@ pub fn definitions(db: &Connection, organization: i64) -> Result<Vec<(i64, Value
 pub fn set_definition(db: &Connection, id: i64, definition: &Value, at: &str) -> Result<()> {
     db.execute(
         "UPDATE oncall_schedules SET definition=?,updated_at=? WHERE id=?",
-        params![definition, at, id],
+        params![definition, time_column(at), id],
     )?;
     Ok(())
 }

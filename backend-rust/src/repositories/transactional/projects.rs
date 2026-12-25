@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     models::{
         organization::{OrgRole, effective},
         project::{Details, Project, TokenProject},
@@ -41,7 +42,7 @@ pub fn insert(db: &Connection, new: &NewProject, at: &str) -> Result<()> {
             new.token,
             new.organization,
             new.source_map_token,
-            at
+            time_column(at)
         ],
     )?;
     Ok(())
@@ -110,7 +111,7 @@ pub fn delete(db: &Connection, id: &str, at: &str) -> Result<()> {
         "UPDATE notification_outbox SET status='cancelled',sent_at=?
          WHERE status IN ('pending','sending') AND (project_id=? OR
          cancel_key IN (SELECT 'page:' || CAST(id AS TEXT) FROM pages WHERE project_id=?))",
-        params![at, id, id],
+        params![time_column(at), id, id],
     )?;
     for table in [
         "notification_rules",

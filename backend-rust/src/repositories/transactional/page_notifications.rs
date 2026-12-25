@@ -1,6 +1,9 @@
 //! The delivery log of a page: whom it told, how, and what became of it.
 
-use crate::{Connection, Row, models::oncall_page::Notification, time::display_date};
+use crate::{
+    Connection, Row, db::dialect::time_column, models::oncall_page::Notification,
+    time::display_date,
+};
 use rusqlite::{Result, params};
 
 /// Marks the notifications of a page whose entries in the outbox, those with `cancel_key`, were
@@ -10,7 +13,7 @@ pub fn cancel_withdrawn(db: &Connection, page: i64, cancel_key: &str, at: &str) 
         "UPDATE page_notifications SET status='cancelled',sent_at=? WHERE page_id=?
         AND status='pending' AND id IN (SELECT page_notification_id FROM notification_outbox
         WHERE cancel_key=? AND status='cancelled')",
-        params![at, page, cancel_key],
+        params![time_column(at), page, cancel_key],
     )?;
     Ok(())
 }
@@ -19,7 +22,7 @@ pub fn cancel_withdrawn(db: &Connection, page: i64, cancel_key: &str, at: &str) 
 pub fn settle(db: &Connection, id: i64, status: &str, error: &str, at: &str) -> Result<()> {
     db.execute(
         "UPDATE page_notifications SET status=?,error_msg=?,sent_at=? WHERE id=?",
-        params![status, error, at, id],
+        params![status, error, time_column(at), id],
     )?;
     Ok(())
 }
@@ -75,8 +78,8 @@ pub fn insert(db: &Connection, new: &NewNotification, at: &str) -> Result<i64> {
             new.user,
             new.target,
             new.method,
-            new.scheduled_for,
-            at,
+            time_column(new.scheduled_for),
+            time_column(at),
             new.ack_token_hash
         ],
         |row| row.get(0),

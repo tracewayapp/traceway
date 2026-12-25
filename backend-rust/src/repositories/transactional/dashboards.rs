@@ -6,6 +6,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     error::{Result, internal},
     json::canonical,
     models::{
@@ -93,8 +94,8 @@ pub fn insert(
             canonical(&new.definition).map_err(internal)?,
             new.template_key,
             created_by,
-            at,
-            at
+            time_column(at),
+            time_column(at)
         ],
         |row| row.get(0),
     )?;
@@ -108,7 +109,7 @@ pub fn update(db: &Connection, dashboard: &Dashboard) -> Result<()> {
             dashboard.name,
             dashboard.description,
             canonical(&dashboard.definition).map_err(internal)?,
-            dashboard.updated_at,
+            time_column(&dashboard.updated_at),
             dashboard.id
         ],
     )?;
@@ -150,7 +151,7 @@ pub fn apply(db: &Connection, id: i64, project: &str, at: &str) -> Result<()> {
             VALUES(?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM project_dashboards
                 WHERE project_id=?),?)
             ON CONFLICT(project_id,dashboard_id) DO NOTHING",
-        params![project, id, project, at],
+        params![project, id, project, time_column(at)],
     )?;
     Ok(())
 }

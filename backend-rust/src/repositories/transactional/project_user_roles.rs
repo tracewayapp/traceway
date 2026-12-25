@@ -4,6 +4,7 @@ use rusqlite::{Result, params};
 
 use crate::{
     Connection,
+    db::dialect::time_column,
     models::organization::{OrgRole, ProjectRole},
 };
 
@@ -29,7 +30,7 @@ pub fn set(db: &Connection, project: &str, user: i64, role: OrgRole, at: &str) -
     db.execute(
         "INSERT INTO project_user_roles(project_id,user_id,role,created_at) VALUES(?,?,?,?)
                  ON CONFLICT(project_id,user_id) DO UPDATE SET role=excluded.role",
-        params![project, user, role, at],
+        params![project, user, role, time_column(at)],
     )?;
     Ok(())
 }

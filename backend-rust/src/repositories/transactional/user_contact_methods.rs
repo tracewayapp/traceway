@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     models::contact_method::{ContactMethod, Verification},
     time::{display_date, now},
 };
@@ -53,7 +54,7 @@ pub fn insert(db: &Connection, user: i64, settings: &Settings, at: &str) -> Resu
             settings.kind,
             settings.config.to_string(),
             settings.enabled,
-            at
+            time_column(at)
         ],
         |row| row.get(0),
     )
@@ -83,7 +84,7 @@ pub fn set_code(db: &Connection, id: i64, code_hash: &str, expires: &str) -> Res
     db.execute(
         "UPDATE user_contact_methods SET verified=false,verification_code_hash=?,verification_attempts=0,
         verification_expires_at=? WHERE id=?",
-        params![code_hash, expires, id],
+        params![code_hash, time_column(expires), id],
     )?;
     Ok(())
 }
@@ -92,7 +93,7 @@ pub fn verification(db: &Connection, id: i64) -> Result<Verification> {
     db.query_row(
         "SELECT verified,coalesce(verification_expires_at>=?,false),verification_attempts,
         verification_code_hash FROM user_contact_methods WHERE id=?",
-        params![now(), id],
+        params![time_column(&now()), id],
         |row| {
             Ok(Verification {
                 verified: row.get(0)?,

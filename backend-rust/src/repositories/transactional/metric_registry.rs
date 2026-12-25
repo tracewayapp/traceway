@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection,
+    db::dialect::time_column,
     models::metric::{Registered, Registry},
     time::{display_date, now},
 };
@@ -88,7 +89,7 @@ pub fn register(db: &Connection, project: &str, name: &str, kind: &str, unit: &s
         "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?)
             ON CONFLICT(project_id,name) DO UPDATE SET metric_type=excluded.metric_type
             WHERE metric_registry.metric_type='gauge' AND excluded.metric_type='histogram'",
-        params![project, name, kind, unit, now()],
+        params![project, name, kind, unit, time_column(&now())],
     )?;
     Ok(())
 }
@@ -97,7 +98,7 @@ pub fn register(db: &Connection, project: &str, name: &str, kind: &str, unit: &s
 pub fn add(db: &Connection, project: &str, name: &str, kind: &str, unit: &str) -> Result<()> {
     db.execute(
                 "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
-        params![project, name, kind, unit, now()],
+        params![project, name, kind, unit, time_column(&now())],
     )?;
     Ok(())
 }

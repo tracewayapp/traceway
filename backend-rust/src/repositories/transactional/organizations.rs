@@ -6,6 +6,7 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection,
+    db::dialect::time_column,
     models::organization::{Member, Membership, OrgRole, Organization, Person, Reach},
     time::display_date,
 };
@@ -85,7 +86,7 @@ pub fn lock_bootstrap(db: &Connection) -> Result<()> {
 pub fn insert(db: &Connection, name: &str, timezone: &str, at: &str) -> Result<i64> {
     db.execute(
         "INSERT INTO organizations(name,timezone,created_at) VALUES (?,?,?)",
-        params![name, timezone, at],
+        params![name, timezone, time_column(at)],
     )?;
     Ok(db.last_insert_rowid())
 }
@@ -94,7 +95,7 @@ pub fn add_owner(db: &Connection, id: i64, user: i64, at: &str) -> Result<()> {
     db.execute(
         "INSERT INTO organization_users(user_id,organization_id,role,created_at)
          VALUES (?,?,'owner',?)",
-        params![user, id, at],
+        params![user, id, time_column(at)],
     )?;
     Ok(())
 }
@@ -103,7 +104,7 @@ pub fn add_owner(db: &Connection, id: i64, user: i64, at: &str) -> Result<()> {
 pub fn add_member(db: &Connection, id: i64, user: i64, role: &str, at: &str) -> Result<()> {
     db.execute(
         "INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES(?,?,?,?)",
-        params![user, id, role, at],
+        params![user, id, role, time_column(at)],
     )?;
     Ok(())
 }
@@ -113,7 +114,7 @@ pub fn add_invited(db: &Connection, id: i64, user: i64, role: OrgRole, at: &str)
     db.execute(
         "INSERT INTO organization_users(organization_id,user_id,role,created_at)
              VALUES(?,?,?,?)",
-        params![id, user, role, at],
+        params![id, user, role, time_column(at)],
     )?;
     Ok(())
 }

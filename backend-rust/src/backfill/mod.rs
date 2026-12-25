@@ -12,8 +12,8 @@ use anyhow::Context;
 use rusqlite::params;
 
 use crate::{
-    Connection, app::App, db::reset::connection, json::canonical, models::dashboard::Definition,
-    monitoring, time::now,
+    Connection, app::App, db::dialect::time_column, db::reset::connection, json::canonical,
+    models::dashboard::Definition, monitoring, time::now,
 };
 
 /// A change, by the name under which `backfill_runs` remembers it.
@@ -88,7 +88,7 @@ fn once(db: &mut Connection, change: &Change) -> anyhow::Result<usize> {
     let changed = (change.run)(&transaction)?;
     transaction.execute(
         "INSERT INTO backfill_runs(name,ran_at) VALUES(?,?)",
-        params![change.name, now()],
+        params![change.name, time_column(&now())],
     )?;
     transaction.commit()?;
     Ok(changed)
@@ -133,7 +133,7 @@ fn edit_installed(
         if edit(&mut definition) {
             db.execute(
                 "UPDATE dashboards SET definition=?,updated_at=? WHERE id=?",
-                params![canonical(&definition)?, now(), id],
+                params![canonical(&definition)?, time_column(&now()), id],
             )?;
             edited += 1;
         }

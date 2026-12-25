@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     models::{invitation::Invitation, organization::OrgRole},
     time::display_date,
 };
@@ -44,7 +45,7 @@ pub fn open_for(db: &Connection, email: &str, at: &str) -> Result<Vec<Invitation
              ORDER BY i.created_at DESC",
         SELECT
     ))?
-    .query_map(params![email, at], read)?
+    .query_map(params![email, time_column(at)], read)?
     .collect()
 }
 
@@ -54,7 +55,7 @@ pub fn any_open_for(db: &Connection, email: &str, at: &str) -> Result<bool> {
         "SELECT 1 FROM invitations
                  WHERE lower(email)=lower(?) AND status='pending' AND expires_at>?",
     )?
-    .exists(params![email, at])
+    .exists(params![email, time_column(at)])
 }
 
 pub fn by_token(db: &Connection, token: &str) -> Result<Option<Invitation>> {
@@ -105,8 +106,8 @@ pub fn insert(db: &Connection, new: &NewInvitation, at: &str) -> Result<()> {
             new.role,
             new.token,
             new.invited_by,
-            new.expires_at,
-            at
+            time_column(new.expires_at),
+            time_column(at)
         ],
     )?;
     Ok(())
@@ -116,7 +117,7 @@ pub fn insert(db: &Connection, new: &NewInvitation, at: &str) -> Result<()> {
 pub fn accept(db: &Connection, id: i64, at: &str) -> Result<bool> {
     let accepted = db.execute(
         "UPDATE invitations SET status='accepted',accepted_at=? WHERE id=? AND status='pending'",
-        params![at, id],
+        params![time_column(at), id],
     )?;
     Ok(accepted == 1)
 }

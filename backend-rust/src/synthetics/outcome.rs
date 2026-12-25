@@ -35,7 +35,7 @@ pub struct Outcome<'a> {
 }
 
 impl Outcome<'_> {
-    /// Stores the result. Returns `false` when the run was given to somebody else meanwhile, or its
+    /// Stores the result, and fails only when the main database cannot. Returns `false` when the run was given to somebody else meanwhile, or its
     /// monitor is gone.
     pub fn finish(&self, app: &App) -> Result<bool> {
         let run = self.run;
@@ -58,7 +58,10 @@ impl Outcome<'_> {
             }
         }
         app.health.executed.fetch_add(1, Ordering::Relaxed);
-        self.record(app, &check, &at)?;
+        // The run is done, so whoever ran it must not send this result again.
+        if let Err(error) = self.record(app, &check, &at) {
+            monitoring::capture_error("failed to record check result", &error);
+        }
         Ok(true)
     }
 

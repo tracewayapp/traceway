@@ -4,6 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 
 use crate::{
     Connection,
+    db::dialect::time_column,
     models::backlog::{Checks, Freshness, Outbox},
     time::{date, display_date, stamp},
 };
@@ -42,7 +43,7 @@ pub fn checks(db: &Connection) -> rusqlite::Result<Checks> {
     let oldest = "SELECT MIN(scheduled_for) FROM check_runs WHERE status='queued'";
     let down = "SELECT count(*) FROM synthetic_checks WHERE enabled=true AND current_status='down'";
     let online = "SELECT count(*) FROM synthetic_runners WHERE last_seen_at>=?";
-    let lately = stamp(Utc::now() - Duration::minutes(2));
+    let lately = time_column(&stamp(Utc::now() - Duration::minutes(2)));
     Ok(Checks {
         queued: number(db, queued)?,
         claimed: number(db, claimed)?,

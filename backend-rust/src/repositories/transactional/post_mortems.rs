@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, ToSql, params};
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     error::{Result, internal},
     json::canonical,
     models::{
@@ -159,7 +160,7 @@ pub fn record(
     db.execute(
         "INSERT INTO post_mortem_events(post_mortem_id,user_id,action,changes,created_at)
         VALUES(?,?,?,?,?)",
-        params![id, user, action, changes, at],
+        params![id, user, action, changes, time_column(at)],
     )?;
     Ok(())
 }
@@ -199,8 +200,8 @@ pub fn insert(
             content.incident_id,
             user,
             user,
-            at,
-            at
+            time_column(at),
+            time_column(at)
         ],
         |row| row.get(0),
     )?)
@@ -232,7 +233,7 @@ pub fn update(
             content.stored_tags()?,
             content.incident_id,
             user,
-            at,
+            time_column(at),
             id,
             project
         ],

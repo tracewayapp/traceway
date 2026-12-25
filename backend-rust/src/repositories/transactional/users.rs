@@ -4,8 +4,9 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection,
+    db::dialect::time_column,
     models::user::{Address, User},
-    time::display_date,
+    time::{display_date, restamp},
 };
 
 pub fn find(db: &Connection, id: i64) -> Result<Option<User>> {
@@ -83,7 +84,7 @@ pub fn insert(
 ) -> Result<i64> {
     db.execute(
         "INSERT INTO users(email,name,password,created_at) VALUES (?,?,?,?)",
-        params![email, name, password_hash, at],
+        params![email, name, password_hash, time_column(at)],
     )?;
     Ok(db.last_insert_rowid())
 }
@@ -99,7 +100,7 @@ pub fn insert_verified(
     db.query_row(
         "INSERT INTO users(name,email,password,created_at,email_verified_at) VALUES(?,?,?,?,?)
          RETURNING id",
-        params![name, email, password_hash, at, at],
+        params![name, email, password_hash, time_column(at), time_column(at)],
         |row| row.get(0),
     )
 }
@@ -119,7 +120,13 @@ pub fn request_reset(db: &Connection, email: &str, new: &Reset, since: &str) -> 
             password_reset_requested_at=?
          WHERE email=? AND
             (password_reset_requested_at IS NULL OR password_reset_requested_at<=?)",
-        params![new.token, new.expires_at, new.requested_at, email, since],
+        params![
+            new.token,
+            time_column(new.expires_at),
+            time_column(new.requested_at),
+            email,
+            since
+        ],
     )?;
     Ok(requested > 0)
 }
@@ -127,20 +134,26 @@ pub fn request_reset(db: &Connection, email: &str, new: &Reset, since: &str) -> 
 /// The email of the account that a link is for, if it is still good `at` this time.
 pub fn email_by_reset(db: &Connection, token: &str, at: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT email FROM users WHERE password_reset_token=? AND password_reset_expires_at>?",
-        params![token, at],
-        |row| row.get(0),
+        "SELECT email,password_reset_expires_at FROM users
+        WHERE password_reset_token=? AND password_reset_expires_at IS NOT NULL",
+        [token],
+        |row| Ok((row.get(0)?, restamp(row.get(1)?))),
     )
     .optional()
+    // Not compared by the database: Go stores this one in the time zone of its host.
+    .map(|found| found.and_then(|(email, expires)| (expires.as_str() > at).then_some(email)))
 }
 
 /// Uses up a link. Returns whether it was still good `at` this time.
 pub fn reset_password(db: &Connection, token: &str, password_hash: &str, at: &str) -> Result<bool> {
+    if email_by_reset(db, token, at)?.is_none() {
+        return Ok(false);
+    }
     let changed = db.execute(
         "UPDATE users SET password=?,password_reset_token=NULL,password_reset_expires_at=NULL,
             password_reset_requested_at=NULL
-         WHERE password_reset_token=? AND password_reset_expires_at>?",
-        params![password_hash, token, at],
+         WHERE password_reset_token=?",
+        [password_hash, token],
     )?;
     Ok(changed != 0)
 }
@@ -196,7 +209,7 @@ pub fn insert_external(
             external.provider,
             external.subject,
             external.avatar,
-            at
+            time_column(at)
         ],
     )?;
     Ok(db.last_insert_rowid())
@@ -208,7 +221,7 @@ pub fn verify_address(db: &Connection, id: i64, email: &str, at: &str) -> Result
     db.execute(
         "UPDATE users SET email_verified_at=?
              WHERE id=? AND password='' AND lower(email)=lower(?) AND email_verified_at IS NULL",
-        params![at, id, email],
+        params![time_column(at), id, email],
     )?;
     Ok(())
 }

@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     models::team::{ListedTeam, Team, TeamMember, TeamProject, TeamSummary},
     time::{display_date, now},
 };
@@ -130,7 +131,7 @@ pub fn set_members(db: &Connection, team: i64, users: &[i64]) -> Result<()> {
     for (position, user) in users.iter().enumerate() {
         db.execute(
             "INSERT INTO team_members(team_id,user_id,position,created_at) VALUES(?,?,?,?)",
-            params![team, user, position, now()],
+            params![team, user, position, time_column(&now())],
         )?;
     }
     Ok(())
@@ -141,7 +142,7 @@ pub fn set_projects(db: &Connection, team: i64, projects: &[Uuid]) -> Result<()>
     for project in projects {
         db.execute(
             "INSERT INTO project_teams(project_id,team_id,created_at) VALUES(?,?,?)",
-            params![project.to_string(), team, now()],
+            params![project.to_string(), team, time_column(&now())],
         )?;
     }
     Ok(())
@@ -152,7 +153,7 @@ pub fn insert(db: &Connection, org: i64, name: &str, description: &str, at: &str
     db.query_row(
         "INSERT INTO teams(organization_id,name,description,created_at,updated_at)
         VALUES(?,?,?,?,?4) RETURNING id",
-        params![org, name, description, at],
+        params![org, name, description, time_column(at)],
         |row| row.get(0),
     )
 }
@@ -160,7 +161,7 @@ pub fn insert(db: &Connection, org: i64, name: &str, description: &str, at: &str
 pub fn update(db: &Connection, id: i64, name: &str, description: &str, at: &str) -> Result<()> {
     db.execute(
         "UPDATE teams SET name=?,description=?,updated_at=? WHERE id=?",
-        params![name, description, at, id],
+        params![name, description, time_column(at), id],
     )?;
     Ok(())
 }

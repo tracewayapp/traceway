@@ -2,7 +2,11 @@
 
 use rusqlite::{OptionalExtension, Result, params};
 
-use crate::{Connection, db::dialect::SKIP_LOCKED, models::outbox::Entry};
+use crate::{
+    Connection,
+    db::dialect::{SKIP_LOCKED, time_column},
+    models::outbox::Entry,
+};
 
 /// What a new entry consists of.
 pub struct NewEntry<'a> {
@@ -30,13 +34,13 @@ pub fn insert(db: &Connection, new: &NewEntry, at: &str) -> Result<i64> {
             new.adapter,
             new.config,
             new.message,
-            new.due,
+            time_column(new.due),
             new.rule,
             new.project,
             new.channel,
             new.cancel_key,
             new.page_notification,
-            at
+            time_column(at)
         ],
         |row| row.get(0),
     )
@@ -47,7 +51,7 @@ pub fn withdraw(db: &Connection, cancel_key: &str, at: &str) -> Result<()> {
     db.execute(
         "UPDATE notification_outbox SET status='cancelled',sent_at=?
         WHERE cancel_key=? AND status IN ('pending','sending')",
-        params![at, cancel_key],
+        params![time_column(at), cancel_key],
     )?;
     Ok(())
 }
@@ -65,20 +69,24 @@ pub fn claim(db: &Connection, claimed_at: &str, lost: &str) -> Result<Option<Ent
         RETURNING id,adapter_type,adapter_config,message,attempts,project_id,rule_id,channel_name,
             page_notification_id"
     );
-    db.query_row(&sql, params![claimed_at, lost], |row| {
-        Ok(Entry {
-            id: row.get(0)?,
-            claimed_at: claimed_at.to_owned(),
-            adapter: row.get(1)?,
-            config: row.get(2)?,
-            message: row.get(3)?,
-            attempt: row.get(4)?,
-            project: row.get(5)?,
-            rule: row.get(6)?,
-            channel: row.get(7)?,
-            page_notification: row.get(8)?,
-        })
-    })
+    db.query_row(
+        &sql,
+        params![time_column(claimed_at), time_column(lost)],
+        |row| {
+            Ok(Entry {
+                id: row.get(0)?,
+                claimed_at: claimed_at.to_owned(),
+                adapter: row.get(1)?,
+                config: row.get(2)?,
+                message: row.get(3)?,
+                attempt: row.get(4)?,
+                project: row.get(5)?,
+                rule: row.get(6)?,
+                channel: row.get(7)?,
+                page_notification: row.get(8)?,
+            })
+        },
+    )
     .optional()
 }
 
@@ -99,11 +107,11 @@ pub fn settle(db: &Connection, entry: &Entry, outcome: &Outcome) -> Result<bool>
         WHERE id=? AND claimed_at=? AND status='sending'",
         params![
             outcome.status,
-            outcome.next,
+            time_column(outcome.next),
             outcome.error,
-            outcome.sent_at,
+            outcome.sent_at.map(time_column),
             entry.id,
-            entry.claimed_at
+            time_column(&entry.claimed_at)
         ],
     )?;
     Ok(held == 1)
@@ -125,6 +133,6 @@ pub fn prune(db: &Connection, settled_before: &str, failed_before: &str) -> Resu
         "DELETE FROM notification_outbox
         WHERE (status IN ('sent','cancelled') AND created_at < ?)
             OR (status='failed' AND created_at < ?)",
-        params![settled_before, failed_before],
+        params![time_column(settled_before), time_column(failed_before)],
     )
 }

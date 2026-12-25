@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     Connection, Row,
-    db::dialect::{EDIT_LOCK, EDIT_LOCK_OF_R, config_column},
+    db::dialect::{EDIT_LOCK, EDIT_LOCK_OF_R, config_column, time_column},
     models::{
         message::Severity,
         notification_rule::{Channel, Kind, NotificationRule, Rule, RuleChannel},
@@ -95,7 +95,7 @@ pub fn insert(
             edit.severity,
             edit.cooldown_minutes,
             created_by,
-            at
+            time_column(at)
         ],
         |row| row.get(0),
     )
@@ -112,7 +112,7 @@ pub fn update(db: &Connection, id: i64, edit: &RuleEdit, at: &str) -> Result<()>
             config_column(edit.config),
             edit.severity,
             edit.cooldown_minutes,
-            at,
+            time_column(at),
             id
         ],
     )?;
@@ -122,7 +122,7 @@ pub fn update(db: &Connection, id: i64, edit: &RuleEdit, at: &str) -> Result<()>
 pub fn set_enabled(db: &Connection, id: i64, enabled: bool, at: &str) -> Result<()> {
     db.execute(
         "UPDATE notification_rules SET enabled=?,updated_at=? WHERE id=?",
-        params![enabled, at, id],
+        params![enabled, time_column(at), id],
     )?;
     Ok(())
 }
@@ -131,7 +131,7 @@ pub fn set_enabled(db: &Connection, id: i64, enabled: bool, at: &str) -> Result<
 pub fn snooze(db: &Connection, id: i64, until: Option<&str>, at: &str) -> Result<()> {
     db.execute(
         "UPDATE notification_rules SET snoozed_until=?,updated_at=? WHERE id=?",
-        params![until, at, id],
+        params![until.map(time_column), time_column(at), id],
     )?;
     Ok(())
 }
@@ -179,7 +179,7 @@ fn select(db: &Connection, project: &str, kinds: &[Kind], condition: &str) -> Re
         kinds.join(",")
     );
     db.prepare(&sql)?
-        .query_map(params![now(), project], read)?
+        .query_map(params![time_column(&now()), project], read)?
         .filter_map(Result::transpose)
         .collect()
 }
@@ -188,7 +188,7 @@ fn select(db: &Connection, project: &str, kinds: &[Kind], condition: &str) -> Re
 pub fn awake(db: &Connection) -> Result<Vec<Rule>> {
     let sql = format!("{RULES} WHERE r.enabled=true AND {AWAKE} ORDER BY r.id");
     db.prepare(&sql)?
-        .query_map([now()], read)?
+        .query_map([time_column(&now())], read)?
         .filter_map(Result::transpose)
         .collect()
 }
@@ -227,7 +227,7 @@ pub fn unchanged(tx: &Connection, rule: &Rule) -> Result<bool> {
                 WHERE r.id=? AND r.updated_at=? AND r.enabled=true AND c.enabled=true
                 AND (r.snoozed_until IS NULL OR r.snoozed_until<=?){EDIT_LOCK_OF_R}"
             ),
-            params![rule.id, rule.revision, now()],
+            params![rule.id, rule.revision, time_column(&now())],
             |row| {
                 Ok(Channel {
                     kind: row.get(0)?,

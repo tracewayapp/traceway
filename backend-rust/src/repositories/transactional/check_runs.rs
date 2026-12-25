@@ -5,12 +5,12 @@ use rusqlite::{OptionalExtension, Result, params};
 use super::synthetic_checks;
 use crate::{
     Connection,
-    db::dialect,
+    db::dialect::{self, time_column},
     models::{
         check_run::{Claim, Missed},
         synthetic_check::Check,
     },
-    time::now,
+    time::{now, restamp},
 };
 
 const READY: &str = "SELECT c.*,r.id AS run,r.scheduled_for FROM check_runs r
@@ -35,8 +35,8 @@ pub fn insert(tx: &Connection, check: &Check, at: &str, expires: &str) -> Result
             check.id,
             check.project_id,
             check.check_type.as_str(),
-            at,
-            expires
+            time_column(at),
+            time_column(expires)
         ],
     )?;
     Ok(())
@@ -51,7 +51,7 @@ pub fn pause(tx: &Connection, check: i64, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE check_runs SET expires_at=created_at,status='claimed',claimed_at=coalesce(claimed_at,?)
         WHERE check_id=? AND claimed_by<>''",
-        params![at, check],
+        params![time_column(at), check],
     )?;
     Ok(())
 }
@@ -60,10 +60,10 @@ pub fn pause(tx: &Connection, check: i64, at: &str) -> Result<()> {
 pub fn next_probe(db: &Connection) -> Result<Option<(i64, String, Check)>> {
     db.query_row(
         &format!("{READY} AND r.check_type IN ('http','tcp') ORDER BY r.scheduled_for LIMIT 1"),
-        [now()],
+        [time_column(&now())],
         |row| {
-            let (run, scheduled) = (row.get("run")?, row.get("scheduled_for")?);
-            Ok((run, scheduled, synthetic_checks::read(row)?))
+            let scheduled = restamp(row.get("scheduled_for")?);
+            Ok((row.get("run")?, scheduled, synthetic_checks::read(row)?))
         },
     )
     .optional()
@@ -74,7 +74,7 @@ pub fn scripts(tx: &Connection, limit: i64) -> Result<Vec<(i64, Check)>> {
     tx.prepare(&format!(
         "{READY} AND r.check_type='browser' ORDER BY r.scheduled_for,r.id LIMIT ?2"
     ))?
-    .query_map(params![now(), limit], |row| {
+    .query_map(params![time_column(&now()), limit], |row| {
         Ok((row.get("run")?, synthetic_checks::read(row)?))
     })?
     .collect()
@@ -88,7 +88,7 @@ pub fn claim(tx: &Connection, run: i64, owner: &str, repeatable: bool) -> Result
             expires_at=CASE WHEN ?3 THEN expires_at ELSE created_at END
         WHERE id=?4 AND status='queued' AND expires_at>?2
         AND EXISTS(SELECT 1 FROM synthetic_checks WHERE id=check_runs.check_id AND enabled=true)",
-        params![owner, now(), repeatable, run],
+        params![owner, time_column(&now()), repeatable, run],
     )?;
     Ok(claimed == 1)
 }
@@ -105,7 +105,7 @@ pub fn claimed_script(db: &Connection, id: i64, owner: &str) -> Result<Option<Cl
                 owner: owner.into(),
                 check: row.get(0)?,
                 project: row.get(1)?,
-                scheduled_for: row.get(2)?,
+                scheduled_for: restamp(row.get(2)?),
             })
         },
     )
@@ -128,7 +128,7 @@ pub fn hand_over(db: &Connection, owner: &str) -> Result<()> {
         "UPDATE check_runs SET status='queued',claimed_at=NULL
         WHERE status='claimed' AND claimed_by=? AND expires_at>? AND expires_at>created_at
         AND EXISTS(SELECT 1 FROM synthetic_checks WHERE id=check_runs.check_id AND enabled=true)",
-        params![owner, now()],
+        params![owner, time_column(&now())],
     )?;
     Ok(())
 }
@@ -138,7 +138,7 @@ pub fn requeue_lost(tx: &Connection, claimed_before: &str) -> Result<()> {
     tx.execute(
         "UPDATE check_runs SET status='queued',claimed_by='',claimed_at=NULL
         WHERE status='claimed' AND claimed_at<?",
-        [claimed_before],
+        [time_column(claimed_before)],
     )?;
     Ok(())
 }
@@ -150,13 +150,13 @@ pub fn take_missed(tx: &Connection, at: &str) -> Result<Vec<Missed>> {
             "SELECT id,check_id,project_id,check_type,scheduled_for FROM check_runs
             WHERE status='queued' AND expires_at<=?",
         )?
-        .query_map([at], |row| {
+        .query_map([time_column(at)], |row| {
             Ok(Missed {
                 run: row.get(0)?,
                 check: row.get(1)?,
                 project: row.get(2)?,
                 kind: row.get(3)?,
-                scheduled_for: row.get(4)?,
+                scheduled_for: restamp(row.get(4)?),
             })
         })?
         .collect::<Result<Vec<_>>>()?;

@@ -2,7 +2,7 @@
 
 use rusqlite::{Result, params};
 
-use crate::{Connection, models::contact_method::ChainStep};
+use crate::{Connection, db::dialect::time_column, models::contact_method::ChainStep};
 
 /// The steps for pages of an urgency, `high` or `low`.
 pub fn chain(db: &Connection, user: i64, urgency: &str) -> Result<Vec<ChainStep>> {
@@ -38,7 +38,7 @@ pub fn insert(db: &Connection, user: i64, step: &NewStep, at: &str) -> Result<()
             step.position,
             step.delay_minutes,
             step.contact_method,
-            at
+            time_column(at)
         ],
     )?;
     Ok(())

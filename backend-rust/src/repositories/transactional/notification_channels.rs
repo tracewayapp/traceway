@@ -1,7 +1,9 @@
 //! Notification channels: the services a project's rules can send to.
 
 use crate::{
-    Connection, Row, db::dialect::config_column, models::notification_channel::NotificationChannel,
+    Connection, Row,
+    db::dialect::{config_column, time_column},
+    models::notification_channel::NotificationChannel,
     time::display_date,
 };
 use rusqlite::{OptionalExtension, Result, params};
@@ -70,7 +72,7 @@ pub fn insert(
             config_column(edit.config),
             edit.enabled,
             created_by,
-            at
+            time_column(at)
         ],
         |row| row.get(0),
     )
@@ -84,7 +86,7 @@ pub fn update(db: &Connection, id: i64, edit: &ChannelEdit, at: &str) -> Result<
             edit.channel_type,
             config_column(edit.config),
             edit.enabled,
-            at,
+            time_column(at),
             id
         ],
     )?;

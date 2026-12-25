@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     models::{
         sli::Sli,
         slo::{Numbers, Objective, Progress, Settings, Slo, instant, seconds},
@@ -111,9 +112,9 @@ pub fn insert(
             settings.bucket_minutes,
             settings.enabled,
             user,
-            at,
-            at,
-            at
+            time_column(at),
+            time_column(at),
+            time_column(at)
         ],
         |row| row.get(0),
     )
@@ -139,7 +140,7 @@ pub fn update(
             settings.window_days,
             settings.bucket_minutes,
             settings.enabled,
-            at,
+            time_column(at),
             project,
             id
         ],
@@ -153,7 +154,7 @@ pub fn reset(tx: &Connection, id: i64, at: &str) -> Result<()> {
         "UPDATE slos SET status='no_data',current_sli=NULL,budget_remaining=NULL,burn_rate_1h=NULL,
             burn_rate_6h=NULL,computed_at=NULL,history_from=NULL,last_bucket_at=NULL,gap_from=NULL,
             gap_to=NULL,sli_since=? WHERE id=?",
-        params![at, id],
+        params![time_column(at), id],
     )?;
     Ok(())
 }
@@ -180,7 +181,7 @@ pub fn publish(
     progress: &Progress,
     at: &str,
 ) -> Result<()> {
-    let time = |at: i64| stamp(instant(at));
+    let time = |at: i64| time_column(&stamp(instant(at)));
     db.execute(
         "UPDATE slos SET status=?,current_sli=?,budget_remaining=?,burn_rate_1h=?,burn_rate_6h=?,
             computed_at=?,history_from=?,last_bucket_at=?,gap_from=?,gap_to=?
@@ -191,7 +192,7 @@ pub fn publish(
             numbers.budget_remaining,
             numbers.burn_rate_1h,
             numbers.burn_rate_6h,
-            at,
+            time_column(at),
             time(progress.history),
             time(progress.to),
             progress.gap.map(|gap| time(gap.0)),

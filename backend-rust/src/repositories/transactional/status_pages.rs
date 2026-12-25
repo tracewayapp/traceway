@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{
     Connection, Row,
-    db::dialect::EDIT_LOCK,
+    db::dialect::{EDIT_LOCK, time_column},
     models::status_page::{Shown, StatusPage},
     time::display_date,
 };
@@ -113,7 +113,7 @@ pub fn insert(db: &Connection, org: i64, settings: &Settings, at: &str) -> Resul
             json!(settings.check_ids),
             settings.description,
             settings.custom_domain,
-            at
+            time_column(at)
         ],
         |row| row.get(0),
     )
@@ -130,7 +130,7 @@ pub fn update(db: &Connection, id: i64, settings: &Settings, at: &str) -> Result
             json!(settings.check_ids),
             settings.description,
             settings.custom_domain,
-            at,
+            time_column(at),
             id
         ],
     )?;
@@ -140,7 +140,7 @@ pub fn update(db: &Connection, id: i64, settings: &Settings, at: &str) -> Result
 pub fn set_logo(db: &Connection, id: i64, key: &str, at: &str) -> Result<()> {
     db.execute(
         "UPDATE status_pages SET logo_key=?,updated_at=? WHERE id=?",
-        params![key, at, id],
+        params![key, time_column(at), id],
     )?;
     Ok(())
 }

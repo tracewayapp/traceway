@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::{
     Connection, Row,
+    db::dialect::time_column,
     db::{
         dialect::{self, SKIP_LOCKED, params_from_iter},
         telemetry,
@@ -115,10 +116,10 @@ impl Condition {
             );
         }
         if let Some(from) = filter.from {
-            condition.and("p.created_at>=?", stamp(from));
+            condition.and("p.created_at>=?", time_column(&stamp(from)));
         }
         if let Some(to) = filter.to {
-            condition.and("p.created_at<=?", stamp(to));
+            condition.and("p.created_at<=?", time_column(&stamp(to)));
         }
         match filter.status {
             Status::Any => (),
@@ -202,7 +203,7 @@ pub fn acknowledge(
     let changed = db.execute(
         "UPDATE pages SET status='acknowledged',acknowledged_by=?,acknowledged_at=?2,next_escalation_at=NULL,
         updated_at=?2,acknowledged_via=?3 WHERE id=?4 AND status='open'",
-        params![user, at, via, id],
+        params![user, time_column(at), via, id],
     )?;
     Ok(changed == 1)
 }
@@ -212,7 +213,7 @@ pub fn resolve(db: &Connection, id: i64, user: Option<i64>, at: &str) -> Result<
     let changed = db.execute(
         "UPDATE pages SET status='resolved',resolved_by=?,resolved_at=?2,next_escalation_at=NULL,updated_at=?2
         WHERE id=?3 AND status<>'resolved'",
-        params![user, at, id],
+        params![user, time_column(at), id],
     )?;
     Ok(changed == 1)
 }
@@ -232,7 +233,7 @@ pub fn resolve_for_issue(
             WHERE project_id=?3 AND status<>'resolved' AND rule_type IN ('new_error','error_regression')
             AND substr(dedup_key,-length(?4)-1)='|'||?4 RETURNING id",
         )?
-        .query_map(params![user, at, project, hash], |row| row.get(0))?
+        .query_map(params![user, time_column(at), project, hash], |row| row.get(0))?
         .collect::<Result<Vec<i64>>>()?;
     for page in &pages {
         let notifications = db
@@ -240,13 +241,13 @@ pub fn resolve_for_issue(
                 "UPDATE notification_outbox SET status='cancelled',sent_at=?
                 WHERE cancel_key=? AND status IN ('pending','sending') RETURNING page_notification_id",
             )?
-            .query_map(params![at, format!("page:{page}")], |row| row.get(0))?
+            .query_map(params![time_column(at), format!("page:{page}")], |row| row.get(0))?
             .collect::<Result<Vec<Option<i64>>>>()?;
         for id in notifications.into_iter().flatten() {
             db.prepare_cached(
                 "UPDATE page_notifications SET status='cancelled',sent_at=? WHERE id=? AND status='pending'",
             )?
-            .execute(params![at, id])?;
+            .execute(params![time_column(at), id])?;
         }
     }
     Ok(pages.len())
@@ -267,7 +268,7 @@ pub fn join(db: &Connection, key: &str, at: &str) -> Result<bool> {
     let joined = db.execute(
         "UPDATE pages SET event_count=event_count+1,last_event_at=?,updated_at=?1
         WHERE dedup_key=? AND status<>'resolved'",
-        params![at, key],
+        params![time_column(at), key],
     )?;
     Ok(joined > 0)
 }
@@ -313,7 +314,7 @@ pub fn insert(db: &Connection, new: &NewPage, at: &str) -> Result<(i64, i64)> {
             new.severity,
             new.urgency,
             new.dedup_key,
-            at
+            time_column(at)
         ],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
@@ -347,7 +348,7 @@ pub fn insert_test(db: &Connection, new: &NewTestPage, at: &str) -> Result<bool>
             new.body,
             new.urgency,
             new.dedup_key,
-            at
+            time_column(at)
         ],
     )?;
     Ok(opened > 0)
@@ -364,7 +365,7 @@ pub fn due(db: &Connection, at: &str) -> Result<Vec<i64>> {
         "SELECT id FROM pages WHERE status='open' AND next_escalation_at<=?
         ORDER BY next_escalation_at,id",
     )?
-    .query_map([at], |row| row.get(0))?
+    .query_map([time_column(at)], |row| row.get(0))?
     .collect()
 }
 
@@ -374,7 +375,7 @@ pub fn claim_due(tx: &Connection, id: i64, at: &str) -> Result<Option<Page>> {
         &format!(
             "SELECT * FROM pages WHERE id=? AND status='open' AND next_escalation_at<=?{SKIP_LOCKED}"
         ),
-        params![id, at],
+        params![id, time_column(at)],
         read,
     )
     .optional()
@@ -384,7 +385,7 @@ pub fn claim_due(tx: &Connection, id: i64, at: &str) -> Result<Option<Page>> {
 pub fn stop_escalation(tx: &Connection, id: i64, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE pages SET next_escalation_at=NULL,updated_at=? WHERE id=?",
-        params![at, id],
+        params![time_column(at), id],
     )?;
     Ok(())
 }
@@ -400,7 +401,7 @@ pub fn set_step(
     tx.execute(
         "UPDATE pages SET escalation_level=?,repeat_iteration=?,next_escalation_at=?,last_escalated_at=?,
         updated_at=?4 WHERE id=?5",
-        params![level, iteration, next, at, id],
+        params![level, iteration, next.map(time_column), time_column(at), id],
     )?;
     Ok(())
 }

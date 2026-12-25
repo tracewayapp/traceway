@@ -2,7 +2,7 @@
 
 use rusqlite::{Result, params};
 
-use crate::Connection;
+use crate::{Connection, db::dialect::time_column};
 
 pub struct Progress {
     pub table: String,
@@ -14,7 +14,7 @@ pub fn save(db: &Connection, new: &Progress, rows: i64, at: &str) -> Result<()> 
     db.execute(
         "INSERT INTO v2_move_over_days (source_table, day, state, moved_rows, updated_at) VALUES (?, ?, ?, ?, ?)
              ON CONFLICT (source_table, day) DO UPDATE SET state = excluded.state, moved_rows = excluded.moved_rows, updated_at = excluded.updated_at",
-        params![new.table, new.day, new.state, rows, at],
+        params![new.table, new.day, new.state, rows, time_column(at)],
     )?;
     Ok(())
 }

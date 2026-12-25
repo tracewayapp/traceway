@@ -2,7 +2,10 @@
 
 use rusqlite::{Result, params};
 
-use crate::{Connection, Row, models::incident_update::IncidentUpdate, time::display_date};
+use crate::{
+    Connection, Row, db::dialect::time_column, models::incident_update::IncidentUpdate,
+    time::display_date,
+};
 
 fn read(row: &Row) -> Result<IncidentUpdate> {
     Ok(IncidentUpdate {
@@ -35,7 +38,7 @@ pub fn insert(
     db.query_row(
         "INSERT INTO incident_updates(incident_id,status,message,created_by,created_at)
         VALUES(?,?,?,?,?) RETURNING *",
-        params![incident, status, message, user, at],
+        params![incident, status, message, user, time_column(at)],
         read,
     )
 }
@@ -44,7 +47,7 @@ pub fn insert(
 pub fn insert_found(db: &Connection, incident: i64, status: &str, at: &str) -> Result<()> {
     db.execute(
         "INSERT INTO incident_updates(incident_id,status,created_at) VALUES(?,?,?)",
-        params![incident, status, at],
+        params![incident, status, time_column(at)],
     )?;
     Ok(())
 }

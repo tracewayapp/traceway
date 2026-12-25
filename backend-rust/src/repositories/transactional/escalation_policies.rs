@@ -3,7 +3,10 @@
 use rusqlite::{OptionalExtension, Result, params};
 use serde_json::Value;
 
-use crate::{Connection, Row, models::escalation_policy::Policy, time::display_date};
+use crate::{
+    Connection, Row, db::dialect::time_column, models::escalation_policy::Policy,
+    time::display_date,
+};
 
 fn read(row: &Row) -> Result<Policy> {
     Ok(Policy {
@@ -63,7 +66,7 @@ pub fn insert(
     db.query_row(
         "INSERT INTO escalation_policies(organization_id,name,definition,created_by,created_at,updated_at)
         VALUES(?,?,?,?,?,?5) RETURNING id",
-        params![org, name, definition, user, at],
+        params![org, name, definition, user, time_column(at)],
         |row| row.get(0),
     )
 }
@@ -71,7 +74,7 @@ pub fn insert(
 pub fn update(db: &Connection, id: i64, name: &str, definition: &str, at: &str) -> Result<()> {
     db.execute(
         "UPDATE escalation_policies SET name=?,definition=?,updated_at=? WHERE id=?",
-        params![name, definition, at, id],
+        params![name, definition, time_column(at), id],
     )?;
     Ok(())
 }

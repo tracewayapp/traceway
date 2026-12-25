@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::{
     Connection,
+    db::dialect::time_column,
     error::Result,
     models::dashboard::{HomeWidget, StarredWidget},
     time::display_date,
@@ -97,7 +98,7 @@ pub fn insert(db: &Connection, new: &NewStar, at: &str) -> Result<()> {
             new.project,
             new.col_span,
             new.size,
-            at
+            time_column(at)
         ],
     )?;
     Ok(())

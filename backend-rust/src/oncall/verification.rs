@@ -11,10 +11,10 @@ use crate::{
     app::App,
     error::{Result, err, internal, validation},
     middleware::auth,
+    models::message::{Message, Severity},
     notifications::{
         adapters::sms::{self, Sms},
         delivery::{self, Purpose},
-        message::{Message, Severity},
     },
     time::{now, stamp},
 };

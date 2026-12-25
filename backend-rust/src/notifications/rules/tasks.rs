@@ -7,7 +7,7 @@ use crate::{
     app::App,
     db::telemetry::params_from_iter,
     error::Result,
-    notifications::message::{Alert, Severity, window},
+    models::message::{Alert, Severity, window},
     time::stamp,
 };
 

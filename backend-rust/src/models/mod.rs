@@ -1,6 +1,7 @@
 //! The records the server keeps and answers with. They know neither HTTP nor SQL.
 
 pub mod issue;
+pub mod message;
 pub mod name;
 pub mod page;
 pub mod project;

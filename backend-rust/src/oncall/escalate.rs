@@ -23,11 +23,11 @@ use crate::{
     ext,
     json::object,
     middleware::{auth, origin},
+    models::message::{self, Email, Message, Severity},
     monitoring,
     notifications::{
         ESCALATOR, OUTBOX,
         delivery::{self, Purpose},
-        message::{self, Email, Message, Severity},
     },
     time::{now, stamp},
 };

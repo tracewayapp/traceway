@@ -12,7 +12,7 @@ use crate::{
     db::telemetry::params,
     error::{Result, internal},
     json,
-    notifications::message::{Alert, Email, Flagged, Message, Severity},
+    models::message::{Alert, Email, Flagged, Message, Severity},
     time::stamp,
 };
 

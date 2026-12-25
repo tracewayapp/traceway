@@ -15,9 +15,9 @@ use crate::{
 };
 use crate::{
     controllers::checks::Check,
+    models::message::{self, Email, Message, Severity},
     notifications::{
         delivery::PageHistory,
-        message::{self, Email, Message, Severity},
         rules::{Kind, Rule},
     },
 };

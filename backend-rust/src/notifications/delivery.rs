@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use super::{
     OUTBOX,
     adapters::{Adapter, Failure},
-    message::Message,
     rules::Rule,
 };
+use crate::models::message::Message;
 use crate::{
     Connection,
     app::App,

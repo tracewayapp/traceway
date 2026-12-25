@@ -8,7 +8,7 @@ use crate::{
     Connection,
     app::App,
     error::{Result, validation},
-    notifications::message::{Alert, Message, Severity},
+    models::message::{Alert, Message, Severity},
     slo::{self, Slo},
 };
 

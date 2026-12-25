@@ -15,7 +15,7 @@ use reqwest::blocking::{Client, Request};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::message::Message;
+use crate::models::message::Message;
 use crate::{
     egress,
     error::{Error, validation},

@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::{
     middleware::origin,
-    notifications::message::{Alert, Email, Severity, window},
+    models::message::{Alert, Email, Severity, window},
 };
 
 macro_rules! sources {

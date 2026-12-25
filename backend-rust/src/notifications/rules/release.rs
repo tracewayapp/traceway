@@ -16,10 +16,9 @@ use super::{
 use crate::{
     app::App,
     error::{Result, internal, validation},
-    histograms,
-    histograms::{Dims, Histogram},
+    histograms::{self, Dims, Histogram},
     json,
-    notifications::message::{Alert, window},
+    models::message::{Alert, window},
     sdk,
     time::now,
 };

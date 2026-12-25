@@ -14,7 +14,7 @@ use crate::{
     app::App,
     controllers::groups,
     error::Result,
-    notifications::message::{Alert, Severity},
+    models::message::{Alert, Severity},
     unwind::Lock,
 };
 

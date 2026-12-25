@@ -15,10 +15,8 @@ use crate::{
     app::App,
     db::dialect::EDIT_LOCK_OF_R,
     error::Result,
-    notifications::{
-        delivery::PageHistory,
-        message::{Alert, Message, Severity, window},
-    },
+    models::message::{Alert, Message, Severity, window},
+    notifications::delivery::PageHistory,
     oncall,
     time::{date, display_date, now, stamp},
 };

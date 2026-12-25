@@ -14,9 +14,9 @@ use serde_json::{Map, Value};
 
 use super::{
     Signal,
-    message::{Attribute, Email, Exception, Message, Severity},
     rules::{Kind, Rule},
 };
+use crate::models::message::{Attribute, Email, Exception, Message, Severity};
 use crate::{
     app::App,
     db::telemetry,

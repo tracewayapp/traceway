@@ -16,7 +16,7 @@ use lettre::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::notifications::message::{Message, Severity};
+use crate::models::message::{Message, Severity};
 use crate::{middleware::origin, monitoring};
 use template::Page;
 

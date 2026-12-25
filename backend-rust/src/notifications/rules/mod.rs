@@ -24,10 +24,8 @@ use serde::{
 };
 use serde_json::Value;
 
-use super::{
-    delivery::{self, PageHistory},
-    message::{Alert, Email, Message, Severity},
-};
+use super::delivery::{self, PageHistory};
+use crate::models::message::{Alert, Email, Message, Severity};
 use crate::{
     Connection, Row,
     app::App,

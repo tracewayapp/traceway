@@ -12,7 +12,9 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -25,6 +27,11 @@ class EmbeddedInserts {
     private static final int BATCH_ROWS = 500;
 
     private final Db db;
+    /**
+     * SQLite has one writer at a time. Those that find it taken sleep and try again in no order, so the disk is idle in between
+     * and an upload can lose until its busy timeout ends. Here they wait in line.
+     */
+    private final ReentrantLock sqliteWriter = new ReentrantLock(true);
 
     EmbeddedInserts(Db db) {
         this.db = db;
@@ -35,8 +42,7 @@ class EmbeddedInserts {
         if (rows.isEmpty()) {
             return;
         }
-        Database telemetry = db.telemetry();
-        telemetry.inTransaction(() -> telemetry.onConnection(connection -> {
+        write(connection -> {
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 int pending = 0;
                 for (T row : rows) {
@@ -54,7 +60,21 @@ class EmbeddedInserts {
                 throw new TelemetryWriteException(e);
             }
             return null;
-        }));
+        });
+    }
+
+    /** One transaction that writes. On SQLite it starts when the ones before it are done. */
+    <T> T write(ConnectionCallback<T> work) {
+        Database telemetry = db.telemetry();
+        if (telemetry.dialect() != Dialect.SQLITE) {
+            return telemetry.inTransaction(() -> telemetry.onConnection(work));
+        }
+        sqliteWriter.lock();
+        try {
+            return telemetry.inTransaction(() -> telemetry.onConnection(work));
+        } finally {
+            sqliteWriter.unlock();
+        }
     }
 
     void bind(PreparedStatement statement, Object[] values) throws SQLException {

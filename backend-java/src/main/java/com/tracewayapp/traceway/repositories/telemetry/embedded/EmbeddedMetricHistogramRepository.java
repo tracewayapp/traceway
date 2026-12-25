@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.repositories.telemetry.embedded;
 
 import com.tracewayapp.traceway.config.EmbeddedStorage;
-import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.models.telemetry.HistogramCell;
@@ -167,8 +166,7 @@ public class EmbeddedMetricHistogramRepository implements MetricHistogramReposit
         if (projectId == null) {
             return 0;
         }
-        Database telemetry = db.telemetry();
-        return telemetry.inTransaction(() -> telemetry.onConnection(connection -> {
+        return embeddedInserts.write(connection -> {
             Map<String, Histogram> merged = new TreeMap<>();
             int count = 0;
             Instant to = from.plus(Duration.ofHours(1));
@@ -186,7 +184,7 @@ public class EmbeddedMetricHistogramRepository implements MetricHistogramReposit
                 throw new TelemetryWriteException(e);
             }
             return count;
-        }));
+        });
     }
 
     private int takeSlice(Connection connection, Unit unit, Instant start, Map<String, Histogram> merged) {

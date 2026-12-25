@@ -1,0 +1,11 @@
+---
+title: "Backend v2.2.0"
+date: "2026-12-25"
+version: "2.2.0"
+---
+
+- Redesigned dashboard: a new sidebar replaces the top bar, and the tabs in Monitors, Alerts, AI Traces, On-Call and Account are now separate pages. Old links redirect.
+- Organizations with several projects get a health overview, plus Traces, Logs, Dashboards and a Service Map across all their projects.
+- Build filters from the keyboard with suggestions, and save them for yourself or share them with the project.
+- SQLite: new installs give disk space back after old data is deleted. Existing installs need a [one-time conversion](https://docs.tracewayapp.com/server/sqlite#reclaiming-disk-space).
+- Fix: custom Host headers now work in HTTP monitors and webhooks, and messages that Twilio or a webhook permanently rejects are no longer retried.

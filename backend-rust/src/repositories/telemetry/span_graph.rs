@@ -1,25 +1,24 @@
 //! The spans under an endpoint request, a task run or an AI call, within what one page may cost.
 
-#[cfg(not(feature = "pgch"))]
-use std::time::{Duration, Instant};
 use std::{
     collections::{HashMap, HashSet},
     fmt,
 };
 
 use chrono::{DateTime, TimeDelta, Utc};
-use serde::Serialize;
 use serde_json::value::RawValue;
 
-#[cfg(not(feature = "pgch"))]
-use crate::db::views;
+pub use super::store::span_graph::{Clock, SETTINGS, clock};
+use super::{
+    spans::{self, Lookup, START, winning},
+    store::span_graph::{BYTES, ENCODED},
+};
 use crate::{
-    controllers::spans::{START, SpanRow, winning},
-    db::telemetry::{self, params_from_iter},
-    error::{Result, internal, interrupted, invalid},
-    middleware::scope::abandoned,
+    db::telemetry::{self, over_limit, params_from_iter},
+    error::{Result, internal},
+    models::span::{Graph, Reason, Span, Status},
     monitoring,
-    time::stamp,
+    scope::abandoned,
 };
 
 pub const MAX_ROWS: usize = 20_000;
@@ -32,24 +31,6 @@ const SPANS_PER_READ: usize = 4000;
 /// How many graphs of one answer may be read a second time from their first span on.
 const ANCHORED_READS: usize = 8;
 
-/// What one trace read may cost on ClickHouse. Past it the read stops, and the graph answers
-/// without what it could not read.
-pub const SETTINGS: &str = if cfg!(feature = "pgch") {
-    " SETTINGS max_execution_time=10,max_rows_to_read=1000000,max_bytes_to_read=268435456,max_memory_usage=268435456,read_overflow_mode='throw',timeout_overflow_mode='throw'"
-} else {
-    ""
-};
-
-/// Whether the store ended a read for what it cost, or an embedded one for how long it took.
-pub fn over_limit(message: &str) -> bool {
-    const CODES: [&str; 6] = ["158", "159", "160", "241", "307", "396"];
-    let code = message
-        .split_once("code: ")
-        .and_then(|(_, rest)| rest.split_once(','));
-    interrupted(message)
-        || cfg!(feature = "pgch") && code.is_some_and(|(code, _)| CODES.contains(&code))
-}
-
 /// `over_limit`, reported to self-monitoring unless the reader left.
 pub fn limited(error: &impl fmt::Display) -> bool {
     let message = error.to_string();
@@ -58,126 +39,6 @@ pub fn limited(error: &impl fmt::Display) -> bool {
         monitoring::capture_error("otel span graph read hit a limit", &message);
     }
     limited
-}
-
-/// The ten seconds the reads of one trace share where the store has no settings to end them.
-#[cfg(not(feature = "pgch"))]
-pub type Clock = views::Limit;
-#[cfg(feature = "pgch")]
-pub struct Clock;
-
-#[cfg(not(feature = "pgch"))]
-pub fn clock(db: &telemetry::Connection) -> Clock {
-    Clock::new(Instant::now() + Duration::from_secs(10), db)
-}
-#[cfg(feature = "pgch")]
-pub fn clock(_: &telemetry::Connection) -> Clock {
-    Clock
-}
-
-/// One trace in one project, within the hours around a time. The tables are partitioned by day, so
-/// no trace is read without one.
-pub struct Lookup<'a> {
-    project: &'a str,
-    trace: &'a str,
-    from: String,
-    to: String,
-}
-
-impl<'a> Lookup<'a> {
-    pub const TEST: &'static str = "project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?";
-
-    pub fn around(
-        project: &'a str,
-        trace: &'a str,
-        at: DateTime<Utc>,
-        margin: TimeDelta,
-    ) -> Result<Self> {
-        Ok(Self {
-            project,
-            trace,
-            from: stamp(at.checked_sub_signed(margin).ok_or_else(invalid)?),
-            to: stamp(at.checked_add_signed(margin).ok_or_else(invalid)?),
-        })
-    }
-
-    /// What `TEST` binds.
-    pub fn args(&self) -> [&str; 4] {
-        [self.project, self.trace, &self.from, &self.to]
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Complete,
-    Partial,
-    Unavailable,
-}
-
-/// Why a graph is not complete.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reason {
-    ReadLimit,
-    RowLimit,
-    MostImportant,
-    AttributesUnavailable,
-    AttributeBudget,
-    AttributeSize,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Status {
-    pub state: State,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub reasons: Vec<Reason>,
-    #[serde(skip_serializing_if = "none_omitted")]
-    omitted_attributes: usize,
-}
-
-fn none_omitted(omitted: &usize) -> bool {
-    *omitted == 0
-}
-
-impl Status {
-    pub fn unavailable() -> Self {
-        Self {
-            state: State::Unavailable,
-            ..Self::of(vec![Reason::ReadLimit])
-        }
-    }
-
-    /// Partial for any of `reasons`, else complete.
-    pub fn of(reasons: Vec<Reason>) -> Self {
-        let state = if reasons.is_empty() {
-            State::Complete
-        } else {
-            State::Partial
-        };
-        Self {
-            state,
-            reasons,
-            omitted_attributes: 0,
-        }
-    }
-
-    fn omit(&mut self, span: &mut SpanRow, reason: Reason) {
-        span.attributes_omitted = true;
-        self.state = State::Partial;
-        self.omitted_attributes += 1;
-        if !self.reasons.contains(&reason) {
-            self.reasons.push(reason);
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-pub struct Graph {
-    #[serde(rename = "spanGraphStatus")]
-    pub status: Status,
-    pub spans: Vec<SpanRow>,
 }
 
 /// Reads the graphs of one answer, which share a budget.
@@ -240,12 +101,7 @@ impl<'a> Graphs<'a> {
     }
 
     /// Adds the attributes of `spans`, as far as the budget goes.
-    fn describe(
-        &mut self,
-        lookup: &Lookup,
-        spans: &mut [SpanRow],
-        status: &mut Status,
-    ) -> Result<()> {
+    fn describe(&mut self, lookup: &Lookup, spans: &mut [Span], status: &mut Status) -> Result<()> {
         let mut found = HashMap::new();
         if self.remaining > 0 {
             let ids = spans.iter().map(|span| span.span_id.as_str());
@@ -292,7 +148,7 @@ impl<'a> Graphs<'a> {
         lookup: &Lookup,
         root: &str,
         from: Option<DateTime<Utc>>,
-    ) -> telemetry::Result<(Vec<SpanRow>, bool)> {
+    ) -> telemetry::Result<(Vec<Span>, bool)> {
         let mut scope = winning(Lookup::TEST);
         if let Some(from) = from {
             let nanos = from.timestamp_nanos_opt().unwrap_or_default().max(0);
@@ -302,9 +158,9 @@ impl<'a> Graphs<'a> {
             .db
             .prepare(&format!(
                 "SELECT {} FROM {scope} ORDER BY {START},span_id LIMIT {LIMIT}{SETTINGS}",
-                SpanRow::COLUMNS
+                spans::COLUMNS
             ))?
-            .query_map(params_from_iter(lookup.args()), SpanRow::read)?
+            .query_map(params_from_iter(lookup.args()), spans::read)?
             .collect::<telemetry::Result<Vec<_>>>()?;
         let truncated = spans.len() > MAX_ROWS;
         spans.truncate(MAX_ROWS);
@@ -315,7 +171,7 @@ impl<'a> Graphs<'a> {
 }
 
 /// Which of `spans` are below `root`.
-fn under(spans: &[SpanRow], root: &str) -> Vec<bool> {
+fn under(spans: &[Span], root: &str) -> Vec<bool> {
     let ids: HashSet<_> = spans.iter().map(|span| span.span_id.as_str()).collect();
     let is_root = spans
         .iter()
@@ -387,13 +243,7 @@ pub fn attributes<'a>(
     args.extend(ids);
     let marks = vec!["?"; args.len() - bound].join(",");
     let scope = winning(&format!("{} AND span_id IN ({marks})", Lookup::TEST));
-    let (encoded, bytes) = if cfg!(feature = "pgch") {
-        ("toJSONString(span_attributes)", "length(encoded)")
-    } else if cfg!(feature = "duckdb") {
-        ("span_attributes", "octet_length(encode(encoded))")
-    } else {
-        ("span_attributes", "length(CAST(encoded AS BLOB))")
-    };
+    let (encoded, bytes) = (ENCODED, BYTES);
     // Bound the bytes before they leave the database, including on a remote store.
     let sql = format!(
         "SELECT span_id,nbytes,CASE WHEN nbytes>{PER_SPAN} OR running>{budget} THEN '' ELSE encoded END
@@ -417,6 +267,8 @@ pub fn attributes<'a>(
 #[cfg(all(test, not(feature = "pgch")))]
 mod tests {
     use super::*;
+    use crate::models::span::State;
+    use std::time::Instant;
 
     #[test]
     fn a_graph_past_its_time_is_unavailable() {

@@ -16,7 +16,6 @@ use uuid::Uuid;
 use crate::{
     Connection,
     app::App,
-    controllers::dashboards,
     db::peers::changed,
     error::{Result, err, validation},
     ext,
@@ -31,6 +30,7 @@ use crate::{
         project::{Details, Framework, Project},
     },
     repositories::transactional::{organizations, projects},
+    services::dashboards::templates,
     time::now,
 };
 
@@ -127,7 +127,7 @@ pub fn insert(
         ],
     )?;
     changed(db, "project_cache_changed", &id)?;
-    dashboards::populate(db, organization, creator, &id, name, framework.name())?;
+    templates::populate(db, organization, creator, &id, name, framework.name())?;
     Ok(id)
 }
 

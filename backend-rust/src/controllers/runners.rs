@@ -26,10 +26,11 @@ use crate::{
         body::{self, Pace},
         endpoint::{Role, allow},
         extract::{self, Query, Raw, bearer},
-        scope::blocking,
     },
     models::project::Project,
-    monitoring, storage,
+    monitoring,
+    scope::blocking,
+    storage,
     time::now,
     unwind,
 };

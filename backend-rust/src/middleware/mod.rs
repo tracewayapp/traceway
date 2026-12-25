@@ -10,5 +10,4 @@ pub mod observe;
 pub mod origin;
 pub mod passwords;
 pub mod proxies;
-pub mod scope;
 pub mod security_headers;

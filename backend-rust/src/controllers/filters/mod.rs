@@ -7,5 +7,5 @@ mod saved;
 mod suggest;
 
 pub use field::{FieldFilter, Operator, check_count};
-pub use saved::{routes, same_name};
+pub use saved::routes;
 pub use suggest::{Listing, Source, Suggest, Suggestions};

@@ -12,24 +12,27 @@ use axum::{
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Entity, Occurrence, Run,
-    graph::{self, Graph, Graphs, Lookup, Status},
-};
+use super::{Entity, Occurrence, Run};
 use crate::{
     app::App,
-    controllers::{
-        ai,
-        groups::Kind,
-        spans::{SpanRow, valid_trace},
-    },
+    controllers::ai,
     db::telemetry::{self, params_from_iter},
     error::{Result, err},
     middleware::{
         auth::Identity,
         extract::{Raw, json as parse},
     },
-    repositories::transactional::projects,
+    models::{
+        run::Kind,
+        span::{Graph, Span, Status, valid_trace},
+    },
+    repositories::{
+        telemetry::{
+            span_graph::{self, Graphs},
+            spans::Lookup,
+        },
+        transactional::projects,
+    },
     time::{date, display_date},
 };
 
@@ -66,7 +69,7 @@ struct Node {
     exception: Option<Occurrence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     span_graph_status: Option<Status>,
-    spans: Vec<SpanRow>,
+    spans: Vec<Span>,
     #[serde(skip)]
     at: DateTime<Utc>,
 }
@@ -142,7 +145,7 @@ pub fn read(
         // A service between promoted spans may have no promoted entities of its own.
         for (project, _) in &projects {
             let lookup = Lookup::around(project, &trace, first, TimeDelta::hours(24))?;
-            parents.extend(graph::parents(&db, &lookup)?);
+            parents.extend(span_graph::parents(&db, &lookup)?);
         }
     }
     let linked: Vec<_> = nodes

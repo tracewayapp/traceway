@@ -5,18 +5,15 @@ use std::{cmp::Reverse, collections::HashMap};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 
-use super::{SETTINGS, row::START, scope::Scope, service_map::ENTERS};
+use super::service_map::ENTERS;
 use crate::{
     db::telemetry::{self, params_from_iter},
     models::page::Page,
+    repositories::telemetry::{
+        span_scope::Scope,
+        spans::{END, SETTINGS, START},
+    },
     time::stamp,
-};
-
-/// The exact end of a stored span, like `START`.
-const END: &str = if cfg!(any(feature = "pgch", feature = "duckdb")) {
-    "end_time_unix_nano"
-} else {
-    "CAST(end_time_unix_nano AS INTEGER)"
 };
 
 /// Which traces to list.

@@ -35,14 +35,14 @@ pub use session::Sessions;
 use crate::{
     app::App,
     error::{Error, internal},
-    middleware::cors::{any_origin, cross_origin},
     middleware::{
         auth,
         body::{self, Pace},
+        cors::{any_origin, cross_origin},
         extract::{BaseUrl, text},
         origin,
-        scope::blocking,
     },
+    scope::blocking,
 };
 
 const SESSION: HeaderName = HeaderName::from_static("mcp-session-id");

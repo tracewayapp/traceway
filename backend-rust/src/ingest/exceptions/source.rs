@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use super::stack;
 use crate::{
-    controllers::spans::{has_exception, storable_time},
     db::telemetry::{Inserts, params},
     error::{Result, internal},
+    ingest::spans::{classify::has_exception, storable_time},
     ingest::string_attr,
     notifications::Events,
     services::fingerprint,

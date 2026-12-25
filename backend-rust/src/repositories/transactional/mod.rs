@@ -2,6 +2,8 @@
 //! statements here, so each is written once.
 
 pub mod agent_write_events;
+pub mod dashboard_templates;
+pub mod dashboards;
 pub mod oncall_schedules;
 pub mod organizations;
 pub mod pages;
@@ -10,3 +12,4 @@ pub mod project_user_roles;
 pub mod projects;
 pub mod refresh_tokens;
 pub mod saved_filters;
+pub mod starred_dashboard_widgets;

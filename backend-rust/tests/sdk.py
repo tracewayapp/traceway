@@ -1,6 +1,8 @@
+from contextlib import closing
 import gzip
 import hashlib
 import json
+import sqlite3
 import unittest
 from uuid import uuid4
 from server import fresh
@@ -125,6 +127,23 @@ class Sdk(unittest.TestCase):
         f("DELETE","captures/"+cap["id"])
         self.assertEqual(f("GET","captures")["data"][0]["status"],"Cancelled")
         self.assertNotIn(cap["id"].encode(),send(poll))
+
+    def test_rules_that_cannot_be_read(self):
+        """A client is told when to ask again, in the header and in the message."""
+        def move(old,new):
+            with closing(sqlite3.connect(self.c.directory/"traceway.db")) as db,db:
+                db.execute(f"ALTER TABLE {old} RENAME TO {new}")
+        poll=field(1,uuid4().bytes)+field(3,field(1,field(1,b"user.id")+field(2,field(1,b"test"))))
+        def send(status):
+            return self.c.call("POST","otel/v1/opamp",poll,headers={"Content-Type":"application/x-protobuf"},
+                               token=self.c.ingest,status=status)
+        move("sdk_config_rules","away")
+        raw=send(503)
+        self.assertIn(b"remote config is temporarily unavailable",raw)
+        self.assertEqual((self.c.last_headers["Retry-After"],self.c.last_headers["Content-Type"]),
+                         ("60","application/x-protobuf"))
+        move("away","sdk_config_rules")
+        send(200)
 
 
 if __name__=="__main__":

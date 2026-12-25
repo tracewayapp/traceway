@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::{
     app::App,
     controllers::otel::authorized,
-    error::{Result, err},
+    error::{Error, Result, err},
     ext, ingest,
     json::canonical,
     middleware::{
@@ -31,6 +31,7 @@ use crate::{
         extract::{self, bearer},
     },
     models::{project::TokenProject, sdk_config::Stage},
+    monitoring,
     scope::blocking,
     sdk::{check, evaluate::evaluate},
 };
@@ -139,7 +140,21 @@ impl Reply {
             None => StatusCode::OK,
         };
         let content = [(header::CONTENT_TYPE, "application/x-protobuf")];
-        (status, content, self.encode_to_vec()).into_response()
+        let later = status == StatusCode::SERVICE_UNAVAILABLE;
+        let retry = later.then_some([(header::RETRY_AFTER, RETRY.as_secs().to_string())]);
+        (status, content, retry, self.encode_to_vec()).into_response()
+    }
+    /// The rules could not be read.
+    fn unavailable(mut self, error: &Error) -> Response {
+        monitoring::capture_error("failed to read the SDK configuration", error);
+        self.error = Some(Failure {
+            code: 2,
+            message: "remote config is temporarily unavailable".into(),
+            retry: Some(RetryInfo {
+                nanoseconds: RETRY.as_nanos() as u64,
+            }),
+        });
+        self.response()
     }
     fn bad(message: &str) -> Response {
         Self {
@@ -212,6 +227,8 @@ type Attributes = HashMap<String, String>;
 
 const NOT_CONFIGURABLE: &str =
     "OpAMP is only available for browser, Flutter, iOS, Android and React Native projects";
+/// After how long a client asks again when the rules could not be read.
+const RETRY: Duration = Duration::from_secs(60);
 const MAX_MESSAGE: usize = 64 << 10;
 const BAD_UID: &str = "instance_uid must be 16 bytes and match the OpAMP-Instance-UID header";
 
@@ -254,7 +271,10 @@ async fn receive(State(app): State<Arc<App>>, request: Request) -> Result<Respon
     let uid = extract::text(headers, INSTANCE_UID).to_owned();
     blocking(move || {
         let _slot = slot;
-        poll(&app, &project, &body, gzip, &uid)
+        match poll(&app, &project, &body, gzip, &uid) {
+            Err(error) if error.is_server_error() => Ok(Reply::default().unavailable(&error)),
+            answer => answer,
+        }
     })
     .await?
 }
@@ -314,15 +334,9 @@ fn poll(
     let attrs = flatten(d);
     let allowed = ext::permission(project.org);
     let db = app.read()?;
-    let Ok(result) = evaluate(&db, p, &attrs, &uid, allowed) else {
-        response.error = Some(Failure {
-            code: 2,
-            message: "remote config is temporarily unavailable".into(),
-            retry: Some(RetryInfo {
-                nanoseconds: 60_000_000_000,
-            }),
-        });
-        return Ok(response.response());
+    let result = match evaluate(&db, p, &attrs, &uid, allowed) {
+        Ok(result) => result,
+        Err(error) => return Ok(response.unavailable(&error)),
     };
     let interval = result.heartbeat_interval_seconds;
     response.settings = Some(Offers {

@@ -2,6 +2,7 @@
 
 pub mod agent_write;
 pub mod attribute_filter;
+pub mod chart;
 pub mod credential;
 pub mod dashboard;
 pub mod filter;

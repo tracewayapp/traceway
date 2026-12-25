@@ -10,7 +10,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{app::App, db::telemetry, error::Result, ingest::string_attr, monitoring, storage};
+use crate::{
+    app::App, db::telemetry, error::Result, ingest::string_attr, monitoring,
+    repositories::transactional::projects, storage,
+};
 
 type Fields = BTreeMap<String, String>;
 fn string(v: Option<&AnyValue>) -> &str {
@@ -38,11 +41,8 @@ pub struct Matcher(BTreeMap<String, Vec<String>>);
 impl Matcher {
     pub fn load(app: &App, p: &str) -> Result<Self> {
         let (mut languages, terms) = app.known.languages.or_last(p, || {
-            Ok(app.lookup()?.query_row(
-                "SELECT ai_flagged_languages,ai_flagged_terms FROM projects WHERE id=?",
-                [p],
-                |r| Ok((r.get::<_, Value>(0)?, r.get::<_, Value>(1)?)),
-            )?)
+            let db = app.lookup()?;
+            Ok(projects::flagged_languages_and_terms(&db, p)?)
         })?;
         if languages.is_null() {
             languages = json!(["en"]);

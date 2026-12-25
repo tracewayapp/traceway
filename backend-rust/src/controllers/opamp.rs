@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
+    controllers::otel::authorized,
     error::{Result, err},
     ext, ingest,
     json::canonical,
@@ -29,7 +30,7 @@ use crate::{
         cors::{any_origin, cross_origin},
         extract::{self, bearer},
     },
-    models::sdk_config::Stage,
+    models::{project::TokenProject, sdk_config::Stage},
     scope::blocking,
     sdk::{check, evaluate::evaluate},
 };
@@ -233,7 +234,7 @@ const INSTANCE_UID: HeaderName = HeaderName::from_static("opamp-instance-uid");
 async fn receive(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
-    let project = ingest::authorized(&app, bearer(headers)).await?;
+    let project = authorized(&app, bearer(headers)).await?;
     let slot = app.polls.acquire().await?;
     let content = extract::text(headers, header::CONTENT_TYPE);
     if content.split(';').next() != Some("application/x-protobuf") {
@@ -260,7 +261,7 @@ async fn receive(State(app): State<Arc<App>>, request: Request) -> Result<Respon
 
 fn poll(
     app: &App,
-    project: &ingest::Project,
+    project: &TokenProject,
     body: &[u8],
     gzip: bool,
     claimed: &str,

@@ -15,6 +15,17 @@ pub struct Project {
     pub readonly: bool,
 }
 
+/// The project a telemetry token belongs to.
+#[derive(Clone)]
+pub struct TokenProject {
+    pub id: String,
+    /// It uploads source maps or symbols.
+    pub symbols: bool,
+    /// A browser or mobile project.
+    pub client: bool,
+    pub org: Option<i64>,
+}
+
 /// What a project is instrumented with.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Framework(&'static str);

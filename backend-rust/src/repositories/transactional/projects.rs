@@ -7,7 +7,7 @@ use crate::{
     Connection, Row,
     models::{
         organization::{OrgRole, effective},
-        project::{Details, Project},
+        project::{Details, Project, TokenProject},
     },
     time::display_date,
 };
@@ -353,4 +353,49 @@ pub fn role(db: &Connection, id: &str, user: i64) -> Result<Option<String>> {
 pub fn lock(db: &Connection, id: &str) -> Result<()> {
     db.execute("UPDATE projects SET name=name WHERE id=?", params![id])?;
     Ok(())
+}
+
+/// The project that `token` uploads telemetry to.
+pub fn by_token(db: &Connection, token: &str) -> Result<Option<TokenProject>> {
+    db.query_row(
+                "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android'),organization_id
+                FROM projects WHERE token=?",
+                [token],
+                |row| {
+                    Ok(TokenProject {
+                        id: row.get(0)?,
+                        symbols: row.get(1)?,
+                        client: row.get(2)?,
+                        org: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+}
+
+/// Whether the project drops its healthy healthchecks, and which paths are ones.
+pub fn healthchecks(db: &Connection, id: &str) -> Result<(bool, Value)> {
+    db.query_row(
+        "SELECT drop_healthy_healthchecks,healthcheck_paths FROM projects WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
+/// `healthchecks`, and the framework.
+pub fn healthchecks_and_framework(db: &Connection, id: &str) -> Result<(bool, Value, String)> {
+    db.query_row(
+        "SELECT drop_healthy_healthchecks,healthcheck_paths,framework FROM projects WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+}
+
+/// The languages whose words are flagged in AI conversations, and the terms of the project's own.
+pub fn flagged_languages_and_terms(db: &Connection, id: &str) -> Result<(Value, Value)> {
+    db.query_row(
+        "SELECT ai_flagged_languages,ai_flagged_terms FROM projects WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
 }

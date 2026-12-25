@@ -19,6 +19,7 @@ use crate::{
     ingest::{self, native},
     memory::Memory,
     middleware::{admission::Admission, limits::Limits, proxies::Proxies},
+    models::project::TokenProject,
     monitoring, notifications, recordings, sdk,
     services::{mcp, sso::provider::Provider},
 };
@@ -87,7 +88,7 @@ pub struct App {
 /// The project settings ingest reads (see `Memory`).
 #[derive(Default)]
 pub struct Known {
-    pub tokens: Memory<ingest::Project>,
+    pub tokens: Memory<TokenProject>,
     pub probes: Memory<(bool, Value)>,
     pub native: Memory<native::Settings>,
     pub languages: Memory<(Value, Value)>,

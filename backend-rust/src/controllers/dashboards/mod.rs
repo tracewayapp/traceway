@@ -1,9 +1,7 @@
 //! Dashboards: tabs of widgets that an organization owns and any of its projects can show.
 
-pub mod access;
-pub mod board;
-pub mod definition;
 mod embed;
+mod grafana;
 mod home;
 mod import;
 mod templates;
@@ -17,27 +15,34 @@ use axum::{
     http::StatusCode,
     routing::{delete, get, post, put},
 };
-use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use access::{Destination, check_member, check_writer, no_organization};
-use board::{Board, Draft, Summary, check_name, cut_name, free_name, name_taken};
-pub use definition::{Definition, Widget};
-pub use templates::{add as add_template, populate};
-
 use crate::{
-    Connection,
     app::App,
-    controllers::account,
+    controllers::account::access,
     error::{Result, err},
     middleware::{
         auth::Identity,
         endpoint::{Role, allow},
         extract::{Body, Query},
     },
-    models::project::Project,
+    models::{
+        dashboard::{Dashboard, Definition, Draft, Export, Summary, Widget},
+        project::Project,
+    },
+    repositories::transactional::{
+        dashboards as stored, organizations, projects, starred_dashboard_widgets,
+    },
+    services::{
+        dashboards::{
+            self,
+            access::{Destination, check_member, check_writer, no_organization},
+            check_name, cut_name, free_name, name_taken,
+            templates::default_key,
+        },
+    },
 };
 
 const MAX_BODY: usize = 5 << 20;
@@ -64,7 +69,7 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route(
             "/api/dashboards/import/grafana",
-            post(allow(User, crate::services::grafana::import).body_limit(MAX_BODY)),
+            post(allow(User, grafana::import).body_limit(MAX_BODY)),
         )
         .route(
             "/api/dashboards/populate-defaults",
@@ -133,7 +138,7 @@ pub fn routes() -> Router<Arc<App>> {
 /// dashboards of an organization, one the user cannot reach is as good as none.
 pub fn open_project(app: &App, query: &Query, user: &Identity) -> Result<Option<Project>> {
     let project = query.get("projectId").map(String::as_str);
-    match account::access(app, project, user.id) {
+    match access(app, project, user.id) {
         Ok(project) => Ok(Some(project)),
         Err(refused) if matches!(refused.status(), 400 | 403) => Ok(None),
         Err(failed) => Err(failed),
@@ -144,7 +149,7 @@ pub fn open_project(app: &App, query: &Query, user: &Identity) -> Result<Option<
 fn target_project(app: &App, query: &Query, user: &Identity) -> Result<Option<Project>> {
     query
         .get("projectId")
-        .map(|project| account::access(app, Some(project), user.id))
+        .map(|project| access(app, Some(project), user.id))
         .transpose()
 }
 
@@ -158,22 +163,18 @@ struct ProjectDashboards {
 
 fn list(State(app): State<Arc<App>>, project: Project) -> Result<Json<ProjectDashboards>> {
     let db = app.read()?;
-    let framework: String = db.query_row(
-        "SELECT framework FROM projects WHERE id=?",
-        [&project.id],
-        |row| row.get(0),
-    )?;
-    let dashboards = summaries(Board::of_project(&db, &project.id)?);
+    let framework = projects::framework(&db, &project.id)?;
+    let dashboards = summaries(stored::of_project(&db, &project.id)?);
     Ok(Json(ProjectDashboards {
         can_populate_defaults: dashboards.is_empty()
-            && templates::default_key(&framework).is_some(),
+            && default_key(&framework).is_some(),
         dashboards,
         framework,
     }))
 }
 
-fn summaries(boards: Vec<Board>) -> Vec<Summary> {
-    boards.into_iter().map(Board::summary).collect()
+fn summaries(boards: Vec<Dashboard>) -> Vec<Summary> {
+    boards.into_iter().map(Dashboard::summary).collect()
 }
 
 #[derive(Serialize)]
@@ -191,19 +192,13 @@ struct LibraryEntry {
 /// Every dashboard of every organization the user is in.
 fn library(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Value>> {
     let db = app.read()?;
-    let organizations = db
-        .prepare(
-            "SELECT o.id,o.name,m.role FROM organizations o
-            JOIN organization_users m ON m.organization_id=o.id WHERE m.user_id=? ORDER BY o.id",
-        )?
-        .query_map([user.id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-        .collect::<rusqlite::Result<Vec<(i64, String, String)>>>()?;
+    let organizations = organizations::roles_of_user(&db, user.id)?;
     let organizations = organizations
         .into_iter()
         .map(|(id, name, role)| {
-            let entry = |board: Board| {
+            let entry = |board: Dashboard| {
                 Ok(LibraryEntry {
-                    applied_project_ids: board.projects(&db)?,
+                    applied_project_ids: stored::projects(&db, board.id)?,
                     id: board.id,
                     name: board.name,
                     description: board.description,
@@ -212,7 +207,7 @@ fn library(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Value>> {
                     updated_at: board.updated_at,
                 })
             };
-            let boards = Board::of_organization(&db, id)?.into_iter().map(entry);
+            let boards = stored::of_organization(&db, id)?.into_iter().map(entry);
             let dashboards = boards.collect::<Result<Vec<_>>>()?;
             Ok(json!({"id": id, "name": name, "role": role, "dashboards": dashboards}))
         })
@@ -228,9 +223,9 @@ fn export_all(State(app): State<Arc<App>>, user: Identity, query: Query) -> Resu
         .map_err(|_| err(400, "organizationId query param is required"))?;
     let db = app.read()?;
     check_member(&db, organization, user.id, no_organization)?;
-    let dashboards: Vec<_> = Board::of_organization(&db, organization)?
+    let dashboards: Vec<_> = stored::of_organization(&db, organization)?
         .into_iter()
-        .map(Board::export)
+        .map(Dashboard::export)
         .collect();
     Ok(Json(json!({"schemaVersion": 1, "dashboards": dashboards})))
 }
@@ -239,8 +234,8 @@ fn export(
     State(app): State<Arc<App>>,
     user: Identity,
     Path(id): Path<i64>,
-) -> Result<Json<board::Export>> {
-    let board = Board::visible(&*app.read()?, id, user.id)?;
+) -> Result<Json<Export>> {
+    let board = dashboards::visible(&*app.read()?, id, user.id)?;
     Ok(Json(board.export()))
 }
 
@@ -274,13 +269,13 @@ fn show(
 ) -> Result<Json<Detail>> {
     let project = open_project(&app, &query, &user)?;
     let db = app.read()?;
-    let board = Board::visible(&db, id, user.id)?;
+    let board = dashboards::visible(&db, id, user.id)?;
     let starred = match project {
-        Some(project) => starred_widgets(&db, &project, id)?,
+        Some(project) => starred_dashboard_widgets::of_dashboard(&db, id, &project.id)?,
         None => HashSet::new(),
     };
     Ok(Json(Detail {
-        applied_project_ids: board.projects(&db)?,
+        applied_project_ids: stored::projects(&db, board.id)?,
         id,
         organization_id: board.organization,
         name: board.name,
@@ -298,16 +293,6 @@ fn show(
             })
             .collect(),
     }))
-}
-
-fn starred_widgets(db: &Connection, project: &Project, dashboard: i64) -> Result<HashSet<String>> {
-    let starred = db
-        .prepare(
-            "SELECT widget_id FROM starred_dashboard_widgets WHERE dashboard_id=? AND project_id=?",
-        )?
-        .query_map(params![dashboard, project.id], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(starred)
 }
 
 #[derive(Default, Deserialize)]
@@ -346,8 +331,8 @@ fn create(
             None => Definition::new(vec![]),
         },
     };
-    let board = draft.create(&tx, Some(user.id))?;
-    board.apply(&tx, user.id, &destination.projects)?;
+    let board = dashboards::create(&tx, draft, Some(user.id))?;
+    dashboards::apply(&tx, &board, user.id, &destination.projects)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(board.summary())))
 }
@@ -368,9 +353,9 @@ fn update(
 ) -> Result<Json<Summary>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let mut board = Board::editable(&tx, id, user.id)?;
+    let mut board = dashboards::editable(&tx, id, user.id)?;
     if let Some(name) = input.name {
-        board.rename(&tx, &name)?;
+        dashboards::rename(&tx, &mut board, &name)?;
     }
     if let Some(description) = input.description {
         board.description = description;
@@ -378,7 +363,7 @@ fn update(
     if let Some(definition) = input.definition {
         board.definition = Definition::read(definition)?;
     }
-    board.save(&tx)?;
+    dashboards::save(&tx, &mut board)?;
     tx.commit()?;
     Ok(Json(board.summary()))
 }
@@ -386,10 +371,8 @@ fn update(
 /// Deleting what is gone, or what the user cannot see, is not an error.
 fn remove(State(app): State<Arc<App>>, user: Identity, Path(id): Path<i64>) -> Result<Json<Value>> {
     let db = app.db()?;
-    match Board::editable(&db, id, user.id) {
-        Ok(_) => {
-            db.execute("DELETE FROM dashboards WHERE id=?", [id])?;
-        }
+    match dashboards::editable(&db, id, user.id) {
+        Ok(_) => stored::delete(&db, id)?,
         Err(missing) if missing.status() == 404 => {}
         Err(refused) => return Err(refused),
     }
@@ -412,7 +395,8 @@ fn apply(
     let projects: Vec<_> = input.project_ids.iter().map(Uuid::to_string).collect();
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    Board::editable(&tx, id, user.id)?.apply_only(&tx, user.id, &projects)?;
+    let board = dashboards::editable(&tx, id, user.id)?;
+    dashboards::apply_only(&tx, &board, user.id, &projects)?;
     tx.commit()?;
     Ok(Json(json!({"applied": true})))
 }
@@ -426,7 +410,8 @@ fn withdraw(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    Board::visible(&tx, id, user.id)?.withdraw(&tx, user.id, &project.to_string())?;
+    let board = dashboards::visible(&tx, id, user.id)?;
+    dashboards::withdraw(&tx, &board, user.id, &project.to_string())?;
     tx.commit()?;
     Ok(Json(json!({"removed": true})))
 }
@@ -447,7 +432,7 @@ fn copy(
 ) -> Result<(StatusCode, Json<Summary>)> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let source = Board::visible(&tx, id, user.id)?;
+    let source = dashboards::visible(&tx, id, user.id)?;
     let organization = input.organization_id.unwrap_or(source.organization);
     check_writer(&tx, organization, user.id, no_organization)?;
     let name = match input.name.trim() {
@@ -461,13 +446,13 @@ fn copy(
         template_key: source.template_key,
         definition: source.definition,
     };
-    let board = draft.create(&tx, Some(user.id))?;
+    let board = dashboards::create(&tx, draft, Some(user.id))?;
     let projects: Vec<_> = input
         .apply_to_project_ids
         .iter()
         .map(Uuid::to_string)
         .collect();
-    board.apply(&tx, user.id, &projects)?;
+    dashboards::apply(&tx, &board, user.id, &projects)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(board.summary())))
 }

@@ -19,7 +19,6 @@ use crate::{
     Connection, Row,
     app::App,
     controllers::{
-        dashboards,
         members::{self, OrgRole},
     },
     db::peers::changed,
@@ -246,7 +245,7 @@ pub fn insert(
         ],
     )?;
     changed(db, "project_cache_changed", &id)?;
-    dashboards::populate(db, organization, creator, &id, name, framework.name())?;
+    templates::populate(db, organization, creator, &id, name, framework.name())?;
     Ok(id)
 }
 

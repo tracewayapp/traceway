@@ -7,12 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{
-    access::{Destination, no_dashboard},
-    board::{Board, Draft, Summary, check_name, free_name, named},
-    definition::{Definition, Widget, check_version},
-    open_project,
-};
+use super::open_project;
 use crate::{
     Connection,
     app::App,
@@ -21,6 +16,15 @@ use crate::{
     middleware::{
         auth::Identity,
         extract::{Body, Query},
+    },
+    models::dashboard::{Dashboard, Definition, Draft, Summary, Widget},
+    repositories::transactional,
+    services::dashboards::{
+        self,
+        access::{Destination, no_dashboard},
+        check_name,
+        definition::check_version,
+        free_name, named,
     },
 };
 
@@ -123,7 +127,7 @@ pub fn import(
             }
             None => add(&tx, user.id, draft)?,
         };
-        board.apply(&tx, user.id, &destination.projects)?;
+        dashboards::apply(&tx, &board, user.id, &destination.projects)?;
         dashboards.push(board.summary());
     }
     tx.commit()?;
@@ -158,15 +162,15 @@ impl Document {
     }
 }
 
-fn replace(db: &Connection, id: i64, draft: Draft) -> Result<Board> {
-    let mut board = Board::find(db, id)?.ok_or_else(no_dashboard)?;
+fn replace(db: &Connection, id: i64, draft: Draft) -> Result<Dashboard> {
+    let mut board = transactional::dashboards::find(db, id)?.ok_or_else(no_dashboard)?;
     board.description = draft.description;
     board.definition = draft.definition;
-    board.save(db)?;
+    dashboards::save(db, &mut board)?;
     Ok(board)
 }
 
-fn add(db: &Connection, user: i64, mut draft: Draft) -> Result<Board> {
+fn add(db: &Connection, user: i64, mut draft: Draft) -> Result<Dashboard> {
     draft.name =
         free_name(db, draft.organization, &draft.name, " (imported)")?.ok_or_else(|| {
             validation(&format!(
@@ -174,5 +178,5 @@ fn add(db: &Connection, user: i64, mut draft: Draft) -> Result<Board> {
                 draft.name
             ))
         })?;
-    draft.create(db, Some(user))
+    dashboards::create(db, draft, Some(user))
 }

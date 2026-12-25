@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Connection, Row,
-    controllers::dashboards::{Definition, Widget},
+    models::dashboard::{Definition, Widget},
     json::canonical,
 };
 

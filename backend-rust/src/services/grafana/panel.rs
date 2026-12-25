@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use super::{MAX_QUERY, fallback, tempo, text, variables::Variables};
 use crate::{
-    controllers::dashboards::definition::Widget,
     error::Result,
+    models::dashboard::Widget,
     query::{validate_logql_widget, validate_widget},
 };
 

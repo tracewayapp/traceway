@@ -12,7 +12,7 @@ use anyhow::Context;
 use rusqlite::params;
 
 use crate::{
-    Connection, app::App, controllers::dashboards::Definition, json::canonical, monitoring,
+    Connection, app::App, json::canonical, models::dashboard::Definition, monitoring,
     time::now, unwind::connection,
 };
 

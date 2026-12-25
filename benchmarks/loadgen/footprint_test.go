@@ -307,6 +307,8 @@ func TestLoadLimitsRefusesMistakes(t *testing.T) {
 	misspelled := maps.Clone(complete)
 	delete(misspelled, "idle_memory_mb")
 	incomplete := maps.Clone(misspelled)
+	negative := maps.Clone(complete)
+	negative["idle_memory_mb"] = footprintLimit{Measured: 2, Limit: -3}
 	misspelled["idel_memory_mb"] = footprintLimit{Measured: 2, Limit: 3}
 	cases := map[string]struct {
 		content any
@@ -316,6 +318,7 @@ func TestLoadLimitsRefusesMistakes(t *testing.T) {
 		"other build":   {map[string]any{"duckdb": complete}, "no limits for the sqlite build"},
 		"misspelled":    {map[string]any{"sqlite": misspelled}, "idel_memory_mb, which is not a value"},
 		"missing":       {map[string]any{"sqlite": incomplete}, "no entry for idle_memory_mb"},
+		"negative":      {map[string]any{"sqlite": negative}, "idle_memory_mb has a negative limit"},
 	}
 	for name, c := range cases {
 		if _, err := loadLimits(write(t, c.content), "sqlite"); err == nil || !strings.Contains(err.Error(), c.want) {

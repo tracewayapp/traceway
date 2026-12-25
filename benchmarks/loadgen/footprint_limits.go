@@ -54,6 +54,10 @@ func loadLimits(path, build string) (map[string]footprintLimit, error) {
 		if _, ok := footprintValues[key]; !ok {
 			return nil, fmt.Errorf("%s: %s has %s, which is not a value of the run", path, build, key)
 		}
+		// checkLimits takes anything below zero for an entry without a limit.
+		if limits[key].Limit < 0 {
+			return nil, fmt.Errorf("%s: %s: %s has a negative limit", path, build, key)
+		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(footprintValues)) {
 		if _, ok := limits[key]; !ok {

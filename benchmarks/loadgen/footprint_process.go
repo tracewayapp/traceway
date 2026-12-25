@@ -96,18 +96,21 @@ func startBackend(binary, dir, logPath string, env []string, diskUse func() int6
 func (p *backendProcess) sample() {
 	tick := time.NewTicker(sampleEvery)
 	defer tick.Stop()
-	path := fmt.Sprintf("/proc/%d/status", p.cmd.Process.Pid)
 	for {
-		// A process that is exiting has no memory lines any more.
-		if status, err := os.ReadFile(path); err == nil {
-			if use, err := parseProcStatus(status); err == nil {
-				p.record(use, p.diskUse())
-			}
-		}
+		p.sampleOnce()
 		select {
 		case <-p.exited:
 			return
 		case <-tick.C:
+		}
+	}
+}
+
+func (p *backendProcess) sampleOnce() {
+	// A process that is exiting has no memory lines any more.
+	if status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", p.cmd.Process.Pid)); err == nil {
+		if use, err := parseProcStatus(status); err == nil {
+			p.record(use, p.diskUse())
 		}
 	}
 }

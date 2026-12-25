@@ -35,9 +35,10 @@ const (
 	footprintReadWindow  = 4 * 24 * time.Hour
 	footprintReadRounds  = 5
 	footprintReadClients = 4
-	// The first rows of each load, which fill the write-ahead log of the measured
-	// restart. Together they stay below the 16 MB at which DuckDB empties the log.
-	footprintFirstRows = 8_000
+	// The first rows of each load, which the replay is measured on. Their log is
+	// 12 MB on DuckDB, which empties it at 16 MB.
+	footprintFirstRows   = 8_000
+	footprintFirstLogMin = 8 * 1024 * 1024
 
 	footprintStartTimeout = time.Minute
 	footprintPassTimeout  = 6 * time.Minute
@@ -58,7 +59,7 @@ var footprintMemorySettings = map[string]string{
 // footprintValues is what a run measures, by its name in limits.json.
 var footprintValues = map[string]struct{ label, unit string }{
 	"idle_memory_mb":                          {"Idle memory, empty database", "MB"},
-	"restart_peak_memory_mb":                  {"Peak memory after a restart", "MB"},
+	"replay_peak_memory_mb":                   {"Peak memory of a restart that replays the first rows", "MB"},
 	"ingest_peak_memory_mb":                   {"Peak memory during ingest", "MB"},
 	"ingest_peak_disk_mb":                     {"Peak disk use during ingest", "MB"},
 	"reads_peak_memory_mb":                    {"Peak memory during dashboard reads", "MB"},
@@ -273,16 +274,19 @@ func (r *footprintRun) measure(ctx context.Context, fixed, defaults, expiring ma
 		return fmt.Errorf("register: %w", err)
 	}
 	// A restart replays the write-ahead log. After a large ingest the size of that
-	// log and the layout of the tables are chance, which on DuckDB moves the peak
-	// between 16 and 250 MB. So the restart with a limit comes before it, where the
-	// log and the database are the same in every run.
+	// log and the layout of the tables are chance: on DuckDB the peak was anywhere
+	// from 23 to 143 MB. So the replay is measured before it, where the log holds
+	// the same rows in every run.
 	if err := r.stage("First rows", func() error { return r.ingestFirst(ctx) }); err != nil {
 		return err
 	}
-	if err := r.stage("Restart on the log of the first rows", func() error { return r.restart(ctx, fixed) }); err != nil {
+	if size := r.telemetryLog(); size < footprintFirstLogMin {
+		return fmt.Errorf("the write-ahead log holds %.1f MB after the first rows, so the restart has too little to replay: the store emptied it, or footprintFirstRows is too small", megabytes(size))
+	}
+	if err := r.stage("Restart that replays the first rows", func() error { return r.restart(ctx, fixed) }); err != nil {
 		return err
 	}
-	r.add("restart_peak_memory_mb", r.lastStage().PeakAnonMB)
+	r.add("replay_peak_memory_mb", r.lastStage().PeakAnonMB)
 
 	if err := r.stage("Ingest", func() error { return r.ingest(ctx) }); err != nil {
 		return err
@@ -345,6 +349,8 @@ func (r *footprintRun) stage(name string, work func() error) error {
 	if err := work(); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
+	// A restart can be over before the sampler has seen its peak.
+	r.backend.sampleOnce()
 	peak, peakDisk := r.backend.peakUse()
 	r.stages = append(r.stages, footprintStage{
 		Name:        name,
@@ -441,13 +447,14 @@ func (r *footprintRun) register(ctx context.Context) error {
 	return nil
 }
 
-// ingestFirst uses one client, so that the log holds the rows in the same order in
-// every run.
+// ingestFirst sends rows that expire, because an instance stores its oldest rows
+// first. It uses one client, so that the batches arrive in the same order in every
+// run.
 func (r *footprintRun) ingestFirst(ctx context.Context) error {
-	now := time.Now().UTC()
+	at := time.Now().UTC().Add(-footprintExpiredAge)
 	for _, load := range footprintLoads {
 		load.clients = 1
-		if err := sendRows(ctx, r.client, r.cfg, load, footprintFirstRows, now); err != nil {
+		if err := sendRows(ctx, r.client, r.cfg, load, footprintFirstRows, at); err != nil {
 			return err
 		}
 	}
@@ -459,10 +466,10 @@ func (r *footprintRun) ingest(ctx context.Context) error {
 	now := time.Now().UTC()
 	for _, load := range footprintLoads {
 		expired := int(float64(load.rows) * footprintExpiredPart)
-		if err := sendRows(ctx, r.client, r.cfg, load, expired, now.Add(-footprintExpiredAge)); err != nil {
+		if err := sendRows(ctx, r.client, r.cfg, load, expired-footprintFirstRows, now.Add(-footprintExpiredAge)); err != nil {
 			return err
 		}
-		if err := sendRows(ctx, r.client, r.cfg, load, load.rows-expired-footprintFirstRows, now); err != nil {
+		if err := sendRows(ctx, r.client, r.cfg, load, load.rows-expired, now); err != nil {
 			return err
 		}
 	}
@@ -602,6 +609,18 @@ func (r *footprintRun) telemetryDisk() int64 {
 		}
 		return nil
 	})
+	return total
+}
+
+func (r *footprintRun) telemetryLog() int64 {
+	var total int64
+	// traceway_telemetry.db-wal or traceway_telemetry.duckdb.wal
+	logs, _ := filepath.Glob(filepath.Join(r.dir, "traceway_telemetry*wal"))
+	for _, path := range logs {
+		if info, err := os.Stat(path); err == nil {
+			total += info.Size()
+		}
+	}
 	return total
 }
 

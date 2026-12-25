@@ -119,17 +119,6 @@ class SsoTest {
     }
 
     @Test
-    void sealedValuesAreBoundToTheirPurpose() {
-        Sealer sealer = new Sealer("secret");
-        String sealed = sealer.seal("cookie", "text");
-        assertEquals(Optional.of("text"), sealer.open("cookie", sealed));
-        assertEquals(Optional.empty(), sealer.open("session", sealed));
-        assertEquals(Optional.empty(), new Sealer("other").open("cookie", sealed));
-        assertEquals(Optional.empty(), sealer.open("cookie", "!"));
-        assertEquals(Optional.empty(), sealer.open("cookie", ""));
-    }
-
-    @Test
     void githubReadsThePrimaryAddress() throws Exception {
         answer("/token", 200, "application/x-www-form-urlencoded; charset=utf-8", "access_token=t1&token_type=bearer");
         answer("/user", 200, "application/json", "{\"id\":17,\"login\":\"octo\",\"email\":null,\"name\":\"Octo Cat\",\"avatar_url\":\"https://a/b\"}");

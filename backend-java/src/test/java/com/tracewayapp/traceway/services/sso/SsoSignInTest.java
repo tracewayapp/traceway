@@ -82,9 +82,10 @@ class SsoSignInTest {
     @Test
     void aStateIsExpectedOnce() throws Exception {
         SsoSessions sessions = server(Map.of()).get(SsoSessions.class);
-        String cookie = sessions.remember(sessions.remember("", "github", "one"), "google", "two");
+        String cookie = sessions.remember(sessions.remember("", "github", "https://a.example/?state=one"),
+                "google", "https://b.example/login?client_id=a&state=two%3D%3D");
         assertEquals(Optional.empty(), sessions.take(cookie, "oidc"));
-        assertEquals(Optional.of("two"), sessions.take(cookie, "google"));
+        assertEquals(Optional.of("two=="), sessions.take(cookie, "google"));
         assertTrue(sessions.take(cookie, "github").isEmpty(), "the session is over");
     }
 }

@@ -1,65 +1,98 @@
 package com.tracewayapp.traceway.services.sso;
 
 import com.tracewayapp.traceway.util.AuthTokens;
-import java.nio.ByteBuffer;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Optional;
 import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.Mac;
+import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/** Encrypts and authenticates short texts with AES-256-GCM, each bound to the purpose it was sealed for. */
+/**
+ * Encrypts and signs short values as the Go server's {@code gorilla/securecookie} does, so that either server opens what the
+ * other one sealed: {@code base64(time|base64(iv, AES-256-CTR)|HMAC-SHA256)}.
+ */
 final class Sealer {
-    private static final int NONCE_BYTES = 12;
-    private static final int TAG_BITS = 128;
+    private static final int IV_BYTES = 16;
+    private static final int MAC_BYTES = 32;
+    private static final Duration LIFETIME = Duration.ofDays(30);
 
-    private final SecretKeySpec key;
+    private final String name;
+    private final SecretKeySpec signing;
+    private final SecretKeySpec encryption;
 
-    Sealer(String secret) {
+    /** @param name what the values are for; those of another name are refused */
+    Sealer(String name, String secret) {
+        this.name = name;
+        this.signing = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest((secret + ":oauth-session-encryption").getBytes(StandardCharsets.UTF_8));
-            this.key = new SecretKeySpec(digest, "AES");
+            this.encryption = new SecretKeySpec(MessageDigest.getInstance("SHA-256")
+                    .digest((secret + ":oauth-session-encryption").getBytes(StandardCharsets.UTF_8)), "AES");
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
     }
 
-    String seal(String purpose, String text) {
-        byte[] nonce = AuthTokens.randomBytes(NONCE_BYTES);
-        try {
-            byte[] sealed = cipher(Cipher.ENCRYPT_MODE, nonce, purpose).doFinal(text.getBytes(StandardCharsets.UTF_8));
-            return Base64.getUrlEncoder().withoutPadding()
-                    .encodeToString(ByteBuffer.allocate(nonce.length + sealed.length).put(nonce).put(sealed).array());
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(e);
-        }
+    String seal(byte[] value, Instant now) {
+        byte[] iv = AuthTokens.randomBytes(IV_BYTES);
+        ByteArrayOutputStream encrypted = new ByteArrayOutputStream();
+        encrypted.writeBytes(iv);
+        encrypted.writeBytes(crypt(Cipher.ENCRYPT_MODE, iv, value));
+        String signed = now.getEpochSecond() + "|" + Base64.getUrlEncoder().encodeToString(encrypted.toByteArray());
+        ByteArrayOutputStream sealed = new ByteArrayOutputStream();
+        sealed.writeBytes((signed + "|").getBytes(StandardCharsets.US_ASCII));
+        sealed.writeBytes(mac(signed));
+        return Base64.getUrlEncoder().encodeToString(sealed.toByteArray());
     }
 
-    /** Empty when the value was not sealed by this key for this purpose. */
-    Optional<String> open(String purpose, String value) {
+    /** Empty when the value was not sealed with this secret for this name, or long ago. */
+    Optional<byte[]> open(String value, Instant now) {
         try {
-            ByteBuffer in = ByteBuffer.wrap(Base64.getUrlDecoder().decode(value));
-            if (in.remaining() <= NONCE_BYTES) {
+            byte[] sealed = Base64.getUrlDecoder().decode(value);
+            int end = sealed.length - MAC_BYTES - 1;
+            if (end < 0) {
                 return Optional.empty();
             }
-            byte[] nonce = new byte[NONCE_BYTES];
-            in.get(nonce);
-            byte[] sealed = new byte[in.remaining()];
-            in.get(sealed);
-            return Optional.of(new String(cipher(Cipher.DECRYPT_MODE, nonce, purpose).doFinal(sealed), StandardCharsets.UTF_8));
-        } catch (IllegalArgumentException | GeneralSecurityException e) {
+            String signed = new String(sealed, 0, end, StandardCharsets.ISO_8859_1);
+            if (sealed[end] != '|' || !MessageDigest.isEqual(mac(signed), Arrays.copyOfRange(sealed, end + 1, sealed.length))) {
+                return Optional.empty();
+            }
+            int bar = signed.indexOf('|');
+            byte[] encrypted = Base64.getUrlDecoder().decode(signed.substring(bar + 1));
+            if (Long.parseLong(signed.substring(0, bar)) < now.minus(LIFETIME).getEpochSecond()) {
+                return Optional.empty();
+            }
+            return Optional.of(crypt(Cipher.DECRYPT_MODE, Arrays.copyOf(encrypted, IV_BYTES),
+                    Arrays.copyOfRange(encrypted, IV_BYTES, encrypted.length)));
+        } catch (IllegalArgumentException e) {
             return Optional.empty();
         }
     }
 
-    private Cipher cipher(int mode, byte[] nonce, String purpose) throws GeneralSecurityException {
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(mode, key, new GCMParameterSpec(TAG_BITS, nonce));
-        cipher.updateAAD(purpose.getBytes(StandardCharsets.UTF_8));
-        return cipher;
+    private byte[] mac(String signed) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(signing);
+            return mac.doFinal((name + "|" + signed).getBytes(StandardCharsets.ISO_8859_1));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private byte[] crypt(int mode, byte[] iv, byte[] value) {
+        try {
+            Cipher cipher = Cipher.getInstance("AES/CTR/NoPadding");
+            cipher.init(mode, encryption, new IvParameterSpec(iv));
+            return cipher.doFinal(value);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

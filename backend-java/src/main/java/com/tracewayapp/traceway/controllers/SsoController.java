@@ -34,7 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/auth")
 class SsoController {
-    private static final String SESSION_COOKIE = "_gothic_session";
+    private static final String SESSION_COOKIE = SsoService.SESSION_COOKIE;
 
     private final SsoService ssoService;
     private final boolean secureCookie;

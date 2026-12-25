@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Signing in through GitHub, Google or an OpenID Connect provider. */
 @Service
 public class SsoService {
+    public static final String SESSION_COOKIE = SsoSessions.COOKIE;
     /** How long a person may take at the provider. */
     public static final Duration SESSION_LIFETIME = SsoSessions.LIFETIME;
     private static final int STATE_BYTES = 64;
@@ -78,7 +79,8 @@ public class SsoService {
     public Started start(String providerName, String state, String session) {
         SsoProvider provider = providers.find(providerName).orElseThrow(() -> ApiException.badRequest("Unknown OAuth provider"));
         String expected = state.isEmpty() ? Base64.getUrlEncoder().encodeToString(AuthTokens.randomBytes(STATE_BYTES)) : state;
-        return new Started(provider.authorizationUrl(expected), sessions.remember(session, provider.name(), expected));
+        String address = provider.authorizationUrl(expected);
+        return new Started(address, sessions.remember(session, provider.name(), address));
     }
 
     /** @param answer the parameters the provider sent the browser back with */

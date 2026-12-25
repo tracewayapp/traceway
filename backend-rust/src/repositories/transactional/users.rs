@@ -29,8 +29,16 @@ pub fn exists(db: &Connection, email: &str) -> Result<bool> {
         .exists([email])
 }
 
-pub fn email(db: &Connection, id: i64) -> Result<String> {
+pub fn email(db: &Connection, id: i64) -> Result<Option<String>> {
     db.query_row("SELECT email FROM users WHERE id=?", [id], |row| row.get(0))
+        .optional()
+}
+
+/// The name and the email of a user who is known to exist.
+pub fn name_and_email(db: &Connection, id: i64) -> Result<(String, String)> {
+    db.query_row("SELECT name,email FROM users WHERE id=?", [id], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })
 }
 
 /// The email and the name of a user.

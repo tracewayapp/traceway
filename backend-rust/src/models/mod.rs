@@ -18,6 +18,7 @@ pub mod invitation;
 pub mod issue;
 pub mod metric;
 pub mod name;
+pub mod oauth;
 pub mod oncall_page;
 pub mod oncall_schedule;
 pub mod organization;

@@ -28,7 +28,7 @@ public final class ResourceFiles {
         }
     }
 
-    /** The bytes of a classpath resource; null when there is none, or a directory, which a class loader reads as an empty file. */
+    /** The bytes of a classpath resource; null for none, and for a directory, which a class loader reads as an empty file. */
     public static byte @Nullable [] read(String path) {
         Resource resource = new ClassPathResource(path, ResourceFiles.class.getClassLoader());
         try {

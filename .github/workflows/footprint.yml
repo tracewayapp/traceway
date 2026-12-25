@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   footprint:
-    name: Memory and disk (${{ matrix.build }}, run ${{ matrix.run }})
+    name: Memory and disk (${{ matrix.build }})
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -37,9 +37,6 @@ jobs:
       # One build over its limit must not hide the other build's numbers.
       fail-fast: false
       matrix:
-        # TEMPORARY: five runs per build, to set the limits from GitHub runners.
-        build: [sqlite, duckdb]
-        run: [1, 2, 3, 4, 5]
         # The build flags mirror Dockerfile.sqlite and Dockerfile.duckdb.
         include:
           - build: sqlite
@@ -100,6 +97,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: footprint-${{ matrix.build }}-${{ matrix.run }}
+          name: footprint-${{ matrix.build }}
           path: ${{ runner.temp }}/footprint-${{ matrix.build }}.json
           if-no-files-found: ignore

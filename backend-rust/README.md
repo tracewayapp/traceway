@@ -198,7 +198,7 @@ The tests stop each process before switching binaries. They return to Go, ingest
 
 `tests/pgch.sh` runs `tests/crash.py` against two Rust replicas and, with a Go peer, both mixed pairs. It kills one server with SIGKILL while a PostgreSQL trigger blocks an insert before commit. The survivor must accept a retry without duplicating the row, take over the dead replica's SLO shards after expiry and compute availability from its committed telemetry. A replacement must restore the 32/32 split. The database processes stay up throughout.
 
-With a Go peer it also runs `Mixed` in `tests/sso.py`: an SSO sign-in started on one server is finished on the other, in both directions, with both running and after a switch in place. A pending sign-in is stored in Go's format (`src/sso/pending.rs`), so `JWT_SECRET` and `OAUTH_SESSION_SECRET` must be the same on both.
+With a Go peer it also runs `Mixed` in `tests/sso.py`: an SSO sign-in started on one server is finished on the other, in both directions, with both running and after a switch in place. A pending sign-in is stored in Go's format (`src/services/sso/pending.rs`), so `JWT_SECRET` and `OAUTH_SESSION_SECRET` must be the same on both.
 
 The default test waits for a survivor heartbeat, then ages only the dead owner's heartbeat and leases. Use this command with the unpacked package to wait for the full five-minute lease. Both modes accelerate stale worker cleanup after takeover.
 

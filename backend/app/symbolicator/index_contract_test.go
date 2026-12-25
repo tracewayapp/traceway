@@ -46,7 +46,7 @@ func buildIndex(path string) ([]byte, error) {
 
 // The Go and Rust servers share one bucket, so an index either of them wrote has
 // to be the index the other would have written. backend-rust checks the same list
-// (src/symbols.rs, index_tests).
+// (src/symbols/mod.rs, index_tests).
 func TestIndexesMatchTheContract(t *testing.T) {
 	raw, err := os.ReadFile(contract)
 	if err != nil {

@@ -50,7 +50,7 @@ func TestPolledRuleConcurrentInstancesPostgres(t *testing.T) {
 		sent := make([]bool, 8)
 		for i := range sent {
 			wg.Go(func() {
-				sent[i] = dispatchPolled(context.Background(), rule, Message{Subject: "s"}, "")
+				sent[i], _ = dispatchPolled(context.Background(), rule, Message{Subject: "s"}, "")
 			})
 		}
 		wg.Wait()

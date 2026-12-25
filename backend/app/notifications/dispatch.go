@@ -1,6 +1,7 @@
 package notifications
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -90,9 +91,10 @@ func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, msg
 // if no instance has sent it within the rule's cooldown: every instance
 // evaluates every polled rule, and the in-memory cooldown is per instance.
 // token is empty for a rule that sends one notification per evaluation, since
-// two instances can name different subjects for the same alert.
-func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChannel, msg Message, token string) bool {
-	msg = prepareRuleMessage(rule, msg)
+// two instances can name different subjects for the same alert. outdated
+// reports that the rule's condition was edited since the evaluation: the edit
+// reset the rule's state, so the caller must not touch it.
+func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChannel, msg Message, token string) (sent bool, outdated bool) {
 	var delivery transactionalRuleDelivery
 	var sentElsewhere *models.NotificationCooldown
 
@@ -101,9 +103,10 @@ func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChanne
 		if err != nil {
 			return false, err
 		}
-		// An edit made since the evaluation resets the cooldown, which an alert
-		// for the old condition must not claim.
-		if current == nil || !current.UpdatedAt.Equal(rule.UpdatedAt) {
+		// An edit of the condition resets the cooldown, which an alert for the
+		// old condition must not claim.
+		if current == nil || conditionEdited(rule, current) {
+			outdated = true
 			return false, nil
 		}
 		channel, err := transactional.NotificationChannelRepository.FindById(tx, rule.ChannelId)
@@ -113,7 +116,10 @@ func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChanne
 		if channel == nil {
 			return false, fmt.Errorf("channel %d not found", rule.ChannelId)
 		}
-		cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
+		if !current.Enabled || !channel.Enabled {
+			return false, nil
+		}
+		cooldown := time.Duration(current.CooldownMinutes) * time.Minute
 		claimed, err := transactional.NotificationCooldownRepository.Claim(tx, rule.Id, token, cooldown, time.Now().UTC())
 		if err != nil {
 			return false, err
@@ -122,26 +128,35 @@ func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChanne
 			sentElsewhere, err = transactional.NotificationCooldownRepository.FindLatest(tx, rule.Id)
 			return false, err
 		}
-		// The channel may have been edited since the rules were read.
-		withChannel := *rule
-		withChannel.ChannelName, withChannel.ChannelType = channel.Name, channel.ChannelType
-		delivery.rule = &withChannel
-		return true, delivery.persist(tx, channel, msg)
+		// The rule's name and severity and the channel may have been edited
+		// since the rules were read.
+		latest := *rule
+		latest.Name, latest.Severity = current.Name, current.Severity
+		latest.ChannelName, latest.ChannelType = channel.Name, channel.ChannelType
+		delivery.rule = &latest
+		return true, delivery.persist(tx, channel, prepareRuleMessage(&latest, msg))
 	})
 	if err != nil {
-		recordFiredNotification(rule, msg, "failed", err.Error())
+		recordFiredNotification(rule, prepareRuleMessage(rule, msg), "failed", err.Error())
 		traceway.CaptureException(fmt.Errorf("failed to schedule notification (rule=%d, channel=%s): %w", rule.Id, rule.ChannelName, err))
-		return false
+		return false, false
 	}
 	if sentElsewhere != nil {
 		cooldowns.seed(map[int]time.Time{rule.Id: sentElsewhere.LastFiredAt})
 	}
 	if !claimed {
-		return false
+		return false, outdated
 	}
 	cooldowns.recordFire(rule.Id)
 	delivery.afterCommit()
-	return true
+	return true, false
+}
+
+// conditionEdited compares the parts of a rule whose edit resets its state and
+// cooldown. A new name or severity does not make an evaluation wrong.
+func conditionEdited(evaluated *models.NotificationRuleWithChannel, current *models.NotificationRule) bool {
+	return current.RuleType != evaluated.RuleType || current.ChannelId != evaluated.ChannelId ||
+		!bytes.Equal(current.Config, evaluated.Config)
 }
 
 func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) Message {

@@ -14,6 +14,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
 const plainFreshnessRuleConfig = `{"metricName":"radius.freshness","operator":"gt","thresholdValue":600,"aggregation":"last","lookbackMinutes":5}`
@@ -124,7 +125,7 @@ func TestPolledRuleEditedDuringEvaluationKeepsItsCooldown(t *testing.T) {
 	stubPolledEvaluator(t, "error_rate_threshold", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {
 		evaluations++
 		if evaluations == 1 {
-			if _, err := db.DB.Exec("UPDATE notification_rules SET updated_at = ? WHERE id = ?", time.Now().UTC().Add(time.Second), fixture.Rule.Id); err != nil {
+			if _, err := db.DB.Exec("UPDATE notification_rules SET config = ? WHERE id = ?", []byte(`{"thresholdPercent":5}`), fixture.Rule.Id); err != nil {
 				t.Fatal(err)
 			}
 			return &EvalResult{Fired: true, Message: Message{Subject: "old condition"}}, nil
@@ -139,6 +140,75 @@ func TestPolledRuleEditedDuringEvaluationKeepsItsCooldown(t *testing.T) {
 	evaluatePolledRules(context.Background())
 	if got := queuedSubjects(t); !slices.Equal(got, []string{"new condition"}) {
 		t.Fatalf("queued %v, want the alert for the new condition", got)
+	}
+}
+
+// The edit already reset the state of an edited SLO rule. By the time the old
+// alert is dropped, another instance may have fired the rule for the new
+// condition, and that state must stay.
+func TestPolledRuleDroppedAlertKeepsTheStateOfTheEditedRule(t *testing.T) {
+	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1}`, 60)
+	stubPolledEvaluator(t, "slo_burn_rate", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {
+		if _, err := db.DB.Exec("UPDATE notification_rules SET config = ? WHERE id = ?", []byte(`{"sloId":2}`), fixture.Rule.Id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecuteTransaction(func(tx *sql.Tx) (bool, error) {
+			return transactional.NotificationRuleStateRepository.Transition(tx, fixture.Rule.Id, true, time.Now().UTC())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return &EvalResult{Fired: true, Message: Message{Subject: "old condition"}}, nil
+	})
+
+	evaluatePolledRules(context.Background())
+	if got := queuedSubjects(t); len(got) != 0 {
+		t.Fatalf("queued %v for a condition that was edited away, want nothing", got)
+	}
+	if !ruleState(t, fixture.Rule.Id) {
+		t.Fatal("dropping the old alert must not end the firing of the new condition")
+	}
+}
+
+// Some evaluators record what they reported before the alert is sent, so an
+// alert that a rename would drop is never sent again.
+func TestPolledRuleRenamedDuringEvaluationIsStillSent(t *testing.T) {
+	fixture := setupSLORuleDB(t, "metric_release_regression", `{}`, 60)
+	stubPolledEvaluator(t, "metric_release_regression", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {
+		if _, err := db.DB.Exec("UPDATE notification_rules SET name = 'Renamed', updated_at = ? WHERE id = ?", time.Now().UTC().Add(time.Second), fixture.Rule.Id); err != nil {
+			t.Fatal(err)
+		}
+		return &EvalResult{Fired: true, Messages: []Message{{Subject: "regression", DedupToken: "v2"}}}, nil
+	})
+
+	evaluatePolledRules(context.Background())
+	rows := outboxRows(t)
+	if len(rows) != 1 {
+		t.Fatalf("queued %d notifications, want the one for the renamed rule", len(rows))
+	}
+	var msg Message
+	if err := json.Unmarshal(rows[0].Message, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.RuleName != "Renamed" {
+		t.Fatalf("the notification names the rule %q, want its new name", msg.RuleName)
+	}
+}
+
+func TestPolledRuleChannelDisabledDuringEvaluation(t *testing.T) {
+	fixture := setupSLORuleDB(t, "error_rate_threshold", `{}`, 60)
+	stubPolledEvaluator(t, "error_rate_threshold", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {
+		if _, err := db.DB.Exec("UPDATE notification_channels SET enabled = FALSE WHERE id = ?", fixture.Rule.ChannelId); err != nil {
+			t.Fatal(err)
+		}
+		return &EvalResult{Fired: true, Message: Message{Subject: "errors"}}, nil
+	})
+
+	evaluatePolledRules(context.Background())
+	if got := queuedSubjects(t); len(got) != 0 {
+		t.Fatalf("queued %v for a disabled channel, want nothing", got)
+	}
+	if !cooldowns.canFire(fixture.Rule.Id, fixture.Rule.CooldownMinutes) {
+		t.Fatal("an alert that was not sent must not start the cooldown")
 	}
 }
 

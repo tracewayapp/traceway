@@ -10,21 +10,20 @@ use crate::{
 
 /// Whose token has this hash, if it is still good `at` this time.
 pub fn bearer(db: &Connection, hash: &str, at: &str) -> Result<Option<Bearer>> {
-    db.query_row(
+    db.prepare_cached(
         "SELECT p.user_id,u.email,p.id,p.scope,p.last_used_at
              FROM personal_access_tokens p JOIN users u ON u.id=p.user_id
              WHERE p.token_hash=? AND p.revoked=false AND (p.expires_at IS NULL OR p.expires_at>?)",
-        params![hash, at],
-        |row| {
-            Ok(Bearer {
-                user: row.get(0)?,
-                email: row.get(1)?,
-                token: row.get(2)?,
-                scope: row.get(3)?,
-                last_used_at: row.get(4)?,
-            })
-        },
-    )
+    )?
+    .query_row(params![hash, at], |row| {
+        Ok(Bearer {
+            user: row.get(0)?,
+            email: row.get(1)?,
+            token: row.get(2)?,
+            scope: row.get(3)?,
+            last_used_at: row.get(4)?,
+        })
+    })
     .optional()
 }
 

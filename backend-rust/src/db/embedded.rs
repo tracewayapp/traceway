@@ -20,6 +20,9 @@ fn cache_size() -> i32 {
         .unwrap_or(512 * 1024)
 }
 
+/// How many statements of `prepare_cached` a connection keeps. `rusqlite` keeps 16.
+const STATEMENTS: usize = 100;
+
 pub fn telemetry_settings(db: &Connection) -> rusqlite::Result<()> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "cache_size", -cache_size())?;
@@ -43,6 +46,7 @@ pub fn connect(path: &str, telemetry: bool) -> anyhow::Result<Connection> {
     }
     db.execute_batch("PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT (datetime('now')))")?;
+    db.set_prepared_statement_cache_capacity(STATEMENTS);
     monitoring::sql::hook(&db, telemetry);
     monitoring::log(&if telemetry {
         format!(

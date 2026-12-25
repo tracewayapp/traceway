@@ -86,6 +86,55 @@ func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, msg
 	return true
 }
 
+// dispatchPolled commits a polled rule's notification like dispatch, but only
+// if no instance has sent it within the rule's cooldown: every instance
+// evaluates every polled rule, and the in-memory cooldown is per instance.
+// token is empty for a rule that sends one notification per evaluation, since
+// two instances can name different subjects for the same alert.
+func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChannel, msg Message, token string) bool {
+	msg = prepareRuleMessage(rule, msg)
+	delivery := transactionalRuleDelivery{rule: rule}
+	var sentElsewhere *models.NotificationCooldown
+
+	claimed, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
+		current, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id)
+		if err != nil || current == nil {
+			return false, err
+		}
+		channel, err := transactional.NotificationChannelRepository.FindById(tx, rule.ChannelId)
+		if err != nil {
+			return false, err
+		}
+		if channel == nil {
+			return false, fmt.Errorf("channel %d not found", rule.ChannelId)
+		}
+		cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
+		claimed, err := transactional.NotificationCooldownRepository.Claim(tx, rule.Id, token, cooldown, time.Now().UTC())
+		if err != nil {
+			return false, err
+		}
+		if !claimed {
+			sentElsewhere, err = transactional.NotificationCooldownRepository.FindLatest(tx, rule.Id)
+			return false, err
+		}
+		return true, delivery.persist(tx, channel, msg)
+	})
+	if err != nil {
+		recordFiredNotification(rule, msg, "failed", err.Error())
+		traceway.CaptureException(fmt.Errorf("failed to schedule notification (rule=%d, channel=%s): %w", rule.Id, rule.ChannelName, err))
+		return false
+	}
+	if sentElsewhere != nil {
+		cooldowns.seed(map[int]time.Time{rule.Id: sentElsewhere.LastFiredAt})
+	}
+	if !claimed {
+		return false
+	}
+	cooldowns.recordFire(rule.Id)
+	delivery.afterCommit()
+	return true
+}
+
 func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) Message {
 	msg.RuleType = rule.RuleType
 	msg.RuleName = rule.Name

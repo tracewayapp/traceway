@@ -77,6 +77,7 @@ func Init(driver lit.Driver) {
 	lit.RegisterModel[SLOFreshness](driver)
 	lit.RegisterModel[NotificationRuleState](driver)
 	lit.RegisterModel[NotificationRuleFiring](driver)
+	lit.RegisterModel[NotificationCooldown](driver)
 	lit.RegisterModel[CheckRun](driver)
 	lit.RegisterModel[CheckRunHealthCounts](driver)
 	lit.RegisterModel[CheckIncident](driver)

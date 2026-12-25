@@ -130,9 +130,9 @@ func evaluatePolledRules(ctx context.Context) {
 		if result.Fired {
 			if len(result.Messages) > 0 {
 				for _, msg := range result.Messages {
-					dispatch(ctx, rule, msg)
+					dispatchPolled(ctx, rule, msg, msg.DedupToken)
 				}
-			} else if !dispatch(ctx, rule, result.Message) && statefulRuleTypes[rule.RuleType] {
+			} else if !dispatchPolled(ctx, rule, result.Message, "") && statefulRuleTypes[rule.RuleType] {
 				rollBackRuleState(ctx, rule.Id)
 			}
 		}

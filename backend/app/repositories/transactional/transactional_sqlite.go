@@ -18,6 +18,7 @@ var (
 	InvitationRepository             = sqliterepo.InvitationRepository
 	MetricRegistryRepository         = sqliterepo.MetricRegistryRepository
 	NotificationChannelRepository    = sqliterepo.NotificationChannelRepository
+	NotificationCooldownRepository   = sqliterepo.NotificationCooldownRepository
 	NotificationRuleFiringRepository = sqliterepo.NotificationRuleFiringRepository
 	NotificationRuleRepository       = sqliterepo.NotificationRuleRepository
 	NotificationRuleStateRepository  = sqliterepo.NotificationRuleStateRepository

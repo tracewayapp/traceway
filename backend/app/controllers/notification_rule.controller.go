@@ -275,6 +275,10 @@ func (ctrl *notificationRuleController) Update(ctx *gin.Context) {
 			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to reset notification rule state: %w", err))
 			return
 		}
+		if err := transactional.NotificationCooldownRepository.DeleteByRule(tx, id); err != nil {
+			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to reset notification rule cooldown: %w", err))
+			return
+		}
 	}
 
 	ctx.JSON(http.StatusOK, existing)

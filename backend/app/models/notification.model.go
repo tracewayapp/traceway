@@ -90,3 +90,13 @@ func (f *NotificationRuleFiring) NotifiedAt() time.Time {
 	}
 	return f.Since
 }
+
+// NotificationCooldown is when a polled rule last sent a notification. It
+// is kept in the main DB because every instance evaluates every polled rule.
+// DedupKey tells apart the notifications one evaluation can send.
+type NotificationCooldown struct {
+	Id          int       `json:"id" lit:"id"`
+	RuleId      int       `json:"ruleId" lit:"rule_id"`
+	DedupKey    string    `json:"dedupKey" lit:"dedup_key"`
+	LastFiredAt time.Time `json:"lastFiredAt" lit:"last_fired_at"`
+}

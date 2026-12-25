@@ -420,11 +420,10 @@ itself allocated. File-backed memory is printed but has no limit: SQLite maps it
 database file, and the kernel can take those pages back. Disk use is the telemetry
 database with its write-ahead log.
 
-SQLite's disk use during ingest depends on the runner: 2.0 to 2.2 GB in three of the
-five runs and 5.2 GB in the other two, because the log is only reused once a
-checkpoint has caught up with it. Without any checkpoint it is about the same 5.2 GB,
-so its limit catches ingest that writes much more, but not checkpoints that stopped
-working.
+SQLite's disk use during ingest depends on the runner: 2.1 to 2.2 GB in two of the ten
+runs and 5.2 to 5.7 GB in the other eight, because the log is only reused once a
+checkpoint has caught up with it. Without any checkpoint it is about as much, so its
+limit catches ingest that writes much more, but not checkpoints that stopped working.
 
 The run also fails when log records are missing, or when retention left clearly more
 or less than the expected tenth of the log records, spans or requests, since its
@@ -449,13 +448,13 @@ For DuckDB, build the backend with the following and pass `--build duckdb`:
 Any other variable is refused: retention deletes old rows and files as soon as the
 backend starts, so the run only ever works on its own temporary folder.
 
-In `limits.json`, `measured` is the highest of five runs on GitHub runners and `limit`,
+In `limits.json`, `measured` is the highest of ten runs on GitHub runners and `limit`,
 1.5 times that, is where the job fails. Take new values from there and not from a local
-run: start the workflow for your branch in the Actions tab five times, each after the
-one before has finished, and read the job summaries. When a change is meant to use
-more, raise both in the same pull request and say why there. When a change makes the
-backend use less, lower them, or the gain can be lost again unnoticed. A value without
-a limit needs a `note` that says why.
+run: start the workflow for your branch in the Actions tab at least five times, each
+after the one before has finished, and read the job summaries. When a change is meant
+to use more, raise both in the same pull request and say why there. When a change makes
+the backend use less, lower them, or the gain can be lost again unnoticed. A value
+without a limit needs a `note` that says why.
 
 The limits belong to exactly this work. Measure all of them again after changing the
 steps, row counts or fixed settings in `loadgen/footprint.go`, the loads in

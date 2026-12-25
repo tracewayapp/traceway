@@ -9,8 +9,7 @@ use axum::{
     routing::{delete, get},
 };
 use chrono::{TimeDelta, Utc};
-use rusqlite::params;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -18,11 +17,16 @@ use crate::{
     app::App,
     error::{Result, err, validation},
     middleware::{
-        auth::{self, Identity, Scope},
+        auth::{self, Identity},
         endpoint::{Role, allow},
         extract::Body,
     },
-    time::{display_date, now, stamp},
+    models::credential::{Connection, PersonalToken, Scope},
+    repositories::transactional::{
+        personal_access_tokens::{self, NewToken},
+        refresh_tokens,
+    },
+    time::{now, stamp},
 };
 
 const MAX_DAYS: i64 = 3650;
@@ -95,21 +99,16 @@ fn create(
     let id = Uuid::new_v4().to_string();
     let created = Utc::now();
     let expires = days.map(|days| stamp(created + TimeDelta::days(days)));
-    app.db()?.execute(
-        "INSERT INTO personal_access_tokens
-            (id,token_hash,prefix,user_id,name,scope,revoked,expires_at,created_at)
-         VALUES(?,?,?,?,?,?,false,?,?)",
-        params![
-            id,
-            auth::hash(&token),
-            prefix,
-            user.id,
-            name,
-            scope,
-            expires,
-            stamp(created)
-        ],
-    )?;
+    let new = NewToken {
+        id: &id,
+        hash: &auth::hash(&token),
+        prefix,
+        user: user.id,
+        name,
+        scope,
+        expires_at: expires.as_deref(),
+    };
+    personal_access_tokens::insert(&*app.db()?, &new, &stamp(created))?;
     let created = json!({
         "id": id,
         "name": name,
@@ -122,38 +121,8 @@ fn create(
     Ok((StatusCode::CREATED, Json(created)))
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Token {
-    id: String,
-    prefix: String,
-    name: String,
-    scope: Scope,
-    last_used_at: Option<String>,
-    expires_at: Option<String>,
-    created_at: String,
-}
-
-fn list(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Vec<Token>>> {
-    let tokens = app
-        .read()?
-        .prepare_cached(
-            "SELECT id,prefix,name,scope,last_used_at,expires_at,created_at
-             FROM personal_access_tokens WHERE user_id=? AND revoked=false
-             ORDER BY created_at DESC",
-        )?
-        .query_map([user.id], |row| {
-            Ok(Token {
-                id: row.get(0)?,
-                prefix: row.get(1)?,
-                name: row.get(2)?,
-                scope: row.get(3)?,
-                last_used_at: row.get::<_, Option<String>>(4)?.map(display_date),
-                expires_at: row.get::<_, Option<String>>(5)?.map(display_date),
-                created_at: display_date(row.get(6)?),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+fn list(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Vec<PersonalToken>>> {
+    let tokens = personal_access_tokens::list(&*app.read()?, user.id)?;
     Ok(Json(tokens))
 }
 
@@ -162,47 +131,14 @@ fn revoke(
     user: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
-    let revoked = app.db()?.execute(
-        "UPDATE personal_access_tokens SET revoked=true WHERE user_id=? AND id=? AND revoked=false",
-        params![user.id, id],
-    )?;
-    if revoked == 0 {
+    if !personal_access_tokens::revoke(&*app.db()?, user.id, &id)? {
         return Err(err(404, "not_found"));
     }
     Ok(Json(json!({"status": "revoked"})))
 }
 
-/// A program that can still refresh its access.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Connection {
-    /// The family of its refresh tokens.
-    id: String,
-    client_id: String,
-    client_name: String,
-    scope: Scope,
-    last_active_at: String,
-}
-
 fn connections(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Vec<Connection>>> {
-    let mut connections = app
-        .read()?
-        .prepare_cached(
-            "SELECT rt.family_id,rt.client_id,COALESCE(oc.name,''),rt.scope,rt.created_at
-             FROM refresh_tokens rt LEFT JOIN oauth_clients oc ON oc.id=rt.client_id
-             WHERE rt.user_id=? AND rt.revoked=false AND rt.used=false AND rt.expires_at>?
-             ORDER BY rt.created_at DESC",
-        )?
-        .query_map(params![user.id, now()], |row| {
-            Ok(Connection {
-                id: row.get(0)?,
-                client_id: row.get(1)?,
-                client_name: row.get(2)?,
-                scope: row.get(3)?,
-                last_active_at: display_date(row.get(4)?),
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut connections = refresh_tokens::connections(&*app.read()?, user.id, &now())?;
     let mut seen = HashSet::new();
     connections.retain(|connection| seen.insert(connection.id.clone()));
     Ok(Json(connections))

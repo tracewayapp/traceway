@@ -10,8 +10,8 @@ import com.tracewayapp.traceway.repositories.telemetry.AlertReads;
 import com.tracewayapp.traceway.repositories.telemetry.AlertReads.Window;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -256,13 +256,13 @@ class PolledRules {
         if (previous == null) {
             return EvalResult.NOTHING;
         }
-        List<NotificationMessage> messages = new ArrayList<>();
+        Map<NotificationMessage, String> alerts = new LinkedHashMap<>();
         for (Impact.Input e : over) {
             if (!previous.contains(e.endpoint())) {
-                messages.add(Messages.impactScore(level, e.endpoint(), Impact.score(e), Impact.reason(e), projectNames
-                        .of(projectId)));
+                alerts.put(Messages.impactScore(level, e.endpoint(), Impact.score(e), Impact.reason(e),
+                        projectNames.of(projectId)), e.endpoint());
             }
         }
-        return EvalResult.fired(messages);
+        return EvalResult.fired(List.copyOf(alerts.keySet())).ifUnscheduled(alert -> names.remove(alerts.get(alert)));
     }
 }

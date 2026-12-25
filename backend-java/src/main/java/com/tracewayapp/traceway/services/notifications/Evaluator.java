@@ -101,8 +101,8 @@ public class Evaluator {
                 sloRules.sendRecovery(rule, result.recovered());
             }
             for (NotificationMessage msg : result.messages()) {
-                if (!dispatch.dispatch(rule, msg) && stateful) {
-                    sloRules.rollBack(rule.id());
+                if (!dispatch.dispatch(rule, msg)) {
+                    result.unscheduled().accept(msg);
                 }
             }
         }

@@ -68,7 +68,7 @@ class SloRules {
         boolean clear = longBurn < threshold || shortBurn < threshold;
         return switch (transition(rule, met, clear, now)) {
             case FIRE -> EvalResult.fired(Messages.sloBurnRate(slo, longBurn, shortBurn, longMinutes, shortMinutes, threshold,
-                    projectNames.of(projectId)));
+                    projectNames.of(projectId))).ifUnscheduled(_ -> rollBack(rule.id()));
             case RECOVER -> EvalResult.recovered(Messages.sloRecovered(slo, "The burn rate is back to " + rate(longBurn)
                     + " over the last " + windowLabel(longMinutes) + " and " + rate(shortBurn) + " over the last "
                     + windowLabel(shortMinutes) + " (threshold " + rate(threshold) + ").", projectNames.of(projectId)));
@@ -90,7 +90,8 @@ class SloRules {
         boolean known = slo.budgetRemaining() != null;
         double consumed = known ? 100 - slo.budgetRemaining() : 0;
         return switch (transition(rule, known && consumed >= threshold, !known || consumed < threshold, now)) {
-            case FIRE -> EvalResult.fired(Messages.sloBudgetConsumed(slo, consumed, threshold, projectNames.of(projectId)));
+            case FIRE -> EvalResult.fired(Messages.sloBudgetConsumed(slo, consumed, threshold, projectNames.of(projectId)))
+                    .ifUnscheduled(_ -> rollBack(rule.id()));
             case RECOVER -> EvalResult.recovered(Messages.sloRecovered(slo, known
                     ? TextFormat.fixed(consumed, 1) + "% of the " + slo.windowDays() + "-day error budget is consumed, below the "
                             + TextFormat.fixed(threshold, 0) + "% line again."
@@ -145,7 +146,7 @@ class SloRules {
     }
 
     /** An alert that could not be scheduled must fire again at the next evaluation. */
-    void rollBack(int ruleId) {
+    private void rollBack(int ruleId) {
         try {
             db.transaction(() -> notificationRuleStateRepository.transition(ruleId, false, Instant.now()));
         } catch (RuntimeException e) {

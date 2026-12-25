@@ -102,6 +102,19 @@ func guardedStatusUpdate(tx lit.Executor, namedQuery string, params lit.P) (bool
 	return affected > 0, nil
 }
 
+// QueuedSince reports whether a row with this key was queued after the given time and since the rule was
+// last changed.
+func (r *outboxRepository) QueuedSince(tx *sql.Tx, cancelKey string, ruleId int, after time.Time) (bool, error) {
+	row, err := lit.SelectSingleNamed[models.OutboxDelivery](
+		tx,
+		"SELECT "+outboxColumns+` FROM notification_outbox WHERE cancel_key = :cancel_key AND created_at > :after
+			AND created_at > (SELECT updated_at FROM notification_rules WHERE id = :rule_id)
+		ORDER BY id LIMIT 1`,
+		lit.P{"cancel_key": cancelKey, "after": after.UTC(), "rule_id": ruleId},
+	)
+	return row != nil, err
+}
+
 // FindCancellable returns the pending/sending rows for a cancel key, so their
 // linked page_notifications can be mirrored before the status flip.
 func (r *outboxRepository) FindCancellable(tx *sql.Tx, cancelKey string) ([]*models.OutboxDelivery, error) {

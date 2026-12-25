@@ -4,8 +4,11 @@ package notifications
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,9 +22,11 @@ func evaluateNewError(ctx context.Context, rule *models.NotificationRuleWithChan
 	var cfg newErrorConfig
 	json.Unmarshal(rule.Config, &cfg)
 
+	// Without a cooldown too, uploads that arrive together report an issue once.
+	cooldown := time.Duration(max(rule.CooldownMinutes, 1)) * time.Minute
 	for hash, batchOccurrences := range countOccurrences(event.ExceptionHashes) {
 		dedupKey := errorDedupKey(rule.Id, hash)
-		if dedup.isDuplicate(dedupKey, time.Duration(rule.CooldownMinutes)*time.Minute) {
+		if dedup.isDuplicate(dedupKey, cooldown) {
 			continue
 		}
 
@@ -35,24 +40,12 @@ func evaluateNewError(ctx context.Context, rule *models.NotificationRuleWithChan
 		}
 
 		if count > uint64(batchOccurrences) {
-			var archivedCount uint64
-			archErr := chdb.Conn.QueryRow(ctx,
-				"SELECT count() FROM archived_exceptions FINAL WHERE project_id = ? AND exception_hash = ?",
-				event.ProjectId, hash).Scan(&archivedCount)
-			if archErr != nil || archivedCount == 0 {
+			isNew, err := beganWith(ctx, event, hash)
+			if err != nil {
+				traceway.CaptureException(fmt.Errorf("new_error first occurrence check failed: %w", err))
 				continue
 			}
-
-			var postArchiveCount uint64
-			archErr = chdb.Conn.QueryRow(ctx,
-				"SELECT count() FROM exceptions_v2 WHERE project_id = ? AND exception_hash = ? AND recorded_at > (SELECT max(archived_at) FROM archived_exceptions FINAL WHERE project_id = ? AND exception_hash = ?)",
-				event.ProjectId, hash, event.ProjectId, hash).Scan(&postArchiveCount)
-			if archErr != nil {
-				traceway.CaptureException(fmt.Errorf("new_error post-archive count failed: %w", archErr))
-				continue
-			}
-
-			if postArchiveCount > uint64(batchOccurrences) {
+			if !isNew {
 				continue
 			}
 		}
@@ -70,6 +63,47 @@ func evaluateNewError(ctx context.Context, rule *models.NotificationRuleWithChan
 		dedup.record(dedupKey)
 		dispatch(ctx, rule, msg)
 	}
+}
+
+// beganWith reports whether an issue that has more occurrences than the event brought is new all the
+// same. Uploads that arrive together are all stored before the first of them is evaluated, so each finds
+// the others' occurrences: the one that has the earliest reports the issue. An archived issue starts over.
+func beganWith(ctx context.Context, event hooks.ReportEvent, hash string) (bool, error) {
+	issue := "FROM exceptions_v2 WHERE project_id = ? AND exception_hash = ?"
+	args := []any{event.ProjectId, hash}
+
+	var archived uint64
+	if err := chdb.Conn.QueryRow(ctx,
+		"SELECT count() FROM archived_exceptions FINAL WHERE project_id = ? AND exception_hash = ?",
+		args...).Scan(&archived); err != nil {
+		return false, err
+	}
+	if archived > 0 {
+		issue += " AND recorded_at > (SELECT max(archived_at) FROM archived_exceptions FINAL WHERE project_id = ? AND exception_hash = ?)"
+		args = append(args, args...)
+	}
+
+	from, to, ids := arrivedWith(event, hash)
+	var others uint64
+	if err := chdb.Conn.QueryRow(ctx,
+		"SELECT count() "+issue+" AND (recorded_at < ? OR recorded_at > ?)",
+		append(slices.Clone(args), from, to)...).Scan(&others); err != nil {
+		return false, err
+	}
+	if others > 0 {
+		return false, nil
+	}
+
+	var first uuid.UUID
+	err := chdb.Conn.QueryRow(ctx, "SELECT id "+issue+" ORDER BY recorded_at, id LIMIT 1", args...).Scan(&first)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Everything was recorded before the issue was archived.
+		return archived > 0, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return ids[first], nil
 }
 
 func evaluateErrorRegression(ctx context.Context, rule *models.NotificationRuleWithChannel, event hooks.ReportEvent) {

@@ -16,6 +16,7 @@ use crate::{
     error::{Result, internal},
     ingest,
     json::canonical,
+    repositories::telemetry::session_recording_reasons::{self, Reason},
 };
 
 type Fields = BTreeMap<String, String>;
@@ -60,28 +61,17 @@ pub fn record(
         "" => id.to_owned(),
         name => name.chars().take(128).collect(),
     };
-    let mut sql = "INSERT INTO session_recording_reasons(project_id,session_id,trigger_id,revision,
-            name,sequence,fired_at)
-        VALUES(?,?,?,?,?,?,?)"
-        .to_owned();
-    if !cfg!(feature = "pgch") {
-        sql.push_str(
-            " ON CONFLICT(project_id,trigger_id,session_id,revision) DO UPDATE SET fired_at=
-                CASE WHEN excluded.fired_at<session_recording_reasons.fired_at
-                THEN excluded.fired_at ELSE session_recording_reasons.fired_at END",
-        );
-    }
-    db.execute(
-        &sql,
-        telemetry::params![
+    session_recording_reasons::insert(
+        db,
+        Reason {
             project,
-            session.to_string(),
-            id,
+            session: session.to_string(),
+            trigger: id,
             revision,
             name,
-            sequence.join(" → "),
-            at
-        ],
+            sequence: sequence.join(" → "),
+            fired_at: at,
+        },
     )?;
     Ok(())
 }

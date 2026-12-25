@@ -22,6 +22,7 @@ pub mod project;
 pub mod run;
 pub mod run_group;
 pub mod saved_filter;
+pub mod sdk_config;
 pub mod span;
 pub mod status_page;
 pub mod synthetic_check;

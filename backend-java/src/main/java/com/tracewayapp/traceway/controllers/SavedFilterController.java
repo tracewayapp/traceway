@@ -22,10 +22,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Saved filters of the logs and spans pages. */
+/** Saved filters of the dashboard pages. Personal ones need no write access to the project; the service checks shared ones. */
 @RestController
 @RequestMapping("/api/saved-filters")
-@ProjectAccess(write = true)
+@ProjectAccess
 class SavedFilterController {
     private final SavedFilterService savedFilterService;
 
@@ -34,9 +34,9 @@ class SavedFilterController {
     }
 
     @GetMapping
-    @ProjectAccess
-    SavedFilterListResponse list(@CurrentProject UUID projectId, @RequestParam(defaultValue = "") String page) {
-        return SavedFilterListResponse.of(savedFilterService.list(projectId, page));
+    SavedFilterListResponse list(@CurrentProject UUID projectId, @CurrentUser int userId,
+            @RequestParam(defaultValue = "") String page) {
+        return SavedFilterListResponse.of(savedFilterService.list(projectId, userId, page));
     }
 
     @PostMapping
@@ -47,15 +47,16 @@ class SavedFilterController {
     }
 
     @PutMapping("/{id}")
-    SavedFilterResponse update(@CurrentProject UUID projectId, @PathId("saved filter id") int id,
-            @RequestBody SavedFilterUpdateRequest request) {
-        return SavedFilterResponse.of(savedFilterService.update(projectId, id, request));
+    SavedFilterResponse update(@CurrentProject UUID projectId, @CurrentUser int userId,
+            @PathId("saved filter id") int id, @RequestBody SavedFilterUpdateRequest request) {
+        return SavedFilterResponse.of(savedFilterService.update(projectId, userId, id, request));
     }
 
     /** Answers an empty object. */
     @DeleteMapping("/{id}")
-    Map<String, Object> delete(@CurrentProject UUID projectId, @PathId("saved filter id") int id) {
-        savedFilterService.delete(projectId, id);
+    Map<String, Object> delete(@CurrentProject UUID projectId, @CurrentUser int userId,
+            @PathId("saved filter id") int id) {
+        savedFilterService.delete(projectId, userId, id);
         return Map.of();
     }
 }

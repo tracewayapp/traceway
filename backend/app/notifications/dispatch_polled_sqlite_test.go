@@ -153,7 +153,7 @@ func TestPolledRuleDroppedAlertKeepsTheStateOfTheEditedRule(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := db.ExecuteTransaction(func(tx *sql.Tx) (bool, error) {
-			return transactional.NotificationRuleStateRepository.Transition(tx, fixture.Rule.Id, true, time.Now().UTC())
+			return transactional.NotificationRuleStateRepository.Transition(tx, fixture.Rule.Id, models.NotificationRuleState{}, true, time.Now().UTC())
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -169,8 +169,7 @@ func TestPolledRuleDroppedAlertKeepsTheStateOfTheEditedRule(t *testing.T) {
 	}
 }
 
-// Some evaluators record what they reported before the alert is sent, so an
-// alert that a rename would drop is never sent again.
+// A rename does not make the evaluation wrong, and the alert carries the new name.
 func TestPolledRuleRenamedDuringEvaluationIsStillSent(t *testing.T) {
 	fixture := setupSLORuleDB(t, "metric_release_regression", `{}`, 60)
 	stubPolledEvaluator(t, "metric_release_regression", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {
@@ -208,24 +207,6 @@ func TestPolledRuleSavedWithReorderedConfigIsStillSent(t *testing.T) {
 	evaluatePolledRules(context.Background())
 	if got := queuedSubjects(t); !slices.Equal(got, []string{"same condition"}) {
 		t.Fatalf("queued %v, want the alert of the unchanged condition", got)
-	}
-}
-
-// An evaluation that began before the edit must not mark the edited rule as
-// firing, which would silence the new condition.
-func TestEvaluationOfAnEditedConditionLeavesNoState(t *testing.T) {
-	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1}`, 60)
-	evaluated := *fixture.Rule
-	if _, err := db.DB.Exec("UPDATE notification_rules SET config = ? WHERE id = ?", []byte(`{"sloId":2}`), fixture.Rule.Id); err != nil {
-		t.Fatal(err)
-	}
-
-	fire, _, err := transitionRuleState(context.Background(), &evaluated, true, false, time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fire || ruleState(t, fixture.Rule.Id) {
-		t.Fatal("an evaluation of the old condition must not fire the edited rule")
 	}
 }
 
@@ -327,8 +308,7 @@ func TestSLORuleCooldownHoldsAcrossInstances(t *testing.T) {
 	}
 }
 
-// The evaluator remembers a critical endpoint before its alert is sent. An
-// alert held back by a snooze goes out once the snooze is over.
+// An alert held back by a snooze goes out once the snooze is over.
 func TestImpactAlertHeldBackBySnoozeIsSentLater(t *testing.T) {
 	fixture := setupSLORuleDB(t, "impact_score_critical", `{}`, 60)
 	t.Cleanup(func() { ClearRuleState(fixture.Rule.Id) })
@@ -336,7 +316,7 @@ func TestImpactAlertHeldBackBySnoozeIsSentLater(t *testing.T) {
 	report := func(endpoints ...impactEndpointData) {
 		impactCacheMu.Lock()
 		defer impactCacheMu.Unlock()
-		impactCache[key] = cachedImpact{endpoints: endpoints, computedAt: time.Now()}
+		impactCache[key] = cachedImpact{endpoints: endpoints, computedAt: time.Now().Add(time.Minute)}
 	}
 	t.Cleanup(func() {
 		impactCacheMu.Lock()
@@ -377,35 +357,24 @@ func TestImpactAlertHeldBackBySnoozeIsSentLater(t *testing.T) {
 }
 
 // A rule marked as firing for an alert another instance's cooldown refuses would
-// stay silent if the process stopped before taking the mark back.
+// stay silent.
 func TestSLORuleIsNotMarkedFiringDuringTheSharedCooldown(t *testing.T) {
-	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1}`, 60)
-	sentAt := time.Now().UTC().Add(-10 * time.Minute)
-	if _, err := db.ExecuteTransaction(func(tx *sql.Tx) (bool, error) {
-		return transactional.NotificationCooldownRepository.Claim(tx, fixture.Rule.Id, "", time.Hour, sentAt)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 60)
+	seedBuckets(t, fixture, 60, 90, 100)
+	inTx(t, func(tx *sql.Tx) (bool, error) {
+		return transactional.NotificationCooldownRepository.Claim(tx, fixture.Rule.Id, "", time.Hour, time.Now().UTC().Add(-10*time.Minute))
+	})
 
-	transition := func(now time.Time) bool {
-		t.Helper()
-		fire, _, err := transitionRuleState(context.Background(), fixture.Rule, true, false, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if fire != ruleState(t, fixture.Rule.Id) {
-			t.Fatal("the stored state must follow the transition")
-		}
-		return fire
-	}
-	if transition(time.Now().UTC()) {
+	evaluatePolledRules(context.Background())
+	if len(outboxRows(t)) != 0 || ruleState(t, fixture.Rule.Id) {
 		t.Fatal("the rule fired within the cooldown of another instance's alert")
 	}
 	if cooldowns.canFire(fixture.Rule.Id, fixture.Rule.CooldownMinutes) {
 		t.Fatal("the instance must take over the cooldown")
 	}
-	ClearRuleState(fixture.Rule.Id)
-	if !transition(sentAt.Add(61 * time.Minute)) {
+	ageCooldowns(t, 61*time.Minute)
+	evaluatePolledRules(context.Background())
+	if len(outboxRows(t)) != 1 || !ruleState(t, fixture.Rule.Id) {
 		t.Fatal("the rule must fire once the cooldown is over")
 	}
 }

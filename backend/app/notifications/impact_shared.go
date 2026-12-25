@@ -2,12 +2,17 @@ package notifications
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 )
@@ -32,10 +37,12 @@ type impactEndpointData struct {
 	clientErrors uint64
 }
 
-var (
-	impactStateMu sync.RWMutex
-	impactState   = make(map[string]map[string]bool)
-)
+// impactLevel is what an impact rule keeps in its state row: the endpoints that
+// were at its level when it was last evaluated, sorted. All instances compare against
+// it, so each crossing is reported once, by whichever instance swaps it.
+type impactLevel struct {
+	Endpoints []string `json:"endpoints"`
+}
 
 type cachedImpact struct {
 	endpoints  []impactEndpointData
@@ -47,16 +54,24 @@ var (
 	impactCache   = make(map[string]cachedImpact)
 )
 
-func getImpactEndpoints(ctx context.Context, projectId uuid.UUID, minRequests int) ([]impactEndpointData, error) {
+// maxClockDifference is how far the clocks of two instances may be apart.
+const maxClockDifference = 10 * time.Second
+
+// getImpactEndpoints reuses a scan the other impact rules of the project made,
+// unless it is older than after. A rule passes the time of its stored state:
+// comparing that to a scan from before another instance stored it would take
+// the crossing that instance just reported back out, and report it again later.
+func getImpactEndpoints(ctx context.Context, projectId uuid.UUID, minRequests int, after time.Time) ([]impactEndpointData, error) {
 	key := fmt.Sprintf("%s:%d", projectId.String(), minRequests)
 
 	impactCacheMu.Lock()
 	cached, ok := impactCache[key]
 	impactCacheMu.Unlock()
-	if ok && time.Since(cached.computedAt) < 30*time.Second {
+	if ok && time.Since(cached.computedAt) < 30*time.Second && cached.computedAt.After(after) {
 		return cached.endpoints, nil
 	}
 
+	computedAt := time.Now()
 	endpoints, err := computeImpactEndpoints(ctx, projectId, minRequests)
 	if err != nil {
 		return nil, err
@@ -68,22 +83,10 @@ func getImpactEndpoints(ctx context.Context, projectId uuid.UUID, minRequests in
 			delete(impactCache, k)
 		}
 	}
-	impactCache[key] = cachedImpact{endpoints: endpoints, computedAt: time.Now()}
+	impactCache[key] = cachedImpact{endpoints: endpoints, computedAt: computedAt}
 	impactCacheMu.Unlock()
 
 	return endpoints, nil
-}
-
-func impactStateKey(ruleId int, projectId uuid.UUID) string {
-	return fmt.Sprintf("%d:%s", ruleId, projectId.String())
-}
-
-// forgetImpactEndpoint makes the next evaluation report an endpoint again whose
-// alert was not sent: the evaluation has already remembered it as reported.
-func forgetImpactEndpoint(ruleId int, projectId uuid.UUID, endpoint string) {
-	impactStateMu.Lock()
-	defer impactStateMu.Unlock()
-	delete(impactState[impactStateKey(ruleId, projectId)], endpoint)
 }
 
 func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, projectId uuid.UUID, threshold float64, buildMsg impactMessageBuilder) (*EvalResult, error) {
@@ -95,55 +98,73 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 		cfg.MinRequests = 50
 	}
 
-	endpoints, err := getImpactEndpoints(ctx, projectId, cfg.MinRequests)
+	state, err := loadRuleState(ctx, rule.Id)
+	if err != nil {
+		return nil, err
+	}
+	var known impactLevel
+	hasBaseline := json.Unmarshal([]byte(state.Detail), &known) == nil
+
+	endpoints, err := getImpactEndpoints(ctx, projectId, cfg.MinRequests, state.UpdatedAt.Add(maxClockDifference))
 	if err != nil {
 		return nil, err
 	}
 
-	currentSet := make(map[string]impactEndpointData)
+	current := make(map[string]impactEndpointData)
 	for _, e := range endpoints {
 		if e.impact >= threshold {
-			currentSet[e.endpoint] = e
+			// Compared with the names in the stored JSON, which is valid UTF-8.
+			current[strings.ToValidUTF8(e.endpoint, "\uFFFD")] = e
 		}
 	}
-
-	stateKey := impactStateKey(rule.Id, projectId)
-
-	impactStateMu.RLock()
-	prevSet := impactState[stateKey]
-	impactStateMu.RUnlock()
-
-	newSet := make(map[string]bool)
-	for ep := range currentSet {
-		newSet[ep] = true
+	names := slices.Sorted(maps.Keys(current))
+	encoded, err := json.Marshal(impactLevel{Endpoints: names})
+	if err != nil {
+		return nil, err
 	}
+	next := string(encoded)
+	store := swapRuleDetail(rule.Id, state, next)
 
-	impactStateMu.Lock()
-	impactState[stateKey] = newSet
-	impactStateMu.Unlock()
-
-	if prevSet == nil {
-		return &EvalResult{Fired: false}, nil
+	var crossed []string
+	if hasBaseline {
+		for _, name := range names {
+			if _, found := slices.BinarySearch(known.Endpoints, name); !found {
+				crossed = append(crossed, name)
+			}
+		}
+	}
+	if len(crossed) == 0 {
+		if next != state.Detail {
+			err = storeQuietly(ctx, rule, store)
+		}
+		return &EvalResult{Fired: false}, err
 	}
 
 	projectName := getProjectName(ctx, projectId)
-
-	var messages []Message
-	for ep, data := range currentSet {
-		if prevSet[ep] {
-			continue
-		}
+	messages := make([]Message, 0, len(crossed))
+	for _, name := range crossed {
+		data := current[name]
 		reason := telemetry.ComputeImpactReason(
-			ep, data.totalCount, data.satisfied, data.tolerating,
+			name, data.totalCount, data.satisfied, data.tolerating,
 			data.bad, data.clientErrors, data.p99, data.offsetMs,
 		)
-		messages = append(messages, buildMsg(ep, data.impact, reason, projectName))
+		messages = append(messages, buildMsg(name, data.impact, reason, projectName))
 	}
+	return &EvalResult{Fired: true, Messages: messages, guard: store}, nil
+}
 
-	if len(messages) == 0 {
-		return &EvalResult{Fired: false}, nil
-	}
-	return &EvalResult{Fired: true, Messages: messages}, nil
+// storeQuietly stores what an evaluation without an alert found, unless the
+// rule's condition was edited meanwhile: the edit reset the state, and the first
+// scan of the new condition has to find no baseline.
+func storeQuietly(ctx context.Context, rule *models.NotificationRule, store dispatchGuard) error {
+	_, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
+		current, err := lockEvaluatedRule(tx, rule.Id, rule.RuleType, rule.ChannelId, rule.Config)
+		if err != nil || current.outdated {
+			return false, err
+		}
+		return store(tx, current)
+	})
+	return err
 }
 
 func evaluateImpactScoreCritical(ctx context.Context, rule *models.NotificationRule, projectId uuid.UUID) (*EvalResult, error) {

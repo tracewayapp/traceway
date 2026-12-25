@@ -22,6 +22,9 @@ type EvalResult struct {
 	Recoveries []Message
 	// Grouped metric deliveries commit with their firing state.
 	seriesCommitted bool
+	// guard stores what the rule remembers of this evaluation, together with
+	// the messages that report it. Unsent, the next poll finds it again.
+	guard dispatchGuard
 }
 
 func StartEvaluator(ctx context.Context) {
@@ -120,29 +123,9 @@ func evaluatePolledRules(ctx context.Context) {
 			continue
 		}
 
-		if result == nil || result.seriesCommitted {
+		if result == nil || result.seriesCommitted || (!result.Fired && !result.Recovered) {
 			continue
 		}
-		if result.Recovered {
-			dispatchRecovery(ctx, rule, result.Message)
-			continue
-		}
-		if result.Fired {
-			if len(result.Messages) > 0 {
-				for _, msg := range result.Messages {
-					switch dispatchPolled(ctx, rule, msg, msg.DedupToken) {
-					case alertOutdated, alertUnsent:
-						forgetImpactEndpoint(rule.Id, rule.ProjectId, msg.DedupToken)
-					}
-				}
-			} else {
-				switch dispatchPolled(ctx, rule, result.Message, "") {
-				case alertSentElsewhere, alertUnsent:
-					if statefulRuleTypes[rule.RuleType] {
-						rollBackRuleState(ctx, rule.Id)
-					}
-				}
-			}
-		}
+		dispatchPolled(ctx, rule, result)
 	}
 }

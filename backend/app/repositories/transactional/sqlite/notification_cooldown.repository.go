@@ -28,11 +28,11 @@ func (r *notificationCooldownRepository) Claim(tx *sql.Tx, ruleId int, token str
 		lit.P{"rule_id": ruleId, "key": models.RulePageDedupKey(ruleId, token), "now": now.UTC()})
 }
 
-func (r *notificationCooldownRepository) FindLatest(tx *sql.Tx, ruleId int) (*models.NotificationCooldown, error) {
+func (r *notificationCooldownRepository) Find(tx *sql.Tx, ruleId int, token string) (*models.NotificationCooldown, error) {
 	return lit.SelectSingleNamed[models.NotificationCooldown](
 		tx,
-		"SELECT id, rule_id, dedup_key, last_fired_at FROM notification_rule_cooldowns WHERE rule_id = :rule_id ORDER BY last_fired_at DESC LIMIT 1",
-		lit.P{"rule_id": ruleId},
+		"SELECT id, rule_id, dedup_key, last_fired_at FROM notification_rule_cooldowns WHERE rule_id = :rule_id AND dedup_key = :key",
+		lit.P{"rule_id": ruleId, "key": models.RulePageDedupKey(ruleId, token)},
 	)
 }
 

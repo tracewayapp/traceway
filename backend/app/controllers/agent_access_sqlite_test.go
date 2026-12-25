@@ -638,7 +638,7 @@ func TestNotificationRuleUpdate_changedConditionEndsTheCooldown(t *testing.T) {
 			t.Fatalf("update = %d %s", rec.Code, rec.Body.String())
 		}
 		cooldown, err := db.ExecuteTransaction(func(tx *sql.Tx) (*models.NotificationCooldown, error) {
-			return transactional.NotificationCooldownRepository.FindLatest(tx, rule.Id)
+			return transactional.NotificationCooldownRepository.Find(tx, rule.Id, "")
 		})
 		if err != nil {
 			t.Fatal(err)

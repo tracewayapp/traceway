@@ -115,6 +115,8 @@ Found by comparing answers with Go's, and left on purpose.
 - Lists answer an empty page for a page number near 2^62, where Go's offset overflows and it answers 500.
 - A post-mortem created on PostgreSQL has a time rounded to microseconds, like the row, where Go answers the time before it was stored.
 
+**Empty answers.** As on the Rust server, a list of telemetry without rows is `[]` on every storage, and a log without attributes has `{}`. Go answers `null` for some of them, depending on the storage. The time of a distribution over a whole range is the start of the range, where Go sometimes answers the start of the slice it was stored in.
+
 **Refused requests.** The status is the same unless the list says otherwise; the message can differ.
 
 - A field that breaks a rule about the shape of a request (400) is named, as in `pagination.pageSize must be less than or equal to 100`, where Go often answers `Invalid request body`. When a request breaks several rules, another one may be reported first.

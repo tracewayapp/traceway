@@ -7,10 +7,7 @@ use axum::{
     extract::{Path, State},
     routing::{get, put},
 };
-use rusqlite::{
-    OptionalExtension, ToSql, params,
-    types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef},
-};
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -25,7 +22,11 @@ use crate::{
         endpoint::{Role, allow},
         extract::{Body, Query},
     },
-    models::page::{Page, Paginated},
+    models::{
+        organization::OrgRole,
+        page::{Page, Paginated},
+    },
+    repositories::transactional::organizations,
     time::{display_date, now},
 };
 
@@ -59,63 +60,6 @@ pub fn routes() -> Router<Arc<App>> {
             "/api/organizations/{organizationId}/members/{userId}/project-roles/{projectId}",
             put(allow(Role::Admin, update_project_role)),
         )
-}
-
-/// What a member of an organization may do in it, and in its projects unless one says otherwise.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum OrgRole {
-    Owner,
-    Admin,
-    User,
-    Readonly,
-}
-
-impl OrgRole {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Owner => "owner",
-            Self::Admin => "admin",
-            Self::User => "user",
-            Self::Readonly => "readonly",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        [Self::Owner, Self::Admin, Self::User, Self::Readonly]
-            .into_iter()
-            .find(|role| role.as_str() == name)
-    }
-
-    /// Whether it lets someone manage the organization, and everything in it.
-    pub fn manages(self) -> bool {
-        matches!(self, Self::Owner | Self::Admin)
-    }
-}
-
-impl FromSql for OrgRole {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        let name = value.as_str()?;
-        Self::parse(name)
-            .ok_or_else(|| FromSqlError::Other(format!("unknown role {name:?}").into()))
-    }
-}
-
-impl ToSql for OrgRole {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(self.as_str().into())
-    }
-}
-
-/// The role of a user in an organization, if they are a member.
-pub fn role(db: &Connection, organization: i64, user: i64) -> Result<Option<OrgRole>> {
-    Ok(db
-        .query_row(
-            "SELECT role FROM organization_users WHERE organization_id=? AND user_id=?",
-            [organization, user],
-            |row| row.get(0),
-        )
-        .optional()?)
 }
 
 #[derive(Serialize)]
@@ -180,7 +124,7 @@ fn settings(
         "organization": organization,
         "members": Member::list(&db, id)?,
         "invitations": Invitation::pending(&db, id)?,
-        "userRole": role(&db, id, user.id)?,
+        "userRole": organizations::role(&db, id, user.id)?,
         "agentWriteEnabled": agents_write,
     })))
 }
@@ -302,14 +246,14 @@ fn roles(
     user: &Identity,
     target: i64,
 ) -> Result<(OrgRole, OrgRole)> {
-    let own = role(db, organization, user.id)?
+    let own = organizations::role(db, organization, user.id)?
         .ok_or_else(|| err(403, "Admin or owner access required"))?;
     Ok((own, member(db, organization, target)?))
 }
 
 /// The role of someone who has to be a member.
 fn member(db: &Connection, organization: i64, user: i64) -> Result<OrgRole> {
-    role(db, organization, user)?
+    organizations::role(db, organization, user)?
         .ok_or_else(|| err(404, "User is not a member of this organization"))
 }
 

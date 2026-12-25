@@ -29,6 +29,7 @@ use crate::{
         auth::Identity,
         extract::{Raw, json as parse},
     },
+    repositories::transactional::projects,
     time::{date, display_date},
 };
 
@@ -131,14 +132,7 @@ pub fn read(
         parse(&body).map_err(|_| err(400, "Invalid distributed trace request"))?
     };
     let at = request.recorded_at.unwrap_or_else(Utc::now);
-    let projects = app
-        .read()?
-        .prepare(
-            "SELECT p.id,p.name FROM projects p
-            JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?",
-        )?
-        .query_map([user.id], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+    let projects = projects::names_for_user(&*app.read()?, user.id)?;
     let db = app.view(None)?;
 
     let (mut nodes, exceptions) = find_nodes(&db, &projects, &trace, at)?;

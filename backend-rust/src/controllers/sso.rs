@@ -17,7 +17,6 @@ use crate::{
     Connection,
     app::App,
     config::cloud_mode,
-    controllers::organizations,
     error::{Result, err, internal},
     middleware::{
         auth,
@@ -25,7 +24,7 @@ use crate::{
         extract::{BaseUrl, Query, text},
     },
     monitoring,
-    services::password,
+    services::{password, registration},
     time::now,
 };
 
@@ -229,7 +228,7 @@ fn link(tx: &Connection, kind: Kind, profile: &Profile) -> Result<Option<i64>> {
 
 /// A new user founds an organization or joins one, and an instance of its own has only one to found.
 fn may_register(tx: &Connection, kind: Kind, profile: &Profile) -> Result<bool> {
-    if kind == Kind::Oidc && creates_users() || organizations::may_found(tx)? {
+    if kind == Kind::Oidc && creates_users() || registration::may_found(tx)? {
         return Ok(true);
     }
     Ok(profile.email_verified

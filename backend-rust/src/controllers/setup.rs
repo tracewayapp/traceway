@@ -18,10 +18,7 @@ use uuid::Uuid;
 use crate::{
     Connection,
     app::App,
-    controllers::{
-        members::{self, OrgRole},
-        projects::{self, Framework},
-    },
+    controllers::projects,
     db::peers::changed,
     error::{Error, Result, err, internal, validation},
     ext,
@@ -32,6 +29,8 @@ use crate::{
         origin,
         scope::blocking,
     },
+    models::{organization::OrgRole, project::Framework},
+    repositories::transactional::organizations,
     time::{display_date, now, stamp},
 };
 use traceway_cli::plan;
@@ -69,7 +68,7 @@ pub fn routes() -> Router<Arc<App>> {
 
 /// Refuses who may not add projects to an organization.
 fn check_writer(db: &Connection, organization: i64, user: i64) -> Result<()> {
-    match members::role(db, organization, user)? {
+    match organizations::role(db, organization, user)? {
         None => Err(err(404, "Organization not found")),
         Some(OrgRole::Readonly) => Err(err(403, "You have read-only access to this organization")),
         Some(_) => Ok(()),

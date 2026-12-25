@@ -19,7 +19,6 @@ use serde::Serialize;
 pub use health::{Health, snapshot as health_snapshot};
 
 use crate::{
-    Connection,
     app::App,
     error::{Error, Result, validation},
     middleware::endpoint::{
@@ -77,14 +76,6 @@ pub fn routes() -> Router<Arc<App>> {
             post(allow(Member, explore::service_map)),
         )
         .route("/api/health/deep", get(public(health::read)))
-}
-
-/// The ids and names of the projects of an organization, by name.
-fn projects(db: &Connection, organization: i64) -> Result<Vec<(String, String)>> {
-    let mut statement =
-        db.prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY name")?;
-    let projects = statement.query_map([organization], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok(projects.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Reports that `what` could not be read, for an answer that goes on without it.

@@ -17,7 +17,7 @@ use super::{
 use crate::{
     Connection,
     app::App,
-    db::telemetry,
+    db::{dialect::SKIP_LOCKED, telemetry},
     error::{Result, internal, validation},
     ext,
     time::{now, stamp},
@@ -257,17 +257,12 @@ struct Entry {
 impl Entry {
     fn claim(app: &App) -> Result<Option<Self>> {
         let claimed_at = now();
-        let lock = if cfg!(feature = "pgch") {
-            " FOR UPDATE SKIP LOCKED"
-        } else {
-            ""
-        };
         let due =
             "((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2))";
         let sql = format!(
             "UPDATE notification_outbox SET status='sending',claimed_at=?1,attempts=attempts+1
             WHERE id=(SELECT id FROM notification_outbox WHERE {due}
-                ORDER BY CASE WHEN kind='page' THEN 0 ELSE 1 END,next_attempt_at,id LIMIT 1{lock})
+                ORDER BY CASE WHEN kind='page' THEN 0 ELSE 1 END,next_attempt_at,id LIMIT 1{SKIP_LOCKED})
             AND {due}
             RETURNING id,adapter_type,adapter_config,message,attempts,project_id,rule_id,channel_name,
                 page_notification_id"

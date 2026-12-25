@@ -13,6 +13,7 @@ use super::{Rule, metric::Settings};
 use crate::{
     Connection,
     app::App,
+    db::dialect::EDIT_LOCK_OF_R,
     error::Result,
     notifications::{
         delivery::PageHistory,
@@ -233,18 +234,13 @@ pub fn evaluate(
 /// Whether the rule and its channel are still what they were when the rule was read, and holds them
 /// until the transaction ends.
 fn unchanged(tx: &Connection, rule: &Rule) -> Result<bool> {
-    let lock = if cfg!(feature = "pgch") {
-        " FOR NO KEY UPDATE OF r"
-    } else {
-        ""
-    };
     let channel = tx
         .query_row(
             &format!(
                 "SELECT c.channel_type,CAST(c.config AS TEXT),c.name FROM notification_rules r
                 JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
                 WHERE r.id=? AND r.updated_at=? AND r.enabled=true AND c.enabled=true
-                AND (r.snoozed_until IS NULL OR r.snoozed_until<=?){lock}"
+                AND (r.snoozed_until IS NULL OR r.snoozed_until<=?){EDIT_LOCK_OF_R}"
             ),
             params![rule.id, rule.revision, now()],
             |row| {

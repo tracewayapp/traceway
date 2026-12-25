@@ -30,7 +30,6 @@ pub use templates::{add as add_template, populate};
 use crate::{
     Connection,
     app::App,
-    controllers::account,
     error::{Result, err},
     middleware::{
         auth::Identity,
@@ -38,6 +37,8 @@ use crate::{
         extract::{Body, Query},
     },
     models::project::Project,
+    repositories::transactional::projects,
+    services::project_access,
 };
 
 const MAX_BODY: usize = 5 << 20;
@@ -133,7 +134,7 @@ pub fn routes() -> Router<Arc<App>> {
 /// dashboards of an organization, one the user cannot reach is as good as none.
 pub fn open_project(app: &App, query: &Query, user: &Identity) -> Result<Option<Project>> {
     let project = query.get("projectId").map(String::as_str);
-    match account::access(app, project, user.id) {
+    match project_access::find(app, project, user.id) {
         Ok(project) => Ok(Some(project)),
         Err(refused) if matches!(refused.status(), 400 | 403) => Ok(None),
         Err(failed) => Err(failed),
@@ -144,7 +145,7 @@ pub fn open_project(app: &App, query: &Query, user: &Identity) -> Result<Option<
 fn target_project(app: &App, query: &Query, user: &Identity) -> Result<Option<Project>> {
     query
         .get("projectId")
-        .map(|project| account::access(app, Some(project), user.id))
+        .map(|project| project_access::find(app, Some(project), user.id))
         .transpose()
 }
 
@@ -158,11 +159,7 @@ struct ProjectDashboards {
 
 fn list(State(app): State<Arc<App>>, project: Project) -> Result<Json<ProjectDashboards>> {
     let db = app.read()?;
-    let framework: String = db.query_row(
-        "SELECT framework FROM projects WHERE id=?",
-        [&project.id],
-        |row| row.get(0),
-    )?;
+    let framework: String = projects::framework(&db, &project.id)?;
     let dashboards = summaries(Board::of_project(&db, &project.id)?);
     Ok(Json(ProjectDashboards {
         can_populate_defaults: dashboards.is_empty()

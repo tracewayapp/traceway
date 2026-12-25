@@ -3,6 +3,8 @@
 pub mod check_incident;
 pub mod incident_update;
 pub mod issue;
+pub mod name;
+pub mod organization;
 pub mod page;
 pub mod post_mortem;
 pub mod project;

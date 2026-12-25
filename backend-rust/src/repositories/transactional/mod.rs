@@ -3,8 +3,10 @@
 
 pub mod check_incidents;
 pub mod incident_updates;
+pub mod organizations;
 pub mod pages;
 pub mod post_mortems;
+pub mod projects;
 pub mod saved_filters;
 pub mod status_pages;
 pub mod synthetic_checks;

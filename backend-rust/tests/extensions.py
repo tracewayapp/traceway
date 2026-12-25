@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
 import subprocess
 import tempfile
 from threading import Thread
@@ -253,6 +254,22 @@ projects: [{name: Orders}]
                 self.assertTrue(until(lambda: any(name in s for s in history()), 30), (name, history()))
             self.assertEqual(state(c)["notes"], notes, "a failed hook leaves nothing behind")
             self.assertEqual(len(state(c)["alerts"]), 1)
+
+    def test_a_careless_hook_never_loses_an_account_that_was_answered(self):
+        with application() as c:
+            account = dict(email="careless@example.com", password="testing-123")
+            body = dict(account, name="Owner", organizationName="Careless", timezone="UTC", projectName="Orders",
+                        framework="opentelemetry")
+            status = raw(c, "POST", "/api/register", json.dumps(body), {"Content-Type": "application/json"})[0]
+            self.assertIn(status, (201, 500))
+            c.call("POST", "login", account, status=200 if status == 201 else 401, token="")
+
+    def test_a_handler_goes_on_when_its_client_hangs_up(self):
+        with application() as c:
+            with socket.create_connection(("127.0.0.1", c.conn.port)) as client:
+                client.sendall(b"POST /api/example/slow HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n")
+                time.sleep(.05)
+            self.assertTrue(until(lambda: "slow" in state(c)["created"], 5))
 
     def test_agents(self):
         with application() as c:

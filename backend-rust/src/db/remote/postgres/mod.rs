@@ -156,6 +156,11 @@ impl Store {
     }
 
     pub fn commit(&self) -> Result<()> {
+        // The server would answer COMMIT by undoing it, and report no error.
+        if self.session.transaction_status() == transaction::Status::InError {
+            self.rollback();
+            return Err(failure("a statement of the transaction failed"));
+        }
         sql::end_transaction(&DATABASE);
         self.in_transaction.set(false);
         self.set("COMMIT")

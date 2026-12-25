@@ -38,7 +38,9 @@ pub use pool::Pool;
 #[cfg(not(feature = "pgch"))]
 pub use pool::{TELEMETRY_POOL, telemetry_reads};
 pub use request::Reporter;
-pub use span::{ClientSpan, attr, blocking, request_attr, scoped, span, spanned, start_span};
+pub use span::{
+    ClientSpan, attr, blocking, current, request_attr, scoped, span, spanned, start_span,
+};
 pub use task::task;
 #[cfg(not(feature = "pgch"))]
 pub use wire::now;

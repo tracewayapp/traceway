@@ -94,6 +94,9 @@ fn main() -> anyhow::Result<()> {
             if st.failing {
                 return Err(Context::err(500, "the billing provider is down"));
             }
+            if org.name == "Careless" {
+                let _ = tx.execute("INSERT INTO no_such_table VALUES (1)", []);
+            }
             // Prove we are inside the registration transaction and extension migrations ran.
             tx.execute(
                 "INSERT INTO example_ext_notes(note) VALUES (?)",
@@ -271,6 +274,12 @@ async fn handle(
                 |_| async { Err(Context::err(409, "Resume AI SRE first")) },
             )
             .await;
+    }
+
+    if decoded_path == "/api/example/slow" {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        state.lock().unwrap().created.push("slow".into());
+        return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
     if decoded_path.starts_with("/api/example/echo/") {

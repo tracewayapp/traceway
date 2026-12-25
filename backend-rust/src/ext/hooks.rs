@@ -68,7 +68,15 @@ pub async fn handle_route(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Res
     let Some(handler) = installed().and_then(|e| e.route.as_ref()) else {
         return Err(err(404, "Not found"));
     };
-    off_runtime(handler(Context(app), ip, req)).await?
+    // A task of its own goes on when the client hangs up, which may be between two changes.
+    let answer = off_runtime(handler(Context(app), ip, req));
+    match tokio::spawn(monitoring::scoped(monitoring::current(), answer)).await {
+        Ok(answer) => answer?,
+        Err(error) => match error.try_into_panic() {
+            Ok(payload) => std::panic::resume_unwind(payload),
+            Err(error) => Err(internal(error)),
+        },
+    }
 }
 
 struct Woken(Notify);

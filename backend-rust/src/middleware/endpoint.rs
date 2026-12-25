@@ -200,15 +200,16 @@ where
         let args = Args::from_request(Request::from_parts(parts, body), &app)
             .await
             .map_err(|rejection| refusal(rejection.into_response()));
-        let response = match args {
-            Ok(args) => blocking(move || self.handler.call(args)).await?,
-            Err(rejection) => rejection,
-        };
-        if let Some((session, target)) = admitted.filter(|(session, _)| session.agent_write) {
-            let status = response.status().as_u16();
-            blocking(move || auth::record_agent_write(&app, &session, &target, status)).await?;
-        }
-        Ok(response)
+        // One piece of work, which goes on when the client hangs up: a change is never left unrecorded.
+        blocking(move || {
+            let response = args.map_or_else(|rejection| rejection, |args| self.handler.call(args));
+            if let Some((session, target)) = admitted.filter(|(session, _)| session.agent_write) {
+                let status = response.status().as_u16();
+                auth::record_agent_write(&app, &session, &target, status);
+            }
+            response
+        })
+        .await
     }
 
     /// Admits the caller and leaves who it is, and the project it means, to the extractors.

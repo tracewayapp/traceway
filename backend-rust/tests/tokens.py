@@ -1,5 +1,7 @@
 """Access tokens created only on the local, disposable test server."""
 from server import fresh
+import json
+import socket
 import statistics
 import sys
 import time
@@ -54,6 +56,22 @@ class Tokens(unittest.TestCase):
         self.c.call("PUT", f"organizations/{self.org}/agent-access", dict(agentWriteEnabled=True))
         create(403, "write")
         self.assertEqual(create(201, "read")["scope"], "traceway:read")
+
+    def test_a_change_is_recorded_when_the_client_hangs_up(self):
+        self.c.call("PUT", f"organizations/{self.org}/agent-access", dict(agentWriteEnabled=True))
+        token = self.create(scope="write", expiresInDays=1)["token"]
+        for i in range(120):
+            body = json.dumps(dict(title=f"outage {i}")).encode()
+            head = (f"POST /api/post-mortems?projectId={self.c.project} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\n"
+                    f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n")
+            with socket.create_connection(("127.0.0.1", self.c.conn.port)) as client:
+                client.sendall(head.encode() + body)
+                time.sleep(.0003 + i % 20 * .0001)
+        time.sleep(1)
+        made = self.c.call("GET", "post-mortems", scoped=True)["pagination"]["total"]
+        recorded = self.c.call("GET", f"organizations/{self.org}/agent-activity")["pagination"]["total"]
+        self.assertGreater(made, 0)
+        self.assertEqual(recorded, made)
 
     def bench(self):
         token = self.create()["token"]

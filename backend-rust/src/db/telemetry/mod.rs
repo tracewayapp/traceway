@@ -60,3 +60,26 @@ pub fn time(stored: String) -> crate::Result<DateTime<Utc>> {
         .parse()
         .map_err(|_| crate::error::internal(format!("{shown} is not a time")))
 }
+
+/// Whether the store ended a read for what it cost, or an embedded one for how long it took.
+pub fn over_limit(message: &str) -> bool {
+    const CODES: [&str; 6] = ["158", "159", "160", "241", "307", "396"];
+    let code = message
+        .split_once("code: ")
+        .and_then(|(_, rest)| rest.split_once(','));
+    crate::error::interrupted(message)
+        || cfg!(feature = "pgch") && code.is_some_and(|(code, _)| CODES.contains(&code))
+}
+
+/// Reads an unsigned number of 64 bits, for which only DuckDB has a type.
+pub fn unsigned(row: &Row, column: &str) -> Result<u64> {
+    #[cfg(feature = "duckdb")]
+    return row.get(column);
+    #[cfg(not(feature = "duckdb"))]
+    return Ok(match row.get::<_, rusqlite::types::Value>(column)? {
+        rusqlite::types::Value::Text(text) => text.parse().unwrap_or_default(),
+        rusqlite::types::Value::Integer(number) => number.max(0) as u64,
+        rusqlite::types::Value::Real(number) => number as u64,
+        _ => 0,
+    });
+}

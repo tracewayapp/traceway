@@ -24,22 +24,23 @@ use rusqlite::OptionalExtension;
 use serde::Serialize;
 use serde_json::value::RawValue;
 
-use super::{
-    row::{PREVIEW, SpanRow, winning},
-    valid_span, valid_trace,
-};
 use crate::{
     app::App,
-    controllers::details::graph::{
-        BUDGET, Graph, LIMIT, Lookup, MAX_ROWS, Reason, SETTINGS, Status, attributes, clock,
-        limited,
-    },
     db::telemetry::{self, params_from_iter},
     error::{Result, err, internal},
     middleware::extract::Query,
-    models::project::Project,
+    models::{
+        project::Project,
+        span::{Graph, Reason, Span, Status, valid_span, valid_trace},
+    },
     monitoring,
-    repositories::transactional::projects,
+    repositories::{
+        telemetry::{
+            span_graph::{BUDGET, LIMIT, MAX_ROWS, SETTINGS, attributes, clock, limited},
+            spans::{self, Lookup, PREVIEW, winning},
+        },
+        transactional::projects,
+    },
     time::date,
 };
 
@@ -131,7 +132,7 @@ pub fn whole(
     };
     spans.truncate(MAX_ROWS);
     spans.sort_by(|a, b| {
-        let key = |span: &SpanRow| span.start_time;
+        let key = |span: &Span| span.start_time;
         key(a).cmp(&key(b)).then_with(|| a.span_id.cmp(&b.span_id))
     });
     let present: HashSet<_> = spans.iter().map(|span| span.project_id.as_str()).collect();
@@ -150,7 +151,7 @@ fn most_important(
     db: &telemetry::Connection,
     projects: &[Named],
     lookup: &Lookup,
-) -> telemetry::Result<Vec<SpanRow>> {
+) -> telemetry::Result<Vec<Span>> {
     let marks = vec!["?"; projects.len()].join(",");
     let scope = winning(&format!(
         "project_id IN ({marks}) AND trace_id=? AND recorded_at BETWEEN ? AND ?"
@@ -160,11 +161,11 @@ fn most_important(
     db.prepare(&format!(
         "SELECT {},{PREVIEW} FROM {scope}
         ORDER BY (status_code=2) DESC,(parent_span_id='' OR span_kind IN (2,5)) DESC,duration DESC,span_id LIMIT {LIMIT}{SETTINGS}",
-        SpanRow::COLUMNS
+        spans::COLUMNS
     ))?
     .query_map(
         params_from_iter(ids.chain([trace, from, to])),
-        SpanRow::read_with_preview,
+        spans::read_with_preview,
     )?
     .collect()
 }

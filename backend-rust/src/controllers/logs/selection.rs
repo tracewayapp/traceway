@@ -6,13 +6,13 @@ use serde_json::json;
 
 use crate::{
     app::App,
-    controllers::{
-        filters::{FieldFilter, Operator, check_count},
-        spans::{stored_trace, valid_trace},
-    },
+    controllers::filters::{FieldFilter, Operator, check_count},
     db::telemetry,
     error::{Result, err, validation},
-    models::project::Project,
+    models::{
+        project::Project,
+        span::{stored_trace, valid_trace},
+    },
     repositories::transactional::projects,
     time::stamp,
 };

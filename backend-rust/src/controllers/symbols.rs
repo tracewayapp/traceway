@@ -29,9 +29,10 @@ use crate::{
     middleware::{
         body::{Pace, Parts},
         extract::{bearer, text},
-        scope::blocking,
     },
-    monitoring, storage,
+    monitoring,
+    scope::blocking,
+    storage,
 };
 
 const TOTAL_LIMIT: usize = 250 << 20;

@@ -12,10 +12,11 @@ use serde_json::{Value, json};
 use super::sli::{Aggregation, Language, Metric, Monitor, Sli};
 use crate::{
     app::App,
-    controllers::{metrics, spans},
+    controllers::metrics,
     db::telemetry::{self, params_from_iter},
     error::{Error, Result, err, internal, invalid, validation},
     histograms, query,
+    repositories::telemetry::spans,
     time::{date, stamp},
 };
 

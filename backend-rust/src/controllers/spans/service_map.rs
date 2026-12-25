@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::json;
 use url::Url;
 
-use super::{SETTINGS, scope::Scope, trace, unread};
+use super::{trace, unread};
 use crate::{
     app::App,
     db::telemetry::{self, DURATION_BUCKETS, params_from_iter},
@@ -23,6 +23,7 @@ use crate::{
     middleware::extract::Query,
     models::project::Project,
     monitoring,
+    repositories::telemetry::{span_scope::Scope, spans::SETTINGS},
 };
 
 const PATIENCE: Duration = Duration::from_secs(20);

@@ -21,13 +21,16 @@ use crate::{
     controllers::{
         filters::{Listing, Suggestions},
         logs,
-        spans::{ServiceMap, Source, Trace, Traces, unread, valid_trace},
+        spans::{ServiceMap, Source, Trace, Traces, unread},
     },
     db::telemetry::{self, params_from_iter},
     error::{Result, validation},
     json::or_default,
     middleware::extract::Body,
-    models::page::{Page, Paginated},
+    models::{
+        page::{Page, Paginated},
+        span::valid_trace,
+    },
     monitoring,
     repositories::transactional::projects,
 };

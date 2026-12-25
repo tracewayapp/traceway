@@ -23,14 +23,14 @@ use crate::{
     app::App,
     client_metrics,
     error::{Error, Result, err, internal},
-    middleware::cors::{any_origin, cross_origin},
     middleware::{
         admission::Admission,
         body::{Pace, Parts, too_large},
+        cors::{any_origin, cross_origin},
         extract::{ClientIp, Query, bearer, text},
-        scope::blocking,
     },
     monitoring,
+    scope::blocking,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

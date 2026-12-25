@@ -8,5 +8,4 @@ pub mod limits;
 pub mod observe;
 pub mod origin;
 pub mod proxies;
-pub mod scope;
 pub mod security_headers;

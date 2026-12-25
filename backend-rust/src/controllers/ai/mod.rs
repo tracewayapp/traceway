@@ -14,12 +14,12 @@ use serde_json::Value;
 
 use crate::{
     app::App,
-    controllers::groups,
     db::telemetry,
     error::Result,
     json::from_client,
     middleware::endpoint::{Role::Project, allow},
     models::page::Page,
+    repositories::telemetry::scope::Scope,
     storage,
 };
 
@@ -68,8 +68,8 @@ struct Search {
 }
 
 impl Search {
-    fn scope(&self, project: &str) -> groups::Scope {
-        groups::Scope::new("ai_traces_v2", project, self.from_date, self.to_date)
+    fn scope(&self, project: &str) -> Scope {
+        Scope::new("ai_traces_v2", project, self.from_date, self.to_date)
     }
 
     fn ascending(&self) -> bool {

@@ -134,6 +134,15 @@ export interface ProjectHealthInput {
 	perProject: { slos: SloRow[]; traffic: TrafficPreview | null }[];
 }
 
+export function trafficStats(
+	traffic: TrafficPreview | null
+): Pick<ProjectHealth, 'traffic' | 'successPct'> {
+	return {
+		traffic: traffic?.total ?? null,
+		successPct: traffic && traffic.total > 0 ? traffic.sli : null
+	};
+}
+
 export function buildProjectHealth({
 	projects,
 	now,
@@ -222,8 +231,7 @@ export function buildProjectHealth({
 			reasons,
 			errors: projectIssues.reduce((sum, issue) => sum + issue.count, 0),
 			errorTrend: hourlyErrors(projectIssues, now),
-			traffic: traffic?.total ?? null,
-			successPct: traffic && traffic.total > 0 ? traffic.sli : null,
+			...trafficStats(traffic),
 			monitorsUp: checks.filter((c) => c.currentStatus === 'up').length,
 			monitorsTotal: checks.length,
 			servers: projectServers

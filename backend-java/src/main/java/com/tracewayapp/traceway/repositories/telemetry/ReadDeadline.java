@@ -49,6 +49,12 @@ public final class ReadDeadline {
         return QUERY.isBound() ? QUERY.get().within(limit) : Interruption.after(limit);
     }
 
+    /** For reads of this block that run on threads of their own: ends with the deadline or the query of the block. */
+    static Interruption interruption() {
+        Duration left = left();
+        return interruption(left == null ? Duration.ofDays(1) : left);
+    }
+
     /** What is left of the deadline, null without one. */
     public static Duration left() {
         return END.isBound() ? Duration.ofNanos(Math.max(END.get() - System.nanoTime(), 1)) : null;

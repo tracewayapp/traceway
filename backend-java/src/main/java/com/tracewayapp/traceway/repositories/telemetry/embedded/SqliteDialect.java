@@ -7,8 +7,10 @@ import com.tracewayapp.traceway.repositories.telemetry.Percentiles;
 import com.tracewayapp.traceway.repositories.telemetry.Row;
 import com.tracewayapp.traceway.repositories.telemetry.SpanLookup;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +47,16 @@ final class SqliteDialect extends EmbeddedDialect {
     @Override
     public String eachText(String alias) {
         return alias + ".value";
+    }
+
+    @Override
+    public Sql attributeKeys(SuggestionSource.Attributes attributes, Sql from) {
+        return entries(attributes, "'" + attributes.prefix() + "' || entry.key", from);
+    }
+
+    @Override
+    public Sql attributeValues(SuggestionSource.Attributes attributes, String key, Sql from) {
+        return entries(attributes, "CAST(entry.value AS TEXT)", from).add(" WHERE entry.key = ?", key);
     }
 
     @Override
@@ -124,6 +136,17 @@ final class SqliteDialect extends EmbeddedDialect {
             where.add((i == 0 ? "" : " OR ") + "(").add(inTrace(lookups.get(i).projectId(), lookups.get(i).traceId())).add(")");
         }
         return where.add(")");
+    }
+
+    @Override
+    public Sql inTraces(Collection<UUID> projects, Collection<String> traceIds) {
+        return Sql.of("trace_id IN ").addIn(traceIds);
+    }
+
+    /** SQLite reads a map about 40 times slower than the columnar stores. */
+    @Override
+    public int serviceMapBudget(int columnar) {
+        return columnar / 4;
     }
 
     @Override

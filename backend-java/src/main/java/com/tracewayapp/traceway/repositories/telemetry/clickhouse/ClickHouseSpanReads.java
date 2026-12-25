@@ -9,10 +9,12 @@ import com.tracewayapp.traceway.models.telemetry.GraphStatus;
 import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.SessionRequest;
 import com.tracewayapp.traceway.models.telemetry.Span;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.SpanSearch;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.repositories.telemetry.Breadcrumbs;
 import com.tracewayapp.traceway.repositories.telemetry.ChartBinning;
+import com.tracewayapp.traceway.repositories.telemetry.FieldConditions;
 import com.tracewayapp.traceway.repositories.telemetry.SpanAttributes;
 import com.tracewayapp.traceway.repositories.telemetry.SpanContext;
 import com.tracewayapp.traceway.repositories.telemetry.SpanGraphs;
@@ -20,9 +22,9 @@ import com.tracewayapp.traceway.repositories.telemetry.SpanLookup;
 import com.tracewayapp.traceway.repositories.telemetry.SpanReads;
 import com.tracewayapp.traceway.repositories.telemetry.SpanTimes;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
 import com.tracewayapp.traceway.repositories.telemetry.TelemetryReadException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -40,10 +42,10 @@ public class ClickHouseSpanReads implements SpanReads {
     /** A stored digest of the span settles between equal durations, so that no read has to compare payloads. */
     private static final String WINNER = "duration DESC, span_version DESC";
 
-    private static final String TRACE_SETTINGS = " SETTINGS max_execution_time=10, max_rows_to_read=1000000,"
+    static final String TRACE_SETTINGS = " SETTINGS max_execution_time=10, max_rows_to_read=1000000,"
             + " max_bytes_to_read=268435456, max_memory_usage=268435456, read_overflow_mode='throw', timeout_overflow_mode='throw'";
     /** A search reads every span of the project in its range, so time and memory hold it rather than a number of rows. */
-    private static final String SEARCH_SETTINGS =
+    static final String SEARCH_SETTINGS =
             " SETTINGS max_execution_time=15, timeout_overflow_mode='throw', max_memory_usage=1073741824";
     /** TOO_MANY_ROWS, TIMEOUT_EXCEEDED, TOO_SLOW, MEMORY_LIMIT_EXCEEDED, TOO_MANY_BYTES, TOO_MANY_ROWS_OR_BYTES. */
     private static final Set<Integer> READ_LIMITS = Set.of(158, 159, 160, 241, 307, 396);
@@ -67,10 +69,13 @@ public class ClickHouseSpanReads implements SpanReads {
 
     private final ClickHouseSql clickHouseSql;
     private final ClickHouseCharts clickHouseCharts;
+    private final ClickHouseSuggestions clickHouseSuggestions;
 
-    ClickHouseSpanReads(ClickHouseSql clickHouseSql, ClickHouseCharts clickHouseCharts) {
+    ClickHouseSpanReads(ClickHouseSql clickHouseSql, ClickHouseCharts clickHouseCharts,
+            ClickHouseSuggestions clickHouseSuggestions) {
         this.clickHouseSql = clickHouseSql;
         this.clickHouseCharts = clickHouseCharts;
+        this.clickHouseSuggestions = clickHouseSuggestions;
     }
 
     /**
@@ -174,12 +179,11 @@ public class ClickHouseSpanReads implements SpanReads {
 
     private static Sql matching(SpanSearch search) {
         Sql matching = scope(search)
-                .addIf(!search.service().isEmpty(), " AND service_name = ?", search.service())
                 .addIf(!search.name().isEmpty(), " AND positionCaseInsensitive(name, ?) > 0", search.name())
-                .addIf(search.kind() != null, " AND span_kind = ?", search.kind())
-                .addIf(search.status() != null, " AND status_code = ?", search.status())
                 .addIf(search.minDuration() > 0, " AND duration >= ?", search.minDuration())
                 .addIf(search.maxDuration() > 0, " AND duration <= ?", search.maxDuration());
+        search.fields().forEach(condition -> matching.add(" AND ")
+                .add(FieldConditions.of(condition, "positionCaseInsensitive(" + condition.field().column() + ", ?) > 0")));
         search.attributes().forEach(attribute -> matching.add(" AND ").add(condition(attribute)));
         return matching;
     }
@@ -252,6 +256,11 @@ public class ClickHouseSpanReads implements SpanReads {
     }
 
     @Override
+    public List<String> suggest(SpanSearch search, FilterSuggestion wanted) {
+        return clickHouseSuggestions.read(wanted, SuggestionSource.SPANS, spans(search, "service_name, span_attributes", null));
+    }
+
+    @Override
     public List<String> services(Window window) {
         return clickHouseSql.list(Sql.of("SELECT service_name FROM spans_v2 WHERE ").add(Sql.within(window))
                 .add(" AND service_name != '' GROUP BY service_name ORDER BY count() DESC LIMIT 100" + SEARCH_SETTINGS),
@@ -266,14 +275,7 @@ public class ClickHouseSpanReads implements SpanReads {
                     .add(spans(charted.search(), "recorded_at", null));
         }
         return Sql.of("SELECT bucket, " + ClickHouseCharts.NUMBER + " FROM (SELECT " + bucket + ", chart_raw AS raw FROM ")
-                .add(spans(carrying(charted.search(), key), "recorded_at", Sql.of("span_attributes[?]", key))).add(")");
-    }
-
-    private static SpanSearch carrying(SpanSearch search, String key) {
-        List<SpanSearch.Attribute> attributes = new ArrayList<>(search.attributes());
-        attributes.add(new SpanSearch.Attribute(key, "", false, false, true));
-        return new SpanSearch(search.projectId(), search.from(), search.to(), search.service(), search.name(), search.traceId(),
-                search.kind(), search.status(), search.minDuration(), search.maxDuration(), attributes);
+                .add(spans(charted.search().carrying(key), "recorded_at", Sql.of("span_attributes[?]", key))).add(")");
     }
 
     @Override

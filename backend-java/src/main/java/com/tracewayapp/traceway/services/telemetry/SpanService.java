@@ -7,11 +7,14 @@ import com.tracewayapp.traceway.dto.telemetry.SpanChartRequest;
 import com.tracewayapp.traceway.dto.telemetry.SpanSearchRequest;
 import com.tracewayapp.traceway.dto.telemetry.SpanSearchResponse;
 import com.tracewayapp.traceway.dto.telemetry.SpanSelection;
+import com.tracewayapp.traceway.dto.telemetry.SuggestionsResponse;
 import com.tracewayapp.traceway.error.ApiException;
 import com.tracewayapp.traceway.models.telemetry.ChartDistribution;
 import com.tracewayapp.traceway.models.telemetry.ChartSeries;
 import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.Span;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
+import com.tracewayapp.traceway.models.telemetry.search.SpanField;
 import com.tracewayapp.traceway.models.telemetry.search.SpanSearch;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.monitoring.Monitoring;
@@ -23,7 +26,6 @@ import com.tracewayapp.traceway.repositories.telemetry.LogHistogram;
 import com.tracewayapp.traceway.repositories.telemetry.ReadDeadline;
 import com.tracewayapp.traceway.repositories.telemetry.SpanReads;
 import com.tracewayapp.traceway.repositories.telemetry.TelemetryReadException;
-import com.tracewayapp.traceway.util.Strings;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -33,26 +35,29 @@ import org.springframework.stereotype.Service;
 /** Searches and charts the spans of a project. */
 @Service
 public class SpanService {
-    /** A search reads every span of the project in the range, and there is no larger table. */
-    private static final Duration MAX_RANGE = Duration.ofDays(31).plusMinutes(5);
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-    private static final double NANOS_PER_MILLI = 1_000_000;
-    private static final double MAX_DURATION_MS = Long.MAX_VALUE / NANOS_PER_MILLI;
-    private static final int MAX_KEY_BYTES = 256;
 
     private final SpanReads spanReads;
+    private final SuggestionService suggestionService;
 
-    SpanService(SpanReads spanReads) {
+    SpanService(SpanReads spanReads, SuggestionService suggestionService) {
         this.spanReads = spanReads;
+        this.suggestionService = suggestionService;
     }
 
     public SpanSearchResponse search(UUID projectId, SpanSearchRequest request) {
-        SpanSearch search = checked(projectId, request.selection());
+        SpanSearch search = SpanSearches.of(projectId, request.selection());
         return limited(() -> {
             PageResponse<Span> page = PageResponse.of(find(search, request.orderBy(), request.pagination().toPage()),
                     request.pagination());
             return new SpanSearchResponse(page.data(), page.pagination(), services(search));
         });
+    }
+
+    /** What the spans of the search can be filtered by further. */
+    public SuggestionsResponse suggest(UUID projectId, SpanSelection selection, FilterSuggestion wanted) {
+        SpanSearch search = SpanSearches.of(projectId, selection);
+        return suggestionService.suggest(wanted, selection.period(), () -> spanReads.suggest(search, wanted));
     }
 
     private Page<Span> find(SpanSearch search, String orderBy, Page.Request page) {
@@ -95,59 +100,19 @@ public class SpanService {
     }
 
     private SpanReads.Charted charted(UUID projectId, SpanChartRequest request) {
-        SpanSearch search = checked(projectId, request.selection());
-        requireKey(request.attribute());
+        SpanSearch search = SpanSearches.of(projectId, request.selection());
+        SpanSearches.requireKey(request.attribute());
         return new SpanReads.Charted(search, request.attribute());
-    }
-
-    private static SpanSearch checked(UUID projectId, SpanSelection selection) {
-        Period period = selection.period();
-        String traceId = OtelIds.normalize(selection.traceId());
-        Integer kind = selection.kind();
-        Integer status = selection.status();
-        double min = selection.minDurationMs();
-        double max = selection.maxDurationMs();
-        List<SpanSearch.Attribute> attributes = selection.attributeFilters() == null ? List.of() : selection.attributeFilters();
-        require(!period.from().equals(Period.UNSET) && !period.to().equals(Period.UNSET), "A time range is required.");
-        require(!period.isReversed(), "The time range ends before it starts.");
-        require(Duration.between(period.from(), period.to()).compareTo(MAX_RANGE) <= 0,
-                "Span search covers at most 31 days. Narrow the time range.");
-        require(traceId.isEmpty() || OtelIds.isTrace(traceId), "A trace ID is 32 hexadecimal characters.");
-        require((kind == null || kind >= 0 && kind <= 5) && (status == null || status >= 0 && status <= 2),
-                "Unknown span kind or status.");
-        require(attributes.size() <= SpanSearch.MAX_ATTRIBUTES, "Too many attribute filters.");
-        require(min >= 0 && max >= 0 && min < MAX_DURATION_MS && max < MAX_DURATION_MS,
-                "Duration limits must be non-negative and fit within 292 years.");
-        require(max == 0 || min <= max, "The maximum duration must be at least the minimum duration.");
-        attributes = attributes.stream().filter(attribute -> attribute != null && !attribute.key().isEmpty()).toList();
-        for (SpanSearch.Attribute attribute : attributes) {
-            requireKey(attribute.key());
-            // A ClickHouse map answers '' for a key it lacks: an empty value would match every span without the attribute there.
-            require(attribute.exists() || !attribute.value().isEmpty(),
-                    "An attribute filter needs a value. To find spans without an attribute, filter on the key not existing.");
-        }
-        return new SpanSearch(projectId, period.from(), period.to(), selection.serviceName(), selection.name(), traceId, kind,
-                status, (long) (min * NANOS_PER_MILLI), (long) (max * NANOS_PER_MILLI), attributes);
-    }
-
-    /** The JSON paths of SQLite and DuckDB cannot quote these. */
-    private static void requireKey(String key) {
-        require(!key.contains("\"") && !key.contains("\\") && Strings.utf8Length(key) <= MAX_KEY_BYTES,
-                "Attribute keys cannot contain quotes or backslashes.");
-    }
-
-    private static void require(boolean holds, String message) {
-        if (!holds) {
-            throw ApiException.invalid(message);
-        }
     }
 
     private static TracedSpan span(String name, SpanSearch search) {
         return Monitoring.startSpan(name).set("spans.range_seconds", new Period(search.from(), search.to()).seconds())
-                .set("spans.name_filter", !search.name().isEmpty()).set("spans.service_filter", !search.service().isEmpty())
-                .set("spans.trace_filter", !search.traceId().isEmpty()).set("spans.kind_filter", search.kind() != null)
-                .set("spans.status_filter", search.status() != null)
+                .set("spans.name_filter", !search.name().isEmpty()).set("spans.service_filter", search.isNarrowedBy(SpanField.SERVICE))
+                .set("spans.trace_filter", !search.traceId().isEmpty() || search.isNarrowedBy(SpanField.TRACE))
+                .set("spans.kind_filter", search.isNarrowedBy(SpanField.KIND))
+                .set("spans.status_filter", search.isNarrowedBy(SpanField.STATUS))
                 .set("spans.duration_filter", search.minDuration() > 0 || search.maxDuration() > 0)
+                .set("spans.field_filter_count", search.fields().size())
                 .set("spans.attribute_filter_count", search.attributes().size());
     }
 

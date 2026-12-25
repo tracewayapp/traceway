@@ -7,6 +7,9 @@ import com.tracewayapp.traceway.models.telemetry.SliBucket;
 import com.tracewayapp.traceway.models.telemetry.TimePoint;
 import com.tracewayapp.traceway.models.telemetry.histogram.Histogram;
 import com.tracewayapp.traceway.models.telemetry.histogram.HistogramPoint;
+import com.tracewayapp.traceway.models.telemetry.search.FieldCondition;
+import com.tracewayapp.traceway.models.telemetry.search.FieldOperator;
+import com.tracewayapp.traceway.models.telemetry.search.SpanField;
 import com.tracewayapp.traceway.models.telemetry.search.SpanSearch;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.repositories.telemetry.CheckResultRepository;
@@ -63,8 +66,18 @@ public class SliceReader {
     private static SpanSearch search(Window window, SliConfig.Span c) {
         List<SpanSearch.Attribute> attributes = c.attributes() == null ? List.of() : c.attributes().stream()
                 .map(a -> new SpanSearch.Attribute(a.key(), a.value(), false, false, false)).toList();
-        return new SpanSearch(window.projectId(), window.from(), window.to(), c.serviceName(), c.name(), "", c.kind(), null, 0, 0,
-                attributes);
+        return new SpanSearch(window.projectId(), window.from(), window.to(), c.name(), "", 0, 0, fields(c), attributes);
+    }
+
+    private static List<FieldCondition<SpanField>> fields(SliConfig.Span c) {
+        List<FieldCondition<SpanField>> fields = new ArrayList<>();
+        if (!c.serviceName().isEmpty()) {
+            fields.add(new FieldCondition<>(SpanField.SERVICE, FieldOperator.IS, c.serviceName()));
+        }
+        if (c.kind() != null) {
+            fields.add(new FieldCondition<>(SpanField.KIND, FieldOperator.IS, c.kind()));
+        }
+        return fields;
     }
 
     private static boolean outside(Window window, Instant slice) {

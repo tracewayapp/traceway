@@ -7,10 +7,14 @@ import com.tracewayapp.traceway.models.telemetry.GraphStatus;
 import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.SessionRequest;
 import com.tracewayapp.traceway.models.telemetry.Span;
+import com.tracewayapp.traceway.models.telemetry.search.FieldCondition;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
+import com.tracewayapp.traceway.models.telemetry.search.SpanField;
 import com.tracewayapp.traceway.models.telemetry.search.SpanSearch;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.repositories.telemetry.Breadcrumbs;
 import com.tracewayapp.traceway.repositories.telemetry.ChartBinning;
+import com.tracewayapp.traceway.repositories.telemetry.FieldConditions;
 import com.tracewayapp.traceway.repositories.telemetry.Row;
 import com.tracewayapp.traceway.repositories.telemetry.SpanAttributes;
 import com.tracewayapp.traceway.repositories.telemetry.SpanGraphs;
@@ -18,6 +22,7 @@ import com.tracewayapp.traceway.repositories.telemetry.SpanLookup;
 import com.tracewayapp.traceway.repositories.telemetry.SpanReads;
 import com.tracewayapp.traceway.repositories.telemetry.SpanTimes;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -149,14 +154,18 @@ public class EmbeddedSpanReads implements SpanReads {
             scope.add(" AND ").add(dialect.inTrace(search.projectId(), search.traceId()));
         }
         Sql matching = winners("*", scope).add(" WHERE 1 = 1")
-                .addIf(!search.service().isEmpty(), " AND service_name = ?", search.service())
-                .addIf(!search.name().isEmpty(), " AND INSTR(LOWER(name), LOWER(?)) > 0", search.name())
-                .addIf(search.kind() != null, " AND span_kind = ?", search.kind())
-                .addIf(search.status() != null, " AND status_code = ?", search.status())
+                .addIf(!search.name().isEmpty(), " AND " + dialect.textContains("name"), search.name())
                 .addIf(search.minDuration() > 0, " AND duration >= ?", search.minDuration())
                 .addIf(search.maxDuration() > 0, " AND duration <= ?", search.maxDuration());
+        search.fields().forEach(condition -> matching.add(" AND ").add(condition(search.projectId(), condition)));
         search.attributes().forEach(attribute -> matching.add(" AND ").add(condition(attribute)));
         return matching;
+    }
+
+    private Sql condition(UUID projectId, FieldCondition<SpanField> condition) {
+        return condition.field() == SpanField.TRACE
+                ? FieldConditions.of(condition, dialect.inTrace(projectId, (String) condition.value()))
+                : FieldConditions.of(condition, dialect.textContains(condition.field().column()));
     }
 
     /** COALESCE keeps the negated conditions true for a span without the attribute, where the value is NULL. */
@@ -179,6 +188,11 @@ public class EmbeddedSpanReads implements SpanReads {
         return new Page<>(embeddedSql.list(Sql.of("SELECT " + TOPOLOGY + " FROM ").add(matching)
                 .add(" ORDER BY " + orders.getOrDefault(orderBy, orders.get("start_time desc")) + ", trace_id, span_id LIMIT ? OFFSET ?",
                         page.size(), page.offset()), row -> span(row, "", "")), total);
+    }
+
+    @Override
+    public List<String> suggest(SpanSearch search, FilterSuggestion wanted) {
+        return embeddedSql.list(dialect.suggestions(wanted, SuggestionSource.SPANS, matching(search)), row -> row.text("candidate"));
     }
 
     @Override

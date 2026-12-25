@@ -12,11 +12,13 @@ import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.SlowThreshold;
 import com.tracewayapp.traceway.models.telemetry.TimePoint;
 import com.tracewayapp.traceway.models.telemetry.search.AttributeFilter;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.NameFilter;
 import com.tracewayapp.traceway.models.telemetry.search.SortOrder;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.repositories.telemetry.EndpointReads;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,10 +71,13 @@ public class ClickHouseEndpointReads implements EndpointReads {
 
     private final ClickHouseSql clickHouseSql;
     private final ClickHouseConditions clickHouseConditions;
+    private final ClickHouseSuggestions clickHouseSuggestions;
 
-    ClickHouseEndpointReads(ClickHouseSql clickHouseSql, ClickHouseConditions clickHouseConditions) {
+    ClickHouseEndpointReads(ClickHouseSql clickHouseSql, ClickHouseConditions clickHouseConditions,
+            ClickHouseSuggestions clickHouseSuggestions) {
         this.clickHouseSql = clickHouseSql;
         this.clickHouseConditions = clickHouseConditions;
+        this.clickHouseSuggestions = clickHouseSuggestions;
     }
 
     private static String rateScore(String errors) {
@@ -150,12 +155,23 @@ public class ClickHouseEndpointReads implements EndpointReads {
     @Override
     public Page<Endpoint> ofEndpoint(Window window, String endpoint, String search, List<AttributeFilter> filters,
                                      Page.Request page, SortOrder order) {
+        return page(ofEndpoint(window, endpoint, search, filters), page,
+                order.column(SORTABLE, "recorded_at") + " " + order.keyword());
+    }
+
+    @Override
+    public List<String> suggest(Window window, String endpoint, String search, List<AttributeFilter> filters,
+                                FilterSuggestion wanted) {
+        return clickHouseSuggestions.read(wanted, SuggestionSource.ofAttributes(ClickHouseConditions.JSON_ATTRIBUTES),
+                Sql.of("endpoints_v2 WHERE ").add(ofEndpoint(window, endpoint, search, filters)));
+    }
+
+    private static Sql ofEndpoint(Window window, String endpoint, String search, List<AttributeFilter> filters) {
         String text = search.strip();
-        Sql where = Sql.within(window).add(" AND endpoint = ?", endpoint)
+        return Sql.within(window).add(" AND endpoint = ?", endpoint)
                 .addIf(!text.isEmpty(), " AND "
                         + ClickHouseConditions.anyValueContains(ClickHouseConditions.JSON_ATTRIBUTES), text)
                 .add(ClickHouseConditions.matching(filters, ClickHouseConditions.JSON_ATTRIBUTES));
-        return page(where, page, order.column(SORTABLE, "recorded_at") + " " + order.keyword());
     }
 
     @Override

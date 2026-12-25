@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.models.telemetry.RecordingReason;
 import com.tracewayapp.traceway.models.telemetry.Session;
 import com.tracewayapp.traceway.models.telemetry.SessionRecording;
 import com.tracewayapp.traceway.models.telemetry.search.AttributeFilter;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.SortOrder;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.repositories.telemetry.ExceptionRecording;
@@ -13,6 +14,7 @@ import com.tracewayapp.traceway.repositories.telemetry.Row;
 import com.tracewayapp.traceway.repositories.telemetry.SessionEnd;
 import com.tracewayapp.traceway.repositories.telemetry.SessionReads;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -120,6 +122,12 @@ public class EmbeddedSessionReads implements SessionReads {
                 .add(" ORDER BY " + ("duration".equals(order.by()) ? duration : "sessions.started_at") + " " + order.keyword()
                         + " LIMIT ? OFFSET ?", page.size(), page.offset()), row -> SessionEnd
                         .resolve(session(row), activity(row), now)), total);
+    }
+
+    @Override
+    public List<String> suggest(Window window, String search, List<AttributeFilter> filters, FilterSuggestion wanted) {
+        return embeddedSql.list(dialect.suggestions(wanted, SuggestionSource.ofAttributes("attributes"),
+                Sql.of("sessions WHERE ").add(where(window, search, filters))), row -> row.text("candidate"));
     }
 
     @Override

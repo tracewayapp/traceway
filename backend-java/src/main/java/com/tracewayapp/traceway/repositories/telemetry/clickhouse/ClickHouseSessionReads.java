@@ -7,12 +7,14 @@ import com.tracewayapp.traceway.models.telemetry.RecordingReason;
 import com.tracewayapp.traceway.models.telemetry.Session;
 import com.tracewayapp.traceway.models.telemetry.SessionRecording;
 import com.tracewayapp.traceway.models.telemetry.search.AttributeFilter;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.SortOrder;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.repositories.telemetry.ExceptionRecording;
 import com.tracewayapp.traceway.repositories.telemetry.SessionEnd;
 import com.tracewayapp.traceway.repositories.telemetry.SessionReads;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -61,9 +63,11 @@ public class ClickHouseSessionReads implements SessionReads {
             SessionEnd.IDLE.toMinutes(), START, LAST);
 
     private final ClickHouseSql clickHouseSql;
+    private final ClickHouseSuggestions clickHouseSuggestions;
 
-    ClickHouseSessionReads(ClickHouseSql clickHouseSql) {
+    ClickHouseSessionReads(ClickHouseSql clickHouseSql, ClickHouseSuggestions clickHouseSuggestions) {
         this.clickHouseSql = clickHouseSql;
+        this.clickHouseSuggestions = clickHouseSuggestions;
     }
 
     private static Session session(ResultRows row) {
@@ -117,6 +121,12 @@ public class ClickHouseSessionReads implements SessionReads {
                 .add(") AS a ON a.sid = s.id ORDER BY " + ("duration".equals(order.by()) ? DURATION : "s.started_at") + " "
                         + order.keyword() + " LIMIT ? OFFSET ? SETTINGS join_use_nulls = 1", page.size(), page.offset()),
                 row -> SessionEnd.resolve(session(row), activity(row), now)), total);
+    }
+
+    @Override
+    public List<String> suggest(Window window, String search, List<AttributeFilter> filters, FilterSuggestion wanted) {
+        return clickHouseSuggestions.read(wanted, SuggestionSource.ofAttributes("attributes"),
+                Sql.of("sessions FINAL WHERE ").add(matching(window, search, filters)));
     }
 
     @Override

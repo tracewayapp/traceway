@@ -8,6 +8,7 @@ import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.SlowThreshold;
 import com.tracewayapp.traceway.models.telemetry.TimePoint;
 import com.tracewayapp.traceway.models.telemetry.search.AttributeFilter;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.NameFilter;
 import com.tracewayapp.traceway.models.telemetry.search.SortOrder;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
@@ -32,6 +33,9 @@ public interface EndpointReads {
 
     Page<Endpoint> ofEndpoint(Window window, String endpoint, String search, List<AttributeFilter> filters, Page.Request page,
                               SortOrder order);
+
+    /** @throws UnknownSuggestionException when requests have no such field */
+    List<String> suggest(Window window, String endpoint, String search, List<AttributeFilter> filters, FilterSuggestion wanted);
 
     EndpointSummary stats(Window window, String endpoint);
 

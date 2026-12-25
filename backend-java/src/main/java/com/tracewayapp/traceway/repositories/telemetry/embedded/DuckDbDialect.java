@@ -6,6 +6,8 @@ import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.repositories.telemetry.Row;
 import com.tracewayapp.traceway.repositories.telemetry.SpanLookup;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +41,17 @@ final class DuckDbDialect extends EmbeddedDialect {
     @Override
     public String eachText(String alias) {
         return "json_extract_string(" + alias + ".value, '$')";
+    }
+
+    @Override
+    public Sql attributeKeys(SuggestionSource.Attributes attributes, Sql from) {
+        return Sql.of("SELECT '" + attributes.prefix() + "' || unnest(json_keys(" + attributes.column() + ")) AS candidate FROM ")
+                .add(from);
+    }
+
+    @Override
+    public Sql attributeValues(SuggestionSource.Attributes attributes, String key, Sql from) {
+        return entries(attributes, eachText("entry"), from).add(" WHERE entry.key = ?", key);
     }
 
     @Override
@@ -115,6 +128,12 @@ final class DuckDbDialect extends EmbeddedDialect {
     public Sql inTraces(List<SpanLookup> lookups) {
         return Sql.of("trace_key IN ").addIn(lookups.stream()
                 .map(lookup -> traceKey(lookup.projectId(), lookup.traceId())).distinct().toList());
+    }
+
+    @Override
+    public Sql inTraces(Collection<UUID> projects, Collection<String> traceIds) {
+        return Sql.of("trace_key IN ").addIn(projects.stream()
+                .flatMap(project -> traceIds.stream().map(traceId -> traceKey(project, traceId))).toList());
     }
 
     @Override

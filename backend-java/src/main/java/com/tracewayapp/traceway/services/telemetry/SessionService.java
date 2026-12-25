@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.dto.telemetry.SessionExceptionResponse;
 import com.tracewayapp.traceway.dto.telemetry.SessionListRequest;
 import com.tracewayapp.traceway.dto.telemetry.SessionResponse;
 import com.tracewayapp.traceway.dto.telemetry.SessionTimelineResponse;
+import com.tracewayapp.traceway.dto.telemetry.SuggestionsResponse;
 import com.tracewayapp.traceway.error.ApiException;
 import com.tracewayapp.traceway.json.RawJson;
 import com.tracewayapp.traceway.models.telemetry.Page;
@@ -13,6 +14,7 @@ import com.tracewayapp.traceway.models.telemetry.RecordingReason;
 import com.tracewayapp.traceway.models.telemetry.Session;
 import com.tracewayapp.traceway.models.telemetry.SessionRecording;
 import com.tracewayapp.traceway.models.telemetry.search.AttributeFilter;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.repositories.telemetry.Breadcrumbs;
 import com.tracewayapp.traceway.repositories.telemetry.ExceptionReads;
@@ -29,6 +31,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
@@ -47,15 +50,17 @@ public class SessionService {
     private final SpanReads spanReads;
     private final RecordingReader recordingReader;
     private final SdkConfigRepository sdkConfigRepository;
+    private final SuggestionService suggestionService;
 
     SessionService(SessionReads sessionReads, ExceptionReads exceptionReads, LogReads logReads, SpanReads spanReads,
-            RecordingReader recordingReader, SdkConfigRepository sdkConfigRepository) {
+            RecordingReader recordingReader, SdkConfigRepository sdkConfigRepository, SuggestionService suggestionService) {
         this.sessionReads = sessionReads;
         this.exceptionReads = exceptionReads;
         this.logReads = logReads;
         this.spanReads = spanReads;
         this.recordingReader = recordingReader;
         this.sdkConfigRepository = sdkConfigRepository;
+        this.suggestionService = suggestionService;
     }
 
     /** What a Data Collection rule keeps in its settings, as far as sessions go. */
@@ -64,16 +69,9 @@ public class SessionService {
     }
 
     public Page<Session> list(UUID projectId, SessionListRequest request) {
-        List<AttributeFilter> filters = new ArrayList<>(AttributeFilters.withKeys(request.attributeFilters()));
-        if (!request.triggerId().isEmpty()) {
-            filters.add(recordedBy(request.triggerId()));
-        }
-        if (request.ruleId() != 0) {
-            List<String> triggers = triggersOfRule(projectId, request.ruleId());
-            if (triggers.isEmpty()) {
-                return new Page<>(List.of(), 0);
-            }
-            filters.add(recordedBy(String.join(",", triggers)));
+        List<AttributeFilter> filters = filters(projectId, request).orElse(null);
+        if (filters == null) {
+            return new Page<>(List.of(), 0);
         }
         Page<Session> found;
         try (var _ = Monitoring.startSpan("loading sessions")) {
@@ -81,6 +79,29 @@ public class SessionService {
                     request.list().order());
         }
         return new Page<>(withReasons(projectId, found.rows()), found.total());
+    }
+
+    /** What the sessions of the list can be filtered by further. */
+    public SuggestionsResponse suggest(UUID projectId, SessionListRequest request, FilterSuggestion wanted) {
+        return filters(projectId, request).map(filters -> suggestionService.suggest(wanted, request.list().period(),
+                () -> sessionReads.suggest(request.list().window(projectId), request.list().search(), filters, wanted)))
+                .orElse(new SuggestionsResponse(List.of()));
+    }
+
+    /** Empty when no session can match: a rule without triggers recorded none. */
+    private Optional<List<AttributeFilter>> filters(UUID projectId, SessionListRequest request) {
+        List<AttributeFilter> filters = new ArrayList<>(AttributeFilters.withKeys(request.attributeFilters()));
+        if (!request.triggerId().isEmpty()) {
+            filters.add(recordedBy(request.triggerId()));
+        }
+        if (request.ruleId() != 0) {
+            List<String> triggers = triggersOfRule(projectId, request.ruleId());
+            if (triggers.isEmpty()) {
+                return Optional.empty();
+            }
+            filters.add(recordedBy(String.join(",", triggers)));
+        }
+        return Optional.of(filters);
     }
 
     private static AttributeFilter recordedBy(String triggers) {

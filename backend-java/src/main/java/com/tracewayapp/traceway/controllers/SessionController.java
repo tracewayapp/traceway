@@ -37,9 +37,13 @@ class SessionController {
         this.sessionService = sessionService;
     }
 
+    /** A page of rows, or with {@code suggest} what they can be filtered by. */
     @PostMapping
     @AgentAccess
-    PageResponse<SessionResponse> list(@CurrentProject UUID projectId, @Valid @RequestBody SessionListRequest request) {
+    Object list(@CurrentProject UUID projectId, @Valid @RequestBody SessionListRequest request) {
+        if (request.suggest() != null) {
+            return sessionService.suggest(projectId, request, request.suggest());
+        }
         return PageResponse.of(sessionService.list(projectId, request).map(SessionResponse::of), request.list().pagination());
     }
 

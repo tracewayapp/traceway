@@ -9,6 +9,7 @@ import com.tracewayapp.traceway.dto.telemetry.EndpointRequestsRequest;
 import com.tracewayapp.traceway.dto.telemetry.EndpointRequestsResponse;
 import com.tracewayapp.traceway.dto.telemetry.EndpointResponse;
 import com.tracewayapp.traceway.dto.telemetry.ListRequest;
+import com.tracewayapp.traceway.dto.telemetry.SuggestionsResponse;
 import com.tracewayapp.traceway.error.ApiException;
 import com.tracewayapp.traceway.models.telemetry.Endpoint;
 import com.tracewayapp.traceway.models.telemetry.EndpointChart;
@@ -16,6 +17,7 @@ import com.tracewayapp.traceway.models.telemetry.EndpointStats;
 import com.tracewayapp.traceway.models.telemetry.EndpointSummary;
 import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.SlowThreshold;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.repositories.telemetry.EndpointReads;
@@ -36,10 +38,12 @@ public class EndpointService {
 
     private final EndpointReads endpointReads;
     private final OccurrenceReader occurrenceReader;
+    private final SuggestionService suggestionService;
 
-    EndpointService(EndpointReads endpointReads, OccurrenceReader occurrenceReader) {
+    EndpointService(EndpointReads endpointReads, OccurrenceReader occurrenceReader, SuggestionService suggestionService) {
         this.endpointReads = endpointReads;
         this.occurrenceReader = occurrenceReader;
+        this.suggestionService = suggestionService;
     }
 
     public Page<Endpoint> list(UUID projectId, ListRequest request) {
@@ -74,6 +78,13 @@ public class EndpointService {
         }
         PageResponse<EndpointResponse> page = PageResponse.of(found.map(EndpointResponse::of), list.pagination());
         return new EndpointRequestsResponse(page.data(), summary(window, endpoint), page.pagination());
+    }
+
+    /** What the requests to an endpoint can be filtered by further. */
+    public SuggestionsResponse suggest(UUID projectId, String endpoint, EndpointRequestsRequest request, FilterSuggestion wanted) {
+        ListRequest list = request.list();
+        return suggestionService.suggest(wanted, list.period(), () -> endpointReads.suggest(list.window(projectId), endpoint,
+                list.search(), AttributeFilters.withKeys(request.attributeFilters()), wanted));
     }
 
     /** Null when it cannot be read, which the list can do without. */

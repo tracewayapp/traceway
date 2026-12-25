@@ -5,8 +5,8 @@ import com.tracewayapp.traceway.dto.telemetry.ChartSeriesResponse;
 import com.tracewayapp.traceway.dto.telemetry.SpanAttributesResponse;
 import com.tracewayapp.traceway.dto.telemetry.SpanChartRequest;
 import com.tracewayapp.traceway.dto.telemetry.SpanSearchRequest;
-import com.tracewayapp.traceway.dto.telemetry.SpanSearchResponse;
 import com.tracewayapp.traceway.dto.telemetry.TraceResponse;
+import com.tracewayapp.traceway.models.telemetry.ServiceMap;
 import com.tracewayapp.traceway.security.AgentAccess;
 import com.tracewayapp.traceway.security.CurrentProject;
 import com.tracewayapp.traceway.security.CurrentUser;
@@ -42,10 +42,12 @@ class SpanController {
         this.traceService = traceService;
     }
 
+    /** A page of rows, or with {@code suggest} what they can be filtered by. */
     @PostMapping("/spans/search")
     @AgentAccess
-    SpanSearchResponse search(@CurrentProject UUID projectId, @Valid @RequestBody SpanSearchRequest request) {
-        return spanService.search(projectId, request);
+    Object search(@CurrentProject UUID projectId, @Valid @RequestBody SpanSearchRequest request) {
+        return request.suggest() == null ? spanService.search(projectId, request)
+                : spanService.suggest(projectId, request.selection(), request.suggest());
     }
 
     @PostMapping("/spans/series")
@@ -63,6 +65,12 @@ class SpanController {
     TraceResponse trace(@CurrentProject UUID projectId, @CurrentUser int userId, @PathVariable String traceId,
             @TimeParam @Nullable Instant at) {
         return traceService.get(userId, projectId, traceId, at);
+    }
+
+    @GetMapping("/spans/traces/{traceId}/service-map")
+    ServiceMap serviceMap(@CurrentProject UUID projectId, @CurrentUser int userId, @PathVariable String traceId,
+            @TimeParam @Nullable Instant at) {
+        return traceService.serviceMap(userId, projectId, traceId, at);
     }
 
     @GetMapping("/spans/traces/{traceId}/spans/{spanId}/attributes")

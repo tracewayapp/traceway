@@ -5,6 +5,7 @@ import com.tracewayapp.traceway.models.telemetry.RecordingReason;
 import com.tracewayapp.traceway.models.telemetry.Session;
 import com.tracewayapp.traceway.models.telemetry.SessionRecording;
 import com.tracewayapp.traceway.models.telemetry.search.AttributeFilter;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.SortOrder;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import java.time.Instant;
@@ -21,6 +22,9 @@ public interface SessionReads {
 
     /** Sorted by start, or by {@code duration}. */
     Page<Session> list(Window window, String search, List<AttributeFilter> filters, Page.Request page, SortOrder order);
+
+    /** @throws UnknownSuggestionException when sessions have no such field */
+    List<String> suggest(Window window, String search, List<AttributeFilter> filters, FilterSuggestion wanted);
 
     /** Looks within a day of {@code startedAt}, or everywhere when it is null. */
     Optional<Session> find(UUID projectId, UUID id, Instant startedAt);

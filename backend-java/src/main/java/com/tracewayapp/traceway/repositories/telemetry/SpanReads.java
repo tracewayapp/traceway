@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.repositories.telemetry;
 import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.SessionRequest;
 import com.tracewayapp.traceway.models.telemetry.Span;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.SpanSearch;
 import com.tracewayapp.traceway.models.telemetry.search.Window;
 import java.time.Instant;
@@ -45,6 +46,9 @@ public interface SpanReads extends ChartReads<SpanReads.Charted> {
 
     /** {@code orderBy} is start_time or duration, with asc or desc behind it. */
     Page<Span> search(SpanSearch search, String orderBy, Page.Request page);
+
+    /** @throws UnknownSuggestionException when spans have no such field or key */
+    List<String> suggest(SpanSearch search, FilterSuggestion wanted);
 
     /** The services that reported spans, the busiest first. */
     List<String> services(Window window);

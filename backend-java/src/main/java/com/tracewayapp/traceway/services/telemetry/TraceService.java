@@ -5,17 +5,25 @@ import com.tracewayapp.traceway.dto.telemetry.SpanAttributesResponse;
 import com.tracewayapp.traceway.dto.telemetry.TraceResponse;
 import com.tracewayapp.traceway.error.ApiException;
 import com.tracewayapp.traceway.models.telemetry.GraphStatus;
+import com.tracewayapp.traceway.models.telemetry.ServiceMap;
 import com.tracewayapp.traceway.models.telemetry.Span;
 import com.tracewayapp.traceway.models.telemetry.SpanGraph;
 import com.tracewayapp.traceway.models.telemetry.TraceProject;
+import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.monitoring.Monitoring;
+import com.tracewayapp.traceway.repositories.telemetry.DeadlineExceededException;
+import com.tracewayapp.traceway.repositories.telemetry.ReadDeadline;
+import com.tracewayapp.traceway.repositories.telemetry.ServiceMaps;
 import com.tracewayapp.traceway.repositories.telemetry.SpanAttributes;
 import com.tracewayapp.traceway.repositories.telemetry.SpanGraphs;
 import com.tracewayapp.traceway.repositories.telemetry.SpanLookup;
 import com.tracewayapp.traceway.repositories.telemetry.SpanReads;
+import com.tracewayapp.traceway.repositories.telemetry.SpanScope;
+import com.tracewayapp.traceway.repositories.telemetry.TelemetryReadException;
 import com.tracewayapp.traceway.util.Strings;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -28,21 +36,22 @@ import org.springframework.stereotype.Service;
 /** One trace with all its spans, and single spans of it. */
 @Service
 public class TraceService {
+    private static final Duration SERVICE_MAP_TIMEOUT = Duration.ofSeconds(20);
+
     private final SpanGraphs spanGraphs;
     private final SpanReads spanReads;
     private final TraceProjects traceProjects;
+    private final ServiceMaps serviceMaps;
 
-    TraceService(SpanGraphs spanGraphs, SpanReads spanReads, TraceProjects traceProjects) {
+    TraceService(SpanGraphs spanGraphs, SpanReads spanReads, TraceProjects traceProjects, ServiceMaps serviceMaps) {
         this.spanGraphs = spanGraphs;
         this.spanReads = spanReads;
         this.traceProjects = traceProjects;
+        this.serviceMaps = serviceMaps;
     }
 
     public TraceResponse get(int userId, UUID projectId, String id, @Nullable Instant at) {
-        String traceId = Strings.toLower(id);
-        if (!OtelIds.isTrace(traceId) || at == null) {
-            throw ApiException.badRequest("A trace needs a 32 character hexadecimal ID and an RFC 3339 `at` time.");
-        }
+        String traceId = traceId(id, at);
         List<TraceProject> readable = traceProjects.readable(userId, projectId);
         SpanGraph graph;
         try (var _ = Monitoring.startSpan("loading trace spans")) {
@@ -54,6 +63,32 @@ public class TraceService {
         Set<UUID> holding = graph.spans().stream().map(Span::projectId).collect(Collectors.toSet());
         return new TraceResponse(graph.status(), graph.spans(),
                 readable.stream().filter(project -> holding.contains(project.id())).toList());
+    }
+
+    private static String traceId(String id, @Nullable Instant at) {
+        String traceId = Strings.toLower(id);
+        if (!OtelIds.isTrace(traceId) || at == null) {
+            throw ApiException.badRequest("A trace needs a 32 character hexadecimal ID and an RFC 3339 `at` time.");
+        }
+        return traceId;
+    }
+
+    /** One trace as the services it passed through and what they called. */
+    public ServiceMap serviceMap(int userId, UUID projectId, String id, @Nullable Instant at) {
+        String traceId = traceId(id, at);
+        SpanScope scope = new SpanScope(traceProjects.readable(userId, projectId).stream().map(TraceProject::id).toList(),
+                at.minus(Window.TRACE), at.plus(Window.TRACE));
+        try (var _ = Monitoring.startSpan("drawing trace service map")) {
+            return ReadDeadline.within(SERVICE_MAP_TIMEOUT, () -> serviceMaps.ofTrace(scope, traceId));
+        } catch (DeadlineExceededException e) {
+            throw tooSlow();
+        } catch (TelemetryReadException e) {
+            throw spanReads.isReadLimit(e) ? tooSlow() : e;
+        }
+    }
+
+    private static ApiException tooSlow() {
+        return ApiException.invalid("The service map of this trace took too long to read.");
     }
 
     public SpanAttributesResponse attributes(UUID projectId, String trace, String span, @Nullable Instant at) {

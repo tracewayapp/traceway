@@ -31,7 +31,7 @@ class RefusalsTest {
     }
 
     private static void spans(String message, String fields) {
-        SpanService service = new SpanService(null);
+        SpanService service = new SpanService(null, null);
         refused(422, message, () -> service.search(PROJECT, Json.decode("{" + fields + "}", SpanSearchRequest.class)));
         refused(422, message, () -> service.series(PROJECT, Json.decode("{" + fields + "}", SpanChartRequest.class)));
     }
@@ -45,6 +45,16 @@ class RefusalsTest {
                 "\"fromDate\": \"2026-01-01T00:00:00Z\", \"toDate\": \"2026-03-01T00:00:00Z\"");
         spans("A trace ID is 32 hexadecimal characters.", DAY + ", \"traceId\": \"abc\"");
         spans("Unknown span kind or status.", DAY + ", \"kind\": 6");
+        for (String operator : List.of("\"serviceName\": \"api\", \"serviceOp\": \"?=\"", "\"kindOp\": \"!=\"",
+                "\"traceId\": \"" + "ab".repeat(16) + "\", \"traceIdOp\": \"~=\"")) {
+            spans("Invalid span field operator.", operator);
+        }
+        for (String filter : List.of("null", "{\"field\": \"project_id\", \"value\": \"x\"}",
+                "{\"field\": \"serviceName\", \"op\": \"!=\"}", "{\"field\": \"kind\", \"op\": \"~=\", \"value\": \"2\"}")) {
+            spans("Invalid span field filter.", DAY + ", \"fieldFilters\": [" + filter + "]");
+        }
+        spans("Unknown span kind or status.",
+                DAY + ", \"fieldFilters\": [{\"field\": \"kind\", \"op\": \"!=\", \"value\": \"9\"}]");
         spans("The maximum duration must be at least the minimum duration.",
                 DAY + ", \"minDurationMs\": 5, \"maxDurationMs\": 1");
         spans("An attribute filter needs a value.", DAY + ", \"attributeFilters\": [{\"key\": \"a\"}]");
@@ -54,11 +64,25 @@ class RefusalsTest {
 
     @Test
     void ofLogs() {
-        LogService service = new LogService(null, null);
+        LogService service = new LogService(null, null, null);
         refused(400, "distributedTraceId is no longer supported",
                 () -> service.list(PROJECT, 1, Json.decode("{\"distributedTraceId\": null}", LogListRequest.class)));
         refused(400, "invalid traceId",
                 () -> service.list(PROJECT, 1, Json.decode("{\"traceId\": \"abc\"}", LogListRequest.class)));
+        for (String operator : List.of("\"serviceName\": \"api\", \"serviceOp\": \"?=\"", "\"serviceOp\": \"!=\"",
+                "\"spanId\": \"abc\", \"spanIdOp\": \"~=\"",
+                "\"traceId\": \"" + "ab".repeat(16) + "\", \"traceIdOp\": \"!=\", \"wholeTrace\": true")) {
+            refused(400, "invalid log field operator",
+                    () -> service.list(PROJECT, 1, Json.decode("{" + operator + "}", LogListRequest.class)));
+        }
+        for (String filter : List.of("{\"field\": \"project_id\", \"op\": \"=\", \"value\": \"x\"}",
+                "{\"field\": \"serviceName\", \"op\": \"!=\"}", "{\"field\": \"spanId\", \"op\": \"~=\", \"value\": \"ab\"}",
+                "{\"field\": \"traceId\", \"op\": \"!=\", \"value\": \"nope\"}")) {
+            refused(400, "invalid log field filter",
+                    () -> service.list(PROJECT, 1, Json.decode("{\"fieldFilters\": [" + filter + "]}", LogListRequest.class)));
+        }
+        refused(422, "A search takes at most 20 filters", () -> service.list(PROJECT, 1, Json.decode("{\"fieldFilters\": ["
+                + String.join(", ", Collections.nCopies(21, "{}")) + "]}", LogListRequest.class)));
         refused(400, "wholeTrace requires a traceId",
                 () -> service.list(PROJECT, 1, Json.decode("{\"wholeTrace\": true}", LogListRequest.class)));
         refused(422, "Body search over more than 24 hours requires a filter", () -> service.list(PROJECT, 1, Json.decode(

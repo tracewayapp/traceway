@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
 import com.tracewayapp.traceway.db.Database;
+import com.tracewayapp.traceway.db.StoredRow;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -17,7 +18,7 @@ import java.util.function.Function;
  * A result, one row at a time: {@link #next} moves to a row and the getters read its columns. An aggregate over no rows and a
  * column that is NULL read as empty text, 0 or null, as each getter says.
  */
-public final class ResultRows implements AutoCloseable {
+public final class ResultRows implements StoredRow, AutoCloseable {
     private final InputStream source;
     private final RowBinaryInput in;
     private final ColumnType[] types;
@@ -71,6 +72,7 @@ public final class ResultRows implements AutoCloseable {
         return value(column) == null;
     }
 
+    @Override
     public String text(String column) {
         Object value = value(column);
         return value == null ? "" : ColumnType.text(value);
@@ -81,6 +83,7 @@ public final class ResultRows implements AutoCloseable {
     }
 
     /** A fraction loses its decimals. */
+    @Override
     public long number(String column) {
         return value(column) instanceof Number number ? number.longValue() : 0;
     }
@@ -89,6 +92,7 @@ public final class ResultRows implements AutoCloseable {
         return (int) number(column);
     }
 
+    @Override
     public double decimal(String column) {
         return value(column) instanceof Number number ? number.doubleValue() : 0;
     }
@@ -101,6 +105,7 @@ public final class ResultRows implements AutoCloseable {
         return (Instant) value(column);
     }
 
+    @Override
     public UUID uuid(String column) {
         return value(column) instanceof UUID id ? id : null;
     }

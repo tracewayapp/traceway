@@ -6,7 +6,6 @@ import com.tracewayapp.traceway.dto.telemetry.EndpointChartResponse;
 import com.tracewayapp.traceway.dto.telemetry.EndpointDetailResponse;
 import com.tracewayapp.traceway.dto.telemetry.EndpointListRequest;
 import com.tracewayapp.traceway.dto.telemetry.EndpointRequestsRequest;
-import com.tracewayapp.traceway.dto.telemetry.EndpointRequestsResponse;
 import com.tracewayapp.traceway.dto.telemetry.EndpointResponse;
 import com.tracewayapp.traceway.dto.telemetry.ListRequest;
 import com.tracewayapp.traceway.dto.telemetry.RecordedAtHint;
@@ -59,11 +58,14 @@ class EndpointController {
         return EndpointChartResponse.of(endpointService.chart(projectId, request));
     }
 
+    /** A page of rows, or with {@code suggest} what they can be filtered by. */
     @PostMapping("/endpoint")
     @AgentAccess
-    EndpointRequestsResponse requests(@CurrentProject UUID projectId, @RequestParam(defaultValue = "") String endpoint,
+    Object requests(@CurrentProject UUID projectId, @RequestParam(defaultValue = "") String endpoint,
             @Valid @RequestBody EndpointRequestsRequest request) {
-        return endpointService.requests(projectId, QueryNames.required("endpoint", endpoint), request);
+        String name = QueryNames.required("endpoint", endpoint);
+        return request.suggest() == null ? endpointService.requests(projectId, name, request)
+                : endpointService.suggest(projectId, name, request, request.suggest());
     }
 
     @GetMapping("/slow")

@@ -7,7 +7,6 @@ import com.tracewayapp.traceway.dto.telemetry.LogChartRequest;
 import com.tracewayapp.traceway.dto.telemetry.LogHistogramRequest;
 import com.tracewayapp.traceway.dto.telemetry.LogHistogramResponse;
 import com.tracewayapp.traceway.dto.telemetry.LogListRequest;
-import com.tracewayapp.traceway.models.telemetry.ListedLog;
 import com.tracewayapp.traceway.security.AgentAccess;
 import com.tracewayapp.traceway.security.CurrentProject;
 import com.tracewayapp.traceway.security.CurrentUser;
@@ -31,10 +30,14 @@ class LogController {
         this.logService = logService;
     }
 
+    /** A page of rows, or with {@code suggest} what they can be filtered by. */
     @PostMapping
     @AgentAccess
-    PageResponse<ListedLog> list(@CurrentProject UUID projectId, @CurrentUser int userId,
+    Object list(@CurrentProject UUID projectId, @CurrentUser int userId,
             @Valid @RequestBody LogListRequest request) {
+        if (request.suggest() != null) {
+            return logService.suggest(projectId, userId, request.selection(), request.suggest());
+        }
         return PageResponse.of(logService.list(projectId, userId, request), request.page());
     }
 

@@ -6,6 +6,7 @@ import com.tracewayapp.traceway.dto.telemetry.LogHistogramResponse;
 import com.tracewayapp.traceway.dto.telemetry.LogListRequest;
 import com.tracewayapp.traceway.dto.telemetry.LogSelection;
 import com.tracewayapp.traceway.dto.telemetry.Period;
+import com.tracewayapp.traceway.dto.telemetry.SuggestionsResponse;
 import com.tracewayapp.traceway.error.ApiException;
 import com.tracewayapp.traceway.models.telemetry.ChartDistribution;
 import com.tracewayapp.traceway.models.telemetry.ChartSeries;
@@ -13,6 +14,8 @@ import com.tracewayapp.traceway.models.telemetry.ListedLog;
 import com.tracewayapp.traceway.models.telemetry.LogLevelCounts;
 import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.TraceProject;
+import com.tracewayapp.traceway.models.telemetry.search.FieldOperator;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.LogSearch;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
@@ -36,7 +39,6 @@ import tools.jackson.databind.JsonNode;
 /** The logs of a project: the list, how many there are over time, and charts of the numbers in their attributes. */
 @Service
 public class LogService {
-    private static final String BODY = "body";
     private static final Set<String> SCOPES = Set.of("resource", "scope", "log");
     private static final int MAX_KEY_BYTES = 256;
     /** Unlike the list, which stops at a page, a chart reads every matching value. */
@@ -44,10 +46,12 @@ public class LogService {
 
     private final LogReads logReads;
     private final TraceProjects traceProjects;
+    private final SuggestionService suggestionService;
 
-    LogService(LogReads logReads, TraceProjects traceProjects) {
+    LogService(LogReads logReads, TraceProjects traceProjects, SuggestionService suggestionService) {
         this.logReads = logReads;
         this.traceProjects = traceProjects;
+        this.suggestionService = suggestionService;
     }
 
     public Page<ListedLog> list(UUID projectId, int userId, LogListRequest request) {
@@ -56,10 +60,17 @@ public class LogService {
         LogSearch search = search(projectId, userId, selection);
         Page.Request page = request.page().toPage();
         try (var _ = span("loading logs", search).set("logs.trace_filter", !selection.traceId().isEmpty())
-                .set("logs.body_search", !selection.search().isEmpty() && search.searchType().equals(BODY))
+                .set("logs.body_search", !selection.search().isEmpty() && search.searchType().equals(LogSearches.BODY))
                 .set("logs.page", page.number()).set("logs.page_size", page.size())) {
             return logReads.search(search, page, request.order());
         }
+    }
+
+    /** What the logs of the list can be filtered by further. */
+    public SuggestionsResponse suggest(UUID projectId, int userId, LogSelection selection, FilterSuggestion wanted) {
+        requireNoRetired(selection);
+        LogSearch search = search(projectId, userId, selection);
+        return suggestionService.suggest(wanted, selection.period(), () -> logReads.suggest(search, wanted));
     }
 
     public LogHistogramResponse histogram(UUID projectId, int userId, LogHistogramRequest request) {
@@ -115,36 +126,17 @@ public class LogService {
     }
 
     private LogSearch search(UUID projectId, int userId, LogSelection selection) {
-        String traceId = selection.traceId().isEmpty() ? "" : OtelIds.normalize(selection.traceId());
-        if (!selection.traceId().isEmpty() && !OtelIds.isTrace(traceId)) {
-            throw ApiException.badRequest("invalid traceId");
+        if (selection.wholeTrace() && FieldOperator.of(selection.traceIdOp()).filter(FieldOperator.IS_NOT::equals).isPresent()) {
+            throw LogSearches.invalidOperator();
         }
-        String searchType = selection.searchType().isEmpty() ? BODY : selection.searchType();
-        if (!selection.search().isEmpty() && searchType.equals(BODY) && !isNarrowed(selection)
-                && Duration.between(selection.period().from(), selection.period().to())
-                        .compareTo(LogHistogram.UNSCOPED_BODY_SEARCH) > 0) {
-            throw ApiException.invalid("Body search over more than 24 hours requires a filter (service, severity, trace, or"
-                    + " attribute). Narrow the time range or add a filter to continue.");
+        LogSearch search = LogSearches.of(List.of(projectId), selection);
+        if (!selection.wholeTrace()) {
+            return search;
         }
-        if (selection.wholeTrace() && traceId.isEmpty()) {
+        if (search.traceId().isEmpty()) {
             throw ApiException.badRequest("wholeTrace requires a traceId");
         }
-        List<UUID> projects = selection.wholeTrace()
-                ? traceProjects.readable(userId, projectId).stream().map(TraceProject::id).toList() : List.of(projectId);
-        List<LogSearch.Attribute> attributes = selection.attributeFilters() == null ? List.of()
-                : selection.attributeFilters().stream()
-                        .filter(attribute -> attribute != null && !attribute.key().isEmpty() && !attribute.scope().isEmpty())
-                        .toList();
-        return new LogSearch(projects, selection.period().from(), selection.period().to(), selection.search(), searchType,
-                selection.minSeverity(), selection.serviceName(), traceId, selection.spanId(), selection.scopeName(),
-                selection.body(), attributes);
-    }
-
-    /** Without another selector a search for text reads every body of the range. */
-    private static boolean isNarrowed(LogSelection selection) {
-        return selection.minSeverity() > 0 || !selection.serviceName().isEmpty() || !selection.traceId().isEmpty()
-                || !selection.spanId().isEmpty() || !selection.scopeName().isEmpty() || !selection.body().isEmpty()
-                || selection.attributeFilters() != null && !selection.attributeFilters().isEmpty();
+        return search.in(traceProjects.readable(userId, projectId).stream().map(TraceProject::id).toList());
     }
 
     /** Ignoring them would answer with the logs of every trace. */

@@ -8,15 +8,18 @@ import com.tracewayapp.traceway.repositories.telemetry.ChartBinning;
 import com.tracewayapp.traceway.repositories.telemetry.Row;
 import com.tracewayapp.traceway.repositories.telemetry.SpanLookup;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSql;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 /** What the two embedded telemetry stores spell differently; everything else is one SQL for both. */
-public abstract sealed class EmbeddedDialect permits SqliteDialect, DuckDbDialect {
+public abstract sealed class EmbeddedDialect implements SuggestionSql permits SqliteDialect, DuckDbDialect {
     protected final EmbeddedSql sql;
 
     protected EmbeddedDialect(EmbeddedSql sql) {
@@ -41,6 +44,17 @@ public abstract sealed class EmbeddedDialect permits SqliteDialect, DuckDbDialec
 
     /** The text of a value of {@code json_each(...) AS alias}. */
     public abstract String eachText(String alias);
+
+    /** One row per entry of an attributes column with an expression over {@code entry}, the row of {@code json_each}. */
+    protected static Sql entries(SuggestionSource.Attributes attributes, String expression, Sql from) {
+        return Sql.of("SELECT " + expression + " AS candidate FROM (SELECT " + attributes.column() + " AS attributes FROM ").add(from)
+                .add(") scoped, json_each(scoped.attributes) AS entry");
+    }
+
+    @Override
+    public String textContains(String text) {
+        return "INSTR(LOWER(" + text + "), LOWER(?)) > 0";
+    }
 
     /** Joins the keys of a JSON object column, one row per key and one without any, as the column {@code alias.key}. */
     public abstract String joinKeys(String column, String alias);
@@ -76,11 +90,24 @@ public abstract sealed class EmbeddedDialect permits SqliteDialect, DuckDbDialec
     /** The start of a span in Unix nanoseconds, as a number. */
     public abstract String spanStart();
 
+    /** The end of a span in Unix nanoseconds, as a number. */
+    public String spanEnd() {
+        return spanStart().replace("start_time", "end_time");
+    }
+
+    /** How many spans a service map reads, given how many a columnar store can. */
+    public int serviceMapBudget(int columnar) {
+        return columnar;
+    }
+
     /** The condition that a span belongs to a trace of a project. */
     public abstract Sql inTrace(UUID projectId, String traceId);
 
     /** The condition that a span belongs to one of the traces. */
     public abstract Sql inTraces(List<SpanLookup> lookups);
+
+    /** The condition that a span of one of the projects belongs to one of the traces. */
+    public abstract Sql inTraces(Collection<UUID> projects, Collection<String> traceIds);
 
     /** Names an index the planner would not choose by itself. */
     public abstract String useIndex(String index);

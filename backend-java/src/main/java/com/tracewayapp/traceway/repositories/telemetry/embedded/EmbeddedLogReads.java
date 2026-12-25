@@ -6,20 +6,26 @@ import com.tracewayapp.traceway.models.telemetry.ListedLog;
 import com.tracewayapp.traceway.models.telemetry.LogRecord;
 import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.VisitorPaths;
+import com.tracewayapp.traceway.models.telemetry.search.FilterSuggestion;
 import com.tracewayapp.traceway.models.telemetry.search.LogSearch;
 import com.tracewayapp.traceway.models.telemetry.search.SortOrder;
 import com.tracewayapp.traceway.repositories.telemetry.Breadcrumbs;
 import com.tracewayapp.traceway.repositories.telemetry.ChartBinning;
+import com.tracewayapp.traceway.repositories.telemetry.FieldConditions;
 import com.tracewayapp.traceway.repositories.telemetry.LogHistogram;
 import com.tracewayapp.traceway.repositories.telemetry.LogReads;
 import com.tracewayapp.traceway.repositories.telemetry.Row;
 import com.tracewayapp.traceway.repositories.telemetry.SessionEnd;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
 import com.tracewayapp.traceway.repositories.telemetry.VisitorPathQuery;
 import com.tracewayapp.traceway.repositories.telemetry.VisitorPathReader;
 import java.sql.SQLException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -58,11 +64,9 @@ public class EmbeddedLogReads implements LogReads {
         Sql where = Sql.of("project_id IN ").addIn(search.projectIds())
                 .add(" AND timestamp >= ? AND timestamp <= ?", search.from(), search.to())
                 .addIf(search.minSeverity() > 0, " AND severity_number >= ?", search.minSeverity())
-                .addIf(!search.serviceName().isEmpty(), " AND service_name = ?", search.serviceName())
-                .addIf(!search.traceId().isEmpty(), " AND trace_id = ?", search.traceId())
-                .addIf(!search.spanId().isEmpty(), " AND span_id = ?", search.spanId())
-                .addIf(!search.scopeName().isEmpty(), " AND scope_name = ?", search.scopeName())
-                .addIf(!search.body().isEmpty(), " AND body = ?", search.body());
+                .addIf(!search.traceId().isEmpty(), " AND trace_id = ?", search.traceId());
+        search.fields().forEach(condition -> where.add(" AND ")
+                .add(FieldConditions.of(condition, dialect.textContains(condition.field().column()))));
         for (LogSearch.Attribute attribute : search.attributes()) {
             String column = column(attribute.scope());
             if (column != null) {
@@ -73,9 +77,9 @@ public class EmbeddedLogReads implements LogReads {
             return where;
         }
         return switch (search.searchType()) {
-            case "service" -> where.add(" AND INSTR(LOWER(service_name), LOWER(?)) > 0", search.search());
+            case "service" -> where.add(" AND " + dialect.textContains("service_name"), search.search());
             case "trace" -> where.addIf(search.traceId().isEmpty(), " AND trace_id = ?", search.search());
-            default -> where.add(" AND INSTR(LOWER(body), LOWER(?)) > 0", search.search());
+            default -> where.add(" AND " + dialect.textContains("body"), search.search());
         };
     }
 
@@ -116,6 +120,25 @@ public class EmbeddedLogReads implements LogReads {
         return embeddedSql.list(Sql.of("SELECT " + dialect.bucket("timestamp", stepSeconds) + " AS bucket, " + LogHistogram.LEVEL
                 + " AS level, COUNT(*) AS count FROM log_records WHERE ").add(matching(search)).add(" GROUP BY bucket, level"),
                 row -> new LogHistogram.Counted(row.number("bucket"), row.integer("level"), row.number("count")));
+    }
+
+    @Override
+    public Map<UUID, Long> countByProject(LogSearch search) {
+        return embeddedSql.read(Sql.of("SELECT project_id, COUNT(*) AS count FROM log_records WHERE ").add(matching(search))
+                .add(" GROUP BY project_id"), rows -> {
+                    Row row = new Row(rows);
+                    Map<UUID, Long> counts = new HashMap<>();
+                    while (rows.next()) {
+                        counts.put(row.uuid("project_id"), row.number("count"));
+                    }
+                    return counts;
+                });
+    }
+
+    @Override
+    public List<String> suggest(LogSearch search, FilterSuggestion wanted) {
+        return embeddedSql.list(dialect.suggestions(wanted, SuggestionSource.LOGS, Sql.of("log_records WHERE ")
+                .add(matching(search))), row -> row.text("candidate"));
     }
 
     private Sql values(LogSearch.Charted charted, long stepSeconds) {

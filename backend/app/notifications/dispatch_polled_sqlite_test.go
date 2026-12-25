@@ -241,6 +241,21 @@ func TestSameRuleConfigIgnoresKeyOrder(t *testing.T) {
 	}
 }
 
+func TestPolledRuleSnoozedDuringEvaluation(t *testing.T) {
+	fixture := setupSLORuleDB(t, "error_rate_threshold", `{}`, 60)
+	stubPolledEvaluator(t, "error_rate_threshold", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {
+		if _, err := db.DB.Exec("UPDATE notification_rules SET snoozed_until = ? WHERE id = ?", time.Now().UTC().Add(time.Hour), fixture.Rule.Id); err != nil {
+			t.Fatal(err)
+		}
+		return &EvalResult{Fired: true, Message: Message{Subject: "snoozed"}}, nil
+	})
+
+	evaluatePolledRules(context.Background())
+	if got := queuedSubjects(t); len(got) != 0 {
+		t.Fatalf("queued %v for a snoozed rule, want nothing", got)
+	}
+}
+
 func TestPolledRuleChannelDisabledDuringEvaluation(t *testing.T) {
 	fixture := setupSLORuleDB(t, "error_rate_threshold", `{}`, 60)
 	stubPolledEvaluator(t, "error_rate_threshold", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {

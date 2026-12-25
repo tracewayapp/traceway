@@ -116,7 +116,8 @@ func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChanne
 		if channel == nil {
 			return false, fmt.Errorf("channel %d not found", rule.ChannelId)
 		}
-		if !current.Enabled || !channel.Enabled {
+		snoozed := current.SnoozedUntil != nil && current.SnoozedUntil.After(time.Now())
+		if !current.Enabled || snoozed || !channel.Enabled {
 			return false, nil
 		}
 		cooldown := time.Duration(current.CooldownMinutes) * time.Minute

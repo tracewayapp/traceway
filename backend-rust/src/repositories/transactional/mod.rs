@@ -7,6 +7,7 @@ pub mod check_runs;
 pub mod dashboard_templates;
 pub mod dashboards;
 pub mod incident_updates;
+pub mod metric_registry;
 pub mod notification_channels;
 pub mod notification_rule_firings;
 pub mod notification_rule_states;

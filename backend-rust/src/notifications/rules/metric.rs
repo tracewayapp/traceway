@@ -14,9 +14,12 @@ use crate::{
     client_metrics,
     db::telemetry,
     error::{Result, validation},
-    histograms::{self, Dims, Histogram},
     json,
-    models::notification_rule::Rule,
+    models::{
+        histogram::{self, Dims, Histogram},
+        notification_rule::Rule,
+    },
+    repositories::telemetry::metric_histograms,
     time::stamp,
 };
 
@@ -202,7 +205,7 @@ pub fn labels<'a>(pairs: impl Iterator<Item = (&'a str, String)>) -> String {
 
 pub fn has_tags(dims: &Dims, tags: &BTreeMap<String, String>) -> bool {
     tags.iter()
-        .all(|(key, value)| histograms::matches(dims, key, value))
+        .all(|(key, value)| histogram::matches(dims, key, value))
 }
 
 pub fn evaluate(app: &App, rule: &Rule) -> Result<()> {
@@ -228,7 +231,7 @@ fn distributions(
         return Ok(None);
     }
     let whole = (window.to - window.from).num_seconds() + 60;
-    let (series, truncated) = histograms::groups(
+    let (series, truncated) = metric_histograms::groups(
         &*app.view(None)?,
         &rule.project,
         &settings.metric_name,

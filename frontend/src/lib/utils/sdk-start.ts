@@ -5,7 +5,7 @@ import * as m from '$lib/paraglide/messages';
 import type { Framework } from '$lib/state/projects.svelte';
 import { selfHostedBaseUrl } from './connection-string';
 
-export const NATIVE_SDK_VERSION = '2.1.0';
+export const NATIVE_SDK_VERSION = '2.3.0';
 
 export type StartLanguage = 'bash' | 'ini' | 'properties' | 'xml' | 'kotlin';
 

@@ -278,6 +278,7 @@
 	</PageHeader>
 
 	<FilterBar
+		saved="tasks"
 		search={searchQuery}
 		searchPlaceholder={m.tasks_search_placeholder()}
 		fields={filterFields}

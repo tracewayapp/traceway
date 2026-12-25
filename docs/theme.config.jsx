@@ -29,7 +29,9 @@ export default {
       <img
         src="/traceway-logo-white.png"
         alt="Traceway"
-        style={{ height: "28px" }}
+        width={112}
+        height={28}
+        style={{ height: "28px", width: "auto" }}
       />
     );
   },
@@ -55,9 +57,18 @@ export default {
   useNextSeoProps() {
     const { asPath } = useRouter();
     const cleanPath = asPath.split("?")[0].split("#")[0];
+    const canonical = `https://docs.tracewayapp.com${cleanPath === "/" ? "" : cleanPath}`;
     return {
       titleTemplate: "%s - Traceway Docs",
-      canonical: `https://docs.tracewayapp.com${cleanPath === "/" ? "" : cleanPath}`,
+      canonical,
+      openGraph: {
+        type: "website",
+        siteName: "Traceway Docs",
+        url: canonical,
+      },
+      twitter: {
+        cardType: "summary",
+      },
     };
   },
   // The season's review ask. Changing the key shows it again to everyone who

@@ -1,14 +1,27 @@
-use super::*;
-use std::collections::{BTreeMap, HashSet};
-use std::sync::mpsc::{SyncSender, sync_channel};
-use unwind::Lock;
+//! How far each capture got on the clients it matched, noted without making a poll or an upload wait
+//! for the main database.
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
-pub enum Stage {
-    Delivered,
-    Applied,
-    Received,
-}
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{
+        Arc, Mutex,
+        mpsc::{SyncSender, sync_channel},
+    },
+    time::{Duration, Instant},
+};
+
+use uuid::Uuid;
+
+use crate::{
+    app::App,
+    error::Result,
+    models::sdk_config::Stage,
+    monitoring,
+    repositories::transactional::sdk_config,
+    time::now,
+    unwind::{self, Lock},
+};
+
 type Mark = (String, String, Stage);
 
 /// What waits for the writer. A stage noted while it is full is noted again by a later poll or batch.
@@ -71,17 +84,7 @@ fn write(app: &App, marks: &HashMap<Mark, String>) -> Result<()> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
     for ((p, id, stage), at) in marks {
-        let col = match stage {
-            Stage::Received => "received_at",
-            Stage::Delivered => "delivered_at",
-            Stage::Applied => "applied_at",
-        };
-        tx.execute(
-            &format!(
-                "UPDATE sdk_captures SET {col}=? WHERE project_id=? AND id=? AND {col} IS NULL"
-            ),
-            params![at, p, id],
-        )?;
+        sdk_config::mark_capture(&tx, p, id, *stage, at)?;
     }
     tx.commit()?;
     Ok(())
@@ -97,7 +100,7 @@ impl Progress {
                 while woken.recv().is_ok() {
                     let Some(app) = weak.upgrade() else { break };
                     let batch = shared.guard().pending.clone();
-                    let written = crate::unwind::tick(|| {
+                    let written = unwind::tick(|| {
                         monitoring::task("captureprogress.record", |t| {
                             if batch.is_empty() {
                                 t.skip();
@@ -112,7 +115,7 @@ impl Progress {
                                         "recording progress of {} capture stages",
                                         batch.len()
                                     ),
-                                    &e.1,
+                                    e,
                                 )
                             }
                             written.is_ok()
@@ -140,7 +143,7 @@ impl Captures {
             && let Some(raw) = attrs
                 .get("traceway.capture.ids")
                 .filter(|s| s.len() <= 4096)
-            && let Ok(ids) = crate::go_json::from_str::<Vec<String>>(raw)
+            && let Ok(ids) = serde_json::from_str::<Vec<String>>(raw)
         {
             for value in ids {
                 if let Ok(id) = Uuid::parse_str(&value) {

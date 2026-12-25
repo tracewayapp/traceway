@@ -245,17 +245,7 @@ export interface UserNotificationRuleStep {
 	delayMinutes: number;
 }
 
-export function getCurrentUserFromToken(): { userId: number; email: string } | null {
-	const token = authState.token;
-	if (!token) return null;
-	try {
-		const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-		if (typeof payload.userId !== 'number') return null;
-		return { userId: payload.userId, email: payload.email ?? '' };
-	} catch {
-		return null;
-	}
-}
+export { getCurrentUserFromToken } from './auth.svelte';
 
 class OncallState {
 	teams = $state<Team[]>([]);

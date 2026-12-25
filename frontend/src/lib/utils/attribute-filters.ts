@@ -8,7 +8,7 @@ export type OperatorOption = {
 	value: FilterOperator;
 	symbol: string;
 	label: string;
-	// What a pill shows in place of the operator.
+	// The operator as a pill reads it: "Service is not payments".
 	pill: string;
 };
 
@@ -19,7 +19,9 @@ const equalityOperators: readonly OperatorOption[] = [
 		get label() {
 			return m.attr_op_equals();
 		},
-		pill: '='
+		get pill() {
+			return m.attr_op_equals_pill();
+		}
 	},
 	{
 		value: '!=',
@@ -27,7 +29,9 @@ const equalityOperators: readonly OperatorOption[] = [
 		get label() {
 			return m.attr_op_not_equals();
 		},
-		pill: '!='
+		get pill() {
+			return m.attr_op_not_equals_pill();
+		}
 	},
 	{
 		value: '~=',
@@ -35,7 +39,9 @@ const equalityOperators: readonly OperatorOption[] = [
 		get label() {
 			return m.attr_op_contains();
 		},
-		pill: '~='
+		get pill() {
+			return m.attr_op_contains_pill();
+		}
 	},
 	{
 		value: '!~=',
@@ -43,7 +49,9 @@ const equalityOperators: readonly OperatorOption[] = [
 		get label() {
 			return m.attr_op_not_contains();
 		},
-		pill: '!~='
+		get pill() {
+			return m.attr_op_not_contains_pill();
+		}
 	}
 ];
 
@@ -69,6 +77,15 @@ const existenceOperators: readonly OperatorOption[] = [
 		}
 	}
 ];
+
+export const exactOperatorOptions = equalityOperators.filter(
+	(o) => o.value === '=' || o.value === '!='
+);
+
+export function readFieldOperator(raw: string | null | undefined, contains = false) {
+	const operators = contains ? equalityOperators : exactOperatorOptions;
+	return operators.find((o) => o.value !== '=' && o.value === raw)?.value;
+}
 
 // Sessions and endpoint traces match on values only.
 export const operatorOptions: readonly OperatorOption[] = equalityOperators;

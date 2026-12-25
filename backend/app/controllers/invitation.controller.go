@@ -97,7 +97,7 @@ func (c *invitationController) InviteUser(ctx *gin.Context) {
 		return
 	}
 
-	expiresAt := time.Now().AddDate(0, 0, invitationExpiryDays)
+	expiresAt := time.Now().UTC().AddDate(0, 0, invitationExpiryDays)
 	invitation, err := transactional.InvitationRepository.Create(tx, organizationId, request.Email, request.Role, userId, expiresAt)
 	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to create invitation: %w", err))

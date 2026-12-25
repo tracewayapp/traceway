@@ -1,0 +1,14 @@
+204e54d16a15dd3aab5aec39336c808ed76a13d543bbffb8c137270b717a4b83  ../services/testdata/sourcemapcache/nofiles.js.map
+992fa607035a287efdbc4b5c33bd928c71e101482b636e8e2710f6b259c0951b  ../services/testdata/sourcemapcache/preact.module.js.map
+c5436665695e616ac5cb033d5868b538a0f1fb3235a61bfd1cda7d4008f17d06  ../services/testdata/sourcemapcache/preact-missing-source-contents.module.js.map
+67463e95e48f2a1c051f67f7dab44d68137ff15d346411eede951294f06e1763  ../services/testdata/sourcemapcache/hermes-metro/react-native-hermes.map
+bd57b994fe4cb152059519c22079d043563da3d854678d7620f03a648d641934  ../services/testdata/sourcemapcache/hermes-metro/react-native-metro.js.map
+0c35ba83e52399a04957e92a7ffdfd3a08969cdc051b7433024f1ce93595e92f  ../services/testdata/sourcemapcache/inlining/module.js.map
+a93d27d8c26cd4a21966c256d4a6f229d40e487dd36199df3adb4b3a471bdb13  ../services/testdata/sourcemapcache/simple/minified.js.map
+a91b10cf74dbd9ed5a07a70297c9dfaf76646402e37c8825e50fce50999b3578  ../services/testdata/sourcemapcache/webpack/bundle.js.map
+823850f5bc6871800f4ba88504ec83594daf058edeea864a79bbab9586bd8205  dart/fixtures/dartaot-macos-arm64-dart2.19.6/app.debug.elf
+635a2293fd00befc42e398673a3d09ee7e2a8a6863e3867a1837becfd30ebda5  dart/fixtures/dartaot-macos-arm64-dart3.0.0/app.debug.elf
+38d3c50c5aa6d0706ac21aa93fa66bf12c0fdc11f35507bf5f29f058e868bb8d  dart/fixtures/dartaot-macos-arm64-dart3.10.1/app.debug.elf
+6a02145ccfe9e193bbbba5ba72c67ff5d38dcb1febb822927f1734ce945eddf5  dart/fixtures/flutter-macos-arm64-dart3.10.1/app.darwin-arm64.symbols
+fd159755421fb1de7a771c18504a5ff225d4994e120c3a0dee4e6dd3c39ec990  ios/fixtures/sample/sample.dsym
+9a3504f089b065b03fe0522c4666a3c86d92da04e5ebd7684cf853e260c26fca  ios/fixtures/cpp/shop.dsym

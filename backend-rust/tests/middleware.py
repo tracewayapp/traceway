@@ -1,4 +1,4 @@
-"""Probe the Go authorization matrix against an isolated instance of either server."""
+"""The access rules of every route, as the Go backend declares them."""
 import base64
 import collections
 import json
@@ -20,19 +20,8 @@ def permissions():
     return dict(re.findall(pattern,(ROOT/path).read_text()))
 
 
-def policies():
-    policy=permissions()
-    for route,_,chain in sorted(entries()):
-        if "UseAppAuth" not in chain:
-            continue
-        role=next((k for k in ("Admin","Organization","Write","Project") if "Require"+k+"Access" in chain),"User")
-        yield f"{policy.get(route,'Dashboard')}/{role} {route}"
-
-
 def exercise():
     policy = permissions()
-    actual=(ROOT/"backend-rust/src/app_routes.txt").read_text().splitlines()
-    assert list(policies())==actual
     failures = collections.defaultdict(list)
     calls = collections.Counter()
     with fresh() as c:

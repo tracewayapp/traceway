@@ -24,6 +24,8 @@ def databases():
 <logger><level>warning</level><console>1</console></logger>
 <path>{escape(d)}/data/</path>
 <listen_host>127.0.0.1</listen_host><tcp_port>{ch}</tcp_port><http_port>{http}</http_port>
+<memory_worker_use_cgroup>false</memory_worker_use_cgroup>
+<memory_worker_dynamic_hard_limit>false</memory_worker_dynamic_hard_limit>
 <profiles><default><allow_simdjson>0</allow_simdjson><async_insert>0</async_insert><max_threads>4</max_threads></default></profiles>
 <users><default><password>{password}</password><networks><ip>127.0.0.1</ip></networks>
 <profile>default</profile><quota>default</quota></default></users>

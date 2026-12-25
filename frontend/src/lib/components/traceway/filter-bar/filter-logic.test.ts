@@ -7,11 +7,10 @@ import {
 	clearedValues,
 	isFieldSet,
 	namedDefault,
-	pillOperator,
-	pillValue,
 	valuesEqual,
 	type FilterField
 } from './fields';
+import { describeChip } from './saved-chips';
 import { describeTimeRange, issueTypeField, rootField, traceIdError } from './presets';
 
 const duration: FilterField = {
@@ -37,20 +36,20 @@ describe('fields', () => {
 		expect(isFieldSet(duration, { minMs: '', maxMs: '500' })).toBe(true);
 	});
 
-	it('writes a range pill as a bound or a span', () => {
-		expect([
-			pillOperator(duration, { minMs: '150' }),
-			pillValue(duration, { minMs: '150' })
-		]).toEqual(['≥', '150 ms']);
-		expect(pillOperator(duration, { maxMs: '9' })).toBe('≤');
-		expect([
-			pillOperator(duration, { minMs: '1', maxMs: '9' }),
-			pillValue(duration, { minMs: '1', maxMs: '9' })
-		]).toEqual(['', '1–9 ms']);
-		expect([pillOperator(kind, { kind: '2' }), pillValue(kind, { kind: '2' })]).toEqual([
-			'=',
-			'Server'
-		]);
+	it('reads a range pill as a bound or a span, and a level as a lower bound', () => {
+		const level: FilterField = {
+			...kind,
+			key: 'level',
+			label: 'Level',
+			operatorWord: 'is at least'
+		};
+		const read = (key: string, value: string) =>
+			describeChip({ kind: 'field', key, value }, [duration, kind, level]);
+		expect(read('duration', '150..')).toBe('Duration is at least 150 ms');
+		expect(read('duration', '..9')).toBe('Duration is at most 9 ms');
+		expect(read('duration', '1..9')).toBe('Duration is between 1–9 ms');
+		expect(read('kind', '2')).toBe('Kind is Server');
+		expect(read('level', '2')).toBe('Level is at least Server');
 	});
 
 	it('clears every field to its own empty value and compares trimmed values', () => {

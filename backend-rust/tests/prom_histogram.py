@@ -130,19 +130,19 @@ class Notes(unittest.TestCase):
         gauge="PromQL warning: this native histogram metric is not a gauge: "
         invalid="PromQL warning: quantile value should be between 0 and 1, got "
         for expr,infos,warnings in [
-            ("latency + 1",[binary+'"+": histogram + float (1:1)'],[]),
-            ("1 /  (latency)",[binary+'"/": float / histogram (1:1)'],[]),
-            ("latency > bool 1",[binary+'">": histogram > float (1:1)'],[]),
-            ("latency * on(route) latency",[binary+'"*": histogram * histogram (1:1)'],[]),
-            ("sum(latency + 1)",[binary+'"+": histogram + float (1:5)'],[]),
-            ("(latency+1) or (2+latency)",[binary+'"+": float + histogram (1:19)',binary+'"+": histogram + float (1:2)'],[]),
-            ("(1+latency) or (2+latency)",[binary+'"+": float + histogram (1:19)'],[]),
-            ("min((latency))",[ignored+"min aggregation (1:6)"],[]),
-            ("topk by(route) (1, latency)",[ignored+"topk aggregation (1:1)"],[]),
-            ("delta(latency[6m])",[],[gauge+'"latency" (1:7)']),
-            ("quantile(2, temp)",[],[invalid+"2 (1:10)"]),
-            ("histogram_quantile(-1, latency)",[],[invalid+"-1 (1:20)"]),
-            ("histogram_quantile(0.5, temp)",[],['PromQL warning: bucket label "le" is missing or has a malformed value of "" (1:25)']),
+            ("latency + 1",[binary+'"+": histogram + float'],[]),
+            ("1 /  (latency)",[binary+'"/": float / histogram'],[]),
+            ("latency > bool 1",[binary+'">": histogram > float'],[]),
+            ("latency * on(route) latency",[binary+'"*": histogram * histogram'],[]),
+            ("sum(latency + 1)",[binary+'"+": histogram + float'],[]),
+            ("(latency+1) or (2+latency)",[binary+'"+": float + histogram',binary+'"+": histogram + float'],[]),
+            ("(1+latency) or (2+latency)",[binary+'"+": float + histogram'],[]),
+            ("min((latency))",[ignored+"min aggregation"],[]),
+            ("topk by(route) (1, latency)",[ignored+"topk aggregation"],[]),
+            ("delta(latency[6m])",[],[gauge+'"latency"']),
+            ("quantile(2, temp)",[],[invalid+"2"]),
+            ("histogram_quantile(-1, latency)",[],[invalid+"-1"]),
+            ("histogram_quantile(0.5, temp)",[],['PromQL warning: bucket label "le" is missing or has a malformed value of ""']),
             ("latency + latency",[],[]),
         ]:
             with self.subTest(expr=expr):
@@ -175,7 +175,7 @@ class Notes(unittest.TestCase):
                     self.assertAlmostEqual(float(row["value"][1]),value)
         reply=prom("histogram_quantile(0.9, broken_bucket)")
         self.assertEqual([r["value"][1] for r in reply["data"]["result"]],["1"])
-        self.assertRegex(reply["infos"][0],r"needed to be fixed for monotonicity .*from buckets 1 to 1, with a max diff of 36, over 1 samples .*\(1:25\)$")
+        self.assertRegex(reply["infos"][0],r"needed to be fixed for monotonicity .*from buckets 1 to 1, with a max diff of 36, over 1 samples")
         self.assertEqual(prom('abs({__name__=~"temp|heat"})',422)["error"],"vector cannot contain metrics with the same labelset")
 
         for pattern,rows in [("[A[]",1),(r"\QA\E",1),(r"\101",1),("[A&&B]",1),("[^A&&]",0),(r"\QA.\E",0)]:

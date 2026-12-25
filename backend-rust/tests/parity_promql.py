@@ -3,7 +3,7 @@ import time
 import unittest
 from urllib.parse import urlencode
 
-from server import AT, fresh, iso, logs
+from server import AT, CLICKHOUSE, fresh, iso, logs
 
 RESOURCE = logs(1)["resourceLogs"][0]["resource"]
 MINUTE = AT // 60 * 60 - 300
@@ -121,6 +121,37 @@ class Parity(unittest.TestCase):
             with self.subTest(query=query):
                 [row] = self.prom("query", query=query, time=AT)["data"]["result"]
                 self.assertAlmostEqual(float(row["value"][1]), want)
+
+    def test_groups_without_the_tag(self):
+        # The embedded stores tell a missing tag from an empty one, ClickHouse does not.
+        missing = "(empty)" if CLICKHOUSE else "__all__"
+        for tag, want in (("nosuch", {missing}), ("host_name", {missing, "a"})):
+            for aggregation in ("avg", "rate"):
+                with self.subTest(tag=tag, aggregation=aggregation):
+                    body = dict(queries=[dict(name="dup", aggregation=aggregation, groupBy=tag)], intervalMinutes=1,
+                                **{"from": iso(AT - 3600), "to": iso(AT + 60)})
+                    series = self.c.call("POST", "metrics/query", body, scoped=True)["results"][0]["series"]
+                    self.assertEqual(set(series), want)
+
+    def test_grafana_label_names(self):
+        for name in ("host.name", "host_name", "U__host_2e_name"):
+            with self.subTest(name=name):
+                found = self.prom(f"label/{name}/values", **{"match[]": "hosted", "start": AT - 60, "end": AT + 60})
+                self.assertEqual(found["data"], ["h1", "h2"])
+
+    def test_range_series_are_sorted(self):
+        rows = self.values('{__name__=~"many|rooms|temp"}', AT, AT + 60, 30)
+        names = [sorted(metric.items()) for metric, _ in rows]
+        self.assertGreater(len(names), 200)
+        self.assertEqual(names, sorted(names))
+
+    def test_widgets_name_the_language(self):
+        for query, want in [(" ", "a PromQL source needs a query"), ("sum(", "PromQL: unclosed left parenthesis"),
+                            ("up{job=\"$job\"}", "PromQL: $job is not a variable a dashboard has; use $__interval, $__rate_interval or $__range")]:
+            with self.subTest(query=query):
+                body = dict(name="Bad", definition=dict(widgets=[dict(
+                    title="t", widgetType="line_chart", config=dict(sources=[dict(type="promql", query=query)]))]))
+                self.assertEqual(self.c.call("POST", "dashboards", body, scoped=True, status=422)["error"], want)
 
     def test_widgets_need_numbers(self):
         for query, problem in [("(temp[5m])", "a range vector"), ("((temp[5m:1m]))", "a range vector"), ('("x")', "a string")]:

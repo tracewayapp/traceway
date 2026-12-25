@@ -4,6 +4,7 @@ package controllers
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,8 +26,9 @@ func newSavedFilterFixture(t *testing.T) (*sdkConfigFixture, uuid.UUID) {
 	gin.SetMode(gin.TestMode)
 	orgId := createTestOrg(t, "filters-org")
 	type seeded struct {
-		project, other *models.Project
-		user           *models.User
+		project, other    *models.Project
+		user              *models.User
+		otherUser, reader int
 	}
 	s, err := db.ExecuteTransaction(func(tx *sql.Tx) (seeded, error) {
 		project, err := transactional.ProjectRepository.CreateWithOrganization(tx, "plant", "opentelemetry", orgId)
@@ -38,7 +40,15 @@ func newSavedFilterFixture(t *testing.T) (*sdkConfigFixture, uuid.UUID) {
 			return seeded{}, err
 		}
 		user, err := transactional.UserRepository.Create(tx, "ops@example.com", "Ops Engineer", "x")
-		return seeded{project: project, other: other, user: user}, err
+		if err != nil {
+			return seeded{}, err
+		}
+		if _, err = transactional.OrganizationRepository.AddUser(tx, orgId, user.Id, "user"); err != nil {
+			return seeded{}, err
+		}
+		otherUser := addOrgMember(t, tx, orgId, "other@example.com", "user")
+		reader := addOrgMember(t, tx, orgId, "reader@example.com", "readonly")
+		return seeded{project: project, other: other, user: user, otherUser: otherUser, reader: reader}, nil
 	})
 	if err != nil {
 		t.Fatalf("seed: %v", err)
@@ -50,7 +60,14 @@ func newSavedFilterFixture(t *testing.T) (*sdkConfigFixture, uuid.UUID) {
 			projectId = uuid.MustParse(raw)
 		}
 		c.Set(middleware.ProjectIdContextKey, projectId)
-		c.Set(middleware.UserIdContextKey, s.user.Id)
+		userId := s.user.Id
+		switch c.Query("as") {
+		case "reader":
+			userId = s.reader
+		case "other":
+			userId = s.otherUser
+		}
+		c.Set(middleware.UserIdContextKey, userId)
 	}
 	api := f.router.Group("/api", scope, middleware.Transactional)
 	api.GET("/saved-filters", SavedFilterController.List)
@@ -58,6 +75,18 @@ func newSavedFilterFixture(t *testing.T) (*sdkConfigFixture, uuid.UUID) {
 	api.PUT("/saved-filters/:id", SavedFilterController.Update)
 	api.DELETE("/saved-filters/:id", SavedFilterController.Delete)
 	return f, s.other.Id
+}
+
+func TestSavedFilterOrder(t *testing.T) {
+	for _, page := range []string{"logs", "spans"} {
+		got, err := canonicalSavedFilterQuery(page, "service=api&attr=log.region%3Deu&filterOrder=attr0%2Cservice")
+		if err != nil || got != "attr=log.region%3Deu&filterOrder=attr0%2Cservice&service=api" {
+			t.Errorf("%s lost chip order: %q, %v", page, got, err)
+		}
+		if _, err := canonicalSavedFilterQuery(page, "filterOrder=attr0%2Cservice"); err == nil {
+			t.Errorf("%s accepted an order without filters", page)
+		}
+	}
 }
 
 func TestSavedFiltersLifecycle(t *testing.T) {
@@ -90,7 +119,7 @@ func TestSavedFiltersLifecycle(t *testing.T) {
 		"duplicate name, other case": `{"page":"logs","name":"node 7 TIMERS","query":"preset=1h"}`,
 		"no name":                    `{"page":"logs","name":"  ","query":"preset=1h"}`,
 		"long name":                  `{"page":"logs","name":"` + strings.Repeat("n", 101) + `","query":"preset=1h"}`,
-		"unknown page":               `{"page":"issues","name":"x","query":"preset=1h"}`,
+		"unknown page":               `{"page":"not-a-page","name":"x","query":"preset=1h"}`,
 		"nothing to save":            `{"page":"logs","name":"x","query":"projectId=abc&other=1"}`,
 		"bad query":                  `{"page":"logs","name":"x","query":"attr=%zz"}`,
 		"too long":                   `{"page":"logs","name":"x","query":"search=` + strings.Repeat("a", 9000) + `"}`,
@@ -163,5 +192,91 @@ func TestSavedFiltersLifecycle(t *testing.T) {
 	}
 	if code, out := f.do("GET", "/api/saved-filters?page=logs", ""); code != http.StatusOK || len(out["data"].([]any)) != 1 {
 		t.Errorf("logs list after a spans save = %v, want its one filter", out)
+	}
+}
+
+func TestSavedFilterVisibility(t *testing.T) {
+	f, otherProject := newSavedFilterFixture(t)
+	const endpoint = "/api/saved-filters"
+	call := func(want int, method, path, body string) map[string]any {
+		t.Helper()
+		code, out := f.do(method, endpoint+path, body)
+		if code != want {
+			t.Fatalf("%s %q = %d %v, want %d", method, path, code, out, want)
+		}
+		return out
+	}
+	const legacy = `{"page":"logs","name":"Errors","query":"minSeverity=17"}`
+	const private = `{"page":"logs","visibility":"personal","ownerId":12345,"name":"Errors","query":"service=private"}`
+	shared := call(201, "POST", "", legacy)
+	if shared["ownerId"] != nil {
+		t.Fatal("legacy request must create a shared filter")
+	}
+	idPath := func(row map[string]any) string { return "/" + strconv.Itoa(int(row["id"].(float64))) }
+	own := call(201, "POST", "", private)
+	if own["ownerId"] != own["createdBy"] || own["ownerId"] == nil {
+		t.Fatalf("incorrect owner %v", own)
+	}
+	call(422, "POST", "", private)
+	call(422, "POST", "", strings.Replace(private, "personal", "public", 1))
+	call(422, "PUT", idPath(own), `{"visibility":"shared"}`)
+	for _, other := range []string{"other", "reader"} {
+		list := call(200, "GET", "?page=logs&as="+other, "")["data"].([]any)
+		if len(list) != 1 || list[0].(map[string]any)["id"] != shared["id"] {
+			t.Fatalf("leaked private filter: %v", list)
+		}
+		call(404, "PUT", idPath(own)+"?as="+other, `{"name":"exposed"}`)
+		call(404, "DELETE", idPath(own)+"?as="+other, "")
+		theirs := call(201, "POST", "?as="+other, private)
+		call(200, "PUT", idPath(theirs)+"?as="+other, `{"name":"My view","query":"service=other"}`)
+		call(200, "DELETE", idPath(theirs)+"?as="+other, "")
+	}
+	call(403, "POST", "?as=reader", legacy)
+	call(403, "PUT", idPath(shared)+"?as=reader", `{"name":"changed"}`)
+	call(403, "DELETE", idPath(shared)+"?as=reader", "")
+	call(404, "DELETE", idPath(own)+"?projectId="+otherProject.String(), "")
+	call(200, "PUT", idPath(shared)+"?as=other", `{"name":"Team"}`)
+	call(200, "PUT", idPath(own), `{"name":"Team"}`)
+	if rows := call(200, "GET", "?page=logs", "")["data"].([]any); len(rows) != 2 {
+		t.Fatalf("expected both groups: %v", rows)
+	}
+	call(200, "DELETE", idPath(shared)+"?as=other", "")
+}
+
+func TestSavedFilterProjectPages(t *testing.T) {
+	f, _ := newSavedFilterFixture(t)
+	for page, fields := range savedChipPages {
+		values := url.Values{"projectId": {"other"}, "preset": {"1h"}}
+		for _, field := range fields {
+			chip := savedChip{Kind: "field", Key: field, Value: "abc"}
+			switch field {
+			case "text":
+				chip.Kind = "text"
+			case "@":
+				chip.Kind = "attr"
+				chip.Key = "client.id"
+				chip.Op = "!="
+			}
+			data, err := json.Marshal(chip)
+			if err != nil {
+				t.Fatal(err)
+			}
+			values.Add("chip", string(data))
+		}
+		body := `{"visibility":"personal","name":"Test","page":"` + page + `","query":` + strconv.Quote(values.Encode()) + `}`
+		code, out := f.do("POST", "/api/saved-filters", body)
+		want := url.Values{"chip": values["chip"]}.Encode()
+		if code != 201 || out["query"] != want {
+			t.Fatalf("%s: %d %v, want %s", page, code, out, want)
+		}
+		code, out = f.do("GET", "/api/saved-filters?page="+page, "")
+		if code != 200 || len(out["data"].([]any)) != 1 {
+			t.Fatalf("%s: %d %v", page, code, out)
+		}
+	}
+	for _, raw := range []string{"", "null", `{"kind":"text","key":"text","value":"x"}`, `{"kind":"field","key":"projectId","value":"x"}`, `{"kind":"attr","key":"x","op":"bad","value":"y"}`} {
+		if _, err := canonicalSavedFilterQuery("visitor-paths", "chip="+url.QueryEscape(raw)); err == nil {
+			t.Errorf("accepted %q", raw)
+		}
 	}
 }

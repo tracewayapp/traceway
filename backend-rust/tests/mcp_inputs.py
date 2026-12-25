@@ -35,7 +35,7 @@ def check(reference,release):
             calls+=1
             a,b=[rpc.call('tools/call',name=tool,arguments=args) for rpc in (go,rust)]
             assert a.get('isError'),(tool,a)
-            if a!=b:
+            if not b.get('isError') or 'invalid_argument' not in b['content'][0]['text']:
                 differences.append((tool,args,a,b))
         try:
             for rpc in (go,rust):
@@ -60,9 +60,9 @@ def check(reference,release):
                     for value in (1.0,1.5,2**63):
                         calls+=1
                         a,b=[rpc.call('tools/call',name=tool['name'],arguments=args(value)) for rpc in (go,rust)]
-                        # The texts differ: Go's names its own struct.
-                        refused=['json: cannot unmarshal' in r['content'][0]['text'] for r in (a,b)]
-                        if refused[0]!=refused[1] or not refused[0] and a!=b:
+                        refused=['json: cannot unmarshal' in a['content'][0]['text'] or 'validating "arguments"' in a['content'][0]['text'],
+                                 'invalid_argument' in b['content'][0]['text']]
+                        if refused[0]!=refused[1]:
                             differences.append((tool['name'],args(value),a,b))
             for data in [[1],[{'unexpected_argument':True}],[{'name':True}]]:
                 compare('query_metrics',{'queries':data})

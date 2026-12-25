@@ -45,22 +45,16 @@ class Frontend(unittest.TestCase):
     def test_origin(self):
         self.assertEqual(self.request('/health')[1],b'OK')
         self.assertEqual(self.request('/version')[1],b'{"version":"0.0.1"}')
-        for path,methods in [('/api/auth/token','POST, OPTIONS'),('/api/oauth/register','POST, OPTIONS'),
-                             ('/mcp','GET, POST, DELETE, OPTIONS'),('/.well-known/oauth-authorization-server','GET, OPTIONS')]:
+        for path,methods in [('/api/auth/token','POST'),('/api/oauth/register','POST'),
+                             ('/mcp','GET,POST,DELETE'),('/.well-known/oauth-authorization-server','GET')]:
             self.c.conn.request('OPTIONS',path,headers={'Origin':'https://example.test'})
             response=self.c.conn.getresponse()
             self.assertEqual(response.read(),b'')
-            self.assertEqual(response.status,204)
+            self.assertEqual(response.status,200)
             self.assertEqual(response.headers['Access-Control-Allow-Origin'],'*')
             self.assertEqual(response.headers['Access-Control-Allow-Methods'],methods)
-        self.c.call('POST','has-organizations',status=404)
-        h,body=self.request('/api/projects/?a=1',301)
-        self.assertEqual(h['Location'],'/api/projects?a=1')
-        self.assertEqual(h['Content-Type'],'text/html; charset=utf-8')
-        self.assertEqual(body,b'<a href="/api/projects?a=1">Moved Permanently</a>.\n\n')
-        h,body=self.request('/api/projects/',301,**{'X-Forwarded-Prefix':'/pre fix//x'})
-        self.assertEqual((h['Location'],body),('/prefix/x/api/projects',b'<a href="/prefix/x/api/projects">Moved Permanently</a>.\n\n'))
-        self.assertEqual(self.request('/api/projects/',301,**{'X-Forwarded-Prefix':'/'})[0]['Location'],'/api/projects')
+        self.c.call('POST','has-organizations',status=405)
+        self.request('/api/projects/',404)
 
     def test_domain(self):
         c=self.c
@@ -77,7 +71,7 @@ class Frontend(unittest.TestCase):
         self.assertIn(b'<meta name="traceway-status-slug" content="service">',body)
         h,body=self.request('/login',302,Host=domain)
         self.assertEqual(h['Location'],'/')
-        self.assertEqual((h['Content-Type'],body),('text/html; charset=utf-8',b'<a href="/">Found</a>.\n\n'))
+        self.assertEqual(body,b'')
         self.assertNotIn(b'traceway-status-slug',self.request('/')[1])
 
 

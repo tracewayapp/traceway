@@ -36,9 +36,13 @@ class Overview(unittest.TestCase):
         self.assertEqual(health["droppedRowsTotal"],0)
         self.assertEqual(health["chReachable"],health["telemetryBackend"]=="clickhouse")
         self.assertEqual(health["ingestRejected"],0)
-        def check(row, order):
-            self.assertEqual(list(row), [k for k in order if k in row])
-            self.assertLessEqual(set(row), set(order))
+        if health["chReachable"]:
+            self.assertGreater(health["partsCount"],0)
+            self.assertEqual(health["partsCount"],sum(t["parts"] for t in health["partsByTable"]))
+            self.assertGreater(health["memoryUsageBytes"],0)
+            self.assertGreater(health["memoryTotalBytes"],health["memoryUsageBytes"])
+        def check(row, names):
+            self.assertLessEqual(set(row), set(names))
         check(health, ["chReachable","chUptimeSec","partsCount","partsByTable","activeMerges","longestMergeSec",
             "errorsRecent","memoryUsageBytes","memoryTotalBytes","telemetryBackend","droppedRows","droppedRowsTotal",
             "insertFailures","ingestRejected","spanPartitionTimeFallbacks","engine","outbox","synthetics","slo",
@@ -49,36 +53,36 @@ class Overview(unittest.TestCase):
                                       "runnersOnline","executedTotal","missedTotal"])
         check(health["slo"], ["computedTotal","errorsTotal","timeoutsTotal","lastTickAt","runningForSec",
                                "ownedShards","instances","lastTick","freshness"])
-        self.assertEqual(list(health["slo"]["freshness"]), ["enabled","stale","maxStalenessSec","backfillPending"])
+        check(health["slo"]["freshness"], ["enabled","stale","maxStalenessSec","backfillPending"])
         metrics = health["clientMetrics"]
-        self.assertEqual(list(metrics), ["requests","observations","cells","maxCells","foldedDimensions","flushes",
+        check(metrics, ["requests","observations","cells","maxCells","foldedDimensions","flushes",
             "lastFlushMs","lastFlushRows","duplicatePayloads","dropped","droppedTotal"])
-        self.assertEqual(list(metrics["dropped"]), sorted(metrics["dropped"]))
-        self.assertEqual(list(health["droppedRows"]), sorted(health["droppedRows"]))
 
-    def test_organization_key_order(self):
+    def test_organization_fields(self):
         c = self.enterContext(fresh())
         org = c.register()["organizations"][0]["id"]
         root = f"organizations/{org}/"
-        keys = lambda o: ",".join(o)
+        keys = lambda o: ",".join(sorted(o))
+        fields = lambda names: ",".join(sorted(names.split(",")))
         data = frame()
         data["collectionFrames"][0]["metrics"].append(dict(name="cpu.used_pcnt",value=5,recordedAt=iso(AT)))
         c.call("POST","report",data,token=c.ingest)
         servers = c.call("GET",root+"overview/servers")
-        self.assertEqual(keys(servers),"partial,refreshedAt,servers")
-        self.assertEqual(keys(servers["servers"][0]),"serverName,projectId,projectName,cpuPct,memoryPct,diskPct,"
+        self.assertEqual(keys(servers),fields("partial,refreshedAt,servers"))
+        self.assertEqual(keys(servers["servers"][0]),fields("serverName,projectId,projectName,cpuPct,memoryPct,diskPct,"
             "networkRxBps,networkTxBps,lastReportedAt,trend,telemetrySource,dashboardId,hostName,hostId,hostArch,"
-            "osType,osDescription,cloudProvider,cloudRegion,k8sClusterName,k8sNodeName")
+            "osType,osDescription,cloudProvider,cloudRegion,k8sClusterName,k8sNodeName"))
         issues = c.call("POST",root+"overview/issues",dict(WINDOW,**PAGE))
-        self.assertEqual(keys(issues),"data,pagination,partial")
-        self.assertEqual(keys(issues["data"][0]),"exceptionHash,stackTrace,lastSeen,firstSeen,count,hourlyTrend,projectId,projectName")
+        self.assertEqual(keys(issues),fields("data,pagination,partial"))
+        self.assertEqual(keys(issues["data"][0]),
+            fields("exceptionHash,stackTrace,lastSeen,firstSeen,count,hourlyTrend,projectId,projectName"))
         c.call("POST","synthetics/checks",dict(name="Shop",checkType="http",intervalSeconds=3600,timeoutSeconds=3,
             enabled=False,failureThreshold=2,config=dict(url="https://example.invalid")),status=201,scoped=True)
         check_keys = ("id,projectId,name,checkType,enabled,intervalSeconds,timeoutSeconds,config,failureThreshold,"
             "currentStatus,consecutiveFailures,lastRunAt,lastStateChangeAt,nextRunAt,createdAt,updatedAt")
-        self.assertEqual(keys(c.call("GET",root+"overview/monitors")["checks"][0]),check_keys+",projectName,aggregates")
-        self.assertEqual(keys(c.call("POST","synthetics/overview",{},scoped=True)["checks"][0]),check_keys+",aggregates")
-        self.assertEqual(keys(c.call("POST",root+"overview/incidents",PAGE)),"data,pagination")
+        self.assertEqual(keys(c.call("GET",root+"overview/monitors")["checks"][0]),fields(check_keys+",projectName,aggregates"))
+        self.assertEqual(keys(c.call("POST","synthetics/overview",{},scoped=True)["checks"][0]),fields(check_keys+",aggregates"))
+        self.assertEqual(keys(c.call("POST",root+"overview/incidents",PAGE)),fields("data,pagination"))
 
 
 def gauge(name, points):

@@ -201,6 +201,30 @@ func (r *logRecordRepository) Histogram(ctx context.Context, params shared.LogSe
 	return out, rows.Err()
 }
 
+// CountByProject counts the logs Search would match in each project that has any.
+func (r *logRecordRepository) CountByProject(ctx context.Context, params shared.LogSearchParams) (map[uuid.UUID]int64, error) {
+	where, args := r.buildWhere(params)
+	query, positional, err := lit.ParseNamedQuery(db.Driver, `SELECT project_id, CAST(COUNT(*) AS BIGINT) FROM log_records WHERE `+where+` GROUP BY project_id`, args)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.TelemetryDB.QueryContext(ctx, query, positional...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := make(map[uuid.UUID]int64)
+	for rows.Next() {
+		var project uuid.UUID
+		var count int64
+		if err := rows.Scan(&project, &count); err != nil {
+			return nil, err
+		}
+		counts[project] = count
+	}
+	return counts, rows.Err()
+}
+
 // attributeValues is the subquery every attribute chart reads: one row per
 // matching log that carries the attribute, with its bucket and its number
 // (NULL when the value is not one), rendered to positional placeholders. step 0
@@ -330,24 +354,31 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 		args["min_severity"] = params.MinSeverity
 	}
 	if params.ServiceName != "" {
-		clauses = append(clauses, "service_name = :service_name")
+		clauses = append(clauses, params.ServiceOp.LogText("service_name", ":service_name"))
 		args["service_name"] = params.ServiceName
 	}
 	if params.TraceId != "" {
-		clauses = append(clauses, "trace_id = :trace_id")
+		clauses = append(clauses, params.TraceIdOp.Compare("trace_id = :trace_id", ""))
 		args["trace_id"] = params.TraceId
 	}
 	if params.SpanId != "" {
-		clauses = append(clauses, "span_id = :span_id")
+		clauses = append(clauses, params.SpanIdOp.Compare("span_id = :span_id", ""))
 		args["span_id"] = params.SpanId
 	}
 	if params.ScopeName != "" {
-		clauses = append(clauses, "scope_name = :scope_name")
+		clauses = append(clauses, params.ScopeOp.LogText("scope_name", ":scope_name"))
 		args["scope_name"] = params.ScopeName
 	}
 	if params.Body != "" {
-		clauses = append(clauses, "body = :body")
+		clauses = append(clauses, params.BodyOp.Compare("body = :body", ""))
 		args["body"] = params.Body
+	}
+	for i, f := range params.FieldFilters {
+		key := fmt.Sprintf("field%d", i)
+		if condition := f.LogCondition(":" + key); condition != "" {
+			clauses = append(clauses, condition)
+			args[key] = f.Value
+		}
 	}
 
 	for i, f := range params.AttributeFilters {
@@ -395,7 +426,7 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 			clauses = append(clauses, "INSTR(LOWER(service_name), LOWER(:search)) > 0")
 			args["search"] = params.Search
 		case "trace":
-			if _, exists := args["trace_id"]; !exists {
+			if _, exists := args["trace_id"]; !exists || params.TraceIdOp == "!=" {
 				clauses = append(clauses, "trace_id = :search")
 				args["search"] = params.Search
 			}

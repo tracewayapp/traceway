@@ -4,29 +4,29 @@ description: "Create metric dashboards, apply them to projects, manage their JSO
 
 # Dashboards
 
-A dashboard is a tab of charts built from your [metrics](/learn/metrics). This page shows how to add one, put your own metrics on it, and share it with people who have no Traceway account.
+A dashboard is a page of charts built from your [metrics](/learn/metrics). This page shows how to add one, put your own metrics on it, and share it with people who have no Traceway account.
 
 A dashboard belongs to your **organization**, not to one project. You build it once, show it in any number of projects, and an edit shows up in all of them. Underneath, every dashboard is one JSON document, so you can also edit, export, import and version it as code.
 
-<img src="/dashboards/dashboards-page.png" alt="The Dashboards page with two dashboard tabs and six line charts of Go runtime metrics, ending in an Add Metric Widget tile" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/dashboards/dashboards-page.png" alt="The Dashboards page with two dashboard tabs and six line charts of Go runtime metrics, ending in an Add Metric Widget tile" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1950} decoding="async" fetchPriority="high" />
 
 Two steps get you a chart: [add a dashboard](#step-1-add-a-dashboard), then [add a widget](#step-2-add-a-widget) for a metric. Everything after that is optional.
 
 ## Step 1: Add a dashboard
 
-Each tab on the **Dashboards** page is one dashboard shown in the current project. A new project starts with the one that fits it: **OTelemetry Server Agent** for an OpenTelemetry backend, **Web Performance** for a React, Vue, Svelte or jQuery project, **Flutter Performance** for a Flutter app, **React Native Performance** for a React Native app, and **Mobile Performance** for an Android or iOS app. To add another:
+**Metrics** in the project's sidebar lists the dashboards shown in the current project. A new project starts with the one that fits it: **OTelemetry Server Agent** for an OpenTelemetry backend, **Web Performance** for a React, Vue, Svelte or jQuery project, **Flutter Performance** for a Flutter app, **React Native Performance** for a React Native app, and **Mobile Performance** for an Android or iOS app. To add another:
 
-1. Open **Dashboards** in the sidebar.
-2. Press <kbd>⌘K</kbd> (<kbd>Ctrl K</kbd> on Windows and Linux), or click **Add or find dashboards...** in the header. The **+** next to the tabs opens the same search. A project that has no dashboard yet shows a **Browse Dashboards & Templates** button instead, or in a browser or mobile project a button that adds its default dashboard.
+1. Open **Metrics** in the sidebar.
+2. Press <kbd>⌘K</kbd> (<kbd>Ctrl K</kbd> on Windows and Linux), or click **Add or find dashboards...** at the top of the page. A project that has no dashboard yet shows a **Browse Dashboards & Templates** button instead, or in a browser or mobile project a button that adds its default dashboard.
 3. Pick what to add:
    - **New Dashboard** asks for a name and creates an empty dashboard. Names are unique within the organization and at most 100 characters long.
    - A **template** installs a ready-made dashboard as a new dashboard of your organization. The [built-in templates](#built-in-templates) are listed below.
    - One of **Your Dashboards** shows an existing dashboard in this project as well. A dashboard from another organization is copied instead.
    - **Import JSON** and **Import from Grafana** are covered in [Dashboards as code](#dashboards-as-code) and [Importing from Grafana](#importing-from-grafana).
 
-<img src="/dashboards/dashboard-palette.png" alt="The search box opened with Ctrl K. Under Actions it lists New Dashboard, Import JSON and Import from Grafana, and under Your Dashboards the Checkout and OTelemetry Server Agent dashboards, both marked applied" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/dashboards/dashboard-palette.png" alt="The search box opened with Ctrl K. Under Actions it lists New Dashboard, Import JSON and Import from Grafana, and under Your Dashboards the Checkout and OTelemetry Server Agent dashboards, both marked applied" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={744} decoding="async" loading="lazy" />
 
-The dashboard opens as a new tab. Drag a tab to change the order of the tabs for this project.
+The dashboard opens and joins the list under **Metrics**. **Move Up** and **Move Down** in its menu change its place in the list for this project.
 
 The same search box also finds every metric name seen in your organization's projects. Picking a metric opens the widget editor of step 2 with that metric filled in.
 
@@ -43,7 +43,7 @@ A widget is one chart. The editor starts it with one metric.
 
 To chart something one metric cannot show on its own, such as an error ratio, switch the source from **Metric** to **PromQL** and write a query instead. [PromQL and Grafana](/learn/promql#promql-in-dashboard-widgets) covers the query and its variables. To chart log lines, such as errors per service, switch it to **LogQL** ([LogQL in dashboard widgets](/learn/logql#logql-in-dashboard-widgets)). To chart spans, such as request latency per route, switch it to [TraceQL](/learn/traceql).
 
-<img src="/dashboards/dashboard-new-widget.png" alt="The New Widget panel with the fields Title, Widget Type set to Line Chart, Legend, Unit, a Select metric dropdown with the aggregation avg next to it, a label field and an Invert checkbox, above Cancel and New Widget buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/dashboards/dashboard-new-widget.png" alt="The New Widget panel with the fields Title, Widget Type set to Line Chart, Legend, Unit, a Select metric dropdown with the aggregation avg next to it, a label field and an Invert checkbox, above Cancel and New Widget buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={1040} height={1600} decoding="async" loading="lazy" />
 
 The widget appears at the end of the dashboard, in every project that shows this dashboard. Its **⋮** menu has **Edit**, **Duplicate**, **Move up**, **Move down**, **Width** (one to three columns), **Height** (small, medium or large) and **Delete**. You can also drag a widget by the handle that appears left of its title. A dashboard holds up to 100 widgets.
 
@@ -61,18 +61,19 @@ An empty list means the project received no metrics in the last 24 hours. [Metri
 
 ## What you can do with a dashboard
 
-The **⋮** on the active tab holds everything you can do with that dashboard.
+The **⋮** next to the dashboard's name holds everything you can do with that dashboard.
 
-<img src="/dashboards/dashboard-menu.png" alt="The Dashboards page of the checkout-api project with the menu of the Checkout tab open: Rename Dashboard, Edit as JSON, Export JSON, Share Dashboard, Apply to Projects, Remove from this Project and Delete Dashboard" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/dashboards/dashboard-menu.png" alt="The Checkout dashboard of the checkout-api project with its menu open: Rename Dashboard, Move Up, Move Down, Edit as JSON, Export JSON, Share Dashboard, Apply to Projects, Remove from this Project and Delete Dashboard" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2200} height={1240} decoding="async" loading="lazy" />
 
 | Menu item | What it does |
 | --- | --- |
 | **Rename Dashboard** | Changes the name in every project. |
+| **Move Up** and **Move Down** | Change its place in this project's sidebar. |
 | **Edit as JSON** | Opens the whole dashboard as one document. See [Dashboards as code](#dashboards-as-code). |
 | **Export JSON** | Downloads the document as `<name>.dashboard.json`. |
 | **Share Dashboard** | Creates a read-only link for people without an account. See [Share and embed a dashboard](#share-and-embed-a-dashboard). |
 | **Apply to Projects** | Chooses which projects show the dashboard. See [Applying across projects](#applying-across-projects). |
-| **Remove from this Project** | Removes the tab here. The dashboard stays in the other projects and in the search box. |
+| **Remove from this Project** | Removes it here. The dashboard stays in the other projects and in the search box. |
 | **Delete Dashboard** | Deletes the dashboard and its widgets in every project. This cannot be undone. |
 
 What each of these needs is in [Who can do what](#who-can-do-what).
@@ -85,7 +86,7 @@ The filter is added to each widget's queries, on top of the filters the widget a
 
 Without a filter a widget shows whatever its sources define. The **OTelemetry Server Agent** template groups every widget by `server_name`, so its charts draw one line per server until you pick one. A widget of your own does the same once you set its **Group By** to `server_name`.
 
-This is where a row on the organization's [Servers page](/learn/organization-overview#servers) leads. Selecting a server there opens its project's dashboards already filtered to that machine over the last 30 minutes, on the **OTelemetry Server Agent** tab when the project has it. Remove the filter to see the whole project again.
+This is where a row on the organization's [server list](/learn/organization-overview#servers) leads. Selecting a server there opens its project's dashboards already filtered to that machine over the last 30 minutes, on the **OTelemetry Server Agent** dashboard when the project has it. Remove the filter to see the whole project again.
 
 Browser and Flutter projects have no instances. Their filters are **Release** and **OS**, plus **Country** once the project has country data. The [RUM walkthrough](/learn/rum) shows them in use.
 
@@ -95,9 +96,9 @@ The star on a widget pins it to the project's home page, where you can resize an
 
 ## Applying across projects
 
-**Apply to Projects** in the tab menu controls exactly which projects show a dashboard. The definition is shared, so a fix made in one project is live in all of them at once. Unchecking a project removes the tab there, unstars its widgets on that project's home page, and stops every shared link issued for that project.
+**Apply to Projects** in the dashboard's menu controls exactly which projects show a dashboard. The definition is shared, so a fix made in one project is live in all of them at once. Unchecking a project removes the dashboard there, unstars its widgets on that project's home page, and stops every shared link issued for that project.
 
-<img src="/dashboards/dashboards-apply.png" alt="The Apply to Projects dialog with a Shared across projects warning and a checkbox for each project of the organization" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/dashboards/dashboards-apply.png" alt="The Apply to Projects dialog with a Shared across projects warning and a checkbox for each project of the organization" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1950} decoding="async" loading="lazy" />
 
 ## Share and embed a dashboard
 
@@ -105,13 +106,13 @@ A shared dashboard is a read-only page at `/embed/dashboard` that opens without 
 
 ### Share a link
 
-Select the project and the filters the viewer should see, then choose **Share Dashboard** from the active tab's menu. You need write access to the project.
+Select the project and the filters the viewer should see, then choose **Share Dashboard** from the dashboard's menu. You need write access to the project.
 
 1. Under **Share for**, enter the number of days the link should work, from 1 to 90. The default is one day.
 2. Under **Timeframe**, choose **Last 30 minutes**, **Last 6 hours**, **Last 24 hours**, **Last 42 hours** (default), **Last 7 days**, or **Last 30 days**.
 3. Choose **Generate Link**. Check **Expires at**, shown in your local timezone, then choose **Copy Link**.
 
-<img src="/dashboards/share-dashboard-dialog.png" alt="The Share Dashboard dialog with Share for set to 3 days and Timeframe set to Last 7 days, the generated share link, its expiry time, and the POST request a backend sends to issue the same link" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/dashboards/share-dashboard-dialog.png" alt="The Share Dashboard dialog with Share for set to 3 days and Timeframe set to Last 7 days, the generated share link, its expiry time, and the POST request a backend sends to issue the same link" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={1032} decoding="async" loading="lazy" />
 
 In this example the link works for three days and shows the last seven. Each time someone opens it during those three days, every widget shows the same seven-day window ending at that moment. Opening the link again moves the window forward and keeps the original expiry.
 
@@ -241,9 +242,9 @@ Every dashboard is a single JSON document. The order of the widgets in the array
 }
 ```
 
-**Edit as JSON** in the tab menu opens the document in place and validates it when you click **Update Dashboard**. This is also how you overlay a second metric on one chart: the widget editor configures the sources a widget already has, and a further entry in `sources` is added here.
+**Edit as JSON** in the dashboard's menu opens the document in place and validates it when you click **Update Dashboard**. This is also how you overlay a second metric on one chart: the widget editor configures the sources a widget already has, and a further entry in `sources` is added here.
 
-<img src="/dashboards/dashboards-edit-json.png" alt="The Edit as JSON dialog showing the dashboard document with its schemaVersion, name, description and the first widgets, above Cancel and Update Dashboard buttons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/dashboards/dashboards-edit-json.png" alt="The Edit as JSON dialog showing the dashboard document with its schemaVersion, name, description and the first widgets, above Cancel and Update Dashboard buttons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1950} decoding="async" loading="lazy" />
 
 **Export JSON** downloads the same document, and **Import JSON** in the search box (<kbd>⌘K</kbd>) takes it back: paste it or use **Load from file**. Import accepts one dashboard or a bundle with a `dashboards` array, creates new dashboards, and shows them in the current project.
 
@@ -264,7 +265,7 @@ Choose **Import from Grafana** in the search box (<kbd>⌘K</kbd>) and paste or 
 
 Traceway converts time series and graph panels to line charts, stat panels to single values and gauges to gauges. A mixed panel can contain [PromQL](/learn/promql#promql-in-dashboard-widgets), [LogQL](/learn/logql#logql-in-dashboard-widgets) and [TraceQL](/learn/traceql) metric queries. The importer keeps supported TraceQL metrics queries from Tempo panels. It skips trace searches and builder queries with a warning. [Try the two-panel example](/learn/traceql#try-a-grafana-import) to check a total and a latency chart. The importer reads the target's data source before the panel's, including references to exported data source inputs and data source variables. For older exports, use the names `Loki`, `Prometheus` and `Tempo` or include the plugin type. A target marked `queryType: "traceql"` can also be recognized without a data source type. Otherwise, an unknown name alone defaults to Prometheus.
 
-<img src="/dashboards/dashboards-grafana-import.png" alt="The Import from Grafana dialog with a pasted Grafana export, a Load from file button and an Import Dashboard button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/dashboards/dashboards-grafana-import.png" alt="The Import from Grafana dialog with a pasted Grafana export, a Load from file button and an Import Dashboard button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1950} decoding="async" loading="lazy" />
 
 **Check the import warnings before relying on a chart.**
 
@@ -396,7 +397,7 @@ Widgets can group series by resource tags such as `container.name`, `k8s.pod.nam
 
 Templates are ready-made dashboards that you install from the search box and then change freely. A template you install becomes an ordinary dashboard of your organization.
 
-<img src="/dashboards/dashboard-palette-templates.png" alt="The search box filtered to templates: Web Performance, Go Application, Flutter Performance, Mobile Performance and OTelemetry Server Agent, each with its category, widget count and description" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/dashboards/dashboard-palette-templates.png" alt="The search box filtered to templates: Web Performance, Go Application, Flutter Performance, Mobile Performance and OTelemetry Server Agent, each with its category, widget count and description" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={744} decoding="async" loading="lazy" />
 
 | Template | Category | Source of the metrics |
 | --- | --- | --- |
@@ -435,7 +436,7 @@ It has no tiles for app start, time to initial and full display, slow and frozen
 | Action | Who |
 | --- | --- |
 | View dashboards, filter them, export JSON | Every member of the organization |
-| Star a widget, reorder the tabs, share a dashboard, remove a dashboard from a project | Members with write access to that project |
+| Star a widget, reorder the dashboards, share a dashboard, remove a dashboard from a project | Members with write access to that project |
 | Create, import or install a dashboard, rename it, edit its widgets or its JSON, apply it to projects, delete it | Members whose organization role is not `readonly` |
 
 Write access to a project means any role but `readonly`, after per-project overrides. Showing a dashboard in a project also needs write access to that project, and so does removing it through **Apply to Projects**. A dashboard you create, install or import is shown in the current project, so it needs both.

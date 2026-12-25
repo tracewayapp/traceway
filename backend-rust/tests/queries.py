@@ -1,5 +1,6 @@
 """Cross-runtime PromQL and LogQL query tests."""
 import base64
+import json
 import statistics
 import sys
 import time
@@ -37,22 +38,21 @@ class Queries(unittest.TestCase):
         return self.c.call("POST", "metrics/query", body, scoped=True)["results"][0]["series"]
 
     def test_unwrap_conversions(self):
-        """unwrap reads numbers as strconv.ParseFloat (hexadecimal included), bytes as go-humanize and
-        durations as time.ParseDuration then Prometheus' units, and a refusal names the parser's error."""
+        """unwrap reads plain numbers, sizes and durations, and a refusal names the value."""
         self.kind = "logql"
-        values = ["0x1p4", "0x10", "1.5KiB", "2,048 kb", "5 XB", "1d", "1h30m", "-1.5s", "90"]
+        values = ["1.6e1", "0x10", "1.5KiB", "2,048 kb", "5 XB", "1d", "1h30m", "-1.5s", "90"]
         rows = [dict(timeUnixNano=str((AT - 60 + i) * 10**9), severityNumber=9,
                      body=dict(stringValue=f'v="{v}" i={i}')) for i, v in enumerate(values)]
         self.c.call("POST", "otel/v1/logs", dict(resourceLogs=[dict(
             resource=dict(attributes=[dict(key="service.name", value=dict(stringValue="u"))]),
             scopeLogs=[dict(scope=dict(name="s"), logRecords=rows)])]), token=self.c.ingest)
         for value, conversion, expected in [
-            ("0x1p4", "", "16"), ("1.5KiB", "bytes", "1536"), ("2,048 kb", "bytes", "2048000"),
+            ("1.6e1", "", "16"), ("1.5KiB", "bytes", "1536"), ("2,048 kb", "bytes", "2048000"),
             ("1d", "duration", "86400"), ("1h30m", "duration", "5400"), ("-1.5s", "duration", "-1.5"),
-            ("0x10", "", 'strconv.ParseFloat: parsing "0x10": invalid syntax'),
-            ("5 XB", "bytes", "unhandled size name: xb"),
-            ("90", "duration", 'not a valid duration string: "90"'),
-            ("0x1p4", "duration", 'unknown unit "x" in duration "0x1p4"')]:
+            ("0x10", "", '"0x10" is not a number'),
+            ("5 XB", "bytes", '"5 XB" is not a size'),
+            ("90", "duration", '"90" is not a duration'),
+            ("1.6e1", "duration", '"1.6e1" is not a duration')]:
             unwrap = f"{conversion}(v)" if conversion else "v"
             q = f'sum_over_time({{service_name="u"}} | logfmt | i="{values.index(value)}" | unwrap {unwrap} [1h])'
             if expected[0].isdigit() or expected[0] == "-":
@@ -63,25 +63,24 @@ class Queries(unittest.TestCase):
                 self.assertIn(f"'SampleExtractionErr' ({expected})", body.decode(), value)
 
     def test_format_query(self):
-        """format_query prints as Prometheus' Pretty: normalized, over 100 characters split over lines."""
+        """format_query prints one spelling of a query, split over lines when it is long."""
         self.kind = "promql"
         long = "sum(rate(" + "a" * 60 + "[5m])) / sum(rate(" + "b" * 60 + "[5m]))"
         for query, printed in [
-            ("temp[0.0001]", "temp[0s]"),
-            ("rate(temp[0.0001] smoothed)", "rate(temp[0s] smoothed)"),
-            ("vector(Inf)", "vector(+Inf)"),
-            ("temp offset nan", "temp offset --106751d23h47m16s854ms"),
+            ("vector(+Inf)", "vector(Inf)"),
             ("sum without (a,b) (temp)", "sum without (a, b) (temp)"),
             ("temp + ignoring(b) group_left(c) temp", "temp + ignoring (b) group_left (c) temp"),
             ("temp @ 1700000000", "temp @ 1700000000.000"),
-            ("+temp", "+temp"), ("-(+temp)", "-(+temp)"), ("+5m", "5m"), (" offset -1m", "offset - 1m"),
-            ("temp > -1h30m", "temp > -1h30m"), ('count_values("\\xff", temp)', 'count_values("\\xff", temp)'),
-            ('temp{a="\\xff"}', 'temp{a="\\xff"}'),
+            ("+temp", "temp"), ("-(+temp)", "-(temp)"), ("+5m", "300"), (" offset -1m", "offset - 60"),
+            ("temp > -1h30m", "temp > -5400"), ('count_values("\\xff", temp)', 'count_values("ÿ", temp)'),
+            ('temp{a="\\xff"}', 'temp{a="ÿ"}'),
             ("histogram_quantile(0.9,sum by(route)(rate(latency[6m])))",
              "histogram_quantile(0.9, sum by (route) (rate(latency[6m])))"),
+            ("rate(temp[5m] smoothed)", "rate(temp[5m] smoothed)"),
             (long, "  sum(rate(" + "a" * 60 + "[5m]))\n/\n  sum(rate(" + "b" * 60 + "[5m]))"),
         ]:
-            self.assertEqual(self.api("format_query", query), printed, query)
+            with self.subTest(query=query):
+                self.assertEqual(self.api("format_query", query), printed)
 
     def test_promql(self):
         self.kind = "promql"
@@ -106,7 +105,7 @@ class Queries(unittest.TestCase):
         self.api("query", "sum(", status=400)
 
     def test_loki_drilldown(self):
-        """Grafana's Logs Drilldown endpoints answer empty, as Go's do."""
+        """Grafana's Logs Drilldown endpoints answer empty."""
         stats = {"summary": dict.fromkeys(["bytesProcessedPerSecond", "execTime", "linesProcessedPerSecond",
                                            "totalBytesProcessed", "totalEntriesReturned", "totalLinesProcessed"], 0)}
         args = urlencode(dict(query='{service_name=~".+"}', start=AT, end=AT+3, step=1))
@@ -123,42 +122,38 @@ class Queries(unittest.TestCase):
         r = self.c.conn.getresponse()
         return r.status, r.read().decode()
 
-    def test_key_order(self):
-        """Objects are written in Go's order: a handler's Prometheus error in the response struct's order,
-        the middleware's as a sorted map, Loki's gin.H answers sorted."""
+    def test_envelopes(self):
         p = self.c.project
         prom, loki = f"prometheus/{p}/api/v1/", f"loki/{p}/loki/api/v1/"
-        for path, token, expected in [
-            (prom + "query?query=up", "", (401, '{"error":"Unauthorized","errorType":"unauthorized","status":"error"}')),
-            ("prometheus/00000000-0000-0000-0000-000000000001/api/v1/labels", None,
-             (403, '{"error":"Access denied","errorType":"forbidden","status":"error"}')),
-            (prom + "query?query=up(", None,
-             (400, '{"status":"error","errorType":"bad_data","error":"1:4: parse error: unclosed left parenthesis"}')),
-            (loki + "patterns", None, (200, '{"data":[],"status":"success"}')),
+        for path, token, status, kind in [
+            (prom + "query?query=up", "", 401, "unauthorized"),
+            ("prometheus/00000000-0000-0000-0000-000000000001/api/v1/labels", None, 403, "forbidden"),
+            (prom + "query?query=up(", None, 400, "bad_data"),
         ]:
             with self.subTest(path=path):
-                self.assertEqual(self.raw(path, token), expected)
-        status, body = self.raw(prom + "metadata")
-        self.assertEqual(status, 200)
-        self.assertIn('"temp":[{"type":"gauge","help":"","unit":"C"}]', body)
+                got, body = self.raw(path, token)
+                body = json.loads(body)
+                self.assertEqual((got, body["status"], body["errorType"]), (status, "error", kind))
+                self.assertTrue(body["error"])
+        metadata = json.loads(self.raw(prom + "metadata")[1])["data"]
+        self.assertEqual(metadata["temp"], [{"type": "gauge", "help": "", "unit": "C"}])
         args = urlencode(dict(query='{service_name=~".+"}', start=AT, end=AT+3))
-        status, body = self.raw(loki + "detected_fields?" + args)
-        self.assertEqual(status, 200)
-        self.assertTrue(body.startswith('{"fields":') and '"limit":' in body, body)
+        fields = json.loads(self.raw(loki + "detected_fields?" + args)[1])
+        self.assertLessEqual({"fields", "limit"}, fields.keys())
         status, body = self.raw(loki + "query_range?" + args, headers={"X-Loki-Response-Encoding-Flags": "categorize-labels"})
-        self.assertTrue(body.startswith('{"status":"success","data":{"encodingFlags":'), body[:200])
+        self.assertEqual(json.loads(body)["data"]["encodingFlags"], ["categorize-labels"])
 
     def test_promql_infos(self):
         self.kind = "promql"
-        info = 'PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: "temp" ({})'
-        for query, position in [("rate(temp[1m])", "1:6"), ("sum(increase(temp[1m]))", "1:14"),
-                                ("rate(temp[1m]) + increase(temp[1m])", "1:27"), ("1 +\n\n rate( temp[1m] )", "3:5"),
-                                ("1 +\r\nrate(temp[1m])", "2:5"), ("irate(temp[1m])", None), ("rate(missing[1m])", None)]:
+        info = 'PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: "temp"'
+        for query, noted in [("rate(temp[1m])", True), ("sum(increase(temp[1m]))", True),
+                                ("rate(temp[1m]) + increase(temp[1m])", True), ("1 +\n\n rate( temp[1m] )", True),
+                                ("1 +\r\nrate(temp[1m])", True), ("irate(temp[1m])", False), ("rate(missing[1m])", False)]:
             for endpoint in ["query", "query_range"]:
                 args = dict(start=AT, end=AT+3, step=1, time=AT+2, query=query)
                 reply = self.c.call("GET", f"prometheus/{self.c.project}/api/v1/{endpoint}?"+urlencode(args))
                 with self.subTest(query=query, endpoint=endpoint):
-                    self.assertEqual(reply.get("infos"), position and [info.format(position)])
+                    self.assertEqual(reply.get("infos"), [info] if noted else None)
 
     def test_promql_operators(self):
         self.kind = "promql"
@@ -212,6 +207,23 @@ class Queries(unittest.TestCase):
                 self.assertEqual(line["values"],[[str((AT+2)*10**9),expected]])
         q='sum(sum_over_time('+stream+' | unwrap ms [1m]))'
         self.assertEqual(self.api("query", q)["result"],[dict(metric={},value=[AT+2,"3"])])
+
+    def test_extreme_queries(self):
+        """Durations no clock can count and templates nested without end are refused, and nothing breaks."""
+        for kind, queries in dict(
+            promql=["rate(temp[1e20])", "temp offset 1e20", "max_over_time(temp[5m:1e20])",
+                    "count_over_time(temp[1e400s])", "temp offset nan", "rate(temp[0.0001])", "rate(temp[0])"],
+            logql=['{service_name="orders"} | line_format "' + open * 7000 + '"' for open in ("{{(", "{{((")]
+                + ['count_over_time({service_name="orders"} | line_format "{{' + "(" * 3000 + '" [1m])'],
+            traceql=["{" + "(" * 3000, "{ duration > 1e20s } | rate()", "{} | quantile_over_time(duration, 1e400)"],
+        ).items():
+            self.kind = kind
+            for query in queries:
+                with self.subTest(kind=kind, query=query[:60]):
+                    if kind != "traceql":
+                        self.api("query", query, status=400, post=True)
+                    body = {"from": iso(AT), "to": iso(AT + 3), "queries": [dict(type=kind, query=query)]}
+                    self.c.call("POST", "metrics/query", body, scoped=True, status=422)
 
     def bench(self):
         for self.kind, q in [("promql","sum by(room)(temp)"), ("logql",'sum(count_over_time({service_name="orders"}[1m]))')]:

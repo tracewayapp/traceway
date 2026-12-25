@@ -1,9 +1,195 @@
-use super::*;
+//! What a TraceQL query says.
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+use std::collections::HashMap;
+
+use regex::Regex;
+
+use super::{
+    operators::{Arithmetic, Comparison},
+    value::Value,
+};
+
+/// A search, or a metrics query when it has `metrics`.
+#[derive(Debug)]
+pub struct Query {
+    pub pipeline: Pipeline,
+    pub metrics: Option<Metrics>,
+    pub rank: Option<Rank>,
+    /// The tags every span must have, such as those of a dashboard.
+    pub tags: HashMap<String, String>,
+}
+
+/// The first stage selects spans, and each of the others acts on what is left.
+#[derive(Debug, Default)]
+pub struct Pipeline {
+    pub stages: Vec<Stage>,
+}
+
+#[derive(Debug)]
+pub enum Stage {
+    Spanset(Spanset),
+    /// Keeps the spansets the comparison holds for.
+    Compare(Comparison, Scalar, Scalar),
+    Group(Expr),
+    /// Asks for attributes to be shown, which changes nothing here.
+    Select,
+    Coalesce,
+}
+
+#[derive(Debug)]
+pub enum Spanset {
+    Filter(Filter),
+    And(Box<Self>, Box<Self>),
+    Or(Box<Self>, Box<Self>),
+    Related {
+        relation: Relation,
+        keep: Keep,
+        from: Box<Self>,
+        to: Box<Self>,
+    },
+    Pipeline(Pipeline),
+}
+
+/// How a span on the right of an operator stands to one on its left.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Relation {
+    Child,
+    Descendant,
+    Parent,
+    Ancestor,
+    Sibling,
+}
+
+impl Relation {
+    /// The relation read from the other side.
+    pub fn reversed(self) -> Self {
+        match self {
+            Self::Child => Self::Parent,
+            Self::Descendant => Self::Ancestor,
+            Self::Parent => Self::Child,
+            Self::Ancestor => Self::Descendant,
+            Self::Sibling => Self::Sibling,
+        }
+    }
+}
+
+/// Which spans a relation selects.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Keep {
+    /// Those on the right that stand in the relation.
+    Related,
+    /// Those on the right that do not.
+    Unrelated,
+    /// Those on both sides that take part in it.
+    Both,
+}
+
+/// `{ condition }`, which without a condition is every span.
+#[derive(Debug, Default)]
+pub struct Filter {
+    pub condition: Option<Expr>,
+    /// Whether the condition reads the events or the links of a span, and so is tried on each.
+    pub events: bool,
+    pub links: bool,
+}
+
+/// An expression over one span.
+#[derive(Debug)]
+pub enum Expr {
+    Literal(Value),
+    Attribute(Attribute),
+    And(Box<Self>, Box<Self>),
+    Or(Box<Self>, Box<Self>),
+    Not(Box<Self>),
+    Negate(Box<Self>),
+    Compare(Comparison, Box<Self>, Box<Self>),
+    Match {
+        value: Box<Self>,
+        pattern: Regex,
+        /// Whether it holds for what the pattern does not match.
+        negate: bool,
+    },
+    Compute(Arithmetic, Box<Self>, Box<Self>),
+}
+
+impl Expr {
+    pub fn visit_attributes(&self, visit: &mut impl FnMut(&Attribute)) {
+        match self {
+            Self::Literal(_) => {}
+            Self::Attribute(attribute) => visit(attribute),
+            Self::Not(inner) | Self::Negate(inner) | Self::Match { value: inner, .. } => {
+                inner.visit_attributes(visit);
+            }
+            Self::And(left, right)
+            | Self::Or(left, right)
+            | Self::Compare(_, left, right)
+            | Self::Compute(_, left, right) => {
+                left.visit_attributes(visit);
+                right.visit_attributes(visit);
+            }
+        }
+    }
+}
+
+/// An expression over a spanset.
+#[derive(Debug)]
+pub enum Scalar {
+    Literal(Value),
+    Count,
+    Aggregate(Aggregate, Expr),
+    Negate(Box<Self>),
+    Compute(Arithmetic, Box<Self>, Box<Self>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Aggregate {
+    Average,
+    Minimum,
+    Maximum,
+    Sum,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Attribute {
+    pub source: Source,
+    /// The attribute as the query writes it.
+    pub text: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Source {
+    Intrinsic(Intrinsic),
+    Tag(Scope, String),
+}
+
+/// Where an attribute is looked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scope {
+    /// The span, then the resource.
+    Any,
+    Span,
+    Resource,
+    Event,
+    Link,
+    Instrumentation,
+}
+
+impl Scope {
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "span" => Self::Span,
+            "resource" => Self::Resource,
+            "event" => Self::Event,
+            "link" => Self::Link,
+            "instrumentation" => Self::Instrumentation,
+            _ => return None,
+        })
+    }
+}
+
+/// What a span has besides attributes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Intrinsic {
-    #[default]
-    None,
     Name,
     Status,
     StatusMessage,
@@ -27,235 +213,118 @@ pub enum Intrinsic {
     NestedSetParent,
 }
 
-/// The intrinsics written without a scope.
-pub(super) fn bare_intrinsic(name: &str) -> Intrinsic {
-    match name {
-        "name" => Intrinsic::Name,
-        "status" => Intrinsic::Status,
-        "statusMessage" => Intrinsic::StatusMessage,
-        "kind" => Intrinsic::Kind,
-        "duration" => Intrinsic::Duration,
-        "childCount" => Intrinsic::ChildCount,
-        "rootName" => Intrinsic::RootName,
-        "rootServiceName" => Intrinsic::RootService,
-        "traceDuration" => Intrinsic::TraceDuration,
-        "nestedSetLeft" => Intrinsic::NestedSetLeft,
-        "nestedSetRight" => Intrinsic::NestedSetRight,
-        "nestedSetParent" => Intrinsic::NestedSetParent,
-        _ => Intrinsic::None,
+impl Intrinsic {
+    /// The intrinsic written as `name`, or as `scope:name`.
+    pub fn named(scope: Option<&str>, name: &str) -> Option<Self> {
+        Some(match (scope, name) {
+            (None | Some("span"), "name") => Self::Name,
+            (None | Some("span"), "status") => Self::Status,
+            (None | Some("span"), "statusMessage") => Self::StatusMessage,
+            (None | Some("span"), "kind") => Self::Kind,
+            (None | Some("span"), "duration") => Self::Duration,
+            (None | Some("span"), "childCount") => Self::ChildCount,
+            (Some("span"), "id") => Self::SpanId,
+            (Some("span"), "parentID") => Self::ParentId,
+            (Some("trace"), "id") => Self::TraceId,
+            (Some("trace"), "duration") | (None, "traceDuration") => Self::TraceDuration,
+            (Some("trace"), "rootName") | (None, "rootName") => Self::RootName,
+            (Some("trace"), "rootService") | (None, "rootServiceName") => Self::RootService,
+            (Some("event"), "name") => Self::EventName,
+            (Some("event"), "timeSinceStart") => Self::EventTimeSinceStart,
+            (Some("link"), "traceID") => Self::LinkTraceId,
+            (Some("link"), "spanID") => Self::LinkSpanId,
+            (Some("instrumentation"), "name") => Self::ScopeName,
+            (Some("instrumentation"), "version") => Self::ScopeVersion,
+            (None, "nestedSetLeft") => Self::NestedSetLeft,
+            (None, "nestedSetRight") => Self::NestedSetRight,
+            (None, "nestedSetParent") => Self::NestedSetParent,
+            _ => return None,
+        })
     }
-}
-
-/// The intrinsics written scope:name.
-pub(super) fn scoped_intrinsic(scope: &str, name: &str) -> Intrinsic {
-    match (scope, name) {
-        ("span", "name") => Intrinsic::Name,
-        ("span", "status") => Intrinsic::Status,
-        ("span", "statusMessage") => Intrinsic::StatusMessage,
-        ("span", "kind") => Intrinsic::Kind,
-        ("span", "duration") => Intrinsic::Duration,
-        ("span", "id") => Intrinsic::SpanId,
-        ("span", "parentID") => Intrinsic::ParentId,
-        ("span", "childCount") => Intrinsic::ChildCount,
-        ("trace", "id") => Intrinsic::TraceId,
-        ("trace", "duration") => Intrinsic::TraceDuration,
-        ("trace", "rootName") => Intrinsic::RootName,
-        ("trace", "rootService") => Intrinsic::RootService,
-        ("event", "name") => Intrinsic::EventName,
-        ("event", "timeSinceStart") => Intrinsic::EventTimeSinceStart,
-        ("link", "traceID") => Intrinsic::LinkTraceId,
-        ("link", "spanID") => Intrinsic::LinkSpanId,
-        ("instrumentation", "name") => Intrinsic::ScopeName,
-        ("instrumentation", "version") => Intrinsic::ScopeVersion,
-        _ => Intrinsic::None,
-    }
-}
-
-/// A value of a span: an attribute in a scope ("span", "resource", "event",
-/// "link", "instrumentation", or "" for span then resource), or an intrinsic.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Attribute {
-    pub scope: String,
-    pub name: String,
-    pub intrinsic: Intrinsic,
-    /// The attribute as the query wrote it.
-    pub text: String,
 }
 
 impl Attribute {
-    /// Whether the attribute is a property of the whole trace.
-    pub fn trace_level(&self) -> bool {
+    /// Whether only the whole trace tells the value.
+    pub fn is_of_trace(&self) -> bool {
         matches!(
-            self.intrinsic,
-            Intrinsic::TraceDuration
-                | Intrinsic::RootName
-                | Intrinsic::RootService
-                | Intrinsic::ChildCount
-                | Intrinsic::NestedSetLeft
-                | Intrinsic::NestedSetRight
-                | Intrinsic::NestedSetParent
+            self.source,
+            Source::Intrinsic(
+                Intrinsic::TraceDuration
+                    | Intrinsic::RootName
+                    | Intrinsic::RootService
+                    | Intrinsic::ChildCount
+                    | Intrinsic::NestedSetLeft
+                    | Intrinsic::NestedSetRight
+                    | Intrinsic::NestedSetParent
+            )
         )
     }
 
-    pub fn event(&self) -> bool {
-        self.scope == "event"
-            || matches!(
-                self.intrinsic,
-                Intrinsic::EventName | Intrinsic::EventTimeSinceStart
-            )
+    pub fn is_of_event(&self) -> bool {
+        matches!(
+            self.source,
+            Source::Tag(Scope::Event, _)
+                | Source::Intrinsic(Intrinsic::EventName | Intrinsic::EventTimeSinceStart)
+        )
     }
 
-    pub fn link(&self) -> bool {
-        self.scope == "link"
-            || matches!(
-                self.intrinsic,
-                Intrinsic::LinkTraceId | Intrinsic::LinkSpanId
-            )
-    }
-}
-
-#[derive(Clone, Debug)]
-pub enum Expr {
-    Binary(Box<Binary>),
-    Unary {
-        op: String,
-        e: Box<Expr>,
-    },
-    Static(Value),
-    Attr(Attribute),
-    /// A spanset aggregate; count() has no operand.
-    Aggregate {
-        func: String,
-        e: Option<Box<Expr>>,
-    },
-}
-
-#[derive(Clone, Debug)]
-pub struct Binary {
-    pub op: String,
-    pub l: Expr,
-    pub r: Expr,
-    pub re: Option<Regex>,
-}
-
-impl Binary {
-    pub(super) fn expr(op: &str, l: Expr, r: Expr) -> Expr {
-        Expr::Binary(Box::new(Binary {
-            op: op.into(),
-            l,
-            r,
-            re: None,
-        }))
-    }
-
-    /// The attribute, the literal and the operator of a comparison, read with the
-    /// attribute on the left.
-    pub fn attribute_literal(&self) -> (Option<&Attribute>, Option<&Value>, &str) {
-        let (mut left, mut right, mut op) = (&self.l, &self.r, self.op.as_str());
-        if matches!(left, Expr::Static(_)) {
-            (left, right, op) = (right, left, mirror(op));
-        }
-        let a = match left {
-            Expr::Attr(a) => Some(a),
-            _ => None,
-        };
-        let v = match right {
-            Expr::Static(v) => Some(v),
-            _ => None,
-        };
-        (a, v, op)
+    pub fn is_of_link(&self) -> bool {
+        matches!(
+            self.source,
+            Source::Tag(Scope::Link, _)
+                | Source::Intrinsic(Intrinsic::LinkTraceId | Intrinsic::LinkSpanId)
+        )
     }
 }
 
-pub(super) fn mirror(op: &str) -> &str {
-    match op {
-        "<" => ">",
-        "<=" => ">=",
-        ">" => "<",
-        ">=" => "<=",
-        _ => op,
-    }
-}
-
-/// The relation read from the other side, "" when the operator is no relation.
-pub(super) fn reverse_relation(op: &str) -> &'static str {
-    match op {
-        ">" => "<",
-        "<" => ">",
-        ">>" => "<<",
-        "<<" => ">>",
-        "~" => "~",
-        _ => "",
-    }
-}
-
-pub(super) fn relation_base(op: &str) -> &str {
-    op.strip_prefix(['!', '&']).unwrap_or(op)
-}
-
-#[derive(Clone, Debug)]
-pub enum Spanset {
-    Filter(Filter),
-    Op {
-        op: String,
-        l: Box<Spanset>,
-        r: Box<Spanset>,
-    },
-    Pipeline(Pipeline),
-}
-
-/// `{ cond }`; no cond matches every span. `events` and `links` say whether cond
-/// reads an event's or a link's values, so that it is checked against each of the
-/// span's events or links.
-#[derive(Clone, Debug, Default)]
-pub struct Filter {
-    pub cond: Option<Expr>,
-    pub events: bool,
-    pub links: bool,
-}
-
-#[derive(Clone, Debug)]
-pub enum Stage {
-    Spanset(Spanset),
-    ScalarFilter { op: String, l: Expr, r: Expr },
-    Group(Expr),
-    Select,
-    Coalesce,
-}
-
-/// A spanset expression followed by the stages that act on its spansets.
-#[derive(Clone, Debug, Default)]
-pub struct Pipeline {
-    pub stages: Vec<Stage>,
-}
-
-/// Turns the spans a pipeline selects into time series.
-#[derive(Clone, Debug, Default)]
-pub struct MetricsAggregate {
-    pub func: String,
-    pub attr: Option<Attribute>,
-    pub quantiles: Vec<f64>,
+/// Makes series of the spans a pipeline selects.
+#[derive(Debug)]
+pub struct Metrics {
+    pub function: Function,
     pub by: Vec<Attribute>,
-    /// compare() splits the spans into those its filter selects, within its
-    /// window when it has one, and the rest, the baseline.
-    pub selection: Option<Filter>,
-    pub top_n: usize,
-    pub has_window: bool,
-    pub selection_start: i64,
-    pub selection_end: i64,
 }
 
-#[derive(Clone, Debug)]
-pub struct SecondStage {
-    pub func: String,
-    pub n: usize,
+#[derive(Debug)]
+pub enum Function {
+    Rate,
+    Count,
+    Minimum(Attribute),
+    Maximum(Attribute),
+    Sum(Attribute),
+    Average(Attribute),
+    Quantiles(Attribute, Vec<f64>),
+    Histogram(Attribute),
+    Compare(Selection),
 }
 
-/// A parsed TraceQL query: a search, or a metrics query when `metrics` is set.
-#[derive(Clone, Debug, Default)]
-pub struct Query {
-    pub pipeline: Pipeline,
-    pub metrics: Option<MetricsAggregate>,
-    pub second: Option<SecondStage>,
-    pub filters: HashMap<String, String>,
+impl Function {
+    /// The attribute it measures.
+    pub fn measured(&self) -> Option<&Attribute> {
+        match self {
+            Self::Rate | Self::Count | Self::Compare(_) => None,
+            Self::Minimum(attribute)
+            | Self::Maximum(attribute)
+            | Self::Sum(attribute)
+            | Self::Average(attribute)
+            | Self::Quantiles(attribute, _)
+            | Self::Histogram(attribute) => Some(attribute),
+        }
+    }
+}
+
+/// The spans `compare` sets against the others, which are the baseline.
+#[derive(Debug)]
+pub struct Selection {
+    pub filter: Filter,
+    /// How many values to keep of each attribute.
+    pub top: usize,
+    /// The nanoseconds a selected span starts after and by, when they are not those of the query.
+    pub window: Option<(i64, i64)>,
+}
+
+/// Keeps the series with the highest or the lowest values at each time.
+#[derive(Debug)]
+pub struct Rank {
+    pub highest: bool,
+    pub count: usize,
 }

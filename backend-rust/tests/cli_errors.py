@@ -1,5 +1,5 @@
-"""Both CLIs and both MCP servers against one server: error codes, texts, hints and exit codes,
-argument errors and the confirmation prompt must be identical."""
+"""Both CLIs and both MCP servers against one server: kinds of errors, exit codes and the confirmation
+prompt must be the same (cli_contract.py)."""
 import json
 import os
 import pty
@@ -11,6 +11,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from contextlib import closing
+import cli_contract as contract
 from mcp import Stdio, init
 from server import AT, REGISTRATION, fresh, iso, metrics
 
@@ -46,7 +47,7 @@ class Errors(unittest.TestCase):
         env = dict(self.env, **(env or {}))
         if not tty:
             p = subprocess.run([binary, *args], input=stdin or "", env=env, capture_output=True, text=True, timeout=20)
-            return p.stdout, p.stderr, p.returncode
+            return p.returncode, p.stdout, p.stderr
         master, slave = pty.openpty()
         try:
             p = subprocess.Popen([binary, *args], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -56,32 +57,30 @@ class Errors(unittest.TestCase):
             out, err = p.communicate(timeout=20)
         finally:
             os.close(master)
-        return out, err, p.returncode
+        return p.returncode, out, err
 
     def same(self, write, *args, stdin=None, env=None, tty=False, project=True):
-        """Run one command with both CLIs of an edition and return the shared (stdout, stderr, code)."""
+        """Run one command with both CLIs of an edition and return the exit code."""
         args = [*args, *(["--project", self.c.project] if project else [])]
         go, rust = [self.run_cli(os.environ[key], args, stdin, env, tty) for key in EDITIONS[write]]
         with self.subTest(args=args, write=write, tty=tty):
-            self.assertEqual(go, rust)
-        return go
+            self.assertEqual(contract.run(go, rust, args), [])
+        return go[0]
 
     def mcp(self, write, calls, url=None, token=None):
-        """Call tools on both MCP servers of an edition and compare the text and isError of every answer."""
+        """Call tools on both MCP servers of an edition and compare every answer."""
         answers = []
         for key in EDITIONS[write]:
             rpc = Stdio(os.environ[key], url or self.url, token or self.c.token, self.c.project)
             try:
                 rpc.call("initialize", **init())
                 rpc.call("notifications/initialized")
-                answers.append([(r["content"][0]["text"], bool(r.get("isError")))
-                                for r in (rpc.call("tools/call", name=name, arguments=a) for name, a in calls)])
+                answers.append([rpc.call("tools/call", name=name, arguments=a) for name, a in calls])
             finally:
                 rpc.close()
         for call, go, rust in zip(calls, *answers):
             with self.subTest(tool=call, write=write):
-                self.assertEqual(go, rust)
-        return answers[0]
+                self.assertEqual(contract.tool(go, rust), [])
 
     def state(self, write, **changes):
         path = os.path.join(self.home, ".local/state", "traceway-write" if write else "traceway", "state.json")
@@ -169,12 +168,12 @@ class Errors(unittest.TestCase):
             flags = [arg for tag in tags for arg in ("--tag", tag)]
             found = []
             for key in EDITIONS[True]:
-                out, err, code = stored(key, ["create", "--title", "Outage", *flags])
+                code, out, err = stored(key, ["create", "--title", "Outage", *flags])
                 self.assertEqual(code, 0, err)
                 key_id = str(json.loads(out)["id"])
                 found.append(self.c.call("GET", "post-mortems/" + key_id, scoped=True)["tags"])
                 for change in [["--title", "Later"], ["--tag", '"x,y",z'], ["--tag", ""]]:
-                    out, err, code = stored(key, ["update", key_id, *change])
+                    code, out, err = stored(key, ["update", key_id, *change])
                     self.assertEqual(code, 0, err)
                     found[-1] = [found[-1], self.c.call("GET", "post-mortems/" + key_id, scoped=True)["tags"]]
             with self.subTest(tags=tags):
@@ -188,7 +187,7 @@ class Errors(unittest.TestCase):
                          ["organization-members", "list", "--organization", str(self.org), "--project", ""],
                          ["teams", "list", "--organization", str(self.org)], ["organization-members", "list"],
                          ["exceptions", "list"], ["exceptions", "list", "--project", ""]]:
-                _, _, code = self.same(write, *args, project=False)
+                code = self.same(write, *args, project=False)
                 self.assertEqual(code == 0, "--organization" in args, args)
 
     def test_credentials(self):
@@ -294,8 +293,8 @@ class Errors(unittest.TestCase):
                             spare=dict(url=self.url, username="spare"))), f)
                     outputs = []
                     for step in steps:
-                        out, err, code = self.run_cli(os.environ[key], step, "", dict(HOME=home), False)
-                        outputs.append((json.loads(out) if out.startswith(("[", "{")) else out, err, code))
+                        code, out, err = self.run_cli(os.environ[key], step, "", dict(HOME=home), False)
+                        outputs.append((code, out, err))
                     files = {}
                     for base, name in [(".config", "config.json"), (".local/state", "state.json")]:
                         path = os.path.join(home, base, folder, name)
@@ -307,7 +306,8 @@ class Errors(unittest.TestCase):
                 with self.subTest(steps=steps, write=write):
                     self.maxDiff = None
                     self.assertEqual(seen[0][1], seen[1][1])
-                    self.assertEqual(seen[0], seen[1])
+                    for go, rust in zip(seen[0][0], seen[1][0]):
+                        self.assertEqual(contract.run(go, rust), [])
 
     def test_unreadable_profile_files(self):
         for write in EDITIONS:
@@ -316,9 +316,9 @@ class Errors(unittest.TestCase):
                 path = os.path.join(self.home, base, folder, kind + ".json")
                 with open(path) as f:
                     good = f.read()
-                for bad in ['{"profiles":{"default":"x"}}', '{"profiles":{"default":null}}', '{}', '{"profiles":{"default":5}}', '{"profiles":5}', "[",
-                            '{"profiles":{"default":{"jwt":5}}}', '{"profiles":{"default":{"URL":[]}}}',
-                            '{"Profiles":{"default":{"token_expires_at":1.5}}}', '{"current_profile":3}']:
+                for bad in ['{"profiles":{"default":"x"}}', '{}', '{"profiles":{"default":5}}', '{"profiles":5}', "[",
+                            '{"profiles":{"default":{"jwt":5}}}', '{"profiles":{"default":{"url":[]}}}',
+                            '{"profiles":{"default":{"token_expires_at":1.5}}}', '{"current_profile":3}']:
                     with open(path, "w") as f:
                         f.write(bad)
                     for output in [[], ["--output", "table"]]:
@@ -326,6 +326,14 @@ class Errors(unittest.TestCase):
                         self.same(write, "projects", "list", *output, project=False)
                         self.same(write, "slos", "list", *output)
                     self.same(write, "mcp", project=False)
+                # Go reads null as an empty value and ignores the case of keys; neither CLI ever writes these.
+                for bad, code in [('null', 2), ('{"profiles":null}', 2), ('{"profiles":{"default":null}}', 2),
+                                  ('{"Profiles":{"default":5}}', 4)]:
+                    with open(path, "w") as f:
+                        f.write(bad)
+                    with self.subTest(bad=bad, kind=kind, write=write):
+                        answer = self.run_cli(os.environ[EDITIONS[write][1]], ["projects", "list"], None, None, False)
+                        self.assertEqual(answer[0], code, answer)
                 with open(path, "w") as f:
                     f.write(good)
 

@@ -42,6 +42,19 @@ func TestChatProviderPrecedence(t *testing.T) {
 	}
 }
 
+func TestMartLLMKeepsOldUberLLMKey(t *testing.T) {
+	clearChatEnv(t)
+	t.Setenv("UBERLLM_API_KEY", "old-key")
+	if g := loadChatGateway(); g.system != "martllm" || g.apiKey != "old-key" || g.endpoint != "https://api.martllm.com/v1/chat/completions" {
+		t.Fatal("an existing UBERLLM_API_KEY should route to MartLLM")
+	}
+	t.Setenv("MARTLLM_API_KEY", "new-key")
+	t.Setenv("MARTLLM_MODEL", "deepseek/deepseek-v4-pro")
+	if g := loadChatGateway(); g.apiKey != "new-key" || g.model != "deepseek/deepseek-v4-pro" {
+		t.Fatal("MARTLLM_API_KEY and MARTLLM_MODEL should win over the old name")
+	}
+}
+
 func TestChatWithoutKey(t *testing.T) {
 	clearChatEnv(t)
 	router := gin.New()

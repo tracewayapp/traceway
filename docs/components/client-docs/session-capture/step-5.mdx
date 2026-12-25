@@ -19,7 +19,6 @@ Then, in Traceway:
     width: "100%",
     height: "auto",
     marginTop: "16px",
-  }}
-/>
+  }} width={896} height={864} decoding="async" fetchPriority="high" />
 
 The browser picks the capture up at its next poll, within 5 minutes, or when the tab becomes visible again after its polling interval; `refreshConfig()` polls at once. While a capture runs, the browser polls every minute. Each tab uploads the lookback once per capture, then streams until the capture ends or someone cancels it in the **Captures** list. A project can have 20 captures running at once, and a capture never turns on what the app's ceilings turned off.

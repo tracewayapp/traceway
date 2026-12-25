@@ -1,107 +1,96 @@
-//! The Rust counterparts of Go's runtime metrics (go.goroutine.count, go.memory.used, ...):
-//! the process' CPU time, memory and threads, and the tokio runtime's workers, tasks and queue.
-use super::otel::{integer, number, observe as register, sum_metric};
-use super::unwind::Lock;
-use std::sync::{Mutex, atomic::Ordering};
-use std::time::Duration;
+//! What this process uses: CPU time, memory and threads, and how busy Tokio's workers are.
 
-fn proc_status(key: &str) -> Option<i64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find(|l| l.starts_with(key))?;
-    line[key.len()..].split_whitespace().next()?.parse().ok()
+use std::{
+    fs,
+    sync::{Mutex, atomic::Ordering},
+    time::Duration,
+};
+
+use opentelemetry_proto::tonic::metrics::v1::{
+    AggregationTemporality::{Cumulative, Delta},
+    Metric,
+    number_data_point::Value,
+};
+use tokio::runtime::Handle;
+
+use super::{
+    metrics::{Interval, observe, point, sum},
+    span::BLOCKING,
+};
+use crate::unwind::Lock;
+
+/// Reports these metrics from now on.
+pub fn start() {
+    let tokio = Handle::try_current().ok();
+    let cpu = Growth::default();
+    let busy = Growth::default();
+    observe(move |interval| {
+        let level = |name, unit, value: i64| {
+            let point = point(Value::AsInt(value), interval.process, interval.end);
+            sum(name, unit, false, Cumulative, vec![point])
+        };
+        let mut metrics = Vec::new();
+        if let Some(time) = cpu_time() {
+            metrics.push(cpu.seconds("process.cpu.time", time, interval));
+        }
+        if let Some(bytes) = rss_bytes() {
+            metrics.push(level("process.memory.usage", "By", bytes as i64));
+        }
+        if let Some(kibibytes) = status("VmSize:") {
+            metrics.push(level("process.memory.virtual", "By", kibibytes * 1024));
+        }
+        if let Some(threads) = status("Threads:") {
+            metrics.push(level("process.thread.count", "{thread}", threads));
+        }
+        if let Some(tokio) = &tokio {
+            let runtime = tokio.metrics();
+            let workers = runtime.num_workers();
+            let worked = (0..workers)
+                .map(|worker| runtime.worker_total_busy_duration(worker))
+                .sum();
+            for (name, unit, value) in [
+                ("tokio.runtime.workers", "{thread}", workers),
+                (
+                    "tokio.runtime.tasks.alive",
+                    "{task}",
+                    runtime.num_alive_tasks(),
+                ),
+                (
+                    "tokio.runtime.queue.depth",
+                    "{task}",
+                    runtime.global_queue_depth(),
+                ),
+                (
+                    "tokio.runtime.blocking.in_flight",
+                    "{task}",
+                    BLOCKING.load(Ordering::Relaxed),
+                ),
+            ] {
+                metrics.push(level(name, unit, value as i64));
+            }
+            metrics.push(busy.seconds("tokio.runtime.workers.busy_time", worked, interval));
+        }
+        metrics
+    });
 }
 
-pub fn observe() {
-    let handle = tokio::runtime::Handle::try_current().ok();
-    let previous_cpu = Mutex::new(None::<Duration>);
-    let previous_busy = Mutex::new(None::<Duration>);
-    register(move |started, previous, at| {
-        let mut out = Vec::new();
-        if let Some(cpu) = cpu_time()
-            && let mut before = previous_cpu.guard()
-        {
-            let delta = before.map_or(cpu, |b| cpu.saturating_sub(b));
-            *before = Some(cpu);
-            out.push(sum_metric(
-                "process.cpu.time",
-                "s",
-                true,
-                false,
-                vec![number(previous, at, delta.as_secs_f64(), &[])],
-            ));
-        }
-        if let Some(rss) = rss_bytes() {
-            out.push(sum_metric(
-                "process.memory.usage",
-                "By",
-                false,
-                true,
-                vec![integer(started, at, rss as i64, &[])],
-            ));
-        }
-        if let Some(kib) = proc_status("VmSize:") {
-            out.push(sum_metric(
-                "process.memory.virtual",
-                "By",
-                false,
-                true,
-                vec![integer(started, at, kib * 1024, &[])],
-            ));
-        }
-        if let Some(threads) = proc_status("Threads:") {
-            out.push(sum_metric(
-                "process.thread.count",
-                "{thread}",
-                false,
-                true,
-                vec![integer(started, at, threads, &[])],
-            ));
-        }
-        if let Some(handle) = &handle {
-            let m = handle.metrics();
-            let gauge = |name: &str, unit: &str, value: usize| {
-                sum_metric(
-                    name,
-                    unit,
-                    false,
-                    true,
-                    vec![integer(started, at, value as i64, &[])],
-                )
-            };
-            out.push(gauge("tokio.runtime.workers", "{thread}", m.num_workers()));
-            out.push(gauge(
-                "tokio.runtime.tasks.alive",
-                "{task}",
-                m.num_alive_tasks(),
-            ));
-            out.push(gauge(
-                "tokio.runtime.queue.depth",
-                "{task}",
-                m.global_queue_depth(),
-            ));
-            out.push(gauge(
-                "tokio.runtime.blocking.in_flight",
-                "{task}",
-                super::otel::BLOCKING.load(Ordering::Relaxed).max(0) as usize,
-            ));
-            let busy: Duration = (0..m.num_workers())
-                .map(|w| m.worker_total_busy_duration(w))
-                .sum();
-            {
-                let mut before = previous_busy.guard();
-                let delta = before.map_or(busy, |b| busy.saturating_sub(b));
-                *before = Some(busy);
-                out.push(sum_metric(
-                    "tokio.runtime.workers.busy_time",
-                    "s",
-                    true,
-                    false,
-                    vec![number(previous, at, delta.as_secs_f64(), &[])],
-                ));
-            }
-        }
-        out
-    });
+/// By how much a time that only grows has grown since it was last read.
+#[derive(Default)]
+struct Growth(Mutex<Duration>);
+
+impl Growth {
+    fn seconds(&self, name: &str, now: Duration, interval: Interval) -> Metric {
+        let before = std::mem::replace(&mut *self.0.guard(), now);
+        let grown = Value::AsDouble(now.saturating_sub(before).as_secs_f64());
+        let point = point(grown, interval.start, interval.end);
+        sum(name, "s", true, Delta, vec![point])
+    }
+}
+
+fn status(key: &str) -> Option<i64> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let value = status.lines().find_map(|line| line.strip_prefix(key))?;
+    value.split_whitespace().next()?.parse().ok()
 }
 
 pub fn cpu_time() -> Option<Duration> {
@@ -111,14 +100,27 @@ pub fn cpu_time() -> Option<Duration> {
         return None;
     }
     // SAFETY: initialized by the successful call above.
-    let u = unsafe { usage.assume_init() };
+    let usage = unsafe { usage.assume_init() };
     let time = |t: libc::timeval| Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
-    Some(time(u.ru_utime) + time(u.ru_stime))
+    Some(time(usage.ru_utime) + time(usage.ru_stime))
 }
+
 pub fn rss_bytes() -> Option<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let statm = fs::read_to_string("/proc/self/statm").ok()?;
     let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
     // SAFETY: sysconf has no preconditions.
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     Some(pages * u64::try_from(page).ok()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readings_are_available() {
+        assert!(rss_bytes().is_some_and(|bytes| bytes > 0));
+        assert!(cpu_time().is_some());
+        assert!(status("Threads:").is_some_and(|threads| threads > 0));
+    }
 }

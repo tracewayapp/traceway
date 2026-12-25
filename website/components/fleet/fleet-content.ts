@@ -50,7 +50,7 @@ export const FLEET_SECTIONS: FleetSection[] = [
   {
     key: "servers",
     title: { grey: "One table ranks", ink: "every server in every project, worst first." },
-    body: "The Servers page shows CPU, memory, disk and network for every machine that reported into the organization in the last 30 minutes, and refreshes itself every minute. Rows sort worst-first, and stale outranks warning on purpose, because a box that stopped talking is a bigger unknown than one running warm. A server shows up when it starts reporting and drops off when it stops, so there is nothing to register and nothing to clean up.",
+    body: "The Overview shows CPU, memory, disk and network for every machine that reported into the organization in the last 30 minutes, and refreshes itself every minute. Rows sort worst-first, and stale outranks warning on purpose, because a box that stopped talking is a bigger unknown than one running warm. A server shows up when it starts reporting and drops off when it stops, so there is nothing to register and nothing to clean up.",
     bullets: [
       "Critical, warning, stale or healthy from live metrics",
       "One chip per state filters the table",
@@ -82,12 +82,12 @@ export const FLEET_SECTIONS: FleetSection[] = [
   },
   {
     key: "switcher",
-    title: { grey: "One switcher lists", ink: "every organization you belong to and its projects." },
+    title: { grey: "One picker lists", ink: "every organization you belong to and its projects." },
     body: "Projects keep telemetry apart, and the organization above them owns members and roles, dashboards, teams, on-call rotations, escalation policies and status pages. If you belong to several organizations, each one keeps its own overview, which makes an organization the right shape for an agency's clients or a company's independent units.",
     bullets: [
-      "Organizations as headings, projects nested underneath",
+      "Every organization with its Overview and its projects",
       "Read-only members can open it too",
-      "Projects page shows your effective access",
+      "A card per project shows what needs attention",
       "Opens at sign-in for multi-project organizations",
     ],
   },
@@ -132,7 +132,7 @@ export const FLEET_FAQ: { title: string; items: FaqEntry[] } = {
     },
     {
       q: "Can one organization hold several clusters?",
-      a: "Yes, and several clusters can even share one project. Each cluster reports its own k8s.cluster.name, and the Servers page groups by it. Machines without a cluster name collect under Not in a Kubernetes cluster, so a migration in progress still reads as one fleet instead of two tools.",
+      a: "Yes, and several clusters can even share one project. Each cluster reports its own k8s.cluster.name, and the Overview groups servers by it. Machines without a cluster name collect under Not in a Kubernetes cluster, so a migration in progress still reads as one fleet instead of two tools.",
     },
     {
       q: "Do I need the OTel Agent as well as the Kubernetes collectors?",
@@ -144,7 +144,7 @@ export const FLEET_FAQ: { title: string; items: FaqEntry[] } = {
     },
     {
       q: "Why does a server show no CPU, memory or disk?",
-      a: "Usually because the utilization metrics are switched off. The Servers page reads system.cpu.utilization, system.memory.utilization and system.filesystem.utilization, and the OpenTelemetry hostmetrics receiver disables all three by default, so a hand-written collector config has to enable each one. If a whole cluster shows up as a single row instead of one per node, its service.name is not set per node.",
+      a: "Usually because the utilization metrics are switched off. The Overview reads system.cpu.utilization, system.memory.utilization and system.filesystem.utilization, and the OpenTelemetry hostmetrics receiver disables all three by default, so a hand-written collector config has to enable each one. If a whole cluster shows up as a single row instead of one per node, its service.name is not set per node.",
     },
     {
       q: "How current is it?",
@@ -160,7 +160,7 @@ export const FLEET_FAQ: { title: string; items: FaqEntry[] } = {
     },
     {
       q: "How long are server metrics kept?",
-      a: "With ClickHouse storage, raw points are kept for 7 days, one-minute rollups for 30 days, one-hour rollups for a year and daily rollups with no expiry, and charts over long ranges read the rollups. The single-container SQLite and DuckDB builds keep telemetry for 30 days by default, which SQLITE_RETENTION_DAYS or DUCKDB_RETENTION_DAYS changes. The Servers page itself always shows the last 30 minutes.",
+      a: "With ClickHouse storage, raw points are kept for 7 days, one-minute rollups for 30 days, one-hour rollups for a year and daily rollups with no expiry, and charts over long ranges read the rollups. The single-container SQLite and DuckDB builds keep telemetry for 30 days by default, which SQLITE_RETENTION_DAYS or DUCKDB_RETENTION_DAYS changes. The Overview itself always shows the last 30 minutes.",
     },
     {
       q: "Is this a paid feature?",

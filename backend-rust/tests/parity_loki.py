@@ -174,7 +174,7 @@ class Loki(unittest.TestCase):
         rows = self.lines(S + ' |= "Order 1" | line_format `{{ b64dec __line__ }}`')
         self.assertEqual(rows[0]["values"][0][1], "illegal base64 data at input byte 5")
 
-    def test_go_patterns(self):
+    def test_re2_patterns(self):
         for pattern, lines in [('{"a', 2), ('"b":{', 1), ("Order [0[]", 1), (r'\Q{"a.b"\E', 1), (r"\117rder", 3), ("O{1,}rder", 3), ("O{,1}", 0)]:
             with self.subTest(pattern=pattern):
                 rows = self.lines(f"{S} |~ {json.dumps(pattern)}")
@@ -182,7 +182,7 @@ class Loki(unittest.TestCase):
         [row] = self.lines(S + ' | regexp `{"a":"(?P<first>[^"]+)` | first="1"')
         self.assertEqual(row["values"][0][1], '{"a":"1","b":{"c":2},"d":""}')
         status, text = self.request("query_range", query=S + ' |~ "(a"', start=AT - 60, end=AT + 60)
-        self.assertEqual((status, "missing closing ): `(a`" in text), (400, True), text)
+        self.assertEqual((status, "invalid regular expression \"(a\"" in text), (400, True), text)
 
     def test_extreme_times(self):
         low, high = -2**63 + 1, 2**63 - 1

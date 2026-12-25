@@ -163,7 +163,7 @@ The frames point into your bundled Worker, not your sources. Cloudflare sets `te
 
 ## Cron, queue, and email handlers
 
-Cloudflare also traces scheduled, queue and email handlers. Look for their invocation spans in **Spans**. A CONSUMER span additionally appears in **Tasks**, and an exception event can create an Issue on any span.
+Cloudflare also traces scheduled, queue and email handlers. Look for their invocation spans in **Traces**. A CONSUMER span additionally appears in **Tasks**, and an exception event can create an Issue on any span.
 
 If you need reliable task rows for background work, do the work in a service you instrument with an OTel SDK, where you can set the span kind to `CONSUMER` yourself.
 

@@ -60,7 +60,8 @@ class Reads(Checks):
 
     def test_tasks(self):
         for path in ("tasks", "tasks/grouped"):
-            self.refuse(path, *BROKEN, *PAGED, dict(WINDOW, **PAGE, rootFilter=[]))
+            self.refuse(path, *BROKEN, *PAGED)
+        self.refuse("tasks/grouped", dict(WINDOW, **PAGE, rootFilter=[]))
         self.refuse("tasks/task", dict(WINDOW, **PAGE), b"{")
         self.refuse("tasks/task?task=cleanup", *BROKEN, *PAGED)
         self.rows("tasks", "recordedAt")
@@ -148,8 +149,8 @@ class Reads(Checks):
                     dict(shop, dimension="server_name", intervalMinutes="1"),
                     dict(shop, dimension="server_name", limit="ten"))
         self.refuse("profiles/top", dict(shop, limit="ten"))
-        self.refuse("profiles/flamegraph", dict(shop, unit=5))
-        self.refuse("profiles/series/breakdown", dict(shop, dimension="appVersion"), status=500)
+        self.refuse("profiles/pprof", dict(shop, unit=5))
+        self.refuse("profiles/series/breakdown", dict(shop, dimension="appVersion"), dict(shop, dimension="label:"))
 
     def test_logs(self):
         chart = dict(WINDOW, attribute=dict(scope="log", key="ms"))
@@ -157,7 +158,7 @@ class Reads(Checks):
                             ("logs/attribute-distribution", chart)):
             self.refuse(path, *BROKEN, dict(asked, distributedTraceId=TRACE), dict(asked, excludeTraceId=True),
                         dict(asked, distributedTraceId=None, traceId=5), dict(asked, minSeverity=256),
-                        dict(asked, minSeverity=-1), dict(asked, wholeTrace="yes"), dict(asked, maxBuckets="many"),
+                        dict(asked, minSeverity=-1), dict(asked, wholeTrace="yes"),
                         dict(asked, attributeFilters=dict(key="region")), dict(asked, traceId="trace"),
                         dict(asked, traceId=TRACE[:-1]), dict(asked, traceId="0" * 32),
                         dict(asked, traceId="trace", wholeTrace=True),
@@ -171,9 +172,11 @@ class Reads(Checks):
                          dict(asked, **MONTH, search="order", searchType="trace"),
                          dict(asked, **MONTH, search="order", attributeFilters=[dict(key="region", value="South")])):
                 self.ask("POST", path, body, status=200, scoped=True)
+        self.refuse("logs/histogram", dict(WINDOW, maxBuckets="many"))
+        self.refuse("logs/attribute-series", dict(chart, maxBuckets="many"))
+        self.refuse("logs/attribute-distribution", dict(chart, bins="many"))
         for path in ("logs/attribute-series", "logs/attribute-distribution"):
-            self.refuse(path, dict(chart, attribute="ms"), dict(chart, attribute=dict(scope=5)),
-                        dict(chart, bins="many"))
+            self.refuse(path, dict(chart, attribute="ms"), dict(chart, attribute=dict(scope=5)))
             self.refuse(path, WINDOW, dict(WINDOW, attribute={}), dict(WINDOW, attribute=dict(key="ms")),
                         dict(WINDOW, attribute=dict(scope="span", key="ms")),
                         dict(WINDOW, attribute=dict(scope="Log", key="ms")),

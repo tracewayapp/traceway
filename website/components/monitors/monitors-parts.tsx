@@ -21,13 +21,13 @@ export const MONITORS_IMG = {
     src: `${DIR}/monitors-list.webp`,
     width: 2880,
     height: 1800,
-    alt: "Monitors of Shoply API: API Gateway over TCP, and Payments Provider, Shoply API, Status Page and Storefront over HTTP, each with its status, uptime, average latency and last run, Payments Provider down at 84.48%",
+    alt: "Monitors of Shoply API: API Gateway over TCP, and Payments Provider, Shoply API, Status Page and Storefront over HTTP, each with its status, uptime, average latency and last run, Payments Provider down at 99.95%",
   },
   monitorPage: {
     src: `${DIR}/monitors-monitor-page.webp`,
     width: 2880,
     height: 1800,
-    alt: "The Payments Provider monitor: down, 84.48% uptime, 6 ms average latency, a 1 minute interval and 2 recent incidents, with its availability bars, latency chart and a run history of down runs failing on body does not contain payments-provider-ok",
+    alt: "The Payments Provider monitor: down, 99.95% uptime, 127 ms average latency, a 1 minute interval and 2 recent incidents, with its availability bars, latency chart and a run history of down runs failing on body does not contain payments-provider-ok",
   },
   statusPage: {
     src: `${DIR}/monitors-status-page.webp`,
@@ -77,12 +77,12 @@ export const MONITORS_IMG = {
 export const MONITORS_CROP = {
   detailTop: {
     img: MONITORS_IMG.monitorPage,
-    rect: { x: 535, y: 115, w: 2300, h: 670 },
-    alt: "Payments Provider monitor: down, 84.48% uptime, 6 ms average latency, 1 minute interval, 2 recent incidents and its availability bars",
+    rect: { x: 528, y: 28, w: 2320, h: 662 },
+    alt: "Payments Provider monitor: down, 99.95% uptime, 127 ms average latency, 1 minute interval, 2 recent incidents and its availability bars",
   },
   runsErrors: {
     img: MONITORS_IMG.monitorPage,
-    rect: { x: 1290, y: 1470, w: 1230, h: 330 },
+    rect: { x: 1290, y: 1380, w: 1230, h: 330 },
     alt: "Run history of the Payments Provider monitor: each down run with its latency, status code 200 and the error body does not contain payments-provider-ok",
   },
   statusTop: {
@@ -97,7 +97,7 @@ export const MONITORS_CROP = {
   },
   postMortemEditor: {
     img: MONITORS_IMG.postMortem,
-    rect: { x: 535, y: 120, w: 2300, h: 1560 },
+    rect: { x: 528, y: 28, w: 2320, h: 1560 },
     alt: MONITORS_IMG.postMortem.alt,
   },
   pageSheet: {
@@ -160,7 +160,9 @@ export function Shot({
         alt={alt ?? img.alt}
         width={img.width}
         height={img.height}
+        sizes="(min-width: 1280px) 1024px, 100vw"
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className="block h-auto w-full"
       />
     </div>
@@ -194,6 +196,7 @@ export function Crop({
         width={img.width}
         height={img.height}
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className="absolute block h-auto max-w-none"
         style={{
           width: `${(img.width / rect.w) * 100}%`,
@@ -241,6 +244,7 @@ export function CenteredShot({
         alt={img.alt}
         width={img.width}
         height={img.height}
+        sizes={`(min-width: 768px) ${max}px, 100vw`}
         className="block h-auto w-full rounded-[10px]"
         style={{ maxWidth: max, border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(0, 0, 0, 0.25)" }}
       />

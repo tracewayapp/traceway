@@ -8,14 +8,45 @@ R8 = Path(__file__).resolve().parents[2] / "backend/app/symbolicator/android/fix
 BUILD = "6A8CB813-45F6-3652-AD33-778FD1EAB196"
 
 
+# The stacks and hashes the Go server gives for this mapping.
+MAPPING = """# compiler: R8
+com.shop.Cart -> a.a:
+# {"id":"sourceFile","fileName":"Cart.kt"}
+    5:5:void buy(int):20:20 -> a
+    5:5:void com.shop.Pay.charge(int):77:77 -> a
+    void noLines() -> b
+    int noLines2(java.lang.String) -> b
+    1:1:void com.shop.Outer$Inner.run():5:5 -> c
+    10:10:void lambda$x$0():50:50 -> e
+    # {"id":"com.android.tools.r8.synthesized"}
+    10:10:void real():51:51 -> e
+com.shop.Pay -> a.b:
+    1:1:void go():8:8 -> a
+com.shop.Outer$Inner -> a.b$c:
+    1:1:void go():9:9 -> a
+com.shop.Outer -> a.d:
+com.shop.ShopException -> a.e:
+"""
+RETRACED = [
+    ("a.a.a(SourceFile:5) a.b.a(SourceFile:1)", "Cart.buy(Cart.kt:20) Pay.charge(Pay.java:77) Pay.go(Pay.java:8)", "807ac303e8a41c76"),
+    ("a.a.a(Unknown@Source) a.a.a(Unknown@Source:5) a.a.a(Unknown@Source:0)",
+     "Cart.a(Cart.kt) Cart.buy(Cart.kt:20) Pay.charge(Pay.java:77) Cart.a(Cart.kt)", "e530a338138fcd45"),
+    ("a.a.a(Native@Method)", "Cart.a(Cart.kt)", "5680af323ecf1fdf"),
+    ("a.a.b(SourceFile:7)", "Cart.noLines(Cart.kt:7) Cart.noLines2(Cart.kt:7)", "b56e3ca191d369c3"),
+    ("a.a.zz(SourceFile:7) a.a.zz(SourceFile) a.d.q(SourceFile:3)", "Cart.zz(Cart.kt:7) Cart.zz(Cart.kt) Outer.q(Outer.java:3)", "3f2bf1b7b33035a9"),
+    ("a.a.c(SourceFile:1) a.b$c.a(SourceFile:1)", "Outer$Inner.run(Outer.java:5) Outer$Inner.go(Outer.java:9)", "26bbac68a729e2fe"),
+    ("a.a.e(SourceFile:10)", "Cart.real(Cart.kt:51)", "d38bd28893e25b76"),
+]
+
+
 class Mobile(unittest.TestCase):
     def setUp(self):
         self.c = self.enterContext(fresh())
         self.c.register(framework="android")
         self.token = self.c.call("POST", "projects/source-map-token", scoped=True)["sourceMapToken"]
 
-    def upload(self, build=BUILD, status=200, token=None):
-        data = (R8 / "mapping.txt").read_text()
+    def upload(self, build=BUILD, status=200, token=None, data=None):
+        data = data or (R8 / "mapping.txt").read_text()
         body = f'--test\r\nContent-Disposition: form-data; name="files"; filename="mapping.txt"\r\n\r\n{data}\r\n'
         if build:
             body += f'--test\r\nContent-Disposition: form-data; name="proguard_uuid"\r\n\r\n{build}\r\n'
@@ -41,6 +72,20 @@ class Mobile(unittest.TestCase):
         self.send([raw], "0000")
         self.send([raw])
         self.assertEqual({r["stackTrace"].strip() for r in self.read()}, {raw.strip(), (R8 / "expected.txt").read_text().strip()})
+
+    def test_retrace(self):
+        app = R8.parent/"r8-app"
+        self.upload(data=(app/"mapping.txt").read_text())
+        self.send([(app/"obfuscated.txt").read_text()])
+        self.assertEqual(self.read()[0]["stackTrace"].strip(), (app/"expected.txt").read_text().strip())
+        self.upload(data=MAPPING)
+        frames = lambda text, package="": "".join(f"\n\tat {package}{f}".replace("@", " ") for f in text.split(" "))
+        self.send(["a.e: boom" + frames(raw) for raw, _, _ in RETRACED])
+        rows = {r["exceptionHash"]: r["stackTrace"].strip() for r in self.read()}
+        for raw, text, digest in RETRACED:
+            with self.subTest(raw=raw):
+                self.assertEqual(rows.get(digest), "com.shop.ShopException: boom" + frames(text, "com.shop."))
+        self.upload(data=MAPPING.replace("\n", "\r\n"), status=422)
 
     def test_otel(self):
         self.upload()

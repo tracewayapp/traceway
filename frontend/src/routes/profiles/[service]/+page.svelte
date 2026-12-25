@@ -556,6 +556,7 @@
 	{/if}
 
 	<FilterBar
+		saved="profile-labels"
 		showSearch={false}
 		attributes={attributeConfig(labelFilters, labelRules)}
 		onApply={handleLabelApply}

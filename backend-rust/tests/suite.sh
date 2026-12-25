@@ -1,4 +1,4 @@
-# Shared by the release tests and the SQL audit.
+# The black-box suites of the default build. check.sh and the workflow source it.
 python3 tests/contract.py
 python3 tests/load.py --clients 16 --batch 256 --requests 64 --audit --require-all
 python3 tests/traces.py
@@ -18,12 +18,14 @@ if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
         RUNNER="$runner/traceway-runner" python3 tests/browser.py Browser.test_remote
     done
 fi
+RUNNER="$release/traceway-runner" python3 tests/browser.py Stop
 CLI="$release/traceway" python3 tests/channels.py
-python3 tests/queries.py Queries.test_promql Queries.test_promql_operators Queries.test_promql_infos Queries.test_logql Queries.test_logql_pipelines Queries.test_loki_drilldown Queries.test_format_query Queries.test_unwrap_conversions
+python3 tests/queries.py Queries.test_promql Queries.test_promql_operators Queries.test_promql_infos Queries.test_logql Queries.test_logql_pipelines Queries.test_loki_drilldown Queries.test_format_query Queries.test_unwrap_conversions Queries.test_envelopes Queries.test_extreme_queries
 python3 tests/issues.py
 python3 tests/archive.py
 python3 tests/tokens.py
 python3 tests/device.py
+python3 tests/settings.py
 python3 tests/agent_connections.py
 python3 tests/members.py
 python3 tests/documents.py
@@ -37,8 +39,7 @@ python3 tests/client_metrics.py
 python3 tests/client_logs.py
 python3 tests/parity_ingest.py
 python3 tests/setup_flow.py
-python3 tests/mcp.py Mcp.test_http Mcp.test_transport Mcp.test_mounts
-GO_CLI="$reference/traceway" GO_WRITE="$reference/traceway-write" CLI="$release/traceway" WRITE_CLI="$release/traceway-write" python3 tests/mcp.py Mcp.test_wire
+CLI="$release/traceway" WRITE_CLI="$release/traceway-write" python3 tests/mcp.py
 GO_WRITE="$reference/traceway-write" WRITE_CLI="$release/traceway-write" python3 tests/mcp_writes.py
 GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/mcp_reads.py
 GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/cli_tables.py
@@ -48,13 +49,15 @@ python3 tests/paging.py
 python3 tests/slo.py
 python3 tests/parity_dash.py
 python3 tests/overview.py
+python3 tests/explore.py
+python3 tests/filters.py
 python3 tests/profiles.py
 python3 tests/shutdown.py
 python3 tests/frontend.py
 python3 tests/origin.py
 python3 tests/self_monitor.py
 python3 tests/request_limits.py
-REFERENCE="$reference/server" python3 tests/robustness.py
+python3 tests/robustness.py
 python3 tests/http1.py
 python3 tests/rate_limits.py
 python3 tests/gates.py

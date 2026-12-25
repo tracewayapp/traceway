@@ -150,15 +150,19 @@ class Egress(unittest.TestCase):
         server.log, server.upstream = [], upstream
         return self.serve(server)
 
-    def certificate(self, *names):
+    def certificate(self, *names, ip=None, root=None):
+        """A server certificate for these names and the root that signed it: a new one, or `root`."""
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         run = lambda *args: subprocess.run(["openssl", *args], stderr=subprocess.DEVNULL, check=True)
-        root, key, cert = folder/"root", folder/"key", folder/"cert"
-        run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "10", "-subj", "/CN=Lab",
-            "-keyout", folder/"rootkey", "-out", root)
+        key, cert = folder/"key", folder/"cert"
+        if not root:
+            root = folder/"root"
+            run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "10", "-subj", "/CN=Lab",
+                "-keyout", folder/"rootkey", "-out", root)
         run("req", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={names[0]}", "-keyout", key, "-out", folder/"csr")
-        (folder/"ext").write_text("subjectAltName=" + ",".join(f"DNS:{n}" for n in names) + "\nbasicConstraints=CA:FALSE\n")
-        run("x509", "-req", "-in", folder/"csr", "-CA", root, "-CAkey", folder/"rootkey", "-CAcreateserial",
+        sans = [f"DNS:{n}" for n in names] + ([f"IP:{ip}"] if ip else [])
+        (folder/"ext").write_text("subjectAltName=" + ",".join(sans) + "\nbasicConstraints=CA:FALSE\n")
+        run("x509", "-req", "-in", folder/"csr", "-CA", root, "-CAkey", root.parent/"rootkey", "-CAcreateserial",
             "-days", "10", "-extfile", folder/"ext", "-out", cert)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
@@ -177,8 +181,8 @@ class Egress(unittest.TestCase):
         id = self.channel(kind, config)
         return self.c.call("POST", f"notification-channels/{id}/test", {}, scoped=True, status=status)
 
-    def probe(self, config, timeout=5):
-        body = dict(name="Egress", checkType="http", intervalSeconds=3600, timeoutSeconds=timeout,
+    def probe(self, config, timeout=5, kind="http"):
+        body = dict(name="Egress", checkType=kind, intervalSeconds=3600, timeoutSeconds=timeout,
                     failureThreshold=1, config=config)
         path = f"synthetics/checks/{self.c.call('POST', 'synthetics/checks', body, scoped=True, status=201)['id']}"
         self.c.call("POST", path+"/run", {}, scoped=True)
@@ -253,8 +257,8 @@ class Egress(unittest.TestCase):
                 delivered = False
             routed[host] = bool(proxy.log)
             self.assertEqual(delivered, routed[host], host)
-        self.assertEqual(routed, {"skip.test": False, "a.skip.test": False, "noskip.test": True, "sub.test": True,
-                                  "x.sub.test": False, "star.test": True, "y.star.test": False, "port.test": True,
+        self.assertEqual(routed, {"skip.test": False, "a.skip.test": False, "noskip.test": True, "sub.test": False,
+                                  "x.sub.test": False, "star.test": False, "y.star.test": False, "port.test": True,
                                   "port.test:81": False, "upper.test": False, "other.test:9": True})
 
     def test_delivery_errors(self):
@@ -285,14 +289,14 @@ class Egress(unittest.TestCase):
                                      f"CONNECT site.test:{site.port} HTTP/1.1"])
         self.assertEqual([s["host"] for s in site.seen], [f"site.test:{site.port}", "status.example.com"])
 
-    def test_odd_scheme_proxy(self):
+    def test_unusable_proxy(self):
+        """A proxy of a kind nobody speaks is as good as none."""
         site = self.target()
         proxy = self.proxy(Forward, upstream=site.port)
         self.start(HTTP_PROXY=f"ftp://127.0.0.1:{proxy.port}")
-        self.notify("webhook", dict(url="http://hook.test/odd"))
-        result = self.probe(dict(url="http://site.test/odd"))
-        self.assertEqual(result["status"], "up", result)
-        self.assertEqual(proxy.log, ["POST http://hook.test/odd HTTP/1.1", "GET http://site.test/odd HTTP/1.1"])
+        self.notify("webhook", dict(url="http://hook.test/odd"), 422)
+        self.assertEqual(self.probe(dict(url="http://site.test/odd"))["status"], "down")
+        self.assertEqual(proxy.log, [])
 
     def test_probe_errors(self):
         def listen(handler, tls=None):
@@ -334,22 +338,15 @@ class Egress(unittest.TestCase):
             except OSError:
                 pass
             conn.close()
-        def tls(*names, ip=None):
-            folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-            sans = ",".join([f"DNS:{n}" for n in names] + ([f"IP:{ip}"] if ip else []))
-            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "10", "-subj", "/CN=leaf",
-                            "-addext", "subjectAltName=" + sans, "-addext", "basicConstraints=critical,CA:FALSE",
-                            "-keyout", folder/"key", "-out", folder/"cert"], stderr=subprocess.DEVNULL, check=True)
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(folder/"cert", folder/"key")
-            return context
-        self.start()
+        root, _ = self.certificate("trusted.test")
+        tls = lambda *names, ip=None: self.certificate(*names, ip=ip, root=root)[1]
+        self.start(SSL_CERT_FILE=str(root))
         cases = [
             ("http://nothing.invalid/x", "dial tcp: lookup nothing.invalid: no such host"),
             ("http://127.0.0.1:1/x", "dial tcp 127.0.0.1:1: connect: connection refused"),
             (f"http://127.0.0.1:{listen(silent)}/x", "context deadline exceeded"),
             (f"http://127.0.0.1:{listen(close)}/x", "EOF"),
-            (f"https://localhost:{listen(ok, tls('localhost'))}/x",
+            (f"https://localhost:{listen(ok, self.certificate('localhost')[1])}/x",
              "tls: failed to verify certificate: x509: certificate signed by unknown authority"),
             (f"https://127.0.0.1:{listen(ok, tls('localhost'))}/x",
              "tls: failed to verify certificate: x509: cannot validate certificate for 127.0.0.1 because it doesn't contain any IP SANs"),
@@ -364,6 +361,14 @@ class Egress(unittest.TestCase):
                 self.assertEqual(without_resolver(result["errorMessage"]), f'Get "{url}": {cause}')
         result = self.probe(dict(url=f"http://127.0.0.1:{listen(short)}/x"), timeout=2)
         self.assertEqual(result["errorMessage"], "failed to read response body: unexpected EOF")
+
+    def test_tcp_failures(self):
+        self.start()
+        for host, cause in [("127.0.0.1", "dial tcp 127.0.0.1:1: connect: connection refused"),
+                            ("nothing.invalid", "dial tcp: lookup nothing.invalid: no such host")]:
+            with self.subTest(host=host):
+                result = self.probe(dict(host=host, port=1), kind="tcp")
+                self.assertEqual(without_resolver(result["errorMessage"]), cause)
 
     def test_headers(self):
         site = self.target()
@@ -389,7 +394,7 @@ class Egress(unittest.TestCase):
         site.seen.clear()
         self.notify("webhook", dict(url=url))
         self.notify("slack", dict(webhookUrl=url))
-        self.assertEqual([dict(s["headers"])["user-agent"] for s in site.seen], ["Go-http-client/1.1"] * 2)
+        self.assertEqual([dict(s["headers"])["user-agent"] for s in site.seen], ["traceway/0.1.0"] * 2)
 
     def test_redirects(self):
         site = self.target()
@@ -414,7 +419,7 @@ class Egress(unittest.TestCase):
             site.seen.clear()
             headers = {"Host": host} if host else {}
             result = self.probe(dict(url=base+"/r0", followRedirects=True, headers=headers))
-            self.assertEqual((result["status"], result["errorMessage"]), ("down", 'Get "/r10": stopped after 10 redirects'))
+            self.assertEqual((result["status"], result["errorMessage"]), ("down", f'Get "{base}/r10": stopped after 10 redirects'))
             self.assertEqual(len(site.seen), 10)
         site.routes = {"/scheme": (302, "ftp://files.test/x", b"")}
         result = self.probe(dict(url=base+"/scheme", method="POST", followRedirects=True))

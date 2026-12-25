@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 
 	"github.com/gin-gonic/gin"
@@ -29,7 +31,8 @@ type SessionAttributeFilter struct {
 }
 
 type SessionSearchRequest struct {
-	TriggerId string `json:"triggerId"`
+	Suggest   *shared.FilterSuggestion `json:"suggest,omitempty"`
+	TriggerId string                   `json:"triggerId"`
 	// RuleId narrows the list to sessions recorded by a trigger of that Data Collection rule.
 	RuleId           int                      `json:"ruleId"`
 	FromDate         time.Time                `json:"fromDate"`
@@ -81,6 +84,10 @@ func (s sessionController) FindAllSessions(c *gin.Context) {
 		}
 		// A rule without triggers recorded no session.
 		if len(triggerIds) == 0 {
+			if request.Suggest != nil {
+				c.JSON(http.StatusOK, gin.H{"suggestions": []string{}})
+				return
+			}
 			c.JSON(http.StatusOK, PaginatedResponse[models.Session]{
 				Data:       []models.Session{},
 				Pagination: Pagination{Page: request.Pagination.Page, PageSize: request.Pagination.PageSize},
@@ -88,6 +95,12 @@ func (s sessionController) FindAllSessions(c *gin.Context) {
 			return
 		}
 		filters = append(filters, telemetry.SessionAttributeFilter{Key: "__recording_trigger", Value: strings.Join(triggerIds, ",")})
+	}
+	if request.Suggest != nil {
+		filterSuggestions(c, request.Suggest, request.FromDate, request.ToDate, func(ctx context.Context) ([]string, error) {
+			return telemetry.SessionRepository.Suggest(ctx, projectId, request.FromDate, request.ToDate, request.Search, filters, *request.Suggest)
+		})
+		return
 	}
 	spanCtx, span := traceway.StartSpan(c, "loading sessions")
 	sessions, total, err := telemetry.SessionRepository.FindAll(spanCtx, projectId, request.FromDate, request.ToDate, request.Pagination.Page, request.Pagination.PageSize, request.OrderBy, request.SortDirection, request.Search, filters)

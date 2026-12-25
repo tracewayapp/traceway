@@ -12,7 +12,7 @@ from unittest.mock import patch
 import cli
 import mcp
 from ai import payload
-from inventory import commands
+from cli_commands import commands
 from server import PAGE, WINDOW
 
 

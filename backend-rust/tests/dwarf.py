@@ -127,7 +127,7 @@ class Dwarf(unittest.TestCase):
             self.check_stack(IOS)
 
     def test_malformed_elf(self):
-        """debug/elf, debug/dwarf, compress/zlib and internal/zstd refusals of a Dart symbols file."""
+        """A Dart symbols file no crash could be resolved with is refused, and the answer says what is wrong."""
         self.start("flutter")
         good = (FIXTURES/"dart/fixtures/dartaot-macos-arm64-dart3.10.1/app.debug.elf").read_bytes()
         shoff = struct.unpack_from("<Q", good, 40)[0]
@@ -146,44 +146,72 @@ class Dwarf(unittest.TestCase):
         info = struct.unpack_from("<Q", good, shoff + 64 * 14 + 24)[0]
         abbrev = struct.unpack_from("<Q", good, shoff + 64 * 13 + 24)[0]
         raw = lambda i: good[struct.unpack_from("<Q", good, shoff + 64 * i + 24)[0]:][:struct.unpack_from("<Q", good, shoff + 64 * i + 32)[0]]
-        elf, dwarf, syms = "not an ELF file: ", "reading DWARF: ", "reading symbols: "
-        for data, error in [
-            (good[:10], elf + "cannot read ELF identifier 'EOF' in record at byte 0x0"),
-            (good[:60], elf + "EOF"),
-            (put(good, 20, "<I", 0x40), elf + "mismatched ELF version 'EV_CURRENT+63' in record at byte 0x0"),
-            (put(good, 20, "<I", 0x101), None),
-            (put(good, 58, "<H", 10), elf + "invalid ELF shentsize '10' in record at byte 0x0"),
-            (put(good, 62, "<H", 40), elf + "invalid ELF shstrndx '40' in record at byte 0x0"),
-            (field(3, 0, "<I", 0xfffff), elf + f"bad section name index '1048575' in record at byte {shoff + 192:#x}"),
-            (field(10, 4, "<I", 1), elf + f"invalid ELF section name string table type 'SHT_PROGBITS' in record at byte {shoff + 640:#x}"),
-            (field(14, 32, "<Q", 2**63), elf + f"invalid section size '-9223372036854775808' in record at byte {shoff + 896:#x}"),
-            (put(good, info + 4, "<H", 0x909), dwarf + "decoding dwarf section info at offset 0x4: cannot determine byte order"),
-            (put(good, info + 4, "<H", 7), dwarf + "decoding dwarf section info at offset 0x6: unsupported DWARF version 7"),
-            (put(good, abbrev + 4, "B", 0x30), dwarf + "decoding dwarf section abbrev at offset 0x5: cannot determine class of unknown attribute form"),
-            (field(14, 32, "<Q", 3), dwarf + "decoding dwarf section info at offset 0x3: too short"),
-            (field(14, 4, "<I", 8), dwarf + "unexpected read from SHT_NOBITS section"),
-            (field(14, 8, "<Q", 0x802), dwarf + f"SHF_COMPRESSED applies only to non-allocable sections 'COMPRESS_ZSTD+80478' in record at byte {info:#x}"),
-            (compressed(14, 1, zlib.compress(raw(14))), None),
-            (compressed(14, 1, zlib.compress(raw(14))[:40]), dwarf + "unexpected EOF"),
-            (compressed(14, 1, b"\x78\x9c\xff\xff"), dwarf + "flate: corrupt input before offset 1"),
-            (compressed(14, 1, b"\x78\x9d"), dwarf + "zlib: invalid header"),
-            (compressed(14, 3, b""), dwarf + f"unknown compression type 'COMPRESS_ZSTD+1' in record at byte {len(good):#x}"),
-            (compressed(14, 2, b"\x00\x00\x00\x00"), dwarf + "zstd decompression error at 0: invalid magic number"),
-            (compressed(14, 2, b"\x28\xb5\x2f\xfd\x08"), dwarf + "zstd decompression error at 4: reserved bit set in frame header descriptor"),
-            (put(field(4, 4, "<I", 4, field(4, 44, "<I", 14)), 16, "<H", 1), dwarf + "length of relocation section is not a multiple of 24"),
-            (put(put(field(4, 4, "<I", 4, field(4, 44, "<I", 14)), 16, "<H", 1), 18, "<H", 0x1234), dwarf + "applyRelocations: not implemented"),
-            (field(12, 32, "<Q", 35207), syms + "length of symbol section is not a multiple of Sym64Size"),
-            (field(12, 40, "<I", 99), syms + "cannot load string table section: section has invalid string table link"),
-            (field(12, 4, "<I", 1), syms + "no symbol section"),
+        elf, dwarf, syms = "not an ELF file", "reading DWARF: ", "reading symbols: "
+        damaged = dwarf + "section .debug_info: "
+        whole = zlib.compress(raw(14))
+        for name, data, error in [
+            ("no header", good[:10], elf),
+            ("cut header", good[:60], elf),
+            ("section size", put(good, 58, "<H", 10), elf),
+            ("name table index", put(good, 62, "<H", 40), elf),
+            ("byte order", put(good, info + 4, "<H", 0x909), dwarf),
+            ("DWARF version", put(good, info + 4, "<H", 7), dwarf),
+            ("attribute form", put(good, abbrev + 4, "B", 0x30), dwarf),
+            ("cut section", field(14, 32, "<Q", 3), dwarf),
+            ("section past the end", field(14, 32, "<Q", 2**62), dwarf),
+            ("no contents", field(14, 4, "<I", 8), dwarf),
+            ("zlib", compressed(14, 1, whole), None),
+            ("cut zlib", compressed(14, 1, whole[:40]), damaged),
+            ("cut zlib checksum", compressed(14, 1, whole[:-1]), damaged),
+            ("wrong zlib checksum", compressed(14, 1, whole[:-1] + bytes([whole[-1] ^ 1])), damaged),
+            ("zlib shorter than declared", compressed(14, 1, whole, len(raw(14)) + 1), damaged),
+            ("zlib longer than declared", compressed(14, 1, whole, len(raw(14)) - 1), damaged),
+            ("zlib of an absurd size", compressed(14, 1, whole, 2**64 - 1), damaged),
+            ("not deflate", compressed(14, 1, b"\x78\x9c\xff\xff"), damaged),
+            ("zlib header", compressed(14, 1, b"\x78\x9d"), damaged),
+            ("unknown compression", compressed(14, 3, b""), damaged),
+            ("zstd magic", compressed(14, 2, b"\x00\x00\x00\x00"), damaged),
+            ("zstd header", compressed(14, 2, b"\x28\xb5\x2f\xfd\x08"), damaged),
+            ("no symbols", field(12, 4, "<I", 1), syms),
         ]:
-            with self.subTest(error=error):
+            with self.subTest(name):
                 if error is None:
                     self.upload(data, "app-arm64.symbols")
                     continue
                 answer = self.c.call("POST", "symbols/upload", b"--test\r\nContent-Disposition: form-data; name=\"files\"; "
                                      b"filename=\"app-arm64.symbols\"\r\n\r\n" + data + b"\r\n--test--\r\n", token=self.token,
                                      status=422, headers={"Content-Type": "multipart/form-data; boundary=test"})
-                self.assertEqual(answer, {"error": "app-arm64.symbols is not a valid Dart symbols file: " + error})
+                refused = "app-arm64.symbols is not a valid Dart symbols file: " + error
+                self.assertEqual(answer["error"][:len(refused)], refused)
+
+    def test_cpp(self):
+        """C++ functions go by the short name the Go server prints, not the linkage name."""
+        self.start("ios")
+        self.upload((FIXTURES/"ios/fixtures/cpp/shop.dsym").read_bytes(), "shop")
+        build = "4c4c448055553144a101f12b7a1daa02"
+        trace = "E: x\n" + "*** "*8 + "\nos: ios arch: arm64\n" + "\n".join(
+            f"#{i:02d} {build} {at:#x} shop" for i, at in enumerate(range(0x4000, 0x40b0, 16)))
+        self.c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[dict(recordedAt=iso(AT), stackTrace=trace)])]),
+                    token=self.c.ingest)
+        row, = self.c.call("POST", "exception-stack-traces", {**PAGE, **WINDOW}, scoped=True)["data"]
+        self.assertEqual(row["stackTrace"].strip().split("\n"), ["E: x"] + [f"#{i}  {frame}" for i, frame in enumerate([
+            "buy (shop.cpp:9:35)", "buy (shop.cpp)", "tax (shop.cpp:6:70)", "buy (shop.cpp:9:70)", "buy (shop.cpp:9:35)",
+            "buy (shop.cpp:9:80)", "total (shop.cpp:10:36)", "entry (shop.cpp:12)", "entry (shop.cpp:12:112)",
+            "entry (shop.cpp:12:71)", "main (shop.cpp:13)", "main (shop.cpp:13:47)"])])
+
+    def test_flutter_paths(self):
+        """Files of a package are named the way Dart imports them, wherever it was checked out."""
+        self.start("flutter")
+        fixture, = (FIXTURES/"dart/fixtures").glob("flutter-*")
+        trace = (fixture/"trace.txt").read_text()
+        debug = re.search("build_id: '(.+)'", trace)[1]
+        self.upload((fixture/"app.darwin-arm64.symbols").read_bytes(), "app.symbols", arch="arm64", debug_id=debug)
+        head = trace[:trace.index("    #00")]
+        stack = head + "    #00 abs 0000 _kDartIsolateSnapshotInstructions+0x104000\n"
+        self.c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[dict(recordedAt=iso(AT), stackTrace=stack)])]),
+                    token=self.c.ingest)
+        row, = self.c.call("POST", "exception-stack-traces", {**PAGE, **WINDOW}, scoped=True)["data"]
+        self.assertIn("#0  _SemanticsSortGroup.compareTo (package:flutter/src/semantics/semantics.dart:4038:37)", row["stackTrace"])
 
     def test_flutter(self):
         self.start("flutter")

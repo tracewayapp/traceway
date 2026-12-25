@@ -1,4 +1,4 @@
-"""Shared setup for the route check suites, which ask for every answer listed in ROUTE_CHECKS.md."""
+"""Shared setup for the route check suites, which ask every route for each status it answers with."""
 from contextlib import closing
 import sqlite3
 import unittest

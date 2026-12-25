@@ -121,9 +121,8 @@
  "POST /api/logs": [
   "@ ",
   "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter']",
-  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.count []",
-  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.decode_rows []",
-  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.fetch []"
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / counting logs []",
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / fetching logs []"
  ],
  "POST /api/logs/attribute-distribution": [
   "@ ",
@@ -136,18 +135,6 @@
  "POST /api/logs/histogram": [
   "@ ",
   "loading log histogram ['logs.attribute_filter_count', 'logs.histogram_step_seconds', 'logs.range_seconds']"
- ],
- "POST /api/logs@duckdb": [
-  "@ ",
-  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter']",
-  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.decode_rows []",
-  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.fetch_and_count []"
- ],
- "POST /api/logs@pgch": [
-  "@ ",
-  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter']",
-  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.count []",
-  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.fetch []"
  ],
  "POST /api/metrics/query": [
   "@ ",
@@ -163,17 +150,20 @@
  "POST /api/otel/v1/logs": [
   "@ ingest.body.network_ms ingest.body.prefetched ingest.body.wire_bytes ingest.log_records.convert_ms ingest.log_records.rows ingest.log_records.store_ms organization_id project_id",
   "admission.wait ['admission.capacity=32']",
-  "ingest.read_body []"
+  "ingest.read_body []",
+  "storing log records []"
  ],
  "POST /api/otel/v1/metrics": [
   "@ ingest.body.network_ms ingest.body.prefetched ingest.body.wire_bytes ingest.metric_points.convert_ms ingest.metric_points.rows ingest.metric_points.store_ms organization_id project_id",
   "admission.wait ['admission.capacity=32']",
-  "ingest.read_body []"
+  "ingest.read_body []",
+  "storing metrics []"
  ],
  "POST /api/otel/v1/traces": [
   "@ ingest.body.network_ms ingest.body.prefetched ingest.body.wire_bytes ingest.traces.convert_ms ingest.traces.endpoints.store_ms ingest.traces.exceptions.store_ms ingest.traces.rows ingest.traces.spans.store_ms ingest.traces.store_ms ingest.traces.tasks.store_ms organization_id project_id",
   "admission.wait ['admission.capacity=32']",
-  "ingest.read_body []"
+  "ingest.read_body []",
+  "storing spans []"
  ],
  "POST /api/projects/source-map-token": [
   "@ "
@@ -184,18 +174,9 @@
  "POST /api/report": [
   "@ ingest.body.network_ms ingest.body.prefetched ingest.body.wire_bytes ingest.report.convert_ms ingest.report.rows ingest.report.store_ms organization_id project_id",
   "admission.wait ['admission.capacity=32']",
+  "decoding the report []",
   "ingest.read_body []",
-  "report.convert_frames []",
-  "report.insert.endpoints []",
-  "report.insert.exceptions []",
-  "report.insert.metric_points []",
-  "report.insert.spans []",
-  "report.insert.tasks []",
-  "report.parse_body []",
-  "report.parse_body [] / report.decode_json ['report.body_bytes']",
-  "report.parse_body [] / report.read_body []",
-  "report.resolve_stack_traces []",
-  "report.upsert.sessions []"
+  "storing the report []"
  ],
  "POST /api/sessions": [
   "@ ",
@@ -219,15 +200,15 @@
  ],
  "POST /api/spans/distribution": [
   "@ ",
-  "charting span distribution ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.duration_filter', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
+  "charting span distribution ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.duration_filter', 'spans.field_filter_count', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
  ],
  "POST /api/spans/search": [
   "@ ",
-  "searching spans ['spans.attribute_filter_count', 'spans.duration_filter', 'spans.kind_filter', 'spans.name_filter', 'spans.order_by', 'spans.page', 'spans.page_size', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.total', 'spans.trace_filter']"
+  "searching spans ['spans.attribute_filter_count', 'spans.duration_filter', 'spans.field_filter_count', 'spans.kind_filter', 'spans.name_filter', 'spans.order_by', 'spans.page', 'spans.page_size', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.total', 'spans.trace_filter']"
  ],
  "POST /api/spans/series": [
   "@ ",
-  "charting spans ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.chart_step_seconds', 'spans.duration_filter', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
+  "charting spans ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.chart_step_seconds', 'spans.duration_filter', 'spans.field_filter_count', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
  ],
  "POST /api/stats": [
   "@ ",

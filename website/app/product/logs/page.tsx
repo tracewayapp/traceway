@@ -32,7 +32,7 @@ function Shot({
       className="rounded-[12px] overflow-hidden bg-white"
       style={{ border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(15, 23, 42, 0.14)" }}
     >
-      <Image src={src} alt={alt} width={width} height={height} className="w-full h-auto block" />
+      <Image src={src} alt={alt} width={width} height={height} sizes="(min-width: 1280px) 1184px, 100vw" className="w-full h-auto block" />
     </div>
   );
 }
@@ -68,9 +68,11 @@ export default function LogsPage() {
               <Image
                 src="/images/logs-overview.png"
                 alt="The Logs page filtered to payments logs without a decline code, with log volume above P50 and P95 payment latency charted over three hours and a saved filter applied"
-                width={1600}
-                height={900}
+                width={3200}
+                height={1800}
+                sizes="(min-width: 1024px) 56vw, 100vw"
                 priority
+                fetchPriority="high"
                 className="w-full h-auto rounded-[12px]"
                 style={{
                   border: "1px solid var(--hair-2)",
@@ -103,6 +105,7 @@ export default function LogsPage() {
               alt="The log volume chart, with a tooltip showing error, warning and info counts for one minute"
               width={2684}
               height={454}
+              sizes="(min-width: 1280px) 1184px, 100vw"
               className="w-full h-auto block"
             />
           </div>
@@ -167,6 +170,7 @@ export default function LogsPage() {
               alt="The distribution of payment latency from the payments logs, with P50, P95 and P99 marked"
               width={2620}
               height={500}
+              sizes="(min-width: 1280px) 1184px, 100vw"
               className="w-full h-auto block"
             />
           </div>
@@ -194,6 +198,7 @@ export default function LogsPage() {
                 alt="The saved filters menu with three shared filters, the active one checked"
                 width={832}
                 height={726}
+                sizes="(min-width: 768px) 416px, 100vw"
                 className="w-full max-w-[416px] h-auto rounded-[10px]"
                 style={{
                   border: "1px solid var(--hair)",
@@ -227,6 +232,7 @@ export default function LogsPage() {
                 alt="The Live button, active"
                 width={594}
                 height={144}
+                sizes="(min-width: 768px) 420px, 100vw"
                 className="w-full max-w-[420px] h-auto rounded-[10px]"
                 style={{
                   border: "1px solid var(--hair)",
@@ -256,6 +262,7 @@ export default function LogsPage() {
               alt="A templated log message with the parameter name shown in a tooltip"
               width={2620}
               height={152}
+              sizes="(min-width: 1280px) 1184px, 100vw"
               className="w-full h-auto block"
             />
           </div>
@@ -275,7 +282,7 @@ export default function LogsPage() {
               "All three attribute layers in one view",
               "One-click filter pivots from any attribute value",
             ]}
-            image={{ src: "/images/logs-expanded-row.png", alt: "Expanded log row with attributes", width: 1600, height: 900 }}
+            image={{ src: "/images/logs-expanded-row.png", alt: "Expanded log row with attributes", width: 3200, height: 1800 }}
           />
         </section>
 

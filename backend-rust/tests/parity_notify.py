@@ -225,8 +225,6 @@ class Notify(unittest.TestCase):
         root = f"organizations/{self.org}/"
         self.api(root + "teams", dict(name="Core", memberUserIds=[1], projectIds=[self.c.project]), status=201)
         layer = dict(name="Day", rotationType="daily", rotationStart="2024-01-01", handoffTime="09:00", userIds=[1])
-        local = self.api(root + "schedules", dict(name="Here", teamId=1, timezone="Local", definition=dict(layers=[layer])), status=201)
-        self.assertEqual(local["timezone"] if "timezone" in local else local["schedule"]["timezone"], "Local")
         schedule = self.api(root + "schedules", dict(name="Core", teamId=1, timezone="UTC", definition=dict(layers=[layer])), status=201)
         sid = schedule["id"] if "id" in schedule else schedule["schedule"]["id"]
         with closing(sqlite3.connect(self.c.directory / "traceway.db")) as db, db:

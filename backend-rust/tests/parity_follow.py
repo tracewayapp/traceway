@@ -40,7 +40,12 @@ class Proxy:
         self.port = 0
         self.hold = threading.Event()
         self.hold.set()
+        self.doomed = {}
         self.open()
+
+    def doom(self, marker=b""):
+        """Every session there is now drops at the next message with `marker`, which its server never sees."""
+        self.doomed = dict.fromkeys(self.sockets[::2], marker)
 
     def open(self):
         self.listener = socket.create_server(("127.0.0.1", self.port))
@@ -65,6 +70,8 @@ class Proxy:
         try:
             while data := a.recv(65536):
                 self.hold.wait()
+                if a in self.doomed and self.doomed[a] in data:
+                    break
                 b.sendall(data)
         except OSError:
             pass
@@ -177,37 +184,35 @@ class ParityFollow(unittest.TestCase):
                 self.assertEqual((events, links), ("[]", "[]"))
         self.assertEqual(rows["GET /orders"][4], '{"customer":"north"}')
 
-    @unittest.skipIf(json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres",
-                     "Go's ClickHouse repositories return other lists as null")
-    def test_empty_lists_are_null_like_go(self):
+    def test_empty_lists(self):
         c = self.enterContext(fresh())
         c.register()
 
         def post(path, page=1, size=50, **extra):
             return c.call("POST", path, dict(WINDOW, pagination=dict(page=page, pageSize=size), **extra), scoped=True)
         for path in ("endpoints/grouped", "tasks/grouped", "ai-traces/grouped"):
-            self.assertIsNone(post(path)["data"], path)
+            self.assertEqual(post(path)["data"], [], path)
         overview = c.call("GET", "dashboard/overview", scoped=True)
-        self.assertEqual((overview["worstEndpoints"], overview["recentIssues"]), (None, []))
-        self.assertEqual(post("ai-conversations/grouped")["facets"], dict(models=[], tools=None))
+        self.assertEqual((overview["worstEndpoints"], overview["recentIssues"]), ([], []))
+        self.assertEqual(post("ai-conversations/grouped")["facets"], dict(models=[], tools=[]))
         self.assertEqual(post("ai-users/grouped")["data"], [])
         self.assertEqual(post("endpoints")["data"], [])
 
         c.call("POST", "report", frame(), token=c.ingest)
         c.call("POST", "otel/v1/traces", ai_payload(), token=c.ingest)
         self.assertEqual(len(post("endpoints/grouped")["data"]), 2)
-        self.assertIsNone(post("endpoints/grouped", search="nothing")["data"])
+        self.assertEqual(post("endpoints/grouped", search="nothing")["data"], [])
         self.assertEqual(post("endpoints/grouped", page=9)["data"], [])
         self.assertEqual(len(post("tasks/grouped")["data"]), 1)
-        self.assertIsNone(post("tasks/grouped", page=2, size=1)["data"])
+        self.assertEqual(post("tasks/grouped", page=2, size=1)["data"], [])
         self.assertEqual(post("tasks/grouped", page=2, size=1, orderBy="p50_duration")["data"], [])
-        self.assertIsNone(post("tasks/grouped", page=3, size=1, orderBy="p95_duration")["data"])
+        self.assertEqual(post("tasks/grouped", page=3, size=1, orderBy="p95_duration")["data"], [])
         self.assertEqual(len(post("ai-traces/grouped")["data"]), 1)
         self.assertEqual(post("ai-traces/grouped", page=2, size=1)["data"], [])
-        self.assertIsNone(post("ai-traces/grouped", page=3, size=1)["data"])
+        self.assertEqual(post("ai-traces/grouped", page=3, size=1)["data"], [])
         self.assertEqual(post("ai-conversations/grouped")["facets"]["models"], ["m0", "m1"])
 
-    def test_whole_range_distribution_keeps_a_single_bucket_time(self):
+    def test_whole_range_distribution_has_one_value(self):
         c = self.enterContext(fresh())
         c.register()
         boundary = (int(time.time()) - 1800) // 600 * 600 + 600
@@ -223,10 +228,9 @@ class ParityFollow(unittest.TestCase):
                 if (query(name) or [{}])[0].get("value") == count:
                     break
                 time.sleep(.2)
-        # 540 seconds ask for 10 minute buckets: boundary - 600 holds the one point.
-        self.assertEqual(query("single"), [dict(timestamp=iso(boundary - 600), value=4)])
+        self.assertEqual(query("single"), [dict(timestamp=iso(boundary - 300), value=4)])
         self.assertEqual(query("split"), [dict(timestamp=iso(boundary - 300), value=8)])
-        self.assertEqual(query("single", "max"), [dict(timestamp=iso(boundary - 600), value=6)])
+        self.assertEqual(query("single", "max"), [dict(timestamp=iso(boundary - 300), value=6)])
         self.assertEqual(query("split", "p50")[0]["timestamp"], iso(boundary - 300))
 
 if __name__ == "__main__":

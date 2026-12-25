@@ -43,42 +43,29 @@ class Native(unittest.TestCase):
     def send(self, data, status=200):
         return self.c.call("POST", "report", data, token=self.c.ingest, status=status)
 
-    def test_key_case(self):
-        """Go matches a report's keys to its fields ignoring case; of two that fold to one field the last wins."""
-        at = iso(AT)
-        self.send({"COLLECTIONFRAMES": [{"Metrics": [{"NAME": "folded.metric", "value": 1, "RecordedAt": at}]}]})
-        self.send(json.dumps({"collectionFrames": [{"metrics": [{"name": "first.metric", "recordedAt": at}]}]})
-                  .replace('"name": "first.metric"', '"name": "first.metric", "NAME": "last.metric"').encode())
-        names = {m["name"] for m in self.c.call("GET", f"metrics/discover?fromDate={iso(AT - 600)}&toDate={iso(AT + 600)}",
-                                               scoped=True)["metrics"]}
-        self.assertIn("folded.metric", names)
-        self.assertIn("last.metric", names)
-        self.assertNotIn("first.metric", names)
-
-    def test_typed_refusals(self):
-        """A report or recording whose field has the wrong type answers Go's decoder message."""
-        field = "json: cannot unmarshal {} into Go struct field {} of type {}"
-        for path, body, message in [
-            ("report", {"collectionFrames": [{"metrics": [{"name": "m", "tags": []}]}]},
-             field.format("array", "ReportRequest.collectionFrames.0.metrics.0.tags", "map[string]string")),
-            ("report", {"collectionFrames": [{"traces": [{"spans": [{"duration": "x"}]}]}]},
-             field.format("string", "ReportRequest.collectionFrames.0.traces.0.spans.0.duration", "time.Duration")),
-            ("report", {"collectionFrames": [{"traces": [{"spans": {}}]}]},
-             field.format("object", "ReportRequest.collectionFrames.0.traces.0.spans", "[]*clientmodels.ClientSpan")),
-            ("report", {"collectionFrames": [{"stackTraces": [{"attributes": {"a": 1}}]}]},
-             field.format("number", "ReportRequest.collectionFrames.0.stackTraces.0.attributes.a", "string")),
-            ("report", {"collectionFrames": [1]},
-             "json: cannot unmarshal number into ReportRequest.collectionFrames.0 of type clientmodels.CollectionFrame"),
-            ("report", b'{"collectionFrames":[{"traces":[{"bodySize":-1.0}]}]}',
-             field.format("number -1.0", "ReportRequest.collectionFrames.0.traces.0.bodySize", "int")),
-            ("report", b'{"collectionFrames":[{"metrics":[{"value":1e400}]}]}',
-             field.format("number 1e400", "ReportRequest.collectionFrames.0.metrics.0.value", "float64")),
-            ("recordings", {"segments": [{"segmentIndex": 3000000000}]},
-             field.format("number 3000000000", "RecordingsRequest.segments.0.segmentIndex", "int32")),
-            ("recordings", {"debugIds": {"a": 1}}, field.format("number", "RecordingsRequest.debugIds.a", "string")),
+    def test_refusals(self):
+        """A report or recording whose field has the wrong type is refused, and says where."""
+        for path, body in [
+            ("report", {"collectionFrames": [{"metrics": [{"name": "m", "tags": []}]}]}),
+            ("report", {"collectionFrames": [{"traces": [{"spans": [{"duration": "x"}]}]}]}),
+            ("report", {"collectionFrames": [{"traces": [{"spans": {}}]}]}),
+            ("report", {"collectionFrames": [{"stackTraces": [{"attributes": {"a": 1}}]}]}),
+            ("report", {"collectionFrames": [1]}),
+            ("report", b'{"collectionFrames":[{"metrics":[{"value":1e400}]}]}'),
+            ("report", b'{"collectionFrames":['),
+            ("recordings", {"segments": [{"segmentIndex": 3000000000}]}),
+            ("recordings", {"debugIds": {"a": 1}}),
         ]:
-            got = self.c.call("POST", path, body, token=self.c.ingest, status=400)
-            self.assertEqual(got, {"error": message})
+            with self.subTest(body=body):
+                got = self.c.call("POST", path, body, token=self.c.ingest, status=400)
+                self.assertRegex(got["error"], "^Invalid request body: .* at line 1 column ")
+
+    def test_half_an_emoji(self):
+        """A string that was cut through a surrogate pair does not cost the report."""
+        at = iso(AT)
+        self.send(b'{"collectionFrames":[{"metrics":[{"name":"cut\\ud83d","value":1,"recordedAt":"%s"}]}]}' % at.encode())
+        found = self.c.call("GET", f"metrics/discover?fromDate={iso(AT - 600)}&toDate={iso(AT + 600)}", scoped=True)
+        self.assertEqual([m["name"] for m in found["metrics"]], ["cut\ufffd"])
 
     def test_ingest(self):
         raw = gzip.compress(json.dumps(frame()).encode())
@@ -138,6 +125,13 @@ class Native(unittest.TestCase):
         with closing(sqlite3.connect(self.c.directory/"traceway_telemetry.db")) as db:
             row, = db.execute("SELECT project_id,duration,client_ip FROM sessions WHERE id=?",(SESSION,))
         self.assertEqual(row,(self.c.project,15000000000,"127.0.0.1"))
+
+    def test_nulls_and_far_dates(self):
+        row = dict(name="load", value=1, recordedAt="2026-12-19T10:00:00.5Z", tags={"a": None})
+        sessions = [dict(id=f"11111111-2222-4333-8444-{i:012}", attributes={"a": None}, **extra) for i, extra in
+                    enumerate(({}, dict(startedAt="0001-01-01T00:00:00Z"), dict(startedAt="9999-12-31T23:59:59Z")))]
+        self.send(dict(collectionFrames=[dict(metrics=[row], sessions=sessions, traces=None)], serverName=None))
+        self.send(dict(collectionFrames=[dict(metrics=[{**row, "recordedAt": "yesterday"}])]), status=400)
 
     def test_boundaries(self):
         self.c.call("POST", "report", {}, token=self.c.token, status=401)

@@ -10,19 +10,13 @@ import socket
 import subprocess
 import tempfile
 import time
-import sys
-import re
 import urllib.request
-
-import branch_log  # noqa: F401
 
 REGISTRATION = dict(email="owner@example.com", password="testing-123", name="Owner",
                     organizationName="Labs", timezone="UTC", projectName="Orders",
                     framework="opentelemetry")
 TRACE = "1234567890abcdef1234567890abcdef"
-# Go's ClickHouse repositories return an empty list as a nil slice: JSON null.
 CLICKHOUSE = json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres"
-EMPTY = None if CLICKHOUSE else []
 # Tests that open traceway_telemetry.db themselves; tests/duckdb.sh and the external stores set these.
 SQLITE_TELEMETRY = (os.getenv("TEST_TELEMETRY", "sqlite") == "sqlite"
                     and json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") != "postgres")
@@ -77,19 +71,6 @@ class Client:
         self.last_headers = r.headers
         if r.status != status:
             raise AssertionError(f"{method} {path}: expected {status}, got {r.status} {raw[:300]!r}")
-        if (report := os.getenv("TEST_ROUTE_FILE")) and 200 <= status < 300:
-            with open(report, "a") as out:
-                print(method, "/" + path.split("?", 1)[0], file=out)
-        if (filename := os.getenv("TEST_EVIDENCE_FILE")) and 200 <= status < 300:
-            from route_catalog import entries
-            if not hasattr(Client, "patterns"):
-                Client.patterns = [(r, re.compile(re.sub(r":\w+", "[^/]+",r)))
-                    for r,_,_ in sorted(entries(),key=lambda e:e[0].count(":")) if " /api/" in r]
-            for template, pattern in Client.patterns:
-                if pattern.fullmatch(method+" /api/"+path.split("?",1)[0]):
-                    with open(filename,"a") as out:
-                        print(template,status,Path(sys.argv[0]).name,file=out)
-                    break
         if raw and "application/json" in r.getheader("Content-Type", ""):
             return json.loads(raw)
         return raw
@@ -144,8 +125,7 @@ def serve(binary, directory, secret, *, settings=None):
                 try:
                     c.call("GET", "has-organizations", status=404 if env.get("CLOUD_MODE") == "true" else 200)
                     break
-                # The Rust server takes its port before it migrates, so an early request can also wait too long.
-                except (ConnectionError, TimeoutError):
+                except ConnectionError:
                     c.conn.close()
                     time.sleep(.05)
             else:

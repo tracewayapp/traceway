@@ -1,448 +1,323 @@
-//! A multipart/form-data body read the way net/http's ParseMultipartForm reads it, with
-//! mime/multipart's limits: 1000 parts, 10000 header lines, and 10 MiB plus the in-memory
-//! budget for values and header bytes.
-use super::spool::{Body, Spool};
-use std::{io, ops::Range};
+//! A `multipart/form-data` body (RFC 7578) that was read whole: where it holds each text field
+//! and each file.
 
+use std::{borrow::Cow, ops::Range};
+
+use percent_encoding::percent_decode_str;
+
+const MAX_PARTS: usize = 1000;
+const MAX_HEADERS: usize = 64 << 10;
+const MAX_TEXT: usize = 64 << 10;
+
+#[derive(Debug, PartialEq)]
 pub enum Fail {
-    /// multipart.ErrMessageTooLarge.
-    TooLarge,
-    /// The body ended before the form did.
-    Short,
-    Invalid,
-    Spool(io::Error),
+    TooManyParts,
+    Malformed,
 }
-/// A file of the form: where the body holds it, or what its transfer encoding decoded to.
-pub enum Data {
-    At(Range<usize>),
-    Decoded(Body),
+
+#[derive(Debug, PartialEq)]
+pub struct File {
+    pub name: String,
+    pub data: Range<usize>,
 }
-impl Data {
-    pub fn of<'a>(&'a self, body: &'a [u8]) -> &'a [u8] {
-        match self {
-            Self::At(range) => &body[range.clone()],
-            Self::Decoded(data) => data,
-        }
-    }
-}
+
 #[derive(Default)]
 pub struct Form {
-    pub values: Vec<(String, Vec<u8>)>,
-    pub files: Vec<(String, String, Data)>,
+    texts: Vec<(String, String)>,
+    files: Vec<(String, File)>,
 }
+
 impl Form {
-    pub fn value(&self, name: &str) -> String {
-        self.values
+    pub fn parse(content_type: &str, body: &[u8]) -> Result<Form, Fail> {
+        let header = Header::parse(content_type).ok_or(Fail::Malformed)?;
+        let boundary = header
+            .parameter("boundary")
+            .filter(|boundary| !boundary.is_empty())
+            .filter(|_| header.value.eq_ignore_ascii_case("multipart/form-data"))
+            .ok_or(Fail::Malformed)?;
+        let mut parts = Parts::new(body, &boundary)?;
+        let mut form = Form::default();
+        for count in 0.. {
+            let Some((headers, data)) = parts.next()? else {
+                break;
+            };
+            if count == MAX_PARTS {
+                return Err(Fail::TooManyParts);
+            }
+            form.add(body, &headers, data)?;
+        }
+        Ok(form)
+    }
+
+    fn add(&mut self, body: &[u8], headers: &str, data: Range<usize>) -> Result<(), Fail> {
+        let disposition = headers
+            .split("\r\n")
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-disposition"))
+            .and_then(|(_, value)| Header::parse(value))
+            .filter(|disposition| disposition.value.eq_ignore_ascii_case("form-data"));
+        let field = disposition.as_ref().and_then(|d| d.parameter("name"));
+        let (Some(disposition), Some(field)) = (disposition, field) else {
+            return Ok(());
+        };
+        match disposition.file_name() {
+            Some(name) if !name.is_empty() => {
+                let name = super::base(&name).to_owned();
+                self.files.push((field, File { name, data }));
+            }
+            _ if data.len() > MAX_TEXT => return Err(Fail::Malformed),
+            _ => {
+                let text = String::from_utf8_lossy(&body[data]).into_owned();
+                self.texts.push((field, text));
+            }
+        }
+        Ok(())
+    }
+
+    /// The text of a field, empty when the form does not have it.
+    pub fn text(&self, field: &str) -> &str {
+        let found = self.texts.iter().find(|(name, _)| name == field);
+        found.map_or("", |(_, text)| text)
+    }
+
+    pub fn into_files(self, field: &str) -> Vec<File> {
+        let named = self.files.into_iter().filter(|(name, _)| name == field);
+        named.map(|(_, file)| file).collect()
+    }
+}
+
+/// The headers of a part, and where its data is.
+type Part<'a> = (Cow<'a, str>, Range<usize>);
+
+/// The parts of a body in order.
+struct Parts<'a> {
+    body: &'a [u8],
+    /// The line break before a boundary belongs to the boundary.
+    delimiter: Vec<u8>,
+    /// Just behind the last boundary read.
+    at: usize,
+}
+
+impl<'a> Parts<'a> {
+    fn new(body: &'a [u8], boundary: &str) -> Result<Self, Fail> {
+        let mut parts = Parts {
+            body,
+            delimiter: format!("\r\n--{boundary}").into_bytes(),
+            at: 0,
+        };
+        let first = parts.delimiter[2..].to_owned();
+        if body.starts_with(&first) {
+            parts.at = first.len();
+        } else {
+            parts.data()?;
+        }
+        Ok(parts)
+    }
+
+    fn next(&mut self) -> Result<Option<Part<'a>>, Fail> {
+        if self.body[self.at..].starts_with(b"--") {
+            return Ok(None);
+        }
+        let padding = self.line_end()?;
+        if !self.body[self.at..padding].trim_ascii().is_empty() {
+            return Err(Fail::Malformed);
+        }
+        let start = padding + 2;
+        self.at = start;
+        loop {
+            let end = self.line_end()?;
+            if end == self.at {
+                break;
+            }
+            self.at = end + 2;
+            if self.at - start > MAX_HEADERS {
+                return Err(Fail::Malformed);
+            }
+        }
+        let headers = String::from_utf8_lossy(&self.body[start..self.at]);
+        self.at += 2;
+        Ok(Some((headers, self.data()?)))
+    }
+
+    /// Where the line at `at` ends.
+    fn line_end(&self) -> Result<usize, Fail> {
+        let end = memchr::memmem::find(&self.body[self.at..], b"\r\n").ok_or(Fail::Malformed)?;
+        Ok(self.at + end)
+    }
+
+    /// Everything up to the next boundary, which is read with it.
+    fn data(&mut self) -> Result<Range<usize>, Fail> {
+        // An empty part has one line break between its headers and the boundary behind it.
+        let start = self.at;
+        let from = start.saturating_sub(2);
+        let end = memchr::memmem::find(&self.body[from..], &self.delimiter);
+        let end = from + end.ok_or(Fail::Malformed)?;
+        self.at = end + self.delimiter.len();
+        Ok(start.min(end)..end)
+    }
+}
+
+/// A header value with parameters: `form-data; name="files"; filename="app.js"`.
+struct Header<'a> {
+    value: &'a str,
+    parameters: Vec<(&'a str, Cow<'a, str>)>,
+}
+
+impl<'a> Header<'a> {
+    fn parse(header: &'a str) -> Option<Self> {
+        let (value, mut rest) = header.split_once(';').unwrap_or((header, ""));
+        let mut parameters = vec![];
+        loop {
+            rest = rest.trim_start_matches([' ', '\t', ';']);
+            if rest.trim_ascii_end().is_empty() {
+                break;
+            }
+            let (name, after) = rest.split_once('=')?;
+            let after = after.trim_ascii_start();
+            let (text, after) = match after.strip_prefix('"') {
+                Some(quoted) => {
+                    let end = closing_quote(quoted)?;
+                    (unescape(&quoted[..end]), &quoted[end + 1..])
+                }
+                None => {
+                    let (token, after) = after.split_once(';').unwrap_or((after, ""));
+                    (token.trim_ascii().into(), after)
+                }
+            };
+            parameters.push((name.trim_ascii(), text));
+            rest = after;
+        }
+        Some(Header {
+            value: value.trim_ascii(),
+            parameters,
+        })
+    }
+
+    fn parameter(&self, name: &str) -> Option<String> {
+        let mut found = self.parameters.iter();
+        let found = found.find(|(key, _)| key.eq_ignore_ascii_case(name));
+        found.map(|(_, text)| text.to_string())
+    }
+
+    /// The `filename*` some clients send for a name outside ASCII, else the plain one.
+    fn file_name(&self) -> Option<String> {
+        let extended = self.parameter("filename*").and_then(|text| {
+            let (charset, rest) = text.split_once('\'')?;
+            let (_language, encoded) = rest.split_once('\'')?;
+            let decoded = percent_decode_str(encoded).decode_utf8_lossy();
+            charset
+                .eq_ignore_ascii_case("utf-8")
+                .then(|| decoded.into_owned())
+        });
+        extended.or_else(|| self.parameter("filename"))
+    }
+}
+
+fn closing_quote(quoted: &str) -> Option<usize> {
+    let mut escaped = false;
+    quoted.bytes().position(|c| {
+        let closes = c == b'"' && !escaped;
+        escaped = c == b'\\' && !escaped;
+        closes
+    })
+}
+
+/// Only a quote or a backslash is escaped: Windows paths keep the other backslashes.
+fn unescape(quoted: &str) -> Cow<'_, str> {
+    if !quoted.contains('\\') {
+        return quoted.into();
+    }
+    let mut text = String::with_capacity(quoted.len());
+    let mut chars = quoted.chars().peekable();
+    while let Some(c) = chars.next() {
+        let escaped = (c == '\\')
+            .then(|| chars.next_if(|next| matches!(next, '"' | '\\')))
+            .flatten();
+        text.push(escaped.unwrap_or(c));
+    }
+    text.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fail, File, Form, MAX_PARTS};
+
+    fn part(disposition: &str, data: &str) -> String {
+        format!("--b\r\nContent-Disposition: form-data; {disposition}\r\n\r\n{data}\r\n")
+    }
+
+    fn parse(body: &str) -> Result<Form, Fail> {
+        Form::parse("multipart/form-data; boundary=b", body.as_bytes())
+    }
+
+    fn file_name(parameters: &str) -> Option<String> {
+        let form = parse(&format!("{}--b--", part(parameters, "x"))).ok()?;
+        let file = form.into_files("f").pop()?;
+        Some(file.name)
+    }
+
+    #[test]
+    fn reads_fields_and_files() {
+        let body = format!(
+            "preamble\r\n{}{}{}--b--\r\nepilogue",
+            part("name=arch", "arm64"),
+            part(r#"name="files"; filename="dir/app.js""#, "one\r\n--two"),
+            part(r#"name="files"; filename="empty.js""#, ""),
+        );
+        let form = parse(&body).unwrap_or_else(|_| panic!("refused"));
+        assert_eq!(form.text("arch"), "arm64");
+        assert_eq!(form.text("missing"), "");
+        let files = form.into_files("files");
+        let read: Vec<_> = files
             .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
-            .unwrap_or_default()
+            .map(|File { name, data }| (name.as_str(), &body[data.clone()]))
+            .collect();
+        assert_eq!(read, [("app.js", "one\r\n--two"), ("empty.js", "")]);
     }
-}
 
-fn token(c: u8) -> bool {
-    c > b' ' && c < 0x7f && !b"()<>@,;:\\\"/[]?=".contains(&c)
-}
-/// mime.ParseMediaType: the lowercased type and its parameters, or `None` where Go errs.
-pub fn media_type(v: &str) -> Option<(String, Vec<(String, String)>)> {
-    let (base, mut rest) = v.split_once(';').unwrap_or((v, ""));
-    let base = base.trim().to_ascii_lowercase();
-    let (major, minor) = base.split_once('/').unwrap_or((&base, ""));
-    if major.is_empty()
-        || !major.bytes().all(token)
-        || base.contains('/') && (minor.is_empty() || !minor.bytes().all(token))
-    {
-        return None;
-    }
-    let mut params: Vec<(String, String)> = vec![];
-    let mut extended: Vec<(String, String)> = vec![];
-    loop {
-        rest = rest.trim_start_matches([' ', '\t', ';']);
-        if rest.is_empty() {
-            break;
-        }
-        let key_end = rest.bytes().position(|c| !token(c)).unwrap_or(rest.len());
-        let key = rest[..key_end].to_ascii_lowercase();
-        rest = rest[key_end..].trim_start();
-        if key.is_empty() || !rest.starts_with('=') {
-            return None;
-        }
-        rest = rest[1..].trim_start();
-        let value = if let Some(quoted) = rest.strip_prefix('"') {
-            let mut out = String::new();
-            let mut chars = quoted.char_indices();
-            let mut end = None;
-            while let Some((i, c)) = chars.next() {
-                match c {
-                    '"' => {
-                        end = Some(i + 1);
-                        break;
-                    }
-                    '\\' => out.push(chars.next()?.1),
-                    '\r' | '\n' => return None,
-                    c => out.push(c),
-                }
-            }
-            rest = &quoted[end?..];
-            out
-        } else {
-            let end = rest.bytes().position(|c| !token(c)).unwrap_or(rest.len());
-            if end == 0 {
-                return None;
-            }
-            let v = rest[..end].to_owned();
-            rest = &rest[end..];
-            v
-        };
-        rest = rest.trim_start();
-        if !rest.is_empty() && !rest.starts_with(';') {
-            return None;
-        }
-        let list = if key.ends_with('*') {
-            &mut extended
-        } else {
-            &mut params
-        };
-        if list.iter().any(|(k, _)| *k == key) {
-            return None;
-        }
-        list.push((key, value));
-    }
-    for (key, value) in extended {
-        let name = key.trim_end_matches('*');
-        // decode2231Enc: a value it cannot decode leaves the plain parameter as it was.
-        let mut parts = value.splitn(3, '\'');
-        let (Some(charset), Some(_), Some(encoded)) = (parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        if !matches!(charset.to_ascii_lowercase().as_str(), "us-ascii" | "utf-8") {
-            continue;
-        }
-        let Some(bytes) = unescape(encoded) else {
-            continue;
-        };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        params.retain(|(k, _)| k != name);
-        params.push((name.into(), text));
-    }
-    Some((base, params))
-}
-fn unescape(s: &str) -> Option<Vec<u8>> {
-    let b = s.as_bytes();
-    let mut out = vec![];
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            out.push(hex(b.get(i + 1..i + 3)?)?);
-            i += 3
-        } else {
-            out.push(b[i]);
-            i += 1
+    #[test]
+    fn a_part_may_lack_headers_and_data() {
+        for body in ["--b\r\n\r\n\r\n--b--", "--b\r\n\r\n--b--", "--b--"] {
+            assert!(parse(body).is_ok(), "{body:?}");
         }
     }
-    Some(out)
-}
-/// filepath.Base.
-fn base(p: &str) -> String {
-    let trimmed = p.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return if p.is_empty() { ".".into() } else { "/".into() };
-    }
-    trimmed.rsplit('/').next().unwrap_or(trimmed).into()
-}
-/// Two hex digits, as Go's ishex/fromHex take them: no sign.
-fn hex(h: &[u8]) -> Option<u8> {
-    match h {
-        [a, b] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit() => {
-            u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()
-        }
-        _ => None,
-    }
-}
-/// mime/quotedprintable's Reader over a whole part.
-fn quoted_printable(data: &[u8]) -> Result<Body, Fail> {
-    let discard = |b: &u8| matches!(b, b'\n' | b'\r' | b' ' | b'\t');
-    let mut out = Spool::default();
-    let mut lines = Reader { b: data, i: 0 };
-    loop {
-        let (whole, ended) = lines.line(true)?;
-        let eof = !ended;
-        let kept = whole.len() - whole.iter().rev().take_while(|b| discard(b)).count();
-        let mut line = whole[..kept].to_vec();
-        let mut broken = false;
-        if line.last() == Some(&b'=') {
-            let after = &whole[kept..];
-            let after = &after[after
-                .iter()
-                .take_while(|b| matches!(b, b' ' | b'\t'))
-                .count()..];
-            line.pop();
-            broken = !after.starts_with(b"\n")
-                && !after.starts_with(b"\r\n")
-                && !(after.is_empty() && !line.is_empty() && eof);
-        } else if whole.ends_with(b"\r\n") {
-            line.extend_from_slice(b"\r\n")
-        } else if whole.ends_with(b"\n") {
-            line.push(b'\n')
-        }
-        let mut j = 0;
-        while j < line.len() {
-            let mut b = line[j];
-            match b {
-                b'=' => match line.get(j + 1..j + 3).and_then(hex) {
-                    Some(v) => {
-                        b = v;
-                        j += 2
-                    }
-                    None if line.len() - j >= 2 && !matches!(line[j + 1], b'\r' | b'\n') => {}
-                    None => return Err(Fail::Invalid),
-                },
-                b'\t' | b'\r' | b'\n' | 0x80.. => {}
-                b if !(b' '..=b'~').contains(&b) => return Err(Fail::Invalid),
-                _ => {}
-            }
-            out.extend(&[b]);
-            j += 1;
-        }
-        if broken {
-            return Err(Fail::Invalid);
-        }
-        if out.full() {
-            out.flush().map_err(Fail::Spool)?
-        }
-        if eof {
-            return out.finish().map_err(Fail::Spool);
-        }
-    }
-}
 
-struct Reader<'a> {
-    b: &'a [u8],
-    i: usize,
-}
-impl<'a> Reader<'a> {
-    /// bufio.Reader.ReadSlice('\n') over a 4096-byte buffer: the line, and whether it ended.
-    fn line(&mut self, limited: bool) -> Result<(&'a [u8], bool), Fail> {
-        let rest = &self.b[self.i..];
-        match rest.iter().position(|c| *c == b'\n') {
-            Some(n) if n >= 4096 && limited => Err(Fail::Invalid),
-            None if rest.len() >= 4096 && limited => Err(Fail::Invalid),
-            Some(n) => {
-                self.i += n + 1;
-                Ok((&rest[..=n], true))
-            }
-            None => {
-                self.i = self.b.len();
-                Ok((rest, false))
-            }
+    #[test]
+    fn refuses_what_is_cut_short_or_too_long() {
+        let whole = format!("{}--b--", part(r#"name="f"; filename="a""#, "x"));
+        for end in 0..whole.len() {
+            assert_eq!(parse(&whole[..end]).err(), Some(Fail::Malformed), "{end}");
         }
+        let parts = |count: usize| part("name=n", "x").repeat(count) + "--b--";
+        assert!(parse(&parts(MAX_PARTS)).is_ok());
+        assert_eq!(parse(&parts(MAX_PARTS + 1)).err(), Some(Fail::TooManyParts));
+        let headers = "X-Long: value\r\n".repeat(10_000);
+        let long = format!("--b\r\n{headers}\r\nx\r\n--b--");
+        assert_eq!(parse(&long).err(), Some(Fail::Malformed));
     }
-}
 
-fn skip(s: &[u8]) -> &[u8] {
-    let n = s.iter().take_while(|c| matches!(c, b' ' | b'\t')).count();
-    &s[n..]
-}
-pub fn parse(content_type: &str, body: &[u8]) -> Result<Form, Fail> {
-    let (kind, params) = media_type(content_type).ok_or(Fail::Invalid)?;
-    if kind != "multipart/form-data" {
-        return Err(Fail::Invalid);
+    #[test]
+    fn a_backslash_escapes_only_quotes_and_itself() {
+        for (sent, read) in [
+            (r"..\..\evil.js", r"..\..\evil.js"),
+            (r"dist\app.js", r"dist\app.js"),
+            (r"a\\b", r"a\b"),
+            (r#"a\"b"#, r#"a"b"#),
+        ] {
+            let parameters = format!(r#"name="f"; filename="{sent}""#);
+            assert_eq!(file_name(&parameters).as_deref(), Some(read), "{sent}");
+        }
     }
-    let boundary = params
-        .iter()
-        .find(|(k, _)| k == "boundary")
-        .map(|(_, v)| v.clone())
-        .ok_or(Fail::Invalid)?;
-    if boundary.is_empty() {
-        return Err(Fail::Invalid);
-    }
-    let dash = format!("--{boundary}").into_bytes();
-    let mut nl: &[u8] = b"\r\n";
-    let mut r = Reader { b: body, i: 0 };
-    let mut form = Form::default();
-    let mut parts_read = 0;
-    let mut max_parts = 1000;
-    let mut max_headers: i64 = 10000;
-    let mut memory: i64 = (8 << 20) + (10 << 20);
-    let mut file_memory: i64 = 8 << 20;
-    loop {
-        let mut expect_new = false;
-        loop {
-            let (line, ended) = r.line(true)?;
-            let fin = line
-                .strip_prefix(dash.as_slice())
-                .and_then(|rest| rest.strip_prefix(b"--"))
-                .is_some_and(|rest| {
-                    let rest = skip(rest);
-                    rest.is_empty() || rest == nl
-                });
-            if !ended {
-                return if fin { Ok(form) } else { Err(Fail::Short) };
-            }
-            if let Some(rest) = line.strip_prefix(dash.as_slice()) {
-                let after = skip(rest);
-                if parts_read == 0 && after == b"\n" {
-                    nl = b"\n";
-                }
-                if after == nl {
-                    break;
-                }
-            }
-            if fin {
-                return Ok(form);
-            }
-            if expect_new {
-                return Err(Fail::Invalid);
-            }
-            if parts_read == 0 {
-                continue;
-            }
-            if line == nl {
-                expect_new = true;
-                continue;
-            }
-            return Err(Fail::Invalid);
+
+    #[test]
+    fn a_name_outside_ascii_wins_over_its_plain_form() {
+        for (extended, read) in [
+            ("UTF-8''caf%C3%A9.js", "café.js"),
+            ("latin1''x%41.js", "plain.js"),
+            ("x.js", "plain.js"),
+        ] {
+            let parameters = format!(r#"name="f"; filename="plain.js"; filename*={extended}"#);
+            assert_eq!(file_name(&parameters).as_deref(), Some(read), "{extended}");
         }
-        parts_read += 1;
-        let mut headers: Vec<(String, String)> = vec![];
-        let mut limit = memory;
-        loop {
-            let (line, ended) = r.line(false)?;
-            if !ended {
-                return Err(Fail::Short);
-            }
-            let line = line.strip_suffix(b"\n").unwrap_or(line);
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
-            if line.is_empty() {
-                break;
-            }
-            max_headers -= 1;
-            if max_headers < 0 {
-                return Err(Fail::TooLarge);
-            }
-            if matches!(line[0], b' ' | b'\t') {
-                return Err(Fail::Invalid);
-            }
-            let colon = line.iter().position(|c| *c == b':').ok_or(Fail::Invalid)?;
-            let key = &line[..colon];
-            if key.is_empty() || !key.iter().all(|c| token(*c)) {
-                return Err(Fail::Invalid);
-            }
-            let value = String::from_utf8_lossy(&line[colon + 1..])
-                .trim_matches([' ', '\t'])
-                .to_owned();
-            if value.bytes().any(|c| c < b' ' && c != b'\t' || c == 0x7f) {
-                return Err(Fail::Invalid);
-            }
-            let key = String::from_utf8_lossy(key).to_ascii_lowercase();
-            if !headers.iter().any(|(k, _)| *k == key) {
-                limit -= key.len() as i64 + 100;
-            }
-            limit -= value.len() as i64;
-            if limit < 0 {
-                return Err(Fail::TooLarge);
-            }
-            headers.push((key, value));
-        }
-        if max_parts == 0 {
-            return Err(Fail::TooLarge);
-        }
-        max_parts -= 1;
-        let header = |name: &str| {
-            headers
-                .iter()
-                .find(|(k, _)| k == name)
-                .map(|(_, v)| v.as_str())
-                .unwrap_or_default()
-        };
-        let (mut name, mut filename) = (String::new(), String::new());
-        if let Some((kind, params)) = media_type(header("content-disposition")) {
-            let param = |k: &str| {
-                params
-                    .iter()
-                    .find(|(n, _)| n == k)
-                    .map(|(_, v)| v.clone())
-                    .unwrap_or_default()
-            };
-            if kind == "form-data" {
-                name = param("name")
-            }
-            let f = param("filename");
-            if !f.is_empty() {
-                filename = base(&f)
-            }
-        }
-        let rest = &body[r.i..];
-        let mut marker = nl.to_vec();
-        marker.extend_from_slice(&dash);
-        let mut end = None;
-        let mut from = 0;
-        while let Some(at) = memchr::memmem::find(&rest[from..], &marker) {
-            let at = from + at;
-            let after = &rest[at + marker.len()..];
-            let fits = match after {
-                [] => true,
-                [b' ' | b'\t' | b'\r' | b'\n', ..] => true,
-                [b'-'] => false,
-                [b'-', b'-', ..] => true,
-                _ => false,
-            };
-            if fits {
-                end = Some(at);
-                break;
-            }
-            from = at + 1;
-        }
-        let Some(at) = end else {
-            let budget = memory - name.len() as i64 - 200;
-            return Err(
-                if !name.is_empty()
-                    && filename.is_empty()
-                    && (budget < 0 || rest.len() as i64 > budget)
-                {
-                    Fail::TooLarge
-                } else {
-                    Fail::Short
-                },
-            );
-        };
-        let data = if header("content-transfer-encoding").eq_ignore_ascii_case("quoted-printable") {
-            Data::Decoded(quoted_printable(&rest[..at])?)
-        } else {
-            Data::At(r.i..r.i + at)
-        };
-        r.i += at + nl.len();
-        let len = data.of(body).len() as i64;
-        if name.is_empty() {
-            continue;
-        }
-        memory -= name.len() as i64 + 200;
-        if memory < 0 {
-            return Err(Fail::TooLarge);
-        }
-        if filename.is_empty() {
-            memory -= len;
-            if memory < 0 {
-                return Err(Fail::TooLarge);
-            }
-            form.values.push((name, data.of(body).to_vec()));
-            continue;
-        }
-        let size: i64 = 400
-            + headers
-                .iter()
-                .map(|(k, v)| k.len() as i64 + 200 + v.len() as i64)
-                .sum::<i64>();
-        memory -= size + 300;
-        if memory < 0 {
-            return Err(Fail::TooLarge);
-        }
-        max_headers -= headers.len() as i64;
-        if len <= file_memory {
-            file_memory -= len;
-            memory -= len;
-        }
-        form.files.push((name, filename, data));
     }
 }

@@ -28,7 +28,6 @@
 		valueOptions
 	} from '$lib/components/traceway/filter-bar';
 	import { formatCost, formatCount, formatTokens } from '$lib/utils/ai-format';
-	import AiNavTabs from '$lib/components/ai/ai-nav-tabs.svelte';
 	import FlaggedBadge from '$lib/components/ai/flagged-badge.svelte';
 	import EditProjectModal from '$lib/components/edit-project-modal.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -245,7 +244,10 @@
 			conversations = response.data || [];
 			thresholds = response.thresholds || null;
 			facetModels = response.facets?.models || [];
-			facetTools = response.facets?.tools || [];
+			// Each facet is one call's tools, joined by commas. The filter takes a single tool.
+			facetTools = [
+				...new Set((response.facets?.tools ?? []).flatMap((names: string) => names.split(',')))
+			].filter(Boolean) as string[];
 			total = response.pagination.total;
 			totalPages = response.pagination.totalPages;
 		} catch (e) {
@@ -284,26 +286,28 @@
 			key: 'flagged',
 			label: m.ai_flagged(),
 			anyLabel: m.ai_filter_any(),
-			options: [
-				{ value: 'flagged', label: m.ai_filter_flagged_only(), pill: m.ai_filter_flagged_only() }
-			],
+			options: [{ value: 'flagged', label: m.ai_filter_flagged_only() }],
 			emptyValue: 'all'
 		},
 		{
 			kind: 'select',
 			key: 'model',
 			label: m.ai_col_model(),
-			options: valueOptions(facetModels)
+			options: valueOptions(facetModels),
+			// Facets cover the current range and are capped, so another value is still valid.
+			searchable: true
 		},
 		{
 			kind: 'select',
 			key: 'tool',
 			label: m.ai_filter_tool(),
-			options: valueOptions(facetTools)
+			options: valueOptions(facetTools),
+			searchable: true
 		},
 		{
 			kind: 'text',
 			key: 'userId',
+			examples: [...new Set(conversations.map((c) => c.userId).filter(Boolean))],
 			label: m.ai_filter_user(),
 			placeholder: 'u_42',
 			hint: m.ai_filter_user_hint()
@@ -389,9 +393,8 @@
 		{/snippet}
 	</PageHeader>
 
-	<AiNavTabs active="conversations" />
-
 	<FilterBar
+		saved="ai-conversations"
 		search={searchQuery}
 		searchPlaceholder={m.ai_conversations_search_placeholder()}
 		fields={filterFields}

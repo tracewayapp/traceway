@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { FilterBar } from '$lib/components/traceway/filter-bar';
 	import * as m from '$lib/paraglide/messages';
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -221,19 +222,25 @@
 </script>
 
 <div class="space-y-4">
-	<div class="flex flex-wrap items-center gap-2">
-		{#each filters as filter (filter.value)}
-			<Button
-				size="sm"
-				variant={statusFilter === filter.value ? 'default' : 'outline'}
-				class="rounded-full"
-				onclick={() => setFilter(filter.value)}
-			>
-				{filter.label}
-			</Button>
-		{/each}
-	</div>
-
+	<FilterBar
+		saved="on-call-pages"
+		showSearch={false}
+		fields={[
+			{
+				kind: 'select',
+				key: 'status',
+				label: m.org_oncall_filter_status(),
+				anyLabel: m.oncall_pages_filter_active(),
+				emptyValue: 'active',
+				narrowsByDefault: true,
+				options: filters
+			}
+		]}
+		values={{ status: statusFilter }}
+		onApply={(next) => setFilter(next.values.status || 'active')}
+		disabled={loading}
+		noun={m.org_oncall_noun()}
+	/>
 	{#if selectable && selectedCount > 0}
 		<BulkActionsBar
 			count={selectedCount}

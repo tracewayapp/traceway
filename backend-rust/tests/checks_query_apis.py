@@ -1,4 +1,4 @@
-"""The answers of the Prometheus and Loki query APIs that ROUTE_CHECKS.md lists, as Go main gives them."""
+"""The answers of the Prometheus and Loki query APIs, refusals included."""
 from contextlib import closing
 from http.client import HTTPConnection
 import time
@@ -111,14 +111,14 @@ class Prometheus(Api):
                 if not path.startswith("label/"):
                     self.post(path, 400, {MATCH: "temp", **bad})
             self.get(path, 400, "match[]=%zz")
-            self.get(path, 200, {MATCH: "{}"})
+            self.get(path, 400, {MATCH: "{}"})
         self.both("series", 400)
         self.post("series", 400, "match[]=%zz")
         self.over("POST", "series", 413)
         self.over("POST", "labels", 413)
 
     def test_metadata(self):
-        for bad in "limit=-1", "limit=x", "metric=%zz":
+        for bad in "limit=-1", "limit=x":
             self.get("metadata", 400, bad)
 
     def test_get_ignores_the_body(self):

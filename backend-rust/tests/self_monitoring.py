@@ -1,8 +1,8 @@
-"""Self-monitoring (MONITORING_TRACEWAY_URL) sends what Go's traceway package sends.
+"""Self-monitoring (MONITORING_TRACEWAY_URL) sends what the server does as OpenTelemetry.
 
 A local OTLP/HTTP receiver records every export of one server run: the transport, the resource,
-request spans with otelgin's attributes and their error events, statement and task spans, log
-records and metric shapes. The same assertions hold for the Go and the Rust server.
+request spans with their attributes and error events, statement and task spans, log
+records and metric shapes.
 """
 import json
 import os
@@ -91,14 +91,13 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
             self.assertEqual(r["service.name"], "observed")
             self.assertEqual((r["deployment.environment"], r["team"]), ("test", "core a"))
             self.assertNotIn("broken", r)
-            self.assertEqual(r["telemetry.sdk.name"], "opentelemetry")
-            self.assertIn("telemetry.sdk.language", r)
+            self.assertEqual((r["telemetry.sdk.name"], r["telemetry.sdk.language"]), ("traceway", "rust"))
 
     def test_request_spans(self):
         for name in ["POST /api/login", "GET /api/projects", "GET /api/password-reset/:token",
                      "POST /api/otel/v1/logs", "PUT /api/dashboards/reorder", "GET /api/saved-filters", "POST /mcp"]:
             span = self.request(name)
-            self.assertEqual(span["scope"], "go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin")
+            self.assertEqual(span["scope"], "traceway")
             self.assertEqual(REQUEST_KEYS - set(span["attrs"]), set(), name)
             self.assertEqual(span["attrs"]["http.route"], name.split(" ", 1)[1])
             self.assertEqual(span["attrs"]["server.address"], "observed")
@@ -114,7 +113,6 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         self.assertNotIn("http.response.body.size", self.request("GET /api/saved-filters")["attrs"])
         rejected = self.request("PUT /api/dashboards/reorder")
         self.assertEqual((rejected["attrs"]["http.response.status_code"], rejected.get("status", {}).get("code", 0)), (400, 0))
-        # Go aborts with an error only for 5xx answers (500, or 503 for a transient ingest store failure).
         self.assertEqual([s for s in self.spans if s.get("kind") == 2 and s["attrs"]["http.response.status_code"] < 500
                           and s.get("events")], [])
         ingest = self.request("POST /api/otel/v1/logs")
@@ -129,15 +127,14 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         failed = self.request("GET /api/saved-filters")
         status = failed.get("status", {})
         self.assertEqual(status.get("code"), 2)
-        self.assertTrue(status["message"].startswith("Error #01: ") and status["message"].endswith("\n"), status)
-        self.assertEqual(failed["attrs"]["error.type"], "*traceway.StackTraceError")
+        self.assertEqual(failed["attrs"]["error.type"], "Error")
         events = [attrs(e["attributes"]) for e in failed.get("events", []) if e["name"] == "exception"]
         self.assertEqual(len(events), 1)
         event = events[0]
-        self.assertEqual(event["exception.type"], "*traceway.StackTraceError")
+        self.assertEqual(event["exception.type"], "Error")
         self.assertEqual(event["exception.message"],
-                         "failed to list saved filters: SQL logic error: no such table: saved_filters (1)")
-        self.assertEqual(status["message"], "Error #01: " + event["exception.message"] + "\n")
+                         "listing saved filters: no such table: saved_filters")
+        self.assertEqual(status["message"], event["exception.message"])
         self.assertTrue(FRAMES.fullmatch(event["exception.stacktrace"]), event["exception.stacktrace"])
 
     def test_statement_spans(self):
@@ -179,7 +176,7 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         self.assertEqual([(w["severityNumber"], w["severityText"]) for w in warning], [(13, "WARN")])
         self.assertFalse([b for b in bodies if b and "was given the token" in b], "LogfLocal lines are not exported")
         for l in self.logs:
-            self.assertEqual(l["scope"], "github.com/tracewayapp/traceway/backend/v2")
+            self.assertEqual(l["scope"], "traceway")
             self.assertEqual(l["severityText"], {9: "INFO", 13: "WARN", 17: "ERROR", 21: "FATAL"}[l["severityNumber"]])
 
     def test_metrics(self):
@@ -190,7 +187,7 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
             shapes.setdefault(m["name"], set()).add((scope.get("name"), m.get("unit", ""), kind,
                                                       m[kind].get("aggregationTemporality"), m[kind].get("isMonotonic"),
                                                       tuple(sorted({k for p in points for k in attrs(p.get("attributes"))}))))
-        backend = "github.com/tracewayapp/traceway/backend/v2"
+        backend = "traceway"
         expect = {
             "traceway.ingest.requests": (backend, "", "sum", 1, True, ("route", "status_class")),
             "traceway.ingest.request.duration_ms": (backend, "", "gauge", None, None, ("route", "status_class")),
@@ -206,13 +203,12 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         }
         for name, shape in expect.items():
             self.assertEqual(shapes.get(name), {shape}, name)
-        runtime = {n for n, s in shapes.items() if any(x[0] != backend for x in s)}
-        self.assertTrue(runtime, "runtime metrics")
-        self.assertTrue([n for n in runtime if any(x[1] == "By" for x in shapes[n])], runtime)
+        for name, unit in (("process.memory.usage", "By"), ("process.cpu.time", "s"), ("tokio.runtime.workers", "{thread}")):
+            self.assertEqual({shape[1] for shape in shapes.get(name, ())}, {unit}, name)
 
 
 def drive(c):
-    """Every dashboard, query and ingest request whose Go handler opens child spans."""
+    """Every dashboard, query and ingest request whose handler opens spans of its own."""
     from urllib.parse import urlencode
     from native import frame, ROOT, SESSION
     from server import AT, PAGE, WINDOW, iso, metrics
@@ -238,8 +234,7 @@ def drive(c):
     c.call("GET", "sessions/" + SESSION + "/recording?startedAt=" + iso(AT), scoped=True)
     for path in ["dashboard", "dashboard/overview", "metrics/application", "metrics/stats", "metrics/server"]:
         c.call("GET", path, scoped=True)
-    # Go's ClickHouse store averages an empty rollup to NaN, which its JSON encoder refuses (500),
-    # so both days of the comparison get a sample.
+    # Both days of the comparison get a sample.
     usage = frame()
     usage["collectionFrames"][0]["metrics"] = [dict(name=n, value=1, recordedAt=iso(t))
                                                for n in ["cpu.used_pcnt", "mem.used"] for t in [AT, AT - 30 * 3600]]
@@ -296,7 +291,7 @@ EXPECTED_CHILDREN = json.loads((Path(__file__).parent / "self_monitoring_spans.j
 
 
 class ChildSpans(unittest.TestCase):
-    """Go's traceway.StartSpan spans of the handlers: names, attributes and nesting."""
+    """The spans of the steps of a handler: names, attributes and nesting."""
 
     def test_handlers(self):
         sink = Sink()
@@ -387,7 +382,7 @@ def drop_table(c, table, telemetry):
 
 
 class StoreErrors(unittest.TestCase):
-    """A failed read is reported with Go's message: the handler's context and the driver's words."""
+    """A failed read is reported with what the handler was doing and the words of the store."""
 
     def test_messages(self):
         sink = Sink()
@@ -411,15 +406,15 @@ class StoreErrors(unittest.TestCase):
                                 else "sqlite"]
         self.assertEqual(found.get("GET /api/saved-filters"), expected[0])
         if telemetry:
-            # A ClickHouse message quotes the statement, which each server words its own way.
+            # A ClickHouse message quotes the statement, which is not part of the contract.
             self.assertTrue(found.get("POST /api/logs", "").startswith(expected[1]), found.get("POST /api/logs"))
 
 
 STORE_ERRORS = {
-    "sqlite": ["failed to list saved filters: SQL logic error: no such table: saved_filters (1)",
-               "error loading logs: SQL logic error: no such table: log_records (1)"],
-    "postgres": ['failed to list saved filters: pq: relation "saved_filters" does not exist',
-                 "error loading logs: code: 60, message: Unknown table expression identifier 'log_records' in scope SELECT "],
+    "sqlite": ["listing saved filters: no such table: saved_filters",
+               "counting logs: no such table: log_records"],
+    "postgres": ['listing saved filters: relation "saved_filters" does not exist',
+                 "counting logs: code: 60, message: Unknown table expression identifier 'log_records' in scope SELECT "],
 }
 
 

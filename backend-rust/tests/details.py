@@ -1,7 +1,7 @@
 import time
 import unittest
 from native import frame, ROOT, HEX, CHILD, LEAF, SESSION
-from server import AT, CLICKHOUSE, EMPTY, PAGE, SQLITE_TELEMETRY, WINDOW, clickhouse, fresh, iso, logs, TRACE
+from server import AT, CLICKHOUSE, PAGE, SQLITE_TELEMETRY, WINDOW, clickhouse, fresh, iso, logs, TRACE
 from traces import batch
 
 
@@ -22,7 +22,7 @@ class Details(unittest.TestCase):
         self.assertEqual(result["stats"]["errorRate"],100)
         self.assertEqual(result["stats"]["medianDuration"],50)
         south = self.post(route,search="South")
-        self.assertEqual(south["data"],EMPTY)
+        self.assertEqual(south["data"],[])
         self.assertEqual(south["stats"]["count"],1)
         points = self.post("endpoints/chart",metricType="p95",intervalMinutes=1)["series"]
         self.assertEqual(next(p["value"] for p in points if p["endpoint"]=="GET /orders"),50)
@@ -59,7 +59,7 @@ class Details(unittest.TestCase):
                          [dict(name="orders", tagKeys=["server_name"], metricType="gauge")])
         self.c.call("POST", "otel/v1/logs", logs(1), token=self.c.ingest)
         row, = self.post("logs")["data"]
-        self.assertEqual(row["scopeAttributes"], {} if CLICKHOUSE else None)
+        self.assertEqual(row["scopeAttributes"], {})
         bucket, = self.c.call("POST", "spans/series", dict(WINDOW, intervalMinutes=1440), scoped=True)["buckets"]
         # ClickHouse and DuckDB weigh both neighbours of a quantile, Go's SQLite path steps from the lower.
         self.assertEqual((bucket["p50"], bucket["p95"]), (10, 43.99999999999999 if SQLITE_TELEMETRY else 44))
@@ -156,9 +156,8 @@ class Details(unittest.TestCase):
         nav,tap = timeline["actions"]
         self.assertEqual((nav["to"],tap["data"]["id"]),("/pay","pay"))
 
-    def test_timeline_order(self):
-        """Timeline objects are written as Go writes them: struct fields in order, maps sorted, and a custom
-        event keeps its first 20 attributes by name."""
+    def test_timeline_events(self):
+        """A click has what it hit, an action its own data, and a custom event its first 20 attributes by name."""
         sid = "947d372e-6117-4ea6-92dc-e93b236e8311"
         def event(i, name, **extra):
             fields = {"session.id": sid, **extra}
@@ -173,12 +172,12 @@ class Details(unittest.TestCase):
         self.c.call("POST", "otel/v1/logs", dict(resourceLogs=[dict(scopeLogs=[dict(logRecords=records)])]),
                     token=self.c.ingest)
         timeline = self.c.call("GET", f"sessions/{sid}/timeline?from={iso(AT-1)}&to={iso(AT+20)}", scoped=True)
-        self.assertEqual(list(timeline), ["logs", "actions", "truncated"])
+        self.assertEqual(set(timeline), {"logs", "actions", "truncated"})
         click, action, custom = timeline["actions"]
-        self.assertEqual(list(click["data"]), ["id", "text"])
-        self.assertEqual((list(action["data"]), list(action["data"]["a"])), (["a", "z"], ["b", "y"]))
-        self.assertEqual(list(custom["data"]), [f"k{n:02d}" for n in range(1, 21)])
-        self.assertEqual(list(custom), ["type", "timestamp", "category", "name", "data"])
+        self.assertEqual(click["data"], dict(id="pay", text="Pay"))
+        self.assertEqual(action["data"], dict(z=1, a=dict(y=1, b=2)))
+        self.assertEqual(custom["data"], {f"k{n:02d}": str(n) for n in range(1, 21)})
+        self.assertEqual(set(custom), {"type", "timestamp", "category", "name", "data"})
 
     def test_sessions(self):
         s = "sessions/"+SESSION
@@ -186,7 +185,7 @@ class Details(unittest.TestCase):
             return self.c.call("GET",s+suffix,scoped=True)
         session, = self.post("sessions",search="127.0.0.1")["data"]
         self.assertEqual(session["duration"],15*10**9)
-        self.assertEqual(self.post("sessions",search="missing")["data"],EMPTY)
+        self.assertEqual(self.post("sessions",search="missing")["data"],[])
         view = self.post(s,startedAt=iso(AT))
         self.assertEqual(view["session"],session)
         self.assertEqual(view["exceptions"][0]["stackTrace"],"Error: failed")

@@ -1,5 +1,4 @@
 """Probe every advertised leaf in an empty home against the compiled Go CLI."""
-import json
 import os
 from pathlib import Path
 import re
@@ -7,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 
-from inventory import commands
+import cli_contract as contract
+from cli_commands import commands
 
 
 def inspect(reference, release):
@@ -18,10 +18,7 @@ def inspect(reference, release):
         def call(binary, *args):
             result=subprocess.run([binary,*args], cwd=home, capture_output=True, timeout=5,
                          input='', text=True, env={'HOME':home,'PATH':os.environ['PATH']})
-            err=result.stderr
-            if err.startswith('{'):
-                err=json.loads(err)
-            return result.returncode,result.stdout,err
+            return result.returncode,result.stdout,result.stderr
 
         def flags(cli, path):
             status, out, err=call(cli,*path,'--help')
@@ -31,8 +28,9 @@ def inspect(reference, release):
         def compare(*args):
             a=call(go,*args)
             b=call(rust,*args)
-            if a!=b:
-                failures.append((' '.join(args),str(a)[:135],str(b)[:135]))
+            found=contract.run(a,b,args)
+            if found:
+                failures.append((' '.join(args),*found))
 
         for name in ['traceway','traceway-write']:
             go=reference/name
@@ -52,7 +50,7 @@ def inspect(reference, release):
                 for path in sorted(commands(reference/'traceway-write',home)-commands(go,home)):
                     words=path.split()
                     result=call(go,*words,'--dry-test')
-                    if isinstance(result[2],dict) and result[2].get('error')=='write_required':
+                    if '"error":"write_required"' in result[2]:
                         compare(*words,'--dry-test')
                         switches+=1
 

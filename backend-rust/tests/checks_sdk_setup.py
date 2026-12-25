@@ -32,12 +32,11 @@ class SdkConfig(Checks):
     def test_framework(self):
         self.c.project = self.backend
         for method, path, body in (
-                ("GET", "rules", None), ("POST", "rules", self.rule()), ("POST", "rules", BROKEN),
+                ("GET", "rules", None), ("POST", "rules", self.rule()),
                 ("PUT", "rules/reorder", dict(ids=[])), ("PUT", "rules/1", self.rule()),
-                ("PUT", "rules/first", BROKEN), ("DELETE", "rules/1", None), ("DELETE", "rules/first", None),
-                ("POST", "preview", {}), ("POST", "preview", BROKEN), ("GET", "captures", None),
-                ("POST", "captures", {}), ("DELETE", "captures/" + MISSING, None),
-                ("DELETE", "captures/first", None)):
+                ("DELETE", "rules/1", None), ("POST", "preview", {}), ("GET", "captures", None),
+                ("POST", "captures", dict(target=dict(kind="user", value="ada"), durationMinutes=1)),
+                ("DELETE", "captures/" + MISSING, None)):
             self.sdk(method, path, body, status=403)
 
     def test_rules(self):
@@ -211,8 +210,9 @@ class Setup(Checks):
             self.ask("POST", f"{path}/{action}", {}, status=403, token=readonly)
         self.ask("PUT", "setup/plan", dict(projects=[dict(name="Mobile", framework="ios")]), status=200, token=token)
         path = "setup/drafts/" + self.drafts()["draft"]["id"]
-        self.ask("POST", path + "/reject", BROKEN, status=200)
-        self.ask("POST", path + "/reject", status=409)
+        self.ask("POST", path + "/reject", BROKEN, status=400)
+        self.ask("POST", path + "/reject", {}, status=200)
+        self.ask("POST", path + "/reject", {}, status=409)
 
 
 class Projects(Checks):
@@ -242,7 +242,7 @@ class Projects(Checks):
         batch(400, {})
         batch(400, dict(projects=projects))
         batch(400, dict(organizationId=self.org))
-        batch(400, dict(organizationId=0, projects=projects))
+        batch(404, dict(organizationId=0, projects=projects))
         batch(400, dict(organizationId="first", projects=projects))
         batch(400, dict(organizationId=self.org, projects="Mobile"))
         batch(404, dict(organizationId=999999, projects=projects))

@@ -14,14 +14,35 @@ case_test service_auth.Credentials.test_disabled
 case_test rate_limits.Limits.test_windows
 case_test rate_limits.Limits.test_shared_oauth
 case_test shards.Leases
-case_test replicas.Replicas
+for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/settings.py); do
+    case_test "settings.Settings.$test"
+done
+for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/replicas.py); do
+    case_test "replicas.Replicas.$test"
+done
 case_test crash.Crash
+for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/handover.py); do
+    case_test "handover.Handover.$test"
+done
+for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/explore.py); do
+    case_test "explore.Explore.$test"
+done
+for test in $(sed -n 's/^class \([A-Z][A-Za-z]*\)(Filtered).*/\1/p; s/^ *def \(test_[a-z_]*\).*/.\1/p' tests/filters.py); do
+    case $test in
+        .*) case_test "filters.$class$test" ;;
+        *) class=$test ;;
+    esac
+done
 case_test parity_ops_moveover
 case_test parity_follow.ParityFollow.test_clickhouse_outage_answers_503
-for test in outage.Outage.test_{a_slow_insert_holds_up_nobody,sessions_come_back,a_deleted_rule_and_a_new_error}; do
+for test in outage.Outage.test_{a_moment_without_clickhouse_loses_no_insert,a_slow_insert_holds_up_nobody,sessions_come_back,a_deleted_rule_and_a_new_error,a_session_that_dies_under_a_statement,a_refused_connection_does_not_keep_others_out,a_page_that_reads_clickhouse_twice,an_upload_without_a_thread_to_spare,a_slow_service_holds_up_no_write,uploads_outlive_a_stuck_database,pages_answer_while_clickhouse_does_not,an_exception_after_the_status_is_no_success}; do
     case_test "$test"
 done
 if [[ -n ${PEER:-} ]]; then
+    PEER="$(realpath "$PEER")" case_test replicas.Replicas.test_two_first_starts
+    for test in finish_elsewhere setup_and_invitations finish_after_a_switch; do
+        PEER="$(realpath "$PEER")" case_test "sso.Mixed.test_$test"
+    done
     SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases
     SHARD_PEER="$(realpath "$PEER")" case_test crash.Crash
     GO_SERVER="$(realpath "$PEER")" case_test upgrade.Upgrade
@@ -35,11 +56,13 @@ if [[ -n ${PEER:-} ]]; then
     SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test contract.Persistence
     SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test series.Grouped.test_restart
 fi
-for test in client_logs.Quotas.test_log_budget gates.Gates.test_{clients,ingest,opamp,prefetch} runner.Runner.test_{delete_down,snoozed_recovery} rollups.Rollups frontend.Frontend.test_{domain,assets,origin} shutdown.Shutdown.test_ports upload_queue.Uploads.test_{pressure,symbols} client_metrics.ClientMetrics.test_{client,events} loki_fields.Fields log_templates.Templates.test_{templates,limits,parsers,boundaries} pipelines.Pipelines.test_{aggregate,stages} progress.Progress.test_{receive,reasons,step_labels} expressions.Expressions.test_{functions,ranking} startup.Startup.test_bootstrap alerts.Alerts.test_{ai,poll,slo_recovery} series.Grouped.test_{edit,restart} import_preview.ImportPreview.test_{grafana,preview} sms.Sms.test_disabled sso.Sso.test_{setup,recover} visitor.Visitor profiles.Profiles.test_{malformed,wire_errors,ingest,gauges,archive} overview.Overview.test_{metrics,organization_key_order} overview.Organization.test_{servers,issues} sessions.Sessions.test_{end_stays,duration_order,refused_report} ai.Calls accounts.Accounts.test_{project,membership,password} status_pages.Status charts.Charts slo.Objectives.test_{slos,key_order} parity_follow.ParityFollow.test_{slo_stores_empty_metric_slices,whole_range_distribution_keeps_a_single_bucket_time} mcp.Mcp.test_http setup_flow.Setup.test_{decision,batch} paging.Paging.test_{channel,team,contacts,pages,schedule} prom_histogram.{Histograms,Notes} prom_metadata.Metadata distributions.Distributions.test_histograms sdk.Sdk.test_{rules,wire} details.Details.test_{ownership,owner_of_a_retried_span,trace_past_the_read_limit,attribute_limit,runs,sessions,browser} lists.Lists.test_{groups,chart,runs,ai,payload_failure,partitions} documents.Documents.test_{revision,widgets,templates,names,embed,search} contract.Contract.test_{otlp,field_names,log_query,metrics,filters} traces.Traces.test_{outline,graph,promotions,raw,search} \
-            issues.Issues.test_grouping native.Native.test_ingest symbols.Symbols.test_{debug_id_and_rotation,replay,stale_index,large_upload} \
+for test in client_logs.Quotas.test_{log_budget,native_messages} parity_ingest.Ingest.test_{histogram_as_protojson_writes_it,a_far_time_costs_no_other_record,a_span_without_a_time_in_a_long_export} gates.Gates.test_{clients,ingest,opamp,prefetch} runner.Runner.test_{delete_down,snoozed_recovery} rollups.Rollups frontend.Frontend.test_{domain,assets,origin} shutdown.Shutdown.test_ports upload_queue.Uploads.test_{pressure,symbols} client_metrics.ClientMetrics.test_{client,events} loki_fields.Fields log_templates.Templates.test_{templates,limits,parsers,boundaries} pipelines.Pipelines.test_{aggregate,stages} progress.Progress.test_{receive,reasons,step_labels} expressions.Expressions.test_{functions,ranking} startup.Startup.test_bootstrap alerts.Alerts.test_{ai,poll,slo_recovery} series.Grouped.test_{edit,restart} import_preview.ImportPreview.test_{grafana,preview} sms.Sms.test_disabled sso.Sso.test_{setup,recover} visitor.Visitor profiles.Profiles.test_{formats,wire_errors,ingest,gauges,archive} overview.Overview.test_{metrics,organization_fields} overview.Organization.test_{servers,issues} sessions.Sessions.test_{end_stays,duration_order,refused_report,a_retried_request_stores_its_errors_once} ai.Calls accounts.Accounts.test_{project,membership,password} status_pages.Status charts.Charts slo.Objectives.test_{slos,keys} parity_follow.ParityFollow.test_{slo_stores_empty_metric_slices,whole_range_distribution_has_one_value} mcp.Mcp.test_http setup_flow.Setup.test_{decision,batch} paging.Paging.test_{channel,team,contacts,pages,schedule} prom_histogram.{Histograms,Notes} prom_metadata.Metadata distributions.Distributions.test_histograms sdk.Sdk.test_{rules,wire} details.Details.test_{ownership,owner_of_a_retried_span,trace_past_the_read_limit,attribute_limit,runs,sessions,browser} lists.Lists.test_{groups,chart,runs,ai,payload_failure,partitions} documents.Documents.test_{revision,widgets,templates,names,embed,search} contract.Contract.test_{otlp,field_names,log_query,metrics,filters} traces.Traces.test_{outline,graph,promotions,raw,search} \
+            issues.Issues.test_{grouping,a_page_reads_all_trends_at_once} native.Native.test_{ingest,refusals,nulls_and_far_dates} symbols.Symbols.test_{debug_id_and_rotation,replay,stale_index,large_upload} \
             monitors.Monitors.test_{list_order,incident,issue_notifications} queries.Queries.test_{promql,promql_operators} tokens.Tokens.test_write_scope device.Device.test_{approval,pkce} \
-            mobile.Mobile.test_{android,otel,grouping} dwarf.Dwarf.test_{ios,fat,dart,flutter} channels.Channels.test_{validation,delivery,ack_link} probes.Probes.test_{https,tcp,restricted} runner.Runner.test_{disabled,remote} queries.Queries.test_{logql,logql_pipelines} \
-            search_literals.Literals.test_{history,pages,logs} ch_monitor.Reporter.test_disks self_monitoring.Stores self_monitoring.ChildSpans self_monitoring.StoreErrors; do
+            mobile.Mobile.test_{android,otel,grouping} dwarf.Dwarf.test_{ios,fat,dart,flutter} channels.Channels.test_{validation,delivery,ack_link,webhook_host} probes.Probes.test_{https,tcp,restricted} runner.Runner.test_{disabled,remote} queries.Queries.test_{logql,logql_pipelines} \
+            search_literals.Literals.test_{history,pages,logs} ch_monitor.Reporter.test_disks self_monitoring.Stores self_monitoring.ChildSpans self_monitoring.StoreErrors \
+            shutdown.Shutdown.test_closed_while_migrating \
+            upload_queue.Uploads.test_store_errors symbols.Symbols.test_shared_index symbols.Symbols.test_functions symbols.Symbols.test_file_mode mobile.Mobile.test_retrace dwarf.Dwarf.test_cpp dwarf.Dwarf.test_flutter_paths; do
     case_test "$test"
 done
 # Query paths: TraceQL, PromQL, LogQL and the lists read from ClickHouse.

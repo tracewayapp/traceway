@@ -380,7 +380,7 @@ class Grafana(Base):
         self.assertEqual(self.grafana({"kind": "Dashboard", "spec": {"title": "Spec", "panels": [panel]}})["dashboard"]["name"], "Spec")
         self.assertEqual(self.grafana({"kind": "Other", "spec": {"title": "Spec", "panels": [panel]},
                                        "title": "Root", "panels": [panel]})["dashboard"]["name"], "Root")
-        for bad in [{"kind": 1, "panels": [panel]}, {"spec": "x", "panels": [panel]}]:
+        for bad in ["a dashboard", [panel]]:
             self.assertEqual(self.grafana(bad, 422)["error"], "The file is not a valid Grafana dashboard export.")
         self.assertEqual(self.grafana({"kind": "Dashboard", "spec": {}}, 422), {
             "error": "No panels could be converted from this Grafana dashboard.",
@@ -494,9 +494,11 @@ class Engine(Base):
             self.assertEqual(self.count(text + " | count_over_time()", start, end), [1], text)
 
     def test_long_predicate(self):
-        t0 = self.t0
-        query = "{" + 'name="a" || ' * 1050 + 'name="sync"}'
-        self.assertEqual(self.count(query + " | count_over_time()", t0 - 60, t0 + 3600), [TRACES // 4])
+        def query(terms):
+            return "{" + 'name="a" || ' * (terms - 1) + 'name="sync"}'
+        self.assertEqual(self.count(query(120) + " | count_over_time()", self.t0 - 60, self.t0 + 3600), [TRACES // 4])
+        with self.assertRaisesRegex(AssertionError, "nests more than 250"):
+            self.count(query(1050) + " | count_over_time()", self.t0 - 60, self.t0 + 3600)
 
 
 class Storage(Base):

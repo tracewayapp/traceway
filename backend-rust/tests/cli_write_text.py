@@ -1,5 +1,5 @@
-"""Every traceway-write command, run by both CLIs against two servers in the same state, prints the same text:
-in table mode (what a terminal shows) and by default (JSON on a pipe), errors included."""
+"""Every traceway-write command, run by both CLIs against two servers in the same state, prints the same
+(cli_contract.py): in table mode (what a terminal shows) and by default (JSON on a pipe), errors included."""
 import json
 import os
 import re
@@ -11,6 +11,7 @@ import unittest
 from contextlib import ExitStack
 from pathlib import Path
 
+import cli_contract as contract
 import paging
 from sdk import rule
 from server import REGISTRATION, fresh
@@ -81,7 +82,7 @@ class WriteText(unittest.TestCase):
                 go, rust = [s.run(*s.args, *extra, *(["--yes"] if yes else []), *out, stdin=s.text or "")
                             for s in sides]
                 with self.subTest(mode=mode, args=args):
-                    self.assertEqual(go, rust)
+                    self.assertEqual(contract.run(go, rust), [])
 
             o = lambda s: str(s.org)
             check = dict(name="API", checkType="http", config=dict(url="http://127.0.0.1:1/"), enabled=False,

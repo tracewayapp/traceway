@@ -65,13 +65,17 @@ func buildTransitions(scopes []genScope) []Transition {
 		if a.col != b.col {
 			return int(a.col) - int(b.col)
 		}
-		if a.start == b.start {
-			return 0
+		if a.start != b.start {
+			if !a.start {
+				return -1
+			}
+			return 1
 		}
+		// Of functions that end together the innermost ends first, which finds it on top of the stack.
 		if !a.start {
-			return -1
+			return b.scope - a.scope
 		}
-		return 1
+		return a.scope - b.scope
 	})
 
 	var transitions []Transition

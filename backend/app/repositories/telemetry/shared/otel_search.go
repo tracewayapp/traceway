@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,11 +21,16 @@ type OtelAttributeFilter struct {
 
 // OtelSpanSearch is one page of the span explorer. From and To are required: a search is always bounded by time.
 type OtelSpanSearch struct {
+	ServiceOp                FieldOperator
+	KindOp                   FieldOperator
+	StatusOp                 FieldOperator
+	TraceIdOp                FieldOperator
 	ProjectId                uuid.UUID
 	From, To                 time.Time
 	Service, Name, TraceId   string
 	Kind, Status             *int32
 	MinDuration, MaxDuration time.Duration
+	Fields                   []FieldFilter
 	Attributes               []OtelAttributeFilter
 	OrderBy                  string
 	Page, PageSize           int
@@ -65,25 +71,38 @@ func otelSearchPredicate(search OtelSpanSearch, dialect OtelSearchDialect) (stri
 	}
 	if search.TraceId != "" {
 		condition, value := dialect.Trace(search.ProjectId, search.TraceId)
-		add(condition, value)
+		add(search.TraceIdOp.Compare(condition, ""), value)
 	}
 	if search.Service != "" {
-		add("service_name = ?", search.Service)
+		add(search.ServiceOp.Compare("service_name = ?", dialect.Contains("service_name")), search.Service)
 	}
 	if search.Name != "" {
 		add(dialect.NameLike, search.Name)
 	}
 	if search.Kind != nil {
-		add("span_kind = ?", *search.Kind)
+		add(search.KindOp.Compare("span_kind = ?", ""), *search.Kind)
 	}
 	if search.Status != nil {
-		add("status_code = ?", *search.Status)
+		add(search.StatusOp.Compare("status_code = ?", ""), *search.Status)
 	}
 	if search.MinDuration > 0 {
 		add("duration >= ?", int64(search.MinDuration))
 	}
 	if search.MaxDuration > 0 {
 		add("duration <= ?", int64(search.MaxDuration))
+	}
+	for _, filter := range search.Fields {
+		switch filter.Field {
+		case "serviceName":
+			add(filter.Op.Compare("service_name = ?", dialect.Contains("service_name")), filter.Value)
+		case "traceId":
+			condition, value := dialect.Trace(search.ProjectId, filter.Value)
+			add(filter.Op.Compare(condition, ""), value)
+		case "kind", "status":
+			column := map[string]string{"kind": "span_kind", "status": "status_code"}[filter.Field]
+			number, _ := strconv.ParseInt(filter.Value, 10, 32)
+			add(filter.Op.Compare(column+" = ?", ""), int32(number))
+		}
 	}
 	for _, filter := range search.Attributes {
 		// COALESCE keeps the negated forms true for spans without the attribute,
@@ -115,7 +134,7 @@ func otelSearchSource(search OtelSpanSearch, dialect OtelSearchDialect) (string,
 }
 
 func otelSearchScope(search OtelSpanSearch, dialect OtelSearchDialect) (string, []any) {
-	return otelSearchPredicate(OtelSpanSearch{ProjectId: search.ProjectId, From: search.From, To: search.To, TraceId: search.TraceId}, dialect)
+	return otelSearchPredicate(OtelSpanSearch{ProjectId: search.ProjectId, From: search.From, To: search.To, TraceId: search.TraceId, TraceIdOp: search.TraceIdOp}, dialect)
 }
 
 // OtelChartSource is what a span chart reads, as a FROM clause: the spans Search would match. An attribute chart

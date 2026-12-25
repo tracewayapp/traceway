@@ -11,7 +11,7 @@ const LAYERS = [
   },
   {
     src: "/images/home/trace-waterfall.webp",
-    alt: "Trace waterfall across two services",
+    alt: "Trace waterfall across four services",
   },
   {
     src: "/images/home/span-explorer.webp",

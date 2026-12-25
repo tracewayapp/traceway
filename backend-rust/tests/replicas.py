@@ -1,11 +1,22 @@
 """What one replica tells the others on PostgreSQL (tests/storage.py case replicas.Replicas)."""
 import json
 import os
+import secrets
 import subprocess
+import tempfile
+import threading
 import time
 import unittest
+from pathlib import Path
 
-from server import fresh
+from server import PAGE, Client, fresh, serve
+
+
+def session():
+    s = json.loads(os.environ["TEST_DATABASES"])
+    env = dict(PATH=os.environ["PATH"], PGPASSWORD=s["POSTGRES_PASSWORD"], PGHOST=s["POSTGRES_HOST"],
+               PGPORT=str(s["POSTGRES_PORT"]), PGUSER=s["POSTGRES_USERNAME"], PGDATABASE=s["POSTGRES_DATABASE"])
+    return subprocess.Popen(["psql", "-qAtX"], env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
 
 @unittest.skipUnless(json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres",
@@ -13,13 +24,10 @@ from server import fresh
 class Replicas(unittest.TestCase):
     def test_changes_are_announced(self):
         """Go processes on the same database cache projects and SDK rules until they hear of a change."""
-        s = json.loads(os.environ["TEST_DATABASES"])
-        env = dict(PATH=os.environ["PATH"], PGPASSWORD=s["POSTGRES_PASSWORD"], PGHOST=s["POSTGRES_HOST"],
-                   PGPORT=str(s["POSTGRES_PORT"]), PGUSER=s["POSTGRES_USERNAME"], PGDATABASE=s["POSTGRES_DATABASE"])
         with fresh() as c:
             c.register()
             ready = c.directory / "ready"
-            psql = subprocess.Popen(["psql", "-qAtX"], env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            psql = session()
             psql.stdin.write(f"LISTEN project_cache_changed; LISTEN sdk_config_changed;\n\\! touch {ready}\n")
             psql.stdin.flush()
             for _ in range(200):
@@ -32,11 +40,79 @@ class Replicas(unittest.TestCase):
             rule = dict(name="All", enabled=True, conditions={}, settings=dict(schemaVersion=1))
             c.call("POST", "sdk-config/rules", rule, scoped=True, status=201)
             # A refused change announces nothing.
-            c.call("PUT", "projects", dict(name="", framework="react"), scoped=True, status=400)
+            c.call("PUT", "projects", dict(name="", framework="react"), scoped=True, status=422)
             heard, _ = psql.communicate("SELECT 1;\n", timeout=30)
             lines = [line for line in heard.splitlines() if "notification" in line]
             self.assertEqual([("project" in x.split('"')[1], c.project in x, second in x) for x in lines],
                              [(True, True, False), (True, True, False), (True, False, True), (False, True, False)], heard)
+
+    def test_two_first_starts(self):
+        """ClickHouse applies a migration twice unless one server waits for the other. The peer queues first
+        for the lock around it: Go lets go of that lock with PostgreSQL still empty."""
+        binaries = os.getenv("PEER") or os.environ["SERVER"], os.environ["SERVER"]
+        secret, failed = secrets.token_hex(32), []
+
+        def start(binary):
+            try:
+                with tempfile.TemporaryDirectory() as home, serve(binary, Path(home), secret):
+                    pass
+            except Exception as e:
+                failed.append(f"{binary}: {e}")
+
+        def ask(sql):
+            psql.stdin.write(sql + "\n")
+            psql.stdin.flush()
+            return psql.stdout.readline().strip()
+
+        psql, threads = session(), []
+        try:
+            ask("SELECT 1 FROM (SELECT pg_advisory_lock(824737010)) l;")
+            for queued, binary in enumerate(binaries, 1):
+                threads.append(threading.Thread(target=start, args=(binary,)))
+                threads[-1].start()
+                deadline = time.time() + 30
+                while ask("SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid=l.database WHERE locktype='advisory'"
+                          " AND datname=current_database() AND NOT granted;") != str(queued):
+                    self.assertLess(time.time(), deadline, "the servers do not wait for the lock")
+                    time.sleep(0.05)
+        finally:
+            psql.communicate()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(failed, [])
+
+    def test_pages_open_while_another_server_locks_a_row(self):
+        """A write that waits for the row must not hold up what only reads."""
+        with fresh() as c:
+            org = c.register()["organizations"][0]["id"]
+            path = f'saved-filters/{c.call("POST", "saved-filters", dict(page="logs", name="Slow", query="search=a"), scoped=True, status=201)["id"]}'
+            other = session()
+            self.addCleanup(other.communicate)
+            other.stdin.write("BEGIN; SELECT 'locked' FROM saved_filters FOR UPDATE;\n")
+            other.stdin.flush()
+            self.assertEqual(other.stdout.readline().strip(), "locked")
+            writer = Client(c.conn.port)
+            writer.token, writer.project = c.token, c.project
+            self.addCleanup(writer.conn.close)
+            write = threading.Thread(target=writer.call, args=("PUT", path, dict(name="Slower")), kwargs=dict(scoped=True))
+            write.start()
+            time.sleep(.5)
+            self.assertTrue(write.is_alive())
+            reads = [("GET", p, None) for p in (
+                "dashboards", "saved-filters?page=logs", "slos", "post-mortems", "me/preferences",
+                "me/invitations", "contact-methods", "pages/open-count", "escalation-policies",
+                *(f"organizations/{org}/{p}" for p in ("settings", "members", "invitations", "teams", "schedules",
+                                                       "oncall/now", "incidents", "status-pages", "overview/monitors")))]
+            reads += [("POST", "pages", PAGE), ("POST", f"organizations/{org}/overview/pages", PAGE)]
+            c.conn.timeout = 5
+            started = time.monotonic()
+            for method, p, body in reads:
+                with self.subTest(path=p):
+                    c.call(method, p, body, scoped=True)
+            self.assertLess(time.monotonic() - started, 4)
+            other.communicate("ROLLBACK;\n", timeout=20)
+            write.join(20)
+            self.assertFalse(write.is_alive())
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ For an optional stable sample of healthy-session breadcrumbs and request spans, 
 
 ## The pieces
 
-<img src="/remote-config/remote-config-architecture.png" alt="Architecture: in the browser, OpenTelemetry instrumentations feed a telemetry router that streams, buffers or drops each record, a trigger engine watches every record and flushes the ring buffer, rrweb records replay, and an OpAMP client polls for settings. The backend receives OTLP logs and traces, replay segments on /api/recordings, and OpAMP polls answered from a cache of the project's rules and captures. Telemetry, replay files and the rules live in separate stores; the dashboard edits rules and captures and reads issues, sessions and their breadcrumbs." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/remote-config-architecture.png" alt="Architecture: in the browser, OpenTelemetry instrumentations feed a telemetry router that streams, buffers or drops each record, a trigger engine watches every record and flushes the ring buffer, rrweb records replay, and an OpAMP client polls for settings. The backend receives OTLP logs and traces, replay segments on /api/recordings, and OpAMP polls answered from a cache of the project's rules and captures. Telemetry, replay files and the rules live in separate stores; the dashboard edits rules and captures and reads issues, sessions and their breadcrumbs." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2304} height={1904} decoding="async" loading="lazy" />
 
 The browser talks to Traceway over three channels, all authenticated with the project token (`init({ token })`):
 
@@ -80,7 +80,7 @@ Replay has the same three modes, plus a per-session sample rate. Session start a
 
 ## How a signal's mode is decided
 
-<img src="/remote-config/remote-config-precedence.png" alt="Five layers decide a signal's mode: SDK defaults, then the rules that match the client in order, then the ceilings from init() options and the plan's limits, then timed overrides from triggers and captures, then the kill switch. The result is stream, buffer or off for each signal." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/remote-config-precedence.png" alt="Five layers decide a signal's mode: SDK defaults, then the rules that match the client in order, then the ceilings from init() options and the plan's limits, then timed overrides from triggers and captures, then the kill switch. The result is stream, buffer or off for each signal." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1464} height={1584} decoding="async" loading="lazy" />
 
 1. **SDK defaults.** With no rules, errors and messages stream; console, network, navigation, clicks, custom events, web vital events and replay are buffered; resource timing, long tasks and route timing are off. A built-in trigger, `default-exception`, uploads up to 10 minutes of buffered breadcrumbs and a 30-second replay clip. The numbers behind web vitals and the other performance signals are uploaded as [aggregated metrics](/learn/client-metrics) whatever the mode of their signal. Replay has a 5-second cooldown and a limit of 20 clips per session; breadcrumb flushing continues during those replay limits, within the diagnostic budget. `recordAllSessions: true` in `init()` streams breadcrumbs and replay instead.
 2. **Rules.** Every enabled rule whose conditions match the client contributes the fields it sets, in the order of the rules list; a later rule wins. A rule only lists what it changes, and the server sends the browser the merged result, never the defaults. A client that no rule matches gets an empty document and runs on the defaults.
@@ -106,7 +106,7 @@ A trigger keeps its progress per session and can be limited with a sample rate, 
 
 ## Captures
 
-<img src="/remote-config/remote-config-capture.png" alt="A log line matches a trigger, or someone starts a capture in the dashboard and the browser picks it up on its next poll. The capture uploads the lookback from the ring buffer with a replay clip, sends the line that started it, and streams everything until it ends, including signals a rule switched off. Traceway receives the trigger and capture events and the data under the same session id." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/remote-config-capture.png" alt="A log line matches a trigger, or someone starts a capture in the dashboard and the browser picks it up on its next poll. The capture uploads the lookback from the ring buffer with a replay clip, sends the line that started it, and streams everything until it ends, including signals a rule switched off. Traceway receives the trigger and capture events and the data under the same session id." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2224} height={1444} decoding="async" loading="lazy" />
 
 A capture makes one device upload what it was holding and stream everything for a while. It starts in one of two ways:
 
@@ -121,7 +121,7 @@ For dashboard captures, each tab uploads its lookback once per capture across pa
 
 ## How settings reach the browser
 
-<img src="/remote-config/remote-config-opamp-poll.png" alt="One OpAMP poll: the browser SDK posts its instance id, attributes and applied hash to /api/otel/v1/opamp; the handler finds the project from the token and reads the cached rules and captures; it evaluates the rules in order with the sticky rollout bucket and adds captures and the plan's limits; it renders the overlay and its hash; the response carries the document only when the hash changed, plus the heartbeat; the SDK applies it, caches it and reports it as applied on the next poll. Saving a rule or a capture invalidates the cache." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/remote-config-opamp-poll.png" alt="One OpAMP poll: the browser SDK posts its instance id, attributes and applied hash to /api/otel/v1/opamp; the handler finds the project from the token and reads the cached rules and captures; it evaluates the rules in order with the sticky rollout bucket and adds captures and the plan's limits; it renders the overlay and its hash; the response carries the document only when the hash changed, plus the heartbeat; the SDK applies it, caches it and reports it as applied on the next poll. Saving a rule or a capture invalidates the cache." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2224} height={1184} decoding="async" loading="lazy" />
 
 The SDK speaks OpAMP, OpenTelemetry's protocol for managing agents remotely, over plain HTTP:
 
@@ -138,7 +138,7 @@ Console lines, navigation, clicks and app events are stored as [log records](/le
 
 The session page reads back the whole session; the issue page reads the 10 minutes before the exception. Each request row links to its trace, where the browser's request sits above the backend work it caused.
 
-<img src="/remote-config/session-actions.png" alt="Session Context on the session page: navigation, clicks with their CSS selector, page_view app events, and requests to /api/products, /api/cart and POST /api/checkout, each with a Trace link" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/session-actions.png" alt="Session Context on the session page: navigation, clicks with their CSS selector, page_view app events, and requests to /api/products, /api/cart and POST /api/checkout, each with a Trace link" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2204} height={1130} decoding="async" loading="lazy" />
 
 Sessions recorded by older SDKs (1.x browser, mobile) still carry their logs and actions inside the replay, and those pages show them as before.
 

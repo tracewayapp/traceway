@@ -17,62 +17,62 @@ export const FLEET_IMG = {
     src: "/images/fleet/fleet-servers-window.webp",
     width: 2880,
     height: 1800,
-    alt: "Organization Servers in Traceway: 1 of 7 servers needs attention above the health bar, and the nodes of the Kubernetes cluster shoply-production-eu with CPU, memory and disk rings",
+    alt: "The servers of the organization Overview in Traceway: 1 of 7 servers needs attention above the health bar, and the nodes of the Kubernetes cluster shoply-production-eu with CPU, memory and disk rings",
   },
   servers: {
     src: "/images/fleet/fleet-servers-by-cluster.webp",
     width: 2880,
-    height: 2868,
-    alt: "Organization Servers: 1 of 7 servers needs attention, six healthy nodes grouped under the Kubernetes cluster shoply-production-eu and the critical host shop-backend under Not in a Kubernetes cluster, each with CPU, memory and disk rings",
+    height: 3584,
+    alt: "The organization Overview: a card per project with its requests, success rate, errors and open alerts, then 1 of 7 servers needing attention, six healthy nodes grouped under the Kubernetes cluster shoply-production-eu and the host shop-backend, in a warning state, under Not in a Kubernetes cluster, each with CPU, memory and disk rings",
   },
   monitors: {
     src: "/images/fleet/fleet-monitors-incidents.webp",
     width: 2880,
-    height: 3048,
-    alt: "Organization Monitors: five monitors with their type, project, status, 30-day uptime and average latency, Payments Provider down at 72.06%, and the incidents of the last 3 months below",
+    height: 2000,
+    alt: "Organization Monitors: five monitors with their type, project, status, 30-day uptime and average latency, Payments Provider down at 99.95%, and the incidents of the last 3 months below",
   },
   switcher: {
     src: "/images/fleet/fleet-project-switcher.webp",
     width: 2880,
     height: 2000,
-    alt: "The project switcher open: the Shoply organization overview as the heading, with Shoply API, jQuery Frontend, Shoply Storefront, Traceway Monitoring, Flutter App, iOS App and Android App nested under it",
+    alt: "The project picker open: the Overview of the Shoply organization first, then Shoply API, jQuery Frontend, Shoply Storefront, Traceway Monitoring, Flutter App, iOS App and Android App, and a New Project button",
   },
   issuesWindow: {
     src: "/images/fleet/fleet-issues-window.webp",
     width: 2880,
     height: 1800,
-    alt: "Organization Issues: issues from Shoply API, Shoply Storefront and Traceway Monitoring in one list, each with its project, trend, event count and last seen time",
+    alt: "Organization Issues: issues from Shoply API and Shoply Storefront in one list, each with its project, trend, event count and last seen time",
   },
   issues: {
     src: "/images/fleet/fleet-issues-last-24h.webp",
     width: 2880,
     height: 2000,
-    alt: "Organization Issues over the last 24 hours: issues from Shoply API and Shoply Storefront in one list, each with its project, trend, events and last seen time",
+    alt: "Organization Issues over the last 30 minutes: issues from Shoply API and Shoply Storefront in one list, each with its project, trend, events and last seen time",
   },
 } satisfies Record<string, Img>;
 
 /** Pixel boxes (2x capture pixels) of the parts each section is about. */
 export const CROP = {
-  serversWide: { x: 520, y: 130, w: 2340, h: 2010 },
-  monitorsTable: { x: 530, y: 130, w: 2330, h: 1040 },
-  monitorsIncidents: { x: 530, y: 1205, w: 2330, h: 720 },
-  issuesStrip: { x: 540, y: 480, w: 2300, h: 640 },
-  issuesWide: { x: 520, y: 110, w: 2340, h: 1285 },
-  switcherMenu: { x: 618, y: 14, w: 702, h: 862 },
+  serversWide: { x: 528, y: 1626, w: 2320, h: 1926 },
+  monitorsTable: { x: 528, y: 28, w: 2320, h: 1046 },
+  monitorsIncidents: { x: 528, y: 1105, w: 2320, h: 725 },
+  issuesStrip: { x: 546, y: 466, w: 2284, h: 690 },
+  issuesWide: { x: 528, y: 28, w: 2320, h: 1404 },
+  switcherMenu: { x: 994, y: 242, w: 892, h: 1334 },
 } satisfies Record<string, CropBox>;
 
 export const CROP_ALT = {
   serversWide:
-    "1 of 7 servers needs attention: six healthy shoply-eu nodes under the cluster shoply-production-eu, and shop-backend, critical at 86% memory and 92% disk, under Not in a Kubernetes cluster",
+    "1 of 7 servers needs attention: six healthy shoply-eu nodes under the cluster shoply-production-eu, and shop-backend, in a warning state at 84% disk, under Not in a Kubernetes cluster",
   monitorsTable:
-    "Organization Monitors: five monitors with type, project, status, uptime and average latency, Payments Provider down at 72.06%",
+    "Organization Monitors: five monitors with type, project, status, uptime and average latency, Payments Provider down at 99.95%",
   monitorsIncidents:
-    "Incidents of the last 3 months: Payments Provider is down, ongoing, an earlier resolved one, and an elevated checkout error rate",
+    "Incidents of the last 3 months: Payments Provider is down, ongoing, an elevated checkout error rate, and an earlier resolved outage of the payments provider",
   issuesStrip: "Issues from Shoply API and Shoply Storefront in one list, each labelled with its project",
   issuesWide:
-    "Organization Issues over the last 24 hours: issues from Shoply API and Shoply Storefront, each with its project, trend, events and last seen time",
+    "Organization Issues over the last 30 minutes: issues from Shoply API and Shoply Storefront, each with its project, trend, events and last seen time",
   switcherMenu:
-    "The switcher open: the Shoply organization overview as the heading, its seven projects nested underneath",
+    "The project picker open: the Overview of the Shoply organization first, its seven projects underneath",
 } satisfies Record<keyof typeof CROP, string>;
 
 /** One part of a capture, cut with CSS so the frame is the part's own edge. */
@@ -96,7 +96,9 @@ export function Crop({
         alt={alt ?? img.alt}
         width={img.width}
         height={img.height}
+        sizes="(min-width: 1280px) 1024px, 100vw"
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className={cn("block h-auto w-full", className)}
       />
     );
@@ -109,6 +111,7 @@ export function Crop({
         width={img.width}
         height={img.height}
         priority={priority}
+        fetchPriority={priority ? "high" : undefined}
         className="absolute block"
         style={{
           width: `${(img.width / box.w) * 100}%`,

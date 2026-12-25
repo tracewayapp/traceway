@@ -1,4 +1,4 @@
-"""Startup data migrations on a database written by an older release (Go backfill.Run*, sourcemapbackfill)."""
+"""Startup data migrations on a database written by an older release (src/backfill)."""
 
 import json
 import os
@@ -10,6 +10,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from parity_ops_moveover import DATABASES, postgres
 from server import serve
 
 BROKEN_FILESYSTEM = [{"type": "metric", "name": "system.filesystem.utilization", "aggregation": "max",
@@ -176,6 +177,59 @@ class Backfill(unittest.TestCase):
     def web_description(self):
         with self.db() as db:
             return db.execute("SELECT description FROM dashboard_templates WHERE key='browser-performance'").fetchone()[0]
+
+
+@unittest.skipUnless(DATABASES.get("DB_TYPE") == "postgres", "needs tests/storage.py")
+class BackfillPostgres(unittest.TestCase):
+    def test_upgraded_database(self):
+        directory, key = Path(self.enterContext(tempfile.TemporaryDirectory())), secrets.token_hex(32)
+        with serve(os.environ["SERVER"], directory, key) as c:
+            c.register()
+            token, project = c.token, c.project
+            web = c.call("POST", "projects", {"name": "Browser", "framework": "react"}, scoped=True, status=201)["id"]
+        agent = json.dumps({"schemaVersion": 1, "widgets": [
+            {"id": "w_d", "title": "Disk", "widgetType": "line_chart", "config": {"sources": BROKEN_FILESYSTEM}}]})
+        original = json.dumps({"schemaVersion": 1, "widgets": [
+            {"id": f"w_{i}", "title": t, "widgetType": k, "config": {"sources": s}} for i, (t, k, s) in enumerate(ORIGINAL_WEB)]})
+        postgres(f"""
+            DELETE FROM project_dashboards; DELETE FROM dashboards; DELETE FROM backfill_runs;
+            INSERT INTO widget_groups(project_id,name,description,is_default,created_at,updated_at)
+                SELECT id,'Main','old',true,'{STAMP}','{STAMP}' FROM projects;
+            INSERT INTO widget_group_widgets(widget_group_id,title,widget_type,config,position,created_at,updated_at)
+                SELECT id,'First','line_chart','{{"sources": [{{"name": "first"}}]}}',0,'{STAMP}','{STAMP}' FROM widget_groups;
+            INSERT INTO starred_widgets(widget_id,position,col_span,size,created_at)
+                SELECT id,3,2,'lg','{STAMP}' FROM widget_group_widgets;""")
+
+        def boards(c, project):
+            listed = c.call("GET", f"dashboards?projectId={project}")["dashboards"]
+            return [c.call("GET", f"dashboards/{b['id']}?projectId={project}") for b in listed]
+
+        with serve(os.environ["SERVER"], directory, key) as c:
+            c.token = token
+            for id in [project, web]:
+                main, *others = boards(c, id)
+                self.assertEqual(main["name"].partition(" (")[0], "Main")
+                self.assertTrue(main["createdAt"].startswith("2024-01-15T10:30:00"), main["createdAt"])
+                self.assertEqual(main["widgets"][0]["config"], {"sources": [{"name": "first"}]})
+                star, = c.call("GET", f"dashboards/starred?projectId={id}")
+                self.assertEqual((star["widgetId"], star["homePosition"], star["homeColSpan"], star["homeSize"]),
+                                 (main["widgets"][0]["id"], 3, 2, "lg"))
+                self.assertEqual([b["name"] for b in others], ["Web Performance"] if id == web else [])
+        postgres(f"""
+            DELETE FROM backfill_runs WHERE name<>'dashboards';
+            INSERT INTO dashboards(organization_id,name,description,definition,template_key,created_at,updated_at)
+                SELECT organization_id,'Agent','','{agent}','traceway-otel-agent','{STAMP}','{STAMP}'
+                FROM projects WHERE id='{project}';
+            UPDATE dashboards SET definition='{original}' WHERE template_key='browser-performance';
+            INSERT INTO project_dashboards(project_id,dashboard_id,position,created_at)
+                SELECT '{project}',id,10,'{STAMP}' FROM dashboards WHERE name='Agent';""")
+        with serve(os.environ["SERVER"], directory, key) as c:
+            c.token = token
+            disk = boards(c, project)[-1]["widgets"][0]
+            self.assertEqual(disk["id"], "w_d")
+            self.assertNotEqual(disk["config"]["sources"], BROKEN_FILESYSTEM)
+            page = {w["title"]: w["id"] for w in boards(c, web)[-1]["widgets"]}
+            self.assertEqual((page["Largest Contentful Paint"], page["LCP Ratings"]), ("w_0", "w_5"))
 
 
 if __name__ == "__main__":

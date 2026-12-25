@@ -12,7 +12,7 @@ processors:
     cache_dir: ${env:CACHE_DIR:-}
     source_map_cache_size: ${env:CACHE_SIZE:-128}
     preserve_stack_trace: false
-    parser: ${env:SYMB_PARSER:-goja}
+    parser: ${env:SYMB_PARSER:-scan}
 
 exporters:
   otlphttp/drain:

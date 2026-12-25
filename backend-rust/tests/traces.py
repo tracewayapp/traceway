@@ -47,23 +47,22 @@ class Traces(unittest.TestCase):
         self.assertEqual(self.post("spans/search")["pagination"]["total"],4)
         self.assertEqual(self.post("endpoints/grouped")["data"][0]["count"],2)
 
-    def test_key_order(self):
-        """Objects carry Go's field order (and only Go's fields: a span has no status message)."""
+    def test_fields(self):
+        """Objects carry the documented fields and no others: a span has no status message."""
         spans = batch()
         spans["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["status"] = dict(code=2, message="boom")
         self.c.call("POST", "otel/v1/traces", spans, token=self.c.ingest)
         span = ["projectId", "traceId", "spanId", "parentSpanId", "name", "startTime", "duration", "recordedAt",
                 "spanKind", "statusCode", "serviceName", "scopeName", "attributes", "attributesOmitted",
                 "dbStatement", "httpStatus"]
-        def check(row, order):
-            self.assertEqual(list(row), [k for k in order if k in row])
-            self.assertLessEqual(set(row), set(order))
+        def check(row, fields):
+            self.assertLessEqual(set(row), set(fields))
         found = self.post("spans/search")
-        self.assertEqual(list(found), ["data", "pagination", "services"])
+        self.assertEqual(set(found), {"data", "pagination", "services"})
         for row in found["data"]:
             check(row, span)
         graph = self.c.call("GET", f"spans/traces/{TRACE}?at="+iso(AT), scoped=True)
-        self.assertEqual(list(graph), ["spanGraphStatus", "spans", "projects"])
+        self.assertEqual(set(graph), {"spanGraphStatus", "spans", "projects"})
         for row in graph["spans"]:
             check(row, span)
         check(self.post("endpoints/grouped")["data"][0], ["endpoint", "count", "p50Duration", "p95Duration",
@@ -139,6 +138,32 @@ class Traces(unittest.TestCase):
         self.c.call("POST", "otel/v1/traces", data, token=self.c.ingest)
         result = self.c.call("GET", f"spans/traces/{TRACE}?at=" + iso(AT), scoped=True)
         self.assertEqual(result["spans"][0]["name"], "request")
+
+    def test_subsecond_starts(self):
+        """Spans of one second keep their own start and order, whatever their ids are."""
+        data = batch()
+        names = ["first", "second", "third"]
+        data["resourceSpans"][0]["scopeSpans"][0]["spans"] = [dict(
+            traceId=TRACE, spanId=f"{9-i:016x}", kind=1, name=name, startTimeUnixNano=str(AT*10**9+(i+1)*123456789),
+            endTimeUnixNano=str(AT*10**9+(i+1)*123456789+5*10**6)) for i, name in enumerate(names)]
+        self.c.call("POST", "otel/v1/traces", data, token=self.c.ingest)
+        starts = [f"{iso(AT)[:-1]}.{(i+1)*123456789:09}Z" for i in range(3)]
+        graph = self.c.call("GET", f"spans/traces/{TRACE}?at=" + iso(AT), scoped=True)["spans"]
+        self.assertEqual([(s["name"], s["startTime"]) for s in graph], list(zip(names, starts)))
+        for order, want in [("start_time asc", names), ("start_time desc", names[::-1]),
+                            ("duration desc", names[::-1])]:
+            found = self.post("spans/search", orderBy=order)["data"]
+            self.assertEqual([s["name"] for s in found], want, order)
+
+    def test_open_range(self):
+        """A body without `fromDate` reads from the beginning."""
+        self.send()
+        body = dict(toDate=iso(AT+60), pagination=dict(page=1, pageSize=10))
+        for path in ("endpoints", "endpoints/grouped", "logs", "tasks", "exception-stack-traces", "sessions"):
+            with self.subTest(path=path):
+                found = self.c.call("POST", path, body, scoped=True)["pagination"]["total"]
+                if path.startswith("endpoints"):
+                    self.assertGreater(found, 0)
 
     def raw_bench(self):
         self.send()

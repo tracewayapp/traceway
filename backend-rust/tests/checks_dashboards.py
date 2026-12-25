@@ -73,7 +73,7 @@ class Dashboards(Boards):
         self.ask("DELETE", f"dashboards/{FAR}/apply/{self.c.project}", status=404)
         self.ask("DELETE", f"dashboards/abc/apply/{self.c.project}", status=400)
         self.ask("DELETE", f"dashboards/{board}/apply/abc", status=400)
-        self.ask("DELETE", f"dashboards/{FAR}/apply/abc", status=404)
+        self.ask("DELETE", f"dashboards/{FAR}/apply/abc", status=400)
         self.ask("DELETE", f"dashboards/{board}/apply/{self.c.project}", status=403, token=limited)
 
     def test_copy(self):
@@ -184,7 +184,8 @@ class Widgets(Boards):
             self.ask(method, f"dashboards/{board}/{tail}", body, status=403, token=reader)
         for path, token in [(board, None), (FAR, None), ("abc", None), (board, reader)]:
             self.ask("POST", f"dashboards/{path}/widgets", b"{", status=400, token=token)
-            self.ask("POST", f"dashboards/{path}/widgets", dict(WIDGET, title=" "), status=422, token=token)
+            self.ask("POST", f"dashboards/{path}/widgets", dict(WIDGET, title=" "),
+                     status=400 if path == "abc" else 422, token=token)
             self.ask("PUT", f"dashboards/{path}/widgets/reorder", b"{", status=400, token=token)
             self.ask("PUT", f"dashboards/{path}/widgets/reorder", {}, status=400, token=token)
             self.ask("PUT", f"dashboards/{path}/widgets/{widget}", b"{", status=400, token=token)
@@ -194,8 +195,8 @@ class Widgets(Boards):
         self.ask("PUT", f"dashboards/{board}/widgets/{widget}", dict(WIDGET, title=" "), status=422)
         large = dict(WIDGET, config=dict(sources=[SOURCE], note="x" * 32768))
         self.ask("PUT", f"dashboards/{board}/widgets/{widget}", large, status=422)
-        self.ask("PUT", f"dashboards/abc/widgets/{widget}", large, status=422)
-        self.ask("PUT", f"dashboards/abc/widgets/{widget}", dict(WIDGET, title=" "), status=422)
+        self.ask("PUT", f"dashboards/abc/widgets/{widget}", large, status=400)
+        self.ask("PUT", f"dashboards/abc/widgets/{widget}", dict(WIDGET, title=" "), status=400)
         self.ask("PUT", f"dashboards/{board}/widgets/{widget}", large, status=422, token=reader)
 
     def test_stars(self):

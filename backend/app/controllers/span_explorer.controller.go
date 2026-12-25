@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -39,6 +40,10 @@ type SpanAttributeFilterRequest struct {
 
 // SpanFilterRequest is the selection the span search and its charts share.
 type SpanFilterRequest struct {
+	ServiceOp        shared.FieldOperator         `json:"serviceOp"`
+	KindOp           shared.FieldOperator         `json:"kindOp"`
+	StatusOp         shared.FieldOperator         `json:"statusOp"`
+	TraceIdOp        shared.FieldOperator         `json:"traceIdOp"`
 	FromDate         time.Time                    `json:"fromDate"`
 	ToDate           time.Time                    `json:"toDate"`
 	ServiceName      string                       `json:"serviceName"`
@@ -48,10 +53,12 @@ type SpanFilterRequest struct {
 	Status           *int32                       `json:"status"`
 	MinDurationMs    float64                      `json:"minDurationMs"`
 	MaxDurationMs    float64                      `json:"maxDurationMs"`
+	FieldFilters     []shared.FieldFilter         `json:"fieldFilters"`
 	AttributeFilters []SpanAttributeFilterRequest `json:"attributeFilters"`
 }
 
 type SpanSearchRequest struct {
+	Suggest *shared.FilterSuggestion `json:"suggest,omitempty"`
 	SpanFilterRequest
 	OrderBy    string           `json:"orderBy"`
 	Pagination PaginationParams `json:"pagination"`
@@ -116,11 +123,43 @@ func spanAttributeKeyProblem(key string) string {
 	return ""
 }
 
+func spanFieldFilter(filter shared.FieldFilter) (shared.FieldFilter, string) {
+	if filter.Value == "" || !filter.Op.Valid(true, filter.Field == "serviceName") {
+		return filter, "Invalid span field filter."
+	}
+	switch filter.Field {
+	case "serviceName":
+	case "traceId":
+		filter.Value = shared.NormalizeTraceId(filter.Value)
+		if !validTraceHex(filter.Value) {
+			return filter, "A trace ID is 32 hexadecimal characters."
+		}
+	case "kind", "status":
+		highest := map[string]int{"kind": 5, "status": 2}[filter.Field]
+		if value, err := strconv.Atoi(filter.Value); err != nil || value < 0 || value > highest {
+			return filter, "Unknown span kind or status."
+		}
+	default:
+		return filter, "Invalid span field filter."
+	}
+	return filter, ""
+}
+
 func (s spanExplorerController) searchParams(request SpanFilterRequest) (shared.OtelSpanSearch, string) {
-	search := shared.OtelSpanSearch{From: request.FromDate, To: request.ToDate, Service: request.ServiceName,
+	search := shared.OtelSpanSearch{
+		ServiceOp: request.ServiceOp,
+		KindOp:    request.KindOp,
+		StatusOp:  request.StatusOp,
+		TraceIdOp: request.TraceIdOp,
+		From:      request.FromDate, To: request.ToDate, Service: request.ServiceName,
 		Name: request.Name, TraceId: shared.NormalizeTraceId(request.TraceId), Kind: request.Kind, Status: request.Status,
 		MinDuration: time.Duration(request.MinDurationMs * float64(time.Millisecond)), MaxDuration: time.Duration(request.MaxDurationMs * float64(time.Millisecond))}
 	switch {
+	case !request.ServiceOp.Valid(request.ServiceName != "", true) ||
+		!request.KindOp.Valid(request.Kind != nil, false) ||
+		!request.StatusOp.Valid(request.Status != nil, false) ||
+		!request.TraceIdOp.Valid(request.TraceId != "", false):
+		return search, "Invalid span field operator."
 	case request.FromDate.IsZero() || request.ToDate.IsZero():
 		return search, "A time range is required."
 	case request.ToDate.Before(request.FromDate):
@@ -140,6 +179,16 @@ func (s spanExplorerController) searchParams(request SpanFilterRequest) (shared.
 		return search, "Duration limits must be non-negative and fit within 292 years."
 	case request.MaxDurationMs > 0 && request.MinDurationMs > request.MaxDurationMs:
 		return search, "The maximum duration must be at least the minimum duration."
+	}
+	if len(request.FieldFilters) > shared.MaxFieldFilters {
+		return search, fmt.Sprintf("A search takes at most %d filters on built-in fields.", shared.MaxFieldFilters)
+	}
+	for _, filter := range request.FieldFilters {
+		filter, problem := spanFieldFilter(filter)
+		if problem != "" {
+			return search, problem
+		}
+		search.Fields = append(search.Fields, filter)
 	}
 	for _, filter := range request.AttributeFilters {
 		if filter.Key == "" {
@@ -171,6 +220,7 @@ func traceSpanSearch(ctx context.Context, search shared.OtelSpanSearch) {
 	traceway.SetAttribute(ctx, "spans.kind_filter", strconv.FormatBool(search.Kind != nil))
 	traceway.SetAttribute(ctx, "spans.status_filter", strconv.FormatBool(search.Status != nil))
 	traceway.SetAttribute(ctx, "spans.duration_filter", strconv.FormatBool(search.MinDuration > 0 || search.MaxDuration > 0))
+	traceway.SetAttribute(ctx, "spans.field_filter_count", strconv.Itoa(len(search.Fields)))
 	traceway.SetAttribute(ctx, "spans.attribute_filter_count", strconv.Itoa(len(search.Attributes)))
 }
 
@@ -195,6 +245,12 @@ func (s spanExplorerController) Search(c *gin.Context) {
 		return
 	}
 	search.ProjectId = projectId
+	if request.Suggest != nil {
+		filterSuggestions(c, request.Suggest, request.FromDate, request.ToDate, func(ctx context.Context) ([]string, error) {
+			return telemetry.OtelSpanRepository.Suggest(ctx, search, *request.Suggest)
+		})
+		return
+	}
 	search.OrderBy, search.Page, search.PageSize = request.OrderBy, request.Pagination.Page, request.Pagination.PageSize
 	ctx, cancel := context.WithTimeout(c.Request.Context(), spanSearchTimeout)
 	defer cancel()
@@ -353,21 +409,58 @@ func organizationProjects(c *gin.Context, projectId uuid.UUID) ([]*models.Projec
 	return readable, nil
 }
 
-func (s spanExplorerController) GetTrace(c *gin.Context) {
+// traceRequest reads which trace a request is about and the projects it is read from. It answers the request itself and
+// returns false when it must stop.
+func (s spanExplorerController) traceRequest(c *gin.Context) (traceId string, at time.Time, projects []*models.Project, ok bool) {
 	projectId, err := middleware.GetProjectId(c)
 	if err != nil {
 		c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("RequireProjectAccess middleware must be applied: %w", err))
-		return
+		return "", at, nil, false
 	}
-	traceId := strings.ToLower(c.Param("traceId"))
-	at, err := time.Parse(time.RFC3339Nano, c.Query("at"))
+	traceId = strings.ToLower(c.Param("traceId"))
+	at, err = time.Parse(time.RFC3339Nano, c.Query("at"))
 	if !validTraceHex(traceId) || err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "A trace needs a 32 character hexadecimal ID and an RFC 3339 `at` time."})
-		return
+		return "", at, nil, false
 	}
-	readable, err := organizationProjects(c, projectId)
+	projects, err = organizationProjects(c, projectId)
 	if err != nil {
 		c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("error listing the projects a trace is read from: %w", err))
+		return "", at, nil, false
+	}
+	return traceId, at, projects, true
+}
+
+// GetTraceServiceMap draws one trace as the services it passed through and what they called.
+func (s spanExplorerController) GetTraceServiceMap(c *gin.Context) {
+	traceId, at, projects, ok := s.traceRequest(c)
+	if !ok {
+		return
+	}
+	from, to := shared.TraceWindowBounds(at)
+	query := shared.ServiceMapQuery{From: from, To: to, TraceId: traceId}
+	for _, project := range projects {
+		query.ProjectIds = append(query.ProjectIds, project.Id)
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), spanSearchTimeout)
+	defer cancel()
+	spanCtx, span := traceway.StartSpan(ctx, "drawing trace service map")
+	found, err := telemetry.OtelSpanRepository.ServiceMap(spanCtx, query)
+	span.End()
+	if err != nil {
+		if spanSearchTimedOut(ctx, err) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "The service map of this trace took too long to read."})
+			return
+		}
+		c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("error loading the service map of a trace: %w", err))
+		return
+	}
+	c.JSON(http.StatusOK, found)
+}
+
+func (s spanExplorerController) GetTrace(c *gin.Context) {
+	traceId, at, readable, ok := s.traceRequest(c)
+	if !ok {
 		return
 	}
 	projectIds := make([]uuid.UUID, len(readable))

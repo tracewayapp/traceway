@@ -37,24 +37,24 @@ export const SCHEDULE_PART: CropSpec = {
   width: WINDOW_SCHEDULE.width,
   height: WINDOW_SCHEDULE.height,
   alt: "Shoply Primary On-Call from Monday to Thursday: the Daytime and Overnight layers and the Schedule row that stacking them produces",
-  x: 543,
-  y: 748,
+  x: 546,
+  y: 562,
   w: 1440,
   h: 620,
 };
 
 export const CHAIN: CropSpec = {
   ...PAGE,
-  alt: "A page's escalation chain: schedule #1, schedule #2 after five minutes, user #2 after ten more, repeated twice",
+  alt: "A page's escalation chain: Shoply Primary On-Call, Shoply Secondary On-Call after five minutes, Maya Torres after ten more, repeated twice",
   x: 1790,
   y: 700,
-  w: 915,
+  w: 1050,
   h: 320,
 };
 
 export const SHEET: CropSpec = {
   ...PAGE,
-  alt: "An acknowledged page: its rule and event count, the escalation chain at L1, and the delivery timeline with the email to grace.kim@shoply.example sent and Grace Kim's acknowledgement",
+  alt: "An acknowledged page: its rule and event count, the escalation chain at L1, and the delivery timeline with the email to priya.raman@shoply.example sent and Grace Kim's acknowledgement",
   x: 1760,
   y: 0,
   w: 1120,
@@ -63,33 +63,33 @@ export const SHEET: CropSpec = {
 
 export const NOTIFICATION_RULES: CropSpec = {
   src: "/images/on-call/on-call-notification-rules.webp",
-  width: 1832,
-  height: 1392,
+  width: 2600,
+  height: 1600,
   alt: "Notification rules: high urgency notifies Slack at once and email after five minutes, low urgency notifies Slack at once",
-  x: 22,
-  y: 340,
+  x: 528,
+  y: 200,
   w: 1040,
   h: 680,
 };
 
 export const CONTACT_NOTE: CropSpec = {
   src: "/images/on-call/on-call-contact-methods.webp",
-  width: 1832,
-  height: 1392,
+  width: 2600,
+  height: 1600,
   alt: "When you're paged, Traceway notifies every enabled method. With none configured, your account email is used.",
-  x: 28,
-  y: 234,
-  w: 1776,
-  h: 104,
+  x: 544,
+  y: 150,
+  w: 1640,
+  h: 96,
 };
 
 export const RULES_TABLE: CropSpec = {
   ...ALERTS,
-  alt: "Alert rules with their type and channel: Error rate > 5% on the Engineering email channel, GET /api/products p95 > 400ms and New error on #shoply-alerts, and Monitor down → page on-call on the Page Shoply On-Call channel",
-  x: 543,
-  y: 475,
-  w: 1390,
-  h: 510,
+  alt: "Alert rules with their type and channel: Error rate > 5%, GET /api/products p95 > 2s and Monitor down open a page through the Page Shoply On-Call channel, and three more rules notify Engineering email and #shoply-alerts",
+  x: 546,
+  y: 278,
+  w: 1510,
+  h: 715,
 };
 
 export const TEST_DIALOG: Shot = {
@@ -221,6 +221,7 @@ export function HeroShot({ img, className, priority }: { img: Shot; className?: 
       width={img.width}
       height={img.height}
       priority={priority}
+      fetchPriority={priority ? "high" : undefined}
       className={cn("block h-auto w-full rounded-[12px]", className)}
       style={{ border: "1px solid var(--hair-2)", boxShadow: "0 24px 80px rgba(0, 0, 0, 0.45)" }}
     />

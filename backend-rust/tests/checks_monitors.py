@@ -43,14 +43,14 @@ class Incidents(Monitors):
     def test_status_page_incidents(self):
         page = self.page(self.check())
         base = f"{self.root}/status-pages"
-        for key in ("abc", "0"):
+        for key in ("abc", "1.5"):
             self.ask("GET", f"{base}/{key}/incidents", status=400)
             self.ask("POST", f"{base}/{key}/incidents", dict(title="Outage"), status=400)
         self.ask("POST", f"{base}/abc/incidents", BROKEN, status=400)
         self.ask("GET", f"{base}/999/incidents", status=404)
         self.ask("POST", f"{base}/999/incidents", dict(title="Outage"), status=404)
         self.ask("POST", f"{base}/999/incidents", BROKEN, status=400)
-        self.ask("POST", f"{base}/999/incidents", dict(title=""), status=404)
+        self.ask("POST", f"{base}/999/incidents", dict(title=""), status=422)
         self.ask("POST", f"{base}/{page['id']}/incidents", dict(title=""), status=422)
 
     def test_incident(self):
@@ -60,7 +60,7 @@ class Incidents(Monitors):
         manual = self.c.call("POST", f"{self.root}/status-pages/{page['id']}/incidents",
                              dict(title="Outage", message="Checking"), status=201)["id"]
         auto = self.outage(check)
-        for key in ("abc", "0"):
+        for key in ("abc", "1.5"):
             self.ask("GET", f"{base}/{key}/updates", status=400)
             self.ask("PUT", f"{base}/{key}", dict(title="Outage"), status=400)
             self.ask("DELETE", f"{base}/{key}", status=400)
@@ -95,7 +95,7 @@ class Incidents(Monitors):
                                      dict(title=title, message="Checking"), status=201)["id"]
                          for title in ("Outage", "Slow"))
         note = dict(status="update", message="Still checking")
-        for key in ("abc", "0"):
+        for key in ("abc", "1.5"):
             self.ask("POST", f"{base}/{key}/updates", note, status=400)
             self.ask("DELETE", f"{base}/{key}/updates/1", status=400)
             self.ask("DELETE", f"{base}/{first}/updates/{key}", status=400)
@@ -118,7 +118,7 @@ class StatusPages(Monitors):
         check = self.check()
         base = f"{self.root}/status-pages"
         self.ask("POST", base, BROKEN, status=400)
-        for key in ("abc", "0"):
+        for key in ("abc", "1.5"):
             self.ask("PUT", f"{base}/{key}", self.form(check), status=400)
             self.ask("PUT", f"{base}/{key}", BROKEN, status=400)
             self.ask("DELETE", f"{base}/{key}", status=400)
@@ -176,12 +176,11 @@ class StatusPages(Monitors):
 
 class PostMortems(Monitors):
     def test_ids(self):
-        for key in ("abc", "0"):
-            self.ask("GET", f"post-mortems/{key}", scoped=True, status=400)
-            self.ask("GET", f"post-mortems/{key}/activity", scoped=True, status=400)
-            self.ask("PUT", f"post-mortems/{key}", dict(title="Outage"), scoped=True, status=400)
-            self.ask("PUT", f"post-mortems/{key}", BROKEN, scoped=True, status=400)
-            self.ask("DELETE", f"post-mortems/{key}", scoped=True, status=400)
+        self.ask("GET", "post-mortems/abc", scoped=True, status=400)
+        self.ask("GET", "post-mortems/abc/activity", scoped=True, status=400)
+        self.ask("PUT", "post-mortems/abc", dict(title="Outage"), scoped=True, status=400)
+        self.ask("DELETE", "post-mortems/abc", scoped=True, status=400)
+        self.ask("GET", "post-mortems/0", scoped=True, status=404)
         self.ask("POST", "post-mortems", BROKEN, scoped=True, status=400)
         self.ask("POST", "post-mortems", dict(title="Outage", tags="one"), scoped=True, status=400)
         self.ask("PUT", "post-mortems/999", dict(title="Outage"), scoped=True, status=404)
@@ -219,7 +218,7 @@ class SyntheticChecks(Monitors):
         body = dict(name="Shop", intervalSeconds=3600, timeoutSeconds=3, failureThreshold=2)
         self.ask("POST", "synthetics/checks", BROKEN, scoped=True, status=400)
         self.ask("POST", "synthetics/checks", dict(name=5), scoped=True, status=400)
-        for key in ("abc", "0"):
+        for key in ("abc", "1.5"):
             self.ask("GET", f"synthetics/checks/{key}", scoped=True, status=400)
             self.ask("PUT", f"synthetics/checks/{key}", body, scoped=True, status=400)
             self.ask("PUT", f"synthetics/checks/{key}", BROKEN, scoped=True, status=400)
@@ -227,7 +226,7 @@ class SyntheticChecks(Monitors):
             self.ask("POST", f"synthetics/checks/{key}/run", {}, scoped=True, status=400)
             self.ask("POST", f"synthetics/checks/{key}/series", {}, scoped=True, status=400)
             self.ask("POST", f"synthetics/checks/{key}/series", BROKEN, scoped=True, status=400)
-        for key in (999, foreign):
+        for key in (999, foreign, 0):
             self.ask("GET", f"synthetics/checks/{key}", scoped=True, status=404)
             self.ask("PUT", f"synthetics/checks/{key}", body, scoped=True, status=404)
             self.ask("PUT", f"synthetics/checks/{key}", dict(name=""), scoped=True, status=404)

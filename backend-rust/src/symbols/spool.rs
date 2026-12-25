@@ -1,5 +1,6 @@
-//! An upload body kept as Go's ParseMultipartForm(8 << 20) keeps it: small ones in memory,
-//! the rest in a temporary file.
+//! An upload body: a small one stays in memory, a larger one goes to a temporary file that is
+//! read through a mapping.
+
 use std::{
     fs::File,
     io::{self, Write},
@@ -38,7 +39,7 @@ impl Spool {
     }
     pub fn finish(mut self) -> io::Result<Body> {
         if self.file.is_some() {
-            self.flush()?
+            self.flush()?;
         }
         match self.file {
             Some(file) => Mapped::new(&file, self.written).map(Body::Mapped),

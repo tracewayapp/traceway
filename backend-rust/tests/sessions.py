@@ -3,7 +3,7 @@ import time
 import unittest
 from uuid import UUID
 
-from server import AT, CLICKHOUSE, EMPTY, PAGE, WINDOW, clickhouse, fresh, iso
+from server import AT, CLICKHOUSE, PAGE, WINDOW, clickhouse, fresh, iso
 
 
 def session(n):
@@ -23,9 +23,9 @@ class Sessions(unittest.TestCase):
         self.c = self.enterContext(fresh())
         self.c.register(framework="react")
 
-    def send(self, *events):
+    def send(self, *events, status=200):
         self.c.call("POST", "otel/v1/logs", dict(resourceLogs=[dict(scopeLogs=[dict(logRecords=list(events))])]),
-                    token=self.c.ingest)
+                    token=self.c.ingest, status=status)
 
     def report(self, status=200, **frame):
         self.c.call("POST", "report", dict(collectionFrames=[frame]), token=self.c.ingest, status=status)
@@ -80,7 +80,26 @@ class Sessions(unittest.TestCase):
         self.assertEqual(durations(), want)
         self.assertEqual(durations(sortDirection="asc"), want[::-1])
         self.assertEqual(durations(pagination=dict(page=2, pageSize=4)), want[4:])
-        self.assertEqual(self.list(orderBy="duration", search="nobody")["data"], EMPTY)
+        self.assertEqual(self.list(orderBy="duration", search="nobody")["data"], [])
+
+    def test_reads_stay_within_a_day(self):
+        """What arrived more than a day from the session's start belongs to no read of it, whatever the page asks for."""
+        old, near = session(1), session(2)
+        self.send(event("session.start", old, AT - 3 * 86400), event("session.start", near, AT))
+        self.c.call("POST", "recordings", dict(segments=[dict(sessionId=sid, segmentIndex=0, endedAt=iso(AT + 5),
+            events=[dict(type=3, timestamp=AT * 1000)]) for sid in (old, near)]), token=self.c.ingest)
+        def detail(sid, body):
+            return self.c.call("POST", "sessions/" + sid, body, scoped=True)["session"]
+        for _ in range(80):
+            if detail(near, {})["hasRecording"]:
+                break
+            time.sleep(.1)
+        for start, sid, shown in [(AT - 3 * 86400, old, False), (AT, near, True)]:
+            for body in ({}, dict(startedAt=iso(start)), dict(startedAt=iso(start - 40 * 86400)), dict(startedAt="soon")):
+                self.assertEqual(detail(sid, body)["hasRecording"], shown, (sid, body))
+            for query in ("", "?startedAt=" + iso(start), "?startedAt=" + iso(start + 40 * 86400), "?startedAt=soon"):
+                events = self.c.call("GET", f"sessions/{sid}/recording{query}", scoped=True)["events"]
+                self.assertEqual(len(events), int(shown), (sid, query))
 
     @unittest.skipUnless(CLICKHOUSE, "writes each table on its own")
     def test_refused_report(self):
@@ -97,6 +116,30 @@ class Sessions(unittest.TestCase):
         self.assertEqual(clickhouse(counts).split(), ["0", "0", "0"])
         self.report(**frame)
         self.assertEqual(clickhouse(counts).split()[:2], ["1", "1"])
+
+    @unittest.skipUnless(CLICKHOUSE, "the embedded stores write a request in one transaction")
+    def test_a_retried_request_stores_its_errors_once(self):
+        """The tables of a request are written in an order: what a retry must not find stored goes last."""
+        lost = {"exception.type": "E", "exception.message": "lost"}
+        batch = [event("traceway.session.update", session(2), AT, AT), event("exception", session(2), AT, AT, **lost)]
+        frame = dict(metrics=[dict(name="load", value=1, recordedAt=iso(AT))], sessions=[dict(id=session(3), startedAt=iso(AT))],
+                     stackTraces=[dict(stackTrace="E: lost", recordedAt=iso(AT))],
+                     traces=[dict(id=str(UUID(int=78)), endpoint="GET /x", recordedAt=iso(AT), statusCode=200)])
+        for table, later, send in (
+                ("log_records", ("sessions", "exceptions_v2"),
+                 lambda status: self.send(*batch, status=status)),
+                ("endpoints_v2", ("sessions", "exceptions_v2", "metric_points"), lambda status: self.report(status, **frame))):
+            def counts():
+                return [clickhouse(f"SELECT count() FROM {name}").strip() for name in later]
+            for name in later:
+                clickhouse(f"TRUNCATE TABLE {name}")
+            clickhouse(f"ALTER TABLE {table} ADD CONSTRAINT refuse CHECK 0")
+            send(500)
+            time.sleep(1)
+            self.assertEqual(counts(), ["0"] * len(later), table)
+            clickhouse(f"ALTER TABLE {table} DROP CONSTRAINT refuse")
+            send(200)
+            self.assertEqual(counts(), ["1"] * len(later), table)
 
 
 if __name__ == "__main__":

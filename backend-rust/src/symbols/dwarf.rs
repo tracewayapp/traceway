@@ -1,283 +1,256 @@
-use super::*;
-use addr2line::{
-    Context,
-    gimli::{DwarfSections, EndianSlice, RunTimeEndian, SectionId},
+//! Crashes of iOS and Dart apps, symbolicated with the debug files uploaded for their build.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
 };
-use object::{
-    Object, ObjectSection, ObjectSegment, ObjectSymbol,
-    read::macho::{FatArch, MachOFatFile32},
+
+use addr2line::gimli::EndianSlice;
+use object::{Object, ObjectSegment, ObjectSymbol};
+use regex::Regex;
+
+use super::{
+    base, binary,
+    cache::{self, Artifact, Fail},
+    debug::{self, Image, Magic},
+    debug_files::{architecture, dart_key, hex_digits, ios_key},
+    index,
 };
-use std::borrow::Cow;
 
-#[derive(Default)]
-pub struct Upload {
-    pub arch: String,
-    pub debug_id: String,
-    pub build: String,
-}
+const IOS: Magic = *b"TWIO\x01\0\0\0";
+const DART: Magic = *b"TWDF\x03\0\0\0";
+const ISOLATE: &str = "_kDartIsolateSnapshotInstructions";
+const VM: &str = "_kDartVmSnapshotInstructions";
+const MAX_FRAMES: usize = 50;
 
-fn normalize(id: &str) -> String {
-    id.chars()
-        .filter(char::is_ascii_hexdigit)
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
-}
-fn architecture(input: &str) -> Option<String> {
-    let s = input.trim().to_ascii_lowercase();
-    if s.is_empty() || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
-        return None;
-    }
-    Some(match s.as_str() {
-        "x86_64" | "amd64" => "x64".into(),
-        "aarch64" => "arm64".into(),
-        "armv7" => "arm".into(),
-        "x86" | "i386" => "ia32".into(),
-        _ => s,
-    })
-}
-fn key(project: &str, id: &str, arch: Option<&str>) -> PathBuf {
-    let root = PathBuf::new();
-    match arch {
-        Some(arch) => root
-            .join("dartsymbols")
-            .join(project)
-            .join(format!("{id}-{arch}.symbols")),
-        None => root
-            .join("iossymbols")
-            .join(project)
-            .join(format!("{id}.dsym")),
-    }
-}
-fn slices(data: &[u8]) -> object::Result<Vec<&[u8]>> {
-    if data.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) {
-        MachOFatFile32::parse(data)?
-            .arches()
-            .iter()
-            .map(|a| a.data(data))
-            .collect()
-    } else {
-        Ok(vec![data])
-    }
-}
-fn uuid(slice: &[u8]) -> Option<String> {
-    object::File::parse(slice)
-        .ok()?
-        .mach_uuid()
-        .ok()?
-        .map(hex::encode)
-}
-pub fn macho(data: &[u8]) -> bool {
-    matches!(
-        data.get(..4),
-        Some(
-            [0xfe, 0xed, 0xfa, 0xce | 0xcf]
-                | [0xce | 0xcf, 0xfa, 0xed, 0xfe]
-                | [0xca, 0xfe, 0xba, 0xbe]
-                | [0xbe, 0xba, 0xfe, 0xca]
-        )
-    )
-}
-pub fn ios(project: &str, file: &str, data: &[u8]) -> Result<()> {
-    let ids = super::macho::uuids(data)
-        .map_err(|e| validation(&format!("{file} is not a valid dSYM: {e}")))?;
-    for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
-        write(&key(project, &id, None), data)?
-    }
-    Ok(())
-}
-impl Upload {
-    pub fn dart(&self, project: &str, file: &str, data: &[u8]) -> Result<()> {
-        let token = if self.arch.is_empty() {
-            file.trim_end_matches(".symbols")
-                .rsplit_once('-')
-                .map_or("", |(_, s)| s)
-        } else {
-            &self.arch
-        };
-        if token.is_empty() {
-            return Err(err(
-                400,
-                &format!("cannot determine arch for {file}; pass an 'arch' field"),
-            ));
-        }
-        let arch=architecture(token).ok_or_else(||err(400,&format!("invalid arch {token:?} for {file}; expected an architecture token like arm64, x64, arm, or ia32")))?;
-        let note = super::elf::read_build_id(data)
-            .map_err(|e| validation(&format!("{file} is not a valid Dart symbols file: {e}")))?;
-        let mut id = normalize(&self.debug_id);
-        let note = normalize(&note);
-        if !note.is_empty() {
-            if !id.is_empty() && id != note {
-                return Err(validation(&format!(
-                    "debug_id {id} does not match the build-id note {note} in {file}"
-                )));
-            }
-            id = note;
-        }
-        if id.is_empty() {
-            return Err(err(
-                400,
-                &format!(
-                    "no debug_id for {file}; the file has no build-id note, so pass a 'debug_id' field (the Mach-O UUID)"
-                ),
-            ));
-        }
-        write(&key(project, &id, Some(&arch)), data)
-    }
+fn ios_path(path: &str) -> String {
+    if path.is_empty() { "" } else { base(path) }.into()
 }
 
-fn filename(file: &str, ios: bool) -> &str {
-    if ios {
-        return file.rsplit('/').next().unwrap_or(file);
+/// A file of a package as `package:name/path`, wherever that package lay when it was built.
+fn dart_path(path: &str) -> String {
+    let hosted = || {
+        let (_, rest) = path.split_once("/hosted/")?;
+        let (directory, rest) = rest.split_once('/')?.1.split_once('/')?;
+        let package = directory.split_once('-')?.0;
+        Some((package, rest.strip_prefix("lib/")?))
+    };
+    let local = || {
+        let (package, rest) = path.split_once("/packages/")?.1.split_once('/')?;
+        Some((package, rest.strip_prefix("lib/")?))
+    };
+    let named = |p: &(&str, &str)| !p.0.is_empty();
+    if let Some((package, rest)) = hosted().filter(named).or_else(|| local().filter(named)) {
+        return format!("package:{package}/{rest}");
     }
-    if file.starts_with('/')
-        && let Some(i) = file.rfind("/lib/")
+    if path.starts_with('/')
+        && let Some(i) = path.rfind("/lib/")
     {
-        return &file[file[..i].rfind('/').unwrap_or(i)..];
+        return path[path[..i].rfind('/').unwrap_or(i)..].to_owned();
     }
-    file
+    path.to_owned()
 }
-struct Frame {
-    id: String,
-    offset: u64,
-    image: String,
-    lines: Vec<String>,
+
+fn compile(file: &object::File, image: Image) -> Result<Vec<u8>, String> {
+    let sections = binary::dwarf(file)?;
+    let endian = binary::endian(file);
+    let mut dwarf = sections.borrow(|section| EndianSlice::new(section, endian));
+    debug::build(&mut dwarf, image)
 }
-fn lookup(data: &[u8], id: &str, ios: bool, frames: &mut [Frame]) -> Option<()> {
-    let bytes = if ios {
-        slices(data)
-            .ok()?
-            .into_iter()
-            .find(|slice| uuid(slice).as_deref() == Some(id))?
-    } else {
-        data
-    };
-    let obj = object::File::parse(bytes).ok()?;
-    let endian = if obj.is_little_endian() {
-        RunTimeEndian::Little
-    } else {
-        RunTimeEndian::Big
-    };
-    let sections = DwarfSections::load(|section: SectionId| {
-        obj.section_by_name(section.name())
-            .map_or(Ok(Cow::Borrowed(&[][..])), |s| s.uncompressed_data())
-    })
-    .ok()?;
-    let ctx = Context::from_dwarf(sections.borrow(|s| EndianSlice::new(s, endian))).ok()?;
-    let image_base = obj
+
+/// The index of one dSYM slice, that of the build `id` names.
+pub fn ios_index(data: &[u8], id: &str) -> Result<Vec<u8>, String> {
+    let file = binary::slice(data, id)?;
+    let text = file
         .segments()
         .find(|s| s.name().ok().flatten() == Some("__TEXT"))
-        .map(|s| s.address());
-    for f in frames.iter_mut().filter(|f| f.id == id) {
-        let base = if ios {
-            image_base
-        } else {
-            obj.symbol_by_name(&f.image).map(|s| s.address())
-        };
-        let Some(pc) = base.and_then(|base| base.checked_add(f.offset)) else {
-            continue;
-        };
-        let Ok(mut matches) = ctx.find_frames(pc).skip_all_loads() else {
-            continue;
-        };
-        while let Ok(Some(row)) = matches.next() {
-            let Some(name) = row.function.as_ref().and_then(|f| f.raw_name().ok()) else {
-                continue;
-            };
-            let Some(loc) = row.location else { continue };
-            let Some(file) = loc.file else { continue };
-            let mut location = filename(file, ios).to_owned();
-            if let Some(line) = loc.line.filter(|n| *n > 0) {
-                location.push_str(&format!(":{line}"));
-                if let Some(col) = loc.column.filter(|n| *n > 0) {
-                    location.push_str(&format!(":{col}"))
-                }
-            }
-            f.lines.push(format!("{name} ({location})"));
-            if f.lines.len() == 50 {
-                break;
-            }
+        .map_or(0, |s| s.address());
+    let image = Image {
+        magic: IOS,
+        bases: [text, 0],
+        id,
+        path: ios_path,
+    };
+    compile(&file, image)
+}
+
+pub fn dart_index(data: &[u8]) -> Result<Vec<u8>, String> {
+    let file = binary::elf(data)?;
+    let mut bases = [0; 2];
+    for symbol in file.symbols() {
+        match symbol.name() {
+            Ok(ISOLATE) => bases[0] = symbol.address(),
+            Ok(VM) => bases[1] = symbol.address(),
+            _ => {}
         }
     }
-    Some(())
-}
-pub fn resolve(project: &str, raw: &str, language: &str) -> String {
-    static IOS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\s*#[0-9]+\s+([0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12})\s+0x([0-9a-fA-F]+)\s*(.*)$").unwrap()
-    });
-    static DART: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\s*#[0-9]+\s+abs\s+[0-9a-fA-F]+(?:\s+virt\s+[0-9a-fA-F]+)?\s+(_kDart(?:Isolate|Vm)SnapshotInstructions)\+0x([0-9a-fA-F]+)").unwrap()
-    });
-    static BUILD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"build_id:\s*'([0-9a-fA-F]+)'").unwrap());
-    static ARCH: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"os:\s*\S+\s+arch:\s*(\S+)").unwrap());
-    let ios = matches!(language, "ios" | "swift");
-    let arch = if ios {
-        None
-    } else {
-        ARCH.captures(raw).and_then(|c| architecture(&c[1]))
+    let image = Image {
+        magic: DART,
+        bases,
+        id: &binary::build_id(&file),
+        path: dart_path,
     };
-    let build = BUILD
-        .captures(raw)
-        .map(|c| normalize(&c[1]))
-        .unwrap_or_default();
-    let pattern = if ios { &IOS } else { &DART };
-    let mut frames: Vec<_> = raw
-        .lines()
-        .filter_map(|line| {
-            let c = pattern.captures(line)?;
-            let offset = u64::from_str_radix(&c[2], 16).ok()?;
-            let (id, image) = if ios {
-                let id = normalize(&c[1]);
-                let image = c[3].trim();
-                let label = if image.is_empty() { &id[..8] } else { image };
-                (id.clone(), label.to_owned())
-            } else {
-                (build.clone(), c[1].to_owned())
-            };
-            Some(Frame {
-                id,
-                offset,
-                image,
-                lines: vec![],
-            })
-        })
-        .take(50)
-        .collect();
+    compile(&file, image)
+}
+
+fn compiled(
+    file: &str,
+    valid: fn(&[u8]) -> bool,
+    build: impl FnOnce(&[u8]) -> Result<Vec<u8>, String>,
+) -> Option<Arc<Artifact>> {
+    cache::index(&index(file), valid, || {
+        build(&cache::read(file)?).map_err(|e| Fail::Broken(format!("building {file}: {e}")))
+    })
+}
+
+/// A frame as the crash names it, and the lines of source it stands for.
+struct Frame {
+    label: String,
+    lines: Vec<String>,
+}
+
+/// An iOS or Dart crash with its frames resolved, up to 50 of them, below the text before the
+/// crash dump. Anything else comes back as it is.
+pub fn resolve(project: &str, raw: &str, language: &str) -> String {
+    let frames = match language {
+        "ios" | "swift" => ios_frames(project, raw),
+        _ => dart_frames(project, raw),
+    };
     if frames.is_empty() {
         return raw.to_owned();
     }
-    let ids: std::collections::BTreeSet<_> = frames.iter().map(|f| f.id.clone()).collect();
-    for id in ids {
-        if !id.is_empty()
-            && (ios || arch.is_some())
-            && let Ok(data) = storage::read(key(project, &id, arch.as_deref()))
-        {
-            lookup(&data, &id, ios, &mut frames);
-        }
-    }
-    let mut result = raw
+    let preamble: Vec<&str> = raw
         .split('\n')
-        .take_while(|line| !line.trim_start().starts_with("***"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    result.truncate(result.trim_end_matches('\n').len());
-    let prefix = if ios { "0x" } else { "" };
-    for (n, line) in frames
-        .into_iter()
-        .flat_map(|mut f| {
-            if f.lines.is_empty() {
-                f.lines.push(format!("{}+{prefix}{:x}", f.image, f.offset))
-            }
-            f.lines
-        })
-        .take(50)
-        .enumerate()
-    {
+        .take_while(|line| !line.trim().starts_with("***"))
+        .collect();
+    let mut result = preamble.join("\n").trim_end_matches('\n').to_owned();
+    let lines = frames.into_iter().flat_map(
+        |Frame { label, lines }| {
+            if lines.is_empty() { vec![label] } else { lines }
+        },
+    );
+    for (n, line) in lines.take(MAX_FRAMES).enumerate() {
         if !result.is_empty() {
-            result.push('\n')
+            result.push('\n');
         }
         result.push_str(&format!("#{n}  {line}"));
     }
     result
+}
+
+/// `#0  <build id> 0x<offset> <image>`
+fn ios_frames(project: &str, raw: &str) -> Vec<Frame> {
+    static FRAME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[\t\n\f\r ]*#[0-9]+[\t\n\f\r ]+([0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12})[\t\n\f\r ]+0x([0-9a-fA-F]+)[\t\n\f\r ]*(.*)$").unwrap()
+    });
+    let mut images: HashMap<String, Option<Arc<Artifact>>> = HashMap::new();
+    raw.split('\n')
+        .filter_map(|line| FRAME.captures(line))
+        .take(MAX_FRAMES)
+        .map(|frame| {
+            let (id, offset, name) = (hex_digits(&frame[1]), offset(&frame[2]), frame[3].trim());
+            let name = if name.is_empty() { &id[..8] } else { name };
+            let label = format!("{name}+0x{offset:x}");
+            let image = images.entry(id).or_insert_with_key(|id| {
+                compiled(
+                    &ios_key(project, id),
+                    |index| debug::valid(index, IOS),
+                    |data| ios_index(data, id),
+                )
+            });
+            let lines = image.as_ref().map_or(vec![], |image| {
+                let index = image.index();
+                let [text, _] = debug::bases(index);
+                debug::lookup(index, IOS, text.wrapping_add(offset))
+            });
+            Frame { label, lines }
+        })
+        .collect()
+}
+
+/// `#00 abs … virt … _kDartIsolateSnapshotInstructions+0x<offset>`, below a header that names
+/// the build and its architecture.
+fn dart_frames(project: &str, raw: &str) -> Vec<Frame> {
+    static FRAME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[\t\n\f\r ]*#[0-9]+[\t\n\f\r ]+abs[\t\n\f\r ]+[0-9a-fA-F]+(?:[\t\n\f\r ]+virt[\t\n\f\r ]+[0-9a-fA-F]+)?[\t\n\f\r ]+(_kDart(?:Isolate|Vm)SnapshotInstructions)\+0x([0-9a-fA-F]+)").unwrap()
+    });
+    static BUILD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"build_id:[\t\n\f\r ]*'([0-9a-fA-F]+)'").unwrap());
+    static ARCH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"os:[\t\n\f\r ]*[^\t\n\f\r ]+[\t\n\f\r ]+arch:[\t\n\f\r ]*([^\t\n\f\r ]+)")
+            .unwrap()
+    });
+    let frames: Vec<_> = raw
+        .split('\n')
+        .filter_map(|line| FRAME.captures(line))
+        .take(MAX_FRAMES)
+        .collect();
+    if frames.is_empty() {
+        return vec![];
+    }
+    let first = |pattern: &Regex| {
+        raw.split('\n')
+            .find_map(|line| Some(pattern.captures(line)?[1].to_owned()))
+    };
+    let image = first(&BUILD).zip(first(&ARCH)).and_then(|(id, arch)| {
+        let file = dart_key(project, &hex_digits(&id), &architecture(&arch)?);
+        compiled(&file, |index| debug::valid(index, DART), dart_index)
+    });
+    frames
+        .into_iter()
+        .map(|frame| {
+            let (snapshot, offset) = (&frame[1], offset(&frame[2]));
+            let lines = image.as_ref().map_or(vec![], |image| {
+                let index = image.index();
+                let [isolate, vm] = debug::bases(index);
+                match if snapshot == VM { vm } else { isolate } {
+                    0 => vec![],
+                    base => debug::lookup(index, DART, base.wrapping_add(offset)),
+                }
+            });
+            let label = format!("{snapshot}+{offset:x}");
+            Frame { label, lines }
+        })
+        .collect()
+}
+
+/// Hex digits as a number; more than fit in one are no address of any image.
+fn offset(hex: &str) -> u64 {
+    u64::from_str_radix(hex, 16).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dart_path, ios_path};
+
+    #[test]
+    fn paths_do_not_depend_on_the_build_machine() {
+        for (path, want) in [
+            (
+                "/Users/x/flutter/packages/flutter/lib/src/rendering/proxy_box.dart",
+                "package:flutter/src/rendering/proxy_box.dart",
+            ),
+            (
+                "/Users/x/.pub-cache/hosted/pub.dev/http-1.2.0/lib/src/client.dart",
+                "package:http/src/client.dart",
+            ),
+            ("/home/x/shop/lib/main.dart", "/shop/lib/main.dart"),
+            (
+                "org-dartlang-sdk:///sdk/lib/core/list.dart",
+                "org-dartlang-sdk:///sdk/lib/core/list.dart",
+            ),
+            ("/x/packages//lib/a.dart", "//lib/a.dart"),
+            ("", ""),
+        ] {
+            assert_eq!(dart_path(path), want, "{path}");
+        }
+        for (path, want) in [
+            ("/a/b/Cart.swift", "Cart.swift"),
+            ("", ""),
+            ("/a/b/", "b"),
+            ("/", "/"),
+        ] {
+            assert_eq!(ios_path(path), want, "{path}");
+        }
+    }
 }

@@ -2,10 +2,18 @@ import * as m from '$lib/paraglide/messages';
 import type { Span } from '$lib/types/spans';
 import {
 	formatAttributeFilter,
+	readFieldOperator,
 	keyOperatorOptions,
 	parseAttributeFilter,
 	type AttributeFilter
 } from './attribute-filters';
+import {
+	fieldFilterBody,
+	fieldFilterParams,
+	readFieldFilters,
+	type FieldFilter
+} from './field-filters';
+import type { FilterApply } from '$lib/components/traceway/filter-bar/fields';
 import type { AttributeRules } from '$lib/components/traceway/filter-bar/attributes';
 import { addStickyParamsToHref } from './navigation';
 import { SPAN_STATUS_ERROR } from './span-fields';
@@ -25,6 +33,10 @@ export const MAX_SPAN_ATTRIBUTE_FILTERS = 10;
 export type SpanAttributeFilter = { key: string; value: string };
 
 export type SpanSearchFilters = {
+	serviceOp?: string;
+	kindOp?: string;
+	statusOp?: string;
+	traceIdOp?: string;
 	name: string;
 	service: string;
 	kind: string;
@@ -32,8 +44,12 @@ export type SpanSearchFilters = {
 	minMs: string;
 	maxMs: string;
 	traceId: string;
+	fieldFilters: FieldFilter[];
 	attributes: AttributeFilter[];
 };
+
+// The fields a span search can filter more than once, and whether each takes "contains".
+const SPAN_REPEATED_FIELDS = { service: true, kind: false, status: false, traceId: false };
 
 // An existence filter matches on the key alone; every other operator needs a
 // value, which the server insists on.
@@ -52,14 +68,18 @@ export function spanTraceHref(
 	);
 }
 
-export function readSpanSearchFilters(search: string): SpanSearchFilters {
-	const params = new URLSearchParams(search);
+export function readSpanSearchFilters(search: string | URLSearchParams): SpanSearchFilters {
+	const params = typeof search === 'string' ? new URLSearchParams(search) : search;
 	const attributes = params
 		.getAll('attr')
 		.map(parseAttributeFilter)
 		.filter(usableFilter)
 		.slice(0, MAX_SPAN_ATTRIBUTE_FILTERS);
 	return {
+		serviceOp: params.get('service') ? readFieldOperator(params.get('serviceOp'), true) : undefined,
+		kindOp: params.get('kind') ? readFieldOperator(params.get('kindOp')) : undefined,
+		statusOp: params.get('status') ? readFieldOperator(params.get('statusOp')) : undefined,
+		traceIdOp: params.get('trace') ? readFieldOperator(params.get('traceIdOp')) : undefined,
 		name: params.get('name') ?? '',
 		service: params.get('service') ?? '',
 		kind: params.get('kind') ?? '',
@@ -67,7 +87,37 @@ export function readSpanSearchFilters(search: string): SpanSearchFilters {
 		minMs: params.get('minMs') ?? '',
 		maxMs: params.get('maxMs') ?? '',
 		traceId: params.get('trace') ?? '',
+		fieldFilters: readFieldFilters(params, SPAN_REPEATED_FIELDS),
 		attributes
+	};
+}
+
+export function spanFilterState(filters: SpanSearchFilters): FilterApply {
+	return {
+		search: filters.name,
+		fieldFilters: filters.fieldFilters,
+		attributes: filters.attributes,
+		values: {
+			service: filters.service,
+			serviceOp: filters.serviceOp ?? '',
+			kindOp: filters.kindOp ?? '',
+			statusOp: filters.statusOp ?? '',
+			traceIdOp: filters.traceIdOp ?? '',
+			kind: filters.kind,
+			status: filters.status,
+			minMs: filters.minMs,
+			maxMs: filters.maxMs,
+			traceId: filters.traceId
+		}
+	};
+}
+
+function spanOperators(filters: SpanSearchFilters) {
+	return {
+		serviceOp: filters.service ? filters.serviceOp : undefined,
+		kindOp: filters.kind ? filters.kindOp : undefined,
+		statusOp: filters.status ? filters.statusOp : undefined,
+		traceIdOp: filters.traceId ? filters.traceIdOp : undefined
 	};
 }
 
@@ -75,6 +125,7 @@ export function spanSearchUrlParams(
 	filters: SpanSearchFilters
 ): Record<string, string | string[] | undefined> {
 	return {
+		...spanOperators(filters),
 		name: filters.name || undefined,
 		service: filters.service || undefined,
 		kind: filters.kind || undefined,
@@ -82,6 +133,7 @@ export function spanSearchUrlParams(
 		minMs: filters.minMs.trim() || undefined,
 		maxMs: filters.maxMs.trim() || undefined,
 		trace: filters.traceId.trim() || undefined,
+		field: fieldFilterParams(filters.fieldFilters),
 		attr: filters.attributes.map(formatAttributeFilter)
 	};
 }
@@ -97,6 +149,7 @@ function durationNumber(text: string): number | undefined {
 
 export function spanSearchBody(filters: SpanSearchFilters) {
 	return {
+		...spanOperators(filters),
 		name: filters.name.trim(),
 		serviceName: filters.service,
 		traceId: filters.traceId.trim(),
@@ -104,6 +157,7 @@ export function spanSearchBody(filters: SpanSearchFilters) {
 		status: filters.status === '' ? undefined : Number(filters.status),
 		minDurationMs: durationNumber(filters.minMs),
 		maxDurationMs: durationNumber(filters.maxMs),
+		fieldFilters: fieldFilterBody(filters.fieldFilters, { service: 'serviceName' }),
 		attributeFilters: filters.attributes.map(({ key, value, exclude, contains, exists }) => ({
 			key,
 			value: exists ? '' : value,

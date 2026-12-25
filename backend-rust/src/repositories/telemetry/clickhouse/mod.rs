@@ -17,6 +17,8 @@ pub mod run_groups;
 pub mod runs;
 pub mod service_map;
 pub mod session_recording_reasons;
+pub mod slo_buckets;
+pub mod slo_counts;
 pub mod span_graph;
 pub mod spans;
 pub mod suggestions;

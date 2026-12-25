@@ -40,6 +40,8 @@ pub mod runs;
 pub mod scope;
 pub mod service_map;
 pub mod session_recording_reasons;
+pub mod slo_buckets;
+pub mod slo_counts;
 pub mod slow_endpoints;
 pub mod span_graph;
 pub mod span_scope;

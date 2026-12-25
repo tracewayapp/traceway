@@ -34,6 +34,7 @@ pub mod saved_filters;
 pub mod sdk_config;
 pub mod setup_plans;
 pub mod setup_tokens;
+pub mod slo_shards;
 pub mod slos;
 pub mod starred_dashboard_widgets;
 pub mod status_pages;

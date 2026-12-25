@@ -10,9 +10,10 @@ use crate::{
     models::{
         message::{Alert, Message, Severity},
         notification_rule::Rule,
+        slo::Slo,
     },
     repositories::transactional::slos,
-    slo::{self, Slo},
+    slo,
 };
 
 #[derive(Default, Deserialize)]

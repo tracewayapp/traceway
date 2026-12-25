@@ -94,6 +94,17 @@ pub fn belong_to(db: &Connection, org: i64, ids: &[i64]) -> Result<bool> {
     Ok(true)
 }
 
+/// The first of these checks that is not one of the project.
+pub fn missing(db: &Connection, project: &str, ids: &[i64]) -> Result<Option<i64>> {
+    let mut exists = db.prepare("SELECT 1 FROM synthetic_checks WHERE project_id=? AND id=?")?;
+    for id in ids {
+        if !exists.exists(params![project, id])? {
+            return Ok(Some(*id));
+        }
+    }
+    Ok(None)
+}
+
 /// The projects of an organization that have monitors, as ids and names.
 pub fn projects(db: &Connection, org: i64) -> Result<Vec<(String, String)>> {
     db.prepare(

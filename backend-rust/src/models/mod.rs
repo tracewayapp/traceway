@@ -37,6 +37,8 @@ pub mod saved_filter;
 pub mod sdk_config;
 pub mod service_map;
 pub mod setup;
+pub mod sli;
+pub mod slo;
 pub mod span;
 pub mod span_filter;
 pub mod status_page;

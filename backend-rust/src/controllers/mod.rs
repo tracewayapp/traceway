@@ -47,6 +47,7 @@ pub mod schedules;
 pub mod sdk_config;
 pub mod sessions;
 pub mod setup;
+pub mod slos;
 pub mod slow_endpoints;
 pub mod spans;
 pub mod sso;
@@ -78,7 +79,6 @@ use crate::{
         body, extract::ClientIp, method::wrong_method, observe, security_headers::security_headers,
     },
     services::mcp,
-    slo,
 };
 
 /// Every route of the server.
@@ -130,7 +130,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(sdk_config::routes())
         .merge(opamp::routes())
         .merge(sessions::routes())
-        .merge(slo::routes())
+        .merge(slos::routes())
         .merge(spans::routes())
         .merge(symbols::routes())
         .route("/health", get("OK"))

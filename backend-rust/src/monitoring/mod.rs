@@ -7,6 +7,7 @@ pub mod duck;
 mod exception;
 mod export;
 mod gauges;
+pub mod health;
 mod ingest;
 mod log;
 mod metrics;

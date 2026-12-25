@@ -8,7 +8,10 @@ use crate::{
     Connection, Row,
     error::{Result, internal},
     json::canonical,
-    models::dashboard::{Dashboard, Draft},
+    models::{
+        dashboard::{Dashboard, Draft},
+        server::AgentProject,
+    },
     time::display_date,
 };
 
@@ -178,4 +181,21 @@ pub fn place(db: &Connection, project: &str, id: i64, position: usize) -> Result
         params![position as i64, project, id],
     )?;
     Ok(())
+}
+
+/// The projects of an organization, and which dashboard each has for the OpenTelemetry agent.
+pub fn agent_projects(db: &Connection, organization: i64) -> rusqlite::Result<Vec<AgentProject>> {
+    let mut statement = db.prepare(
+        "SELECT p.id,p.name,(SELECT d.id FROM dashboards d JOIN project_dashboards a ON d.id=a.dashboard_id
+            WHERE a.project_id=p.id AND d.template_key='traceway-otel-agent' ORDER BY a.position,d.id LIMIT 1)
+        FROM projects p WHERE p.organization_id=? ORDER BY p.name",
+    )?;
+    let projects = statement.query_map([organization], |row| {
+        Ok(AgentProject {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            dashboard: row.get(2)?,
+        })
+    })?;
+    projects.collect()
 }

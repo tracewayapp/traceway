@@ -13,12 +13,12 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    enabled, ingest,
+    enabled, health, ingest,
     metrics::{gauge, gauge_of},
     pool::MAIN_POOL,
     runtime,
 };
-use crate::{app::App, controllers::overview, symbols, unwind};
+use crate::{app::App, symbols, unwind};
 
 const INTERVAL: Duration = Duration::from_secs(10);
 
@@ -88,7 +88,7 @@ impl Gauges {
         if tick.is_multiple_of(6) {
             self.clickhouse.report(app);
         }
-        let Ok(health) = overview::health_snapshot(app) else {
+        let Ok(health) = health::snapshot(app) else {
             return;
         };
         self.outbox(&health["outbox"]);

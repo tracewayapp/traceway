@@ -3,6 +3,7 @@
 
 pub mod agent_write_events;
 pub mod authorization_codes;
+pub mod backlog;
 pub mod check_incidents;
 pub mod check_runs;
 pub mod dashboard_templates;

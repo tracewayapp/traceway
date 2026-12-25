@@ -1,6 +1,13 @@
 package com.tracewayapp.traceway.symbolicator.sourcemap.js;
 
+import com.tracewayapp.traceway.config.Log;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.stream.IntStream;
 
 /**
  * Which function encloses each position of a bundle, as the positions where the answer changes. Lines and columns count
@@ -9,10 +16,8 @@ import java.util.Arrays;
 public final class FunctionScopes {
     private static final int FIELDS = 4;
     private static final int NO_NAME = -1;
-    /** Deeply nested code recurses deeply; only the pages touched are ever committed. */
-    private static final long STACK_BYTES = 512L << 20;
 
-    /** The scopes of a bundle that could not be parsed. */
+    /** The scopes of a bundle that could not be read. */
     public static final FunctionScopes NONE = new FunctionScopes(new int[0]);
 
     /** Line, column, name line and name column of each change; name line {@link #NO_NAME} outside every function. */
@@ -46,45 +51,35 @@ public final class FunctionScopes {
         return changes[i * FIELDS + 3];
     }
 
-    /** Parses a UTF-8 bundle; {@link #NONE} when it is not a script or module goja would accept. */
-    public static FunctionScopes parse(byte[] bundle) {
-        FunctionScopes[] result = {NONE};
-        Thread parser = new Thread(null, () -> result[0] = parseHere(bundle), "js-parser", STACK_BYTES);
-        parser.setDaemon(true);
-        parser.start();
-        boolean interrupted = false;
-        while (parser.isAlive()) {
-            try {
-                parser.join();
-            } catch (InterruptedException e) {
-                interrupted = true;
-            }
+    /** {@link #NONE} for a bundle that is no script or module, or not UTF-8. */
+    public static FunctionScopes read(byte[] bundle) {
+        if (!isUtf8(bundle)) {
+            return NONE;
         }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
-        }
-        return result[0];
-    }
-
-    private static FunctionScopes parseHere(byte[] bundle) {
         try {
-            return of(bundle, JsParser.parse(bundle));
-        } catch (JsSyntaxException notAScript) {
-            byte[] script = ModuleSyntax.blankOut(bundle);
-            if (script == null) {
-                return NONE;
-            }
-            try {
-                return of(script, JsParser.parse(script));
-            } catch (JsSyntaxException notAModule) {
-                return NONE;
-            }
+            FunctionRanges ranges = FunctionScanner.scan(bundle);
+            return ranges == null ? NONE : of(bundle, ranges);
+        } catch (RuntimeException e) {
+            // A bundle without function names must not cost the whole source map.
+            Log.error("source map: reading the functions of a bundle failed", e);
+            return NONE;
         }
     }
 
-    static FunctionScopes of(byte[] src, FunctionRanges ranges) {
+    private static boolean isUtf8(byte[] bundle) {
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder();
+        ByteBuffer in = ByteBuffer.wrap(bundle);
+        CharBuffer unused = CharBuffer.allocate(8192);
+        CoderResult result;
+        do {
+            result = decoder.decode(in, unused.clear(), true);
+        } while (result.isOverflow());
+        return !result.isError();
+    }
+
+    private static FunctionScopes of(byte[] src, FunctionRanges ranges) {
         Positions positions = Positions.of(src, ranges);
-        long[] events = events(positions, ranges);
+        long[] events = events(ranges);
         int[] changes = new int[64 * FIELDS];
         int size = 0;
         int[] open = new int[16];
@@ -93,17 +88,18 @@ public final class FunctionScopes {
         for (int i = 0; i < events.length; ) {
             int at = (int) (events[i] >>> 32);
             for (; i < events.length && (int) (events[i] >>> 32) == at; i++) {
-                int range = ranges.count() - 1 - ((int) events[i] & Integer.MAX_VALUE);
-                if ((int) events[i] < 0) {
+                boolean isStart = (int) events[i] < 0;
+                int range = (int) events[i] & Integer.MAX_VALUE;
+                if (isStart) {
                     if (depth == open.length) {
                         open = Arrays.copyOf(open, depth * 2);
                     }
                     open[depth++] = range;
                 } else {
-                    depth = close(open, depth, range);
+                    depth = close(open, depth, ranges.count() - 1 - range);
                 }
             }
-            int name = depth == 0 ? NO_NAME : positions.clamp(ranges.name(open[depth - 1]));
+            int name = depth == 0 ? NO_NAME : ranges.name(open[depth - 1]);
             if (size == 0 || name != lastName) {
                 if (size + FIELDS > changes.length) {
                     changes = Arrays.copyOf(changes, changes.length * 2);
@@ -120,19 +116,17 @@ public final class FunctionScopes {
     }
 
     /**
-     * The start and end of every range in source order, ends first. The upper half of an event is the offset, the sign
-     * of the lower half marks a start, the rest is the range counted from the end, so an outer range opens first.
+     * The start and end of every range in source order, ends first. The upper half of an event is the offset, the sign of the
+     * lower half marks a start, the rest is the range. At an end it counts from the last range, so of functions that end
+     * together the innermost, which is on top of the stack, ends first.
      */
-    private static long[] events(Positions positions, FunctionRanges ranges) {
+    private static long[] events(FunctionRanges ranges) {
         long[] events = new long[ranges.count() * 2];
         int size = 0;
         for (int i = 0; i < ranges.count(); i++) {
-            int start = positions.clamp(ranges.start(i));
-            int end = positions.clamp(ranges.end(i));
-            if (start < end) {
-                long range = ranges.count() - 1 - i;
-                events[size++] = (long) start << 32 | 0x80000000L | range;
-                events[size++] = (long) end << 32 | range;
+            if (ranges.start(i) < ranges.end(i)) {
+                events[size++] = (long) ranges.start(i) << 32 | 0x80000000L | i;
+                events[size++] = (long) ranges.end(i) << 32 | ranges.count() - 1 - i;
             }
         }
         events = Arrays.copyOf(events, size);
@@ -150,25 +144,8 @@ public final class FunctionScopes {
         return depth;
     }
 
-    /** Lines and columns of the offsets the ranges use. */
-    private static final class Positions {
-        private final int[] offsets;
-        private final int[] lines;
-        private final int[] columns;
-        private final int limit;
-
-        private Positions(int[] offsets, int[] lines, int[] columns, int limit) {
-            this.offsets = offsets;
-            this.lines = lines;
-            this.columns = columns;
-            this.limit = limit;
-        }
-
-        /** goja gives some offsets inside a character; from the first one on, Go places every offset at the end. */
-        int clamp(int offset) {
-            return Math.min(offset, limit) == limit ? offsets[offsets.length - 1] : offset;
-        }
-
+    /** Lines and columns of the offsets the ranges use, which are sorted. */
+    private record Positions(int[] offsets, int[] lines, int[] columns) {
         int line(int offset) {
             return lines[Arrays.binarySearch(offsets, offset)];
         }
@@ -178,19 +155,8 @@ public final class FunctionScopes {
         }
 
         static Positions of(byte[] src, FunctionRanges ranges) {
-            int[] offsets = new int[ranges.count() * 3 + 1];
-            int size = 0;
-            int limit = src.length;
-            for (int i = 0; i < ranges.count(); i++) {
-                for (int offset : new int[] {ranges.start(i), ranges.end(i), ranges.name(i)}) {
-                    offsets[size++] = Math.min(offset, src.length);
-                    if (offset < limit && (src[offset] & 0xC0) == 0x80) {
-                        limit = offset;
-                    }
-                }
-            }
-            offsets[size] = src.length;
-            offsets = Arrays.stream(offsets).sorted().distinct().toArray();
+            int[] offsets = IntStream.range(0, ranges.count())
+                    .flatMap(i -> IntStream.of(ranges.start(i), ranges.end(i), ranges.name(i))).sorted().distinct().toArray();
             int[] lines = new int[offsets.length];
             int[] columns = new int[offsets.length];
             int line = 0;
@@ -209,7 +175,7 @@ public final class FunctionScopes {
                     }
                 }
             }
-            return new Positions(offsets, lines, columns, limit);
+            return new Positions(offsets, lines, columns);
         }
     }
 }

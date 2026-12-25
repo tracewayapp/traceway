@@ -30,7 +30,7 @@ public final class SourceMapArtifact {
     /** @param bundle the generated file, empty when it was not uploaded; then no function names are known */
     public static byte[] build(byte[] sourceMap, byte[] bundle) throws SourceMapException {
         SourceMap map = SourceMap.parse(sourceMap);
-        FunctionScopes scopes = bundle.length == 0 ? FunctionScopes.NONE : FunctionScopes.parse(bundle);
+        FunctionScopes scopes = bundle.length == 0 ? FunctionScopes.NONE : FunctionScopes.read(bundle);
         Tokens tokens = map.tokens();
         FlatWriter.Strings files = new FlatWriter.Strings();
         FlatWriter.Strings functions = new FlatWriter.Strings();

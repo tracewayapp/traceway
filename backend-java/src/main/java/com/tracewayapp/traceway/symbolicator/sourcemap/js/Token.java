@@ -1,79 +1,100 @@
 package com.tracewayapp.traceway.symbolicator.sourcemap.js;
 
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
-
 /**
- * JavaScript tokens in the order goja declares them: everything from {@link #IDENTIFIER} on may follow a dot, and
- * everything after {@link #ESCAPED_RESERVED_WORD} may also name a binding.
+ * What the scan has to know of the token it just read to tell what the next one means.
+ *
+ * @param scope     the function whose parameters end here, {@link FunctionRanges#NONE} for any other token
+ * @param statement whether a statement ends with this {@code }}, or with the body that follows these parameters
  */
-enum Token {
-    ILLEGAL, EOF, STRING, NUMBER,
-
-    PLUS, MINUS, MULTIPLY, EXPONENT, SLASH, REMAINDER,
-    AND, OR, EXCLUSIVE_OR, SHIFT_LEFT, SHIFT_RIGHT, UNSIGNED_SHIFT_RIGHT,
-
-    /** Every compound assignment but {@code /=}, which can also open a regular expression. */
-    COMPOUND_ASSIGN, QUOTIENT_ASSIGN,
-
-    LOGICAL_AND, LOGICAL_OR, COALESCE, INCREMENT, DECREMENT,
-    EQUAL, STRICT_EQUAL, LESS, GREATER, ASSIGN, NOT, BITWISE_NOT,
-    NOT_EQUAL, STRICT_NOT_EQUAL, LESS_OR_EQUAL, GREATER_OR_EQUAL,
-
-    LEFT_PARENTHESIS, LEFT_BRACKET, LEFT_BRACE, COMMA, PERIOD,
-    RIGHT_PARENTHESIS, RIGHT_BRACKET, RIGHT_BRACE, SEMICOLON, COLON,
-    QUESTION_MARK, QUESTION_DOT, ARROW, ELLIPSIS, BACKTICK,
-
-    PRIVATE_IDENTIFIER,
-
-    IDENTIFIER,
-    /** {@code enum}, {@code export} and {@code import}. */
-    KEYWORD,
-    BOOLEAN, NULL,
-    IF, IN, DO, VAR, FOR, NEW, TRY, THIS, ELSE, CASE, VOID, WITH,
-    CONST, WHILE, BREAK, CATCH, THROW, CLASS, SUPER,
-    RETURN, TYPEOF, DELETE, SWITCH, DEFAULT, FINALLY, EXTENDS,
-    FUNCTION, CONTINUE, DEBUGGER, INSTANCEOF,
-
-    ESCAPED_RESERVED_WORD,
-
-    LET, STATIC, ASYNC, AWAIT, YIELD;
-
-    private static final int LONGEST_KEYWORD = "instanceof".length();
-    private static final Map<String, Token> KEYWORDS = keywords();
-
-    private static Map<String, Token> keywords() {
-        Map<String, Token> words = new HashMap<>();
-        for (Token token : values()) {
-            if (token.ordinal() >= IF.ordinal() && token != ESCAPED_RESERVED_WORD) {
-                words.put(token.name().toLowerCase(Locale.ROOT), token);
-            }
-        }
-        words.put("true", BOOLEAN);
-        words.put("false", BOOLEAN);
-        words.put("null", NULL);
-        words.put("enum", KEYWORD);
-        words.put("export", KEYWORD);
-        words.put("import", KEYWORD);
-        return Map.copyOf(words);
+record Token(Kind kind, int scope, boolean statement) {
+    enum Kind {
+        START,
+        WORD,
+        /** A word that wants an expression after it: {@code return}, {@code typeof}, {@code case}. */
+        OPERATOR,
+        /** {@code else}, {@code do}, {@code try}, {@code finally}, {@code export}: a statement follows. */
+        CLAUSE,
+        DEFAULT,
+        /** {@code if}, {@code for}, {@code while}, {@code with}, {@code switch}, {@code catch}: a parenthesis follows. */
+        CONTROL,
+        VALUE,
+        ARROW,
+        DOT,
+        /** The {@code :} of a label or a {@code case}. */
+        LABEL,
+        /** The <code>{</code> of statements, or {@code ;}. */
+        BREAK,
+        /** {@code ]}, or a {@code ++} or {@code --} behind its operand. */
+        SUFFIX,
+        PUNCTUATION,
+        CLOSE,
+        /** The {@code )} after the head of an {@code if} or a loop. */
+        CLOSE_CONTROL,
+        CLOSE_PARAMETERS,
+        CLOSE_BRACE
     }
 
-    static boolean mayBeKeyword(int length) {
-        return length > 1 && length <= LONGEST_KEYWORD;
+    static final Token START = of(Kind.START);
+    static final Token WORD = of(Kind.WORD);
+    static final Token OPERATOR = of(Kind.OPERATOR);
+    static final Token CLAUSE = of(Kind.CLAUSE);
+    static final Token DEFAULT = of(Kind.DEFAULT);
+    static final Token CONTROL = of(Kind.CONTROL);
+    static final Token VALUE = of(Kind.VALUE);
+    static final Token ARROW = of(Kind.ARROW);
+    static final Token DOT = of(Kind.DOT);
+    static final Token LABEL = of(Kind.LABEL);
+    static final Token BREAK = of(Kind.BREAK);
+    static final Token SUFFIX = of(Kind.SUFFIX);
+    static final Token PUNCTUATION = of(Kind.PUNCTUATION);
+    static final Token CLOSE = of(Kind.CLOSE);
+    static final Token CLOSE_CONTROL = of(Kind.CLOSE_CONTROL);
+    private static final Token END_OF_STATEMENT = new Token(Kind.CLOSE_BRACE, FunctionRanges.NONE, true);
+    private static final Token END_OF_EXPRESSION = new Token(Kind.CLOSE_BRACE, FunctionRanges.NONE, false);
+
+    private static Token of(Kind kind) {
+        return new Token(kind, FunctionRanges.NONE, false);
     }
 
-    /** The keyword's token, or null. */
-    static Token keyword(String word) {
-        return KEYWORDS.get(word);
+    static Token closeParameters(int scope, boolean statement) {
+        return new Token(Kind.CLOSE_PARAMETERS, scope, statement);
     }
 
-    /** Whether it is a valid property name after a dot. */
-    boolean isName() {
-        return ordinal() >= IDENTIFIER.ordinal();
+    static Token closeBrace(boolean statement) {
+        return statement ? END_OF_STATEMENT : END_OF_EXPRESSION;
     }
 
-    boolean isUnreserved() {
-        return ordinal() > ESCAPED_RESERVED_WORD.ordinal();
+    /** Whether an expression can end here, so that a new line may end the statement. */
+    boolean endsExpression() {
+        return switch (kind) {
+            case WORD, VALUE, SUFFIX, CLOSE, CLOSE_CONTROL, CLOSE_PARAMETERS, CLOSE_BRACE -> true;
+            default -> false;
+        };
+    }
+
+    /** Whether a statement begins with whatever follows, given that statements stand here. */
+    boolean statementFollows() {
+        return switch (kind) {
+            case START, CLAUSE, DEFAULT, LABEL, BREAK, CLOSE_CONTROL, CLOSE_BRACE -> true;
+            default -> false;
+        };
+    }
+
+    /** Whether a {@code /} begins a regular expression; otherwise it divides. */
+    boolean regexFollows() {
+        return switch (kind) {
+            case WORD, VALUE, DOT, SUFFIX, CLOSE, CLOSE_PARAMETERS -> false;
+            case CLOSE_BRACE -> statement;
+            default -> true;
+        };
+    }
+
+    /** Whether a <code>{</code> that belongs to no function or class opens statements; otherwise it opens an object. */
+    boolean blockFollows(boolean newline) {
+        return switch (kind) {
+            case START, CLAUSE, CONTROL, LABEL, BREAK, CLOSE, CLOSE_CONTROL, CLOSE_PARAMETERS, CLOSE_BRACE -> true;
+            case WORD, VALUE -> newline;
+            default -> false;
+        };
     }
 }

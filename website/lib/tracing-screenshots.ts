@@ -2,8 +2,8 @@ export const tracingScreenshots = [
   {
     label: "Search spans",
     src: "/images/tracing/span-explorer.png",
-    width: 2528,
-    height: 1640,
+    width: 2880,
+    height: 1888,
     alt: "Span explorer filtered to SELECT orders on PostgreSQL, with a saved filter applied and P50, P95 and P99 duration lines that step up after a deploy, above the matching spans",
     title: "Start with the operation that needs attention.",
     description: "Filter by service, name, kind, status, duration, trace ID or any attribute: equals, contains, their negations, or whether a key exists. The chart above the results draws P50, P95 and P99 of every matching span, so a regression shows up as a step. Save the search for your team in one click.",
@@ -11,8 +11,8 @@ export const tracingScreenshots = [
   {
     label: "Chart latency",
     src: "/images/tracing/span-latency.png",
-    width: 2528,
-    height: 1640,
+    width: 2880,
+    height: 1888,
     alt: "The duration distribution of GET product spans on a log scale: a tall hump of cache hits near 1.5 milliseconds and a second hump of cache misses near 40 milliseconds, with P50, P95 and P99 marked",
     title: "See the two kinds of request hiding in one average.",
     description: "Switch the chart to Distribution and durations spread over a log scale. Cache hits and misses separate into two humps, and P50, P95 and P99 are marked. Chart any numeric attribute the same way, such as rows returned or payload size.",
@@ -20,8 +20,8 @@ export const tracingScreenshots = [
   {
     label: "Follow the trace",
     src: "/images/tracing/trace-waterfall.png",
-    width: 2528,
-    height: 1640,
+    width: 2880,
+    height: 1888,
     alt: "A checkout trace with 13 spans across four services in two projects, including PostgreSQL, Redis, a payment call that failed after 950 ms and a Kafka worker",
     title: "One checkout crosses four services, and the waterfall shows each step.",
     description: "The gateway, checkout API, inventory service and worker share one trace ID. The waterfall shows their parent-child relationships and the payment call that took 950 ms.",
@@ -29,8 +29,8 @@ export const tracingScreenshots = [
   {
     label: "Inspect a span",
     src: "/images/tracing/span-attributes.png",
-    width: 2528,
-    height: 1640,
+    width: 2880,
+    height: 1888,
     alt: "SELECT orders span details open beside the checkout waterfall, with the filter menu of its db.response.returned_rows attribute: equals, not equals, contains, not contains, key exists, key does not exist and Chart values",
     title: "Go from one span to every span like it.",
     description: "Select a span to inspect its service, kind, status, instrumentation scope and attributes. Any attribute opens the span explorer filtered on it, and a numeric one can be charted across the same operation.",

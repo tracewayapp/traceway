@@ -46,7 +46,7 @@ export default function MetricsPage() {
           <FeatureRow
             title={<>Page speed <em>as your visitors see it</em></>}
             description="Server metrics cannot tell you that a page took five seconds to appear on a phone. Browser projects get a ready-made Web Performance dashboard that shows how fast pages load and react for real visitors, split by page, release and device. From a slow number you can open the visits behind it, or set a target for it."
-            image={{ src: "/images/rum-dashboard.png", alt: "Frontend Web Performance dashboard with controlled-demo browser telemetry" }}
+            image={{ src: "/images/rum-dashboard.png", alt: "Frontend Web Performance dashboard with controlled-demo browser telemetry", width: 2880, height: 1888 }}
             cta={<Link href="/product/rum" className="btn btn-ghost">Explore Real User Monitoring <ArrowRight className="h-4 w-4" /></Link>}
           />
         </section>
@@ -65,7 +65,7 @@ export default function MetricsPage() {
               "Dimensional tags become facet filters",
               "No per-metric billing",
             ]}
-            image={{ src: "/images/metrics-application-dashboard.png", alt: "Application metrics dashboard" }}
+            image={{ src: "/images/metrics-application-dashboard.png", alt: "Application metrics dashboard", width: 2880, height: 1888 }}
           />
         </section>
 
@@ -86,7 +86,7 @@ export default function MetricsPage() {
               "Runs alongside your apps, no code changes",
               "Also tails any log files you point it at (opt-in)",
             ]}
-            image={{ src: "/images/metrics-server-runtime.png", alt: "Server metrics dashboard" }}
+            image={{ src: "/images/metrics-server-runtime.png", alt: "Server metrics dashboard", width: 2880, height: 1888 }}
           />
         </section>
 
@@ -106,7 +106,7 @@ export default function MetricsPage() {
               "Import existing Grafana dashboards with their queries",
               "Search and add anything with ⌘K",
             ]}
-            image={{ src: "/images/metrics-dashboards.png", alt: "Traceway dashboards" }}
+            image={{ src: "/images/metrics-dashboards.png", alt: "Traceway dashboards", width: 2880, height: 1888 }}
           />
         </section>
       </div>

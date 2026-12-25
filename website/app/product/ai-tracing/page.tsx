@@ -42,7 +42,7 @@ export default function AiTracingPage() {
               src="/images/ai-tracing/agent-trace.webp"
               alt="The trace of one support_agent run: input and output guardrails, three claude-sonnet-5-5 calls, the load_skill, search_help_center and execute_code tools with an embedding, a vector search and a rerank under them, and a failed GET 500 inside get_invoice"
               width={1600}
-              height={800}
+              height={1049}
               sizes="(min-width: 1280px) 1184px, 100vw"
               priority
               fetchPriority="high"
@@ -90,7 +90,7 @@ export default function AiTracingPage() {
               "Each agent under its own name",
               "Raw JSON one click away",
             ]}
-            image={{ src: "/images/ai-conversation-detail.png", alt: "Conversation replay with tool calls" }}
+            image={{ src: "/images/ai-conversation-detail.png", alt: "Conversation replay with tool calls", width: 2880, height: 1888 }}
           />
         </section>
 
@@ -109,7 +109,7 @@ export default function AiTracingPage() {
               "Filter by user, model or tool",
               "Outliers above P95 highlighted",
             ]}
-            image={{ src: "/images/ai-conversations.png", alt: "AI conversations analytics" }}
+            image={{ src: "/images/ai-conversations.png", alt: "AI conversations analytics", width: 2880, height: 1888 }}
           />
         </section>
 
@@ -129,7 +129,7 @@ export default function AiTracingPage() {
               "Filter to flagged conversations",
               "Alerts on flagged content and cost",
             ]}
-            image={{ src: "/images/ai-flagged-terms.png", alt: "Flagged term configuration" }}
+            image={{ src: "/images/ai-flagged-terms.png", alt: "Flagged term configuration", width: 2880, height: 1888 }}
           />
         </section>
 

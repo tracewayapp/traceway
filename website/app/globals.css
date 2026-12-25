@@ -2560,7 +2560,7 @@ html:not(.holiday-season) .holiday {
   display: block;
   width: 100%;
   height: auto;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 1440 / 944;
   object-fit: cover;
   object-position: top left;
   border-radius: 9px;

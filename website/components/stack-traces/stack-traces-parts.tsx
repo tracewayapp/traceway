@@ -15,7 +15,7 @@ export const STACK_IMG = {
     src: "/images/stack-traces/stack-traces-storefront-issues.webp",
     alt: "Issues of the Shoply Storefront project: two TypeErrors and three failed requests, each with its trend, event count and last seen time",
     width: 2880,
-    height: 1800,
+    height: 1888,
   },
   orgIssues: {
     src: "/images/stack-traces/stack-traces-organization-issues.webp",
@@ -27,7 +27,7 @@ export const STACK_IMG = {
     src: "/images/stack-traces/stack-traces-issue-detail.webp",
     alt: "The issue TypeError: Cannot read properties of null (reading 'percent') with its exception hash, its stack trace mapped to CheckoutPage.jsx and its session",
     width: 2880,
-    height: 1800,
+    height: 1888,
   },
   everyPlatform: {
     src: "/images/stack-traces/stack-traces-every-platform.webp",
@@ -57,18 +57,17 @@ export const STACK_IMG = {
 
 // CSS crops of the light windows, cut to the part that proves the section.
 export const STACK_CROP = {
-  // The storefront's issue list without the empty space under it.
-  storefrontTop: { ...STACK_IMG.storefrontIssues, box: { x: 0, y: 0, w: 2880, h: 1300 } },
+  storefrontTop: { ...STACK_IMG.storefrontIssues, box: { x: 0, y: 0, w: 2880, h: 1888 } },
   // The organization issue table: Shoply API (Go) and Shoply Storefront (browser) rows mixed.
   orgTable: {
     ...STACK_IMG.orgIssues,
     alt: "Organization issues: Go errors from Shoply API and failed requests from Shoply Storefront in one list, each with its project, trend and event count",
-    box: { x: 546, y: 466, w: 2284, h: 966 },
+    box: { x: 546, y: 398, w: 2284, h: 966 },
   },
   // The issue page down to its stack trace card: title, exception hash, occurrences, mapped frame.
   grouping: {
     ...STACK_IMG.issueDetail,
-    alt: "TypeError: Cannot read properties of null (reading 'percent') with its exception hash d5c93f70f2660051, 139 occurrences and its frame in CheckoutPage.jsx at line 10:40",
+    alt: "TypeError: Cannot read properties of null (reading 'percent') with its exception hash d5c93f70f2660051, 141 occurrences and its frame in CheckoutPage.jsx at line 10:40",
     box: { x: 528, y: 28, w: 2320, h: 800 },
   },
 } satisfies Record<string, CropSpec>;

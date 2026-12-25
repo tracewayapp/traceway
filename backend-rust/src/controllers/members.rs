@@ -14,7 +14,6 @@ use uuid::Uuid;
 use crate::{
     Connection,
     app::App,
-    controllers::invitations::Invitation,
     error::{Result, err, invalid, validation},
     middleware::{
         auth::Identity,
@@ -27,7 +26,8 @@ use crate::{
         page::{Page, Paginated},
     },
     repositories::transactional::{
-        agent_write_events, oncall_schedules, organizations, project_user_roles, projects,
+        agent_write_events, invitations, oncall_schedules, organizations, project_user_roles,
+        projects,
     },
     time::now,
 };
@@ -84,7 +84,7 @@ fn settings(
             "createdAt": organization.created_at,
         },
         "members": organizations::members(&db, id)?,
-        "invitations": Invitation::pending(&db, id)?,
+        "invitations": invitations::pending(&db, id)?,
         "userRole": organizations::role(&db, id, user.id)?,
         "agentWriteEnabled": organization.agent_write_enabled,
     })))
@@ -268,7 +268,7 @@ fn update_project_role(
     };
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    if !projects::belongs_to(&tx, &project, organization)? {
+    if !projects::is_of(&tx, &project, organization)? {
         return Err(err(404, "Project not found in this organization"));
     }
     let current = member(&tx, organization, target)?;

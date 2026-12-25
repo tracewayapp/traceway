@@ -29,11 +29,10 @@ use crate::{
     app::App,
     backfill, client_metrics,
     config::dotenv,
-    controllers::{self, sso},
-    ext, ingest,
+    controllers, ext, ingest,
     middleware::{admission::Admission, origin, proxies::Proxies},
     monitoring, moveover, notifications, recordings, retention, sdk,
-    services::{mcp, token_usage},
+    services::{mcp, sso::provider, token_usage},
     slo, storage, symbols, synthetics, unwind,
 };
 #[cfg(not(feature = "pgch"))]
@@ -137,7 +136,7 @@ async fn serve(
         client_logs: Mutex::default(),
         client_slots: Admission::client_metrics(),
         progress,
-        providers: monitoring::blocking(sso::providers).await?,
+        providers: monitoring::blocking(provider::providers).await?,
         health: Default::default(),
         slo_publish: Mutex::default(),
         slo_wake,

@@ -18,16 +18,14 @@ use uuid::Uuid;
 use crate::{
     Connection,
     app::App,
-    controllers::{
-        members::OrgRole,
-        oauth::{self, Grant, TokenSet},
-    },
+    controllers::oauth::{self, Grant, TokenSet},
     error::{Error, Result, err},
     middleware::{
-        auth::{self, Identity, Scope},
+        auth::{self, Identity},
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body, Query, Raw},
     },
+    models::{credential::Scope, organization::OrgRole},
     time::{date, display_date, stamp},
 };
 

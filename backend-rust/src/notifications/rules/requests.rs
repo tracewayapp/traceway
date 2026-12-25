@@ -5,7 +5,6 @@ use serde::Deserialize;
 use super::{Window, critical_if, endpoints_page};
 use crate::{
     app::App,
-    controllers::groups,
     db::telemetry::{self, params_from_iter},
     error::Result,
     models::{
@@ -39,7 +38,7 @@ pub fn percentile(
     Ok(db.query_row(
         &format!(
             "SELECT {} FROM {rows}",
-            groups::quantile("duration/1e6", quantile)
+            telemetry::quantile("duration/1e6", quantile)
         ),
         params_from_iter(values),
         |row| row.get(0),
@@ -97,7 +96,7 @@ impl Requests {
 
     /// `None` when there are too few to judge.
     fn count(&self, app: &App, least: i64) -> Result<Option<Counts>> {
-        let tally = |test: &str| format!("coalesce({},0)", groups::tally(test));
+        let tally = |test: &str| format!("coalesce({},0)", telemetry::tally(test));
         let counts = app.view(None)?.query_row(
             &format!(
                 "SELECT count(*),{},{},{} FROM {}",

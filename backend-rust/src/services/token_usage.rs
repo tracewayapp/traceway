@@ -6,9 +6,11 @@ use std::sync::{
 };
 
 use chrono::{DateTime, TimeDelta, Utc};
-use rusqlite::params;
 
-use crate::{app::App, error::Result, monitoring, time::stamp, unwind};
+use crate::{
+    app::App, error::Result, monitoring, repositories::transactional::personal_access_tokens,
+    time::stamp, unwind,
+};
 
 static TOUCHES: OnceLock<SyncSender<(String, DateTime<Utc>)>> = OnceLock::new();
 
@@ -29,10 +31,7 @@ pub fn start_touches(app: &Arc<App>) {
 }
 
 fn record(app: &App, id: &str, at: DateTime<Utc>) -> Result<()> {
-    app.db()?.execute(
-        "UPDATE personal_access_tokens SET last_used_at=? WHERE id=?",
-        params![stamp(at), id],
-    )?;
+    personal_access_tokens::set_last_used(&*app.db()?, id, &stamp(at))?;
     Ok(())
 }
 

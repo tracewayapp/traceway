@@ -1,0 +1,187 @@
+//! Projects and who sees them.
+
+use rusqlite::{OptionalExtension, Result, params};
+use serde_json::Value;
+
+use crate::{
+    Connection, Row,
+    models::{
+        organization::{OrgRole, effective},
+        project::{Details, Project},
+    },
+    time::display_date,
+};
+
+/// The projects a user (the first parameter) sees, with what decides their role in each.
+const MEMBERSHIP: &str = "FROM projects p
+    JOIN organization_users m ON m.organization_id=p.organization_id
+    LEFT JOIN project_user_roles r ON r.user_id=m.user_id AND r.project_id=p.id
+    WHERE m.user_id=?";
+
+/// The project as `user` may use it, if they see it.
+pub fn seen_by(db: &Connection, user: i64, id: String) -> Result<Option<Project>> {
+    db.query_row(
+        &format!("SELECT p.organization_id,m.role,r.role {MEMBERSHIP} AND p.id=?"),
+        params![user, id],
+        |row| {
+            Ok((
+                row.get(0)?,
+                effective(row.get(1)?, row.get(2)?) == OrgRole::Readonly,
+            ))
+        },
+    )
+    .optional()
+    .map(|found| found.map(|(org, readonly)| Project { id, org, readonly }))
+}
+
+/// The organization of a project, the role of `user` there and the one they have in the project
+/// instead, by name.
+pub fn roles(
+    db: &Connection,
+    id: &str,
+    user: i64,
+) -> Result<Option<(i64, String, Option<String>)>> {
+    db.query_row(
+        "SELECT p.organization_id, m.role, r.role \
+                 FROM projects p \
+                 JOIN organization_users m ON m.organization_id = p.organization_id AND m.user_id = ? \
+                 LEFT JOIN project_user_roles r ON r.project_id = p.id AND r.user_id = m.user_id \
+                 WHERE p.id = ?",
+        params![user, id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()
+}
+
+/// The projects `user` sees. Their SDKs send to `backend_url`.
+pub fn list(db: &Connection, user: i64, backend_url: &str) -> Result<Vec<Details>> {
+    db.prepare_cached(&format!("{} ORDER BY p.created_at", select()))?
+        .query_map([user], |row| read(row, backend_url))?
+        .collect()
+}
+
+pub fn find(
+    db: &Connection,
+    user: i64,
+    project: &str,
+    backend_url: &str,
+) -> Result<Option<Details>> {
+    db.query_row(
+        &format!("{} AND p.id=?", select()),
+        params![user, project],
+        |row| read(row, backend_url),
+    )
+    .optional()
+}
+
+fn select() -> String {
+    format!("SELECT p.*,m.role AS membership,r.role AS override_role {MEMBERSHIP}")
+}
+
+fn read(row: &Row, backend_url: &str) -> Result<Details> {
+    let list = |column: &str| {
+        let stored: Value = row.get(column)?;
+        Ok::<Vec<String>, rusqlite::Error>(serde_json::from_value(stored).unwrap_or_default())
+    };
+    let role = effective(row.get("membership")?, row.get("override_role")?);
+    let (token, source_map_token) = if role == OrgRole::Readonly {
+        ("read-only-hidden-token".into(), None)
+    } else {
+        (row.get("token")?, row.get("source_map_token")?)
+    };
+    Ok(Details {
+        id: row.get("id")?,
+        name: row.get("name")?,
+        token,
+        framework: row.get("framework")?,
+        organization_id: row.get("organization_id")?,
+        created_at: display_date(row.get("created_at")?),
+        source_map_token,
+        drop_healthy_healthchecks: row.get("drop_healthy_healthchecks")?,
+        healthcheck_paths: list("healthcheck_paths")?,
+        profile_label_allowlist: list("profile_label_allowlist")?,
+        ai_flagged_terms: list("ai_flagged_terms")?,
+        ai_flagged_languages: list("ai_flagged_languages")?,
+        backend_url: backend_url.into(),
+        role,
+    })
+}
+
+pub fn belongs_to(db: &Connection, id: &str, organization: i64) -> Result<bool> {
+    db.prepare_cached("SELECT 1 FROM projects WHERE id=? AND organization_id=?")?
+        .exists(params![id, organization])
+}
+
+/// The ids and names of the projects of an organization, by name.
+pub fn names(db: &Connection, organization: i64) -> Result<Vec<(String, String)>> {
+    db.prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY name")?
+        .query_map([organization], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+/// `names`, the oldest project first.
+pub fn names_by_age(db: &Connection, organization: i64) -> Result<Vec<(String, String)>> {
+    db.prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY created_at")?
+        .query_map([organization], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+/// The ids and names of every project of every organization `user` is in.
+pub fn names_for_user(db: &Connection, user: i64) -> Result<Vec<(String, String)>> {
+    db.prepare(
+        "SELECT p.id,p.name FROM projects p
+            JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?",
+    )?
+    .query_map([user], |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect()
+}
+
+pub fn ids(db: &Connection, organization: i64) -> Result<Vec<String>> {
+    db.prepare("SELECT id FROM projects WHERE organization_id=?")?
+        .query_map([organization], |row| row.get(0))?
+        .collect()
+}
+
+/// The `most` oldest projects of an organization, and one more when there are others.
+pub fn oldest_ids(db: &Connection, organization: i64, most: usize) -> Result<Vec<String>> {
+    db.prepare(&format!(
+        "SELECT id FROM projects WHERE organization_id=? ORDER BY created_at LIMIT {}",
+        most + 1
+    ))?
+    .query_map([organization], |row| row.get(0))?
+    .collect()
+}
+
+pub fn framework(db: &Connection, id: &str) -> Result<String> {
+    db.query_row("SELECT framework FROM projects WHERE id=?", [id], |row| {
+        row.get(0)
+    })
+}
+
+pub fn name_and_framework(db: &Connection, id: &str) -> Result<(String, String)> {
+    db.query_row(
+        "SELECT name,framework FROM projects WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
+/// Whether the project belongs to the organization.
+pub fn is_of(db: &Connection, id: &str, organization: i64) -> Result<bool> {
+    db.prepare("SELECT 1 FROM projects WHERE id=? AND organization_id=?")?
+        .exists(params![id, organization])
+}
+
+/// The role of a user in one project, which can differ from the one in its organization.
+pub fn role(db: &Connection, id: &str, user: i64) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT CASE WHEN m.role IN ('owner','admin') THEN m.role
+                ELSE COALESCE(r.role,m.role) END
+            FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id
+            LEFT JOIN project_user_roles r ON r.project_id=p.id AND r.user_id=m.user_id
+            WHERE p.id=? AND m.user_id=?",
+        params![id, user],
+        |row| row.get(0),
+    )
+    .optional()
+}

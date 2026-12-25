@@ -2,8 +2,6 @@
 
 mod chart;
 mod distributed;
-mod filter;
-pub mod graph;
 mod stats;
 
 use std::{collections::HashSet, sync::Arc};
@@ -24,7 +22,6 @@ use crate::{
     controllers::{
         ai,
         filters::{Listing, Source, Suggest},
-        groups::{Kind, Scope},
     },
     db::telemetry::{self, params_from_iter},
     error::{Result, err, validation},
@@ -33,16 +30,17 @@ use crate::{
         extract::{Body, Query, Raw, json},
     },
     models::{
+        attribute_filter::AttributeFilter,
         page::{Page, Paginated},
         project::Project,
+        run::Kind,
+        span::Graph,
     },
     monitoring,
+    repositories::telemetry::{attributes, scope::Scope, span_graph::Graphs, spans::Lookup},
     time::{date, display_date, stamp},
 };
-use graph::{Graph, Graphs, Lookup};
 use stats::Stats;
-
-pub use filter::{Filter, any_value};
 
 const METHODS: [&str; 9] = [
     "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH",
@@ -114,7 +112,7 @@ struct List {
     #[serde(default)]
     search: String,
     #[serde(default)]
-    attribute_filters: Vec<Filter>,
+    attribute_filters: Vec<AttributeFilter>,
     pagination: Page,
     /// Only for the requests of one endpoint.
     suggest: Option<Suggest>,
@@ -343,11 +341,11 @@ impl List {
         scope.and(&format!("{}=?", kind.column()), [name.into()]);
         let search = self.search.trim();
         if !search.is_empty() {
-            scope.and(&any_value(ATTRIBUTES), [search.into()]);
+            scope.and(&attributes::any_value(ATTRIBUTES), [search.into()]);
         }
         for filter in &self.attribute_filters {
             if !filter.key.is_empty() {
-                let (test, args) = filter.test(ATTRIBUTES);
+                let (test, args) = attributes::test(filter, ATTRIBUTES);
                 scope.and(&test, args);
             }
         }

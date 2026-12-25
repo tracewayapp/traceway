@@ -25,12 +25,12 @@ use crate::{
     error::{Result, err},
     ext, ingest,
     json::canonical,
-    middleware::cors::{any_origin, cross_origin},
     middleware::{
         body::{self, Pace},
+        cors::{any_origin, cross_origin},
         extract::{self, bearer},
-        scope::blocking,
     },
+    scope::blocking,
 };
 
 #[derive(Message)]

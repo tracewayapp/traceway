@@ -68,7 +68,9 @@ use crate::{
     app::App,
     error::{Result, err},
     ext, ingest,
-    middleware::{body, extract::ClientIp, observe, security_headers::security_headers},
+    middleware::{
+        body, extract::ClientIp, method::wrong_method, observe, security_headers::security_headers,
+    },
     oncall, query, sdk,
     services::mcp,
     slo,
@@ -145,18 +147,6 @@ async fn unrouted(
         Err(err(404, "Not found"))
     } else {
         frontend::handle(app, request).await
-    }
-}
-
-/// The application around this server may answer a path of ours for a method we do not.
-pub async fn wrong_method(
-    State(app): State<Arc<App>>,
-    client: ClientIp,
-    request: Request,
-) -> Result<Response> {
-    match ext::handle_route(app, client.0, request).await {
-        Err(missing) if missing.status() == 404 => Err(err(405, "Method not allowed")),
-        answer => answer,
     }
 }
 

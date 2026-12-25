@@ -15,8 +15,8 @@ use crate::{
         telemetry,
     },
     error::{Result, internal},
-    middleware::scope::Scope,
     monitoring,
+    scope::Scope,
     unwind::{Lock, Reset},
 };
 

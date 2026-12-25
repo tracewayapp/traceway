@@ -12,22 +12,26 @@ use axum::{
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Entity, Occurrence, Run,
-    graph::{self, Graph, Graphs, Lookup, Status},
-};
+use super::{Entity, Occurrence, Run};
 use crate::{
     app::App,
-    controllers::{
-        ai,
-        groups::Kind,
-        spans::{SpanRow, valid_trace},
-    },
+    controllers::ai,
     db::telemetry::{self, params_from_iter},
     error::{Result, err},
     middleware::{
         auth::Identity,
         extract::{Raw, json as parse},
+    },
+    models::{
+        run::Kind,
+        span::{Graph, Span, Status, valid_trace},
+    },
+    repositories::{
+        telemetry::{
+            span_graph::{self, Graphs},
+            spans::Lookup,
+        },
+        transactional::projects,
     },
     time::{date, display_date},
 };
@@ -65,7 +69,7 @@ struct Node {
     exception: Option<Occurrence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     span_graph_status: Option<Status>,
-    spans: Vec<SpanRow>,
+    spans: Vec<Span>,
     #[serde(skip)]
     at: DateTime<Utc>,
 }
@@ -131,14 +135,7 @@ pub fn read(
         parse(&body).map_err(|_| err(400, "Invalid distributed trace request"))?
     };
     let at = request.recorded_at.unwrap_or_else(Utc::now);
-    let projects = app
-        .read()?
-        .prepare(
-            "SELECT p.id,p.name FROM projects p
-            JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?",
-        )?
-        .query_map([user.id], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+    let projects = projects::names_for_user(&*app.read()?, user.id)?;
     let db = app.view(None)?;
 
     let (mut nodes, exceptions) = find_nodes(&db, &projects, &trace, at)?;
@@ -148,7 +145,7 @@ pub fn read(
         // A service between promoted spans may have no promoted entities of its own.
         for (project, _) in &projects {
             let lookup = Lookup::around(project, &trace, first, TimeDelta::hours(24))?;
-            parents.extend(graph::parents(&db, &lookup)?);
+            parents.extend(span_graph::parents(&db, &lookup)?);
         }
     }
     let linked: Vec<_> = nodes

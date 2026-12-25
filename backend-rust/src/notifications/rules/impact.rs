@@ -12,12 +12,12 @@ use serde::Deserialize;
 use super::endpoints_page;
 use crate::{
     app::App,
-    controllers::groups,
     error::Result,
     models::{
         message::{Alert, Severity},
         notification_rule::Rule,
     },
+    repositories::telemetry::run_groups,
     unwind::Lock,
 };
 
@@ -94,15 +94,18 @@ impl Memory {
         {
             return Ok(impacts.clone());
         }
-        let impacts: Vec<_> = groups::impacts(app, project, now - TimeDelta::hours(24), now)?
-            .into_iter()
-            .filter(|(_, count, score, _)| *count >= requests && *score >= Level::Medium.least())
-            .map(|(endpoint, _, score, reason)| Impact {
-                endpoint,
-                score,
-                reason,
-            })
-            .collect();
+        let impacts: Vec<_> =
+            run_groups::impacts(&*app.view(None)?, project, now - TimeDelta::hours(24), now)?
+                .into_iter()
+                .filter(|(_, count, score, _)| {
+                    *count >= requests && *score >= Level::Medium.least()
+                })
+                .map(|(endpoint, _, score, reason)| Impact {
+                    endpoint,
+                    score,
+                    reason,
+                })
+                .collect();
         let mut read = self.read.guard();
         read.retain(|_, (at, _)| at.elapsed() < FORGOTTEN);
         read.insert(key, (Instant::now(), impacts.clone()));

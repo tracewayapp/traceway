@@ -20,7 +20,7 @@ use serde::{
 
 use super::{Answer, Store, bind::bind, decoded, failure::unavailable, slots::Slot};
 use crate::db::remote::{failure, statement::Row};
-use crate::middleware::scope;
+use crate::scope;
 
 const BUFFER: usize = 64 << 10;
 /// The columns that make up the `otlp` of the other stores, see `row::Insert`.

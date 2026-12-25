@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::{
     app::App,
     error::{Result, err, invalid},
-    middleware::{endpoint::public, extract::Body},
+    middleware::{endpoint::public, extract::Body, passwords},
     monitoring,
     services::{mail, password},
     time::{now, stamp},
@@ -34,7 +34,7 @@ pub fn routes() -> Router<Arc<App>> {
             "/api/password-reset/{token}",
             get(public(check).per_ip(30)).post(public(reset).per_ip(10).body_limit(64 << 10)),
         )
-        .route_layer(from_fn(password::required))
+        .route_layer(from_fn(passwords::required))
 }
 
 /// Mails a message to one address, after the answer: how long it takes would tell whether there is

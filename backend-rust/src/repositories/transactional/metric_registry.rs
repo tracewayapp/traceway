@@ -18,6 +18,30 @@ pub fn list(db: &Connection, project: &str) -> Result<Registry> {
     metrics.collect()
 }
 
+/// What a project says of a metric.
+pub struct Described {
+    pub name: String,
+    pub kind: String,
+    pub unit: String,
+    pub help: String,
+}
+
+pub fn described(db: &Connection, project: &str) -> Result<Vec<Described>> {
+    db.prepare_cached(
+        "SELECT name,metric_type,COALESCE(unit,'') AS unit,COALESCE(description,'') AS help
+            FROM metric_registry WHERE project_id=?",
+    )?
+    .query_map([project], |row| {
+        Ok(Described {
+            kind: row.get("metric_type")?,
+            help: row.get("help")?,
+            unit: row.get("unit")?,
+            name: row.get("name")?,
+        })
+    })?
+    .collect()
+}
+
 /// What to change of a metric. An empty type or unit leaves it as it is.
 pub struct Change<'a> {
     pub kind: &'a str,

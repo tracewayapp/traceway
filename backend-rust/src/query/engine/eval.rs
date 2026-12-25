@@ -8,11 +8,12 @@ use super::{
     Outcome,
     histogram::{Histograms, Values},
     notes::Notes,
-    store::{Pick, Store},
+    store::Store,
     times,
 };
 use crate::{
     error::{Result, err, validation},
+    models::metric::Pick,
     query::{Labels, Series, Vector, Window, promql::matchers},
 };
 

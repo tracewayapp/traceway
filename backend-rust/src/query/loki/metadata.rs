@@ -10,14 +10,16 @@ use serde::Serialize;
 use super::{
     ast::LogQuery,
     extract,
-    limits::{Budget, MAX_GROUPS, MAX_LINES},
+    limits::{Budget, MAX_LINES},
     line::{Kind, Line, is_reserved},
-    plan::{Field, Filter, Plan},
-    read::{Count, Order, Reader, Scan},
+    plan::Plan,
+    read::Reader,
 };
 use crate::{
     error::{Result, err},
+    models::logql::{Count, Field, Filter, Order, Scan},
     query::{Labels, units},
+    repositories::telemetry::log_record_logql::MAX_GROUPS,
 };
 
 /// The labels come from a sample of the lines: the newest ones of each of a few slices of the range,

@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 
-use crate::error::{Result, invalid};
+use crate::error::{Result, err, invalid};
 
 /// The time as text.
 pub fn stamp(d: DateTime<Utc>) -> String {
@@ -11,6 +11,12 @@ pub fn stamp(d: DateTime<Utc>) -> String {
 
 pub fn now() -> String {
     stamp(Utc::now())
+}
+
+/// A time in milliseconds as the telemetry store keeps it.
+pub fn timestamp(milliseconds: i64) -> Result<String> {
+    let time = DateTime::from_timestamp_millis(milliseconds);
+    time.map(stamp).ok_or_else(|| err(400, "invalid timestamp"))
 }
 
 /// A time a client sent.

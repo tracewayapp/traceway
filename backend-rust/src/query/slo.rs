@@ -12,14 +12,14 @@ use super::{
     engine::{self, Source, store::escape_metric},
     loki,
     promql::{extended, matchers, selector_of},
-    timestamp,
     tree::{children, walk},
     variables::parse_dashboard,
 };
 use crate::{
-    db::telemetry::{Connection, params},
+    db::telemetry::Connection,
     error::{Result, internal, validation},
     query::TagFilters,
+    repositories::telemetry::metric_series,
 };
 
 /// Checks the query of an objective whose slices are `step` milliseconds long. An objective is read
@@ -114,14 +114,9 @@ fn check_counters(
         let Some(back) = named.map(|(_, back)| back).max() else {
             continue;
         };
-        let mut statement = db.prepare(
-            "SELECT DISTINCT tags FROM metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?",
-        )?;
-        let from = timestamp(window.start - back)?;
-        let mut rows = statement.query(params![project, counter, from, timestamp(window.end)?])?;
         let mut seen = BTreeSet::new();
-        while let Some(row) = rows.next()? {
-            let tags: String = row.get(0)?;
+        let range = (window.start - back, window.end);
+        metric_series::tags(db, project, counter, range, |tags| {
             let mut labels: Labels = serde_json::from_str(&tags).map_err(internal)?;
             labels.retain(|_, value| !value.is_empty());
             if !seen.insert(labels) {
@@ -129,7 +124,8 @@ fn check_counters(
                     "expanding series: multiple counters map to the same PromQL labels; use distinct, nonempty labels for each counter",
                 ));
             }
-        }
+            Ok(())
+        })?;
     }
     Ok(())
 }

@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
 use promql_parser::parser::Expr;
 
 use super::times;
 use crate::{
     error::Result,
     query::{Window, tree::children, units::duration_text},
+    repositories::telemetry::metric_series::retained,
 };
 
 const MINUTE: i64 = 60_000;
@@ -74,23 +74,6 @@ fn reads_each_sample(function: &str) -> bool {
     )
 }
 
-/// The finest step at least as long as `step` at which samples from `start` on are still kept.
-/// 0 stands for the samples as they were sent.
-fn retained(start: i64, step: i64) -> i64 {
-    if !cfg!(feature = "pgch") {
-        return step;
-    }
-    let age = Utc::now().timestamp_millis().saturating_sub(start);
-    // A day less than they are kept for, since expired rows are not removed at once.
-    let kept = match age / DAY {
-        ..6 => 0,
-        6..29 => MINUTE,
-        29..364 => HOUR,
-        _ => DAY,
-    };
-    step.max(kept)
-}
-
 fn text(step: i64) -> String {
     duration_text(step * 1_000_000)
 }
@@ -134,24 +117,4 @@ pub fn resolution(expr: &Expr, window: &mut Window) -> Result<(i64, Option<Strin
         warning
     });
     Ok((step, warning))
-}
-
-pub fn table(step: i64) -> &'static str {
-    match step {
-        MINUTE => "metric_points_1m",
-        HOUR => "metric_points_1h",
-        DAY => "metric_points_1d",
-        _ => "metric_points",
-    }
-}
-
-/// The smallest table that knows every series with samples from `start` on, and the start of the
-/// first of its buckets.
-pub fn discovery(start: i64) -> (&'static str, i64) {
-    if cfg!(feature = "pgch") {
-        let step = retained(start, MINUTE);
-        (table(step), start.div_euclid(step) * step)
-    } else {
-        ("metric_points", start)
-    }
 }

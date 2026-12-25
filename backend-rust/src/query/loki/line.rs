@@ -4,13 +4,11 @@ use std::collections::BTreeMap;
 
 use promql_parser::label::Matcher;
 
-use crate::query::Labels;
+use crate::{
+    models::logql::{LEVELS, Record, UNKNOWN_SERVICE},
+    query::Labels,
+};
 
-pub const UNKNOWN_SERVICE: &str = "unknown_service";
-/// The levels in the order `log_level::LEVEL_SQL` numbers them.
-pub const LEVELS: [&str; 7] = [
-    "unknown", "trace", "debug", "info", "warn", "error", "critical",
-];
 /// The label that says what a stage could not do with a line.
 pub const ERROR: &str = "__error__";
 pub const ERROR_DETAILS: &str = "__error_details__";
@@ -144,22 +142,6 @@ impl Line {
     pub fn labels_of(&self, kind: Kind) -> Labels {
         self.labels(|_, k| k == kind)
     }
-}
-
-/// What a log query reads of a stored record.
-#[derive(Default)]
-pub struct Record {
-    pub at: i64,
-    pub service: String,
-    pub body: String,
-    pub trace_id: String,
-    pub span_id: String,
-    pub scope_name: String,
-    pub severity_text: String,
-    pub severity_number: u8,
-    pub resource: Labels,
-    pub log: Labels,
-    pub scope: Labels,
 }
 
 impl Record {

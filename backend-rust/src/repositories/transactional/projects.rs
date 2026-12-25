@@ -355,6 +355,13 @@ pub fn lock(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether the project is of a browser or of a mobile app.
+pub fn is_client(db: &Connection, id: &str) -> Result<bool> {
+    let sql = "SELECT framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android')
+        FROM projects WHERE id=?";
+    db.query_row(sql, [id], |row| row.get(0))
+}
+
 /// The project that `token` uploads telemetry to.
 pub fn by_token(db: &Connection, token: &str) -> Result<Option<TokenProject>> {
     db.query_row(

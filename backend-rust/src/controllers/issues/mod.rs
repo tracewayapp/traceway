@@ -14,10 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
-    controllers::{
-        details::recorded_at,
-        sessions::{self, Playback},
-    },
+    controllers::details::recorded_at,
     error::{Result, err},
     middleware::{
         endpoint::{Role, allow},
@@ -27,10 +24,11 @@ use crate::{
         issue::{Issue, IssueFilter, Occurrence, Owner},
         page::{Page, Paginated, Pagination},
         project::Project,
+        session_recording::Playback,
     },
     monitoring,
     repositories::telemetry::issues,
-    services::issue_owner,
+    services::{issue_owner, recordings},
     time::stamp,
 };
 
@@ -181,7 +179,7 @@ impl Context {
                 );
                 None
             }),
-            session_recording: sessions::clip(app, &item.project_id, &item.id).unwrap_or_else(
+            session_recording: recordings::clip(app, &item.project_id, &item.id).unwrap_or_else(
                 |error| {
                     monitoring::capture_error(
                         &format!("failed to load the recording of exception {}", item.id),

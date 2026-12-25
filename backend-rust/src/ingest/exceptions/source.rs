@@ -11,20 +11,18 @@ use uuid::Uuid;
 
 use super::stack;
 use crate::{
-    db::telemetry::{Inserts, params},
+    db::telemetry::Inserts,
     error::{Result, internal},
     ingest::spans::{classify::has_exception, storable_time},
     ingest::string_attr,
     notifications::Events,
+    repositories::telemetry::issues::{self, NewOccurrence},
     services::fingerprint,
     symbols,
     time::now,
 };
 
 type Fields = BTreeMap<String, String>;
-
-/// The columns of an occurrence, in the order every writer binds them.
-pub const EXCEPTION: &str = "id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id";
 
 const TYPE: &str = "exception.type";
 const MESSAGE: &str = "exception.message";
@@ -351,24 +349,23 @@ impl Source<'_> {
         if !self.events.allowed() {
             return Ok(());
         }
-        rows.add(
-            "exceptions_v2",
-            EXCEPTION,
-            params![
-                issue.id.to_string(),
-                self.project,
-                self.trace,
-                self.span,
-                issue.trace_type,
-                issue.hash,
-                issue.stack,
-                storable_time(issue.at).unwrap_or_else(now),
-                json!(issue.attributes),
-                issue.version,
-                string_attr(self.resource_raw, "service.name"),
-                issue.is_message,
-                issue.session
-            ],
+        issues::insert(
+            rows,
+            NewOccurrence {
+                id: issue.id.to_string(),
+                project: self.project,
+                trace: self.trace,
+                span: self.span,
+                trace_type: issue.trace_type,
+                hash: &issue.hash,
+                stack: &issue.stack,
+                recorded_at: storable_time(issue.at).unwrap_or_else(now),
+                attributes: json!(issue.attributes),
+                version: issue.version,
+                server: string_attr(self.resource_raw, "service.name"),
+                is_message: issue.is_message,
+                session: issue.session,
+            },
         )?;
         self.events
             .add(issue.hash, &issue.stack, issue.version, issue.is_message);

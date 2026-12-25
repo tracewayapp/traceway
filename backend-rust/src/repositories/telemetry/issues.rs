@@ -7,13 +7,14 @@ use chrono::{TimeDelta, Utc};
 use duckdb::OptionalExt;
 #[cfg(not(feature = "duckdb"))]
 use rusqlite::OptionalExtension;
+use serde_json::{Map, Value};
 
 use super::store::issues::{GROUPED, STACK};
 use crate::{
-    db::telemetry::{self, params, params_from_iter},
+    db::telemetry::{self, Inserts, params, params_from_iter},
     error::Result,
     models::{
-        issue::{Hour, Issue, IssueFilter, Occurrence},
+        issue::{Hour, Issue, IssueFilter, Occurrence, ReportedOccurrence},
         page::Page,
     },
     time::{display_date, stamp},
@@ -198,6 +199,58 @@ fn read(row: &telemetry::Row) -> telemetry::Result<Occurrence> {
     })
 }
 
+/// The newest occurrence of an issue, which has one.
+pub fn newest(db: &telemetry::Connection, project: &str, hash: &str) -> Result<ReportedOccurrence> {
+    let newest = db.query_row(
+        "SELECT id,trace_id,span_id,stack_trace,recorded_at,app_version,server_name,attributes
+        FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT 1",
+        params![project, hash],
+        |row| {
+            Ok(ReportedOccurrence {
+                attributes: match row.get("attributes")? {
+                    Value::Object(attributes) => attributes,
+                    _ => Map::new(),
+                },
+                id: row.get("id")?,
+                stack_trace: row.get("stack_trace")?,
+                app_version: row.get("app_version")?,
+                server_name: row.get("server_name")?,
+                trace_id: row.get("trace_id")?,
+                span_id: row.get("span_id")?,
+                recorded_at: display_date(row.get("recorded_at")?),
+            })
+        },
+    )?;
+    Ok(newest)
+}
+
+pub fn is_archived(db: &telemetry::Connection, project: &str, hash: &str) -> Result<bool> {
+    let archived: i64 = db.query_row(
+        "SELECT count(*) FROM archived_exceptions WHERE project_id=? AND exception_hash=?",
+        params![project, hash],
+        |row| row.get(0),
+    )?;
+    Ok(archived > 0)
+}
+
+/// How often an issue occurred, or if it is `archived` how often since then.
+pub fn count(db: &telemetry::Connection, project: &str, hash: &str, archived: bool) -> Result<i64> {
+    let since = if archived {
+        "AND recorded_at>(SELECT max(archived_at) FROM archived_exceptions
+            WHERE project_id=?1 AND exception_hash=?2)"
+    } else {
+        ""
+    };
+    let occurrences = db.query_row(
+        &format!(
+            "SELECT count(*) FROM exceptions_v2 WHERE project_id=?1 AND exception_hash=?2 {since}"
+        ),
+        params![project, hash],
+        |row| row.get(0),
+    )?;
+    Ok(occurrences)
+}
+
 /// Hides an issue until it occurs again.
 pub fn archive(db: &telemetry::Connection, project: &str, hash: &str, at: &str) -> Result<()> {
     db.prepare_cached("INSERT OR REPLACE INTO archived_exceptions(project_id,exception_hash,archived_at) VALUES(?,?,?)")?
@@ -209,4 +262,43 @@ pub fn unarchive(db: &telemetry::Connection, project: &str, hash: &str) -> Resul
     db.prepare_cached("DELETE FROM archived_exceptions WHERE project_id=? AND exception_hash=?")?
         .execute(params![project, hash])?;
     Ok(())
+}
+
+/// An occurrence to store.
+pub struct NewOccurrence<'a> {
+    pub id: String,
+    pub project: &'a str,
+    pub trace: &'a str,
+    pub span: &'a str,
+    pub trace_type: &'a str,
+    pub hash: &'a str,
+    pub stack: &'a str,
+    pub recorded_at: String,
+    pub attributes: Value,
+    pub version: &'a str,
+    pub server: &'a str,
+    pub is_message: bool,
+    pub session: Option<String>,
+}
+
+pub fn insert(rows: &Inserts, occurrence: NewOccurrence) -> telemetry::Result<()> {
+    rows.add(
+        "exceptions_v2",
+        "id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id",
+        params![
+            occurrence.id,
+            occurrence.project,
+            occurrence.trace,
+            occurrence.span,
+            occurrence.trace_type,
+            occurrence.hash,
+            occurrence.stack,
+            occurrence.recorded_at,
+            occurrence.attributes,
+            occurrence.version,
+            occurrence.server,
+            occurrence.is_message,
+            occurrence.session
+        ],
+    )
 }

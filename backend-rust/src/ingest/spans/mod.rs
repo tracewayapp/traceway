@@ -29,7 +29,7 @@ use super::spans::{
 };
 use crate::{
     app::App,
-    db::telemetry::{Inserts, params},
+    db::telemetry::Inserts,
     error::{Result, internal},
     ext::Upload,
     ingest::exceptions::source::Source,
@@ -40,7 +40,14 @@ use crate::{
     models::project::TokenProject,
     monitoring, notifications,
     notifications::Events,
-    repositories::transactional::projects,
+    repositories::{
+        telemetry::{
+            endpoints::{self, NewRequest},
+            spans::{self, LIMITS_DAYS, NewSpan},
+            tasks::{self, NewRun},
+        },
+        transactional::projects,
+    },
     sdk::progress::Captures,
     time::now,
 };
@@ -51,8 +58,6 @@ const DAYS_PER_INSERT: usize = 100;
 const INSERTS: usize = 8;
 const SECONDS_PER_DAY: u64 = 86_400;
 const NANOS: u64 = 1_000_000_000;
-
-const SPAN_COLUMNS: &str = "span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp";
 
 /// How many spans of an upload were not stored.
 pub struct Unstored {
@@ -185,7 +190,7 @@ struct Days(HashMap<u64, usize>);
 
 impl Days {
     fn of<'a>(spans: impl Iterator<Item = &'a Span>) -> Self {
-        if !cfg!(feature = "pgch") {
+        if !LIMITS_DAYS {
             return Self(HashMap::new());
         }
         let days: BTreeSet<_> = spans.filter(|span| valid_ids(span)).map(day).collect();
@@ -307,7 +312,6 @@ impl Export<'_> {
         let trace_id = otel_id(&span.trace_id, 16);
         let span_id = otel_id(&span.span_id, 8);
         let parent_id = otel_id(&span.parent_span_id, 8);
-        let is_root = parent_id.is_empty();
         let (start, end) = (span.start_time_unix_nano, span.end_time_unix_nano);
         let at = storable_time(start).unwrap_or_else(|| {
             self.app.health.span_fallback.fetch_add(1, Relaxed);
@@ -334,38 +338,38 @@ impl Export<'_> {
                     spans: vec![span.clone()],
                 }],
             };
-            rows.span(
-                self.project,
-                &trace_id,
-                SPAN_COLUMNS,
-                params![
-                    span_id,
-                    parent_id,
-                    span.name,
-                    span.kind,
-                    status.code,
-                    status.message,
+            spans::insert(
+                rows,
+                NewSpan {
+                    project: self.project,
+                    trace: &trace_id,
+                    id: &span_id,
+                    parent: &parent_id,
+                    name: &span.name,
+                    kind: span.kind,
+                    status_code: status.code,
+                    status_message: &status.message,
                     service,
-                    about.name,
-                    about.version,
-                    start.to_string(),
-                    end.to_string(),
+                    scope_name: &about.name,
+                    scope_version: &about.version,
+                    start,
+                    end,
                     duration,
-                    at,
-                    span.trace_state,
-                    span.flags,
-                    span.dropped_attributes_count,
-                    span.dropped_events_count,
-                    span.dropped_links_count,
-                    resource.schema_url,
-                    group.schema_url,
-                    json!(stored_attrs(&span.attributes)),
-                    origin.json,
-                    scope.json,
-                    events(&span.events)?,
-                    links(&span.links)?,
-                    otlp.encode_to_vec()
-                ],
+                    recorded_at: &at,
+                    trace_state: &span.trace_state,
+                    flags: span.flags,
+                    dropped_attributes: span.dropped_attributes_count,
+                    dropped_events: span.dropped_events_count,
+                    dropped_links: span.dropped_links_count,
+                    resource_schema_url: &resource.schema_url,
+                    scope_schema_url: &group.schema_url,
+                    attributes: json!(stored_attrs(&span.attributes)),
+                    resource: &origin.json,
+                    scope: &scope.json,
+                    events: events(&span.events)?,
+                    links: links(&span.links)?,
+                    otlp: otlp.encode_to_vec(),
+                },
             )?;
         }
 
@@ -393,49 +397,45 @@ impl Export<'_> {
                     .or_else(|| int_attr(&span.attributes, "http.response_content_length"))
                     .unwrap_or_default() as i32;
                 self.upload.endpoint();
-                rows.add(
-                    "endpoints_v2",
-                    "id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root",
-                    params![
-                        id,
-                        self.project,
-                        trace_id,
-                        span_id,
-                        parent_id,
-                        name,
+                endpoints::insert(
+                    rows,
+                    NewRequest {
+                        id: &id,
+                        project: self.project,
+                        trace: &trace_id,
+                        span: &span_id,
+                        parent: Some(&parent_id),
+                        endpoint: &name,
                         duration,
-                        at,
+                        recorded_at: &at,
                         status,
-                        size,
+                        body_size: size,
                         client_ip,
-                        json!(attributes),
-                        origin.version,
-                        origin.service,
-                        is_streaming(&span.attributes, status),
-                        is_root
-                    ],
+                        attributes: json!(attributes),
+                        version: origin.version,
+                        server: origin.service,
+                        is_stream: is_streaming(&span.attributes, status),
+                    },
                 )?;
             }
             Some(Promoted::Task) if self.kept => {
                 self.upload.task();
-                rows.add(
-                    "tasks_v2",
-                    "id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root",
-                    params![
-                        id,
-                        self.project,
-                        trace_id,
-                        span_id,
-                        parent_id,
-                        span.name,
+                tasks::insert(
+                    rows,
+                    NewRun {
+                        id: &id,
+                        project: self.project,
+                        trace: &trace_id,
+                        span: &span_id,
+                        parent: Some(&parent_id),
+                        task: &span.name,
                         duration,
-                        at,
+                        recorded_at: &at,
                         client_ip,
-                        json!(attributes),
-                        origin.version,
-                        origin.service,
-                        is_root
-                    ],
+                        attributes: json!(attributes),
+                        version: origin.version,
+                        server: origin.service,
+                    },
                 )?;
             }
             Some(Promoted::AiTrace) => {

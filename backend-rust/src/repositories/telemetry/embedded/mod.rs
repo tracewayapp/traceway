@@ -16,6 +16,7 @@ pub mod otel_span_traceql;
 pub mod run_groups;
 pub mod runs;
 pub mod session_recording_reasons;
+pub mod sessions;
 pub mod slo_buckets;
 pub mod span_graph;
 pub mod suggestions;

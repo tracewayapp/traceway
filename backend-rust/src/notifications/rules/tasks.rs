@@ -2,42 +2,29 @@
 
 use serde::Deserialize;
 
-use super::{Window, critical_if, requests::percentile};
+use super::{Window, critical_if};
 use crate::{
     app::App,
-    db::telemetry::params_from_iter,
     error::Result,
     models::{
         message::{Alert, Severity, window},
         notification_rule::Rule,
     },
-    time::stamp,
+    repositories::telemetry::tasks::{self, Runs},
 };
 
 const PAGE: &str = "/tasks?preset=60m";
 
-/// The runs of one task, or of all of them.
-struct Runs {
-    task: String,
-    rows: String,
-    values: Vec<String>,
-}
-
-impl Runs {
-    fn of(rule: &Rule, task: String, period: &Window) -> Self {
-        let mut rows = "tasks_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?".to_owned();
-        let mut values = vec![rule.project.clone(), stamp(period.from), stamp(period.to)];
-        if matches!(task.as_str(), "" | "*") {
-            return Self {
-                task: "all tasks".into(),
-                rows,
-                values,
-            };
-        }
-        rows += " AND task_name=?";
-        values.push(task.clone());
-        Self { task, rows, values }
-    }
+/// The runs of `task`, or of all tasks, and what an alert calls them.
+fn runs(rule: &Rule, task: String, period: &Window) -> (String, Runs) {
+    let one = (!matches!(task.as_str(), "" | "*")).then_some(task.as_str());
+    let runs = Runs::during(&rule.project, one, period.from, period.to);
+    let name = if one.is_some() {
+        task
+    } else {
+        "all tasks".into()
+    };
+    (name, runs)
 }
 
 #[derive(Default, Deserialize)]
@@ -52,12 +39,11 @@ pub fn duration(app: &App, rule: &Rule) -> Result<()> {
     let settings: Duration = rule.settings()?;
     let period = Window::last(settings.lookback_minutes, 30);
     let limit = settings.threshold_ms;
-    let runs = Runs::of(rule, settings.task_name, &period);
-    let p95 = percentile(&*app.view(None)?, &runs.rows, &runs.values, 0.95)?;
+    let (task, runs) = runs(rule, settings.task_name, &period);
+    let p95 = tasks::percentile(&*app.view(None)?, &runs, 0.95)?;
     let Some(p95) = p95.filter(|p95| *p95 >= limit) else {
         return Ok(());
     };
-    let task = runs.task;
     let alert = Alert {
         headline: format!(
             "The task {task} P95 duration is {p95:.0}ms over the last {} (threshold: {limit:.0}ms).",
@@ -94,34 +80,19 @@ pub fn failure_rate(app: &App, rule: &Rule) -> Result<()> {
         ..1 => 5,
         least => least,
     };
-    let runs = Runs::of(rule, settings.task_name, &period);
-    let (total, failed): (i64, i64) = {
+    let (task, runs) = runs(rule, settings.task_name, &period);
+    let (total, failed) = {
         let db = app.view(None)?;
-        let total = db.query_row(
-            &format!("SELECT count(*) FROM {}", runs.rows),
-            params_from_iter(&runs.values),
-            |row| row.get(0),
-        )?;
+        let total = tasks::count(&db, &runs)?;
         if total < least {
             return Ok(());
         }
-        let failed = db.query_row(
-            &format!(
-                "SELECT count(*) FROM (SELECT DISTINCT trace_id,span_id FROM exceptions_v2
-                WHERE project_id=? AND trace_type='task' AND recorded_at BETWEEN ? AND ?
-                AND (trace_id,span_id) IN (SELECT trace_id,span_id FROM {})) AS x",
-                runs.rows
-            ),
-            params_from_iter(runs.values[..3].iter().chain(&runs.values)),
-            |row| row.get(0),
-        )?;
-        (total, failed)
+        (total, tasks::count_failed(&db, &runs)?)
     };
     let rate = 100. * failed as f64 / total as f64;
     if rate < limit {
         return Ok(());
     }
-    let task = runs.task;
     let alert = Alert {
         headline: format!(
             "The task {task} failed {failed} of {total} executions ({rate:.1}%) over the last {} (threshold: {limit:.1}%).",

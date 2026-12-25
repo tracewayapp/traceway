@@ -12,24 +12,21 @@ use super::{
 use crate::{
     app::App,
     client_metrics,
-    db::telemetry,
     error::{Result, validation},
     json,
     models::{
         histogram::{self, Dims, Histogram},
         notification_rule::Rule,
     },
-    repositories::telemetry::metric_histograms,
-    time::stamp,
+    repositories::telemetry::{
+        metric_histograms,
+        metric_samples::{self, MAX_SERIES, SEPARATOR, Selection},
+    },
 };
 
 /// A client uploads when its page is hidden or every few minutes, so the last minutes of a
 /// distribution are still filling.
 pub const LAG: TimeDelta = TimeDelta::minutes(2);
-/// The most series a rule looks at.
-pub const MAX_SERIES: usize = 5000;
-/// Between the tag values of a series, none of which contains it.
-pub const SEPARATOR: &str = "\u{1f}";
 
 const MAX_TAGS: usize = 20;
 const MAX_GROUPS: usize = 5;
@@ -267,67 +264,17 @@ fn points(
     window: &Window,
 ) -> Result<(Vec<Observation>, bool)> {
     let aggregation = settings.aggregation();
-    let path = |key: &str| format!("$.{}", serde_json::Value::from(key));
-    let tag = format!("coalesce({},'')", telemetry::json_value("tags"));
-    // One column per tag of the rule, after a constant that keeps this a list when there is none.
-    let mut group = "''".to_owned();
-    let mut values = vec![];
-    for key in &settings.group_by {
-        group += &format!("||'{SEPARATOR}'||{tag}");
-        values.push(path(key));
-    }
-    let mut rows =
-        "metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?".to_owned();
-    values.extend([
-        rule.project.clone(),
-        settings.metric_name.clone(),
-        stamp(window.from),
-        stamp(window.to),
-    ]);
-    for (key, value) in &settings.tags {
-        rows += &format!(" AND {tag}=?");
-        values.extend([path(key), value.clone()]);
-    }
-    let db = app.view(None)?;
-    let read = |sql: &str| {
-        db.prepare(sql)?
-            .query_map(telemetry::params_from_iter(&values), |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })?
-            .collect::<telemetry::Result<Vec<(String, Option<f64>)>>>()
+    let selection = Selection {
+        project: &rule.project,
+        metric: &settings.metric_name,
+        from: window.from,
+        to: window.to,
+        tags: &settings.tags,
+        group_by: &settings.group_by,
+        aggregation,
+        quantile: quantile(aggregation),
     };
-    let quantile = quantile(aggregation);
-    let samples = match (aggregation, quantile) {
-        #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-        (_, Some(quantile)) => telemetry::quantiles::<String>(
-            &db,
-            &format!("SELECT {group} AS k,value AS v FROM {rows}"),
-            &values,
-            &[quantile],
-        )?
-        .into_iter()
-        .take(MAX_SERIES)
-        .map(|(key, quantiles)| (key, Some(quantiles[0])))
-        .collect(),
-        // SQLite takes the value from the row that holds the maximum.
-        #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-        ("last", _) => read(&format!(
-            "SELECT k,value FROM (SELECT {group} AS k,value,max(recorded_at) FROM {rows}
-            GROUP BY k ORDER BY k LIMIT {MAX_SERIES})"
-        ))?,
-        _ => {
-            let sample = match aggregation {
-                "count" => "CAST(count(*) AS DOUBLE)".into(),
-                "sum" | "min" | "max" => format!("{aggregation}(value)"),
-                "last" if cfg!(feature = "pgch") => "argMax(value,recorded_at)".into(),
-                "last" => "arg_max(value,recorded_at)".into(),
-                _ => quantile.map_or("avg(value)".into(), |q| telemetry::quantile("value", q)),
-            };
-            read(&format!(
-                "SELECT {group} AS k,{sample} FROM {rows} GROUP BY k ORDER BY k LIMIT {MAX_SERIES}"
-            ))?
-        }
-    };
+    let samples = metric_samples::samples(&*app.view(None)?, &selection)?;
     let truncated = samples.len() >= MAX_SERIES;
     let series = samples.into_iter().map(|(group, sample)| {
         let tags: Vec<_> = group.split(SEPARATOR).skip(1).collect();

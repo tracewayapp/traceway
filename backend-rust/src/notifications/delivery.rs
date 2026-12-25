@@ -14,13 +14,15 @@ use super::{
 use crate::{
     Connection,
     app::App,
-    db::telemetry,
     error::{Result, internal, validation},
     ext,
     models::{message::Message, notification_rule::Rule, outbox::Entry},
-    repositories::transactional::{
-        outbox::{self, NewEntry, Outcome},
-        page_notifications,
+    repositories::{
+        telemetry::fired_notifications::{self, NewFired},
+        transactional::{
+            outbox::{self, NewEntry, Outcome},
+            page_notifications,
+        },
     },
     time::{now, stamp},
 };
@@ -144,41 +146,9 @@ fn send(kind: &str, config: &Value, message: &Message) -> Result<(), Failure> {
         .send(message)
 }
 
-/// A line of the notification history.
-struct Fired<'a> {
-    project: &'a str,
-    rule: i64,
-    channel_type: &'a str,
-    channel_name: &'a str,
-    message: &'a Message,
-    status: &'a str,
-    error: &'a str,
-}
-
-impl Fired<'_> {
-    fn record(&self, app: &App) -> Result<()> {
-        let message = self.message;
-        app.store()?.execute(
-            "INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,
-            severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            telemetry::params![
-                self.project,
-                self.rule,
-                message.rule_type,
-                message.rule_name,
-                self.channel_type,
-                self.channel_name,
-                message.severity.as_str(),
-                message.subject,
-                message.body,
-                self.status,
-                self.error,
-                message.url,
-                now()
-            ],
-        )?;
-        Ok(())
-    }
+/// Adds a line to the notification history.
+fn record(app: &App, fired: &NewFired) -> Result<()> {
+    fired_notifications::insert(&*app.store()?, fired, &now())
 }
 
 /// What became of an alert that opens a page. It goes into the history after the commit.
@@ -209,7 +179,7 @@ impl PageHistory {
     }
 
     pub fn record(&self, app: &App) -> Result<()> {
-        Fired {
+        let fired = NewFired {
             project: &self.project,
             rule: self.rule,
             channel_type: "escalation",
@@ -217,8 +187,8 @@ impl PageHistory {
             message: &self.message,
             status: self.status,
             error: &self.error,
-        }
-        .record(app)
+        };
+        record(app, &fired)
     }
 }
 
@@ -292,7 +262,7 @@ pub fn drain(app: &App) -> Result<bool> {
         _ => return Ok(true),
     };
     if let (Some(rule), Some(project)) = (entry.rule, &entry.project) {
-        Fired {
+        let fired = NewFired {
             project,
             rule,
             channel_type: &entry.adapter,
@@ -300,8 +270,8 @@ pub fn drain(app: &App) -> Result<bool> {
             message: &message,
             status,
             error: &error,
-        }
-        .record(app)?;
+        };
+        record(app, &fired)?;
     }
     Ok(true)
 }

@@ -11,8 +11,16 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    app::App, db::telemetry, error::Result, ingest::string_attr, monitoring,
-    repositories::transactional::projects, storage,
+    app::App,
+    db::telemetry,
+    error::Result,
+    ingest::string_attr,
+    monitoring,
+    repositories::{
+        telemetry::ai_traces::{self, NewCall},
+        transactional::projects,
+    },
+    storage,
 };
 
 type Fields = BTreeMap<String, String>;
@@ -521,8 +529,51 @@ impl CallData<'_> {
                     && !STANDARD.iter().any(|prefix| k.starts_with(prefix))
             })
             .collect::<BTreeMap<_, _>>();
-        rows.add("ai_traces_v2","id,project_id,trace_id,span_id,parent_span_id,recorded_at,duration,status_code,model,response_model,provider,operation,input_tokens,output_tokens,total_tokens,cached_tokens,reasoning_tokens,input_cost,output_cost,total_cost,trace_name,user_id,finish_reason,server_name,app_version,storage_key,attributes,is_root,conversation_id,tool_call_count,tool_names,flagged,flagged_terms",telemetry::params![
- self.uuid,self.project,self.trace,self.span,self.parent,self.at,self.duration,self.status as u8,a.text(&["gen_ai.request.model","llm.request.model_name","llm.model_name"]),a.text(&["gen_ai.response.model","llm.response.model_name"]),a.text(&["gen_ai.system","gen_ai.provider.name","llm.provider","llm.system"]),a.text(&["gen_ai.operation.name"]),prompt,completion,total,cached,reasoning,input_cost,output_cost,sum,name,user,finish,self.service,self.version,key,json!(custom),self.parent.is_empty(),conversation,tool_count,names,!terms.is_empty(),terms])?;
+        ai_traces::insert(
+            rows,
+            NewCall {
+                id: self.uuid,
+                project: self.project,
+                trace: self.trace,
+                span: self.span,
+                parent: self.parent,
+                recorded_at: self.at,
+                duration: self.duration,
+                status_code: self.status as u8,
+                model: a.text(&[
+                    "gen_ai.request.model",
+                    "llm.request.model_name",
+                    "llm.model_name",
+                ]),
+                response_model: a.text(&["gen_ai.response.model", "llm.response.model_name"]),
+                provider: a.text(&[
+                    "gen_ai.system",
+                    "gen_ai.provider.name",
+                    "llm.provider",
+                    "llm.system",
+                ]),
+                operation: a.text(&["gen_ai.operation.name"]),
+                input_tokens: prompt,
+                output_tokens: completion,
+                total_tokens: total,
+                cached_tokens: cached,
+                reasoning_tokens: reasoning,
+                input_cost,
+                output_cost,
+                total_cost: sum,
+                trace_name: name,
+                user,
+                finish_reason: &finish,
+                server: self.service,
+                version: self.version,
+                storage_key: &key,
+                attributes: json!(custom),
+                conversation: &conversation,
+                tool_calls: tool_count,
+                tool_names: &names,
+                flagged_terms: &terms,
+            },
+        )?;
         Ok(json!({"cost":sum,"name":name,"conversation":conversation,"terms":terms,"user":user}))
     }
 }

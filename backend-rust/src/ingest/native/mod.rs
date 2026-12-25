@@ -210,17 +210,17 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
     let outcome = quota.outcome;
     outcome.record(&inserts, &project.id, &events)?;
     inserts.finish()?;
-    #[cfg(feature = "pgch")]
-    transaction.commit_in_order(&[
-        "spans_v2",
-        "endpoints_v2",
-        "tasks_v2",
-        "sessions",
-        "exceptions_v2",
-        "metric_points",
-    ])?;
-    #[cfg(not(feature = "pgch"))]
-    transaction.commit()?;
+    telemetry::commit_in_order(
+        transaction,
+        &[
+            "spans_v2",
+            "endpoints_v2",
+            "tasks_v2",
+            "sessions",
+            "exceptions_v2",
+            "metric_points",
+        ],
+    )?;
     drop(db);
     drop(storing);
 

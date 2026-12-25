@@ -5,21 +5,16 @@ use serde::Deserialize;
 use super::{Window, before, critical_if, endpoints_page};
 use crate::{
     app::App,
-    db::telemetry::params,
     error::Result,
     models::{
         message::{Alert, Severity, window},
         notification_rule::Rule,
     },
-    time::stamp,
+    repositories::telemetry::volume::{self, Signal},
 };
 
-fn count(app: &App, project: &str, rows: &str, period: &Window) -> Result<i64> {
-    Ok(app.view(None)?.query_row(
-        &format!("SELECT count(*) FROM {rows} AND project_id=? AND recorded_at BETWEEN ? AND ?"),
-        params![project, stamp(period.from), stamp(period.to)],
-        |row| row.get(0),
-    )?)
+fn count(app: &App, project: &str, signal: Signal, period: &Window) -> Result<i64> {
+    volume::count(&*app.view(None)?, project, signal, period.from, period.to)
 }
 
 #[derive(Default, Deserialize)]
@@ -33,12 +28,7 @@ pub fn error_count(app: &App, rule: &Rule) -> Result<()> {
     let settings: ErrorCount = rule.settings()?;
     let period = Window::last(settings.lookback_minutes, 60);
     let limit = settings.threshold_count;
-    let errors = count(
-        app,
-        &rule.project,
-        "exceptions_v2 WHERE is_message=false",
-        &period,
-    )?;
+    let errors = count(app, &rule.project, Signal::Errors, &period)?;
     if errors < limit {
         return Ok(());
     }
@@ -67,11 +57,11 @@ struct Silence {
     data_type: String,
 }
 
-const SIGNALS: [(&str, &str); 4] = [
-    ("endpoints", "endpoints_v2 WHERE true"),
-    ("tasks", "tasks_v2 WHERE true"),
-    ("exceptions", "exceptions_v2 WHERE true"),
-    ("metrics", "metric_points WHERE true"),
+const SIGNALS: [(&str, Signal); 4] = [
+    ("endpoints", Signal::Endpoints),
+    ("tasks", Signal::Tasks),
+    ("exceptions", Signal::Exceptions),
+    ("metrics", Signal::Metrics),
 ];
 
 pub fn silence(app: &App, rule: &Rule) -> Result<()> {
@@ -85,8 +75,8 @@ pub fn silence(app: &App, rule: &Rule) -> Result<()> {
     if watched.peek().is_none() {
         return Ok(());
     }
-    for (_, rows) in watched {
-        if count(app, &rule.project, rows, &period)? > 0 {
+    for (_, arrived) in watched {
+        if count(app, &rule.project, *arrived, &period)? > 0 {
             return Ok(());
         }
     }
@@ -116,7 +106,6 @@ struct Throughput {
 }
 
 pub fn throughput(app: &App, rule: &Rule) -> Result<()> {
-    const REQUESTS: &str = "endpoints_v2 WHERE true";
     let settings: Throughput = rule.settings()?;
     let period = Window::last(settings.lookback_minutes, 15);
     let baseline = match settings.baseline_window_minutes {
@@ -128,8 +117,8 @@ pub fn throughput(app: &App, rule: &Rule) -> Result<()> {
         to: period.from,
         minutes: baseline,
     };
-    let requests = count(app, &rule.project, REQUESTS, &period)?;
-    let before = count(app, &rule.project, REQUESTS, &baseline)?;
+    let requests = count(app, &rule.project, Signal::Endpoints, &period)?;
+    let before = count(app, &rule.project, Signal::Endpoints, &baseline)?;
     let expected = before as f64 * period.minutes as f64 / baseline.minutes as f64;
     let drop = (1. - requests as f64 / expected) * 100.;
     if before == 0 || drop < settings.drop_percent {

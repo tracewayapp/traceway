@@ -1,6 +1,13 @@
 //! Telemetry in a DuckDB file next to the main database.
 
-use std::{env, sync::Mutex, time::Instant};
+use std::{
+    env,
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Instant,
+};
 
 use anyhow::Context;
 
@@ -74,4 +81,26 @@ pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Connections that only insert log records, which DuckDB does side by side.
+pub struct Writers {
+    next: AtomicUsize,
+    connections: Vec<Mutex<Connection>>,
+}
+
+impl Writers {
+    pub fn new(db: &Connection) -> anyhow::Result<Self> {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let connections = (0..cores.min(4)).map(|_| Ok(Mutex::new(db.try_clone()?)));
+        Ok(Self {
+            connections: connections.collect::<anyhow::Result<_>>()?,
+            next: AtomicUsize::default(),
+        })
+    }
+
+    pub fn acquire(&self) -> MutexGuard<'_, Connection> {
+        let next = self.next.fetch_add(1, Ordering::Relaxed);
+        unwind::connection(&self.connections[next % self.connections.len()])
+    }
 }

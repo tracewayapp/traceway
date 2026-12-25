@@ -139,12 +139,29 @@ fn path(key: &str) -> String {
     format!("$.{}", json!(key))
 }
 
+const COLUMNS: &str = "project_id,name,value,tags,recorded_at";
+
+/// Stores a point among the rows of other tables.
+pub fn insert(
+    rows: &telemetry::Inserts,
+    project: &str,
+    name: &str,
+    value: f64,
+    tags: Value,
+    at: String,
+) -> telemetry::Result<()> {
+    rows.add(
+        "metric_points",
+        COLUMNS,
+        telemetry::params![project, name, value, tags, at],
+    )
+}
+
 pub struct Writer<'a>(telemetry::Inserter<'a>);
 
 impl<'a> Writer<'a> {
     pub fn new(db: &'a telemetry::Connection) -> Self {
-        let columns = "project_id,name,value,tags,recorded_at";
-        Self(telemetry::Inserter::new(db, "metric_points", columns))
+        Self(telemetry::Inserter::new(db, "metric_points", COLUMNS))
     }
 
     pub fn add(

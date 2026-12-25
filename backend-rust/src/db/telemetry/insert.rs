@@ -87,24 +87,6 @@ impl<'a> Inserts<'a> {
         }
         tables[at].add(row)
     }
-    /// A span: `columns` and `row` hold what follows its project and trace.
-    pub fn span(
-        &self,
-        project: &str,
-        trace: &str,
-        columns: &str,
-        row: &[&dyn ToSql],
-    ) -> Result<()> {
-        let mut all: Vec<&dyn ToSql> = vec![&project, &trace];
-        all.extend_from_slice(row);
-        if cfg!(feature = "duckdb") {
-            let key = format!("{project}:{trace}");
-            all.push(&key);
-            let columns = format!("project_id,trace_id,{columns},trace_key");
-            return self.add("spans_v2", &columns, &all);
-        }
-        self.add("spans_v2", &format!("project_id,trace_id,{columns}"), &all)
-    }
     /// Before the transaction commits, as an inserter's.
     pub fn finish(self) -> Result<()> {
         self.tables

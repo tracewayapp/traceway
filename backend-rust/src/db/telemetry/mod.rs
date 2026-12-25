@@ -10,7 +10,7 @@ mod sqlite;
 use chrono::{DateTime, Utc};
 
 #[cfg(feature = "duckdb")]
-pub use self::duckdb::{migrate, open_store, reader};
+pub use self::duckdb::{Writers, migrate, open_store, reader};
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub use self::sqlite::{migrate, open_store, quantiles, reader};
 #[cfg(feature = "pgch")]
@@ -32,6 +32,23 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
     let mut db = open_store(path)?;
     migrate(&mut db)?;
     Ok(db)
+}
+
+#[cfg(feature = "pgch")]
+type Transaction<'a> = crate::db::remote::Transaction<'a>;
+#[cfg(feature = "duckdb")]
+type Transaction<'a> = crate::monitoring::duck::Transaction<'a>;
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+type Transaction<'a> = rusqlite::Transaction<'a>;
+
+/// Commits, and on ClickHouse writes these tables one after another before the others: whatever a
+/// retry of the request must not find stored goes last.
+#[cfg_attr(not(feature = "pgch"), allow(unused_variables))]
+pub fn commit_in_order(transaction: Transaction, tables: &[&str]) -> Result<()> {
+    #[cfg(feature = "pgch")]
+    return transaction.commit_in_order(tables);
+    #[cfg(not(feature = "pgch"))]
+    transaction.commit()
 }
 
 /// Every row of a query, each read by `read`.

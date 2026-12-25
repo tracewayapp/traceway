@@ -19,8 +19,8 @@ import java.util.zip.CRC32;
  */
 public record PostgresMigrations(String table, List<File> files, boolean atomic) {
     private static final String CORE_TABLE = "schema_migrations";
-    /** Shared by every server that migrates a set in one transaction, the Go and the Rust one included. */
-    private static final long ATOMIC_LOCK = 824737010;
+    /** Held by every server that migrates a set in one transaction or ClickHouse, the Go and the Rust one included. */
+    static final long LOCK = 824737010;
 
     /** @param name the file name without its version and {@code .up.sql} */
     record File(long version, String name, Supplier<String> sql) {
@@ -103,7 +103,7 @@ public record PostgresMigrations(String table, List<File> files, boolean atomic)
     }
 
     private void runAtomically(Database pg) {
-        pg.execute("SELECT pg_advisory_xact_lock(" + ATOMIC_LOCK + ")");
+        pg.execute("SELECT pg_advisory_xact_lock(" + LOCK + ")");
         pg.execute("CREATE TABLE IF NOT EXISTS " + quoted() + " (version bigint PRIMARY KEY, dirty boolean NOT NULL)");
         List<Ledger> ledger = pg.jdbc().sql("SELECT version, dirty FROM " + quoted()).query(Ledger.class).list();
         if (ledger.size() > 1 || ledger.stream().anyMatch(row -> row.dirty() || row.version() <= 0)) {

@@ -73,7 +73,12 @@ public final class Db {
                 }
             }
             case PGCH -> {
-                Migrations.runClickHouse(clickhouse);
+                // ClickHouse has no lock of its own: of two servers that start together, both would apply a migration.
+                main.inTransaction(() -> {
+                    lockForTransaction(PostgresMigrations.LOCK);
+                    Migrations.runClickHouse(clickhouse);
+                    return null;
+                });
                 Migrations.runPostgres(main, application);
             }
         }

@@ -31,6 +31,7 @@ mod query;
 mod recordings;
 mod repositories;
 mod retention;
+mod scope;
 mod sdk;
 mod server;
 mod services;

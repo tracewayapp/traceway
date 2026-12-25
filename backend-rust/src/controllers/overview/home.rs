@@ -12,16 +12,16 @@ use serde_json::Value;
 
 use crate::{
     app::App,
-    controllers::groups,
     db::telemetry,
     error::Result,
     models::{
         issue::{Issue, IssueFilter},
         page::Page,
         project::Project,
+        run::Kind,
     },
     monitoring,
-    repositories::telemetry::issues,
+    repositories::telemetry::{issues, run_groups},
     time::{date, display_date, stamp},
 };
 
@@ -42,7 +42,12 @@ pub(super) fn read(State(app): State<Arc<App>>, project: Project) -> Result<Json
     let now = Utc::now();
     let recent_issues = recent_issues(&app, &project.id, now)?;
     let worst_endpoints = monitoring::spanned("loading worst endpoints", &[], || {
-        groups::worst(&app, &project.id, now - TimeDelta::days(1), now)
+        let from = now - TimeDelta::days(1);
+        let worst = run_groups::worst(&*app.view(None)?, &project.id, from, now)?;
+        let worst = worst
+            .into_iter()
+            .map(|group| group.into_json(Kind::Endpoint));
+        worst.collect::<Result<Vec<_>>>()
     })?;
     let has_data =
         !recent_issues.is_empty() || !worst_endpoints.is_empty() || is_set_up(&app, &project, now)?;

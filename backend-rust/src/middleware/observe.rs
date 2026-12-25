@@ -10,7 +10,8 @@ use axum::{
 };
 use futures_util::FutureExt;
 
-use super::{endpoint::route_of, extract::ClientIp, scope::Scope};
+use super::{endpoint::route_of, extract::ClientIp};
+use crate::scope::Scope;
 use crate::{app::App, error::Error, monitoring};
 
 /// Answers a request within its scope and span. A handler that panics answers 500, and the panic

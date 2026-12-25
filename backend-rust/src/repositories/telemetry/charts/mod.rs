@@ -7,7 +7,6 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::{
-    controllers::groups,
     db::telemetry::{self, params_from_iter},
     error::{Error, Result},
 };
@@ -206,13 +205,13 @@ impl Chart<'_> {
                 number
             }
         };
-        let whole = if groups::QUANTILES {
+        let whole = if telemetry::QUANTILES {
             "floor(v)"
         } else {
             "CAST(v AS INTEGER)"
         };
         let mut columns = vec![bounded("sum(v)".into()), "min(v)".into(), "max(v)".into()];
-        columns.extend(QUANTILES.map(|q| bounded(groups::quantile("v", q))));
+        columns.extend(QUANTILES.map(|q| bounded(telemetry::quantile("v", q))));
         let columns: Vec<_> = columns
             .iter()
             .map(|column| format!("coalesce({column},0)"))

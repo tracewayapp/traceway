@@ -11,26 +11,23 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{
-    SETTINGS,
-    row::{START, SpanRow, winning},
-    stored_trace, unread, valid_trace,
-};
+use super::unread;
 use crate::{
     app::App,
-    controllers::{
-        details::graph::over_limit,
-        filters::{FieldFilter, Listing, Operator, Source, Suggest, check_count},
-    },
-    db::telemetry::{self, params_from_iter},
+    controllers::filters::{FieldFilter, Listing, Operator, Source, Suggest, check_count},
+    db::telemetry::{self, over_limit, params_from_iter},
     error::{Result, validation},
     middleware::extract::Body,
     models::{
         page::{Page, Paginated},
         project::Project,
+        span::{Span, stored_trace, valid_trace},
     },
     monitoring,
-    repositories::telemetry::charts::{self, Chart, Distribution, Measure, Series},
+    repositories::telemetry::{
+        charts::{self, Chart, Distribution, Measure, Series},
+        spans::{self, SETTINGS, START, winning},
+    },
     time::stamp,
 };
 
@@ -115,7 +112,7 @@ struct Condition {
 #[derive(Serialize)]
 pub struct Found {
     #[serde(flatten)]
-    page: Paginated<SpanRow>,
+    page: Paginated<Span>,
     /// The services of the whole range, for the filter that picks one.
     services: Vec<String>,
 }
@@ -177,7 +174,7 @@ pub fn list(
             page.size(),
             page.offset()
         ))?
-        .query_map(params_from_iter(&args), SpanRow::read)?
+        .query_map(params_from_iter(&args), spans::read)?
         .collect::<telemetry::Result<_>>()
     };
     let data = read().map_err(|error| unread(error, until, TOO_SLOW))?;

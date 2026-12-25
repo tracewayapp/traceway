@@ -15,12 +15,7 @@ use serde::Deserialize;
 use crate::{
     Connection,
     app::App,
-    controllers::{
-        account::Bundle,
-        oauth,
-        organizations::{self, FirstProject},
-        projects, sso,
-    },
+    controllers::{account::Bundle, oauth, organizations::FirstProject, projects, sso},
     error::{Result, err, invalid},
     ext,
     middleware::{
@@ -31,7 +26,7 @@ use crate::{
 };
 use crate::{
     middleware::auth::{ACCESS_SECONDS, Identity, Scope, session_token},
-    services::{captcha, password},
+    services::{captcha, password, registration},
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -145,7 +140,7 @@ fn register(
         name: input.name,
     };
     let (user, email) = (owner.id, owner.email.clone());
-    let organization = organizations::found(
+    let organization = registration::found(
         &tx,
         owner,
         &input.organization_name,
@@ -169,7 +164,7 @@ fn check_captcha(token: &str, ip: IpAddr) -> Result<()> {
 }
 
 fn may_register(db: &Connection, email: &str) -> Result<()> {
-    if !organizations::may_found(db)? {
+    if !registration::may_found(db)? {
         return Err(err(
             409,
             "You already have an Organization registered. Please use login.",

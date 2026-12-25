@@ -77,6 +77,15 @@ pub fn bucket_of(column: &str, step: i64) -> String {
     }
 }
 
+/// `column` contains the bound text, whatever its case.
+pub fn contains(column: &str) -> String {
+    if cfg!(feature = "pgch") {
+        format!("positionCaseInsensitive({column},?)>0")
+    } else {
+        format!("instr(lower({column}),lower(?))>0")
+    }
+}
+
 /// How many rows pass `test`.
 pub fn tally(test: &str) -> String {
     format!("CAST(sum(CASE WHEN {test} THEN 1 ELSE 0 END) AS BIGINT)")
@@ -85,7 +94,7 @@ pub fn tally(test: &str) -> String {
 /// Whether the store computes quantiles.
 pub const QUANTILES: bool = cfg!(any(feature = "duckdb", feature = "pgch"));
 
-/// SQLite has no quantile function: it selects 0 here and `groups::runs` reads the durations.
+/// SQLite has no quantile function: it selects 0 here and `runs` reads the durations.
 pub fn quantile(column: &str, q: f64) -> String {
     if cfg!(feature = "pgch") {
         format!("quantile({q})({column})")

@@ -8,7 +8,7 @@ use axum::{
 };
 use serde::Serialize;
 
-use super::{check_range, incomplete, projects};
+use super::{check_range, incomplete};
 use crate::{
     app::App,
     error::{Result, validation},
@@ -18,7 +18,7 @@ use crate::{
         page::Pagination,
     },
     monitoring,
-    repositories::telemetry::issues,
+    repositories::{telemetry::issues, transactional::projects},
     time::date,
 };
 
@@ -55,7 +55,7 @@ pub(super) fn list(
         let message = "Only the first 1000 issues can be paged; narrow the time range or search";
         return Err(validation(message));
     }
-    let projects = projects(&*app.read()?, organization)?;
+    let projects = projects::names(&*app.read()?, organization)?;
     let order = filter.order_by.trim_end_matches("_asc");
     if !["first_seen", "last_seen", "count"].contains(&order) {
         filter.order_by = "last_seen".into();

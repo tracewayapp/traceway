@@ -1,8 +1,6 @@
 //! Spans: how uploads store them, and the span explorer.
 
 mod list;
-mod row;
-mod scope;
 mod search;
 mod service_map;
 mod trace;
@@ -16,24 +14,14 @@ use axum::{
 
 use crate::{
     app::App,
-    controllers::details::graph::over_limit,
+    db::telemetry::over_limit,
     error::{Error, validation},
     middleware::endpoint::{Role, allow},
     monitoring,
 };
 
-pub use crate::ingest::spans::classify::has_exception;
-pub use crate::ingest::spans::storable_time;
 pub use list::{Trace, Traces};
-pub use row::{START, SpanRow, started, winning};
 pub use service_map::{ServiceMap, Source};
-
-/// What one read may hold in ClickHouse's memory.
-pub const SETTINGS: &str = if cfg!(feature = "pgch") {
-    " SETTINGS max_memory_usage=1073741824"
-} else {
-    ""
-};
 
 pub fn routes() -> Router<Arc<App>> {
     use Role::Project;
@@ -72,18 +60,4 @@ pub fn unread(error: impl Into<Error>, until: Instant, message: &str) -> Error {
     let slow = stopped || Instant::now() >= until;
     monitoring::attr("spans.read_limit_hit", &slow.to_string());
     if slow { validation(message) } else { error }
-}
-
-/// The ID of a trace in the spelling it is stored in.
-pub fn stored_trace(id: &str) -> String {
-    id.trim().replace('-', "").to_lowercase()
-}
-
-pub fn valid_trace(id: &str) -> bool {
-    id.len() == 32 && valid_span(id) && !id.trim_matches('0').is_empty()
-}
-
-/// Natively sent spans have IDs as long as a trace's.
-fn valid_span(id: &str) -> bool {
-    matches!(id.len(), 16 | 32) && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

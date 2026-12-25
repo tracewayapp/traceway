@@ -10,19 +10,18 @@ use serde_json::Value;
 use super::{Activity, IDLE, MAX, Reason, Shown, TABLE, Time, days_around, placeholders};
 use crate::{
     app::App,
-    controllers::{
-        details::{Filter, any_value},
-        filters::{Listing, Source, Suggest, Suggestions},
-    },
+    controllers::filters::{Listing, Source, Suggest, Suggestions},
     db::telemetry,
     error::{Result, validation},
     json::or_default,
     middleware::extract::Body,
     models::{
+        attribute_filter::AttributeFilter,
         page::{Page, Paginated},
         project::Project,
     },
     monitoring,
+    repositories::telemetry::attributes,
     time::stamp,
 };
 
@@ -40,7 +39,7 @@ pub(super) struct Search {
     #[serde(default)]
     search: String,
     #[serde(default, deserialize_with = "or_default")]
-    attribute_filters: Vec<Filter>,
+    attribute_filters: Vec<AttributeFilter>,
     /// Only sessions this trigger recorded.
     #[serde(default)]
     trigger_id: String,
@@ -165,12 +164,12 @@ impl Search {
                     "instr(lower(client_ip),lower(?))>0",
                 )
             };
-            let attributes = any_value("sessions.attributes");
+            let attributes = attributes::any_value("sessions.attributes");
             sql += &format!(" AND ({id} OR {ip} OR {attributes})");
             args.extend(std::iter::repeat_n(search.to_owned(), 3));
         }
         for filter in self.attribute_filters.iter().filter(|f| !f.key.is_empty()) {
-            let (test, values) = filter.test("sessions.attributes");
+            let (test, values) = attributes::test(filter, "sessions.attributes");
             sql += &format!(" AND {test}");
             args.extend(values);
         }

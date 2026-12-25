@@ -3,8 +3,8 @@
 use serde::Serialize;
 
 use crate::{
-    controllers::groups::{Kind, Scope, percentile, runs, tally},
-    db::telemetry::{self, QUANTILES, params_from_iter, quantile},
+    controllers::groups::{Kind, QUANTILES, Scope, percentile, quantile, runs, tally},
+    db::telemetry::{self, params_from_iter},
     error::Result,
 };
 

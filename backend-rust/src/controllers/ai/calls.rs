@@ -91,8 +91,8 @@ pub(super) fn grouped(
         columns: vec![
             ("trace_name", "e.trace_name".into()),
             ("count", "count(*)".into()),
-            ("p50_duration", telemetry::quantile("e.duration", 0.5)),
-            ("p95_duration", telemetry::quantile("e.duration", 0.95)),
+            ("p50_duration", groups::quantile("e.duration", 0.5)),
+            ("p95_duration", groups::quantile("e.duration", 0.95)),
             ("avg_duration", "avg(e.duration)".into()),
             ("total_tokens", whole_sum("e.total_tokens")),
             ("total_cost", "sum(e.total_cost)".into()),
@@ -128,7 +128,7 @@ pub(super) fn grouped(
         }));
     }
     let mut all = groups.all(&db)?;
-    if !telemetry::QUANTILES {
+    if !groups::QUANTILES {
         let durations = format!("SELECT 0,e.trace_name,e.duration {}", scope.from);
         let mut found = quantiles(&db, &durations, &scope.args, [0.5, 0.95])?;
         for group in &mut all {
@@ -207,8 +207,8 @@ impl Stats {
         let sql = format!(
             "SELECT count(*) AS calls,avg(e.duration) AS mean,{} AS p50,{} AS p95,sum(e.total_tokens) AS tokens,
             sum(e.total_cost) AS cost,avg(e.input_tokens) AS input,avg(e.output_tokens) AS output {}",
-            telemetry::quantile("e.duration", 0.5),
-            telemetry::quantile("e.duration", 0.95),
+            groups::quantile("e.duration", 0.5),
+            groups::quantile("e.duration", 0.95),
             scope.from
         );
         let read = |row: &telemetry::Row| {
@@ -228,7 +228,7 @@ impl Stats {
         let mut stats = telemetry::collect(db, &sql, &scope.args, read)?
             .pop()
             .ok_or_else(|| err(500, ""))?;
-        if !telemetry::QUANTILES {
+        if !groups::QUANTILES {
             let durations = format!("SELECT 0,'',e.duration {}", scope.from);
             let mut found = quantiles(db, &durations, &scope.args, [0.5, 0.95])?;
             let [p50, p95] = found.remove("").unwrap_or_default();

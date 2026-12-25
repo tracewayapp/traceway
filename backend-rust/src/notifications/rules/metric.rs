@@ -12,6 +12,7 @@ use super::{
 use crate::{
     app::App,
     client_metrics,
+    controllers::groups,
     db::telemetry,
     error::{Result, validation},
     histograms,
@@ -318,7 +319,7 @@ fn points(
                 "sum" | "min" | "max" => format!("{aggregation}(value)"),
                 "last" if cfg!(feature = "pgch") => "argMax(value,recorded_at)".into(),
                 "last" => "arg_max(value,recorded_at)".into(),
-                _ => quantile.map_or("avg(value)".into(), |q| telemetry::quantile("value", q)),
+                _ => quantile.map_or("avg(value)".into(), |q| groups::quantile("value", q)),
             };
             read(&format!(
                 "SELECT {group} AS k,{sample} FROM {rows} GROUP BY k ORDER BY k LIMIT {MAX_SERIES}"

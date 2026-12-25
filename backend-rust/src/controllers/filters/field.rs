@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use crate::{
-    db::telemetry::contains,
+    controllers::groups::contains,
     error::{Result, validation},
 };
 

@@ -28,7 +28,8 @@ use crate::{
     time::{display_date, now},
 };
 use crate::{
-    notifications::{EDIT_LOCK, Name},
+    db::dialect::EDIT_LOCK,
+    models::name::Name,
     oncall,
     synthetics::{
         probe::{Kind, Probe},

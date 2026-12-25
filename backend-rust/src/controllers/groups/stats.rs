@@ -6,10 +6,14 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::scope::{Kind, Scope, percentile, runs, tally};
+use super::{
+    QUANTILES, quantile,
+    scope::{Kind, Scope, percentile, runs},
+    tally,
+};
 use crate::{
     app::App,
-    db::telemetry::{self, QUANTILES, params_from_iter, quantile},
+    db::telemetry::{self, params_from_iter},
     error::{Result, internal},
     models::page::Page,
     time::{date, display_date},

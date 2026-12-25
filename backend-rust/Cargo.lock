@@ -3277,6 +3277,7 @@ dependencies = [
  "duckdb",
  "flate2",
  "futures-util",
+ "hashlink",
  "hex",
  "hmac 0.12.1",
  "http-body",

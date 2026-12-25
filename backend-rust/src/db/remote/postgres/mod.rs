@@ -1,11 +1,12 @@
 //! A session of the main database, in PostgreSQL.
 
 mod dial;
+mod statements;
 mod values;
 
 use std::{
     borrow::Cow,
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::CStr,
     fmt,
     sync::Mutex,
@@ -14,8 +15,9 @@ use std::{
 
 use libpq::{Format, PQResult, Status, connection, result::ErrorField, transaction};
 use rusqlite::{Error, Result, types::Value};
+use statements::{Statement, Statements, reads_whole_rows};
 
-use super::{failure, placeholders, statement::Row};
+use super::{failure, statement::Row};
 use crate::{
     monitoring::sql::{self, Database},
     unwind::Lock,
@@ -71,6 +73,7 @@ pub struct Store {
     /// Inside a transaction, which a new session knows nothing of.
     in_transaction: Cell<bool>,
     is_shared: Cell<bool>,
+    statements: RefCell<Statements>,
     /// The id the database gave the row inserted last.
     pub last: Cell<i64>,
 }
@@ -85,6 +88,7 @@ impl Store {
                 is_stuck: Cell::default(),
                 in_transaction: Cell::default(),
                 is_shared: Cell::default(),
+                statements: RefCell::default(),
                 last: Cell::default(),
             };
             store.set_up()?;
@@ -124,6 +128,7 @@ impl Store {
         }
         let renewed = dial::reach(|| {
             self.session.reset();
+            self.statements.borrow_mut().clear();
             self.set_up()
         });
         renewed.is_ok()
@@ -173,8 +178,11 @@ impl Store {
 
     /// Runs a statement of the session itself, which is not reported.
     fn set(&self, sql: &str) -> Result<()> {
-        let result = checked(self.session.exec(sql));
-        result.map(drop).map_err(|e| self.classify(e))
+        let result = self.ask(|session| session.send_query(sql));
+        result
+            .and_then(checked)
+            .map(drop)
+            .map_err(|e| self.classify(e))
     }
 
     /// Runs a statement and tells how many rows it changed.
@@ -193,39 +201,101 @@ impl Store {
     }
 
     fn run(&self, sql: &str, args: Vec<Value>) -> Result<PQResult> {
-        let sql = placeholders::replace(sql, |position, _| format!("${position}"));
         let args = values::arguments(args)?;
         let args: Vec<_> = args
             .iter()
             .map(|arg| arg.as_deref().map(CStr::to_bytes_with_nul))
             .collect();
-        sql::traced(&DATABASE, &sql, 0, || {
-            let mut result = self.send(&sql, &args);
+        let (statement, is_repeated) = self.statements.borrow_mut().find(sql);
+        let text = statement.text.clone();
+        sql::traced(&DATABASE, &text, 0, || {
+            let mut result = self.send(sql, statement, is_repeated, &args);
             if result.is_err() && self.role != Role::Writer && self.renewed() {
-                result = self.send(&sql, &args);
+                result = self.send_text(&text, &args);
             }
             result.map_err(|e| self.classify(e))
         })
     }
 
-    fn send(&self, sql: &str, args: &[Option<&[u8]>]) -> Result<PQResult> {
-        if self.role == Role::Lookup {
-            self.send_impatiently(sql, args)
-        } else {
-            checked(self.session.exec_params(sql, &[], args, &[], Format::Text))
+    fn send(
+        &self,
+        sql: &str,
+        mut statement: Statement,
+        is_repeated: bool,
+        args: &[Option<&[u8]>],
+    ) -> Result<PQResult> {
+        // The server refuses a prepared statement whose result has got other columns since. That would
+        // end a transaction, while a statement outside one can just be sent again.
+        if self.in_transaction.get() && reads_whole_rows(sql) {
+            return self.send_text(&statement.text, args);
+        }
+        if !is_repeated {
+            let result = self.send_text(&statement.text, args)?;
+            self.keep(sql, statement);
+            return Ok(result);
+        }
+        let name = match &statement.name {
+            Some(name) => name.clone(),
+            None => {
+                let name = self.statements.borrow_mut().new_name();
+                checked(
+                    self.ask(|session| session.send_prepare(Some(&name), &statement.text, &[]))?,
+                )?;
+                statement.name = Some(name.clone());
+                self.keep(sql, statement.clone());
+                name
+            }
+        };
+        let result =
+            self.ask(|session| session.send_query_prepared(Some(&name), args, &[], Format::Text))?;
+        if is_outdated(&result) {
+            self.statements.borrow_mut().forget(sql);
+            if !self.in_transaction.get() {
+                self.deallocate(&name);
+                return self.send_text(&statement.text, args);
+            }
+        }
+        checked(result)
+    }
+
+    fn send_text(&self, text: &str, args: &[Option<&[u8]>]) -> Result<PQResult> {
+        checked(self.ask(|session| session.send_query_params(text, &[], args, &[], Format::Text))?)
+    }
+
+    fn keep(&self, sql: &str, statement: Statement) {
+        let gone = self.statements.borrow_mut().keep(sql, statement);
+        if let Some(name) = gone {
+            self.deallocate(&name);
         }
     }
 
-    /// For a caller that cannot wait for a server that does not answer, as `exec_params` would.
-    fn send_impatiently(&self, sql: &str, args: &[Option<&[u8]>]) -> Result<PQResult> {
+    /// Without it, the server keeps the statement until the session ends, and that is all.
+    fn deallocate(&self, name: &str) {
+        drop(self.set(&format!("DEALLOCATE {name}")));
+    }
+
+    /// Sends a request and waits for its answer. A lookup gives up on a server that does not answer.
+    fn ask(
+        &self,
+        send: impl FnOnce(&libpq::Connection) -> libpq::errors::Result,
+    ) -> Result<PQResult> {
+        send(&self.session).map_err(failure)?;
+        if self.role == Role::Lookup {
+            self.wait_impatiently()?;
+        }
+        let mut last = None;
+        while let Some(result) = self.session.result() {
+            last = Some(result);
+        }
+        last.ok_or_else(|| failure("no answer"))
+    }
+
+    fn wait_impatiently(&self) -> Result<()> {
         let until = Instant::now() + LOOKUP_PATIENCE;
-        self.session
-            .send_query_params(sql, &[], args, &[], Format::Text)
-            .map_err(failure)?;
         loop {
             self.session.consume_input().map_err(failure)?;
             if !self.session.is_busy() {
-                break;
+                return Ok(());
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -234,11 +304,6 @@ impl Store {
             }
             self.wait_for_input(left)?;
         }
-        let mut last = None;
-        while let Some(result) = self.session.result() {
-            last = Some(result);
-        }
-        checked(last.ok_or_else(|| failure("no answer"))?)
     }
 
     fn wait_for_input(&self, timeout: Duration) -> Result<()> {
@@ -281,6 +346,15 @@ fn checked(result: PQResult) -> Result<PQResult> {
     Err(failure(
         message.as_deref().unwrap_or("the statement failed"),
     ))
+}
+
+/// Whether the server no longer has the plan of a prepared statement, or its result has other columns
+/// than when it was prepared. Neither has run.
+fn is_outdated(result: &PQResult) -> bool {
+    const FEATURE_NOT_SUPPORTED: &str = "0A000";
+    const INVALID_STATEMENT_NAME: &str = "26000";
+    let state = result.error_field(ErrorField::Sqlstate).ok().flatten();
+    state.is_some_and(|state| [FEATURE_NOT_SUPPORTED, INVALID_STATEMENT_NAME].contains(&state))
 }
 
 fn has_generated_id(sql: &str) -> bool {

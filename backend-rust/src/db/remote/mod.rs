@@ -112,6 +112,8 @@ impl Connection {
         Ok(Statement::new(self, sql))
     }
 
+    /// The same as `prepare`: a PostgreSQL session prepares whatever it runs again, and ClickHouse
+    /// keeps no statements.
     pub fn prepare_cached(&self, sql: &str) -> Result<Statement<'_>> {
         self.prepare(sql)
     }

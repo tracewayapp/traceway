@@ -221,7 +221,7 @@ public class MetricQueries {
             if (!request.wholeRange()) {
                 return HistogramPoint.spread(points, request.intervalMinutes(), request.from(), request.to());
             }
-            if (points.size() <= 1) {
+            if (points.isEmpty()) {
                 return points;
             }
             Histogram merged = new Histogram();

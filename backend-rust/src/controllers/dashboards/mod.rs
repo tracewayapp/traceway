@@ -35,13 +35,11 @@ use crate::{
     repositories::transactional::{
         dashboards as stored, organizations, projects, starred_dashboard_widgets,
     },
-    services::{
-        dashboards::{
-            self,
-            access::{Destination, check_member, check_writer, no_organization},
-            check_name, cut_name, free_name, name_taken,
-            templates::default_key,
-        },
+    services::dashboards::{
+        self,
+        access::{Destination, check_member, check_writer, no_organization},
+        check_name, cut_name, free_name, name_taken,
+        templates::default_key,
     },
 };
 
@@ -166,8 +164,7 @@ fn list(State(app): State<Arc<App>>, project: Project) -> Result<Json<ProjectDas
     let framework = projects::framework(&db, &project.id)?;
     let dashboards = summaries(stored::of_project(&db, &project.id)?);
     Ok(Json(ProjectDashboards {
-        can_populate_defaults: dashboards.is_empty()
-            && default_key(&framework).is_some(),
+        can_populate_defaults: dashboards.is_empty() && default_key(&framework).is_some(),
         dashboards,
         framework,
     }))

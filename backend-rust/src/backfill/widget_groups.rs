@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use crate::{
     Connection, Row,
-    models::dashboard::{Definition, Widget},
     json::canonical,
+    models::dashboard::{Definition, Widget},
 };
 
 const MAX_NAME: usize = 100;

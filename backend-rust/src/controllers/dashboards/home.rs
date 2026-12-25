@@ -167,6 +167,6 @@ pub fn resize(
         layout.col_span,
         &layout.size,
     )?
-        .ok_or_else(|| err(404, "Starred widget not found"))?;
+    .ok_or_else(|| err(404, "Starred widget not found"))?;
     Ok(Json(resized))
 }

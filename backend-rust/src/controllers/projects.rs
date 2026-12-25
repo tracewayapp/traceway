@@ -18,9 +18,7 @@ use crate::models::project::Project;
 use crate::{
     Connection, Row,
     app::App,
-    controllers::{
-        members::{self, OrgRole},
-    },
+    controllers::members::{self, OrgRole},
     db::peers::changed,
     error::{Result, err, validation},
     ext,
@@ -30,6 +28,7 @@ use crate::{
         extract::{BaseUrl, Body},
         origin,
     },
+    services::dashboards::templates,
     time::{display_date, now},
 };
 

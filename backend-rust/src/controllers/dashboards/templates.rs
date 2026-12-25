@@ -112,14 +112,8 @@ pub fn populate_defaults(
     }
     check_writer(&tx, project.org, user.id, no_organization)?;
     let (name, framework) = projects::name_and_framework(&tx, &project.id)?;
-    let dashboards = templates::populate(
-        &tx,
-        project.org,
-        user.id,
-        &project.id,
-        &name,
-        &framework,
-    )?;
+    let dashboards =
+        templates::populate(&tx, project.org, user.id, &project.id, &name, &framework)?;
     if dashboards.is_empty() {
         return Err(validation(
             "No default dashboards are available for this project's framework.",

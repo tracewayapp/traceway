@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::Connection;
+
 /// Makes a read of a row wait for the transactions that change it. SQLite has a single writer anyway.
 pub const EDIT_LOCK: &str = if cfg!(feature = "pgch") {
     " FOR NO KEY UPDATE"
@@ -22,6 +24,15 @@ pub const SKIP_LOCKED: &str = if cfg!(feature = "pgch") {
 } else {
     ""
 };
+
+/// Waits until no other server holds `lock`, a statement of PostgreSQL that takes one until the
+/// transaction ends. SQLite has a single writer anyway.
+#[cfg_attr(not(feature = "pgch"), allow(unused_variables))]
+pub fn take_turn(tx: &Connection, lock: &str) -> rusqlite::Result<()> {
+    #[cfg(feature = "pgch")]
+    tx.query_row(lock, [], |_| Ok(()))?;
+    Ok(())
+}
 
 /// The settings of a channel or a rule for their column. SQLite has always stored them as bytes.
 #[cfg(not(feature = "pgch"))]

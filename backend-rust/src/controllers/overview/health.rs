@@ -16,10 +16,10 @@ use subtle::ConstantTimeEq;
 use crate::{
     Connection,
     app::App,
-    controllers::runners,
     error::{Result, err},
     middleware::extract::bearer,
     monitoring,
+    synthetics::browser,
     time::{date, display_date, stamp},
     unwind::Lock,
 };
@@ -230,7 +230,7 @@ fn synthetics(db: &Connection, health: &Health) -> rusqlite::Result<Value> {
     let online = "SELECT count(*) FROM synthetic_runners WHERE last_seen_at>=?";
     let lately = stamp(Utc::now() - Duration::minutes(2));
     Ok(json!({
-        "browserMode": runners::mode(),
+        "browserMode": browser::mode(),
         "queuedRuns": number(db, queued)?,
         "claimedRuns": number(db, claimed)?,
         "oldestQueuedAgeSec": age(db, oldest)?,

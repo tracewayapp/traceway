@@ -10,25 +10,25 @@ use axum::{
     routing::get,
 };
 use chrono::{DateTime, TimeDelta, Utc};
-use rusqlite::OptionalExtension;
 use serde::Serialize;
 
-use super::{
-    incidents::{Entry, Update},
-    status_pages::{StatusPage, image_type},
-};
+use super::status_pages::image_type;
 use crate::{
     Connection,
     app::App,
-    controllers::{
-        check_results,
-        check_results::{Bucket, Range},
-        checks::Check,
-    },
     error::{Error, Result, err},
     middleware::endpoint::public,
+    models::{
+        check_incident::Entry,
+        check_result::{Bucket, Range},
+        status_page::StatusPage,
+        synthetic_check::{Check, Kind},
+    },
+    repositories::{
+        telemetry::check_results,
+        transactional::{check_incidents, incident_updates, status_pages, synthetic_checks},
+    },
     storage,
-    synthetics::probe,
 };
 
 const DAYS: i64 = 90;
@@ -47,13 +47,7 @@ fn missing() -> Error {
 }
 
 fn find(db: &Connection, slug: &str) -> Result<StatusPage> {
-    db.query_row(
-        "SELECT * FROM status_pages WHERE slug=? AND is_public=true",
-        [slug.to_lowercase()],
-        StatusPage::read,
-    )
-    .optional()?
-    .ok_or_else(missing)
+    status_pages::public(db, slug)?.ok_or_else(missing)
 }
 
 fn logo(State(app): State<Arc<App>>, Path(slug): Path<String>) -> Result<impl IntoResponse> {
@@ -85,7 +79,7 @@ struct PublicPage {
 #[serde(rename_all = "camelCase")]
 struct Monitor {
     name: String,
-    check_type: probe::Kind,
+    check_type: Kind,
     status: String,
     /// `None` when it has not run.
     uptime_pct: Option<f64>,
@@ -128,7 +122,7 @@ impl PastIncident {
         } else {
             incident.title.clone()
         };
-        let updates = Update::of(db, incident.id)?.into_iter();
+        let updates = incident_updates::list(db, incident.id)?.into_iter();
         let updates = updates.map(|update| PublicUpdate {
             status: update.status,
             message: update.message,
@@ -146,7 +140,8 @@ impl PastIncident {
 impl Monitor {
     fn read(app: &App, check: Check, incidents: &[Entry]) -> Result<Self> {
         let key = (check.project_id.as_str(), check.id);
-        let mut days = check_results::series(app, key, Range::last(DAYS), 24 * 60)?;
+        let (from, to) = Range::last(DAYS).bounds();
+        let mut days = check_results::series(&*app.view(None)?, key, (&from, &to), 24 * 60)?;
         let up: i64 = days.iter().map(|day| day.up).sum();
         let measured: i64 = days.iter().map(|day| day.total - day.missed).sum();
         // How fast the site answers is nobody's business.
@@ -181,23 +176,15 @@ fn show(State(app): State<Arc<App>>, Path(slug): Path<String>) -> Result<Json<Pu
     let now = Utc::now();
     let db = app.read()?;
     let page = find(&db, &slug)?;
-    let mut incidents = Entry::all(&db, page.organization_id, Some(now - TimeDelta::days(DAYS)))?;
+    let mut incidents =
+        check_incidents::all(&db, page.organization_id, Some(now - TimeDelta::days(DAYS)))?;
     incidents.retain(|entry| entry.is_on(&page));
     let past_incidents = incidents
         .iter()
         .take(MAX_INCIDENTS)
         .map(|entry| PastIncident::read(&db, entry))
         .collect::<Result<_>>()?;
-    let mut find_check = db.prepare(
-        "SELECT c.* FROM synthetic_checks c JOIN projects p ON p.id=c.project_id
-        WHERE p.organization_id=? AND c.id=?",
-    )?;
-    let mut checks = vec![];
-    for id in page.checks() {
-        let check = find_check.query_row([page.organization_id, id], Check::read);
-        checks.extend(check.optional()?);
-    }
-    drop(find_check);
+    let checks = synthetic_checks::of_organization(&db, page.organization_id, page.checks())?;
     drop(db);
     let checks = checks
         .into_iter()

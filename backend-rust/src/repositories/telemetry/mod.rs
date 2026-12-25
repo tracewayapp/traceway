@@ -1,15 +1,18 @@
 //! The telemetry store: what applications sent. `store` is the folder of the database this build
 //! uses. It holds what only that database understands, and every folder has the same names in it.
 
-#[cfg(feature = "duckdb")]
-#[path = "duckdb/mod.rs"]
-#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-#[path = "sqlite/mod.rs"]
-#[cfg(not(feature = "pgch"))]
-mod embedded;
 #[cfg(feature = "pgch")]
 #[path = "clickhouse/mod.rs"]
 mod store;
+#[cfg(feature = "duckdb")]
+#[path = "duckdb/mod.rs"]
+mod store;
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+#[path = "sqlite/mod.rs"]
+mod store;
+
+#[cfg(not(feature = "pgch"))]
+mod embedded;
 
 pub mod ai_conversations;
 pub mod ai_traces;
@@ -40,6 +43,9 @@ pub mod runs;
 pub mod scope;
 pub mod service_map;
 pub mod session_recording_reasons;
+pub mod session_recordings;
+pub mod session_timeline;
+pub mod sessions;
 pub mod slow_endpoints;
 pub mod span_graph;
 pub mod span_scope;
@@ -50,4 +56,5 @@ pub mod tasks;
 pub mod trace_exceptions;
 pub mod trace_nodes;
 pub mod traces;
+pub mod visitor_paths;
 pub mod volume;

@@ -6,14 +6,15 @@ use serde_json::json;
 
 use crate::{
     app::App,
-    controllers::filters::{FieldFilter, Operator, check_count},
+    controllers::filters::check_count,
     db::telemetry,
     error::{Result, err, validation},
     models::{
+        filter::{FieldFilter, Operator},
         project::Project,
         span::{stored_trace, valid_trace},
     },
-    repositories::transactional::projects,
+    repositories::{telemetry::fields, transactional::projects},
     time::stamp,
 };
 
@@ -153,7 +154,10 @@ impl Selection {
             args.push(self.min_severity.to_string());
         }
         for condition in conditions {
-            sql += &format!(" AND {}", condition.operator.test(condition.column));
+            sql += &format!(
+                " AND {}",
+                fields::test(condition.column, condition.operator)
+            );
             args.push(condition.value);
         }
         for filter in &self.attribute_filters {

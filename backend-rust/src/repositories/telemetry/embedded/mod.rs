@@ -8,3 +8,4 @@ pub mod metric_names;
 pub mod metric_points;
 pub mod run_groups;
 pub mod span_graph;
+pub mod suggestions;

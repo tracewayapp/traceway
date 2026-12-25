@@ -69,3 +69,34 @@ pub struct Membership {
     pub role: OrgRole,
     pub timezone: String,
 }
+
+/// The settings of an organization.
+pub struct Organization {
+    pub id: i64,
+    pub name: String,
+    pub timezone: String,
+    pub created_at: String,
+    /// Whether agents may change anything in it.
+    pub agent_write_enabled: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    pub id: i64,
+    pub email: String,
+    pub name: String,
+    pub role: OrgRole,
+    pub created_at: String,
+}
+
+/// What a member may do in a project of the organization.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRole {
+    pub project_id: String,
+    pub name: String,
+    pub framework: String,
+    /// Missing when the role in the organization applies.
+    pub role: Option<OrgRole>,
+}

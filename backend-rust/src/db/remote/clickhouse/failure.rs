@@ -68,7 +68,7 @@ fn is_transient(code: i32, text: &str) -> bool {
 }
 
 /// `Code: 60. DB::Exception: Unknown table. (UNKNOWN_TABLE) (version 25.1)` as
-/// `code: 60, message: Unknown table`, whose code `details::graph` reads.
+/// `code: 60, message: Unknown table`, whose code `telemetry::over_limit` reads.
 fn readable(text: &str) -> String {
     let text = text.trim();
     let Some((code, message)) = text

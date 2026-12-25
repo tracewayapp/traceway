@@ -13,6 +13,7 @@ pub mod metric_points;
 pub mod run_groups;
 pub mod service_map;
 pub mod session_recording_reasons;
+pub mod sessions;
 pub mod span_graph;
 pub mod spans;
 pub mod suggestions;

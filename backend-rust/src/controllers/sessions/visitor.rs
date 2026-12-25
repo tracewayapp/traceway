@@ -11,17 +11,20 @@ use axum::{
     Json,
     extract::{Query as Pairs, State},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
-use super::{MAX, Time, attribute, window};
+use super::{Time, window};
 use crate::{
     app::App,
     db::telemetry,
     error::{Error, Result, err, internal, validation},
     middleware::extract::Query,
-    models::project::Project,
-    time::stamp,
+    models::{
+        project::Project,
+        visitor_path::{EVENT, Graph, Kind, Link, Node, Record},
+    },
+    repositories::telemetry::visitor_paths::{self, Scan},
 };
 
 const MAX_RECORDS: usize = 200_000;
@@ -31,8 +34,6 @@ const MAX_FILTERS: usize = 16;
 /// Routes of a step that are shown. The rest are summed up.
 const TOP_ROUTES: usize = 6;
 const MAX_SUGGESTIONS: usize = 100;
-const EVENT: &str = "event.name";
-
 /// Keeps the sessions that have, or do not have, a record with this attribute.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -136,15 +137,6 @@ impl Request {
     }
 }
 
-struct Record {
-    session: String,
-    event: String,
-    route: String,
-    /// It precedes the period, which only tells that its session began before it.
-    early: bool,
-    attributes: String,
-}
-
 /// What one session did in the period.
 #[derive(Default)]
 struct Journey {
@@ -209,42 +201,6 @@ impl Journey {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Serialize)]
-pub(super) struct Graph {
-    sessions: usize,
-    nodes: Vec<Node>,
-    links: Vec<Link>,
-    suggestions: Vec<String>,
-}
-
-#[derive(Debug, PartialEq, Serialize)]
-struct Node {
-    /// From 1.
-    step: usize,
-    #[serde(flatten)]
-    kind: Kind,
-    sessions: usize,
-}
-
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-enum Kind {
-    Route {
-        route: String,
-    },
-    /// All routes of the step that are not among the most visited.
-    Other,
-    Exit,
-}
-
-/// How many sessions went from one node to another, which it names by their place in the list.
-#[derive(Debug, PartialEq, Serialize)]
-struct Link {
-    source: usize,
-    target: usize,
-    sessions: usize,
-}
-
 pub(super) fn read(
     State(app): State<Arc<App>>,
     project: Project,
@@ -282,43 +238,19 @@ fn journeys(app: &App, project: &str, request: &Request) -> Result<BTreeMap<Stri
         || validation("The selected period has too much data to load. Choose a shorter period.");
     let late = |error: Error| error.or_overdue(deadline, too_much());
     let needs_attributes = request.needs_attributes();
-    let sql = format!(
-        "SELECT sid,ev,route,timestamp<?1,{attributes} FROM
-        (SELECT id,timestamp,{session} AS sid,coalesce({event},'') AS ev,coalesce({route},'') AS route,log_attributes
-        FROM log_records WHERE project_id=?2 AND timestamp>=?3 AND timestamp<?4) events
-        WHERE sid<>'' AND ((ev='page_view' AND trim(route)<>'') OR ev IN ('session.start','session.end'){all_events})
-        ORDER BY timestamp,ev='session.end',id LIMIT {limit}",
-        attributes = if needs_attributes { "log_attributes" } else { "'{}'" },
-        session = attribute("log_attributes", "session.id"),
-        event = attribute("log_attributes", EVENT),
-        route = attribute("log_attributes", "http.route"),
-        all_events = if request.filters.is_empty() && request.suggest.is_none() {
-            ""
-        } else {
-            " OR timestamp>=?1"
-        },
-        limit = MAX_RECORDS + 1,
-    );
     let db = app.view(Some(deadline)).map_err(late)?;
-    let mut statement = db.prepare(&sql).map_err(|error| late(error.into()))?;
-    let mut rows = statement
-        .query(telemetry::params![
-            stamp(request.from),
-            project,
-            stamp(request.from - MAX),
-            stamp(request.to)
-        ])
-        .map_err(|error| late(error.into()))?;
     let mut journeys = BTreeMap::<String, Journey>::new();
     let (mut records, mut bytes) = (0, 0);
-    while let Some(row) = rows.next().map_err(|error| late(error.into()))? {
-        let mut record = Record {
-            session: row.get(0)?,
-            event: row.get(1)?,
-            route: row.get(2)?,
-            early: row.get(3)?,
-            attributes: row.get(4)?,
-        };
+    let scan = Scan {
+        project,
+        from: request.from,
+        to: request.to,
+        attributes: needs_attributes,
+        every_event: !request.filters.is_empty() || request.suggest.is_some(),
+        limit: MAX_RECORDS + 1,
+    };
+    let failed = |error: telemetry::Error| late(error.into());
+    visitor_paths::read(&db, scan, &failed, |mut record| {
         records += 1;
         bytes += record.session.len() + record.event.len() + record.route.len();
         if needs_attributes {
@@ -328,8 +260,8 @@ fn journeys(app: &App, project: &str, request: &Request) -> Result<BTreeMap<Stri
             return Err(too_much());
         }
         let session = std::mem::take(&mut record.session);
-        journeys.entry(session).or_default().add(record, request)?;
-    }
+        journeys.entry(session).or_default().add(record, request)
+    })?;
     Ok(journeys)
 }
 

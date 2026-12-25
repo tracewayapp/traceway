@@ -19,3 +19,8 @@ pub fn test(filter: &AttributeFilter, map: &str) -> (String, Vec<String>) {
     let test = format!("{not}(mapContains({map},?) AND {matches})");
     (test, vec![key.clone(), key, value])
 }
+
+/// The text a column of attributes holds under `key`.
+pub fn text(column: &str, key: &str) -> String {
+    format!("{column}['{key}']")
+}

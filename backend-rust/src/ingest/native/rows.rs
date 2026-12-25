@@ -12,11 +12,11 @@ use super::{
     span::Span,
 };
 use crate::{
-    controllers::sessions,
     db::telemetry::{Inserts, params},
     error::Result,
     ingest::exceptions::source,
     notifications,
+    repositories::telemetry::sessions::{self, NewSession},
     services::fingerprint,
     symbols,
     time::stamp,
@@ -160,7 +160,7 @@ impl Rows<'_, '_> {
             if client {
                 attrs.insert("traceway.sdk.generation".into(), "1".into());
             }
-            sessions::Session {
+            NewSession {
                 id: Uuid::parse_str(&session.id)
                     .unwrap_or_else(|_| Uuid::new_v4())
                     .to_string(),

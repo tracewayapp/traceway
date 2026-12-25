@@ -9,6 +9,7 @@ pub mod native;
 pub mod otlp;
 mod registry;
 pub mod schema;
+mod sessions;
 pub mod spans;
 
 use std::net::IpAddr;

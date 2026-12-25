@@ -3,7 +3,7 @@
 use std::{
     env, fs, mem,
     panic::{self, AssertUnwindSafe},
-    ptr, thread,
+    process, ptr, thread,
     time::{Duration, Instant},
 };
 
@@ -15,7 +15,7 @@ use reqwest::{
 use serde::Deserialize;
 use serde_json::json;
 use traceway_rust::{
-    browser::{Harness, Job, Report},
+    browser::{self, Harness, Job, Report},
     egress, runner_monitoring as monitoring,
 };
 
@@ -117,12 +117,17 @@ impl Runner {
             task.set("check_id", &check_id.to_string());
             task.set("run_id", &run_id.to_string());
             let started = Instant::now();
-            let report = self.harness.run(job).unwrap_or_else(|error| {
-                monitoring::capture(format!(
-                    "browser run {run_id} (check {check_id}) failed to start: {error}"
-                ));
-                Report::not_started(&error, started.elapsed())
-            });
+            let report = match self.harness.run(job) {
+                Ok(Some(report)) => report,
+                // The runner stops. The server gives the run to somebody else.
+                Ok(None) => return,
+                Err(error) => {
+                    monitoring::capture(format!(
+                        "browser run {run_id} (check {check_id}) failed to start: {error}"
+                    ));
+                    Report::not_started(&error, started.elapsed())
+                }
+            };
             task.set("status", report.status.name());
             if let Err(error) = self.report(*run_id, &report) {
                 log(&format!("failed to report result for run {run_id}"));
@@ -186,16 +191,15 @@ fn monitor(name: &str) {
     if connection.is_empty() {
         return;
     }
-    flush_on_signal();
     match monitoring::start(connection, name) {
         Ok(()) => log(&format!("self-monitoring enabled (server name: {name})")),
         Err(error) => log(&format!("self-monitoring disabled: {error}")),
     }
 }
 
-/// SIGTERM and SIGINT wait on a thread of their own, so that the buffered telemetry is sent before
-/// the signal ends the process as it would have without a handler.
-fn flush_on_signal() {
+/// SIGTERM and SIGINT wait on a thread of their own, which kills the running scripts and sends the
+/// buffered telemetry before the process ends.
+fn stop_on_signal() {
     // SAFETY: plain signal-mask calls on a zeroed set, before any other thread exists.
     unsafe {
         let mut set: libc::sigset_t = mem::zeroed();
@@ -206,17 +210,21 @@ fn flush_on_signal() {
         thread::spawn(move || {
             let mut signal = 0;
             if libc::sigwait(&set, &mut signal) == 0 {
+                browser::stop(Duration::from_secs(5));
                 monitoring::stop(Duration::from_secs(5));
                 libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, ptr::null_mut());
                 libc::signal(signal, libc::SIG_DFL);
                 libc::raise(signal);
+                // The first process of a container does not die of its own signals.
+                process::exit(128 + signal);
             }
         });
     }
 }
 
 fn main() -> Result<()> {
-    // The HTTP client starts a thread of its own, which has to inherit the blocked signals.
+    // Before any other thread starts, which has to inherit the blocked signals.
+    stop_on_signal();
     monitor(&name());
     let runner = Runner::from_environment()?;
     runner.work()

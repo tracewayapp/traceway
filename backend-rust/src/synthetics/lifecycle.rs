@@ -8,10 +8,12 @@ use std::{
 
 use uuid::Uuid;
 
-use crate::{app::App, error::Result, repositories::transactional::check_runs};
+use crate::{app::App, browser, error::Result, repositories::transactional::check_runs};
 
 /// How long a shutdown waits for the probes that are under way.
 const GRACE: Duration = Duration::from_secs(2);
+/// How long the browser scripts that are left may take to die.
+const KILL: Duration = Duration::from_millis(500);
 
 pub struct Executor {
     /// The name this process claims runs under.
@@ -58,6 +60,7 @@ impl Executor {
         while self.running.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }
+        browser::stop(KILL);
         check_runs::hand_over(&*app.db()?, &self.owner)?;
         Ok(())
     }

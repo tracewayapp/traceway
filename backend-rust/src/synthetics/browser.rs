@@ -117,9 +117,11 @@ fn run_next(app: &App, harness: &Harness) -> Result<bool> {
         return Ok(false);
     };
     let started = Instant::now();
-    let report = harness
-        .run(&job)
-        .unwrap_or_else(|error| Report::not_started(&error, started.elapsed()));
+    let report = match harness.run(&job) {
+        Ok(Some(report)) => report,
+        Ok(None) => return Ok(false),
+        Err(error) => Report::not_started(&error, started.elapsed()),
+    };
     finish(app, "embedded", owner, job.run_id, report)
 }
 

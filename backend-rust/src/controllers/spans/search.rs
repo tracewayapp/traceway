@@ -14,11 +14,12 @@ use serde_json::json;
 use super::unread;
 use crate::{
     app::App,
-    controllers::filters::{FieldFilter, Listing, Operator, Source, Suggest, check_count},
+    controllers::filters::{check_count, suggestions},
     db::telemetry::{self, over_limit, params_from_iter},
     error::{Result, validation},
     middleware::extract::Body,
     models::{
+        filter::{FieldFilter, Listing, Operator, Suggest},
         page::{Page, Paginated},
         project::Project,
         span::{Span, stored_trace, valid_trace},
@@ -26,7 +27,9 @@ use crate::{
     monitoring,
     repositories::telemetry::{
         charts::{self, Chart, Distribution, Measure, Series},
+        fields,
         spans::{self, SETTINGS, START, winning},
+        suggestions::Source,
     },
     time::stamp,
 };
@@ -140,12 +143,12 @@ pub fn list(
     } = request.selection.spans(&project)?;
     if let Some(suggest) = &request.suggest {
         let source = Source {
-            from: &format!("FROM {sql}"),
+            from: format!("FROM {sql}"),
             args,
             fields: &[("service", "service_name"), ("traceId", "trace_id")],
             attributes: &[("span_attributes", "")],
         };
-        let suggestions = suggest.read(&app, (from, to), source)?;
+        let suggestions = suggestions(&app, suggest, (from, to), source)?;
         return Ok(Json(Listing::Suggestions(suggestions)));
     }
     let order = match request.order_by.as_str() {
@@ -442,7 +445,7 @@ impl Condition {
     }
 
     fn add_to(self, sql: &mut String, args: &mut Vec<String>) {
-        *sql += &format!(" AND {}", self.operator.test(self.column));
+        *sql += &format!(" AND {}", fields::test(self.column, self.operator));
         args.push(self.value);
     }
 }

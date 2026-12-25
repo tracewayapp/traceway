@@ -5,6 +5,7 @@ pub mod grafana;
 pub mod issue_owner;
 pub mod mail;
 pub mod mcp;
+pub mod metric_query;
 pub mod names;
 pub mod password;
 pub mod project_access;

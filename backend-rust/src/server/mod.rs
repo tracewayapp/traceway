@@ -29,12 +29,11 @@ use crate::{
     app::App,
     backfill, client_metrics,
     config::dotenv,
-    controllers::{self, runners},
-    ext, ingest,
+    controllers, ext, ingest,
     middleware::{admission::Admission, origin, proxies::Proxies},
     monitoring, moveover, notifications, recordings, retention, sdk,
     services::{mcp, sso::provider, token_usage},
-    slo, storage, symbols, unwind,
+    slo, storage, symbols, synthetics, unwind,
 };
 #[cfg(not(feature = "pgch"))]
 use crate::{
@@ -175,7 +174,7 @@ async fn serve(
     let listeners = listen(reserved)?;
     // Before the workers take leases and claim runs, which only a clean stop hands back.
     let mut signals = Signals::new()?;
-    runners::start(&app)?;
+    synthetics::browser::start(&app)?;
     start_progress(&app);
     let served = app.clone();
     let recordings =

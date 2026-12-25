@@ -8,8 +8,12 @@ use std::{
 
 use serde_json::json;
 
-use super::{Dims, Histogram, Writer};
-use crate::{db::telemetry, error::Result};
+use crate::{
+    db::telemetry,
+    error::Result,
+    models::histogram::{Dims, Histogram},
+    repositories::telemetry::metric_histograms::Writer,
+};
 
 /// The series that are remembered for an hour, or longer while there is room.
 const REMEMBERED: usize = 50_000;

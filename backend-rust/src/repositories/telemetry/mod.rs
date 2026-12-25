@@ -14,6 +14,7 @@ mod store;
 #[cfg(not(feature = "pgch"))]
 mod embedded;
 
+pub mod activity;
 pub mod ai_conversations;
 pub mod ai_traces;
 pub mod ai_users;
@@ -31,10 +32,12 @@ pub mod metric_exemplars;
 pub mod metric_histograms;
 pub mod metric_names;
 pub mod metric_points;
+pub mod project_snapshots;
 pub mod quantiles;
 pub mod run_groups;
 pub mod runs;
 pub mod scope;
+pub mod servers;
 pub mod service_map;
 pub mod session_recording_reasons;
 pub mod slow_endpoints;

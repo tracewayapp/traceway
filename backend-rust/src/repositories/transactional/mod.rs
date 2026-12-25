@@ -2,6 +2,7 @@
 //! statements here, so each is written once.
 
 pub mod agent_write_events;
+pub mod backlog;
 pub mod check_incidents;
 pub mod check_runs;
 pub mod dashboard_templates;

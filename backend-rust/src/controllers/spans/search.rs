@@ -95,7 +95,7 @@ struct Selection {
 }
 
 #[derive(Serialize)]
-pub struct Found {
+pub struct Results {
     #[serde(flatten)]
     page: Paginated<Span>,
     /// The services of the whole range, for the filter that picks one.
@@ -106,14 +106,15 @@ pub fn list(
     State(app): State<Arc<App>>,
     project: Project,
     Body(request): Body<ListRequest>,
-) -> Result<Json<Listing<Found>>> {
+) -> Result<Json<Listing<Results>>> {
     let page = request.pagination.check()?;
     let filter = request.selection.filter(&project)?;
     let found = span_search::select(&filter);
     if let Some(suggest) = &request.suggest {
+        let Found { sql, args } = found;
         let source = Source {
-            from: format!("FROM {}", found.sql),
-            args: found.args,
+            from: format!("FROM {sql}"),
+            args,
             fields: &[("service", "service_name"), ("traceId", "trace_id")],
             attributes: &[("span_attributes", "")],
         };
@@ -140,7 +141,7 @@ pub fn list(
         }
         vec![]
     });
-    Ok(Json(Listing::Rows(Found {
+    Ok(Json(Listing::Rows(Results {
         page: Paginated {
             data,
             pagination: page.of(count),

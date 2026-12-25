@@ -10,6 +10,7 @@ pub mod metric_exemplars;
 pub mod metric_histograms;
 pub mod metric_names;
 pub mod metric_points;
+pub mod project_snapshots;
 pub mod run_groups;
 pub mod runs;
 pub mod service_map;

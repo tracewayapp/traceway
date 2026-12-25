@@ -12,7 +12,7 @@ use tokio::sync::RwLock;
 use crate::db::views::{self, View, Views};
 use crate::{
     Connection, client_logs, client_metrics,
-    controllers::{oauth, overview},
+    controllers::oauth,
     db::telemetry,
     error::Result,
     histograms,
@@ -20,7 +20,8 @@ use crate::{
     memory::Memory,
     middleware::{admission::Admission, limits::Limits, proxies::Proxies},
     models::project::TokenProject,
-    monitoring, notifications, recordings, sdk,
+    monitoring::{self, health::Health},
+    notifications, recordings, sdk,
     services::{mcp, sso::provider::Provider},
 };
 #[cfg(feature = "pgch")]
@@ -48,7 +49,7 @@ pub struct App {
     pub client_slots: Admission,
     pub progress: sdk::progress::Progress,
     pub providers: Vec<Provider>,
-    pub health: overview::Health,
+    pub health: Health,
     pub slo_publish: Mutex<()>,
     pub slo_wake: SyncSender<()>,
     /// Where this server reaches itself.

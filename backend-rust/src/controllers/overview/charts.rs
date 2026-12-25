@@ -1,167 +1,26 @@
 //! The charts of a project's requests, errors, servers and runtime.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 use axum::{Json, extract::State};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 
-use super::{Average, Point, Points, trend};
 use crate::{
     app::App,
-    db::telemetry,
     error::{Result, invalid},
     middleware::extract::Query,
-    models::project::Project,
+    models::{
+        project::Project,
+        project_snapshot::{
+            COUNT, CPU, EXCEPTIONS, MEMORY, METRICS, REQUESTS, RUNTIME, Snapshot, Status,
+        },
+        trend::{Average, Point, Points, trend},
+    },
     monitoring,
-    time::{date, stamp},
+    repositories::telemetry::project_snapshots,
+    time::date,
 };
-
-struct Metric {
-    id: &'static str,
-    name: &'static str,
-    unit: &'static str,
-    /// The name of its metric points. What has none is counted from requests and exceptions.
-    points: &'static str,
-    /// From where on a value is a warning, and from where on it is critical.
-    limits: Option<(f64, f64)>,
-    span: &'static str,
-}
-
-const REQUESTS: usize = 0;
-const EXCEPTIONS: usize = 1;
-const RESPONSE_TIME: usize = 2;
-const ERROR_RATE: usize = 3;
-const CPU: usize = 4;
-const MEMORY: usize = 5;
-const RUNTIME: usize = 7;
-const GC_PAUSE: usize = 10;
-const COUNT: usize = 11;
-
-const METRICS: [Metric; COUNT] = [
-    Metric {
-        id: "requests",
-        name: "Requests",
-        unit: "count",
-        points: "",
-        limits: Some((100., 10.)),
-        span: "loading requests trend",
-    },
-    Metric {
-        id: "exceptions",
-        name: "Exceptions",
-        unit: "count",
-        points: "",
-        limits: Some((10., 50.)),
-        span: "loading exceptions trend",
-    },
-    Metric {
-        id: "avg_response_time",
-        name: "Avg Response Time (ms)",
-        unit: "ms",
-        points: "",
-        limits: Some((200., 500.)),
-        span: "loading avg response time",
-    },
-    Metric {
-        id: "error_rate",
-        name: "Error Rate (%)",
-        unit: "%",
-        points: "",
-        limits: Some((2., 5.)),
-        span: "loading error rate",
-    },
-    Metric {
-        id: "cpu_usage",
-        name: "CPU Usage (%)",
-        unit: "%",
-        points: "cpu.used_pcnt",
-        limits: Some((70., 90.)),
-        span: "loading cpu usage",
-    },
-    Metric {
-        id: "memory_usage",
-        name: "Memory Usage (MB)",
-        unit: "MB",
-        points: "mem.used",
-        limits: Some((700., 900.)),
-        span: "loading memory usage",
-    },
-    Metric {
-        id: "memory_total",
-        name: "Total Memory (MB)",
-        unit: "MB",
-        points: "mem.total",
-        limits: None,
-        span: "loading total memory",
-    },
-    Metric {
-        id: "go_routines",
-        name: "Go Routines",
-        unit: "",
-        points: "go.go_routines",
-        limits: Some((5_000., 10_000.)),
-        span: "loading go routines",
-    },
-    Metric {
-        id: "heap_objects",
-        name: "Heap Objects",
-        unit: "",
-        points: "go.heap_objects",
-        limits: Some((500_000., 1_000_000.)),
-        span: "loading heap objects",
-    },
-    Metric {
-        id: "num_gc",
-        name: "GC Cycles",
-        unit: "",
-        points: "go.num_gc",
-        limits: None,
-        span: "loading gc cycles",
-    },
-    Metric {
-        id: "gc_pause",
-        name: "GC Pause (ms)",
-        unit: "ms",
-        points: "go.gc_pause",
-        limits: None,
-        span: "loading gc pause",
-    },
-];
-
-#[derive(Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Status {
-    Healthy,
-    Warning,
-    Critical,
-}
-
-impl Metric {
-    fn status(&self, value: f64) -> Status {
-        let Some((warning, critical)) = self.limits else {
-            return Status::Healthy;
-        };
-        // Few requests are the bad news.
-        let past = |limit| {
-            if critical < warning {
-                value < limit
-            } else {
-                value > limit
-            }
-        };
-        if past(critical) {
-            Status::Critical
-        } else if past(warning) {
-            Status::Warning
-        } else {
-            Status::Healthy
-        }
-    }
-}
 
 #[derive(Serialize)]
 struct Chart {
@@ -194,108 +53,11 @@ pub(super) struct Charts {
     last_updated: DateTime<Utc>,
 }
 
-/// What a project reported in a range.
-#[derive(Default)]
-struct Snapshot {
-    /// The points of each metric, by server. Those that are counted have the server "".
-    series: [BTreeMap<String, Points>; COUNT],
-    values: [Average; COUNT],
-    servers: BTreeSet<String>,
-}
-
 /// The range that is shown and the one before it.
 struct Snapshots {
     current: Snapshot,
     previous: Snapshot,
     now: DateTime<Utc>,
-}
-
-impl Snapshot {
-    /// Counts what happened in an interval.
-    fn count(&mut self, metric: usize, at: i64, count: i64) {
-        let points = self.series[metric].entry(String::new()).or_default();
-        points.insert(at, Average::of(count as f64));
-        let total = &mut self.values[metric];
-        *total = Average::of(total.sum + count as f64);
-    }
-
-    fn mean(&mut self, metric: usize, at: i64, value: Option<f64>) {
-        if let Some(value) = value {
-            let points = self.series[metric].entry(String::new()).or_default();
-            points.insert(at, Average::of(value));
-            self.values[metric].add(value, 1);
-        }
-    }
-
-    /// Reads the range from `from` to `to`, in intervals of `step` seconds. The series only have the
-    /// `servers` that are asked for, if any are.
-    fn read(
-        db: &telemetry::Connection,
-        project: &str,
-        [from, to]: [DateTime<Utc>; 2],
-        step: i64,
-        servers: &str,
-    ) -> Result<Self> {
-        let mut found = Self::default();
-        let args = [project, &stamp(from), &stamp(to)];
-        let interval = telemetry::bucket(step);
-        let within = "WHERE project_id=? AND recorded_at BETWEEN ? AND ?";
-        let sql = format!(
-            "SELECT {interval} AS slot,count(*),avg(CASE WHEN is_stream=0 THEN duration END)/1000000.,
-            avg(CASE WHEN status_code>=500 THEN 100. ELSE 0. END) FROM endpoints_v2 {within} GROUP BY slot"
-        );
-        telemetry::collect(db, &sql, args, |row| {
-            let at = row.get(0)?;
-            found.count(REQUESTS, at, row.get(1)?);
-            found.mean(RESPONSE_TIME, at, row.get(2)?);
-            found.mean(ERROR_RATE, at, row.get(3)?);
-            Ok(())
-        })?;
-        let sql =
-            format!("SELECT {interval} AS slot,count(*) FROM exceptions_v2 {within} GROUP BY slot");
-        telemetry::collect(db, &sql, args, |row| {
-            found.count(EXCEPTIONS, row.get(0)?, row.get(1)?);
-            Ok(())
-        })?;
-        let sql = format!(
-            "SELECT {interval} AS slot,name,{} AS server,avg(value),count(*) FROM metric_points {within}
-            GROUP BY slot,name,server",
-            server_name()
-        );
-        telemetry::collect(db, &sql, args, |row| {
-            let server = row.get::<_, Option<String>>(2)?.unwrap_or_default();
-            if !server.is_empty() {
-                found.servers.insert(server.clone());
-            }
-            let name: String = row.get(1)?;
-            let named = |metric: &Metric| !name.is_empty() && metric.points == name;
-            let Some(metric) = METRICS.iter().position(named) else {
-                return Ok(());
-            };
-            let mut value: f64 = row.get(3)?;
-            if metric == GC_PAUSE {
-                value /= 1e6;
-            }
-            let count = row.get(4)?;
-            found.values[metric].add(value, count);
-            if servers.is_empty() || servers.split(',').any(|wanted| wanted == server) {
-                let points = found.series[metric].entry(server).or_default();
-                points.entry(row.get(0)?).or_default().add(value, count);
-            }
-            Ok(())
-        })?;
-        Ok(found)
-    }
-}
-
-fn server_name() -> &'static str {
-    if cfg!(feature = "pgch") {
-        "tags['server_name']"
-    } else if cfg!(feature = "duckdb") {
-        "json_extract_string(tags,'$.server_name')"
-    } else {
-        "json_extract(tags,'$.server_name')"
-    }
 }
 
 fn change(value: f64, previous: f64) -> f64 {
@@ -323,8 +85,8 @@ impl Snapshots {
         let servers = query.text("servers");
         let db = app.view(None)?;
         Ok(Self {
-            current: Snapshot::read(&db, &project.id, [from, to], step, servers)?,
-            previous: Snapshot::read(&db, &project.id, [before, from], step, "")?,
+            current: project_snapshots::read(&db, &project.id, [from, to], step, servers)?,
+            previous: project_snapshots::read(&db, &project.id, [before, from], step, "")?,
             now,
         })
     }

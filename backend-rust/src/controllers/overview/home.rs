@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use crate::{
     app::App,
-    db::telemetry,
     error::Result,
     models::{
         issue::{Issue, IssueFilter},
@@ -21,8 +20,11 @@ use crate::{
         run::Kind,
     },
     monitoring,
-    repositories::telemetry::{issues, run_groups},
-    time::{date, display_date, stamp},
+    repositories::{
+        telemetry::{activity, issues, run_groups},
+        transactional::organizations,
+    },
+    time::date,
 };
 
 /// How long after it was created an organization is shown the setup guide.
@@ -77,12 +79,8 @@ fn recent_issues(app: &App, project: &str, now: DateTime<Utc>) -> Result<Vec<Iss
 /// Whether a project with nothing to show for the last day is past its setup.
 fn is_set_up(app: &App, project: &Project, now: DateTime<Utc>) -> Result<bool> {
     let _checking = monitoring::span("checking project data");
-    let created: String = app.read()?.query_row(
-        "SELECT created_at FROM organizations WHERE id=?",
-        [project.org],
-        |row| row.get(0),
-    )?;
-    if date(&display_date(created))? <= now - GUIDED {
+    let created = organizations::created_at(&*app.read()?, project.org)?;
+    if date(&created)? <= now - GUIDED {
         return Ok(true);
     }
     // A failed check must not replace a working home page with the setup guide.
@@ -97,20 +95,5 @@ fn is_set_up(app: &App, project: &Project, now: DateTime<Utc>) -> Result<bool> {
 /// Whether the project reported anything in the days its setup guide may show.
 fn has_stored(app: &App, project: &str, now: DateTime<Utc>) -> Result<bool> {
     let db = app.view(Some(Instant::now() + Duration::from_secs(10)))?;
-    for (table, name) in [
-        ("endpoints_v2", "dashboard.count_endpoints"),
-        ("exceptions_v2", "dashboard.count_exceptions"),
-    ] {
-        let _counting = monitoring::span(name);
-        let sql = format!(
-            "SELECT 1 FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? LIMIT 1"
-        );
-        let args = [project.to_owned(), stamp(now - GUIDED), stamp(now)];
-        let found = !telemetry::collect(&db, &sql, args, |_| Ok(()))?.is_empty();
-        monitoring::attr("dashboard.found", &found.to_string());
-        if found {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    activity::any(&db, project, now - GUIDED, now)
 }

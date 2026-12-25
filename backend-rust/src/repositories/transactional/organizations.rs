@@ -31,6 +31,15 @@ pub fn find(db: &Connection, id: i64) -> Result<Option<Organization>> {
     .optional()
 }
 
+pub fn created_at(db: &Connection, id: i64) -> Result<String> {
+    db.query_row(
+        "SELECT created_at FROM organizations WHERE id=?",
+        [id],
+        |row| row.get(0),
+    )
+    .map(display_date)
+}
+
 pub fn set_timezone(db: &Connection, id: i64, timezone: &str) -> Result<()> {
     db.execute(
         "UPDATE organizations SET timezone=? WHERE id=?",

@@ -5,12 +5,14 @@ import com.tracewayapp.traceway.config.Log;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.io.Closeable;
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -19,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
 import org.duckdb.DuckDBConnection;
+import org.springframework.dao.DataAccessException;
 import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
 
@@ -26,6 +29,7 @@ import org.sqlite.SQLiteDataSource;
 public final class Connections {
     private Connections() {}
 
+    private static final int BUSY_TIMEOUT_MILLIS = 5000;
     static final int TELEMETRY_MAX_OPEN_CONNS = 4;
     static final int DUCKDB_MAX_READ_CONNS = 4;
 
@@ -41,10 +45,56 @@ public final class Connections {
     public static Database openSqliteTelemetry(DatabaseSettings.Sqlite settings) {
         String path = settings.path();
         String telemetry = path.equals(":memory:") ? ":memory:" : trimDb(path) + "_telemetry.db";
-        DataSource ds = sqlite(telemetry, true, settings, path.equals(":memory:") ? 1 : TELEMETRY_MAX_OPEN_CONNS, "telemetry");
+        boolean file = !path.equals(":memory:");
+        if (file) {
+            createWithAutoVacuum(telemetry);
+        }
+        DataSource ds = sqlite(telemetry, true, settings, file ? TELEMETRY_MAX_OPEN_CONNS : 1, "telemetry");
         Log.info("SQLite telemetry database opened at %s (page cache: %d MB per connection, up to %d connections)",
                 telemetry, settings.cacheMegabytes(), TELEMETRY_MAX_OPEN_CONNS);
-        return new Database("telemetry", Dialect.SQLITE, ds, Database.TimeText.FIXED_NANO);
+        Database database = new Database("telemetry", Dialect.SQLITE, ds, Database.TimeText.FIXED_NANO);
+        if (file) {
+            warnWithoutAutoVacuum(database, telemetry);
+        }
+        return database;
+    }
+
+    /**
+     * Creates the file so that retention can give deleted pages back to the disk. SQLite takes the mode only while the file is empty,
+     * so this runs before anything switches it to WAL. The file keeps the mode. Setting it on every connection would take the write
+     * lock, and a read that opens a connection during a long delete would fail.
+     */
+    private static void createWithAutoVacuum(String path) {
+        if (new File(path).length() > 0) {
+            return;
+        }
+        SQLiteConfig config = new SQLiteConfig();
+        config.setBusyTimeout(BUSY_TIMEOUT_MILLIS);
+        try (Connection connection = config.createConnection("jdbc:sqlite:" + path); Statement statement = connection.createStatement()) {
+            statement.execute("PRAGMA auto_vacuum = incremental");
+        } catch (SQLException e) {
+            throw DatabaseException.of(e);
+        }
+    }
+
+    private record Space(int autoVacuum, long unusedBytes) {}
+
+    /** Only a full VACUUM turns the mode on in an older file. That rewrites the file, so it is left to the operator. */
+    private static void warnWithoutAutoVacuum(Database telemetry, String path) {
+        Space space;
+        try {
+            space = telemetry.jdbc().sql("""
+                    SELECT auto_vacuum, freelist_count * page_size AS unused_bytes
+                    FROM pragma_auto_vacuum, pragma_freelist_count, pragma_page_size""").query(Space.class).single();
+        } catch (DataAccessException e) {
+            Log.warn("could not read the free space of %s: %s", path, e.getMessage());
+            return;
+        }
+        if (space.autoVacuum() == 0) {
+            Log.warn("%s was created without auto-vacuum, so the file does not shrink when retention deletes rows (%d MB unused now)."
+                    + " Convert it once: https://docs.tracewayapp.com/server/sqlite#reclaiming-disk-space",
+                    path, space.unusedBytes() / (1024 * 1024));
+        }
     }
 
     static String trimDb(String path) {
@@ -54,7 +104,7 @@ public final class Connections {
     private static DataSource sqlite(String path, boolean telemetry, DatabaseSettings.Sqlite settings, int max, String name) {
         SQLiteConfig sc = new SQLiteConfig();
         sc.setJournalMode(SQLiteConfig.JournalMode.WAL);
-        sc.setBusyTimeout(5000);
+        sc.setBusyTimeout(BUSY_TIMEOUT_MILLIS);
         // The driver would read the id of every INSERT and keep that read open as long as the statement. SQLite forgets that it was
         // interrupted only when nothing is open, so one query cut off at its deadline would fail all later ones.
         sc.setGetGeneratedKeys(false);
@@ -68,7 +118,7 @@ public final class Connections {
         }
         SQLiteDataSource sqlite = new SQLiteDataSource(sc);
         sqlite.setUrl("jdbc:sqlite:" + path);
-        DataSource source = telemetry ? new PragmaDataSource(sqlite, List.of("PRAGMA auto_vacuum=incremental", "PRAGMA wal_autocheckpoint=50000")) : sqlite;
+        DataSource source = telemetry ? new PragmaDataSource(sqlite, "PRAGMA wal_autocheckpoint=50000") : sqlite;
         HikariConfig hc = new HikariConfig();
         hc.setDataSource(source);
         hc.setPoolName("sqlite-" + name);
@@ -187,22 +237,20 @@ public final class Connections {
         }
     }
 
-    /** Runs pragmas sqlite-jdbc has no setting for on every new connection. */
+    /** Runs a pragma sqlite-jdbc has no setting for on every new connection. */
     private static final class PragmaDataSource extends DelegatingDataSource {
-        private final List<String> pragmas;
+        private final String pragma;
 
-        PragmaDataSource(DataSource inner, List<String> pragmas) {
+        PragmaDataSource(DataSource inner, String pragma) {
             super(inner);
-            this.pragmas = pragmas;
+            this.pragma = pragma;
         }
 
         @Override
         public Connection getConnection() throws SQLException {
             Connection c = inner.getConnection();
-            try (java.sql.Statement st = c.createStatement()) {
-                for (String p : pragmas) {
-                    st.execute(p);
-                }
+            try (Statement statement = c.createStatement()) {
+                statement.execute(pragma);
             }
             return c;
         }

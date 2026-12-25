@@ -14,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Repository;
 
@@ -66,12 +67,17 @@ class EmbeddedInserts {
     /** One transaction that writes. On SQLite it starts when the ones before it are done. */
     <T> T write(ConnectionCallback<T> work) {
         Database telemetry = db.telemetry();
-        if (telemetry.dialect() != Dialect.SQLITE) {
-            return telemetry.inTransaction(() -> telemetry.onConnection(work));
+        return inTurn(() -> telemetry.inTransaction(() -> telemetry.onConnection(work)));
+    }
+
+    /** For a statement that is a transaction by itself. */
+    <T> T inTurn(Supplier<T> work) {
+        if (db.telemetry().dialect() != Dialect.SQLITE) {
+            return work.get();
         }
         sqliteWriter.lock();
         try {
-            return telemetry.inTransaction(() -> telemetry.onConnection(work));
+            return work.get();
         } finally {
             sqliteWriter.unlock();
         }

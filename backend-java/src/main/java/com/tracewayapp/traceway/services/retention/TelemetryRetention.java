@@ -4,7 +4,9 @@ import com.tracewayapp.traceway.config.EmbeddedStorage;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Dialect;
+import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.repositories.telemetry.MetricHistogramRepository;
+import com.tracewayapp.traceway.repositories.telemetry.embedded.SqliteFile;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Duration;
@@ -22,11 +24,14 @@ class TelemetryRetention {
     private final JdbcClient jdbc;
     private final Db db;
     private final MetricHistogramRepository metricHistogramRepository;
+    private final SqliteFile sqliteFile;
 
-    TelemetryRetention(@Qualifier("telemetry") JdbcClient jdbc, Db db, MetricHistogramRepository metricHistogramRepository) {
+    TelemetryRetention(@Qualifier("telemetry") JdbcClient jdbc, Db db, MetricHistogramRepository metricHistogramRepository,
+            SqliteFile sqliteFile) {
         this.jdbc = jdbc;
         this.db = db;
         this.metricHistogramRepository = metricHistogramRepository;
+        this.sqliteFile = sqliteFile;
     }
 
     private record Target(String table, String column) {}
@@ -58,6 +63,10 @@ class TelemetryRetention {
     /** How long histogram rows stay at minute grain before they are folded into one row per cell per hour. */
     private static final Duration MINUTE_ROWS = Duration.ofHours(6);
 
+    static final int PAGES_PER_WRITE = 1000;
+    /** SQLite lets a writer that found the file taken sleep up to 100 ms between tries, so a shorter pause could keep it out. */
+    private static final Duration VACUUM_PAUSE = Duration.ofMillis(150);
+
     /** A table that cannot be pruned does not keep the others from it. */
     void prune(int days, BooleanSupplier stopping) {
         Instant cutoff = Instant.now().minus(Duration.ofDays(days));
@@ -82,8 +91,10 @@ class TelemetryRetention {
     /** Deleting only frees pages inside the file; this hands them back to the file system. */
     void reclaimDisk(BooleanSupplier stopping) {
         boolean duckDb = db.telemetry().dialect() == Dialect.DUCKDB;
-        List<String> statements = duckDb ? List.of("CHECKPOINT")
-                : List.of("PRAGMA incremental_vacuum", "PRAGMA optimize", "PRAGMA wal_checkpoint(TRUNCATE)");
+        if (!duckDb) {
+            attempt("retention: telemetry incremental_vacuum failed", () -> freePages(stopping));
+        }
+        List<String> statements = duckDb ? List.of("CHECKPOINT") : List.of("PRAGMA optimize", "PRAGMA wal_checkpoint(TRUNCATE)");
         for (String statement : statements) {
             if (stopping.getAsBoolean()) {
                 return;
@@ -91,14 +102,18 @@ class TelemetryRetention {
             attempt("retention: telemetry maintenance \"" + statement + "\" failed", () -> {
                 try (Connection connection = db.telemetry().dataSource().getConnection();
                         Statement plain = connection.createStatement()) {
-                    if (duckDb) {
-                        plain.execute(statement);
-                    } else {
-                        // An incremental vacuum frees one page per step, and only an update is stepped to its end.
-                        plain.executeUpdate(statement);
-                    }
+                    plain.execute(statement);
                 }
             });
+        }
+    }
+
+    /** A few megabytes per write, so that uploads get their turn in between. */
+    private void freePages(BooleanSupplier stopping) throws InterruptedException {
+        try (var _ = Monitoring.startSpan("incremental_vacuum"); var _ = Monitoring.withoutStatements()) {
+            while (!stopping.getAsBoolean() && sqliteFile.freePages(PAGES_PER_WRITE) >= PAGES_PER_WRITE) {
+                Thread.sleep(VACUUM_PAUSE);
+            }
         }
     }
 

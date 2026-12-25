@@ -99,9 +99,14 @@ public class UserRepository {
 
     /** The account the reset token was made for, unless the token expired by then. */
     public Optional<User> findByPasswordResetToken(String token, Instant now) {
-        return jdbc.sql(SELECT + " WHERE password_reset_token = :token AND password_reset_expires_at >= :now")
-                .param("token", token).param("now", now).query(User.class).optional();
+        // Not compared in SQL: Go wrote the time in the zone of its host up to 2.1.21, and SQLite compares the text.
+        return jdbc.sql("SELECT id, password_reset_expires_at AS expires_at FROM users WHERE password_reset_token = :token")
+                .param("token", token).query(PasswordReset.class).optional()
+                .filter(reset -> reset.expiresAt() != null && !reset.expiresAt().isBefore(now))
+                .flatMap(reset -> findById(reset.id()));
     }
+
+    private record PasswordReset(int id, @Nullable Instant expiresAt) {}
 
     /** Sets the new password and uses up the token it was reset with. */
     public void resetPassword(int userId, String hashedPassword) {

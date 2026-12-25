@@ -53,13 +53,7 @@ pub fn find(db: &Connection, id: &str) -> Result<Option<(i64, String, Value)>> {
     db.query_row(
         "SELECT organization_id,status,payload FROM setup_plans WHERE id=?",
         [id],
-        |row| {
-            Ok(PlanOutcome {
-                status: row.get(0)?,
-                reject_reason: row.get(1)?,
-                result: row.get(2)?,
-            })
-        },
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
     .optional()
 }

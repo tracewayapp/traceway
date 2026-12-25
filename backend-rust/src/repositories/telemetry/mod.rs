@@ -38,6 +38,7 @@ pub mod session_recording_reasons;
 pub mod slow_endpoints;
 pub mod span_graph;
 pub mod span_scope;
+pub mod span_search;
 pub mod spans;
 pub mod suggestions;
 pub mod trace_exceptions;

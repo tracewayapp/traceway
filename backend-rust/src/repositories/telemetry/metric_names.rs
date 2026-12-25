@@ -7,9 +7,13 @@ use serde_json::{Value, json};
 
 use super::{
     metric_histograms::{self, DIMENSIONS},
-    store::metric_names::tag_keys,
+    store::metric_names::{point_names, tag_keys},
 };
-use crate::{db::telemetry, error::Result, time::stamp};
+use crate::{
+    db::telemetry::{self, Connection, params},
+    error::Result,
+    time::{stamp, timestamp},
+};
 
 type Range = (DateTime<Utc>, DateTime<Utc>);
 
@@ -17,7 +21,7 @@ type Range = (DateTime<Utc>, DateTime<Utc>);
 pub type Tags = BTreeMap<String, BTreeSet<String>>;
 
 fn stored(
-    db: &telemetry::Connection,
+    db: &Connection,
     project: &str,
     table: &str,
     tags: &str,
@@ -39,19 +43,19 @@ fn stored(
 }
 
 /// The metrics that are stored as points.
-pub fn points(db: &telemetry::Connection, project: &str, range: Range) -> Result<Tags> {
+pub fn points(db: &Connection, project: &str, range: Range) -> Result<Tags> {
     stored(db, project, "metric_points", "tags", range)
 }
 
 /// The metrics that are stored as distributions.
-pub fn distributions(db: &telemetry::Connection, project: &str, (from, to): Range) -> Result<Tags> {
+pub fn distributions(db: &Connection, project: &str, (from, to): Range) -> Result<Tags> {
     let (table, from) = metric_histograms::discovery(from);
     stored(db, project, table, &DIMENSIONS, (from, to))
 }
 
 /// The values of a tag, in one metric or in all.
 pub fn values(
-    db: &telemetry::Connection,
+    db: &Connection,
     project: &str,
     metric: Option<&str>,
     tag: &str,
@@ -81,4 +85,38 @@ pub fn values(
         values.extend(stored.into_iter().flatten().filter(|v| !v.is_empty()));
     }
     Ok(values)
+}
+
+/// The names of the metrics with points between two times in milliseconds.
+pub fn with_points(db: &Connection, project: &str, (from, to): (i64, i64)) -> Result<Vec<String>> {
+    let (table, from) = point_names(from);
+    names(db, table, project, (from, to))
+}
+
+/// The names of the metrics with distributions from a time up to another in milliseconds.
+pub fn with_distributions(
+    db: &Connection,
+    project: &str,
+    from: DateTime<Utc>,
+    to: i64,
+) -> Result<Vec<String>> {
+    let (table, from) = metric_histograms::discovery(from);
+    names(db, table, project, (from.timestamp_millis(), to))
+}
+
+fn names(
+    db: &Connection,
+    table: &str,
+    project: &str,
+    (from, to): (i64, i64),
+) -> Result<Vec<String>> {
+    let mut statement = db.prepare(&format!(
+        "SELECT DISTINCT name FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ?"
+    ))?;
+    let mut rows = statement.query(params![project, timestamp(from)?, timestamp(to)?])?;
+    let mut names = vec![];
+    while let Some(row) = rows.next()? {
+        names.push(row.get(0)?);
+    }
+    Ok(names)
 }

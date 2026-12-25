@@ -1,8 +1,6 @@
 //! What SQL can tell of the spans a query selects. It only narrows what is read: every span is
 //! checked again against its payload.
 
-use std::fmt;
-
 use super::{
     ast::{
         Attribute, Expr, Filter, Function, Intrinsic, Keep, Pipeline, Query, Scope, Source,
@@ -12,6 +10,7 @@ use super::{
     tree::DEBUG_IDS,
     value::Value,
 };
+use crate::models::traceql::{Column, Operand, Predicate};
 
 /// Span attributes that are stored otherwise than they were sent.
 const REWRITTEN: [&str; 5] = [
@@ -21,56 +20,6 @@ const REWRITTEN: [&str; 5] = [
     "traceway.native.span_id",
     "traceway.native.parent_span_id",
 ];
-
-/// A column of the stored spans.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Column {
-    Name,
-    Service,
-    Status,
-    Kind,
-    Duration,
-    TraceId,
-}
-
-impl Column {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Name => "name",
-            Self::Service => "service_name",
-            Self::Status => "status_code",
-            Self::Kind => "span_kind",
-            Self::Duration => "duration",
-            Self::TraceId => "trace_id",
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Operand {
-    Text(String),
-    Integer(i64),
-}
-
-impl fmt::Display for Operand {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Text(text) => f.write_str(text),
-            Self::Integer(number) => write!(f, "{number}"),
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Predicate {
-    /// Holds for every span.
-    Any,
-    Compare(Column, Comparison, Operand),
-    /// Whether an attribute of the span itself has the value.
-    Attribute(String, Operand),
-    And(Box<Self>, Box<Self>),
-    Or(Box<Self>, Box<Self>),
-}
 
 impl Predicate {
     fn and(self, other: Self) -> Self {

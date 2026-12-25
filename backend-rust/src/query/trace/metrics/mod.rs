@@ -13,18 +13,17 @@ use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
 use super::{
-    Deadline, MARGIN, MAX_RANGE,
+    Deadline, MAX_RANGE,
     ast::{Attribute, Function, Metrics, Query},
     eval::{Selected, View},
-    nanoseconds,
-    read::{self, sql::Scan},
-    timed_out,
+    read, timed_out,
     tree::Trace,
     value::{Value, seconds},
 };
 use crate::{
     db::telemetry::Connection,
     error::{Error, Result, err},
+    models::traceql::{MARGIN, Scan, nanoseconds},
     query::units::duration_text,
 };
 use compare::Sides;

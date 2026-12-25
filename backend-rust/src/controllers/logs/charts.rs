@@ -9,10 +9,7 @@ use axum::{Json, extract::State};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    LEVEL_SQL,
-    selection::{Selection, attributes},
-};
+use super::selection::{Selection, attributes};
 use crate::{
     app::App,
     db::telemetry::{self, params_from_iter},
@@ -20,7 +17,10 @@ use crate::{
     middleware::extract::Body,
     models::project::Project,
     monitoring,
-    repositories::telemetry::charts::{Chart, Distribution, Measure, Series, interval},
+    repositories::telemetry::{
+        charts::{Chart, Distribution, Measure, Series, interval},
+        log_level::LEVEL_SQL,
+    },
 };
 
 const PATIENCE: Duration = Duration::from_secs(30);

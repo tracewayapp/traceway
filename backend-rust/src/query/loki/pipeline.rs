@@ -212,7 +212,10 @@ impl LabelFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::loki::{line::Record, parse::Parsed, parse::parse};
+    use crate::{
+        models::logql::Record,
+        query::loki::{parse::Parsed, parse::parse},
+    };
 
     fn run(stages: &str, body: &str) -> Option<(String, String)> {
         let Ok(Parsed::Log(query)) = parse(&format!("{{a=\"b\"}} {stages}")) else {

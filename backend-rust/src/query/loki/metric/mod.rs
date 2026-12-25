@@ -10,15 +10,16 @@ use super::{
     ast::{Grouping, LogQuery, MetricQuery, RangeAggregation, RangeFunction, placeholder},
     hints::Hints,
     limits::{MAX_BYTES, MAX_POINTS, MAX_RANGE, MAX_SERIES, MAX_STEPS, Stats, TIMED_OUT},
-    line::{ERROR, ERROR_DETAILS, Kind, Line, UNKNOWN_SERVICE},
+    line::{ERROR, ERROR_DETAILS, Kind, Line},
     pipeline::Pipeline,
-    plan::{Condition, Field, Plan},
-    read::{Count, Order, Reader, Scan},
+    plan::Plan,
+    read::Reader,
     windows,
 };
 use crate::{
     db::telemetry::Connection,
     error::{Error, Result, err},
+    models::logql::{Condition, Count, Field, Order, Scan, UNKNOWN_SERVICE},
     query::{
         Labels, Series, TagFilters, Window,
         engine::{self, Source},
@@ -398,5 +399,5 @@ fn gcd(a: i64, b: i64) -> i64 {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
-#[cfg(all(test, not(any(feature = "duckdb", feature = "pgch"))))]
+#[cfg(test)]
 mod tests;

@@ -11,7 +11,7 @@ use crate::{
     db::telemetry,
     error::{Result, internal, invalid},
     models::histogram::{Dims, Histogram, Points},
-    time::stamp,
+    time::{stamp, timestamp},
 };
 
 /// The stored series of the metrics that have at least `least` of them since `from`, by project and name.
@@ -92,6 +92,35 @@ fn rows(
             h,
         })
     })?;
+    Ok(())
+}
+
+/// Hands the metric and the dimensions of each stored series to `each`, at most `limit` of them. The
+/// range ends at a time in milliseconds.
+pub fn series(
+    db: &telemetry::Connection,
+    project: &str,
+    metrics: &[&str],
+    (from, to): (DateTime<Utc>, i64),
+    limit: usize,
+    mut each: impl FnMut(&str, &Dims),
+) -> Result<()> {
+    let (table, from) = discovery(from);
+    let mut args = vec![project.to_owned()];
+    args.extend(metrics.iter().map(|metric| (*metric).to_owned()));
+    args.extend([stamp(from), timestamp(to)?]);
+    let mut statement = db.prepare(&format!(
+        "SELECT DISTINCT name,{} FROM {table} WHERE project_id=? AND name IN ({}) AND recorded_at BETWEEN ? AND ? LIMIT {}",
+        &DIMENSIONS[..],
+        vec!["?"; metrics.len()].join(","),
+        limit
+    ))?;
+    let mut rows = statement.query(telemetry::params_from_iter(args))?;
+    while let Some(row) = rows.next()? {
+        let tags: Dims = serde_json::from_value(row.get(1)?).map_err(internal)?;
+        let metric: String = row.get(0)?;
+        each(&metric, &tags);
+    }
     Ok(())
 }
 

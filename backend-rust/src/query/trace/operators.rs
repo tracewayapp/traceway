@@ -3,16 +3,7 @@
 use std::cmp::Ordering;
 
 use super::value::Value;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Comparison {
-    Equal,
-    NotEqual,
-    Less,
-    LessOrEqual,
-    Greater,
-    GreaterOrEqual,
-}
+pub use crate::models::traceql::Comparison;
 
 impl Comparison {
     pub fn of(sign: &str) -> Option<Self> {
@@ -25,17 +16,6 @@ impl Comparison {
             ">=" => Self::GreaterOrEqual,
             _ => return None,
         })
-    }
-
-    pub fn sign(self) -> &'static str {
-        match self {
-            Self::Equal => "=",
-            Self::NotEqual => "!=",
-            Self::Less => "<",
-            Self::LessOrEqual => "<=",
-            Self::Greater => ">",
-            Self::GreaterOrEqual => ">=",
-        }
     }
 
     /// The same comparison with its sides swapped.

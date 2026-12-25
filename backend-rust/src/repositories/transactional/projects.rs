@@ -191,3 +191,10 @@ pub fn lock(db: &Connection, id: &str) -> Result<()> {
     db.execute("UPDATE projects SET name=name WHERE id=?", params![id])?;
     Ok(())
 }
+
+/// Whether the project is of a browser or of a mobile app.
+pub fn is_client(db: &Connection, id: &str) -> Result<bool> {
+    let sql = "SELECT framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android')
+        FROM projects WHERE id=?";
+    db.query_row(sql, [id], |row| row.get(0))
+}

@@ -4,14 +4,13 @@ use std::collections::BTreeSet;
 
 use promql_parser::label::Matcher;
 
-use super::{MAX_METADATA_SERIES, MAX_SERIES, Store, fits, marks, too_many_samples};
+use super::{MAX_METADATA_SERIES, MAX_SERIES, Store, fits, too_many_samples};
 use crate::{
-    db::telemetry::params_from_iter,
-    error::{Result, internal},
+    error::Result,
     models::histogram::{self, Histogram},
-    query::{Labels, timestamp},
+    query::Labels,
     repositories::telemetry::metric_histograms,
-    time::{date, stamp},
+    time::{date, timestamp},
 };
 
 /// The most intervals a series is read in.
@@ -24,26 +23,21 @@ impl Store<'_> {
         matchers: &[Matcher],
     ) -> Result<BTreeSet<Labels>> {
         let from = date(&timestamp(self.reading.from)?)?;
-        let (table, from) = metric_histograms::discovery(from);
-        let mut args = vec![self.project.to_owned()];
-        args.extend(metrics.iter().map(|metric| (*metric).to_owned()));
-        args.extend([stamp(from), timestamp(self.reading.to)?]);
-        let mut statement = self.db.prepare(&format!(
-            "SELECT DISTINCT name,{} FROM {table} WHERE project_id=? AND name IN ({}) AND recorded_at BETWEEN ? AND ? LIMIT {}",
-            &metric_histograms::DIMENSIONS[..],
-            marks(metrics),
-            MAX_METADATA_SERIES + 1
-        ))?;
-        let mut rows = statement.query(params_from_iter(args))?;
         let mut series = BTreeSet::new();
-        while let Some(row) = rows.next()? {
-            let tags: Labels = serde_json::from_value(row.get(1)?).map_err(internal)?;
-            let metric: String = row.get(0)?;
-            let labels = self.reading.names.labels(&metric, &tags);
-            if fits(matchers, &labels) {
-                series.insert(labels);
-            }
-        }
+        let (to, limit) = (self.reading.to, MAX_METADATA_SERIES + 1);
+        metric_histograms::series(
+            self.db,
+            self.project,
+            metrics,
+            (from, to),
+            limit,
+            |name, tags| {
+                let labels = self.reading.names.labels(name, tags);
+                if fits(matchers, &labels) {
+                    series.insert(labels);
+                }
+            },
+        )?;
         Ok(series)
     }
 

@@ -9,24 +9,14 @@ use opentelemetry_proto::tonic::{
 use prost::Message;
 
 use super::{Deadline, value::Value};
-use crate::error::{Result, internal};
+use crate::{
+    error::{Result, internal},
+    models::traceql::SpanRow,
+};
 
 const ROOT_MISSING: &str = "<root span not yet received>";
 /// Ingest adds it to look up source maps, and stores it in the payload only.
 pub const DEBUG_IDS: &str = "traceway.debug_ids";
-
-/// A span as storage has it.
-#[derive(Clone, Debug, Default)]
-pub struct SpanRow {
-    pub trace_id: String,
-    pub span_id: String,
-    pub parent_span_id: String,
-    pub duration: i64,
-    /// Orders rows of one span that took equally long.
-    pub version: Vec<u8>,
-    /// The `ResourceSpans` that holds the span alone.
-    pub payload: Vec<u8>,
-}
 
 #[derive(Debug, Default)]
 pub struct Span {

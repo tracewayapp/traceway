@@ -1,20 +1,19 @@
 //! LogQL over the logs of a project: Grafana Loki's HTTP API, dashboard widgets and objectives.
 
-mod api;
-mod ast;
+pub mod ast;
 mod extract;
 mod hints;
 mod lex;
-mod limits;
+pub mod limits;
 mod line;
-mod metadata;
-mod metric;
-mod parse;
+pub mod metadata;
+pub mod metric;
+pub mod parse;
 mod pattern;
 mod pipeline;
 mod plan;
-mod read;
-mod streams;
+pub mod read;
+pub mod streams;
 mod template;
 mod windows;
 
@@ -22,7 +21,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-pub use api::routes;
 pub use ast::MetricQuery;
 pub use limits::{MAX_RANGE, Stats, TIMED_OUT};
 pub use metric::evaluate;

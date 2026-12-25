@@ -15,8 +15,9 @@ use prost::Message;
 
 use super::{
     Deadline,
-    tree::{SpanRow, Trace, TraceRows},
+    tree::{Trace, TraceRows},
 };
+use crate::models::traceql::SpanRow;
 
 pub const BASE: u64 = 1_700_000_000_000_000_000;
 

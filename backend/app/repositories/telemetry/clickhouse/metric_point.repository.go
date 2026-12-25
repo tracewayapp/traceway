@@ -295,6 +295,16 @@ func (r *metricPointRepository) GetDistinctServers(ctx context.Context, projectI
 	return servers, nil
 }
 
+// AnyServerSince reports whether a server sent one of the named metrics since the given time.
+func (r *metricPointRepository) AnyServerSince(ctx context.Context, projectId uuid.UUID, names []string, since time.Time) (bool, error) {
+	var found uint64
+	err := chdb.Conn.QueryRow(ctx, `SELECT count() FROM (
+		SELECT 1 FROM metric_points
+		WHERE project_id = ? AND name IN ? AND recorded_at >= ? AND tags['server_name'] != ''
+		LIMIT 1)`, projectId, names, since).Scan(&found)
+	return found > 0, err
+}
+
 func (r *metricPointRepository) LatestPerServer(ctx context.Context, projectId uuid.UUID, name string, since time.Time) ([]models.ServerLatestPoint, error) {
 	query := `SELECT tags['server_name'] AS sn,
 		argMax(value, recorded_at) AS latest_value,

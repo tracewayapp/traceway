@@ -330,6 +330,37 @@ func TestMetricPointRepository_GetDistinctServers(t *testing.T) {
 	}
 }
 
+func TestMetricPointRepository_AnyServerSince(t *testing.T) {
+	setupTestDB(t)
+	ctx := context.Background()
+	projectId := uuid.New()
+	base := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	if err := MetricPointRepository.InsertAsync(ctx, []models.MetricPoint{
+		makeMetricPoint(projectId, "cpu.used_pcnt", 40, map[string]string{"server_name": "web-1"}, base),
+		makeMetricPoint(projectId, "queue.depth", 1, map[string]string{"server_name": "worker"}, base),
+		makeMetricPoint(projectId, "system.cpu.utilization", 0.4, map[string]string{}, base),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		project uuid.UUID
+		names   []string
+		since   time.Time
+		want    bool
+	}{
+		{"a server that reported", projectId, []string{"system.cpu.utilization", "cpu.used_pcnt"}, base.Add(-time.Minute), true},
+		{"a server that reported earlier", projectId, []string{"cpu.used_pcnt"}, base.Add(time.Minute), false},
+		{"a metric without a server", projectId, []string{"system.cpu.utilization"}, base.Add(-time.Minute), false},
+		{"another project", uuid.New(), []string{"cpu.used_pcnt"}, base.Add(-time.Minute), false},
+	} {
+		got, err := MetricPointRepository.AnyServerSince(ctx, tc.project, tc.names, tc.since)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %v, %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
 func TestMetricPointRepository_LatestPerServer(t *testing.T) {
 	setupTestDB(t)
 	ctx := context.Background()

@@ -27,6 +27,7 @@ pub mod metric_points;
 pub mod quantiles;
 pub mod run_groups;
 pub mod scope;
+pub mod session_recording_reasons;
 pub mod span_graph;
 pub mod span_scope;
 pub mod spans;

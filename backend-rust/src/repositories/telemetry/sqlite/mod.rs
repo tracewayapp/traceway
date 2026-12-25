@@ -7,6 +7,7 @@ pub mod metric_histograms;
 pub mod metric_names;
 pub mod metric_points;
 pub mod run_groups;
+pub mod session_recording_reasons;
 pub mod span_graph;
 pub mod spans;
 pub mod suggestions;

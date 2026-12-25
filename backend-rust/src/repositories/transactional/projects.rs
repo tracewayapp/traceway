@@ -185,3 +185,9 @@ pub fn role(db: &Connection, id: &str, user: i64) -> Result<Option<String>> {
     )
     .optional()
 }
+
+/// Makes transactions that change something of the project take turns.
+pub fn lock(db: &Connection, id: &str) -> Result<()> {
+    db.execute("UPDATE projects SET name=name WHERE id=?", params![id])?;
+    Ok(())
+}

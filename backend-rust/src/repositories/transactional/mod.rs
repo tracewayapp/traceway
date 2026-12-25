@@ -17,6 +17,7 @@ pub mod project_user_roles;
 pub mod projects;
 pub mod refresh_tokens;
 pub mod saved_filters;
+pub mod sdk_config;
 pub mod starred_dashboard_widgets;
 pub mod status_pages;
 pub mod synthetic_checks;

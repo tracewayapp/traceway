@@ -13,18 +13,12 @@ use axum::{
 use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, Mac};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
-use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use uuid::Uuid;
 
-use super::{
-    access::no_dashboard,
-    board::Board,
-    definition::{Widget, is_query},
-    widgets::no_widget,
-};
+use super::widgets::no_widget;
 use crate::{
     app::App,
     error::{Result, err, internal, validation},
@@ -32,8 +26,15 @@ use crate::{
         endpoint::{Role, allow, public},
         extract::{QueryPairs, Raw, bearer},
     },
-    models::project::Project,
-    services::metric_query,
+    models::{
+        dashboard::{Dashboard, Widget},
+        project::Project,
+    },
+    repositories::transactional::dashboards,
+    services::{
+        dashboards::{access::no_dashboard, definition::is_query},
+        metric_query,
+    },
 };
 
 const AUDIENCE: &str = "traceway-dashboard-embed";
@@ -105,7 +106,7 @@ fn key(app: &App) -> Result<Vec<u8>> {
 
 impl Claims {
     /// What the link `address` allows, for as long as the project shows the dashboard.
-    fn open(app: &App, headers: &HeaderMap, address: &str) -> Result<(Self, Board)> {
+    fn open(app: &App, headers: &HeaderMap, address: &str) -> Result<(Self, Dashboard)> {
         let mut policy = Validation::default();
         policy.leeway = 0;
         policy.set_audience(&[AUDIENCE]);
@@ -128,15 +129,12 @@ impl Claims {
         encode(&Header::default(), self, &key).map_err(internal)
     }
 
-    fn board(&self, app: &App, gone: &str) -> Result<Board> {
+    fn board(&self, app: &App, gone: &str) -> Result<Dashboard> {
         let db = app.read()?;
-        let applied = db
-            .prepare("SELECT 1 FROM project_dashboards WHERE dashboard_id=? AND project_id=?")?
-            .exists(params![self.dashboard_id, self.project_id.to_string()])?;
-        if !applied {
+        if !dashboards::is_applied(&db, self.dashboard_id, &self.project_id.to_string())? {
             return Err(err(404, gone));
         }
-        Board::find(&db, self.dashboard_id)?.ok_or_else(no_dashboard)
+        dashboards::find(&db, self.dashboard_id)?.ok_or_else(no_dashboard)
     }
 
     fn expiry(&self) -> Expiry {

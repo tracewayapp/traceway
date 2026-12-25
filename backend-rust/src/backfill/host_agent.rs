@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use super::{edit_installed, template};
-use crate::{Connection, controllers::dashboards::Definition};
+use crate::{Connection, models::dashboard::Definition};
 
 const TEMPLATE: &str = "traceway-otel-agent";
 const FILESYSTEM: &str = "system.filesystem.utilization";
@@ -93,7 +93,7 @@ fn replace_sources<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controllers::dashboards::Widget;
+    use crate::models::dashboard::Widget;
 
     fn dashboard(configs: impl IntoIterator<Item = Value>) -> Definition {
         let widgets = configs.into_iter().map(|config| Widget {

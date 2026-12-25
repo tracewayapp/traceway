@@ -1,14 +1,15 @@
-//! What a dashboard shows: its widgets, as they are stored and exchanged.
+//! What the definition of a dashboard must be to be stored.
 
 use std::collections::HashSet;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     error::{Result, internal, validation},
     json::or_default,
+    models::dashboard::{Definition, Widget},
     query,
 };
 
@@ -26,27 +27,6 @@ const TYPES: [&str; 9] = [
     "breakdown_table",
 ];
 
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Widget {
-    #[serde(deserialize_with = "or_default")]
-    pub id: String,
-    #[serde(deserialize_with = "or_default")]
-    pub title: String,
-    #[serde(deserialize_with = "or_default")]
-    pub widget_type: String,
-    pub config: Value,
-}
-
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Definition {
-    #[serde(deserialize_with = "or_default")]
-    schema_version: i64,
-    #[serde(deserialize_with = "or_default")]
-    pub widgets: Vec<Widget>,
-}
-
 pub fn check_version(version: i64) -> Result<()> {
     if matches!(version, 0 | 1) {
         return Ok(());
@@ -57,13 +37,6 @@ pub fn check_version(version: i64) -> Result<()> {
 }
 
 impl Definition {
-    pub fn new(widgets: Vec<Widget>) -> Self {
-        Self {
-            schema_version: 1,
-            widgets,
-        }
-    }
-
     /// The definition a client sent.
     pub fn read(definition: Value) -> Result<Self> {
         let broken = || validation("Invalid dashboard definition JSON.");

@@ -4,7 +4,7 @@ import java.util.Locale;
 
 /**
  * Patterns that search for a text as it is written: {@code "name LIKE :search" + Like.ESCAPE}. The escape character is
- * not the usual backslash, because JDBI's SQL parser takes {@code '\'} for the start of a longer string.
+ * not the usual backslash, which parsers of named parameters may take for the escape of the quote after it.
  */
 public final class Like {
     private Like() {}

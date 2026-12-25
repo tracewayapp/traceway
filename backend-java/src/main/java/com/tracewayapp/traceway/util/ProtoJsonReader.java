@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.util;
 
 import com.tracewayapp.traceway.json.JsonSyntax;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -320,7 +319,7 @@ final class ProtoJsonReader {
     }
 
     private IOException badEscape(int string, int i, int length) {
-        return syntaxError(string, "invalid escape code " + GoQuote.quote(utf8(i, i + length)) + " in string");
+        return syntaxError(string, "invalid escape code " + Quoting.quote(utf8(i, i + length)) + " in string");
     }
 
     private int utf8Length(int i) {

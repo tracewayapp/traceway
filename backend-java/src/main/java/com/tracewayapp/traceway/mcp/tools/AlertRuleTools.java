@@ -1,13 +1,11 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
 import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import java.util.List;
 import java.util.Map;
 
@@ -54,7 +52,7 @@ final class AlertRuleTools {
         String project = in.project.id();
         ToolCall.positive("id", in.id);
         String path = ToolCall.in(project, PATH + "/" + in.id + "/toggle");
-        Map<String, Object> body = Json.h("enabled", in.enabled);
+        Map<String, Object> body = Map.of("enabled", in.enabled);
         Map<String, Object> rule = call.rawPost(path, body);
         if (!wentTheOtherWay(rule, in.enabled)) {
             return rule;
@@ -84,6 +82,6 @@ final class AlertRuleTools {
         if (in.durationMinutes < 0) {
             throw ToolException.usage("duration_minutes must be 0 or greater");
         }
-        return call.rawPost(ToolCall.in(project, PATH + "/" + in.id + "/snooze"), Json.h("durationMinutes", in.durationMinutes));
+        return call.rawPost(ToolCall.in(project, PATH + "/" + in.id + "/snooze"), Map.of("durationMinutes", in.durationMinutes));
     }
 }

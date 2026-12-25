@@ -1,15 +1,10 @@
 package com.tracewayapp.traceway.mcp.schema;
 
 import com.fasterxml.jackson.annotation.JsonValue;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.BooleanNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.json.GoInt;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.RecordShape;
-
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.time.OffsetDateTime;
@@ -18,6 +13,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.BooleanNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The JSON Schema of a tool's input or output, derived from its record as Go's {@code jsonschema.For} derives it from

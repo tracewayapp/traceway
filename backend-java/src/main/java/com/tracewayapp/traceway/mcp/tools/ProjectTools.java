@@ -3,7 +3,6 @@ package com.tracewayapp.traceway.mcp.tools;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import java.util.List;
 
 /** The projects the caller can reach. */

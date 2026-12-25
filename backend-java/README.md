@@ -4,7 +4,7 @@ An implementation of the Traceway backend and the Playwright runner in Java 25. 
 
 **It is experimental.** The Go backend in [`../backend`](../backend) is the product and the reference: features and fixes go there first, and where the two differ, Go is right. Keep a backup of the databases, and read [the known differences](#known-differences) first.
 
-The server uses Jetty, JDBI and Jackson, wired by Dagger at compile time, and no framework. [CONVENTIONS.md](CONVENTIONS.md) says how the code is laid out, and [PARITY.md](PARITY.md) names the class for every Go controller, middleware and worker.
+It is a Spring Boot application (Spring MVC on Jetty, `JdbcClient` on HikariCP, Jackson) in the usual layers: controllers, services, repositories, models and DTOs. [CONVENTIONS.md](CONVENTIONS.md) says how the code is laid out, and [PARITY.md](PARITY.md) names the class for every Go controller, middleware and worker.
 
 ## Build and run
 
@@ -60,29 +60,43 @@ Suites that compare two servers also need `REFERENCE`, a Go binary built from `.
 
 ## Extensions
 
-The package `com.tracewayapp.traceway.ext` lets an application add to the server in the same process. [`ExampleApplication`](src/test/java/example/ExampleApplication.java) uses every hook:
+An application can run the server in its own process and add to it. An extension is a set of Spring components: the server makes them together with its own, so they can have its beans injected and use its annotations. [`ExampleApplication`](src/test/java/example/ExampleApplication.java) uses everything there is:
 
 ```java
-public static void main(String[] args) throws Exception {
-    Traceway.standalone(server -> server
-            .routes((api, parts) -> api.get("/billing", parts.auth()::authenticate, c -> c.json(200, plan(c))))
-            .projectLimit((tx, organization) -> { if (full(tx, organization)) throw Limit.exceeded("Your plan includes 2 projects."); })
-            .onReport(usage::add)
-            .onShutdown(timeLeft -> usage.save()));
+@Configuration(proxyBeanMethods = false)
+@Import({Billing.class, BillingController.class})
+public class CloudApplication {
+    public static void main(String[] args) {
+        Traceway.standalone(CloudApplication.class);
+    }
+}
+
+@Service
+class Billing implements PlanLimits, ReportListener {
+    @Override
+    public void checkProjects(int organizationId) {
+        if (isFull(organizationId)) {
+            throw ApiException.invalid("Your plan includes 2 projects.");
+        }
+    }
+
+    @Override
+    public void stored(ReportEvent event) { ... }
 }
 ```
 
-| Hook | Go | |
+| Bean | Go | |
 |---|---|---|
-| `routes` | `ExtensionRoutes` | under `/api`; `ExtensionPoints` has the server's own middleware, database and services |
-| `ingestPermission` | `IngestPermission` | what an organization's uploads may still store |
-| `projectLimit`, `memberLimit`, `monitorLimit`, `organizationLimit` | the limit hooks | in the transaction that creates one more |
-| `onReport`, `onAlert` | report and alert hooks | alert hooks run in a savepoint of the alert's transaction |
-| `afterRegistration`, `afterRegistrationRequest` | `PostRegistrationHooks`, `PostRegistrationRequestHooks` | the second gets the request |
-| `postgresMigrations` | `ExtensionPostgresMigrations` | with a ledger of its own, in steps or atomic |
-| `emailTemplate` | `RegisterEmailTemplates` | |
-| `afterStartup`, `onShutdown` | `PostStartupHooks`, `ShutdownHooks` | |
-| `ingestSlotsPerCpu`, `asyncInserts` | `IngestSlotsPerCPU`, `AsyncInsertDefault`, `AsyncInsertPoolSize` | defaults that the environment overrides |
+| `@RestController` | `ExtensionRoutes` | with `@SignedIn`, `@OrganizationAccess`, `@CurrentUser` and the other annotations; a path without a credential annotation is refused |
+| `@AgentAccess` on its methods | `AllowAgentRoute` | opens them to personal access tokens, the CLI and MCP clients |
+| `PlanLimits` | the limit hooks | in the transaction that creates one more |
+| `IngestPlan` | `IngestPermission` | what an organization's uploads may still store |
+| `ReportListener`, `AlertListener` | report, alert and shutdown hooks | alert listeners run in a savepoint of the alert's transaction |
+| `RegistrationListener` | `PostRegistrationHooks`, `PostRegistrationRequestHooks` | the request is in Spring's `RequestContextHolder` |
+| `PostgresMigrations` | `ExtensionPostgresMigrations` | with a ledger of its own, in steps or atomic |
+| `EmailTemplate` | `RegisterEmailTemplates` | |
+| `StartupTask` | `PostStartupHooks` | |
+| `IngestSlots`, `AsyncInserts` | `IngestSlotsPerCPU`, `AsyncInsertDefault`, `AsyncInsertPoolSize` | defaults that the environment overrides |
 
 `Traceway.embedded()` is Go's `Run` with options: a server with SQLite or DuckDB for the telemetry of an application that has a purpose of its own ([`HostApplication`](src/test/java/example/HostApplication.java)). It never reads `JWT_SECRET` or a database address from the environment, which belongs to that application, and leaves its signals alone. A process can start one server.
 
@@ -94,23 +108,40 @@ Found by comparing answers with Go's, and left on purpose.
 
 **Errors**
 
-- Issues the server reports about itself carry Java's error types and frames, not Go's (`self_monitoring.test_errors_carry_frames`).
+- Issues the server reports about itself carry Java's error types, messages and frames. Go puts what it was doing in front of the message, as in `failed to list saved filters: ...`; here the frames say it (`self_monitoring.test_errors_carry_frames` and `StoreErrors.test_messages`).
 - On SQLite and DuckDB the trace of a log list has no `logs.decode_rows` span: attributes go from the database to the answer as text, so there is no such step (`self_monitoring.ChildSpans.test_handlers`).
 - Lists answer an empty page for a page number near 2^62, where Go's offset overflows and it answers 500.
 - `POST /api/stats` on ClickHouse answers 0 for a metric without points, where Go answers an empty body; a post-mortem created on PostgreSQL has a time rounded to microseconds, like the row. Both are Go bugs.
 
+**Refused requests.** The status is the same unless the list says otherwise; the message can differ.
+
+- A field that breaks a rule about the shape of a request (400) is named, as in `pagination.pageSize must be less than or equal to 100`, where Go often answers `Invalid request body`. When a request breaks several rules, another one may be reported first.
+- A field of the wrong JSON type is refused on every list that takes it, also where Go ignores the field; `rootFilter` and `methodFilter` of `POST /api/endpoints` are ignored where Go refuses them.
+- `HEAD /mcp` answers 405. A body that is both too large and no JSON answers 413, where Go answers 400 when its decoder finds the mistake first. A token request that is both too frequent and too large answers 429, not 413. Preferences of a deleted account answer 401. `null` as the body of a request for a dashboard link means no options.
+- The test of a stored contact method of a type that does not exist answers 404, not 422.
+
 **Embedding.** A setting that an embedded server refuses is an exception, where Go ends the process.
 
-**HTTP.** Jetty parses the requests, and the following would need a parser of our own. No browser, SDK or proxy sends any of it. `backend-rust/tests/http1.py` fails for the first two, in `test_target_forms` and `test_connections`; its other tests pass.
+**HTTP.** Jetty parses the requests and writes the answers, so what Go's server does with a malformed request is not repeated to the letter. No browser, SDK or proxy sends any of the following, except that every answer has a `Date` and its headers come in another order. `backend-rust/tests/http1.py` compares bytes and fails for all of it.
 
 | Request | Go | Java |
 |---|---|---|
+| `HEAD` of a `GET` route of the API | 404 | 200, without the body |
+| `*`, or a path that starts with `/../` | the path is cleaned up | 400 |
+| `;x` or `#x` at the end of a path | part of the name: 404 | ignored |
 | a raw byte in the target that is not UTF-8 | kept | becomes U+FFFD, since Jetty decodes the target as UTF-8 |
+| a line feed in the target | 400 | 505 |
+| `GET / HTTP/2.0`, `HTTP/1` | 505, 400 | 426, 505 |
 | `PRI * HTTP/2.0`, how a client opens HTTP/2 without asking | the dashboard | 505 |
 | `HTTP/1.2` and other minor versions | served | 505 |
+| HTTP/1.0 | answered as HTTP/1.0 | answered as HTTP/1.1, and closed all the same |
 | `CONNECT` | the dashboard | 400 |
 | `Host: a,b` | served | 400 |
+| an unknown `Transfer-Encoding` | 501 | 400 |
 | `Transfer-Encoding` with HTTP/1.0 | ignored | 501, or it is read |
 | `Connection: keep-alive, close` with HTTP/1.0 | stays open | closes |
+| `Trailer: Content-Length` | 400 | served |
+| both `Content-Length` and `Transfer-Encoding` | served | 400 |
 | a chunk size followed by a space | accepted | 400 |
 | more bytes after a body than its length, that are not a request | answered with 400 | the connection closes sooner |
+| a body that ends too soon | sometimes closed without saying so | says `Connection: close` when it closes |

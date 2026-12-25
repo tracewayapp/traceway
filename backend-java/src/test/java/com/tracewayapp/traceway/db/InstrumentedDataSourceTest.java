@@ -8,18 +8,18 @@ import com.zaxxer.hikari.HikariDataSource;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.context.Scope;
-import org.jdbi.v3.core.JdbiException;
+import java.sql.PreparedStatement;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.sqlite.SQLiteDataSource;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InstrumentedDataSourceTest {
     private Recorder recorder;
@@ -35,7 +35,7 @@ class InstrumentedDataSourceTest {
         config.setMaximumPoolSize(1);
         database = new Database("main", Dialect.SQLITE,
                 new InstrumentedDataSource(new HikariDataSource(config), Dialect.SQLITE, "main"), Database.TimeText.GO_STRING);
-        database.withHandle(h -> h.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT UNIQUE)"));
+        database.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT UNIQUE)");
     }
 
     @AfterEach
@@ -44,8 +44,12 @@ class InstrumentedDataSourceTest {
         recorder.close();
     }
 
-    private void insert(org.jdbi.v3.core.Handle h, String name) {
-        h.createUpdate("INSERT INTO items (name) VALUES (:name)").bind("name", name).execute();
+    private void insert(String name) {
+        database.jdbc().sql("INSERT INTO items (name) VALUES (:name)").param("name", name).update();
+    }
+
+    private List<String> names() {
+        return database.jdbc().sql("SELECT name FROM items").query(String.class).list();
     }
 
     @Test
@@ -55,10 +59,10 @@ class InstrumentedDataSourceTest {
 
     @Test
     void statementsAreChildrenOfTheTask() throws Exception {
-        Monitoring.runTask("task", () -> database.withHandle(h -> {
-            insert(h, "a");
-            return h.createQuery("SELECT name FROM items").mapTo(String.class).list();
-        }));
+        Monitoring.runTask("task", () -> {
+            insert("a");
+            names();
+        });
 
         assertEquals(List.of("INSERT items", "SELECT items", "task"), recorder.spanNames());
         var select = recorder.span("SELECT items");
@@ -73,14 +77,14 @@ class InstrumentedDataSourceTest {
 
     @Test
     void repeatedStatementsOfATransactionFold() throws Exception {
-        Monitoring.runTask("task", () -> database.inTransaction(h -> {
+        Monitoring.runTask("task", () -> database.inTransaction(() -> {
             try (var _ = Monitoring.startSpan("work")) {
-                insert(h, "a");
-                insert(h, "b");
+                insert("a");
+                insert("b");
             }
-            insert(h, "c");
+            insert("c");
             for (int i = 0; i < 2; i++) {
-                h.createQuery("SELECT name FROM items").mapTo(String.class).list();
+                names();
             }
             return null;
         }));
@@ -94,12 +98,10 @@ class InstrumentedDataSourceTest {
 
     @Test
     void openReadKeepsItsOwnSpan() throws Exception {
-        Monitoring.runTask("task", () -> database.inTransaction(h -> {
-            insert(h, "a");
-            insert(h, "b");
-            try (var rows = h.createQuery("SELECT name FROM items").mapTo(String.class).stream()) {
-                rows.forEach(name -> h.createQuery("SELECT name FROM items").mapTo(String.class).list());
-            }
+        Monitoring.runTask("task", () -> database.inTransaction(() -> {
+            insert("a");
+            insert("b");
+            database.jdbc().sql("SELECT name FROM items").query((RowCallbackHandler) _ -> names());
             return null;
         }));
 
@@ -111,10 +113,14 @@ class InstrumentedDataSourceTest {
 
     @Test
     void jdbcBatchIsOneSpan() throws Exception {
-        Monitoring.runTask("task", () -> database.withHandle(h -> {
-            var batch = h.prepareBatch("INSERT INTO items (name) VALUES (?)");
-            batch.add("a").add("b").add("c");
-            return batch.execute();
+        Monitoring.runTask("task", () -> database.onConnection(connection -> {
+            try (PreparedStatement insert = connection.prepareStatement("INSERT INTO items (name) VALUES (?)")) {
+                for (String name : List.of("a", "b", "c")) {
+                    insert.setString(1, name);
+                    insert.addBatch();
+                }
+                return insert.executeBatch();
+            }
         }));
         assertEquals(3, TestSpans.number(recorder.span("INSERT items"), "db.operation.batch.size"));
     }
@@ -123,8 +129,8 @@ class InstrumentedDataSourceTest {
     void requestsCanOptOut() throws Exception {
         Monitoring.runTask("task", () -> {
             try (Scope _ = Monitoring.withoutStatements()) {
-                database.inTransaction(h -> {
-                    insert(h, "a");
+                database.inTransaction(() -> {
+                    insert("a");
                     return null;
                 });
             }
@@ -135,16 +141,14 @@ class InstrumentedDataSourceTest {
     @Test
     void failuresReadLikeTheGoDriverAndMarkOnlyTheStatement() throws Exception {
         Monitoring.runTask("task", () -> {
-            var missing = assertThrows(JdbiException.class,
-                    () -> database.withHandle(h -> h.createQuery("SELECT 1 FROM absent").mapTo(String.class).list()));
+            var missing = assertThrows(DatabaseException.class,
+                    () -> database.jdbc().sql("SELECT 1 FROM absent").query(String.class).list());
             assertEquals("SQL logic error: no such table: absent (1)", missing.getMessage());
-            var duplicate = assertThrows(JdbiException.class, () -> database.withHandle(h -> {
-                insert(h, "secret");
-                insert(h, "secret");
-                return null;
-            }));
+            var duplicate = assertThrows(DuplicateKeyException.class, () -> {
+                insert("secret");
+                insert("secret");
+            });
             assertEquals("constraint failed: UNIQUE constraint failed: items.name (2067)", duplicate.getMessage());
-            assertTrue(Database.isUniqueViolation(duplicate));
         });
 
         var select = recorder.span("SELECT absent");

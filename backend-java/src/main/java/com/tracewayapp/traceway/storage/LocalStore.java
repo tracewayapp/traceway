@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.storage;
 
-import com.tracewayapp.traceway.util.GoQuote;
-
+import com.tracewayapp.traceway.util.Quoting;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -20,7 +19,7 @@ public final class LocalStore implements ObjectStore {
         }
     }
 
-    /** {@code filepath.IsLocal}: relative, not empty and never above the base, even on the way. */
+    /** Relative, not empty and never above the base, even on the way. */
     private Path resolve(String key) throws IOException {
         int depth = 0;
         boolean local = !key.isEmpty() && !key.startsWith("/") && key.indexOf('\0') < 0;
@@ -33,7 +32,7 @@ public final class LocalStore implements ObjectStore {
             local &= depth >= 0;
         }
         if (!local) {
-            throw new IOException("storage: key escapes base path: " + GoQuote.quote(key));
+            throw new IOException("storage: key escapes base path: " + Quoting.quote(key));
         }
         return base.resolve(key).normalize();
     }

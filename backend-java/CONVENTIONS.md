@@ -1,208 +1,159 @@
 # Java backend conventions
 
-The Java server is a port of the Go backend in `backend/`. **Go is the reference**: port behavior exactly (status
-codes, messages, JSON field order, nil-vs-empty lists, stored formats). `backend-rust/` is a second reference; where
-it differs from Go, Go wins. `AGENTS.md` at the repo root describes the product.
-
-Build and run:
+The Java server is a port of the Go backend in `backend/` on Spring Boot. **Go is the reference** for what a client can see:
+paths, status codes, messages, JSON and stored formats. How it is built is Spring's way, not Go's. `AGENTS.md` at the repo root
+describes the product.
 
 ```sh
 cd backend-java
 MAVEN_OPTS=-Xmx1g mise exec -- mvn -q package          # unit tests + bin/traceway-java{,-duckdb,-pgch}
-./check.sh                                              # build, then the foundation harness suites
-SKIP_BUILD=1 ./check.sh logs contract.Contract.test_log_query
-STORAGE=pgch SKIP_BUILD=1 ./check.sh accounts.Accounts.test_project   # disposable PostgreSQL + ClickHouse
+SKIP_BUILD=1 ./check.sh logs contract.Contract.test_log_query          # acceptance suites of backend-rust/tests
+STORAGE=pgch SKIP_BUILD=1 ./check.sh accounts.Accounts.test_project    # with a disposable PostgreSQL and ClickHouse
 ```
 
-The harness is `backend-rust/tests` (never copy it): `SERVER=$PWD/bin/traceway-java python3 ../backend-rust/tests/<suite>.py`.
-To see what Go does, build it once: `(cd ../backend && go build -o <scratch>/traceway ./cmd/traceway)` and run the
-same suite with `SERVER=<scratch>/traceway`. Run one suite at a time (memory is tight) and stop servers you start.
-
-## Layout
+## Layers
 
 ```
 com.tracewayapp.traceway
-  Main                 the standalone server
-  ext/                 the public API: extensions, and the server inside another application
-  app/                 EmbeddedServer and ClickHouseServer (the two Dagger components), Server (startup order of cmd/run.go), Module,
-                       Modules (their order), CoreModule (static files, /health, /version), Bootstrap (BOOTSTRAP_FILE), Seed
-  http/                Jetty server, Router (gin semantics), Ctx (gin.Context), HttpException, RequestBody, binding/
-  json/                Json, ComparedJson (text that is compared), RawJson (a value kept as its text), @OmitEmpty, @Nullable
-  monitoring/          self-monitoring: Monitoring (the API every domain calls), request and statement spans, reporters
-  config/              Config (every env var of config.Cfg), Env (.env), Log, Storage
-  db/                  Db (the db package), Database (JDBI per database), Connections, Migrations, ClickHouse,
-                       SqlTimes, PgNotify
-  auth/                Jwt, Passwords, AppAuth, AgentGate, AgentRoutes, Access, ServiceAuth, AuthContext
-  middleware/          Transactional, Bodies, RateLimit, Cors, SecurityHeaders, ApiErrors, ForwardedForWarning
-  email/               EmailService (SendEmail), GoTemplate (the .gohtml templates, shared with Go)
-  util/                Uuids, Pagination; Go* where a result has to equal Go's (number text, math, quoting)
-  accounts/ projects/  ported domains
-  agentauth/ ingest/ telemetry/ queries/ dashboards/ alerting/ oncall/ monitors/ slo/ sdkconfig/ symbolication/ mcp/ ops/
+  controllers/     HTTP: paths, credentials, DTO in, DTO out. No SQL, no rules.
+  dto/<area>/      what the API reads and writes: XRequest, XResponse
+  services/<area>/ the rules of the product, transactions, background workers
+  repositories/    SQL: transactional/ (main database), telemetry/ (interfaces; embedded/ for SQLite and DuckDB, clickhouse/)
+  models/<area>/   rows and values the services and repositories work with
+  security/        who is calling: credentials, roles, agent scopes
+  web/             what all endpoints share: filters, limits, JSON, error answers, Jetty
+  validation/      constraints of requests
+  error/           ApiException, the refusal a client is told about
+  query/ mcp/ ...  PromQL, LogQL and TraceQL engines; the MCP server
+  db/ config/ monitoring/ json/ util/ storage/
 ```
 
-One package per domain. A domain owns its `*Module`, `*Bindings`, controllers, models, repositories and workers; it touches
-another domain only through that domain's public classes or a hook (below). `PARITY.md` lists every Go controller
-file, middleware and worker with its owning domain and status: update your rows when you port them.
+A layer uses the ones below it, never one above: a repository knows no service, a service no controller and no servlet type, a
+model neither. `services/slo`, `controllers/SloController` and `dto/slo` are the example to copy.
 
-## Routes
-
-Every route of `routes.go` is registered in its domain's `*Module.routes` with the exact Go middleware chain. Never
-change a path or a chain unless Go changes it.
+## Controllers
 
 ```java
-// dashboards/DashboardsModule.java
-api.get("/saved-filters", appAuth::authenticate, access::requireProject, transactional::handle, savedFilterController::list);
+/** Service level objectives of a project. */
+@RestController
+@RequestMapping("/api/slos")
+@ProjectAccess
+class SloController {
+    private final SloService sloService;
 
-// metrics/SavedFilterController.java
-@Inject
-SavedFilterController(SavedFilterRepository savedFilterRepository) {
-    this.savedFilterRepository = savedFilterRepository;
-}
+    SloController(SloService sloService) {
+        this.sloService = sloService;
+    }
 
-public void create(Ctx c) {
-    CreateRequest req = Bodies.bind(c, CreateRequest.class, "Invalid request body");   // 413/408 for body failures, else 400 + message
-    requirePage(req.page, 422);                                                        // throws HttpException
-    UUID projectId = AuthContext.projectId(c);          // set by requireProject / requireIngestToken
-    ...
-    c.json(201, saved);
+    @PostMapping
+    @ProjectAccess(write = true)
+    @ResponseStatus(HttpStatus.CREATED)
+    SloResponse create(@CurrentProject UUID projectId, @CurrentUser int userId, @Valid @RequestBody SloRequest request) {
+        return SloResponse.of(sloService.create(projectId, userId, request));
+    }
+
+    @GetMapping("/{id}")
+    SloDetailResponse get(@CurrentProject UUID projectId, @PathId("SLO id") int id) { ... }
 }
 ```
 
-- `api` is the `/api` group, `root` the origin root. `api.match(List.of("POST", "OPTIONS"), path, ...)` is gin's
-  `Match`. Global middleware (security headers, client IP warning) already runs for every request and for NoRoute.
-- Router semantics are gin's: static segments beat `:param`, which beats `*catchall` (value starts with `/`);
-  backtracking; trailing-slash redirect (301 GET, 307 otherwise, no global middleware); no 405, a method miss runs
-  NoRoute; NoRoute with nothing written answers `404 page not found` (text/plain).
-- Middleware: `appAuth::authenticate`, `access::requireProject|requireWrite|requireAdmin|requireOrganization`,
-  `transactional::handle`, `serviceAuth::requireIngestToken|requireUploadToken`, `Bodies.BUFFER_AUTH_BODY`,
-  `RateLimit.perIp(n, window)` / `perUser` / `oauthTokenPerIp` (each call is its own budget, as each Go call is), `Cors.*`,
-  `ApiErrors.*`.
-- A new agent-reachable route needs its entry in `auth/AgentRoutes.java` (generated from `agent_routes.go`; keep it in step).
+- The class is package-private and has one service, or a few. A method maps arguments to one service call and its result to a
+  response. More than that belongs in the service.
+- **Every endpoint names its credential**, on the method or the class (the method wins); `WiringTest` fails without one, and a
+  request to such an endpoint is refused: `@Anyone`, `@SignedIn`, `@ProjectAccess(write)`, `@OrganizationAccess(admin)`,
+  `@IngestToken`, `@UploadToken`, `@SetupToken`, `@RunnerSecret`, `@HealthToken`.
+- What the credential tells is a parameter: `@CurrentUser int` or `BearerIdentity`, `@CurrentProject UUID` or `Project`,
+  `@CurrentOrganization int`. Others: `@PathId("what it is called") int|UUID` (400 `Invalid <what>`), `@ClientAddress String`,
+  `@InstanceAddress String` (where SDKs and the CLI reach this server), `ClientConnection` (`isGone()`), `@RequestParam`,
+  `UploadBody`, `@TimeParam Instant` (null for a time that is missing or none), `@OptionalBody XRequest` (never null: a body that
+  cannot be read counts as `{}`), and `DeferredBody<T>` in place of `@Valid @RequestBody` where a missing row must answer 404
+  before a body that cannot be read answers 400.
+- Limits: `@RateLimited(calls = 10)` per minute and address (or `by = USER`), `@MaxBody` (8 MB unless it says otherwise),
+  `@Admission` for ingest.
+- `@AgentAccess(write)` opens an endpoint to agent credentials (personal access tokens, the CLI, MCP). `AgentAccessTest` compares
+  them with the allowlist of the Go server.
+- A handler that answers something other than JSON returns `ResponseEntity<byte[]>` with its content type; a stream is written to
+  `HttpServletResponse`.
 
-## Ctx (gin.Context)
+## DTOs
 
-Request: `method() path() fullPath() param(n) query(n) query(n, def) queryOrNull(n) queryArray(n) header(n)
-headerValues(n) contentType() host() clientIP() remoteIP() body() bodyStream() bindJson(T) limitBody(max)
-guardBody(idle, total)`. Values: `set/get`, and `AuthContext.userId(c) / userEmail / identity / projectId / project /
-organizationId / userOrgRole`.
+Records in `dto/<area>`, one per file, `XRequest` and `XResponse`. A row of a table is never answered as it is: `SloResponse.of(slo)`
+says what the API shows, and the model stays free of JSON annotations. A value that a read computes only to be shown (`SliBucket`)
+may be part of a response. No `Map` for an object whose fields are known.
 
-Response (buffered until the chain ends): `json(code, v)`, `string`, `data(code, type,
-bytes)`, `status`, `header(n, v)`, `responseHeaders()`, `redirect(code, url)` (Go's `http.Redirect`), `abort()`,
-`abortWithStatus(code)` (status, empty body), `abortWithStatusJson`, `abortWithError(500, err)` (empty body, error
-logged), `error(err)` (`c.Error`, non-fatal). Once written, the status is locked, as in gin. Streaming (SSE, long
-downloads): `c.stream()` commits headers and returns an OutputStream; never under `Transactional`. Long-lived
-handlers call `c.disableIdleTimeout()`.
+- The components are in the order of the JSON, which is Go's: the fields of its struct, or sorted by name where Go answers a
+  `gin.H`. Some tools compare text.
+- `@Nullable` (JSpecify) marks what may be null. In a request, numbers that are absent or null are 0, boxed types and lists are
+  null, and a `String` is `""`. `@KeepNull` leaves a `String` null, for a request that tells "not mentioned" from "emptied".
+  In a response null is written as `null`; `@OmitEmpty` leaves out null, `""`, 0, false and empty. Keep null and `[]` apart as Go does.
+- Times are `Instant`; `@JsonProperty("snake_name")` only where the API has such names. Unknown fields are ignored.
+- What several requests share is a record they hold `@JsonUnwrapped`, with `@Valid` when it has constraints: `Period` for
+  `fromDate` and `toDate`, `ListRequest` for a list of telemetry with its search, order and page.
+- `RawJson` is a document kept as it was sent. `ComparedJson.text` writes JSON that something compares as text (a tag map in
+  SQLite, a list searched with `LIKE`).
 
-Gzip, `Vary: Accept-Encoding`, Content-Length, unread-body draining (256 KB) and the body progress guard (30 s idle,
-10 min total, 1 KB/s after 20 s) are done by the server, as gzhttp and net/http do.
+### Validation
 
-## JSON
-
-`Json.MAPPER` is the only ObjectMapper. Response bodies are records whose component order is the Go struct's field order.
-Maps (and `Json.h("k", v, ...)`, gin's `gin.H`) serialize with sorted keys; use `Json.object()` (an ObjectNode) when you
-need a map in insertion order. The text is Jackson's, not Go's: `<` is not escaped, and a number may read `1.0E-7`. What a client can
-tell apart is kept: null and `[]`, fields that are left out, and whole numbers, which are written without a fraction
-because Go, Swift and Kotlin clients read them into integers.
-
-`ComparedJson.text(value)` is for JSON that something compares as text: a list in an attribute, a log body, the tags of a metric
-in SQLite or DuckDB (`GROUP BY tags`), a text list searched with `LIKE`, the bytes under a hash. It writes what Go's `json.Marshal`
-does, since rules, filters and rows written by the Go server hold that text.
-
-| Go | Java |
-|---|---|
-| `json:"x,omitempty"` | `@OmitEmpty` on the component (null, "", 0, false, empty list/map omitted) |
-| `[]T` nil / empty | `null` → `null`, `List.of()` → `[]` (keep Go's nil-vs-empty exactly) |
-| `time.Time` | `Instant` (RFC 3339 nano, trailing zeros trimmed, `Z`) |
-| `float64` | `double` (a whole number without a fraction; NaN and infinity fail) |
-| request `string` | `String` — absent/null decodes to `""` |
-| request `*string` | `@Nullable String` |
-| request `*int`, `*bool`, `*[]T` | `Integer`, `Boolean`, `List<T>` (null = absent) |
-| `json:"snake_name"` | `@JsonProperty("snake_name")` |
-
-Decoding is Go's: unknown fields ignored, names case-insensitive, no string→number coercion. `c.bindJson` is
-`ShouldBindJSON` (first JSON value only, then validation): annotate components with `@Required`, `@Email`, `@Min(n)`,
-`@Max(n)`, `@OneOf({...})` from `http.binding`; the error text is go-playground's
-(`Key: 'RegisterRequest.Password' Error:Field validation for 'Password' failed on the 'min' tag`), so name request
-records like the Go structs when a handler echoes `err.Error()`.
-
-## Errors
-
-- 500: `c.abortWithError(500, new IllegalStateException("what failed: " + e.getMessage(), e))`. An uncaught exception
-  in a handler is gin.Recovery: 500 with an empty body (and rollback under `Transactional`).
-- 4xx: throw it, from the handler or anything it calls: `HttpException.badRequest(message)`, `forbidden`, `notFound`,
-  `conflict`, `invalid` (422, business validation), `empty(status)` without a body, or `new HttpException(status, message, body)`.
-  The server answers it in one place, and a `Transactional` route rolls back. Do not answer and return: a caller could go on.
-- Body read failures: `Bodies.bind` throws the right answer (dashboard); `Bodies.rejectIngestBindError` (ingest: 503 + Retry-After 2).
-
-## Transactions
-
-- Routes with `transactional::handle` get a main-database transaction: `Handle tx = Db.tx(c)`. It commits on a
-  2xx/3xx answer, rolls back otherwise; a failed commit answers 500 with the original headers. Queue work for after
-  the commit with `Db.onCommit(c, () -> projectCache.addProject(p))`.
-- Elsewhere: `db.transaction(tx -> repo.find(tx, id))` (`db.ExecuteTransaction`). Never call it inside a
-  `Transactional` route: the SQLite main database has one connection, exactly as in Go.
-- Telemetry stores have no transactions: `db.telemetry().withHandle(h -> ...)` (SQLite/DuckDB) or `db.clickhouse()`.
-
-## Wiring
-
-[Dagger](https://dagger.dev) builds the server at compile time: a missing binding or a cycle fails the build. A class takes what it
-needs in an `@Inject` constructor and keeps it in final fields; one that holds state is a `@Singleton`. An interface names its
-implementation in the `*Bindings` of its domain:
+Constraints are on the components. One **with a message** is a rule of the product: 422 and that message. One without is about the
+shape of the request: 400. Those about the shape are answered first, then the others in the order of the fields.
 
 ```java
-@dagger.Module
-public abstract class DashboardsBindings {
-    @Binds
-    abstract SavedFilterRepository savedFilterRepository(SqlSavedFilterRepository implementation);
+public record SloRequest(
+        @NotEmpty(message = "Name is required.")
+        @MaxBytes(value = 200, message = "Name must be 200 characters or fewer.")
+        String name, ...) {
+    public SloRequest {
+        name = Strings.trimSpace(name);
+    }
 }
 ```
 
-`Embedded*Bindings` are in `EmbeddedServer` (SQLite and DuckDB), `ClickHouse*Bindings` in `ClickHouseServer`, and the others in both.
-A new domain adds its bindings to both components and its module to `Modules`. Static are only pure functions and what belongs
-to the process rather than to a server: `Monitoring`, `Log`, `RateLimit`, `Bodies`.
+`jakarta.validation.constraints` has most, `validation/` has `@MaxBytes` (Go counts bytes) and `@OneOf`. The controller checks them
+with `@Valid`. Where a 404 has to win, as in an update, the service calls `requestValidator.check(request)` after its lookup. A rule
+that needs the database or several fields is code in the service.
+
+## Services
+
+`@Service` classes with constructor injection and final fields; `services/<area>`. They take ids, request DTOs and values, and
+return models or, where the result is made for one endpoint, its response DTO.
+
+- **A refusal is an exception**: `ApiException.notFound(message)`, `badRequest`, `forbidden`, `conflict`, `invalid` (422),
+  `empty(status)`, or `new ApiException(504, message)`. It rolls back, and `web/error/ApiExceptionHandler` answers it.
+- **Everything else goes up as it is.** The handler logs it with the route, reports it as an issue and answers an empty 500. Do not
+  catch an exception to add "failed to ..." to it: the stack trace says where it was. `Log.error("what failed", e)` reports an error
+  the request survives.
+- `@Transactional` on each method that writes, and on one that has to read several rows of the main database as of one moment. A
+  single read needs none. It rolls back on every exception, checked ones too. The main SQLite database has **one connection**:
+  nothing slow belongs in a transaction, so no telemetry read, no HTTP call and no hashing of passwords.
+- Spring applies `@Transactional` to calls from other classes only. For a part of a method, `db.transaction(() -> ...)` does the same
+  in place, and joins a transaction that is open.
+- `AfterCommit.run(...)` for what others may only see once it is saved: waking a worker, refreshing a cache, deleting telemetry.
 
 ## Repositories
 
-- **Main database (SQLite and PostgreSQL)**: one `Sql*` implementation, as Go keeps its pg and sqlite copies
-  byte-identical. Use JDBI named parameters (`:name`, same as lit); branch on `db.mainDialect()` only where the SQL
-  really differs (`pg_advisory_xact_lock`, `FOR UPDATE`). `Optional` for single rows (lit's nil), lists never null.
-- **Telemetry**: `EmbeddedXxx` serves SQLite and DuckDB (`db.telemetry()`), `ClickHouseXxx` serves ClickHouse
-  (`db.clickhouse()`); each is bound in its component, and the build fails when a store has none. What the embedded stores spell differently belongs in `EmbeddedDialect`; rows are written through `RowWriter`
-  (statements on SQLite, an Appender that skips and counts refused rows on DuckDB), upserts through
-  `EmbeddedInserts.run`. Annotate a test with `@OnEmbeddedStores` to run it on both.
-- Rows map to records by constructor (`created_at` fills `createdAt`); every component needs a column. Columns typed
-  `Instant`, `UUID`, `List<String>` (JSON text, Go `StringSlice`) and `Map<String,String>` map automatically.
-- Stored formats must stay readable by the Go server: an `Instant` argument is written as Go's `time.Time.String()`
-  on the SQLite main database (`2026-12-23 21:07:21.6 +0000 UTC`), as `2006-01-02T15:04:05.000000000Z` on SQLite
-  telemetry, natively on PostgreSQL/DuckDB. Auth-token tables bind `AuthTokens.formatTime(t)` text like Go. A
-  `StringSlice` column is written with `Database.stringListValue(list)` (`"[]"` for nil). `SqlTimes.parse` reads all
-  of them. UUIDs are lowercase text on SQLite.
-- Migrations are the Go files, packaged from `backend/app/migrations`; never add SQL files here. Schema changes go
-  into the Go tree first.
+- **Main database**: one `@Repository` class per aggregate on Spring's `JdbcClient`, for SQLite and PostgreSQL alike. No interface.
+- **Telemetry**: an interface with `EmbeddedXxx` (`@EmbeddedStorage`; SQLite and DuckDB) and `ClickHouseXxx` (`@ClickHouseStorage`).
+  What SQLite and DuckDB spell differently is in `EmbeddedDialect`; rows are written through `RowWriter`.
+- Named parameters: `jdbc.sql("... WHERE id = :id").param("id", id).query(Slo.class).optional()`. Rows map to records by constructor,
+  `created_at` to `createdAt`; `Instant`, `UUID`, `RawJson`, `List<String>` and `Map<String, String>` are converted both ways, in the
+  formats the Go server reads (`db/ColumnValues`). `optional()` fails on more than one row. The client refuses
+  `stream()`, which would keep SQLite's only connection until it is closed: use `.list().stream()`. Lists are never null.
+- `RETURNING id` for a new id. A unique index that refuses a row throws `DuplicateKeyException`.
+- Migrations are the Go files, packaged from `backend/app/migrations`. Schema changes go into the Go tree first.
 
-## Hooks between domains
+## Workers and wiring
 
-`ProjectHooks` (after insert, populate dashboards, before delete, project limit), `AccountHooks` (post-registration,
-member removed, member/organization limits), `StatusDomains.install` (custom status-page hosts). Register them in
-`Module.init`. Add a hook when Go calls across packages; do not import another domain's internals.
+A worker extends or holds `lifecycle/BackgroundWork` and is a `SmartLifecycle` bean: it starts after the databases are migrated and
+the caches loaded, and has until `ShutdownClock` ends to finish. `services/ops/Periodic` runs work at an interval,
+`services/retention/PruneWorker` deletes old rows of the main database once a day. Wrap each tick in `Monitoring.runTask`.
 
-## Workers
-
-Start background work in `Module.start(app)` (databases migrated, caches loaded) on virtual threads or a
-`ScheduledExecutorService` with virtual threads; stop it in `Module.stop(app)`. Poll intervals come from `Config`
-(`Config.pollSeconds(cfg.outboxPollSeconds, 5)`). Startup backfills that Go runs right after migrations go in
-`Module.migrated(app)`. Log with `Log.logf` (`Log.local` for lines carrying a secret). Wrap each tick in
-`Monitoring.runTask` (below).
-
-`ops.Periodic.start(name, interval, work)` runs work now and then at an interval; `ops.retention.PruneWorker` is the
-daily delete of old main-database rows. On SIGTERM `ops.lifecycle.Termination` calls every `Module.stop` at the same
-time, while HTTP requests are still answered: a stop must not rely on another module's having ended, and should finish
-within `app.shutdownTimeLeft()`.
+Beans are found by their stereotypes. `@EmbeddedStorage` and `@ClickHouseStorage` decide which exist for a storage, and `WiringTest`
+checks that each of the three has all it needs. Static are only pure functions and what belongs to the process: `Monitoring`, `Log`.
 
 ## Monitoring
 
-Package `monitoring` is Go's `app/traceway` + `app/monitoring`: the server reporting itself over OpenTelemetry. All of
-it is a no-op until `MONITORING_TRACEWAY_URL` is set, so call it unconditionally. Port every Go call site:
+Package `monitoring`: the server reporting itself over OpenTelemetry. All of
+it is a no-op until `MONITORING_TRACEWAY_URL` is set, so call it unconditionally. What Go's calls became:
 
 | Go | Java |
 |---|---|
@@ -215,26 +166,36 @@ it is a no-op until `MONITORING_TRACEWAY_URL` is set, so call it unconditionally
 | `traceway.SetAttribute(ctx, k, v)` | `Monitoring.setAttribute(k, v)` (or `.set(k, v)` on a started span) |
 | `traceway.CaptureMetric`, `CaptureMetricWithTags` | `Monitoring.metric(name, value[, tags])` |
 | `traceway.CaptureMetricMax`, `CaptureCount` | `Monitoring.metricMax`, `Monitoring.count` |
-| `monitoring.RecordIngestBatch` and the other ingest counters | an injected `ingest.IngestMetrics`: `stored(...)`, `logsReceived`, `planLimited`, ... |
-| `config.LogEvent(ctx, fields, ...)` | `Log.event(fields, format, args...)` |
+| `monitoring.RecordIngestBatch` and the other ingest counters | an injected `IngestMetrics`: `stored(...)`, `logsReceived`, `planLimited`, ... |
+| `config.Logf`, `config.LogEvent(ctx, fields, ...)` | `Log.info`, `Log.warn`, `Log.failure` (no issue comes of it), `Log.event(fields, format, args...)` |
+| `config.LogfLocal` | `Log.local`: never leaves the machine, for lines with a secret in them |
 
 The current request or task is the one of the running thread, so nothing takes a ctx. Work started on another thread
-loses it unless wrapped: `executor.submit(Monitoring.inherit(() -> ...))`. Request spans, errors given to
-`c.error`/`c.abortWithError`, uncaught exceptions and database statements are recorded without any call.
+loses it unless wrapped: `executor.submit(Monitoring.inherit(() -> ...))`. Request spans, uncaught exceptions and database statements
+are recorded without any call.
 
 ## Config
 
-`Config` has every variable of `config.Cfg` as the raw string Go keeps (`cfg.smtpEnabled.equals("true")`), plus the
-helpers (`trustedProxyList()`, `publicBaseUrlOrDev()`, `sizeMB`, `pollSeconds`). `.env` is loaded like
-`godotenv.Load()` (the environment wins). The storage combination comes from the launcher
-(`-Dtraceway.storage=sqlite|duckdb|pgch`), never from code. New variables: add them to Go's `config.go` and
-`dev-docs/environment.md` first.
+`Config` is what the environment sets, read once at the start: a record per topic (`config.smtp().host()`), with the defaults
+applied and every value of the type it is used as. `.env` fills in what the environment does not set. The launcher chooses the
+databases (`-Dtraceway.storage=sqlite|duckdb|pgch`), never code.
+
+It is not bound with `@ConfigurationProperties`: the names are those of `dev-docs/environment.md`, and a value that makes no sense
+has to become its default, where Spring would refuse to start. A new variable is read in the record of its topic, through `Variables`,
+and goes into Go's `config.go` and `dev-docs/environment.md` first.
+
+What Spring itself is set to is in `application.properties`, and the log format in `logback-spring.xml`.
+
+## Style
+
+Names say what a thing is in Java, not what it was called in Go. A comment says why, not what: no "port of", no names of Go
+functions, no history. Constants instead of repeated literals. Lines of at most 130 characters. No fully qualified names in code.
 
 ## Tests
 
-`Parts.of(db)` wires the server's classes for a test: `parts.get(LogController.class)`, and `parts.with(ObjectStore.class, fake)` to put
-in one of the test's own, before anything uses it. `TestServer` runs all of it behind HTTP.
+`Parts.of(db)` makes any bean for a test with the server's own wiring, `@Transactional` included: `parts.get(SloService.class)`, and
+`parts.with(ObjectStore.class, fake)` puts in one of the test's own. `TelemetryDatabase` brings fresh databases, and
+`@OnEmbeddedStores` runs a test on SQLite and DuckDB. `TestServer` has an organization with two members and a project in them.
 
-Unit tests under `src/test/java` for logic with Go-defined output (see `JsonTest`, `JwtTest`, `RouterTest`,
-`MigrationsTest`). Behavior is proven with the harness: run the suite that covers your domain and compare with the Go
-binary when a result is unclear. Differences that are not bugs to fix are in [README.md](README.md#known-differences).
+What a client sees is proven by the acceptance suites in `backend-rust/tests`, which run the packaged server. Run the ones of your
+area, on all three storages when SQL changed. Differences that are meant are in [README.md](README.md#known-differences).

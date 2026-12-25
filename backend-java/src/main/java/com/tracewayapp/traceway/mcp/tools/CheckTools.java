@@ -5,7 +5,6 @@ import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import java.util.List;
 
 /** Monitors: reading and running them; {@link AlertingTools} configures them. */

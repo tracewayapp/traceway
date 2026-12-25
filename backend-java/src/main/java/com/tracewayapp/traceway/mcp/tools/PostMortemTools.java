@@ -1,13 +1,12 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
 import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import java.util.List;
 import java.util.Map;
 
@@ -107,10 +106,10 @@ final class PostMortemTools {
     record UpdatePostMortem(
             @Embedded ProjectIn project,
             @Description("The post-mortem's numeric id.") @Required long id,
-            @Description("New title.") @Nullable String title,
+            @Description("New title.") @KeepNull String title,
             @Description("New markdown body, replacing the whole document. Requires expected_updated_at.")
-            @Nullable String contentMd,
-            @Description("New tag list, replacing the old one.") @Nullable List<String> tags,
+            @KeepNull String contentMd,
+            @Description("New tag list, replacing the old one.") @KeepNull List<String> tags,
             @Description("Link this incident.") long incidentId,
             @Description("Remove the incident link.") boolean unlinkIncident,
             @Description("""
@@ -120,7 +119,7 @@ final class PostMortemTools {
             String expectedUpdatedAt) {}
 
     /** The document as the API returns it. */
-    record Stored(String title, String contentMd, List<String> tags, @Nullable Long incidentId, String updatedAt) {}
+    record Stored(String title, String contentMd, List<String> tags, @KeepNull Long incidentId, String updatedAt) {}
 
     /**
      * The API replaces the whole document, so the fields the caller leaves out are read back first. The update is

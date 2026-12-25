@@ -5,9 +5,9 @@ import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.RecordShape;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
-
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -60,7 +60,7 @@ public final class ApiClient {
             Map<String, Object> fields = (Map<String, Object>) object;
             return fields;
         }
-        return Json.h("data", answer);
+        return Collections.singletonMap("data", answer);
     }
 
     private static <T> T read(byte[] body, Class<T> type) throws ApiException {

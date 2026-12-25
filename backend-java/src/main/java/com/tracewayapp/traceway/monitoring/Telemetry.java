@@ -27,7 +27,6 @@ import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
-
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
@@ -136,8 +135,8 @@ final class Telemetry {
 
     private static String percentDecoded(String value) {
         try {
-            return com.tracewayapp.traceway.http.GoUrl.pathUnescape(value);
-        } catch (com.tracewayapp.traceway.http.GoUrl.EscapeException e) {
+            return com.tracewayapp.traceway.util.UrlText.pathUnescape(value);
+        } catch (com.tracewayapp.traceway.util.UrlText.EscapeException e) {
             return value;
         }
     }

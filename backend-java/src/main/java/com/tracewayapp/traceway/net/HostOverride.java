@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.net;
 
-import com.tracewayapp.traceway.http.IpAddresses;
+import com.tracewayapp.traceway.util.IpAddresses;
 
 /**
  * A Host header that differs from the URL. It is sent to {@code origin} only, so a redirect to another site never

@@ -4,6 +4,7 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.util.Locale;
 
 /** An integer of another type than Go's {@code int}: its schema carries the bounds, and decoding enforces them. */
 @Retention(RetentionPolicy.RUNTIME)
@@ -30,7 +31,7 @@ public @interface GoInt {
         }
 
         String goName() {
-            return name().toLowerCase(java.util.Locale.ROOT);
+            return name().toLowerCase(Locale.ROOT);
         }
     }
 }

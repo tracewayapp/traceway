@@ -1,8 +1,7 @@
 package com.tracewayapp.traceway.mcp.protocol;
 
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.json.OmitEmpty;
-
 import java.util.List;
 
 /** A request that is answered with a JSON-RPC error. */
@@ -17,7 +16,7 @@ final class RpcException extends Exception {
     /** What accompanies {@link #UNSUPPORTED_VERSION}. */
     record VersionData(List<String> supported, String requested) {}
 
-    record Error(long code, String message, @OmitEmpty @Nullable Object data) {}
+    record Error(long code, String message, @OmitEmpty @KeepNull Object data) {}
 
     private final transient Error error;
 

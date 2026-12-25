@@ -1,43 +1,41 @@
 package com.tracewayapp.traceway.db;
 
-import jakarta.inject.Inject;
-import jakarta.inject.Singleton;
-import org.jdbi.v3.core.Handle;
-
 import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
 
 /**
- * {@code db.NotifyProjectCacheChanged / NotifySdkConfigChanged}: on PostgreSQL, a NOTIFY other replicas receive when
+ * On PostgreSQL, a NOTIFY other replicas receive when
  * the transaction commits; a no-op on SQLite (single instance).
  */
-@Singleton
-public final class PgNotify {
+@Component
+public class PgNotify {
     public static final String PROJECT_CACHE_CHANNEL = "project_cache_changed";
     public static final String SDK_CONFIG_CHANNEL = "sdk_config_changed";
 
+    private final JdbcClient jdbc;
     private final Db db;
 
-    @Inject
-    PgNotify(Db db) {
+    PgNotify(JdbcClient jdbc, Db db) {
+        this.jdbc = jdbc;
         this.db = db;
     }
 
-    public void projectCacheChanged(Handle tx, UUID projectId) {
-        notify(tx, PROJECT_CACHE_CHANNEL, projectId);
+    public void projectCacheChanged(UUID projectId) {
+        notify(PROJECT_CACHE_CHANNEL, projectId);
     }
 
-    public void sdkConfigChanged(Handle tx, UUID projectId) {
-        notify(tx, SDK_CONFIG_CHANNEL, projectId);
+    public void sdkConfigChanged(UUID projectId) {
+        notify(SDK_CONFIG_CHANNEL, projectId);
     }
 
-    private void notify(Handle tx, String channel, UUID projectId) {
+    private void notify(String channel, UUID projectId) {
         if (db.main() == null || db.mainDialect() != Dialect.POSTGRES) {
             return;
         }
-        tx.createQuery("SELECT pg_notify(:channel, :payload)")
-                .bind("channel", channel)
-                .bind("payload", projectId.toString())
-                .mapTo(String.class)
-                .findOne();
+        jdbc.sql("SELECT pg_notify(:channel, :payload)")
+                .param("channel", channel)
+                .param("payload", projectId.toString())
+                .query().listOfRows();
     }
 }

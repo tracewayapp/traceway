@@ -1,14 +1,11 @@
 package com.tracewayapp.traceway.db;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.config.Log;
-import org.jdbi.v3.core.Handle;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import tools.jackson.databind.JsonNode;
 
 /**
  * The Go server's migration runners over its own SQL files (packaged under {@code migrations/}), with the same
@@ -22,7 +19,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * </ul>
  */
 public final class Migrations {
-    private static final List<PostgresMigrations> EXTENSIONS = new CopyOnWriteArrayList<>();
 
     private Migrations() {}
 
@@ -31,6 +27,8 @@ public final class Migrations {
             	version TEXT PRIMARY KEY,
             	applied_at DATETIME DEFAULT (datetime('now'))
             )""";
+
+    private static final String LEDGER = "schema_migrations";
 
     static final String DUCKDB_TRACKING_DDL = """
             CREATE TABLE IF NOT EXISTS %s (
@@ -59,36 +57,26 @@ public final class Migrations {
 
     /** {@code runMigrationsOn}: SQLite and DuckDB. */
     public static void runEmbedded(Database target, String dir, String trackingDdl) {
-        String table = "schema_migrations";
-        try (Handle h = target.open()) {
-            h.execute(String.format(trackingDdl, table));
-            for (String file : files(dir)) {
-                String version = file.substring(0, file.length() - ".up.sql".length());
-                int count = h.createQuery("SELECT COUNT(*) FROM " + table + " WHERE version = ?")
-                        .bind(0, version).mapTo(Integer.class).one();
-                if (count > 0) {
-                    continue;
-                }
-                String content = read(dir, file);
-                Log.logf("migrations: applying %s/%s", dir, version);
-                long started = System.nanoTime();
-                h.begin();
-                try {
-                    for (String stmt : splitStatements(content)) {
-                        stmt = stmt.strip();
-                        if (stmt.isEmpty()) {
-                            continue;
-                        }
-                        raw(h, stmt);
-                    }
-                    h.createUpdate("INSERT INTO " + table + " (version) VALUES (?)").bind(0, version).execute();
-                    h.commit();
-                } catch (RuntimeException e) {
-                    h.rollback();
-                    throw new IllegalStateException("failed to execute migration " + file + ": " + e.getMessage(), e);
-                }
-                Log.logf("migrations: applied %s/%s in %dms", dir, version, (System.nanoTime() - started) / 1_000_000);
+        target.execute(trackingDdl.formatted(LEDGER));
+        for (String file : files(dir)) {
+            String version = file.substring(0, file.length() - ".up.sql".length());
+            if (target.jdbc().sql("SELECT COUNT(*) FROM " + LEDGER + " WHERE version = :version").param("version", version)
+                    .query(Integer.class).single() > 0) {
+                continue;
             }
+            Log.info("migrations: applying %s/%s", dir, version);
+            long started = System.nanoTime();
+            try {
+                target.inTransaction(() -> {
+                    splitStatements(read(dir, file)).stream().map(String::strip).filter(sql -> !sql.isEmpty())
+                            .forEach(target::execute);
+                    return target.jdbc().sql("INSERT INTO " + LEDGER + " (version) VALUES (:version)").param("version", version)
+                            .update();
+                });
+            } catch (RuntimeException e) {
+                throw new IllegalStateException("failed to execute migration " + file + ": " + e.getMessage(), e);
+            }
+            Log.info("migrations: applied %s/%s in %dms", dir, version, (System.nanoTime() - started) / 1_000_000);
         }
     }
 
@@ -135,28 +123,15 @@ public final class Migrations {
         return statements;
     }
 
-    /** Runs SQL verbatim over JDBC: JDBI would read {@code :name} in a migration as a parameter. */
-    static void raw(Handle h, String sql) {
-        try (java.sql.Statement st = h.getConnection().createStatement()) {
-            st.execute(sql);
-        } catch (java.sql.SQLException e) {
-            throw new IllegalStateException(e.getMessage(), e);
-        }
-    }
-
     static long version(String file) {
         int us = file.indexOf('_');
         return Long.parseLong(us < 0 ? file : file.substring(0, us));
     }
 
-    /** Adds tables of an extension, which are migrated after the server's own. Call it before the server starts. */
-    public static void addPostgres(PostgresMigrations extension) {
-        EXTENSIONS.add(extension);
-    }
-
-    public static void runPostgres(Database pg) {
+    /** @param application the tables of an application that adds to the server, after the server's own */
+    public static void runPostgres(Database pg, List<PostgresMigrations> application) {
         PostgresMigrations.core().run(pg);
-        EXTENSIONS.forEach(extension -> extension.run(pg));
+        application.forEach(migrations -> migrations.run(pg));
     }
 
     /** golang-migrate against ClickHouse (MergeTree ledger ordered by a nanosecond sequence). */
@@ -168,8 +143,8 @@ public final class Migrations {
         } else {
             List<JsonNode> rows = ch.query("SELECT version, dirty FROM schema_migrations ORDER BY sequence DESC LIMIT 1");
             if (!rows.isEmpty()) {
-                applied = rows.getFirst().get("version").asLong();
-                if (rows.getFirst().get("dirty").asInt() != 0) {
+                applied = rows.getFirst().get("version").asLong(0);
+                if (rows.getFirst().get("dirty").asInt(0) != 0) {
                     throw new IllegalStateException("clickhouse migrations failed: Dirty database version " + applied + ". Fix and force version.");
                 }
             }
@@ -184,11 +159,11 @@ public final class Migrations {
             if (v <= applied) {
                 continue;
             }
-            Log.logf("migrations: clickhouse Read and execute %d/u %s", v, file.substring(file.indexOf('_') + 1, file.length() - 7));
+            Log.info("migrations: clickhouse Read and execute %d/u %s", v, file.substring(file.indexOf('_') + 1, file.length() - 7));
             ch.exec("INSERT INTO schema_migrations (version, dirty, sequence) VALUES (" + v + ", 1, " + nanos() + ")");
             ch.exec(read("ch", file));
             ch.exec("INSERT INTO schema_migrations (version, dirty, sequence) VALUES (" + v + ", 0, " + nanos() + ")");
-            Log.logf("migrations: clickhouse Finished %d/u %s", v, file.substring(file.indexOf('_') + 1, file.length() - 7));
+            Log.info("migrations: clickhouse Finished %d/u %s", v, file.substring(file.indexOf('_') + 1, file.length() - 7));
         }
     }
 

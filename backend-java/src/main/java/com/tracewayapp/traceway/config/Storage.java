@@ -1,20 +1,22 @@
 package com.tracewayapp.traceway.config;
 
 /**
- * The storage combination, which the Go server selects with build tags and this server at runtime (the launcher
- * passes {@code -Dtraceway.storage}). Only the three combinations the Go build supports exist.
+ * The databases of an installation. The launcher selects them with {@code -Dtraceway.storage}; there are no other combinations.
  */
 public enum Storage {
-    /** No tags: SQLite main database, SQLite telemetry database. */
+    /** SQLite for everything. */
     SQLITE,
-    /** {@code telemetry_duckdb}: SQLite main database, DuckDB telemetry database. */
+    /** SQLite for the main database, DuckDB for telemetry. */
     DUCKDB,
-    /** {@code transactional_pg telemetry_ch}: PostgreSQL main database, ClickHouse telemetry. */
+    /** PostgreSQL for the main database, ClickHouse for telemetry. */
     PGCH;
+
+    /** Tells the beans which databases there are. */
+    public static final String PROPERTY = "traceway.storage";
 
     /** From {@code -Dtraceway.storage} or {@code TRACEWAY_STORAGE}; SQLite when neither is set. */
     public static Storage fromSystem() {
-        String v = System.getProperty("traceway.storage");
+        String v = System.getProperty(PROPERTY);
         if (v == null || v.isBlank()) {
             v = System.getenv("TRACEWAY_STORAGE");
         }

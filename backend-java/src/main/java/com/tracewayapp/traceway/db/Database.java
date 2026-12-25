@@ -1,26 +1,13 @@
 package com.tracewayapp.traceway.db;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectReader;
 import com.tracewayapp.traceway.json.ComparedJson;
 import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.json.RawJson;
-import org.jdbi.v3.core.Handle;
-import org.jdbi.v3.core.HandleCallback;
-import org.jdbi.v3.core.Jdbi;
-import org.jdbi.v3.core.argument.AbstractArgumentFactory;
-import org.jdbi.v3.core.argument.Argument;
-import org.jdbi.v3.core.config.ConfigRegistry;
-import org.jdbi.v3.core.generic.GenericType;
-import org.jdbi.v3.core.mapper.ColumnMapper;
-import org.jdbi.v3.core.statement.StatementExceptions;
-
 import java.io.Closeable;
 import java.io.IOException;
+import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -28,20 +15,30 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import javax.sql.DataSource;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectReader;
 
 /**
- * One SQL database (main or telemetry) behind JDBI, with the value conventions of the Go server's driver for its
- * dialect: how an {@link Instant}, a {@link UUID} and a JSON {@code []string} column ({@code models.StringSlice})
- * are written and read.
- *
- * <p>Records map from rows by constructor: {@code created_at} fills {@code createdAt}. Every record component must
- * have a column in the result.
+ * One SQL database, the main one or an embedded telemetry store. Its {@link #jdbc client} writes and reads times, ids and lists as
+ * the Go server does ({@link ColumnValues}) and maps rows to records ({@link RecordMapper}).
  */
 public final class Database implements Closeable {
+    /** Enough for all statements of the server; the parameters of each are looked up once. */
+    private static final int PARSED_STATEMENTS = 2048;
+
     /** How an {@link Instant} argument is written to a text-typed time column. */
     public enum TimeText {
-        /** {@code time.Time.String()}: what modernc.org/sqlite writes (main SQLite database). */
+        /** What modernc.org/sqlite writes (main SQLite database). */
         GO_STRING,
         /** {@code 2006-01-02T15:04:05.000000000Z} (SQLite telemetry {@code SQLiteTime}). */
         FIXED_NANO,
@@ -49,23 +46,54 @@ public final class Database implements Closeable {
         NATIVE
     }
 
-    private final Jdbi jdbi;
+    private final JdbcTemplate statements;
+    private final JdbcClient jdbc;
+    private final PlatformTransactionManager transactionManager;
     private final Dialect dialect;
     private final DataSource dataSource;
     private final String name;
+    private final TimeText timeText;
 
     public Database(String name, Dialect dialect, DataSource dataSource, TimeText timeText) {
         this.name = name;
         this.dialect = dialect;
         this.dataSource = dataSource;
-        this.jdbi = Jdbi.create(dataSource);
-        // The statement and its arguments stay out of messages, which reach responses and self-monitoring.
-        jdbi.getConfig(StatementExceptions.class).setMessageRendering(StatementExceptions.MessageRendering.NONE);
-        configure(jdbi, dialect, timeText);
+        this.timeText = timeText;
+        this.statements = new JdbcTemplate();
+        statements.setDataSource(dataSource);
+        statements.setExceptionTranslator((_, _, error) -> DatabaseException.of(error));
+        NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(statements);
+        named.setCacheLimit(PARSED_STATEMENTS);
+        this.jdbc = new RecordJdbcClient(JdbcClient.create(named), new ColumnValues(dialect, timeText));
+        this.transactionManager = new TransactionManager(dataSource);
     }
 
-    public Jdbi jdbi() {
-        return jdbi;
+    /** Takes part in the transaction of the thread, if there is one. */
+    public JdbcClient jdbc() {
+        return jdbc;
+    }
+
+    /** For what needs the connection itself, such as a batch. It is the one of the transaction, if there is one. */
+    public <T> T onConnection(ConnectionCallback<T> work) {
+        return statements.execute(work);
+    }
+
+    /** Runs the text as it is; {@link #jdbc} would take {@code :name} in it for a parameter. */
+    public void execute(String sql) {
+        statements.execute(sql);
+    }
+
+    /** Runs the work on a single connection of the pool, for locks that last as long as their connection. */
+    public void onOneConnection(Consumer<Database> work) {
+        try (Connection connection = dataSource.getConnection()) {
+            work.accept(new Database(name, dialect, new SingleConnectionDataSource(connection, true), timeText));
+        } catch (SQLException e) {
+            throw DatabaseException.of(e);
+        }
+    }
+
+    public PlatformTransactionManager transactionManager() {
+        return transactionManager;
     }
 
     public Dialect dialect() {
@@ -80,23 +108,28 @@ public final class Database implements Closeable {
         return dataSource;
     }
 
-    /** {@code db.ExecuteTransaction}: commits when the callback returns, rolls back when it throws. */
-    public <T, X extends Exception> T inTransaction(HandleCallback<T, X> callback) throws X {
-        return jdbi.inTransaction(callback);
+    /** What is done in one transaction. */
+    @FunctionalInterface
+    public interface Work<T, X extends Exception> {
+        T run() throws X;
     }
 
-    /** A handle outside any transaction (auto-commit), for telemetry reads and writes. */
-    public <T, X extends Exception> T withHandle(HandleCallback<T, X> callback) throws X {
-        return jdbi.withHandle(callback);
-    }
-
-    /** Opens a handle the caller must close. */
-    public <X extends Exception> void useHandle(org.jdbi.v3.core.HandleConsumer<X> callback) throws X {
-        jdbi.useHandle(callback);
-    }
-
-    public Handle open() {
-        return jdbi.open();
+    /** Commits when the work returns and rolls back when it throws. Within a transaction the work becomes part of that. */
+    public <T, X extends Exception> T inTransaction(Work<T, X> work) throws X {
+        TransactionStatus transaction = transactionManager.getTransaction(null);
+        T result;
+        try {
+            result = work.run();
+        } catch (Throwable failure) {
+            try {
+                transactionManager.rollback(transaction);
+            } catch (RuntimeException e) {
+                failure.addSuppressed(e);
+            }
+            throw failure;
+        }
+        transactionManager.commit(transaction);
+        return result;
     }
 
     @Override
@@ -108,27 +141,8 @@ public final class Database implements Closeable {
 
     // ---- value conventions -------------------------------------------------------------------------------------
 
-    /** {@code List<String>} columns hold JSON text ({@code models.StringSlice}). */
-    public static final GenericType<List<String>> STRING_LIST = new GenericType<>() {};
-
     private static final ObjectReader STRINGS = Json.MAPPER.readerFor(new TypeReference<List<String>>() {});
     private static final ObjectReader STRING_MAP = Json.MAPPER.readerFor(new TypeReference<Map<String, String>>() {});
-
-    private static void configure(Jdbi jdbi, Dialect dialect, TimeText timeText) {
-        jdbi.registerArgument(new InstantArgumentFactory(dialect, timeText));
-        jdbi.registerArgument(new UuidArgumentFactory(dialect));
-        jdbi.registerColumnMapper(Instant.class, (rs, col, ctx) ->
-                instant(dialect == Dialect.DUCKDB ? rs.getObject(col, LocalDateTime.class) : rs.getObject(col)));
-        jdbi.registerColumnMapper(UUID.class, (rs, col, ctx) -> uuid(rs.getObject(col)));
-        jdbi.registerColumnMapper(STRING_LIST, (ColumnMapper<List<String>>) (rs, col, ctx) -> stringList(rs.getString(col)));
-        jdbi.registerColumnMapper(new GenericType<Map<String, String>>() {}, (rs, col, ctx) -> stringMap(rs.getString(col)));
-        jdbi.registerArgument(new RawJsonArgumentFactory(dialect));
-        jdbi.registerColumnMapper(RawJson.class, (rs, col, ctx) -> {
-            String s = rs.getString(col);
-            return s == null ? null : new RawJson(s);
-        });
-        jdbi.registerRowMapper(RecordMapper.factory());
-    }
 
     public static Instant instant(Object v) {
         return switch (v) {
@@ -171,19 +185,19 @@ public final class Database implements Closeable {
         return new UUID(hi, lo);
     }
 
-    /** {@code models.StringSlice.Scan}: NULL and "" are nil; "[]" is an empty slice. */
+    /** NULL and "" are nil; "[]" is an empty slice. */
     public static List<String> stringList(String json) {
         if (json == null || json.isEmpty()) {
             return null;
         }
         try {
             return json.equals("[]") ? List.of() : STRINGS.readValue(json);
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("StringSlice.Scan: " + e.getMessage(), e);
         }
     }
 
-    /** {@code models.StringSlice.Value}: nil and empty are "[]". */
+    /** Nil and empty are "[]". */
     public static String stringListValue(List<String> list) {
         if (list == null || list.isEmpty()) {
             return "[]";
@@ -197,79 +211,8 @@ public final class Database implements Closeable {
         }
         try {
             return STRING_MAP.readValue(json);
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("map scan: " + e.getMessage(), e);
         }
-    }
-
-    private static final class InstantArgumentFactory extends AbstractArgumentFactory<Instant> {
-        private final Dialect dialect;
-        private final TimeText timeText;
-
-        InstantArgumentFactory(Dialect dialect, TimeText timeText) {
-            super(Types.VARCHAR);
-            this.dialect = dialect;
-            this.timeText = timeText;
-        }
-
-        @Override
-        protected Argument build(Instant value, ConfigRegistry config) {
-            return switch (timeText) {
-                case GO_STRING -> (pos, st, ctx) -> st.setString(pos, SqlTimes.goString(value));
-                case FIXED_NANO -> (pos, st, ctx) -> st.setString(pos, SqlTimes.fixedNano(value));
-                case NATIVE -> dialect == Dialect.POSTGRES
-                        ? (pos, st, ctx) -> st.setObject(pos, value.atOffset(ZoneOffset.UTC))
-                        : (pos, st, ctx) -> st.setObject(pos, LocalDateTime.ofInstant(value, ZoneOffset.UTC));
-            };
-        }
-    }
-
-    private static final class UuidArgumentFactory extends AbstractArgumentFactory<UUID> {
-        private final Dialect dialect;
-
-        UuidArgumentFactory(Dialect dialect) {
-            super(Types.VARCHAR);
-            this.dialect = dialect;
-        }
-
-        @Override
-        protected Argument build(UUID value, ConfigRegistry config) {
-            if (dialect == Dialect.POSTGRES) {
-                return (pos, st, ctx) -> st.setObject(pos, value);
-            }
-            return (pos, st, ctx) -> st.setString(pos, value.toString());
-        }
-    }
-
-    /** Go binds JSON as bytes, which SQLite keeps as a BLOB; its {@code json.RawMessage} columns scan nothing else. */
-    private static final class RawJsonArgumentFactory extends AbstractArgumentFactory<RawJson> {
-        private final Dialect dialect;
-
-        RawJsonArgumentFactory(Dialect dialect) {
-            super(dialect == Dialect.SQLITE ? Types.BLOB : Types.VARCHAR);
-            this.dialect = dialect;
-        }
-
-        @Override
-        protected Argument build(RawJson raw, ConfigRegistry config) {
-            RawJson value = raw.text().isEmpty() ? RawJson.EMPTY_OBJECT : raw;
-            if (dialect == Dialect.SQLITE) {
-                return (pos, st, ctx) -> st.setBytes(pos, value.bytes());
-            }
-            return (pos, st, ctx) -> st.setString(pos, value.text());
-        }
-    }
-
-    /** {@code db.IsUniqueViolation}. */
-    public static boolean isUniqueViolation(Throwable err) {
-        for (Throwable t = err; t != null; t = t.getCause()) {
-            if (t instanceof SQLException se && "23505".equals(se.getSQLState())) {
-                return true;
-            }
-            if (t.getMessage() != null && t.getMessage().contains("UNIQUE constraint failed")) {
-                return true;
-            }
-        }
-        return false;
     }
 }

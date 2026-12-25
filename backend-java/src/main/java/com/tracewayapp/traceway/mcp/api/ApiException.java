@@ -1,10 +1,10 @@
 package com.tracewayapp.traceway.mcp.api;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.util.GoStrings;
-import java.io.IOException;
+import com.tracewayapp.traceway.util.Strings;
 import java.nio.charset.StandardCharsets;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 
 /** A request the API refused or that never reached it, classified with the codes the CLI prints. */
 public final class ApiException extends Exception {
@@ -47,7 +47,7 @@ public final class ApiException extends Exception {
             case 404 -> notFound();
             case 429 -> new ApiException("rate_limited", "rate limit exceeded — slow down or retry later", "");
             default -> {
-                String body = GoStrings.trimSpace(new String(response.body(), StandardCharsets.UTF_8));
+                String body = Strings.trimSpace(new String(response.body(), StandardCharsets.UTF_8));
                 yield new ApiException(response.status() >= 500 ? "server_error" : "api_error",
                         "traceway API error: status " + response.status() + (body.isEmpty() ? "" : ": " + body), "");
             }
@@ -57,10 +57,10 @@ public final class ApiException extends Exception {
     private static String refusal(byte[] body) {
         try {
             JsonNode error = Json.tree(body).path("error");
-            if (error.isTextual() && !error.textValue().isEmpty()) {
-                return error.textValue();
+            if (error.isString() && !error.stringValue(null).isEmpty()) {
+                return error.stringValue(null);
             }
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             // not the API's own answer
         }
         return "permission denied";

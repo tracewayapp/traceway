@@ -1,12 +1,10 @@
 package com.tracewayapp.traceway.db;
 
 import com.tracewayapp.traceway.config.Log;
-import com.tracewayapp.traceway.monitoring.StatementSpans.Execution;
 import com.tracewayapp.traceway.monitoring.StatementSpans;
+import com.tracewayapp.traceway.monitoring.StatementSpans.Execution;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
-import org.sqlite.SQLiteConnection;
-
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -23,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import org.sqlite.SQLiteConnection;
 
 /**
  * A connection pool whose connections trace their statements ({@link StatementSpans}) and reword driver errors
@@ -54,7 +53,7 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         }, namespace);
     }
 
-    /** {@code sql.DBStats}: connections now, and how often and how long callers waited for one since the start. */
+    /** Connections now, and how often and how long callers waited for one since the start. */
     public record PoolStats(int open, int inUse, int idle, int maxOpen, long waits, long waitedNanos) {}
 
     public PoolStats stats() {

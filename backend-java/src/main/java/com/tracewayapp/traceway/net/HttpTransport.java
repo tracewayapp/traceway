@@ -1,8 +1,7 @@
 package com.tracewayapp.traceway.net;
 
-import com.tracewayapp.traceway.http.Headers;
-import com.tracewayapp.traceway.util.GoQuote;
-
+import com.tracewayapp.traceway.net.Headers;
+import com.tracewayapp.traceway.util.Quoting;
 import java.io.ByteArrayInputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -60,7 +59,7 @@ final class HttpTransport {
             throw new NetException("net/http: invalid header " + invalid);
         }
         if (!http) {
-            throw new NetException("unsupported protocol scheme " + GoQuote.quote(url.scheme()));
+            throw new NetException("unsupported protocol scheme " + Quoting.quote(url.scheme()));
         }
         if (url.host().isEmpty()) {
             throw new NetException("http: no Host in request URL");
@@ -174,7 +173,7 @@ final class HttpTransport {
         headers.del("Proxy-Authorization");
         boolean https = proxy.scheme().equals("https");
         if (!https && !proxy.scheme().equals("http")) {
-            throw new NetException("unsupported proxy scheme " + GoQuote.quote(proxy.scheme()) + " for a custom Host header");
+            throw new NetException("unsupported proxy scheme " + Quoting.quote(proxy.scheme()) + " for a custom Host header");
         }
         HostPort target = address(url);
         Socket socket;
@@ -265,7 +264,7 @@ final class HttpTransport {
         String name = split == null ? host : split.host();
         String ascii = Idna.toAscii(name);
         if (ascii == null) {
-            throw new NetException(BROKEN + "idna: invalid label " + GoQuote.quote(name));
+            throw new NetException(BROKEN + "idna: invalid label " + Quoting.quote(name));
         }
         String header = split == null || split.port().isEmpty() ? ascii : ascii + ":" + split.port();
         if (!HttpWire.validHost(header)) {

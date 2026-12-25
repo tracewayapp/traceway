@@ -1,13 +1,12 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.http.GoUrl;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiClient;
 import com.tracewayapp.traceway.mcp.api.ApiException;
-import com.tracewayapp.traceway.util.GoQuote;
-import com.tracewayapp.traceway.util.GoStrings;
+import com.tracewayapp.traceway.util.Quoting;
+import com.tracewayapp.traceway.util.Strings;
+import com.tracewayapp.traceway.util.UrlText;
 import com.tracewayapp.traceway.util.Uuids;
-
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +40,7 @@ public record ToolCall(ApiClient api, String instanceUrl) {
     }
 
     static String escape(String value) {
-        return GoUrl.queryEscape(value);
+        return UrlText.queryEscape(value);
     }
 
     /** A value as one segment of a path. */
@@ -68,20 +67,20 @@ public record ToolCall(ApiClient api, String instanceUrl) {
 
     static void uuid(String parameter, String value) throws ToolException {
         if (Uuids.parse(value) == null) {
-            throw ToolException.usage("invalid " + parameter + " " + GoQuote.quote(value) + ": must be a UUID");
+            throw ToolException.usage("invalid " + parameter + " " + Quoting.quote(value) + ": must be a UUID");
         }
     }
 
     static void traceId(String parameter, String value) throws ToolException {
         if (!TRACE_ID.matcher(value.replace("-", "")).matches()) {
-            throw ToolException.usage("invalid " + parameter + " " + GoQuote.quote(value)
+            throw ToolException.usage("invalid " + parameter + " " + Quoting.quote(value)
                     + ": must be 32 hex characters or a UUID");
         }
     }
 
     /** The timestamp every lookup by id needs: without one the store would have to read every day it holds. */
     static OffsetDateTime timestamp(String parameter, String value) throws ToolException {
-        String text = GoStrings.trimSpace(value);
+        String text = Strings.trimSpace(value);
         if (text.isEmpty()) {
             throw ToolException.usage(parameter + " is required: pass the record's timestamp (RFC3339, approximate within a day"
                     + " is fine). Recover it from the dashboard URL's ?t= param, an occurrence's recordedAt, or a"

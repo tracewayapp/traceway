@@ -1,9 +1,8 @@
 package com.tracewayapp.traceway.net;
 
-import com.tracewayapp.traceway.http.IpAddresses;
 import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.util.GoQuote;
-
+import com.tracewayapp.traceway.util.IpAddresses;
+import com.tracewayapp.traceway.util.Quoting;
 import java.security.GeneralSecurityException;
 import java.security.SignatureException;
 import java.security.cert.CertPathValidator;
@@ -65,7 +64,7 @@ final class CertificateVerifier {
         }
         if (usable.stream().allMatch(CertificateVerifier::violatesNameConstraints)) {
             throw new RefusedException("a root or intermediate certificate is not authorized to sign for this name: "
-                    + GoQuote.quote(serverName) + " is not permitted by any constraint");
+                    + Quoting.quote(serverName) + " is not permitted by any constraint");
         }
     }
 
@@ -143,8 +142,8 @@ final class CertificateVerifier {
             throw last;
         }
         throw new RefusedException("certificate signed by unknown authority" + (hint == null ? ""
-                : " (possibly because of " + GoQuote.quote(hint.error())
-                        + " while trying to verify candidate authority certificate " + GoQuote.quote(name(hint.cert())) + ")"));
+                : " (possibly because of " + Quoting.quote(hint.error())
+                        + " while trying to verify candidate authority certificate " + Quoting.quote(name(hint.cert())) + ")"));
     }
 
     private static List<X509Certificate> potentialParents(X509Certificate cert, Collection<X509Certificate> pool) {

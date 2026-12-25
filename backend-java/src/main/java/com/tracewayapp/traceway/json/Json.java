@@ -1,49 +1,49 @@
 package com.tracewayapp.traceway.json;
 
-import java.util.UUID;
-import com.tracewayapp.traceway.util.Uuids;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
-import com.fasterxml.jackson.annotation.PropertyAccessor;
-import com.fasterxml.jackson.core.JsonFactory;
-import com.fasterxml.jackson.core.JsonGenerationException;
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.core.StreamReadConstraints;
-import com.fasterxml.jackson.core.StreamReadFeature;
-import com.fasterxml.jackson.core.json.JsonReadFeature;
-import com.fasterxml.jackson.core.json.JsonWriteFeature;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.MapperFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.cfg.CoercionAction;
-import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
-import com.fasterxml.jackson.databind.deser.std.NumberDeserializers;
-import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.databind.module.SimpleModule;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.databind.type.LogicalType;
-
-import java.io.IOException;
+import com.tracewayapp.traceway.util.Uuids;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
+import java.util.function.Consumer;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.StreamWriteFeature;
+import tools.jackson.core.exc.StreamWriteException;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.core.json.JsonWriteFeature;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JacksonModule;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.cfg.CoercionAction;
+import tools.jackson.databind.cfg.CoercionInputShape;
+import tools.jackson.databind.cfg.MutableCoercionConfig;
+import tools.jackson.databind.deser.jdk.NumberDeserializers;
+import tools.jackson.databind.deser.jdk.StringDeserializer;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
+import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.type.LogicalType;
 
 /**
  * The JSON of the API, of the stored documents and of the messages between instances. Clients, the CLI and databases
@@ -55,7 +55,7 @@ import java.util.TreeMap;
  *   <li>A whole {@code double} is written without a fraction, since many clients read it into an integer.</li>
  *   <li>A {@code null} list is written as {@code null}, an empty one as {@code []}.</li>
  *   <li>Unknown fields are ignored, names match whatever their case, and a string never counts as a number or a boolean.
- *       An absent or null {@code String} is read as {@code ""} unless it is {@link Nullable}. An {@code int} takes any
+ *       An absent or null {@code String} is read as {@code ""} unless it is {@link KeepNull}. An {@code int} takes any
  *       64-bit number ({@link IntegerDeserializer}).</li>
  * </ul>
  */
@@ -65,43 +65,43 @@ public final class Json {
 
     private Json() {}
 
-    public static final ObjectMapper MAPPER = build();
+    public static final JsonMapper MAPPER = build();
 
-    private static ObjectMapper build() {
+    private static JsonMapper build() {
         JsonFactory factory = JsonFactory.builder()
-                // encoding/json nests 10000 deep and has no limit on a string or a number.
+                // Stored documents and payloads of the SDKs have no limit on a string or a number.
                 .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(10000)
                         .maxStringLength(Integer.MAX_VALUE).maxNumberLength(Integer.MAX_VALUE).build())
                 .enable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
-                .disable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
                 .enable(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)
                 .build();
-        JsonMapper mapper = JsonMapper.builder(factory)
+        JsonMapper.Builder builder = JsonMapper.builder(factory)
                 .enable(MapperFeature.ACCEPT_CASE_INSENSITIVE_PROPERTIES)
-                .disable(MapperFeature.AUTO_DETECT_IS_GETTERS)
-                .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
-                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
-                .disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
-                .disable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
-                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS, MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT, DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
                 .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
-                .disable(SerializationFeature.FAIL_ON_EMPTY_BEANS)
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-                .disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET)
-                .visibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.NONE)
-                .build();
-        for (LogicalType t : new LogicalType[] {LogicalType.Integer, LogicalType.Float, LogicalType.Boolean}) {
-            mapper.coercionConfigFor(t).setCoercion(CoercionInputShape.String, CoercionAction.Fail);
-            mapper.coercionConfigFor(t).setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
+                .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
+                .changeDefaultVisibility(visible -> visible.withFieldVisibility(JsonAutoDetect.Visibility.NONE)
+                        .withIsGetterVisibility(JsonAutoDetect.Visibility.NONE))
+                .changeDefaultPropertyInclusion(_ -> JsonInclude.Value.ALL_ALWAYS)
+                .withConfigOverride(String.class, text -> text.setNullHandling(JsonSetter.Value.forValueNulls(Nulls.AS_EMPTY)))
+                .withCoercionConfig(LogicalType.Integer, refuse(CoercionInputShape.String, CoercionInputShape.EmptyString, CoercionInputShape.Float))
+                .withCoercionConfig(LogicalType.Textual, refuse(CoercionInputShape.Integer, CoercionInputShape.Float, CoercionInputShape.Boolean));
+        for (LogicalType type : List.of(LogicalType.Float, LogicalType.Boolean)) {
+            builder.withCoercionConfig(type, refuse(CoercionInputShape.String, CoercionInputShape.EmptyString));
         }
-        mapper.coercionConfigFor(LogicalType.Integer).setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
-        mapper.coercionConfigFor(LogicalType.Textual).setCoercion(CoercionInputShape.Integer, CoercionAction.Fail);
-        mapper.coercionConfigFor(LogicalType.Textual).setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
-        mapper.coercionConfigFor(LogicalType.Textual).setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail);
-        mapper.configOverride(String.class).setSetterInfo(JsonSetter.Value.forValueNulls(Nulls.AS_EMPTY));
-        mapper.setDefaultPropertyInclusion(JsonInclude.Value.construct(JsonInclude.Include.ALWAYS, JsonInclude.Include.ALWAYS));
+        return builder.addModule(values()).build();
+    }
 
+    private static Consumer<MutableCoercionConfig> refuse(CoercionInputShape... shapes) {
+        return coercions -> {
+            for (CoercionInputShape shape : shapes) {
+                coercions.setCoercion(shape, CoercionAction.Fail);
+            }
+        };
+    }
+
+    private static JacksonModule values() {
         SimpleModule module = new SimpleModule("traceway");
         module.addSerializer(Instant.class, new InstantSerializer());
         module.addSerializer(OffsetDateTime.class, new OffsetDateTimeSerializer());
@@ -117,15 +117,14 @@ public final class Json {
         module.addDeserializer(Double.class, new FiniteDoubleDeserializer(Double.class, null));
         module.addDeserializer(OffsetDateTime.class, new OffsetDateTimeDeserializer());
         module.addDeserializer(UUID.class, new UuidDeserializer());
-        mapper.registerModule(module);
-        return mapper;
+        return module;
     }
 
     /** The compact text in UTF-8. */
     public static byte[] encode(Object value) {
         try {
             return MAPPER.writeValueAsBytes(value);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalArgumentException("json: " + e.getOriginalMessage(), e);
         }
     }
@@ -134,19 +133,20 @@ public final class Json {
         return new String(encode(value), StandardCharsets.UTF_8);
     }
 
-    public static <T> T decode(byte[] data, Class<T> type) throws IOException {
+    public static <T> T decode(byte[] data, Class<T> type) {
         return MAPPER.readValue(data, type);
     }
 
-    public static <T> T decode(String data, Class<T> type) throws IOException {
+    /** Goes through the bytes, because {@link RawJson} cannot be cut out of a longer {@code String}, which Jackson streams. */
+    public static <T> T decode(String data, Class<T> type) {
+        return decode(data.getBytes(StandardCharsets.UTF_8), type);
+    }
+
+    public static <T> T decode(byte[] data, TypeReference<T> type) {
         return MAPPER.readValue(data, type);
     }
 
-    public static <T> T decode(byte[] data, TypeReference<T> type) throws IOException {
-        return MAPPER.readValue(data, type);
-    }
-
-    public static JsonNode tree(byte[] data) throws IOException {
+    public static JsonNode tree(byte[] data) {
         return MAPPER.readTree(data);
     }
 
@@ -189,13 +189,13 @@ public final class Json {
 
     /** RFC 3339 with an optional fraction. */
     public static OffsetDateTime parseTime(String s) {
-        return GoTime.parse(s);
+        return JsonTimes.parse(s);
     }
 
     /** Writes a whole number as an integer: a client that reads one refuses {@code 5.0} and {@code 1.2E7}. */
-    public static void writeNumber(JsonGenerator out, double value) throws IOException {
+    public static void writeNumber(JsonGenerator out, double value) {
         if (!Double.isFinite(value)) {
-            throw new JsonGenerationException("unsupported value: " + value, out);
+            throw new StreamWriteException(out, "unsupported value: " + value);
         }
         if (value == Math.rint(value) && Math.abs(value) < LARGEST_WHOLE) {
             out.writeNumber((long) value);
@@ -204,23 +204,23 @@ public final class Json {
         }
     }
 
-    static final class DoubleSerializer extends JsonSerializer<Double> {
+    static final class DoubleSerializer extends ValueSerializer<Double> {
         @Override
-        public void serialize(Double value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+        public void serialize(Double value, JsonGenerator gen, SerializationContext serializers) {
             writeNumber(gen, value);
         }
     }
 
-    static final class InstantSerializer extends JsonSerializer<Instant> {
+    static final class InstantSerializer extends ValueSerializer<Instant> {
         @Override
-        public void serialize(Instant value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+        public void serialize(Instant value, JsonGenerator gen, SerializationContext serializers) {
             gen.writeString(formatTime(value));
         }
     }
 
-    static final class OffsetDateTimeSerializer extends JsonSerializer<OffsetDateTime> {
+    static final class OffsetDateTimeSerializer extends ValueSerializer<OffsetDateTime> {
         @Override
-        public void serialize(OffsetDateTime value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+        public void serialize(OffsetDateTime value, JsonGenerator gen, SerializationContext serializers) {
             gen.writeString(formatTime(value));
         }
     }
@@ -228,7 +228,7 @@ public final class Json {
     /** Half of a surrogate pair is no character and becomes U+FFFD; UTF-8 could not hold it. */
     static final class UnicodeStringDeserializer extends StringDeserializer {
         @Override
-        public String deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+        public String deserialize(JsonParser p, DeserializationContext ctxt) {
             String text = super.deserialize(p, ctxt);
             for (int i = 0; text != null && i < text.length(); i++) {
                 if (Character.isSurrogate(text.charAt(i))) {
@@ -252,7 +252,7 @@ public final class Json {
         }
 
         @Override
-        public Double deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+        public Double deserialize(JsonParser p, DeserializationContext ctxt) {
             Double value = super.deserialize(p, ctxt);
             if (value != null && value.isInfinite()) {
                 throw ctxt.weirdNumberException(value, Double.class, "out of range");
@@ -261,44 +261,44 @@ public final class Json {
         }
     }
 
-    static final class InstantDeserializer extends JsonDeserializer<Instant> {
+    static final class InstantDeserializer extends ValueDeserializer<Instant> {
         @Override
-        public Instant deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+        public Instant deserialize(JsonParser p, DeserializationContext ctxt) {
             if (p.currentToken() != JsonToken.VALUE_STRING) {
                 return (Instant) ctxt.handleUnexpectedToken(Instant.class, p);
             }
             try {
-                return parseTime(p.getText()).toInstant();
+                return parseTime(p.getString()).toInstant();
             } catch (IllegalArgumentException e) {
-                throw ctxt.weirdStringException(p.getText(), Instant.class, e.getMessage());
+                throw ctxt.weirdStringException(p.getString(), Instant.class, e.getMessage());
             }
         }
     }
 
-    static final class OffsetDateTimeDeserializer extends JsonDeserializer<OffsetDateTime> {
+    static final class OffsetDateTimeDeserializer extends ValueDeserializer<OffsetDateTime> {
         @Override
-        public OffsetDateTime deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+        public OffsetDateTime deserialize(JsonParser p, DeserializationContext ctxt) {
             if (p.currentToken() != JsonToken.VALUE_STRING) {
                 return (OffsetDateTime) ctxt.handleUnexpectedToken(OffsetDateTime.class, p);
             }
             try {
-                return parseTime(p.getText());
+                return parseTime(p.getString());
             } catch (IllegalArgumentException e) {
-                throw ctxt.weirdStringException(p.getText(), OffsetDateTime.class, e.getMessage());
+                throw ctxt.weirdStringException(p.getString(), OffsetDateTime.class, e.getMessage());
             }
         }
     }
 
     /** With or without dashes, in braces, or as a urn. */
-    static final class UuidDeserializer extends JsonDeserializer<UUID> {
+    static final class UuidDeserializer extends ValueDeserializer<UUID> {
         @Override
-        public UUID deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+        public UUID deserialize(JsonParser p, DeserializationContext ctxt) {
             if (p.currentToken() != JsonToken.VALUE_STRING) {
                 return (UUID) ctxt.handleUnexpectedToken(UUID.class, p);
             }
-            UUID id = Uuids.parse(p.getText());
+            UUID id = Uuids.parse(p.getString());
             if (id == null) {
-                throw ctxt.weirdStringException(p.getText(), UUID.class, "invalid UUID");
+                throw ctxt.weirdStringException(p.getString(), UUID.class, "invalid UUID");
             }
             return id;
         }

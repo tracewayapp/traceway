@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * The operation of a SQL statement and the table it works on ({@code dbtrace.Summarize}).
+ * The operation of a SQL statement and the table it works on.
  *
  * @param collection empty when the statement does not work on one named table (a subquery, no FROM)
  */

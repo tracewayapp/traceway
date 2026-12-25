@@ -1,11 +1,11 @@
 package com.tracewayapp.traceway.db;
 
 import java.lang.reflect.RecordComponent;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import org.jdbi.v3.core.Handle;
-import org.jdbi.v3.core.statement.Update;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
  * lit's {@code Insert[T]} and {@code Update[T]} for records: every component is a column ({@code createdAt} is
@@ -15,42 +15,34 @@ public final class Rows {
     private Rows() {}
 
     /** Inserts the record and returns the generated id. */
-    public static int insert(Handle tx, String table, Record row) {
-        List<String> columns = new ArrayList<>();
-        for (RecordComponent c : row.getClass().getRecordComponents()) {
-            if (!c.getName().equals("id")) {
-                columns.add(column(c));
-            }
-        }
-        Update u = tx.createUpdate("INSERT INTO " + table + " (" + String.join(", ", columns) + ") VALUES (:"
-                + String.join(", :", columns) + ")");
-        bind(u, row, false);
-        return u.executeAndReturnGeneratedKeys("id").mapTo(Integer.class).one();
+    public static int insert(JdbcClient jdbc, String table, Record row) {
+        List<String> columns = components(row).map(Rows::column).toList();
+        return bind(jdbc.sql("INSERT INTO " + table + " (" + String.join(", ", columns) + ") VALUES (:"
+                + String.join(", :", columns) + ") RETURNING id"), row).query(Integer.class).single();
     }
 
     /** Writes every column of the row with the record's id. */
-    public static void update(Handle tx, String table, Record row) {
-        List<String> sets = new ArrayList<>();
-        for (RecordComponent c : row.getClass().getRecordComponents()) {
-            if (!c.getName().equals("id")) {
-                sets.add(column(c) + " = :" + column(c));
-            }
-        }
-        Update u = tx.createUpdate("UPDATE " + table + " SET " + String.join(", ", sets) + " WHERE id = :id");
-        bind(u, row, true);
-        u.execute();
+    public static void update(JdbcClient jdbc, String table, Record row) {
+        String columns = components(row).map(it -> column(it) + " = :" + column(it)).collect(Collectors.joining(", "));
+        RecordComponent id = Stream.of(row.getClass().getRecordComponents()).filter(it -> it.getName().equals("id"))
+                .findFirst().orElseThrow();
+        bind(jdbc.sql("UPDATE " + table + " SET " + columns + " WHERE id = :id"), row).param("id", value(row, id)).update();
     }
 
-    private static void bind(Update u, Record row, boolean withId) {
-        for (RecordComponent c : row.getClass().getRecordComponents()) {
-            if (c.getName().equals("id") && !withId) {
-                continue;
-            }
-            try {
-                u.bindByType(column(c), c.getAccessor().invoke(row), c.getGenericType());
-            } catch (ReflectiveOperationException e) {
-                throw new IllegalStateException(e);
-            }
+    private static Stream<RecordComponent> components(Record row) {
+        return Stream.of(row.getClass().getRecordComponents()).filter(it -> !it.getName().equals("id"));
+    }
+
+    private static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec statement, Record row) {
+        components(row).forEach(it -> statement.param(column(it), value(row, it)));
+        return statement;
+    }
+
+    private static Object value(Record row, RecordComponent component) {
+        try {
+            return component.getAccessor().invoke(row);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
         }
     }
 

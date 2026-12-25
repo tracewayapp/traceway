@@ -5,7 +5,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** What ingest reports about itself (Go's {@code app/monitoring/metrics.go} and {@code ingest_volume.go}). */
+/** What ingest reports about itself. */
 public final class IngestMetrics {
     public static final String TRACES = "traces";
     public static final String METRICS = "metrics";

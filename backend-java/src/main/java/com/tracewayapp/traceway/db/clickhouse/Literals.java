@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
-import com.tracewayapp.traceway.util.GoFloat;
-
+import com.tracewayapp.traceway.util.FloatText;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -65,7 +64,7 @@ public final class Literals {
             case UUID id -> out.append('\'').append(id).append('\'');
             case Instant time -> out.append("toDateTime('").append(SECONDS.format(time)).append("', 'UTC')");
             case Boolean flag -> out.append(flag ? '1' : '0');
-            case Double number -> out.append(GoFloat.g(number));
+            case Double number -> out.append(FloatText.g(number));
             case Collection<?> values -> {
                 out.append('[');
                 String separator = "";

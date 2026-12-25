@@ -1,28 +1,27 @@
 package com.tracewayapp.traceway.mcp.api;
 
-import com.tracewayapp.traceway.http.HttpServer;
-
+import com.tracewayapp.traceway.web.server.InProcessHttp;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.function.Supplier;
+import org.springframework.stereotype.Component;
 
 /** Hands requests to this process's own HTTP server without a socket, past every middleware a client's request passes. */
-public final class InProcessTransport implements ApiTransport {
+@Component
+class InProcessTransport implements ApiTransport {
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
     private static final byte[] HEAD_END = "\r\n\r\n".getBytes(StandardCharsets.US_ASCII);
 
-    private final Supplier<HttpServer> server;
+    private final InProcessHttp server;
 
-    /** @param server known only once the server is up, which is after the routes are registered */
-    public InProcessTransport(Supplier<HttpServer> server) {
+    InProcessTransport(InProcessHttp server) {
         this.server = server;
     }
 
     @Override
     public Response send(Request request) throws IOException {
-        byte[] answer = server.get().exchange(encode(request), TIMEOUT);
+        byte[] answer = server.exchange(encode(request), TIMEOUT);
         if (answer == null) {
             throw new IOException("context deadline exceeded (Client.Timeout exceeded while awaiting headers)");
         }

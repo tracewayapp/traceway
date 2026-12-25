@@ -1,12 +1,11 @@
 package com.tracewayapp.traceway.storage;
 
-import com.tracewayapp.traceway.config.Config;
-
+import com.tracewayapp.traceway.config.FileSettings;
 import java.io.IOException;
 import java.time.Duration;
 
 /**
- * Where uploads live ({@code storage.Store}): source maps, session recordings, status page logos, check screenshots.
+ * Where uploads live: source maps, session recordings, status page logos, check screenshots.
  * Keys are relative slash-separated paths such as {@code synthetics/<project>/12/34.png}.
  */
 public interface ObjectStore {
@@ -30,29 +29,30 @@ public interface ObjectStore {
     /** Deleting an object that does not exist succeeds. */
     void delete(String key) throws IOException;
 
-    /** {@code storage.Init}: STORAGE_TYPE local (the default) or s3; a wrong setup stops the start. */
-    static ObjectStore open(Config cfg) {
+    /** The one of {@code STORAGE_TYPE}. A wrong setup stops the start. */
+    static ObjectStore open(FileSettings settings) {
         try {
-            return choose(cfg);
+            return choose(settings);
         } catch (IOException | IllegalArgumentException e) {
             throw new IllegalStateException("failed to initialize storage: " + e.getMessage(), e);
         }
     }
 
-    private static ObjectStore choose(Config cfg) throws IOException {
-        return switch (cfg.storageType) {
-            case "", "local" -> new LocalStore(cfg.storagePath.isEmpty() ? "./storage" : cfg.storagePath);
+    private static ObjectStore choose(FileSettings settings) throws IOException {
+        return switch (settings.type()) {
+            case "local" -> new LocalStore(settings.path());
             case "s3" -> {
-                if (cfg.s3Bucket.isEmpty()) {
+                FileSettings.S3 s3 = settings.s3();
+                if (s3.bucket().isEmpty()) {
                     throw new IllegalArgumentException("S3_BUCKET is required when STORAGE_TYPE=s3");
                 }
-                if (cfg.s3Region.isEmpty()) {
+                if (s3.region().isEmpty()) {
                     throw new IllegalArgumentException("S3_REGION is required when STORAGE_TYPE=s3");
                 }
-                yield new S3Store(cfg.s3Bucket, cfg.s3Region, cfg.s3Endpoint,
-                        AwsCredentials.configured(cfg.s3AccessKey, cfg.s3SecretKey));
+                yield new S3Store(s3.bucket(), s3.region(), s3.endpoint(),
+                        AwsCredentials.configured(s3.accessKey(), s3.secretKey()));
             }
-            default -> throw new IllegalArgumentException("unknown STORAGE_TYPE: " + cfg.storageType);
+            default -> throw new IllegalArgumentException("unknown STORAGE_TYPE: " + settings.type());
         };
     }
 }

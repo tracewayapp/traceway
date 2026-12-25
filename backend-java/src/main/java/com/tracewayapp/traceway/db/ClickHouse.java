@@ -1,10 +1,9 @@
 package com.tracewayapp.traceway.db;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.github.luben.zstd.RecyclingBufferPool;
 import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.ZstdInputStreamNoFinalizer;
-import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.config.DatabaseSettings;
 import com.tracewayapp.traceway.config.Env;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
@@ -13,7 +12,6 @@ import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.db.clickhouse.TableTypes;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.monitoring.StatementSpans;
-
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -36,6 +34,8 @@ import java.util.Set;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 
 /**
  * ClickHouse over its HTTP interface. The Go server speaks the native protocol on CLICKHOUSE_SERVER (port 9000);
@@ -67,9 +67,6 @@ public final class ClickHouse {
      */
     private static final Map<String, String> READ_SETTINGS =
             Map.of("readonly", "2", "cancel_http_readonly_queries_on_client_close", "1");
-
-    private static volatile boolean asyncInsertsByDefault;
-    private static volatile int asyncInsertConnections;
 
     private final HttpClient client;
     private final int maxRequests;
@@ -112,16 +109,7 @@ public final class ClickHouse {
         T read(ResultRows rows) throws IOException;
     }
 
-    /**
-     * Turns async inserts on for an application that extends the server, unless {@code CH_ASYNC_INSERT} says otherwise. An
-     * insert then waits for a flush it shares, so more of them at once cost no parts.
-     */
-    public static void useAsyncInserts(int connections) {
-        asyncInsertsByDefault = true;
-        asyncInsertConnections = connections;
-    }
-
-    public ClickHouse(String url, String user, String password, String database) {
+    public ClickHouse(String url, String user, String password, String database, AsyncInserts asyncInserts) {
         this.client = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -131,33 +119,17 @@ public final class ClickHouse {
         this.authorization = "Basic " + Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
         this.database = database;
         this.statements = new StatementSpans.Target("clickhouse", database);
-        this.insertSettings = InsertStatement.settings(Env.get("CH_ASYNC_INSERT"), asyncInsertsByDefault);
-        this.maxRequests = insertSettings.isEmpty() ? MAX_REQUESTS : Math.max(MAX_REQUESTS, asyncInsertConnections);
+        this.insertSettings = InsertStatement.settings(Env.get("CH_ASYNC_INSERT"), asyncInserts.enabled());
+        this.maxRequests = insertSettings.isEmpty() ? MAX_REQUESTS : Math.max(MAX_REQUESTS, asyncInserts.connections());
         this.requests = new Semaphore(maxRequests);
     }
 
-    public static ClickHouse fromConfig(Config cfg) {
-        String explicit = Env.get("CLICKHOUSE_HTTP_URL");
-        String url = httpUrl(explicit, cfg.clickhouseServer, cfg.clickhouseTLS);
-        if (explicit.isEmpty()) {
-            Log.logf("ClickHouse: using the HTTP interface at %s, derived from CLICKHOUSE_SERVER and CLICKHOUSE_TLS; set CLICKHOUSE_HTTP_URL to override", url);
+    public static ClickHouse of(DatabaseSettings.ClickHouse settings, AsyncInserts asyncInserts) {
+        if (settings.urlIsDerived()) {
+            Log.info("ClickHouse: using the HTTP interface at %s, derived from CLICKHOUSE_SERVER and CLICKHOUSE_TLS; "
+                    + "set CLICKHOUSE_HTTP_URL to override", settings.url());
         }
-        String user = cfg.clickhouseUsername.isEmpty() ? "default" : cfg.clickhouseUsername;
-        String db = cfg.clickhouseDatabase.isEmpty() ? "traceway" : cfg.clickhouseDatabase;
-        return new ClickHouse(url, user, cfg.clickhousePassword, db);
-    }
-
-    static String httpUrl(String explicit, String server, String tls) {
-        if (!explicit.isEmpty()) {
-            return explicit;
-        }
-        String s = server.isEmpty() ? "localhost:9000" : server;
-        String host = s;
-        int colon = s.lastIndexOf(':');
-        if (colon >= 0 && s.substring(colon + 1).chars().allMatch(Character::isDigit)) {
-            host = s.substring(0, colon);
-        }
-        return tls.equals("false") ? "http://" + host + ":8123" : "https://" + host + ":8443";
+        return new ClickHouse(settings.url(), settings.username(), settings.password(), settings.database(), asyncInserts);
     }
 
     /** How many requests hold a connection right now. */
@@ -235,6 +207,8 @@ public final class ClickHouse {
                         rows.add(Json.MAPPER.readTree(line));
                     }
                 }
+            } catch (JacksonException e) {
+                throw new IOException("reading a row", e);
             }
             return rows;
         });

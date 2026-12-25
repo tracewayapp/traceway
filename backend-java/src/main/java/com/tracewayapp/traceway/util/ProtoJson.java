@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.util;
 
-import com.fasterxml.jackson.core.JsonGenerator;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
@@ -11,7 +10,6 @@ import com.google.protobuf.MessageOrBuilder;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.util.ProtoJsonReader.Kind;
 import com.tracewayapp.traceway.util.ProtoJsonReader.Token;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -23,6 +21,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonGenerator;
 
 /**
  * Go's {@code protojson} for the OTLP messages (no well-known types, maps or extensions): the protobuf JSON mapping
@@ -244,17 +244,17 @@ public final class ProtoJson {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (JsonGenerator generator = Json.MAPPER.createGenerator(out)) {
             writeMessage(generator, message);
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
         return out.toByteArray();
     }
 
-    private static void writeMessage(JsonGenerator out, MessageOrBuilder message) throws IOException {
+    private static void writeMessage(JsonGenerator out, MessageOrBuilder message) {
         out.writeStartObject();
         for (Map.Entry<FieldDescriptor, Object> entry : message.getAllFields().entrySet()) {
             FieldDescriptor field = entry.getKey();
-            out.writeFieldName(field.getJsonName());
+            out.writeName(field.getJsonName());
             if (!field.isRepeated()) {
                 writeValue(out, field, entry.getValue());
                 continue;
@@ -268,7 +268,7 @@ public final class ProtoJson {
         out.writeEndObject();
     }
 
-    private static void writeValue(JsonGenerator out, FieldDescriptor field, Object value) throws IOException {
+    private static void writeValue(JsonGenerator out, FieldDescriptor field, Object value) {
         switch (field.getJavaType()) {
             case MESSAGE -> writeMessage(out, (Message) value);
             case STRING -> out.writeString((String) value);
@@ -295,7 +295,7 @@ public final class ProtoJson {
         };
     }
 
-    private static void writeDecimal(JsonGenerator out, double value) throws IOException {
+    private static void writeDecimal(JsonGenerator out, double value) {
         if (Double.isNaN(value)) {
             out.writeString("NaN");
         } else if (Double.isInfinite(value)) {

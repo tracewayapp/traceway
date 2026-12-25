@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.mcp.protocol;
 
+import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiClient;
 import com.tracewayapp.traceway.mcp.api.ApiTransport;
 import com.tracewayapp.traceway.mcp.catalog.Catalog;
@@ -7,8 +8,6 @@ import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
 import com.tracewayapp.traceway.mcp.tools.Tool;
 import com.tracewayapp.traceway.mcp.tools.ToolCall;
-import com.tracewayapp.traceway.json.Json;
-
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;

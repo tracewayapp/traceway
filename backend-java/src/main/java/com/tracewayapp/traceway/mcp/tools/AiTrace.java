@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.mcp.tools;
 
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.json.GoInt;
-
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;

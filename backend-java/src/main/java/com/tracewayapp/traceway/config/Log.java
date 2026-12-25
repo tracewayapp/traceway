@@ -2,117 +2,113 @@ package com.tracewayapp.traceway.config;
 
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import io.opentelemetry.api.logs.Severity;
-
-import java.io.PrintStream;
-import java.io.PrintWriter;
-import java.io.StringWriter;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.Locale;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
- * {@code config.Logf} / {@code config.Logln}: lines on stdout in Go's {@code log} format,
- * {@code 2006/01/02 15:04:05 [tracewaybackend] message}.
+ * The log of the server. A line goes to the project the server reports itself to as well, linked to the current request or
+ * task, unless the method says otherwise.
  */
 public final class Log {
+    private static final String NAME = "tracewaybackend";
+
+    private static volatile boolean enabled = true;
+
     private Log() {}
 
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss");
-    private static volatile boolean enabled = true;
-    private static final PrintStream OUT = System.out;
+    /** Resolved with the first line, so that {@link #configure} comes before it. */
+    private static final class Output {
+        static final Logger LOGGER = LoggerFactory.getLogger(NAME);
+    }
+
+    /**
+     * Sets up logging for a process of our own, where the first lines come before Spring would do it. Inside another
+     * application that is up to the application.
+     */
+    public static void configure() {
+        String property = "logback.configurationFile";
+        System.setProperty(property, "logback-spring.xml");
+        LoggerFactory.getLogger(NAME);
+        System.clearProperty(property);
+    }
 
     public static void setEnabled(boolean on) {
         enabled = on;
     }
 
-    /** {@code config.Logf}: stdout, and self-monitoring as a record linked to the current request or task. */
-    public static void logf(String format, Object... args) {
-        exported(format(format, args), Map.of());
+    public static void info(String format, Object... args) {
+        write(Severity.INFO, Map.of(), format(format, args));
     }
 
     /**
-     * {@code config.LogEvent}: {@link #logf} for a line an operator filters by. The fields become attributes of the
-     * exported record; the message must still read on its own, since stdout has no fields.
+     * A line that an operator filters by. The fields are attributes of the reported record only, so the line has to say it all
+     * by itself.
      */
     public static void event(Map<String, String> fields, String format, Object... args) {
-        exported(format(format, args), fields);
+        write(Severity.INFO, fields, format(format, args));
     }
 
-    /**
-     * {@code config.LogfLocal}: stdout only, never exported to self-monitoring. Use it for any line that carries a
-     * secret (a reset or invitation link, a token).
-     */
-    public static void local(String format, Object... args) {
-        line(format(format, args));
-    }
-
-    /** A warning line ({@code WARNING: ...}). */
     public static void warn(String format, Object... args) {
-        logf("WARNING: " + format, args);
+        write(Severity.WARN, Map.of(), "WARNING: " + format(format, args));
+    }
+
+    /** Something that did not work, but is no fault of the server: no issue comes of it. */
+    public static void failure(String format, Object... args) {
+        write(Severity.ERROR, Map.of(), format(format, args));
+    }
+
+    /** Is not reported anywhere: for lines with a secret in them, such as an invitation link or a token. */
+    public static void local(String format, Object... args) {
+        if (enabled) {
+            Output.LOGGER.info(format(format, args));
+        }
     }
 
     /**
-     * A failure the server carries on from ({@code traceway.CaptureException}): on stdout, and in self-monitoring as an
-     * issue of its own.
+     * A failure the server carries on from. It becomes an issue of its own.
      *
-     * @param t null when there is no exception behind the failure
+     * @param error null when there is no exception behind the failure
      */
-    public static void error(String message, Throwable t) {
-        localError(message, t);
-        if (t == null) {
+    public static void error(String message, @Nullable Throwable error) {
+        localError(message, error);
+        if (error == null) {
             Monitoring.captureException(new IllegalStateException(message));
         } else {
-            Monitoring.captureException(message, t);
+            Monitoring.captureException(message, error);
         }
     }
 
-    /** As {@link #error}, but on the current task or request, marking it failed ({@code CaptureExceptionContext}). */
-    public static void errorOnSpan(String message, Throwable t) {
-        localError(message, t);
-        if (t == null) {
+    /** As {@link #error}, and marks the current task or request as failed. */
+    public static void errorOnSpan(String message, @Nullable Throwable error) {
+        localError(message, error);
+        if (error == null) {
             Monitoring.captureOnSpan(new IllegalStateException(message));
         } else {
-            Monitoring.captureOnSpan(message, t);
+            Monitoring.captureOnSpan(message, error);
         }
     }
 
-    /** A failure on stdout only, for one that self-monitoring already records on its request. */
-    public static void localError(String message, Throwable t) {
-        if (t == null) {
-            line("ERROR: " + message);
-            return;
+    /** Is not reported, for a failure that is already recorded on its request. */
+    public static void localError(String message, @Nullable Throwable error) {
+        if (enabled) {
+            Output.LOGGER.error("ERROR: " + message + (error == null ? "" : ": " + error), error);
         }
-        StringWriter sw = new StringWriter();
-        t.printStackTrace(new PrintWriter(sw));
-        line("ERROR: " + message + ": " + t + "\n" + sw);
     }
 
     private static String format(String format, Object... args) {
-        return args.length == 0 ? format : String.format(format, args);
+        return args.length == 0 ? format : format.formatted(args);
     }
 
-    private static void exported(String message, Map<String, String> fields) {
-        line(message);
-        Monitoring.log(severityOf(message), message, fields);
-    }
-
-    private static Severity severityOf(String message) {
-        String upper = message.toUpperCase(Locale.ROOT);
-        if (upper.startsWith("ERROR") || upper.startsWith("FATAL") || upper.startsWith("FAILED")) {
-            return Severity.ERROR;
+    private static void write(Severity severity, Map<String, String> fields, String line) {
+        if (enabled) {
+            switch (severity) {
+                case ERROR -> Output.LOGGER.error(line);
+                case WARN -> Output.LOGGER.warn(line);
+                default -> Output.LOGGER.info(line);
+            }
         }
-        return upper.startsWith("WARN") ? Severity.WARN : Severity.INFO;
-    }
-
-    private static void line(String msg) {
-        if (!enabled) {
-            return;
-        }
-        String text = LocalDateTime.now().format(STAMP) + " [tracewaybackend] " + msg;
-        synchronized (OUT) {
-            OUT.println(text);
-            OUT.flush();
-        }
+        Monitoring.log(severity, line, fields);
     }
 }

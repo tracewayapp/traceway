@@ -1,9 +1,6 @@
 package com.tracewayapp.traceway.mcp.catalog;
 
 import com.tracewayapp.traceway.mcp.text.Skill;
-import org.snakeyaml.engine.v2.api.Load;
-import org.snakeyaml.engine.v2.api.LoadSettings;
-
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -11,6 +8,8 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import org.snakeyaml.engine.v2.api.Load;
+import org.snakeyaml.engine.v2.api.LoadSettings;
 
 /**
  * A skill as the Skills extension lists it (SEP-2640): the frontmatter of its {@code SKILL.md} and its files with

@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
  * tracing wrappers, generated proxies and lambda numbers would split one issue into many.
  */
 final class StackTraces {
-    private static final String CTX_NEXT = "com.tracewayapp.traceway.http.Ctx.next";
+    private static final String CTX_NEXT = "com.tracewayapp.traceway.web.Ctx.next";
     private static final List<String> HIDDEN_CLASSES = List.of(
             "com.tracewayapp.traceway.monitoring.", "com.tracewayapp.traceway.config.Log", "jdk.proxy", "jdk.internal.reflect.", "java.lang.reflect.",
             "io.opentelemetry.");

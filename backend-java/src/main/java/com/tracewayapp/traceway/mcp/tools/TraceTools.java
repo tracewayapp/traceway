@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
@@ -10,8 +9,8 @@ import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Task runs, AI traces and whole distributed traces. */
@@ -47,11 +46,11 @@ final class TraceTools {
             @Required String recordedAt) {}
 
     record TaskDetailResponse(
-            @Nullable Task task,
-            @OmitEmpty @Nullable SpanGraphStatus spanGraphStatus,
+            @KeepNull Task task,
+            @OmitEmpty @KeepNull SpanGraphStatus spanGraphStatus,
             List<Span> spans,
             boolean hasSpans,
-            @OmitEmpty @Nullable LinkedException exception,
+            @OmitEmpty @KeepNull LinkedException exception,
             List<LinkedMessage> messages) {}
 
     private static TaskDetailResponse task(ToolCall call, GetTask in) throws ToolException, ApiException {
@@ -73,8 +72,8 @@ final class TraceTools {
             @Required String recordedAt) {}
 
     record AiTraceDetailResponse(
-            @Nullable AiTrace aiTrace,
-            @OmitEmpty @Nullable SpanGraphStatus spanGraphStatus,
+            @KeepNull AiTrace aiTrace,
+            @OmitEmpty @KeepNull SpanGraphStatus spanGraphStatus,
             List<Span> spans,
             @OmitEmpty RawJson conversation) {}
 
@@ -105,18 +104,18 @@ final class TraceTools {
             String traceType,
             String traceId,
             String spanId,
-            @OmitEmpty @Nullable Endpoint endpoint,
-            @OmitEmpty @Nullable Task task,
-            @OmitEmpty @Nullable AiTrace aiTrace,
-            @OmitEmpty @Nullable SpanGraphStatus spanGraphStatus,
+            @OmitEmpty @KeepNull Endpoint endpoint,
+            @OmitEmpty @KeepNull Task task,
+            @OmitEmpty @KeepNull AiTrace aiTrace,
+            @OmitEmpty @KeepNull SpanGraphStatus spanGraphStatus,
             List<Span> spans,
-            @OmitEmpty @Nullable LinkedException exception,
+            @OmitEmpty @KeepNull LinkedException exception,
             @OmitEmpty String parentEntitySpanId) {}
 
     /** Not bound to a project: the API finds the trace in every project the caller can see. */
     private static DistributedTraceResponse trace(ToolCall call, GetTrace in) throws ToolException, ApiException {
         ToolCall.traceId("id", in.id);
         return call.api().post("/api/distributed-traces/" + in.id,
-                Json.h("recordedAt", ToolCall.timestamp("recorded_at", in.recordedAt)), DistributedTraceResponse.class);
+                Map.of("recordedAt", ToolCall.timestamp("recorded_at", in.recordedAt)), DistributedTraceResponse.class);
     }
 }

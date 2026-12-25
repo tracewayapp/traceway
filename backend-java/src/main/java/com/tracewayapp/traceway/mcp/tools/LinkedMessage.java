@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
 import com.tracewayapp.traceway.json.OmitEmpty;
-
 import java.util.Map;
 import java.util.UUID;
 

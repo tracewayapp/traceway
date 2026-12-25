@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.catalog;
 
 import com.tracewayapp.traceway.mcp.text.Knowledge;
-
 import java.util.List;
 
 /** The knowledge chunks served as resources, with the description that tells a model when to read each. */

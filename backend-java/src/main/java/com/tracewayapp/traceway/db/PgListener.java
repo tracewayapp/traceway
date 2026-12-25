@@ -1,24 +1,21 @@
 package com.tracewayapp.traceway.db;
 
 import com.tracewayapp.traceway.config.Log;
-import jakarta.inject.Inject;
-import jakarta.inject.Singleton;
-import org.postgresql.PGConnection;
-import org.postgresql.PGNotification;
-
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.function.Consumer;
+import org.postgresql.PGConnection;
+import org.postgresql.PGNotification;
+import org.springframework.stereotype.Component;
 
 /**
  * A PostgreSQL LISTEN loop ({@code pq.Listener}): calls {@code onNotify} with each payload of {@code channel}, and
  * {@code onReconnect} after the connection was lost (notifications may have been missed, so caches reload).
  */
-@Singleton
-public final class PgListener {
+@Component
+public class PgListener {
     private final Db db;
 
-    @Inject
     PgListener(Db db) {
         this.db = db;
     }
@@ -54,7 +51,7 @@ public final class PgListener {
                     if (Thread.currentThread().isInterrupted()) {
                         return;
                     }
-                    Log.logf("WARNING: %s listener: %s", channel, e.getMessage());
+                    Log.warn("%s listener: %s", channel, e.getMessage());
                     first = false;
                     try {
                         Thread.sleep(1000);

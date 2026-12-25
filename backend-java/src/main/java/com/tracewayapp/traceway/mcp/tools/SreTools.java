@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
@@ -10,7 +9,6 @@ import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
 import com.tracewayapp.traceway.util.Uuids;
-
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -72,7 +70,7 @@ final class SreTools {
             long freeFixesLeft,
             long monthSpentCents,
             long monthlyMaxCents,
-            @OmitEmpty @Nullable OffsetDateTime monthResets,
+            @OmitEmpty @KeepNull OffsetDateTime monthResets,
             long bugFixCents,
             long slackAnswerCents,
             @OmitEmpty String slackChannel,
@@ -125,7 +123,7 @@ final class SreTools {
             String title,
             String url,
             OffsetDateTime created,
-            @Nullable OffsetDateTime completed) {}
+            @KeepNull OffsetDateTime completed) {}
 
     private static SREReportsPage reports(ToolCall call, ListReports in) throws ToolException, ApiException {
         PageIn.Page page = in.paging.resolve();
@@ -153,7 +151,7 @@ final class SreTools {
         String project = in.project.id();
         String path = ToolCall.in(project, root(call, project) + "/projects/" + ToolCall.segment(project) + "/investigate");
         // The id makes a retried request start one investigation.
-        Map<String, Object> body = Json.h("issue", in.hash, "requestID", Uuids.random());
+        Map<String, Object> body = Map.of("issue", in.hash, "requestID", Uuids.random());
         Started started = answer(() -> call.api().post(path, body, Started.class));
         return new InvestigateResult("started", started.id,
                 "Successfully started the Investigation. Its pull request or GitHub issue appears in the AI SRE reports in a few minutes.");
@@ -173,7 +171,7 @@ final class SreTools {
     private static SRESwitchResult setEnabled(ToolCall call, SetEnabled in) throws ToolException, ApiException {
         String project = in.project.id();
         String path = ToolCall.in(project, root(call, project) + "/switch");
-        return answer(() -> call.api().post(path, Json.h("enabled", in.enabled), SRESwitchResult.class));
+        return answer(() -> call.api().post(path, Map.of("enabled", in.enabled), SRESwitchResult.class));
     }
 
     @ToolInput
@@ -194,7 +192,7 @@ final class SreTools {
         String path = ToolCall.in(project, root(call, project));
         // A maximum is never raised, so it is rounded down; the margin keeps 0.29 from reading as 28.999 cents.
         long cents = (long) Math.floor(in.dollars * 100 + 1e-6);
-        Object stored = answer(() -> call.api().raw("PUT", path, Json.h("monthlyMaxCents", cents))).get("monthlyMaxCents");
+        Object stored = answer(() -> call.api().raw("PUT", path, Map.of("monthlyMaxCents", cents))).get("monthlyMaxCents");
         long maximum = stored instanceof Double value ? value.longValue() : 0;
         return new LimitResult(maximum, "Successfully updated the Monthly Maximum to $"
                 + String.format(Locale.ROOT, "%.2f", maximum / 100.0));

@@ -1,8 +1,7 @@
 package com.tracewayapp.traceway.net;
 
-import com.tracewayapp.traceway.http.IpAddresses;
-import com.tracewayapp.traceway.util.GoQuote;
-
+import com.tracewayapp.traceway.util.IpAddresses;
+import com.tracewayapp.traceway.util.Quoting;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 
@@ -21,7 +20,7 @@ public final class Url {
         }
 
         private ParseException(String raw, String cause) {
-            super("parse " + GoQuote.quote(raw) + ": " + cause);
+            super("parse " + Quoting.quote(raw) + ": " + cause);
             this.cause = cause;
         }
 
@@ -243,7 +242,7 @@ public final class Url {
         int percent = unescaped.indexOf('%');
         String address = percent < 0 ? unescaped : unescaped.substring(0, percent);
         if (IpAddresses.parse(address) == null || percent == unescaped.length() - 1 && percent >= 0) {
-            throw new ParseException("invalid host: ParseAddr(" + GoQuote.quote(unescaped) + "): unable to parse IP");
+            throw new ParseException("invalid host: ParseAddr(" + Quoting.quote(unescaped) + "): unable to parse IP");
         }
         if (address.indexOf(':') < 0) {
             throw new ParseException("invalid IP-literal");
@@ -253,7 +252,7 @@ public final class Url {
 
     private static void requirePort(String colonPort) throws ParseException {
         if (!optionalPort(colonPort)) {
-            throw new ParseException("invalid port " + GoQuote.quote(colonPort) + " after host");
+            throw new ParseException("invalid port " + Quoting.quote(colonPort) + " after host");
         }
     }
 
@@ -505,7 +504,7 @@ public final class Url {
             int c = in[i] & 0xff;
             if (c != '%') {
                 if (hostLike && c < 0x80 && shouldEscape(c, mode)) {
-                    throw new ParseException("invalid character " + GoQuote.quote(String.valueOf((char) c)) + " in host name");
+                    throw new ParseException("invalid character " + Quoting.quote(String.valueOf((char) c)) + " in host name");
                 }
                 out.write(c);
                 continue;
@@ -519,7 +518,7 @@ public final class Url {
                     || mode == Mode.HOST && hi < 8 && !percent
                     || mode == Mode.ZONE && !percent && v != ' ' && shouldEscape(v, Mode.HOST);
             if (refused) {
-                throw new ParseException("invalid URL escape " + GoQuote.quote(triple));
+                throw new ParseException("invalid URL escape " + Quoting.quote(triple));
             }
             out.write(v);
             i += 2;

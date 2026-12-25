@@ -6,7 +6,6 @@ import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
 import com.tracewayapp.traceway.mcp.schema.Schema;
 import com.tracewayapp.traceway.mcp.schema.SchemaValidator;
-
 import java.util.Map;
 
 /** One tool: how it is described to clients, and the code that answers a call. */

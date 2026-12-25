@@ -53,11 +53,6 @@ public final class JsonSyntax {
         }
     }
 
-    /** Whether the start of a body is enough for {@code json.Decoder}: it holds a whole value, or a mistake. */
-    public static boolean isDecided(byte[] start) {
-        return !streamError(start).orElse("").endsWith("EOF");
-    }
-
     /** What {@code json.Unmarshal} says about a document, or empty when it reads. */
     public static Optional<String> documentError(byte[] text) {
         JsonSyntax scan = new JsonSyntax(text);

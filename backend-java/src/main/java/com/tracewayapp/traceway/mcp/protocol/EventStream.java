@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.mcp.protocol;
 
-import com.tracewayapp.traceway.http.Ctx;
-
+import com.tracewayapp.traceway.web.ApiRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -16,24 +16,25 @@ final class EventStream implements AutoCloseable {
     private static final byte[] END = "\n\n".getBytes(StandardCharsets.UTF_8);
     private static final byte[] KEEP_ALIVE = ":\n\n".getBytes(StandardCharsets.UTF_8);
 
-    private final Ctx c;
+    private final ApiRequest request;
+    private final HttpServletResponse response;
     private final Duration keepAlive;
     private final Thread keeper;
     private long lastWrite = System.nanoTime();
     private boolean gone;
     private boolean closed;
 
-    /** @param c with the headers of the response set; they are sent with the first event */
-    EventStream(Ctx c, Duration keepAlive) {
-        this.c = c;
+    /** @param response with its headers set; they are sent with the first event */
+    EventStream(ApiRequest request, HttpServletResponse response, Duration keepAlive) {
+        this.request = request;
+        this.response = response;
         this.keepAlive = keepAlive;
         this.keeper = Thread.ofVirtual().name("mcp-keep-alive").start(this::keepAlive);
     }
 
-    static void headers(Ctx c) {
-        c.header("Cache-Control", "no-cache, no-transform");
-        c.header("Content-Type", "text/event-stream");
-        c.header("Connection", "keep-alive");
+    static void headers(HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-cache, no-transform");
+        response.setContentType("text/event-stream");
     }
 
     synchronized void message(byte[] json) {
@@ -42,7 +43,7 @@ final class EventStream implements AutoCloseable {
 
     /** Whether the client stopped reading. */
     synchronized boolean gone() {
-        return gone || c.clientGone();
+        return gone || request.clientGone();
     }
 
     private void write(byte[]... parts) {
@@ -50,7 +51,7 @@ final class EventStream implements AutoCloseable {
             return;
         }
         try {
-            OutputStream out = c.stream();
+            OutputStream out = response.getOutputStream();
             for (byte[] part : parts) {
                 out.write(part);
             }
@@ -75,7 +76,7 @@ final class EventStream implements AutoCloseable {
                 Thread.sleep(Duration.ofNanos(wait));
             }
         } catch (InterruptedException e) {
-            // closed
+            // The stream is closed.
         }
     }
 

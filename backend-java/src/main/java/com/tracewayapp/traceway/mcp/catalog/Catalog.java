@@ -4,7 +4,6 @@ import com.tracewayapp.traceway.mcp.text.Knowledge;
 import com.tracewayapp.traceway.mcp.text.Skill;
 import com.tracewayapp.traceway.mcp.tools.Tool;
 import com.tracewayapp.traceway.mcp.tools.Toolbox;
-
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;

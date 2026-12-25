@@ -11,13 +11,12 @@ import io.opentelemetry.context.Scope;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.trace.data.SpanData;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -204,7 +203,7 @@ class MonitoringTest {
     @Test
     void logLinesAreExportedExceptLocalOnes() throws Exception {
         Monitoring.runTask("task", () -> Log.warn("queue is %d%% full", 90));
-        Log.logf("Failed to send");
+        Log.failure("Failed to send");
         Log.local("token twp_secret");
 
         var logs = recorder.logs.getFinishedLogRecordItems();

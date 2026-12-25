@@ -7,7 +7,6 @@ import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoInt;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;

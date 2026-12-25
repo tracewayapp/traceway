@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.mcp.text;
 
-import com.tracewayapp.traceway.util.GoQuote;
+import com.tracewayapp.traceway.util.Quoting;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,6 +63,6 @@ final class ToolCall {
     }
 
     static String string(String text) {
-        return GoQuote.quote(text);
+        return Quoting.quote(text);
     }
 }

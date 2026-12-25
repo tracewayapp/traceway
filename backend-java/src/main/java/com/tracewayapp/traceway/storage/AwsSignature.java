@@ -1,8 +1,7 @@
 package com.tracewayapp.traceway.storage;
 
-import com.tracewayapp.traceway.http.Headers;
+import com.tracewayapp.traceway.net.Headers;
 import com.tracewayapp.traceway.net.HttpClient;
-
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;

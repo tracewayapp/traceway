@@ -1,14 +1,14 @@
 package com.tracewayapp.traceway.db;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-
-import com.tracewayapp.traceway.json.Nullable;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class RecordMapperTest {
     record Item(UUID id, String displayName, int uses, Integer limit, boolean enabled, Instant createdAt, List<String> tags) {}
@@ -31,7 +31,7 @@ class RecordMapperTest {
     }
 
     private <T> T one(Class<T> type, String sql) {
-        return database.withHandle(h -> h.createQuery(sql).mapTo(type).one());
+        return database.jdbc().sql(sql).query(type).single();
     }
 
     @Test
@@ -60,5 +60,13 @@ class RecordMapperTest {
     void whatTheConstructorThrowsIsNotWrapped() {
         assertEquals("negative", assertThrows(IllegalArgumentException.class,
                 () -> one(Picky.class, "SELECT -1 AS value")).getMessage());
+    }
+
+    @Test
+    void aStreamThatWouldKeepTheConnectionIsRefused() {
+        var names = database.jdbc().sql("SELECT 'a' AS name").query(Partial.class);
+
+        assertThrows(UnsupportedOperationException.class, names::stream);
+        assertEquals(List.of(new Partial("a", null)), names.list());
     }
 }

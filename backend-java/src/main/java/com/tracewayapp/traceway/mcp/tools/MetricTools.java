@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.mcp.tools;
 
 import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
@@ -9,7 +9,6 @@ import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -88,7 +87,7 @@ final class MetricTools {
             @Description("""
                     good_ratio only: the result is the fraction (0..1) of observations at or under this value. \
                     Rated web vitals have a default.""")
-            @Nullable Double threshold) {}
+            @KeepNull Double threshold) {}
 
     record QueryMetricsResponse(
             List<MetricQueryResult> results,

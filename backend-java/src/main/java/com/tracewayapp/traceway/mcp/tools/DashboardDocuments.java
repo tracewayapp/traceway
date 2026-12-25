@@ -1,14 +1,14 @@
 package com.tracewayapp.traceway.mcp.tools;
 
 import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
-import com.tracewayapp.traceway.util.GoFormat;
-import com.tracewayapp.traceway.util.GoQuote;
-import com.tracewayapp.traceway.util.GoStrings;
+import com.tracewayapp.traceway.util.Quoting;
+import com.tracewayapp.traceway.util.Strings;
+import com.tracewayapp.traceway.util.TextFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -30,13 +30,13 @@ final class DashboardDocuments {
 
     /** Go declares these without a name, which its errors leave blank. */
     @GoStruct("")
-    record Document(long schemaVersion, String name, String description, @Nullable List<Widget> widgets) {}
+    record Document(long schemaVersion, String name, String description, @KeepNull List<Widget> widgets) {}
 
     @GoStruct("")
-    record Widget(String id, String title, String widgetType, @Nullable RawJson config) {}
+    record Widget(String id, String title, String widgetType, @KeepNull RawJson config) {}
 
     @GoStruct("")
-    record Config(@Nullable List<Source> sources) {}
+    record Config(@KeepNull List<Source> sources) {}
 
     @GoStruct("")
     record Source(String type, String name, String query, String aggregation, Map<String, String> tagFilters, String groupBy,
@@ -85,8 +85,8 @@ final class DashboardDocuments {
         if (document.schemaVersion != 0 && document.schemaVersion != 1) {
             return "unsupported schemaVersion " + document.schemaVersion;
         }
-        String name = GoStrings.trimSpace(document.name);
-        if (name.isEmpty() || GoFormat.runeCount(name) > MAX_NAME) {
+        String name = Strings.trimSpace(document.name);
+        if (name.isEmpty() || TextFormat.runeCount(name) > MAX_NAME) {
             return "name must contain 1 to 100 characters";
         }
         if (document.widgets == null || document.widgets.size() > MAX_WIDGETS) {
@@ -102,11 +102,11 @@ final class DashboardDocuments {
     }
 
     private static String widgetProblem(Widget widget) {
-        if (GoStrings.trimSpace(widget.title).isEmpty()) {
+        if (Strings.trimSpace(widget.title).isEmpty()) {
             return "needs a title";
         }
         if (!WIDGET_TYPES.contains(widget.widgetType)) {
-            return "has unsupported widgetType " + GoQuote.quote(widget.widgetType);
+            return "has unsupported widgetType " + Quoting.quote(widget.widgetType);
         }
         if (widget.config != null && widget.config.bytes().length > MAX_CONFIG_BYTES) {
             return "config exceeds 32 KiB";
@@ -138,13 +138,13 @@ final class DashboardDocuments {
             if (METRIC_ONLY.contains(widgetType)) {
                 return ": " + widgetType + " widgets take metric sources only";
             }
-            return GoStrings.trimSpace(source.query).isEmpty() ? ": a " + source.type + " source needs a query" : null;
+            return Strings.trimSpace(source.query).isEmpty() ? ": a " + source.type + " source needs a query" : null;
         }
-        if (!source.type.equals("metric") || GoStrings.trimSpace(source.name).isEmpty()) {
+        if (!source.type.equals("metric") || Strings.trimSpace(source.name).isEmpty()) {
             return " needs type metric and a name, or type promql, logql or traceql and a query";
         }
         if (!source.aggregation.isEmpty() && !MetricTools.AGGREGATIONS.contains(source.aggregation)) {
-            return ": unsupported aggregation " + GoQuote.quote(source.aggregation) + "; use one of "
+            return ": unsupported aggregation " + Quoting.quote(source.aggregation) + "; use one of "
                     + String.join(", ", MetricTools.AGGREGATIONS);
         }
         return null;

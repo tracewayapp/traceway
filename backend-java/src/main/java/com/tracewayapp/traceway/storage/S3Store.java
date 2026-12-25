@@ -1,9 +1,8 @@
 package com.tracewayapp.traceway.storage;
 
-import com.tracewayapp.traceway.http.Headers;
 import com.tracewayapp.traceway.net.CallContext;
+import com.tracewayapp.traceway.net.Headers;
 import com.tracewayapp.traceway.net.HttpClient;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;

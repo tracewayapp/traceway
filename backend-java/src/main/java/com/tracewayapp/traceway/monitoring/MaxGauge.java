@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.monitoring;
 
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.ObservableDoubleMeasurement;
-
 import java.util.HashMap;
 import java.util.Map;
 

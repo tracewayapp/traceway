@@ -82,11 +82,6 @@ public final class CallContext implements AutoCloseable {
         resources.remove(resource);
     }
 
-    /** Waits until the context ends or {@code time} has passed; true when it ended. */
-    boolean awaitEnd(Duration time) throws InterruptedException {
-        return ended.await(time.toNanos(), TimeUnit.NANOSECONDS);
-    }
-
     /** Ends the timer. Registered resources belong to the caller and stay open. */
     @Override
     public void close() {

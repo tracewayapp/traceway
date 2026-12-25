@@ -3,7 +3,7 @@ package com.tracewayapp.traceway.mcp.tools;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.json.Description;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-import com.tracewayapp.traceway.util.GoQuote;
+import com.tracewayapp.traceway.util.Quoting;
 import java.time.DateTimeException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -58,7 +58,7 @@ record TimeRangeIn(
     }
 
     private long sinceNanos() {
-        String quoted = "since: invalid duration " + GoQuote.quote(since);
+        String quoted = "since: invalid duration " + Quoting.quote(since);
         if (since.endsWith("d")) {
             long days;
             try {

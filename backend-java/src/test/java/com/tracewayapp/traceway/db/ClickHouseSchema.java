@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.db;
 
 import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.config.Storage;
-
 import java.io.IOException;
 import java.util.UUID;
 
@@ -23,7 +22,8 @@ public final class ClickHouseSchema implements AutoCloseable {
     }
 
     private static ClickHouse open(String database) {
-        return new ClickHouse(System.getenv("TEST_CLICKHOUSE_URL"), "default", System.getenv("TEST_CLICKHOUSE_PASSWORD"), database);
+        return new ClickHouse(System.getenv("TEST_CLICKHOUSE_URL"), "default", System.getenv("TEST_CLICKHOUSE_PASSWORD"), database,
+                AsyncInserts.OFF);
     }
 
     @Override

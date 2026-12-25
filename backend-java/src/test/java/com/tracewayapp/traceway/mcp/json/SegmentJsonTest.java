@@ -1,13 +1,12 @@
 package com.tracewayapp.traceway.mcp.json;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-
-import com.tracewayapp.traceway.mcp.json.GoStruct;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** The messages the MCP server of Go answers with, for the same documents. */
 class SegmentJsonTest {

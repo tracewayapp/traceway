@@ -11,7 +11,6 @@ import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.ContextKey;
 import io.opentelemetry.context.Scope;
-
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
@@ -24,7 +23,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * The server reporting itself to a Traceway project over OpenTelemetry (Go's {@code app/traceway}). Every call is a
+ * The server reporting itself to a Traceway project over OpenTelemetry. Every call is a
  * cheap no-op until {@code MONITORING_TRACEWAY_URL} is set.
  *
  * <p>The current request or task is found through the thread: statements, {@link #startSpan}, {@link #setAttribute} and
@@ -104,7 +103,7 @@ public final class Monitoring {
 
     // ---- errors ------------------------------------------------------------------------------------------------
 
-    /** {@code traceway.CaptureException}: an issue of its own, not attached to the current request. */
+    /** An issue of its own, not attached to the current request. */
     public static void captureException(Throwable error) {
         captureException(null, error);
     }
@@ -118,7 +117,7 @@ public final class Monitoring {
         }
     }
 
-    /** {@code traceway.CaptureExceptionContext}: on the current request or task, marking it failed. */
+    /** On the current request or task, marking it failed. */
     public static void captureOnSpan(String context, Throwable error) {
         Telemetry t = current;
         if (t == null || error == null || REPORTED.contains(error)) {
@@ -138,7 +137,7 @@ public final class Monitoring {
         captureOnSpan(null, error);
     }
 
-    /** {@code traceway.CaptureMessage}: stored as a message rather than an exception. */
+    /** Stored as a message rather than an exception. */
     public static void captureMessage(String message) {
         Telemetry t = current;
         if (t != null && !message.isEmpty()) {
@@ -177,7 +176,7 @@ public final class Monitoring {
     // ---- spans -------------------------------------------------------------------------------------------------
 
     /**
-     * {@code traceway.StartSpan}: a child of the current request or task, current itself until closed. Without a
+     * A child of the current request or task, current itself until closed. Without a
      * parent there is no span.
      *
      * <pre>{@code
@@ -209,12 +208,12 @@ public final class Monitoring {
         return current == null ? work : Context.current().wrap(work);
     }
 
-    /** {@code traceway.WithoutStatementSpans}: keeps database statements out of the trace until closed. */
+    /** Keeps database statements out of the trace until closed. */
     public static Scope withoutStatements() {
         return current == null ? Scope.noop() : Context.current().with(WITHOUT_STATEMENTS, true).makeCurrent();
     }
 
-    /** {@code traceway.StatementParent}: the context a database statement hangs under, or none. */
+    /** The context a database statement hangs under, or none. */
     static Optional<Context> statementParent() {
         Context context = Context.current();
         boolean traced = current != null && context.get(WITHOUT_STATEMENTS) == null
@@ -231,7 +230,7 @@ public final class Monitoring {
     }
 
     /**
-     * {@code traceway.RunTask}: runs one tick of a background worker as a task. What it throws is recorded on the task
+     * Runs one tick of a background worker as a task. What it throws is recorded on the task
      * and thrown on; reporting it again further up is ignored.
      */
     public static <X extends Exception> void runTask(String name, Task<X> work) throws X {
@@ -255,7 +254,7 @@ public final class Monitoring {
         }
     }
 
-    /** {@code traceway.SkipTask}: this tick found nothing to do, so neither it nor its statements are reported. */
+    /** This tick found nothing to do, so neither it nor its statements are reported. */
     public static void skipTask() {
         AtomicBoolean idle = Context.current().get(IDLE_TASK);
         if (idle != null) {
@@ -265,7 +264,7 @@ public final class Monitoring {
 
     // ---- metrics -----------------------------------------------------------------------------------------------
 
-    /** {@code traceway.CaptureMetric}: the last value per tag set within an export interval (5 s) is sent. */
+    /** The last value per tag set within an export interval (5 s) is sent. */
     public static void metric(String name, double value) {
         metric(name, value, Map.of());
     }
@@ -277,7 +276,7 @@ public final class Monitoring {
         }
     }
 
-    /** {@code traceway.CaptureMetricMax}: the largest value per tag set within an export interval is sent. */
+    /** The largest value per tag set within an export interval is sent. */
     public static void metricMax(String name, double value, Map<String, String> tags) {
         Telemetry t = current;
         if (t != null) {
@@ -285,7 +284,7 @@ public final class Monitoring {
         }
     }
 
-    /** {@code traceway.CaptureCount}: the sum of the events within an export interval is sent. */
+    /** The sum of the events within an export interval is sent. */
     public static void count(String name, long n, Map<String, String> tags) {
         Telemetry t = current;
         if (t != null) {

@@ -1,25 +1,19 @@
 package com.tracewayapp.traceway.app;
 
-import com.tracewayapp.traceway.accounts.AccountHooks;
-import com.tracewayapp.traceway.accounts.Models.Organization;
-import com.tracewayapp.traceway.accounts.Models.User;
-import com.tracewayapp.traceway.accounts.OrganizationRepository;
-import com.tracewayapp.traceway.accounts.UserRepository;
-import com.tracewayapp.traceway.auth.Passwords;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.Db;
-import com.tracewayapp.traceway.http.binding.Binder;
-import com.tracewayapp.traceway.projects.Project;
-import com.tracewayapp.traceway.projects.ProjectHooks;
-import com.tracewayapp.traceway.projects.ProjectRepository;
-import com.tracewayapp.traceway.projects.ProjectValidation;
-import com.tracewayapp.traceway.util.GoTime;
-import jakarta.inject.Inject;
-import jakarta.inject.Singleton;
-import org.jdbi.v3.core.Handle;
-import org.snakeyaml.engine.v2.api.Load;
-import org.snakeyaml.engine.v2.api.LoadSettings;
-
+import com.tracewayapp.traceway.models.accounts.Organization;
+import com.tracewayapp.traceway.models.accounts.User;
+import com.tracewayapp.traceway.models.projects.Project;
+import com.tracewayapp.traceway.repositories.transactional.OrganizationRepository;
+import com.tracewayapp.traceway.repositories.transactional.ProjectRepository;
+import com.tracewayapp.traceway.repositories.transactional.UserRepository;
+import com.tracewayapp.traceway.security.Passwords;
+import com.tracewayapp.traceway.services.accounts.OrganizationCreation;
+import com.tracewayapp.traceway.services.projects.ProjectCreation;
+import com.tracewayapp.traceway.services.projects.ProjectValidation;
+import com.tracewayapp.traceway.util.EmailAddresses;
+import com.tracewayapp.traceway.util.TimeZones;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,13 +25,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.snakeyaml.engine.v2.api.Load;
+import org.snakeyaml.engine.v2.api.LoadSettings;
+import org.springframework.stereotype.Component;
 
 /**
  * {@code cmd/bootstrap.go}: BOOTSTRAP_FILE creates the organization, users and projects (with operator-chosen
  * tokens) on the first start, while the main database is still empty. A broken file stops startup.
  */
-@Singleton
-public final class Bootstrap {
+@Component
+public class Bootstrap {
     static final long ADVISORY_LOCK = 824737010;
     static final int MAX_FILE_BYTES = 1 << 20;
     static final Pattern TOKEN = Pattern.compile("^[A-Za-z0-9._~-]{16,64}$");
@@ -46,20 +43,19 @@ public final class Bootstrap {
 
     private final OrganizationRepository organizationRepository;
     private final UserRepository userRepository;
-    private final AccountHooks accountHooks;
+    private final OrganizationCreation organizationCreation;
     private final ProjectRepository projectRepository;
     private final Db db;
-    private final ProjectHooks projectHooks;
+    private final ProjectCreation projectCreation;
 
-    @Inject
-    Bootstrap(OrganizationRepository organizationRepository, UserRepository userRepository, AccountHooks accountHooks,
-            ProjectRepository projectRepository, Db db, ProjectHooks projectHooks) {
+    Bootstrap(OrganizationRepository organizationRepository, UserRepository userRepository, OrganizationCreation organizationCreation,
+            ProjectRepository projectRepository, Db db, ProjectCreation projectCreation) {
         this.organizationRepository = organizationRepository;
         this.userRepository = userRepository;
-        this.accountHooks = accountHooks;
+        this.organizationCreation = organizationCreation;
         this.projectRepository = projectRepository;
         this.db = db;
-        this.projectHooks = projectHooks;
+        this.projectCreation = projectCreation;
     }
 
     record Org(String name, String timezone) {}
@@ -91,13 +87,13 @@ public final class Bootstrap {
         }
     }
 
-    boolean fresh(Handle tx) {
-        return !organizationRepository.hasOrganizations(tx) && !userRepository.hasUsers(tx);
+    boolean fresh() {
+        return !organizationRepository.hasOrganizations() && !userRepository.hasUsers();
     }
 
     void apply(String path) throws Exception {
         if (!db.transaction(this::fresh)) {
-            Log.logf("Bootstrap: %s was not applied, the database already has an organization or a user", path);
+            Log.info("Bootstrap: %s was not applied, the database already has an organization or a user", path);
             return;
         }
         File file = load(path);
@@ -106,44 +102,40 @@ public final class Bootstrap {
             hashes.add(u.passwordHash().isEmpty() ? Passwords.hash(u.password()) : u.passwordHash());
         }
         boolean[] applied = {false};
-        List<Project> generated = db.transaction(tx -> {
-            if (!db.isSqlite()) {
-                tx.execute("SELECT pg_advisory_xact_lock(" + ADVISORY_LOCK + ")");
-            }
-            if (!fresh(tx)) {
+        List<Project> generated = db.transaction(() -> {
+            db.lockForTransaction(ADVISORY_LOCK);
+            if (!fresh()) {
                 return List.<Project>of();
             }
             applied[0] = true;
-            return write(tx, file, hashes);
+            return write(file, hashes);
         });
         if (!applied[0]) {
-            Log.logf("Bootstrap: %s was not applied, another instance starting at the same time applied it", path);
+            Log.info("Bootstrap: %s was not applied, another instance starting at the same time applied it", path);
             return;
         }
         for (Project p : generated) {
             Log.local("Bootstrap: project \"%s\" was given the token %s", p.name(), p.token());
         }
-        Log.logf("Bootstrap: created organization \"%s\" with %d users and %d projects from %s",
+        Log.info("Bootstrap: created organization \"%s\" with %d users and %d projects from %s",
                 file.organization().name(), file.users().size(), file.projects().size(), path);
     }
 
-    List<Project> write(Handle tx, File f, List<String> hashes) throws Exception {
-        Organization org = organizationRepository.create(tx, f.organization().name(), f.organization().timezone());
+    List<Project> write(File f, List<String> hashes) throws Exception {
+        Organization org = organizationRepository.create(f.organization().name(), f.organization().timezone());
         User owner = null;
         for (int i = 0; i < f.users().size(); i++) {
             BUser u = f.users().get(i);
-            User user = userRepository.create(tx, u.email(), u.name(), hashes.get(i));
-            organizationRepository.addUser(tx, org.id(), user.id(), u.role());
+            User user = userRepository.create(u.email(), u.name(), hashes.get(i));
+            organizationRepository.addUser(org.id(), user.id(), u.role());
             if (owner == null && u.role().equals("owner")) {
                 owner = user;
             }
         }
-        accountHooks.runPostRegistrationWithoutRequest(tx, org, owner);
+        organizationCreation.announce(org, owner);
         List<Project> generated = new ArrayList<>();
         for (BProject p : f.projects()) {
-            Project project = projectRepository.createWithOrganizationAndTokens(tx, p.name(), p.framework(), org.id(),
-                    p.token(), p.sourceMapToken());
-            projectHooks.populateDashboards(tx, project, owner.id());
+            Project project = projectCreation.create(p.name(), p.framework(), org.id(), p.token(), p.sourceMapToken(), owner.id());
             if (p.token().isEmpty()) {
                 generated.add(project);
             }
@@ -265,7 +257,7 @@ public final class Bootstrap {
         if (tz.isEmpty()) {
             tz = "UTC";
         }
-        String tzProblem = GoTime.timezoneProblem(tz);
+        String tzProblem = TimeZones.timezoneProblem(tz);
         if (tzProblem != null) {
             problems.add("organization.timezone: " + tzProblem);
         }
@@ -279,7 +271,7 @@ public final class Bootstrap {
             BUser u = f.users().get(i);
             String at = "users[" + i + "]";
             String email = u.email().strip();
-            if (email.isEmpty() || !Binder.isEmail(email)) {
+            if (email.isEmpty() || !EmailAddresses.isValid(email)) {
                 problems.add(at + ".email: \"" + email + "\" is not an email address of the form name@domain.tld");
             } else if (email.codePointCount(0, email.length()) > MAX_USER_FIELD) {
                 problems.add(at + ".email: must be at most " + MAX_USER_FIELD + " characters");

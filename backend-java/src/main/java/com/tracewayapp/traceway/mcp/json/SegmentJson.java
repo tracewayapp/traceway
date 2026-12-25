@@ -1,9 +1,8 @@
 package com.tracewayapp.traceway.mcp.json;
 
 import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.util.GoQuote;
+import com.tracewayapp.traceway.util.Quoting;
 import com.tracewayapp.traceway.util.Uuids;
-
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
@@ -675,6 +674,6 @@ public final class SegmentJson {
     }
 
     private String quoted(int from, int to) {
-        return GoQuote.quote(shown(from, to));
+        return Quoting.quote(shown(from, to));
     }
 }

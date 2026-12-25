@@ -8,7 +8,7 @@ public final class DriverException extends SQLException {
         super(message, cause.getSQLState(), cause.getErrorCode(), cause);
     }
 
-    /** JDBI puts a cause's {@code toString()} in its own message, so the class name must not be in it. */
+    /** Spring puts a cause's {@code toString()} in its own message, so the class name must not be in it. */
     @Override
     public String toString() {
         return getMessage();

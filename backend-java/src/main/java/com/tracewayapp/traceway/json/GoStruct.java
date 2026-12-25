@@ -1,12 +1,12 @@
 package com.tracewayapp.traceway.json;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
 
 /**
  * {@code json.Unmarshal} into a flat struct, for the places where Go shows the decoder's error to the user: the text
@@ -78,7 +78,7 @@ public final class GoStruct {
         if (raw == null || raw.text().isBlank()) {
             throw new DecodeException("unexpected end of JSON input");
         }
-        try (JsonParser p = Json.MAPPER.getFactory().createParser(raw.text())) {
+        try (JsonParser p = Json.MAPPER.createParser(raw.text())) {
             JsonToken t = p.nextToken();
             if (t == JsonToken.VALUE_NULL) {
                 return out;
@@ -86,7 +86,7 @@ public final class GoStruct {
             if (t != JsonToken.START_OBJECT) {
                 throw new DecodeException("json: cannot unmarshal " + kind(p, false) + " into Go value of type " + qualified);
             }
-            while (p.nextToken() == JsonToken.FIELD_NAME) {
+            while (p.nextToken() == JsonToken.PROPERTY_NAME) {
                 String key = p.currentName();
                 p.nextToken();
                 String field = match(key);
@@ -104,7 +104,7 @@ public final class GoStruct {
                 out.values.put(field, value(p, kind, name + "." + key, true, out.values.get(field)));
             }
             return out;
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             throw new DecodeException("unexpected end of JSON input");
         }
     }
@@ -122,12 +122,12 @@ public final class GoStruct {
     }
 
     private static Object value(JsonParser p, Kind kind, String path, boolean field, Object old)
-            throws IOException, DecodeException {
+            throws DecodeException {
         JsonToken t = p.currentToken();
         switch (kind) {
             case STRING -> {
                 if (t == JsonToken.VALUE_STRING) {
-                    return p.getText();
+                    return p.getString();
                 }
             }
             case BOOL -> {
@@ -138,7 +138,7 @@ public final class GoStruct {
             case INT -> {
                 if (t.isNumeric()) {
                     try {
-                        return Long.parseLong(p.getText());
+                        return Long.parseLong(p.getString());
                     } catch (NumberFormatException e) {
                         throw mismatch(p, kind, path, field);
                     }
@@ -160,7 +160,7 @@ public final class GoStruct {
                     if (old instanceof Map<?, ?> before) {
                         before.forEach((k, v) -> map.put((String) k, (String) v));
                     }
-                    while (p.nextToken() == JsonToken.FIELD_NAME) {
+                    while (p.nextToken() == JsonToken.PROPERTY_NAME) {
                         String key = p.currentName();
                         p.nextToken();
                         map.put(key, p.currentToken() == JsonToken.VALUE_NULL ? ""
@@ -173,14 +173,14 @@ public final class GoStruct {
         throw mismatch(p, kind, path, field);
     }
 
-    private static DecodeException mismatch(JsonParser p, Kind kind, String path, boolean field) throws IOException {
+    private static DecodeException mismatch(JsonParser p, Kind kind, String path, boolean field) {
         return new DecodeException("json: cannot unmarshal " + kind(p, kind == Kind.INT) + " into "
                 + (field ? "Go struct field " : "") + path + " of type " + kind.go);
     }
 
-    private static String kind(JsonParser p, boolean literal) throws IOException {
+    private static String kind(JsonParser p, boolean literal) {
         return switch (p.currentToken()) {
-            case VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT -> literal ? "number " + p.getText() : "number";
+            case VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT -> literal ? "number " + p.getString() : "number";
             case VALUE_TRUE, VALUE_FALSE -> "bool";
             case VALUE_STRING -> "string";
             case START_ARRAY -> "array";

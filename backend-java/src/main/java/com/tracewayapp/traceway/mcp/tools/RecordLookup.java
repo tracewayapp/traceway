@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.mcp.api.ApiException;
+import java.util.Map;
 
 /** Reads one record by its id and the time it was recorded, which bounds what the store has to look through. */
 final class RecordLookup {
@@ -12,6 +12,6 @@ final class RecordLookup {
         String projectId = project.id();
         ToolCall.uuid("id", id);
         return call.api().post(ToolCall.in(projectId, path + ToolCall.segment(id)),
-                Json.h("recordedAt", ToolCall.timestamp("recorded_at", recordedAt)), type);
+                Map.of("recordedAt", ToolCall.timestamp("recorded_at", recordedAt)), type);
     }
 }

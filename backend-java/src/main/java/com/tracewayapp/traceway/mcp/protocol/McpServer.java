@@ -13,8 +13,7 @@ import com.tracewayapp.traceway.mcp.json.SegmentJson;
 import com.tracewayapp.traceway.mcp.tools.Effect;
 import com.tracewayapp.traceway.mcp.tools.Tool;
 import com.tracewayapp.traceway.mcp.tools.ToolCall;
-import com.tracewayapp.traceway.util.GoQuote;
-
+import com.tracewayapp.traceway.util.Quoting;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +25,7 @@ import java.util.Map;
  */
 record McpServer(Catalog catalog, String instanceUrl) {
     private static final Implementation SELF = new Implementation("traceway", "Traceway", "0.0.1");
-    private static final Map<String, Object> CAPABILITIES = capabilities();
+    private static final Capabilities CAPABILITIES = capabilities();
     private static final String CLIENT_INFO = "io.modelcontextprotocol/clientInfo";
     private static final String CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
     /** Skills are packaged with the server, so they change only with a release. */
@@ -34,13 +33,13 @@ record McpServer(Catalog catalog, String instanceUrl) {
 
     // Results, in the order Go writes their members.
 
-    private record Initialized(Map<String, Object> capabilities, String instructions, String protocolVersion,
+    private record Initialized(Capabilities capabilities, String instructions, String protocolVersion,
             Implementation serverInfo) {}
 
     private record Implementation(String name, String title, String version) {}
 
     private record Discovered(String resultType, Map<String, Object> _meta, long ttlMs, String cacheScope,
-            List<String> supportedVersions, Map<String, Object> capabilities, String instructions) {}
+            List<String> supportedVersions, Capabilities capabilities, String instructions) {}
 
     private record ToolList(long ttlMs, String cacheScope, List<ListedTool> tools) {}
 
@@ -82,10 +81,13 @@ record McpServer(Catalog catalog, String instanceUrl) {
 
     private record ToolFailure(List<Text> content, boolean isError) {}
 
-    private static Map<String, Object> capabilities() {
-        Map<String, Object> changing = Map.of("listChanged", true);
-        return Json.h("extensions", Map.of("io.modelcontextprotocol/skills", Map.of()),
-                "prompts", changing, "resources", changing, "tools", changing);
+    private record ListChanges(boolean listChanged) {}
+
+    private record Capabilities(Map<String, Object> extensions, ListChanges prompts, ListChanges resources, ListChanges tools) {}
+
+    private static Capabilities capabilities() {
+        ListChanges changing = new ListChanges(true);
+        return new Capabilities(Map.of("io.modelcontextprotocol/skills", Map.of()), changing, changing, changing);
     }
 
     /**
@@ -146,7 +148,7 @@ record McpServer(Catalog catalog, String instanceUrl) {
         if (problem == null) {
             return read;
         }
-        String unread = "unmarshaling " + GoQuote.quote(params.bytes()) + " into a *"
+        String unread = "unmarshaling " + Quoting.quote(params.bytes()) + " into a *"
                 + method.type.getAnnotation(GoStruct.class).value() + ": " + problem;
         throw method == Method.INITIALIZE ? new RpcException(0, "handling 'initialize': " + unread)
                 : invalid("handling '" + method.wire + "': invalid params: " + unread);
@@ -177,10 +179,10 @@ record McpServer(Catalog catalog, String instanceUrl) {
                     new RpcException.VersionData(Versions.KNOWN, version));
         }
         if (meta.containsKey(CLIENT_INFO) && !readable(meta.get(CLIENT_INFO), Method.Implementation.class)) {
-            throw invalid("invalid _meta field " + GoQuote.quote(CLIENT_INFO));
+            throw invalid("invalid _meta field " + Quoting.quote(CLIENT_INFO));
         }
         if (!readable(meta.get(CLIENT_CAPABILITIES), Method.Capabilities.class)) {
-            throw invalid("missing or invalid _meta field " + GoQuote.quote(CLIENT_CAPABILITIES));
+            throw invalid("missing or invalid _meta field " + Quoting.quote(CLIENT_CAPABILITIES));
         }
         return new Discovered("complete", Map.of("io.modelcontextprotocol/serverInfo", SELF), 0, "public", Versions.SERVED,
                 CAPABILITIES, catalog.instructions(instanceUrl));
@@ -213,7 +215,8 @@ record McpServer(Catalog catalog, String instanceUrl) {
 
     /** Results carry a type and cache hints only since the revision that introduced them. */
     private static boolean cacheable(Map<String, Object> meta) {
-        return meta != null && meta.get(Versions.META_KEY) instanceof String version && Versions.from(version, Versions.STATELESS);
+        return meta != null && meta.get(Versions.META_KEY) instanceof String version
+                && Versions.from(version, Versions.STATELESS);
     }
 
     private SkillList skills(Method.ListSkills in) throws RpcException {
@@ -239,12 +242,12 @@ record McpServer(Catalog catalog, String instanceUrl) {
     private RawJson prompt(Method.GetPrompt in) throws RpcException {
         Prompt prompt = catalog.prompt(in.name());
         if (prompt == null) {
-            throw invalid("unknown prompt " + GoQuote.quote(in.name()));
+            throw invalid("unknown prompt " + Quoting.quote(in.name()));
         }
         String argument = in.arguments() == null ? null : in.arguments().get(prompt.argument().name());
         if (argument == null && prompt.argument().required()) {
-            throw invalid("invalid params: missing required argument " + GoQuote.quote(prompt.argument().name())
-                    + " for prompt " + GoQuote.quote(in.name()));
+            throw invalid("invalid params: missing required argument " + Quoting.quote(prompt.argument().name())
+                    + " for prompt " + Quoting.quote(in.name()));
         }
         String text = prompt.text().apply(argument == null ? "" : argument);
         return escaped(new PromptAnswer(List.of(new PromptMessage(new Text(text), "user"))));
@@ -253,7 +256,7 @@ record McpServer(Catalog catalog, String instanceUrl) {
     private RawJson tool(Method.CallTool in, ToolCall call) throws RpcException {
         Tool tool = catalog.tool(in.name());
         if (tool == null) {
-            throw invalid("unknown tool " + GoQuote.quote(in.name()));
+            throw invalid("unknown tool " + Quoting.quote(in.name()));
         }
         try {
             byte[] answer = tool.answer(call, arguments(in.arguments()));

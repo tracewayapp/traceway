@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
 import com.tracewayapp.traceway.db.Database;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;

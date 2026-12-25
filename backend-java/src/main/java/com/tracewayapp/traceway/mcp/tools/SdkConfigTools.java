@@ -1,14 +1,14 @@
 package com.tracewayapp.traceway.mcp.tools;
 
 import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
 import com.tracewayapp.traceway.mcp.json.Embedded;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-import com.tracewayapp.traceway.util.GoStrings;
+import com.tracewayapp.traceway.util.Strings;
 import java.util.List;
 import java.util.Map;
 
@@ -73,7 +73,7 @@ final class SdkConfigTools {
     record Rule(
             @Embedded ProjectIn project,
             @Description("Rule name, required.") @Required String name,
-            @Description("Defaults true on create; omitted on update preserves state.") @Nullable Boolean enabled,
+            @Description("Defaults true on create; omitted on update preserves state.") @KeepNull Boolean enabled,
             @Description("""
                     Targeting document; {} matches every client. Use all: [{key, op, value}] and rollout: \
                     {percent: 0..100, by: instance or an attribute key}.""")
@@ -93,7 +93,7 @@ final class SdkConfigTools {
                     before writing one. Server-owned captures and limits are forbidden.""")
             @Required Map<String, Object> settings) {
         Fields body() throws ToolException {
-            if (GoStrings.trimSpace(name).isEmpty() || conditions == null || settings == null) {
+            if (Strings.trimSpace(name).isEmpty() || conditions == null || settings == null) {
                 throw ToolException.usage("name, conditions and settings are required; use {} conditions for all clients");
             }
             Fields body = new Fields().set("name", name).set("conditions", conditions).set("settings", settings);
@@ -118,7 +118,8 @@ final class SdkConfigTools {
         } catch (IllegalArgumentException e) {
             throw ToolException.usage("expected_updated_at must be the updatedAt timestamp from list_sdk_config_rules");
         }
-        return call.api().raw("PUT", ToolCall.in(project, RULES + "/" + in.id), body.set("expectedUpdatedAt", in.expectedUpdatedAt));
+        return call.api().raw("PUT", ToolCall.in(project, RULES + "/" + in.id),
+                body.set("expectedUpdatedAt", in.expectedUpdatedAt));
     }
 
     @ToolInput
@@ -131,7 +132,7 @@ final class SdkConfigTools {
         String project = in.project.id();
         ToolCall.positive("id", in.id);
         call.api().send("DELETE", ToolCall.in(project, RULES + "/" + in.id), null);
-        return Json.h("status", "deleted", "id", in.id);
+        return Map.of("status", "deleted", "id", in.id);
     }
 
     @ToolInput
@@ -141,12 +142,16 @@ final class SdkConfigTools {
             @Description("Every rule id exactly once, in evaluation order; later matching rules win.")
             @Required List<Long> ids) {}
 
-    private static Map<String, Object> reorder(ToolCall call, ReorderRules in) throws ToolException, ApiException {
+    private record RuleOrder(@KeepNull List<Long> ids) {}
+
+    private record Reordered(String status, @KeepNull List<Long> ids) {}
+
+    private static Reordered reorder(ToolCall call, ReorderRules in) throws ToolException, ApiException {
         String path = in.project.path(RULES + "/reorder");
         for (long id : in.ids == null ? List.<Long>of() : in.ids) {
             ToolCall.positive("ids", id);
         }
-        call.api().send("PUT", path, Json.h("ids", in.ids));
-        return Json.h("status", "reordered", "ids", in.ids);
+        call.api().send("PUT", path, new RuleOrder(in.ids));
+        return new Reordered("reordered", in.ids);
     }
 }

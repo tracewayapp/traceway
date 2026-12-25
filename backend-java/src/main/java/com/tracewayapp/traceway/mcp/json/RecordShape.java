@@ -1,9 +1,8 @@
 package com.tracewayapp.traceway.mcp.json;
 
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.util.Uuids;
-
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -64,7 +63,7 @@ public final class RecordShape {
             Field field = new Field(
                     input ? snakeCase(component.getName()) : component.getName(),
                     component.getGenericType(),
-                    component.isAnnotationPresent(Nullable.class),
+                    component.isAnnotationPresent(KeepNull.class),
                     input ? component.isAnnotationPresent(Required.class) : !component.isAnnotationPresent(OmitEmpty.class),
                     description == null ? "" : description.value(),
                     width == null ? GoInt.Width.INT : width.value());

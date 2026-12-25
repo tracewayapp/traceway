@@ -1,11 +1,6 @@
 package com.tracewayapp.traceway.db;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import com.tracewayapp.traceway.config.Config;
+import com.tracewayapp.traceway.config.DatabaseSettings;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -15,10 +10,17 @@ import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sqlite.SQLiteConnection;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StatementCacheTest {
     @TempDir
@@ -33,15 +35,15 @@ class StatementCacheTest {
     }
 
     private Database open(Dialect dialect) throws SQLException {
-        Config config = TestDatabases.config(directory.resolve("t.db").toString());
+        DatabaseSettings settings = TestDatabases.settings(directory.resolve("t.db").toString());
         Database database;
         if (dialect == Dialect.DUCKDB) {
-            duckDb = Connections.openDuckDbTelemetry(config);
+            duckDb = Connections.openDuckDbTelemetry(settings);
             database = duckDb.database();
         } else {
-            database = Connections.openSqliteTelemetry(config);
+            database = Connections.openSqliteTelemetry(settings.sqlite());
         }
-        database.withHandle(h -> h.execute("CREATE TABLE items (id INTEGER, name VARCHAR, seen TIMESTAMP)"));
+        database.execute("CREATE TABLE items (id INTEGER, name VARCHAR, seen TIMESTAMP)");
         return database;
     }
 
@@ -131,7 +133,7 @@ class StatementCacheTest {
                 second.setObject(1, null);
                 assertFalse(second.executeQuery().next());
             }
-            database.withHandle(h -> h.execute("DROP TABLE items"));
+            database.execute("DROP TABLE items");
             assertThrows(SQLException.class, () -> count(connection, sql, 1));
         }
     }
@@ -166,13 +168,26 @@ class StatementCacheTest {
         }
     }
 
+    /** SQLite clears an interrupt only when no statement is active, and an insert waits in the cache for its next use. */
+    @Test
+    void anInterruptDoesNotOutliveItsQuery() throws Exception {
+        try (Database database = open(Dialect.SQLITE); Connection connection = database.dataSource().getConnection()) {
+            try (PreparedStatement insert = connection.prepareStatement("INSERT INTO items (id) VALUES (?)")) {
+                insert.setInt(1, 1);
+                insert.executeUpdate();
+            }
+            connection.unwrap(SQLiteConnection.class).getDatabase().interrupt();
+            assertEquals(1, count(connection, "SELECT COUNT(*) FROM items"));
+        }
+    }
+
     /** A statement that kept its rows would hold the database as it was, and the next write would fail as out of date. */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void aStatementGivenBackLeavesNoRowsOpen(boolean asksForRows) throws Exception {
-        try (Database database = Connections.openSqliteMain(TestDatabases.config(directory.resolve("m.db").toString()));
+        try (Database database = Connections.openSqliteMain(TestDatabases.settings(directory.resolve("m.db").toString()).sqlite());
                 Connection other = DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("m.db"))) {
-            database.withHandle(h -> h.execute("CREATE TABLE items (id INTEGER, name VARCHAR, seen TIMESTAMP)"));
+            database.execute("CREATE TABLE items (id INTEGER, name VARCHAR, seen TIMESTAMP)");
             try (Connection connection = database.dataSource().getConnection()) {
                 insert(connection, 0, 10);
                 try (PreparedStatement statement = connection.prepareStatement("SELECT id FROM items")) {

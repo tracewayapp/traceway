@@ -10,8 +10,4 @@ public enum Dialect {
     public boolean isSqlite() {
         return this == SQLITE;
     }
-
-    public boolean isPostgres() {
-        return this == POSTGRES;
-    }
 }

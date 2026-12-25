@@ -1,8 +1,6 @@
 package com.tracewayapp.traceway.db;
 
 import com.tracewayapp.traceway.config.Log;
-import org.jdbi.v3.core.Handle;
-
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
@@ -20,7 +18,6 @@ import java.util.zip.CRC32;
  *               statement has to work in a transaction then
  */
 public record PostgresMigrations(String table, List<File> files, boolean atomic) {
-    public static final String DEFAULT_EXTENSION_TABLE = "schema_migrations_ext";
     private static final String CORE_TABLE = "schema_migrations";
     /** Shared by every server that migrates a set in one transaction, the Go and the Rust one included. */
     private static final long ATOMIC_LOCK = 824737010;
@@ -48,24 +45,25 @@ public record PostgresMigrations(String table, List<File> files, boolean atomic)
     }
 
     void run(Database pg) {
-        try (Handle h = pg.open()) {
-            if (atomic) {
-                h.useTransaction(this::runAtomically);
-            } else {
-                runStepwise(h);
-            }
+        if (atomic) {
+            pg.inTransaction(() -> {
+                runAtomically(pg);
+                return null;
+            });
+        } else {
+            pg.onOneConnection(this::runStepwise);
         }
     }
 
-    private void runStepwise(Handle h) {
-        String names = h.createQuery("SELECT current_schema() || '|' || current_database()").mapTo(String.class).one();
+    private void runStepwise(Database pg) {
+        String names = pg.jdbc().sql("SELECT current_schema() || '|' || current_database()").query(String.class).single();
         int split = names.indexOf('|');
         long lock = advisoryLockId(names.substring(split + 1), names.substring(0, split), table);
-        h.execute("SELECT pg_advisory_lock(" + lock + ")");
+        pg.execute("SELECT pg_advisory_lock(" + lock + ")");
         try {
-            h.execute("CREATE TABLE IF NOT EXISTS " + quoted() + " (version bigint not null primary key, dirty boolean not null)");
-            Optional<Ledger> ledger = h.createQuery("SELECT version, dirty FROM " + quoted() + " LIMIT 1")
-                    .map((row, _) -> new Ledger(row.getLong("version"), row.getBoolean("dirty"))).findOne();
+            pg.execute("CREATE TABLE IF NOT EXISTS " + quoted() + " (version bigint not null primary key, dirty boolean not null)");
+            Optional<Ledger> ledger = pg.jdbc().sql("SELECT version, dirty FROM " + quoted() + " LIMIT 1")
+                    .query(Ledger.class).optional();
             if (ledger.isPresent() && ledger.get().dirty()) {
                 throw failed("Dirty database version " + ledger.get().version() + ". Fix and force version.", null);
             }
@@ -73,41 +71,41 @@ public record PostgresMigrations(String table, List<File> files, boolean atomic)
             if (applied >= 0 && files.stream().noneMatch(file -> file.version() == applied)) {
                 throw failed("no migration found for version " + applied, null);
             }
-            files.stream().filter(file -> file.version() > applied).forEach(file -> step(h, file));
+            files.stream().filter(file -> file.version() > applied).forEach(file -> step(pg, file));
         } finally {
-            h.execute("SELECT pg_advisory_unlock(" + lock + ")");
+            pg.execute("SELECT pg_advisory_unlock(" + lock + ")");
         }
     }
 
-    private void step(Handle h, File file) {
-        Log.logf("migrations: %s Read and execute %d/u %s", label(), file.version(), file.name());
-        record(h, file.version(), true);
+    private void step(Database pg, File file) {
+        Log.info("migrations: %s Read and execute %d/u %s", label(), file.version(), file.name());
+        record(pg, file.version(), true);
         try {
-            Migrations.raw(h, file.sql().get());
+            pg.execute(file.sql().get());
         } catch (RuntimeException e) {
             throw failed("migration failed in line 0: " + e.getMessage(), e);
         }
-        record(h, file.version(), false);
-        Log.logf("migrations: %s Finished %d/u %s", label(), file.version(), file.name());
+        record(pg, file.version(), false);
+        Log.info("migrations: %s Finished %d/u %s", label(), file.version(), file.name());
     }
 
-    private void record(Handle h, long version, boolean dirty) {
-        h.useTransaction(tx -> {
-            tx.execute("TRUNCATE " + quoted());
-            write(tx, version, dirty);
+    private void record(Database pg, long version, boolean dirty) {
+        pg.inTransaction(() -> {
+            pg.execute("TRUNCATE " + quoted());
+            write(pg, version, dirty);
+            return null;
         });
     }
 
-    private void write(Handle tx, long version, boolean dirty) {
-        tx.createUpdate("INSERT INTO " + quoted() + " (version, dirty) VALUES (:version, :dirty)")
-                .bind("version", version).bind("dirty", dirty).execute();
+    private void write(Database pg, long version, boolean dirty) {
+        pg.jdbc().sql("INSERT INTO " + quoted() + " (version, dirty) VALUES (:version, :dirty)")
+                .param("version", version).param("dirty", dirty).update();
     }
 
-    private void runAtomically(Handle tx) {
-        tx.execute("SELECT pg_advisory_xact_lock(" + ATOMIC_LOCK + ")");
-        tx.execute("CREATE TABLE IF NOT EXISTS " + quoted() + " (version bigint PRIMARY KEY, dirty boolean NOT NULL)");
-        List<Ledger> ledger = tx.createQuery("SELECT version, dirty FROM " + quoted())
-                .map((row, _) -> new Ledger(row.getLong("version"), row.getBoolean("dirty"))).list();
+    private void runAtomically(Database pg) {
+        pg.execute("SELECT pg_advisory_xact_lock(" + ATOMIC_LOCK + ")");
+        pg.execute("CREATE TABLE IF NOT EXISTS " + quoted() + " (version bigint PRIMARY KEY, dirty boolean NOT NULL)");
+        List<Ledger> ledger = pg.jdbc().sql("SELECT version, dirty FROM " + quoted()).query(Ledger.class).list();
         if (ledger.size() > 1 || ledger.stream().anyMatch(row -> row.dirty() || row.version() <= 0)) {
             throw new IllegalStateException("extension migration failed: incomplete or inconsistent migration history in " + table);
         }
@@ -118,15 +116,15 @@ public record PostgresMigrations(String table, List<File> files, boolean atomic)
         List<File> missing = files.stream().filter(file -> file.version() > applied).toList();
         for (File file : missing) {
             try {
-                Migrations.raw(tx, file.sql().get());
+                pg.execute(file.sql().get());
             } catch (RuntimeException e) {
                 throw new IllegalStateException("extension migration failed: " + table + " migration " + file.version() + ": " + e.getMessage(), e);
             }
         }
         OptionalLong latest = missing.stream().mapToLong(File::version).max();
         if (latest.isPresent()) {
-            tx.execute("DELETE FROM " + quoted());
-            write(tx, latest.getAsLong(), false);
+            pg.execute("DELETE FROM " + quoted());
+            write(pg, latest.getAsLong(), false);
         }
     }
 

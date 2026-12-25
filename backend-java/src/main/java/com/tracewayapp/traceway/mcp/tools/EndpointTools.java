@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
@@ -10,7 +9,6 @@ import com.tracewayapp.traceway.mcp.json.GoInt;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -122,7 +120,7 @@ final class EndpointTools {
 
     record ListEndpointRequestsResponse(
             List<Endpoint> data,
-            @Nullable EndpointRequestStats stats,
+            @KeepNull EndpointRequestStats stats,
             Pagination pagination) {}
 
     record EndpointRequestStats(
@@ -163,11 +161,11 @@ final class EndpointTools {
             @Required String recordedAt) {}
 
     record EndpointDetailResponse(
-            @Nullable Endpoint endpoint,
-            @OmitEmpty @Nullable SpanGraphStatus spanGraphStatus,
+            @KeepNull Endpoint endpoint,
+            @OmitEmpty @KeepNull SpanGraphStatus spanGraphStatus,
             List<Span> spans,
             boolean hasSpans,
-            @OmitEmpty @Nullable LinkedException exception,
+            @OmitEmpty @KeepNull LinkedException exception,
             List<LinkedMessage> messages) {}
 
     private static EndpointDetailResponse request(ToolCall call, GetRequest in) throws ToolException, ApiException {
@@ -241,7 +239,7 @@ final class EndpointTools {
         if (in.endpoint.isEmpty()) {
             throw ToolException.usage("endpoint is required");
         }
-        call.api().send("POST", path, Json.h("endpoint", in.endpoint, "offsetMs", in.offsetMs, "reason", in.reason));
-        return Json.h("status", "updated", "endpoint", in.endpoint, "offsetMs", in.offsetMs);
+        call.api().send("POST", path, Map.of("endpoint", in.endpoint, "offsetMs", in.offsetMs, "reason", in.reason));
+        return Map.of("status", "updated", "endpoint", in.endpoint, "offsetMs", in.offsetMs);
     }
 }

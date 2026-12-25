@@ -1,24 +1,20 @@
 package com.tracewayapp.traceway.json;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.databind.BeanProperty;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.JsonMappingException;
-import com.fasterxml.jackson.databind.deser.ContextualDeserializer;
-import com.fasterxml.jackson.databind.deser.std.NumberDeserializers;
-
-import java.io.IOException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.databind.BeanProperty;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.deser.jdk.NumberDeserializers;
 
 /**
  * Reads a Go {@code int}, which has 64 bits, into an {@code int} or {@code Integer}. A number too large for 32 bits becomes
  * the largest or smallest one: no row has such an id and it is past every limit, so it is answered like Go answers the
  * number itself. A field that is narrower in Go carries {@link IntSize}. Where the number is shown again, use a {@code long}.
  */
-final class IntegerDeserializer<T extends Number> extends JsonDeserializer<T> implements ContextualDeserializer {
+final class IntegerDeserializer<T extends Number> extends ValueDeserializer<T> {
     private final Class<T> type;
-    private final JsonDeserializer<?> standard;
+    private final ValueDeserializer<?> standard;
     private final IntSize.Type size;
 
     IntegerDeserializer(Class<T> type) {
@@ -27,19 +23,19 @@ final class IntegerDeserializer<T extends Number> extends JsonDeserializer<T> im
 
     private IntegerDeserializer(Class<T> type, IntSize.Type size) {
         this.type = type;
-        this.standard = NumberDeserializers.find(type, type.getName());
+        this.standard = NumberDeserializers.find(type);
         this.size = size;
     }
 
     @Override
-    public JsonDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
+    public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
         IntSize declared = property == null ? null : property.getAnnotation(IntSize.class);
         return declared == null ? this : new IntegerDeserializer<>(type, declared.value());
     }
 
     @Override
     @SuppressWarnings("unchecked")
-    public T deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+    public T deserialize(JsonParser p, DeserializationContext ctxt) {
         if (p.currentToken() != JsonToken.VALUE_NUMBER_INT) {
             return (T) standard.deserialize(p, ctxt);
         }
@@ -53,7 +49,7 @@ final class IntegerDeserializer<T extends Number> extends JsonDeserializer<T> im
 
     @Override
     @SuppressWarnings("unchecked")
-    public T getNullValue(DeserializationContext ctxt) throws JsonMappingException {
+    public T getNullValue(DeserializationContext ctxt) {
         return (T) standard.getNullValue(ctxt);
     }
 }

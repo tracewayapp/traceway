@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.mcp.json;
 
 import com.fasterxml.jackson.annotation.JsonRawValue;
 import com.fasterxml.jackson.annotation.JsonValue;
-
 import java.nio.charset.StandardCharsets;
 
 /** A value kept as the bytes it was sent as (Go's {@code json.RawMessage}). */

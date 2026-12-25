@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
 import com.tracewayapp.traceway.db.ClickHouse;
-
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;

@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
-import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.api.ApiException;
 import com.tracewayapp.traceway.mcp.json.Description;
@@ -11,7 +10,7 @@ import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.Required;
 import com.tracewayapp.traceway.mcp.json.ToolInput;
-import com.tracewayapp.traceway.util.GoQuote;
+import com.tracewayapp.traceway.util.Quoting;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -110,10 +109,10 @@ final class ExceptionTools {
             @Required String hash) {}
 
     record GetExceptionResponse(
-            @Nullable ExceptionGroup group,
+            @KeepNull ExceptionGroup group,
             List<ExceptionStackTrace> occurrences,
             Pagination pagination,
-            @OmitEmpty @Nullable RelatedEntity relatedEntity) {}
+            @OmitEmpty @KeepNull RelatedEntity relatedEntity) {}
 
     record ExceptionStackTrace(
             UUID id,
@@ -127,7 +126,7 @@ final class ExceptionTools {
             @OmitEmpty String appVersion,
             @OmitEmpty boolean isMessage,
             @OmitEmpty Map<String, String> attributes,
-            @OmitEmpty @Nullable UUID sessionId) {}
+            @OmitEmpty @KeepNull UUID sessionId) {}
 
     record RelatedEntity(
             String traceType,
@@ -142,10 +141,11 @@ final class ExceptionTools {
         String project = in.project.id();
         PageIn.Page page = in.paging.resolve();
         if (!HASH.matcher(in.hash).matches()) {
-            throw ToolException.usage("invalid hash " + GoQuote.quote(in.hash) + ": must be 16 lowercase hex characters, from"
+            throw ToolException.usage("invalid hash " + Quoting.quote(in.hash) + ": must be 16 lowercase hex characters, from"
                     + " list_exceptions or an /issues/<hash> dashboard URL");
         }
-        return call.api().post(ToolCall.in(project, PATH + "/" + in.hash), Json.h("pagination", page), GetExceptionResponse.class);
+        return call.api().post(ToolCall.in(project, PATH + "/" + in.hash), Map.of("pagination", page),
+                GetExceptionResponse.class);
     }
 
     @ToolInput
@@ -164,9 +164,9 @@ final class ExceptionTools {
             @Required String recordedAt) {}
 
     record ExceptionByIdResponse(
-            @Nullable ExceptionStackTrace exception,
-            @OmitEmpty @Nullable RelatedEntity relatedEntity,
-            @OmitEmpty @Nullable UUID sessionId,
+            @KeepNull ExceptionStackTrace exception,
+            @OmitEmpty @KeepNull RelatedEntity relatedEntity,
+            @OmitEmpty @KeepNull UUID sessionId,
             @OmitEmpty RawJson sessionRecording) {}
 
     private static ExceptionByIdResponse occurrence(ToolCall call, GetOccurrence in) throws ToolException, ApiException {
@@ -190,7 +190,7 @@ final class ExceptionTools {
         if (in.hashes == null || in.hashes.isEmpty()) {
             throw ToolException.usage("hashes must contain at least one exception hash");
         }
-        call.api().send("POST", path, Json.h("hashes", in.hashes));
+        call.api().send("POST", path, Map.of("hashes", in.hashes));
         return new ArchiveResult(done, in.hashes);
     }
 }

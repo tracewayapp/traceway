@@ -1,19 +1,21 @@
 package com.tracewayapp.traceway.json;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.core.JsonLocation;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.core.TokenStreamLocation;
+import tools.jackson.core.exc.UnexpectedEndOfInputException;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 /**
  * A JSON value kept as the text it arrived in, so numbers and the order of keys survive. It is written compacted. A field that was
@@ -35,9 +37,9 @@ public record RawJson(String text) {
     }
 
     /** {@code json.Unmarshal(raw, &value)}; a null RawJson fails like empty input. */
-    public static <T> T decode(RawJson raw, Class<T> type) throws IOException {
+    public static <T> T decode(RawJson raw, Class<T> type) {
         if (raw == null || raw.text.isEmpty()) {
-            throw new IOException("unexpected end of JSON input");
+            throw new UnexpectedEndOfInputException(null, JsonToken.NOT_AVAILABLE, "unexpected end of JSON input");
         }
         T v = Json.decode(raw.bytes(), type);
         return v != null ? v : Json.decode("{}", type);
@@ -50,7 +52,7 @@ public record RawJson(String text) {
         }
         try {
             return Json.tree(raw.bytes());
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             return null;
         }
     }
@@ -91,30 +93,27 @@ public record RawJson(String text) {
         return compacted == null ? s : compacted.toString();
     }
 
-    static final class Serializer extends JsonSerializer<RawJson> {
+    static final class Serializer extends ValueSerializer<RawJson> {
         @Override
-        public void serialize(RawJson v, JsonGenerator gen, SerializerProvider p) throws IOException {
+        public void serialize(RawJson v, JsonGenerator gen, SerializationContext p) {
             gen.writeRawValue(v.text.isEmpty() ? "null" : compact(v.text));
         }
     }
 
-    static final class Deserializer extends JsonDeserializer<RawJson> {
+    static final class Deserializer extends ValueDeserializer<RawJson> {
         @Override
-        public RawJson deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+        public RawJson deserialize(JsonParser p, DeserializationContext ctxt) {
             Object source = p.currentTokenLocation().contentReference().getRawContent();
-            JsonLocation from = p.currentTokenLocation();
+            TokenStreamLocation from = p.currentTokenLocation();
             p.skipChildren();
             p.finishToken();
-            JsonLocation to = p.currentLocation();
-            if (source instanceof byte[] b && from.getByteOffset() >= 0) {
-                int base = Math.max(0, p.currentTokenLocation().contentReference().contentOffset());
-                byte[] cut = Arrays.copyOfRange(b, base + (int) from.getByteOffset(), base + (int) to.getByteOffset());
-                return new RawJson(new String(cut, StandardCharsets.UTF_8).trim());
+            TokenStreamLocation to = p.currentLocation();
+            if (!(source instanceof byte[] document)) {
+                throw new IllegalStateException("RawJson is cut out of a document in bytes, not out of " + source);
             }
-            if (source instanceof String s && from.getCharOffset() >= 0) {
-                return new RawJson(s.substring((int) from.getCharOffset(), (int) to.getCharOffset()).trim());
-            }
-            throw new IOException("RawJson needs an in-memory source");
+            int base = Math.max(0, p.currentTokenLocation().contentReference().contentOffset());
+            byte[] cut = Arrays.copyOfRange(document, base + (int) from.getByteOffset(), base + (int) to.getByteOffset());
+            return new RawJson(new String(cut, StandardCharsets.UTF_8).trim());
         }
 
         @Override

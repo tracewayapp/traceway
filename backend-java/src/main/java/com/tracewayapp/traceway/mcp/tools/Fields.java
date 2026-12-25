@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.tools;
 
 import com.fasterxml.jackson.annotation.JsonValue;
-
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;

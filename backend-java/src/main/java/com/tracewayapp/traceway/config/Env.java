@@ -8,15 +8,14 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * The process environment plus {@code .env} from the working directory, loaded like {@code godotenv.Load()}: a
- * variable already set in the environment wins over the file.
+ * The environment of the process, and {@code .env} in the working directory for what the environment does not set.
  */
 public final class Env {
     private Env() {}
 
     private static final Map<String, String> DOTENV = new HashMap<>();
 
-    /** Loads ./.env if present. Missing or unreadable files are ignored, as godotenv.Load's error is. */
+    /** Loads ./.env if present. A file that is missing or cannot be read counts as empty. */
     public static void loadDotEnv() {
         Path file = Path.of(".env");
         if (!Files.isRegularFile(file)) {
@@ -25,11 +24,11 @@ public final class Env {
         try {
             DOTENV.putAll(parse(Files.readString(file, StandardCharsets.UTF_8)));
         } catch (IOException e) {
-            // godotenv.Load's error is discarded by run.go
+            // The environment may well hold everything.
         }
     }
 
-    /** {@code os.Getenv}: {@code ""} when unset. */
+    /** {@code ""} when unset. */
     public static String get(String name) {
         String v = System.getenv(name);
         if (v != null) {
@@ -38,7 +37,7 @@ public final class Env {
         return DOTENV.getOrDefault(name, "");
     }
 
-    /** {@code os.LookupEnv}. */
+    /** Null when unset. */
     public static String lookup(String name) {
         String v = System.getenv(name);
         return v != null ? v : DOTENV.get(name);

@@ -1,13 +1,11 @@
 package com.tracewayapp.traceway.storage;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.tracewayapp.traceway.config.Env;
-import com.tracewayapp.traceway.http.Headers;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.net.CallContext;
 import com.tracewayapp.traceway.net.Dialer;
+import com.tracewayapp.traceway.net.Headers;
 import com.tracewayapp.traceway.net.HttpClient;
-
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +19,8 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Credentials for S3: the configured keys, else what the AWS SDK's default chain finds in its order: the environment,
@@ -178,13 +178,18 @@ final class AwsCredentials {
     }
 
     private static Key parse(String json) throws IOException {
-        JsonNode n = Json.tree(json.getBytes(StandardCharsets.UTF_8));
-        String id = n.path("AccessKeyId").asText("");
+        JsonNode n;
+        try {
+            n = Json.tree(json.getBytes(StandardCharsets.UTF_8));
+        } catch (JacksonException e) {
+            throw new IOException("the credentials service answered with something else than JSON", e);
+        }
+        String id = n.path("AccessKeyId").asString("");
         if (id.isEmpty()) {
             throw new IOException("the credentials service answered without a key");
         }
-        String ends = n.path("Expiration").asText("");
-        return new Key(id, n.path("SecretAccessKey").asText(""), n.path("Token").asText(""),
+        String ends = n.path("Expiration").asString("");
+        return new Key(id, n.path("SecretAccessKey").asString(""), n.path("Token").asString(""),
                 ends.isEmpty() ? null : Json.parseTime(ends).toInstant());
     }
 

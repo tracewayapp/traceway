@@ -1,0 +1,86 @@
+package com.tracewayapp.traceway.repositories.telemetry.embedded;
+
+import com.tracewayapp.traceway.app.Parts;
+import com.tracewayapp.traceway.config.Storage;
+import com.tracewayapp.traceway.controllers.OnEmbeddedStores;
+import com.tracewayapp.traceway.controllers.TelemetryDatabase;
+import com.tracewayapp.traceway.models.telemetry.DiscoveredMetric;
+import com.tracewayapp.traceway.models.telemetry.MetricPoint;
+import com.tracewayapp.traceway.models.telemetry.TimePoint;
+import com.tracewayapp.traceway.models.telemetry.search.Window;
+import com.tracewayapp.traceway.repositories.telemetry.MetricPointRepository;
+import com.tracewayapp.traceway.repositories.telemetry.MetricReads;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** The scenario of {@code metric_point.repository_duckdb_test.go}, with every aggregation. */
+@OnEmbeddedStores
+class EmbeddedMetricReadsTest {
+    private static final UUID PROJECT = UUID.randomUUID();
+    private static final Instant NOON = Instant.parse("2026-06-01T12:00:00Z");
+    private static final Window WINDOW = new Window(PROJECT, NOON.minusSeconds(3600), NOON.plusSeconds(3600));
+    private static final String CPU = MetricReads.CPU_USAGE;
+
+    private final Storage storage;
+    private TelemetryDatabase database;
+    private Parts parts;
+
+    EmbeddedMetricReadsTest(Storage storage) {
+        this.storage = storage;
+    }
+
+    @BeforeEach
+    void open(@TempDir Path directory) {
+        database = new TelemetryDatabase(directory, storage);
+        parts = database.parts;
+        parts.get(MetricPointRepository.class).insert(List.of(point("a", 0, 10), point("a", 10, 30), point("b", 20, 50)));
+    }
+
+    @AfterEach
+    void close() {
+        database.close();
+    }
+
+    private static MetricPoint point(String server, int second, double value) {
+        return new MetricPoint(PROJECT, CPU, value, Map.of("server_name", server), NOON.plusSeconds(second));
+    }
+
+    private Map<String, List<TimePoint>> query(String aggregation, List<String> groupBy) {
+        return parts.get(MetricReads.class).query(new MetricReads.Query(WINDOW, CPU, 1, aggregation, Map.of(), groupBy, 0)).byKey();
+    }
+
+    private static Map<String, List<TimePoint>> all(double value) {
+        return Map.of("__all__", List.of(new TimePoint(NOON, value)));
+    }
+
+    @Test
+    void aggregates() {
+        Map.of("avg", 30.0, "min", 10.0, "max", 50.0, "sum", 90.0, "count", 3.0, "last", 50.0)
+                .forEach((aggregation, value) -> assertEquals(all(value), query(aggregation, List.of()), aggregation));
+        assertEquals(Map.of("a", List.of(new TimePoint(NOON, 20)), "b", List.of(new TimePoint(NOON, 50))),
+                query("avg", List.of("server_name")));
+        assertEquals(20 / 60.0, query("rate", List.of()).get("__all__").getFirst().value(), 1e-9);
+    }
+
+    @Test
+    void discovers() {
+        MetricReads reads = parts.get(MetricReads.class);
+        assertEquals(30, reads.average(WINDOW, CPU));
+        assertEquals(0, reads.average(WINDOW, "unknown"));
+        assertEquals(List.of("a", "b"), reads.servers(WINDOW));
+        assertEquals(List.of("a", "b"), reads.tagValues(WINDOW, CPU, "server_name"));
+        assertEquals(List.of(List.of("server_name")), reads.discover(WINDOW).stream().map(DiscoveredMetric::tagKeys).toList());
+        assertEquals(List.of(new MetricReads.ServerSample("a", 30, NOON.plusSeconds(10), Map.of("server_name", "a")),
+                new MetricReads.ServerSample("b", 50, NOON.plusSeconds(20), Map.of("server_name", "b"))),
+                reads.latestPerServer(PROJECT, CPU, WINDOW.from()));
+    }
+}

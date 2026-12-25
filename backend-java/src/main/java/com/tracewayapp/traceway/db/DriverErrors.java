@@ -1,12 +1,11 @@
 package com.tracewayapp.traceway.db;
 
-import org.postgresql.util.PSQLException;
-import org.sqlite.SQLiteErrorCode;
-import org.sqlite.SQLiteException;
-
 import java.sql.SQLException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.postgresql.util.PSQLException;
+import org.sqlite.SQLiteErrorCode;
+import org.sqlite.SQLiteException;
 
 /** Rewords driver errors as modernc.org/sqlite, lib/pq and clickhouse-go word them. */
 final class DriverErrors {

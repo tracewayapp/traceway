@@ -1,8 +1,7 @@
 package com.tracewayapp.traceway.net;
 
-import com.tracewayapp.traceway.http.Headers;
-import com.tracewayapp.traceway.util.GoQuote;
-
+import com.tracewayapp.traceway.net.Headers;
+import com.tracewayapp.traceway.util.Quoting;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
@@ -74,11 +73,11 @@ final class HttpWire {
     static String invalidHeader(Headers headers) {
         for (var e : headers.asMap().entrySet()) {
             if (!token(e.getKey())) {
-                return "field name " + GoQuote.quote(e.getKey());
+                return "field name " + Quoting.quote(e.getKey());
             }
             for (String v : e.getValue()) {
                 if (v.chars().anyMatch(c -> c < ' ' && c != '\t' || c == 0x7f)) {
-                    return "field value for " + GoQuote.quote(e.getKey());
+                    return "field value for " + Quoting.quote(e.getKey());
                 }
             }
         }
@@ -201,7 +200,7 @@ final class HttpWire {
     }
 
     private static NetException malformed(String what, String value) {
-        return new NetException(what + " " + GoQuote.quote(value));
+        return new NetException(what + " " + Quoting.quote(value));
     }
 
     private static Headers readHeaders(Reader in) throws IOException {
@@ -210,7 +209,7 @@ final class HttpWire {
         if (first == ' ' || first == '\t') {
             String line = trim(in.line());
             throw new NetException("malformed MIME header initial line: "
-                    + GoQuote.quote(line.length() > 80 ? line.substring(0, 80) : line));
+                    + Quoting.quote(line.length() > 80 ? line.substring(0, 80) : line));
         }
         while (true) {
             String line = in.line();
@@ -254,10 +253,10 @@ final class HttpWire {
             if (head.atLeast11()) {
                 if (raw.size() != 1) {
                     throw new NetException("too many transfer encodings: "
-                            + raw.stream().map(GoQuote::quote).toList().toString().replace(", ", " "));
+                            + raw.stream().map(Quoting::quote).toList().toString().replace(", ", " "));
                 }
                 if (!raw.getFirst().toLowerCase(Locale.ROOT).equals("chunked")) {
-                    throw new NetException("unsupported transfer encoding: " + GoQuote.quote(raw.getFirst()));
+                    throw new NetException("unsupported transfer encoding: " + Quoting.quote(raw.getFirst()));
                 }
                 chunked = true;
             }
@@ -288,7 +287,7 @@ final class HttpWire {
         String first = trim(values.getFirst());
         if (values.stream().anyMatch(v -> !trim(v).equals(first))) {
             throw new NetException("http: message cannot contain multiple Content-Length headers; got "
-                    + values.stream().map(GoQuote::quote).toList().toString().replace(", ", " "));
+                    + values.stream().map(Quoting::quote).toList().toString().replace(", ", " "));
         }
         h.set("Content-Length", first);
         if (first.isEmpty()) {
@@ -301,7 +300,7 @@ final class HttpWire {
         } catch (NumberFormatException e) {
             // Reported below.
         }
-        throw new NetException("bad Content-Length " + GoQuote.quote(first));
+        throw new NetException("bad Content-Length " + Quoting.quote(first));
     }
 
     /** A body of a declared length; the connection ending before it is an unexpected EOF. */

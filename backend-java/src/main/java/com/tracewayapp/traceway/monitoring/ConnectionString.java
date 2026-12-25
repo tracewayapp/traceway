@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.monitoring;
 
 import com.tracewayapp.traceway.net.Url;
-
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -30,7 +29,7 @@ public record ConnectionString(String token, String base) {
     }
 
     /**
-     * {@code traceway.NormalizeBaseURL}: any spelling of a server URL (no scheme, a trailing slash, an {@code /api} or
+     * Any spelling of a server URL (no scheme, a trailing slash, an {@code /api} or
      * {@code /api/report} suffix, a query string) as its base URL. Another path is kept: a server under a sub-path.
      */
     public static String normalizeBaseUrl(String raw) {

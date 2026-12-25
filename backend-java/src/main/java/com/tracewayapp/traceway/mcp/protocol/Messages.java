@@ -1,16 +1,16 @@
 package com.tracewayapp.traceway.mcp.protocol;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.json.Nullable;
+import com.tracewayapp.traceway.json.KeepNull;
 import com.tracewayapp.traceway.json.OmitEmpty;
 import com.tracewayapp.traceway.mcp.json.GoInt;
 import com.tracewayapp.traceway.mcp.json.GoStruct;
 import com.tracewayapp.traceway.mcp.json.JsonReadException;
 import com.tracewayapp.traceway.mcp.json.RawJson;
 import com.tracewayapp.traceway.mcp.json.SegmentJson;
-import com.tracewayapp.traceway.util.GoQuote;
+import com.tracewayapp.traceway.util.Quoting;
 import java.util.List;
+import tools.jackson.core.JacksonException;
 
 /** JSON-RPC 2.0 as Go's MCP SDK reads and writes it, down to the texts of its errors. */
 final class Messages {
@@ -46,11 +46,11 @@ final class Messages {
     }
 
     @GoStruct("jsonrpc2.wireDecode")
-    private record Wire(String jsonrpc, @Nullable RawJson id, @Nullable RawJson method, @Nullable RawJson params,
-            @Nullable RawJson result, @Nullable WireError error) {}
+    private record Wire(String jsonrpc, @KeepNull RawJson id, @KeepNull RawJson method, @KeepNull RawJson params,
+            @KeepNull RawJson result, @KeepNull WireError error) {}
 
     @GoStruct("jsonrpc2.WireError")
-    private record WireError(@GoInt(GoInt.Width.INT64) long code, String message, @Nullable RawJson data) {}
+    private record WireError(@GoInt(GoInt.Width.INT64) long code, String message, @KeepNull RawJson data) {}
 
     static Body read(byte[] body) throws MalformedException {
         SegmentJson document;
@@ -82,7 +82,7 @@ final class Messages {
             Wire wire = SegmentJson.decode(json, Wire.class);
             String version = wire == null ? "" : wire.jsonrpc;
             if (!version.equals("2.0")) {
-                throw new MalformedException("invalid message version tag " + GoQuote.quote(version) + "; expected \"2.0\"");
+                throw new MalformedException("invalid message version tag " + Quoting.quote(version) + "; expected \"2.0\"");
             }
             Object id = wire.id == null || wire.id.isNull() ? null : id(wire.id);
             if (wire.method != null) {
@@ -116,7 +116,7 @@ final class Messages {
         } catch (NumberFormatException e) {
             double value = Double.parseDouble(text);
             if (Double.isInfinite(value)) {
-                throw new MalformedException("parse error: invalid numeric ID " + GoQuote.quote(text));
+                throw new MalformedException("parse error: invalid numeric ID " + Quoting.quote(text));
             }
             return value >= -0x1p63 && value < 0x1p63 ? (long) value : Long.MIN_VALUE;
         }
@@ -126,7 +126,7 @@ final class Messages {
 
     private record Result(String jsonrpc, Object id, Object result) {}
 
-    private record Failure(String jsonrpc, @OmitEmpty @Nullable Object id, RpcException.Error error) {}
+    private record Failure(String jsonrpc, @OmitEmpty @KeepNull Object id, RpcException.Error error) {}
 
     private record Notification(String jsonrpc, String method, Object params) {}
 
@@ -145,7 +145,7 @@ final class Messages {
     private static byte[] encode(Object message) {
         try {
             return Json.MAPPER.writeValueAsBytes(message);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }

@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.mcp.text;
 
 import com.tracewayapp.traceway.db.ResourceFiles;
-
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;

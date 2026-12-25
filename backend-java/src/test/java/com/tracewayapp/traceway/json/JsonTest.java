@@ -1,13 +1,12 @@
 package com.tracewayapp.traceway.json;
 
-import org.junit.jupiter.api.Test;
-
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -17,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class JsonTest {
     record Item(int id, String name, @OmitEmpty String note, List<String> tags, Instant createdAt) {}
 
-    record Request(String email, @Nullable String scope, Integer limit, boolean flag, List<String> paths) {}
+    record Request(String email, @KeepNull String scope, Integer limit, boolean flag, List<String> paths) {}
 
     @Test
     void recordsKeepFieldOrderAndMapsAreSorted() {

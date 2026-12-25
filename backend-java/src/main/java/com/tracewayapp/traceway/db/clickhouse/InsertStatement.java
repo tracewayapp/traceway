@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
-import com.tracewayapp.traceway.util.GoStrings;
-
+import com.tracewayapp.traceway.util.Strings;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -33,7 +32,7 @@ public record InsertStatement(String table, List<String> columns, Partition part
 
     /** @param asyncInsert {@code CH_ASYNC_INSERT}, which wins over the default of the application when it is a boolean */
     public static Map<String, String> settings(String asyncInsert, boolean byDefault) {
-        return GoStrings.parseBool(asyncInsert, byDefault) ? ASYNC_INSERT : Map.of();
+        return Strings.parseBool(asyncInsert, byDefault) ? ASYNC_INSERT : Map.of();
     }
 
     public String text() {

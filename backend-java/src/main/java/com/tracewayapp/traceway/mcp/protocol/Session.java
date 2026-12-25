@@ -13,7 +13,7 @@ final class Session {
     static final class Call {
         private final CountDownLatch cancelled = new CountDownLatch(1);
 
-        void cancel() {
+        public void cancel() {
             cancelled.countDown();
         }
 

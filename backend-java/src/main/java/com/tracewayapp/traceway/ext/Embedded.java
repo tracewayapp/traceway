@@ -1,12 +1,11 @@
 package com.tracewayapp.traceway.ext;
 
-import com.tracewayapp.traceway.app.Seed;
+import com.tracewayapp.traceway.app.SeedData;
 import com.tracewayapp.traceway.app.Server;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Env;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.config.Storage;
-
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -40,15 +39,15 @@ public final class Embedded {
             "SOURCEMAP_CACHE_MAX_ENTRIES", "SOURCEMAP_CACHE_MAX_BYTES_MB", "SOURCEMAP_CACHE_TYPE", "SOURCEMAP_DISK_CACHE_PATH",
             "SOURCEMAP_DISK_CACHE_MAX_MB", "SYMBOLICATOR_PARSER");
 
-    private final List<Extension> extensions = new ArrayList<>();
-    private final List<Seed.Project> projects = new ArrayList<>();
+    private final List<Class<?>> components = new ArrayList<>();
+    private final List<SeedData.Project> projects = new ArrayList<>();
     private Storage storage = Storage.SQLITE;
     private int port = 8082;
     private String sqlitePath = ":memory:";
     private String serverUrl = "";
     private String monitoringUrl = "";
     private String jwtSecret;
-    private Seed.User user;
+    private SeedData.User user;
     private boolean logging = true;
 
     Embedded() {}
@@ -78,7 +77,7 @@ public final class Embedded {
 
     /** Creates an organization with this owner, unless the user exists. */
     public Embedded defaultUser(String email, String password) {
-        this.user = new Seed.User(email, password);
+        this.user = new SeedData.User(email, password);
         return this;
     }
 
@@ -89,7 +88,7 @@ public final class Embedded {
 
     /** @param sourceMapToken uploads source maps and symbols of the project */
     public Embedded defaultProject(String name, String framework, String token, String sourceMapToken) {
-        projects.add(new Seed.Project(name, framework, token, sourceMapToken));
+        projects.add(new SeedData.Project(name, framework, token, sourceMapToken));
         return this;
     }
 
@@ -114,8 +113,9 @@ public final class Embedded {
         return this;
     }
 
-    public Embedded extension(Extension extension) {
-        extensions.add(extension);
+    /** Adds a Spring component of the application, see {@link Traceway}. */
+    public Embedded component(Class<?> component) {
+        components.add(component);
         return this;
     }
 
@@ -129,7 +129,7 @@ public final class Embedded {
         Log.setEnabled(logging);
         Map<String, String> settings = settings();
         return new Traceway(Server.embedded(new Config(storage, name -> setting(settings, name)),
-                seed -> seed.run(user, projects, settings.get("APP_BASE_URL")), Extensions.of(extensions)));
+                new SeedData(user, projects, settings.get("APP_BASE_URL")), components.toArray(Class<?>[]::new)));
     }
 
     private static String setting(Map<String, String> settings, String name) {
@@ -157,7 +157,7 @@ public final class Embedded {
         if (configured != null) {
             return configured;
         }
-        Log.logf("No JWT secret configured, using a random one for this run. Dashboard sessions will not survive a restart. "
+        Log.info("No JWT secret configured, using a random one for this run. Dashboard sessions will not survive a restart. "
                 + "Pass jwtSecret(secret) (32+ characters) or set TRACEWAY_JWT_SECRET to keep them.");
         byte[] random = new byte[32];
         new SecureRandom().nextBytes(random);

@@ -2,7 +2,6 @@ package com.tracewayapp.traceway.mcp.catalog;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.tracewayapp.traceway.json.OmitEmpty;
-
 import java.nio.charset.StandardCharsets;
 
 /** A text a client can read by its URI; its JSON is the entry of {@code resources/list}. */

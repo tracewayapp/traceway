@@ -2,12 +2,10 @@ package com.tracewayapp.traceway.db;
 
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
-import com.tracewayapp.traceway.http.Ctx;
-import org.jdbi.v3.core.Handle;
-import org.jdbi.v3.core.HandleCallback;
+import java.util.List;
 
 /**
- * The Go {@code db} package: the open databases and the transaction helpers.
+ * The open databases and their transactions.
  *
  * <ul>
  *   <li>{@link #main()}: the relational database (SQLite or PostgreSQL), always used in transactions.</li>
@@ -16,8 +14,6 @@ import org.jdbi.v3.core.HandleCallback;
  * </ul>
  */
 public final class Db {
-    public static final String TX_KEY = "dbTx";
-
     private final Database main;
     private final Database telemetry;
     private final Connections.DuckDb duckDb;
@@ -37,49 +33,57 @@ public final class Db {
         return new Db(storage, main, telemetry, null, clickhouse);
     }
 
-    /** {@code db.Init}: opens the main database, then the telemetry store of the storage combination. */
     public static Db open(Config cfg) throws Exception {
-        if (cfg.storage == Storage.PGCH) {
-            return of(cfg.storage, Connections.openPostgres(cfg), null, ClickHouse.fromConfig(cfg));
-        }
-        if (!cfg.dbType.equals("sqlite")) {
-            return of(cfg.storage, Connections.openPostgres(cfg), null, null);
-        }
-        Database main = Connections.openSqliteMain(cfg);
-        if (cfg.storage == Storage.SQLITE) {
-            return of(cfg.storage, main, Connections.openSqliteTelemetry(cfg), null);
-        }
-        Connections.DuckDb duckDb = Connections.openDuckDbTelemetry(cfg);
-        return new Db(cfg.storage, main, duckDb.database(), duckDb, null);
+        return open(cfg, AsyncInserts.OFF);
     }
 
-    /** {@code migrations.Run}. */
+    /** Opens the main database, then the telemetry store of the storage combination. */
+    public static Db open(Config cfg, AsyncInserts asyncInserts) throws Exception {
+        if (cfg.storage() == Storage.PGCH) {
+            return of(cfg.storage(), Connections.openPostgres(cfg.database().postgres()), null, ClickHouse.of(cfg.database().clickHouse(), asyncInserts));
+        }
+        if (cfg.database().usesPostgres()) {
+            return of(cfg.storage(), Connections.openPostgres(cfg.database().postgres()), null, null);
+        }
+        Database main = Connections.openSqliteMain(cfg.database().sqlite());
+        if (cfg.storage() == Storage.SQLITE) {
+            return of(cfg.storage(), main, Connections.openSqliteTelemetry(cfg.database().sqlite()), null);
+        }
+        Connections.DuckDb duckDb = Connections.openDuckDbTelemetry(cfg.database());
+        return new Db(cfg.storage(), main, duckDb.database(), duckDb, null);
+    }
+
     public void migrate() throws Exception {
+        migrate(List.of());
+    }
+
+    /** @param application the PostgreSQL tables of an application that adds to the server */
+    public void migrate(List<PostgresMigrations> application) throws Exception {
         switch (storage) {
             case SQLITE -> {
-                runMain();
+                migrateMain(application);
                 if (telemetry != null) {
                     Migrations.runEmbedded(telemetry, "sqlite_telemetry", Migrations.SQLITE_TRACKING_DDL);
                 }
             }
             case DUCKDB -> {
-                runMain();
+                migrateMain(application);
                 if (telemetry != null) {
                     Migrations.runEmbedded(telemetry, "duckdb_telemetry", Migrations.DUCKDB_TRACKING_DDL);
                 }
             }
             case PGCH -> {
                 Migrations.runClickHouse(clickhouse);
-                Migrations.runPostgres(main);
+                Migrations.runPostgres(main, application);
             }
         }
     }
 
-    private void runMain() {
+    private void migrateMain(List<PostgresMigrations> application) {
         if (main.dialect() == Dialect.SQLITE) {
             Migrations.runEmbedded(main, "sqlite", Migrations.SQLITE_TRACKING_DDL);
         } else {
-            Migrations.runPostgres(main);
+            Migrations.runPostgres(main, application);
         }
     }
 
@@ -111,34 +115,18 @@ public final class Db {
         return storage;
     }
 
-    /** {@code db.GetTx(c)}: the transaction {@code Transactional} opened for this request. */
-    public static Handle tx(Ctx c) {
-        Handle h = c.get(TX_KEY);
-        if (h == null) {
-            throw new IllegalStateException("Transactional middleware must be applied");
-        }
-        return h;
+    /** As {@link Database#inTransaction} on the main database. */
+    public <T, X extends Exception> T transaction(Database.Work<T, X> work) throws X {
+        return main.inTransaction(work);
     }
 
     /**
-     * {@code db.ExecuteTransaction}: a main-database transaction that commits when the callback returns and rolls
-     * back when it throws. Never call it inside a {@code Transactional} route: on SQLite the request already holds the
-     * only connection (use {@link #tx(Ctx)}).
+     * Waits for the other instances on the same PostgreSQL that hold the lock and keeps it until the transaction ends. SQLite
+     * has one instance, whose transactions run one after another anyway.
      */
-    public <T, X extends Exception> T transaction(HandleCallback<T, X> callback) throws X {
-        return main.inTransaction(callback);
-    }
-
-    /** {@code middleware.OnCommit}: runs once the request's transaction committed. */
-    public static void onCommit(Ctx c, Runnable hook) {
-        java.util.List<Runnable> hooks = c.computeIfAbsent(TxHooks.KEY, java.util.ArrayList::new);
-        hooks.add(hook);
-    }
-
-    /** Hooks queued by {@link #onCommit}. */
-    public static final class TxHooks {
-        public static final String KEY = "txCommitHooks";
-
-        private TxHooks() {}
+    public void lockForTransaction(long lock) {
+        if (!isSqlite()) {
+            main.jdbc().sql("SELECT pg_advisory_xact_lock(:lock)").param("lock", lock).query().listOfRows();
+        }
     }
 }

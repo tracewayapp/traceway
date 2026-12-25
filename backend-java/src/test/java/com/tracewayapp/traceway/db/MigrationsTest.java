@@ -1,12 +1,11 @@
 package com.tracewayapp.traceway.db;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.sqlite.SQLiteDataSource;
-
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.sqlite.SQLiteDataSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,7 +26,7 @@ class MigrationsTest {
         Migrations.runEmbedded(db, "sqlite", Migrations.SQLITE_TRACKING_DDL);
         List<String> files = Migrations.files("sqlite");
         assertTrue(files.size() > 90);
-        List<String> applied = db.withHandle(h -> h.createQuery("SELECT version FROM schema_migrations ORDER BY version").mapTo(String.class).list());
+        List<String> applied = db.jdbc().sql("SELECT version FROM schema_migrations ORDER BY version").query(String.class).list();
         assertEquals(files.stream().map(f -> f.replace(".up.sql", "")).toList(), applied);
     }
 

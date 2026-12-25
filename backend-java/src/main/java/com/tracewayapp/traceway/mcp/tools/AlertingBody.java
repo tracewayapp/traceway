@@ -1,8 +1,8 @@
 package com.tracewayapp.traceway.mcp.tools;
 
 import com.tracewayapp.traceway.json.Json;
-import com.tracewayapp.traceway.util.GoQuote;
-import com.tracewayapp.traceway.util.GoStrings;
+import com.tracewayapp.traceway.util.Quoting;
+import com.tracewayapp.traceway.util.Strings;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -58,7 +58,7 @@ record AlertingBody(String resource, List<String> required, List<String> optiona
     }
 
     private static AlertingBody of(String resource, String required, String optional, Function<Map<String, Object>, String> check) {
-        return new AlertingBody(resource, GoStrings.fields(required), GoStrings.fields(optional), check);
+        return new AlertingBody(resource, Strings.fields(required), Strings.fields(optional), check);
     }
 
     /** What is wrong with the document, or null. */
@@ -72,7 +72,7 @@ record AlertingBody(String resource, List<String> required, List<String> optiona
         Map<String, Object> sorted = new TreeMap<>(body);
         for (String name : sorted.keySet()) {
             if (!required.contains(name) && !optional.contains(name)) {
-                return "unknown " + resource + " field " + GoQuote.quote(name);
+                return "unknown " + resource + " field " + Quoting.quote(name);
             }
         }
         for (String name : required) {
@@ -108,7 +108,7 @@ record AlertingBody(String resource, List<String> required, List<String> optiona
         }
         return new TreeMap<>((Map<?, ?>) body.get("sliConfig")).keySet().stream()
                 .filter(name -> !allowed.contains(name)).findFirst()
-                .map(name -> "unknown " + kind + " sliConfig field " + GoQuote.quote((String) name)
+                .map(name -> "unknown " + kind + " sliConfig field " + Quoting.quote((String) name)
                         + " (allowed: " + String.join(", ", allowed) + ")")
                 .orElse(null);
     }
@@ -131,7 +131,7 @@ record AlertingBody(String resource, List<String> required, List<String> optiona
         for (Object step : steps) {
             for (Object name : step == null ? List.of() : new TreeMap<>((Map<?, ?>) step).keySet()) {
                 if (!known.contains(name)) {
-                    return "unknown notification step field " + GoQuote.quote((String) name);
+                    return "unknown notification step field " + Quoting.quote((String) name);
                 }
             }
         }

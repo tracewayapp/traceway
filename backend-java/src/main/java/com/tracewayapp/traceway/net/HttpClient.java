@@ -1,8 +1,7 @@
 package com.tracewayapp.traceway.net;
 
-import com.tracewayapp.traceway.http.Headers;
-import com.tracewayapp.traceway.util.GoQuote;
-
+import com.tracewayapp.traceway.net.Headers;
+import com.tracewayapp.traceway.util.Quoting;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -57,7 +56,7 @@ public final class HttpClient {
         /** {@code http.NewRequest}: throws {@code net/http: invalid method "…"} or the URL's parse error. */
         public static Request of(String method, String url, byte[] body) throws NetException {
             if (!HttpWire.token(method)) {
-                throw new NetException("net/http: invalid method " + GoQuote.quote(method));
+                throw new NetException("net/http: invalid method " + Quoting.quote(method));
             }
             try {
                 return new Request(method, Url.parse(url), new Headers(), body == null ? new byte[0] : body);
@@ -81,7 +80,7 @@ public final class HttpClient {
         private final String reason;
 
         RequestException(String method, String url, NetException cause) {
-            super(title(method) + " " + GoQuote.quote(url) + ": " + cause.getMessage(), cause);
+            super(title(method) + " " + Quoting.quote(url) + ": " + cause.getMessage(), cause);
             this.reason = cause.getMessage();
         }
 
@@ -149,7 +148,7 @@ public final class HttpClient {
         } catch (Url.ParseException e) {
             response.close();
             throw new RequestException(first.method(), current.url().withoutPassword(), new NetException(
-                    "failed to parse Location header " + GoQuote.quote(location) + ": " + e.getMessage(), e));
+                    "failed to parse Location header " + Quoting.quote(location) + ": " + e.getMessage(), e));
         }
     }
 

@@ -1,7 +1,7 @@
 package com.tracewayapp.traceway.mcp.schema;
 
 import com.tracewayapp.traceway.mcp.json.JsonNumber;
-import com.tracewayapp.traceway.util.GoQuote;
+import com.tracewayapp.traceway.util.Quoting;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.List;
@@ -51,8 +51,8 @@ public final class SchemaValidator {
         String type = typeOf(value);
         if (!schema.types().isEmpty() && !schema.types().contains(type)
                 && !(type.equals("integer") && schema.types().contains("number"))) {
-            return "type: " + (value == null ? "<invalid reflect.Value>" : display(value)) + " has type " + GoQuote.quote(type) + ", want "
-                    + (schema.types().size() == 1 ? "" : "one of ") + GoQuote.quote(String.join(", ", schema.types()));
+            return "type: " + (value == null ? "<invalid reflect.Value>" : display(value)) + " has type " + Quoting.quote(type) + ", want "
+                    + (schema.types().size() == 1 ? "" : "one of ") + Quoting.quote(String.join(", ", schema.types()));
         }
         return switch (value) {
             case JsonNumber number -> outOfBounds(schema, number);
@@ -101,7 +101,7 @@ public final class SchemaValidator {
     }
 
     private static String quoted(List<String> names) {
-        return names.stream().map(GoQuote::quote).collect(Collectors.joining(" ", "[", "]"));
+        return names.stream().map(Quoting::quote).collect(Collectors.joining(" ", "[", "]"));
     }
 
     private static String typeOf(Object value) {

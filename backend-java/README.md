@@ -48,6 +48,8 @@ The second command starts the image as a user would and checks sign-up, ingest, 
 
 Give the `duckdb` image at least 2 GB of memory and set `DUCKDB_MEMORY_LIMIT` to about half of it. The Java heap (512 MB by default, `TRACEWAY_JAVA_OPTS`) comes on top of DuckDB's own memory: in a 1 GB container with a 500 MB limit, uploads of 4,096 log records got the server killed for memory.
 
+The `sqlite` image runs in 1 GB, with `SQLITE_CACHE_SIZE_MB=32`. The default is 512 for each of four connections, as in Go, and suits a large machine: in a 1 GB container it got the server killed for memory during the same uploads in one of four runs. With 32 it stayed near 600 MB.
+
 ## Tests
 
 `mvn package` runs the unit tests. Behavior is checked from outside, with the suites in [`../backend-rust/tests`](../backend-rust/tests) that also run against Go:

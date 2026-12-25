@@ -157,19 +157,24 @@ public final class Histogram {
         if (!(count > 0)) {
             return new Histogram();
         }
-        if (sentMin != null && sentMax != null && sentMin <= sentMax) {
+        if (isNumber(sentMin) && isNumber(sentMax) && sentMin <= sentMax) {
             min = sentMin;
             max = sentMax;
         } else if (!buckets.isEmpty()) {
             min = zero > 0 ? 0 : lowerBound(buckets.firstKey());
             max = lowerBound(buckets.lastKey() + 1);
         }
-        if (sentSum != null) {
+        // A sum that is no number would spoil the sum and the average of every distribution merged with this one.
+        if (isNumber(sentSum)) {
             sum = sentSum * weight;
         } else {
             buckets.forEach((index, n) -> sum += Math.sqrt(lowerBound(index) * lowerBound(index + 1)) * n);
         }
         return this;
+    }
+
+    private static boolean isNumber(Double sent) {
+        return sent != null && Double.isFinite(sent);
     }
 
     private static double unsigned(long value) {

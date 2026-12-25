@@ -3,7 +3,6 @@
 use std::mem;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use rusqlite::params;
 
 use super::{
     DAY,
@@ -12,7 +11,10 @@ use super::{
 use crate::{
     app::App,
     error::{Result, invalid},
-    repositories::telemetry::metric_histograms,
+    repositories::{
+        telemetry::metric_histograms,
+        transactional::client_metric_guards::{self, NewEntry},
+    },
     time::stamp,
     unwind::Lock,
 };
@@ -76,27 +78,20 @@ fn exchange(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     for (project, (day, scope, value)) in unsaved {
-        tx.execute(
-            "INSERT INTO client_metric_guard_entries(project_id,day,scope,value,created_at)
-            VALUES(?,?,?,?,?) ON CONFLICT(project_id,day,scope,value) DO NOTHING",
-            params![project, day, scope, value, stamp(now)],
-        )?;
+        let entry = NewEntry {
+            project,
+            day: *day,
+            scope,
+            value,
+        };
+        client_metric_guards::insert(&tx, &entry, &stamp(now))?;
     }
     if synced.is_some() && today.is_none() {
-        let sql = "DELETE FROM client_metric_guard_entries WHERE day>0 AND day<?";
-        tx.execute(sql, [day - 1])?;
+        client_metric_guards::delete_before(&tx, day - 1)?;
     }
     // The clocks of the replicas differ, and a transaction may commit after a later one.
     let since = stamp(today.unwrap_or_default() - TimeDelta::minutes(2));
-    let entries = tx
-        .prepare(
-            "SELECT project_id,scope,value FROM client_metric_guard_entries
-            WHERE day IN (0,?) AND created_at>?",
-        )?
-        .query_map(params![day, since], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    let entries = client_metric_guards::since(&tx, day, &since)?;
     tx.commit()?;
     Ok(entries)
 }

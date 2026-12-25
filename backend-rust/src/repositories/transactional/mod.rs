@@ -5,6 +5,7 @@ pub mod agent_write_events;
 pub mod authorization_codes;
 pub mod check_incidents;
 pub mod check_runs;
+pub mod client_metric_guards;
 pub mod dashboard_templates;
 pub mod dashboards;
 pub mod device_authorizations;

@@ -1,11 +1,9 @@
 package oncall
 
 import (
-	"context"
 	"database/sql"
 	"time"
 
-	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
@@ -29,15 +27,4 @@ func AutoResolveByDedupKeyTx(tx *sql.Tx, ruleId int, dedupToken string, now time
 		return resolved, err
 	}
 	return true, outbox.CancelByKey(tx, outbox.PageCancelKey(page.Id))
-}
-
-// AutoResolveByDedupKey is the transaction-owning variant, registered as the
-// notifications page resolver in cmd/run.go (that caller holds no
-// transaction; nesting one would deadlock the single-connection SQLite main
-// DB).
-func AutoResolveByDedupKey(ctx context.Context, ruleId int, dedupToken string) error {
-	_, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
-		return AutoResolveByDedupKeyTx(tx, ruleId, dedupToken, time.Now().UTC())
-	})
-	return err
 }

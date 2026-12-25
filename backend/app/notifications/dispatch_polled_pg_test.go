@@ -50,7 +50,7 @@ func TestPolledRuleConcurrentInstancesPostgres(t *testing.T) {
 		sent := make([]bool, 8)
 		for i := range sent {
 			wg.Go(func() {
-				sent[i] = dispatchPolled(context.Background(), rule, Message{Subject: "s"}, "") == alertSent
+				sent[i] = dispatchPolled(context.Background(), rule, &EvalResult{Fired: true, Message: Message{Subject: "s"}})
 			})
 		}
 		wg.Wait()
@@ -71,11 +71,8 @@ func TestPolledRuleConcurrentInstancesPostgres(t *testing.T) {
 	if n := fire(); n != 1 {
 		t.Fatalf("%d of 8 instances sent again after the cooldown, want 1", n)
 	}
-	if outcome := dispatchPolled(context.Background(), rule, Message{Subject: "s"}, "GET /\x00\xff"); outcome != alertSent {
-		t.Fatalf("outcome %d for an endpoint Postgres cannot store as is, want it sent", outcome)
-	}
 	var queued int
-	if err := db.DB.QueryRow("SELECT COUNT(*) FROM notification_outbox WHERE rule_id = $1", rule.Id).Scan(&queued); err != nil || queued != 3 {
-		t.Fatalf("%d outbox rows, want 3 (err=%v)", queued, err)
+	if err := db.DB.QueryRow("SELECT COUNT(*) FROM notification_outbox WHERE rule_id = $1", rule.Id).Scan(&queued); err != nil || queued != 2 {
+		t.Fatalf("%d outbox rows, want 2 (err=%v)", queued, err)
 	}
 }

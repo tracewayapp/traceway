@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -59,9 +60,16 @@ func setupDispatchDB(t *testing.T) *dispatchFixture {
 		}
 		channel.Id = channelId
 		fixture.Channel = channel
+		ruleId, err := transactional.NotificationRuleRepository.Create(tx, &models.NotificationRule{
+			ProjectId: project.Id, ChannelId: channelId, Name: "New errors", RuleType: "new_error",
+			Config: []byte("{}"), Enabled: true, CooldownMinutes: 15, CreatedAt: now, UpdatedAt: now,
+		})
+		if err != nil {
+			return struct{}{}, err
+		}
 		fixture.Rule = &models.NotificationRuleWithChannel{
-			Id: 42, ProjectId: project.Id, ChannelId: channelId,
-			Name: "New errors", RuleType: "new_error", CooldownMinutes: 15,
+			Id: ruleId, ProjectId: project.Id, ChannelId: channelId,
+			Name: "New errors", RuleType: "new_error", Config: []byte("{}"), CooldownMinutes: 15,
 			ChannelType: "slack", ChannelName: "Ops Slack",
 		}
 		return struct{}{}, nil
@@ -83,10 +91,19 @@ func outboxRows(t *testing.T) []*models.OutboxDelivery {
 	return rows
 }
 
+func removeChannel(t *testing.T) {
+	t.Helper()
+	for _, statement := range []string{"PRAGMA foreign_keys = OFF", "DELETE FROM notification_channels", "PRAGMA foreign_keys = ON"} {
+		if _, err := db.DB.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestDispatchEnqueuesSnapshot(t *testing.T) {
 	fixture := setupDispatchDB(t)
 
-	if !dispatch(context.Background(), fixture.Rule, Message{Subject: "s", Body: "b", Severity: SeverityCritical}) {
+	if !dispatchPolled(context.Background(), fixture.Rule, &EvalResult{Fired: true, Message: Message{Subject: "s", Body: "b", Severity: SeverityCritical}}) {
 		t.Fatal("dispatch should report a durable enqueue")
 	}
 	rows := outboxRows(t)
@@ -97,7 +114,7 @@ func TestDispatchEnqueuesSnapshot(t *testing.T) {
 	if row.AdapterType != "slack" || string(row.AdapterConfig) != `{"webhookUrl":"https://hooks.example.com/original"}` {
 		t.Errorf("snapshot mismatch: %s %s", row.AdapterType, row.AdapterConfig)
 	}
-	if row.RuleId == nil || *row.RuleId != 42 || row.ChannelName != "Ops Slack" {
+	if row.RuleId == nil || *row.RuleId != fixture.Rule.Id || row.ChannelName != "Ops Slack" {
 		t.Errorf("bookkeeping fields wrong: %+v", row)
 	}
 
@@ -120,9 +137,9 @@ func TestDispatchEnqueuesSnapshot(t *testing.T) {
 
 func TestDispatchFailureLeavesNoCooldown(t *testing.T) {
 	fixture := setupDispatchDB(t)
-	fixture.Rule.ChannelId = 99999
+	removeChannel(t)
 
-	if dispatch(context.Background(), fixture.Rule, Message{Subject: "s"}) {
+	if dispatchPolled(context.Background(), fixture.Rule, &EvalResult{Fired: true, Message: Message{Subject: "s"}}) {
 		t.Fatal("dispatch with a dangling channel should fail")
 	}
 	if len(outboxRows(t)) != 0 {
@@ -135,15 +152,15 @@ func TestDispatchFailureLeavesNoCooldown(t *testing.T) {
 
 func TestDispatchChannelLoadFailureRecordsAppliedSeverityAndURL(t *testing.T) {
 	fixture := setupDispatchDB(t)
-	fixture.Rule.ChannelId = 99999
+	removeChannel(t)
 	fixture.Rule.Severity = "warning"
 	setAppBaseURL(t, "https://traceway.example.com/")
 
-	if dispatch(context.Background(), fixture.Rule, Message{
+	if dispatch(context.Background(), fixture.Rule, []Message{{
 		Subject:  "s",
 		Severity: SeverityCritical,
 		URL:      "/issues/0123456789abcdef",
-	}) {
+	}}) {
 		t.Fatal("dispatch with a dangling channel should fail")
 	}
 
@@ -173,15 +190,15 @@ func TestDispatchChannelLoadFailureRecordsAppliedSeverityAndURL(t *testing.T) {
 	if row.Status != "failed" {
 		t.Errorf("status = %q, want failed", row.Status)
 	}
-	if row.ErrorMessage != "failed to load channel" {
-		t.Errorf("error = %q, want failed to load channel", row.ErrorMessage)
+	if want := fmt.Sprintf("channel %d not found", fixture.Channel.Id); row.ErrorMessage != want {
+		t.Errorf("error = %q, want %q", row.ErrorMessage, want)
 	}
 }
 
 func TestSeedCooldownsIncludesOutbox(t *testing.T) {
 	fixture := setupDispatchDB(t)
 
-	if !dispatch(context.Background(), fixture.Rule, Message{Subject: "s"}) {
+	if !dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s"}}) {
 		t.Fatal("dispatch failed")
 	}
 	// Fresh tracker simulating a restart before any terminal outcome exists.
@@ -241,7 +258,7 @@ func TestDispatchDashboardLinks(t *testing.T) {
 			tc.want += "?projectId=" + fixture.Rule.ProjectId.String()
 
 			details := ExceptionDetails{Hash: "0123456789abcdef", ErrorType: "RuntimeError"}
-			if !dispatch(context.Background(), fixture.Rule, buildNewErrorMessage(details, "api")) {
+			if !dispatch(context.Background(), fixture.Rule, []Message{buildNewErrorMessage(details, "api")}) {
 				t.Fatal("dispatch failed")
 			}
 			msg := queuedMessage(t)
@@ -274,9 +291,12 @@ func TestDispatchedCheckRecoveryIsInfoAndGreenInSlack(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := setupDispatchDB(t)
-			fixture.Rule.RuleType, fixture.Rule.Severity = "check_down", tc.ruleSeverity
+			if _, err := db.DB.Exec("UPDATE notification_rules SET rule_type = 'check_down', severity = ?", tc.ruleSeverity); err != nil {
+				t.Fatal(err)
+			}
+			fixture.Rule.RuleType = "check_down"
 
-			if !dispatch(context.Background(), fixture.Rule, tc.msg) {
+			if !dispatch(context.Background(), fixture.Rule, []Message{tc.msg}) {
 				t.Fatal("dispatch failed")
 			}
 			msg := queuedMessage(t)

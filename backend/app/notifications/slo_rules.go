@@ -12,7 +12,6 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 	"github.com/tracewayapp/traceway/backend/v2/app/slo"
-	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
 var statefulRuleTypes = map[string]bool{
@@ -70,13 +69,17 @@ func evaluateSLOBurnRate(ctx context.Context, rule *models.NotificationRule, pro
 	if cfg.BurnRateThreshold <= 0 {
 		cfg.BurnRateThreshold = defaultBurnRateThreshold
 	}
+	state, err := loadRuleState(ctx, rule.Id)
+	if err != nil {
+		return nil, err
+	}
 	entity, err := loadRuleSLO(ctx, cfg.SloId, projectId)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	if !entity.Enabled {
-		return recoverDisabledSLO(ctx, rule, entity, projectId, now)
+		return recoverDisabledSLO(ctx, rule, state, entity, projectId, now), nil
 	}
 	if entity.LastBucketAt == nil {
 		return &EvalResult{}, nil
@@ -98,16 +101,13 @@ func evaluateSLOBurnRate(ctx context.Context, rule *models.NotificationRule, pro
 	met := long.Total > 0 && longBurn >= cfg.BurnRateThreshold && shortBurn >= cfg.BurnRateThreshold
 	clear := longBurn < cfg.BurnRateThreshold || shortBurn < cfg.BurnRateThreshold
 
-	fire, recover, err := transitionRuleState(ctx, rule, met, clear, now)
-	if err != nil {
-		return nil, err
-	}
+	fire, recover := nextRuleState(rule, state, met, clear)
 	switch {
 	case fire:
-		return &EvalResult{Fired: true, Message: buildSLOBurnRateMessage(entity, longBurn, shortBurn, cfg.LongWindowMinutes, cfg.ShortWindowMinutes, cfg.BurnRateThreshold, getProjectName(ctx, projectId))}, nil
+		return &EvalResult{Fired: true, Message: buildSLOBurnRateMessage(entity, longBurn, shortBurn, cfg.LongWindowMinutes, cfg.ShortWindowMinutes, cfg.BurnRateThreshold, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, state, true, now)}, nil
 	case recover:
 		detail := fmt.Sprintf("The burn rate is back to %.1fx over the last %s and %.1fx over the last %s (threshold %.1fx).", longBurn, windowLabel(cfg.LongWindowMinutes), shortBurn, windowLabel(cfg.ShortWindowMinutes), cfg.BurnRateThreshold)
-		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId))}, nil
+		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, state, false, now)}, nil
 	}
 	return &EvalResult{}, nil
 }
@@ -120,13 +120,17 @@ func evaluateSLOBudgetConsumed(ctx context.Context, rule *models.NotificationRul
 	if cfg.ConsumedPercent <= 0 {
 		cfg.ConsumedPercent = defaultBudgetConsumedPercent
 	}
+	state, err := loadRuleState(ctx, rule.Id)
+	if err != nil {
+		return nil, err
+	}
 	entity, err := loadRuleSLO(ctx, cfg.SloId, projectId)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	if !entity.Enabled {
-		return recoverDisabledSLO(ctx, rule, entity, projectId, now)
+		return recoverDisabledSLO(ctx, rule, state, entity, projectId, now), nil
 	}
 	if entity.LastBucketAt == nil {
 		return &EvalResult{}, nil
@@ -140,19 +144,16 @@ func evaluateSLOBudgetConsumed(ctx context.Context, rule *models.NotificationRul
 	met := ok && consumed >= cfg.ConsumedPercent
 	clear := !ok || consumed < cfg.ConsumedPercent
 
-	fire, recover, err := transitionRuleState(ctx, rule, met, clear, now)
-	if err != nil {
-		return nil, err
-	}
+	fire, recover := nextRuleState(rule, state, met, clear)
 	switch {
 	case fire:
-		return &EvalResult{Fired: true, Message: buildSLOBudgetConsumedMessage(entity, consumed, cfg.ConsumedPercent, getProjectName(ctx, projectId))}, nil
+		return &EvalResult{Fired: true, Message: buildSLOBudgetConsumedMessage(entity, consumed, cfg.ConsumedPercent, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, state, true, now)}, nil
 	case recover:
 		detail := fmt.Sprintf("%.1f%% of the %d-day error budget is consumed, below the %.0f%% line again.", consumed, entity.WindowDays, cfg.ConsumedPercent)
 		if !ok {
 			detail = fmt.Sprintf("The SLO has no data in its %d-day window.", entity.WindowDays)
 		}
-		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId))}, nil
+		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, state, false, now)}, nil
 	}
 	return &EvalResult{}, nil
 }
@@ -164,82 +165,24 @@ func sliceAligned(minutes, bucketMinutes int) int {
 	return (minutes + bucketMinutes - 1) / bucketMinutes * bucketMinutes
 }
 
-func recoverDisabledSLO(ctx context.Context, rule *models.NotificationRule, entity *models.SLO, projectId uuid.UUID, now time.Time) (*EvalResult, error) {
-	_, recover, err := transitionRuleState(ctx, rule, false, true, now)
-	if err != nil || !recover {
-		return &EvalResult{}, err
+func recoverDisabledSLO(ctx context.Context, rule *models.NotificationRule, state models.NotificationRuleState, entity *models.SLO, projectId uuid.UUID, now time.Time) *EvalResult {
+	if !state.Firing {
+		return &EvalResult{}
 	}
-	return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, "The SLO was disabled.", getProjectName(ctx, projectId))}, nil
+	return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, "The SLO was disabled.", getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, state, false, now)}
 }
 
-func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met bool, clear bool, now time.Time) (fire bool, recover bool, err error) {
-	state, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationRuleState, error) {
-		return transactional.NotificationRuleStateRepository.Find(tx, rule.Id)
-	})
-	if err != nil {
-		return false, false, err
+func nextRuleState(rule *models.NotificationRule, state models.NotificationRuleState, met, clear bool) (fire, recover bool) {
+	if state.Firing {
+		return false, clear
 	}
-	firing := state != nil && state.Firing
-	switch {
-	case !firing && met:
-		if !cooldowns.canFire(rule.Id, rule.CooldownMinutes) {
-			return false, false, nil
-		}
-		fire = true
-	case firing && clear:
-		recover = true
-	default:
-		return false, false, nil
-	}
-	var sentElsewhere *models.NotificationCooldown
-	changed, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
-		evaluated, err := lockEvaluatedRule(tx, rule.Id, rule.RuleType, rule.ChannelId, rule.Config)
-		if err != nil || evaluated.outdated || (fire && evaluated.held) {
-			return false, err
-		}
-		if fire {
-			// A rule marked as firing whose alert is then refused stays silent
-			// if this instance stops before it takes the mark back.
-			last, err := transactional.NotificationCooldownRepository.FindLatest(tx, rule.Id)
-			if err != nil {
-				return false, err
-			}
-			if last != nil && now.Sub(last.LastFiredAt) < evaluated.rule.Cooldown() {
-				sentElsewhere = last
-				return false, nil
-			}
-		}
-		return transactional.NotificationRuleStateRepository.Transition(tx, rule.Id, fire, now)
-	})
-	if sentElsewhere != nil {
-		cooldowns.seed(map[int]time.Time{rule.Id: sentElsewhere.LastFiredAt})
-	}
-	if err != nil || !changed {
-		return false, false, err
-	}
-	return fire, recover, nil
+	return met && cooldowns.canFire(rule.Id, rule.CooldownMinutes), false
 }
 
-func rollBackRuleState(ctx context.Context, ruleId int) {
-	_, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
-		return transactional.NotificationRuleStateRepository.Transition(tx, ruleId, false, time.Now().UTC())
-	})
-	if err != nil {
-		traceway.CaptureException(fmt.Errorf("failed to roll back the state of rule %d after a failed send: %w", ruleId, err))
+func transitionRule(ruleId int, loaded models.NotificationRuleState, firing bool, now time.Time) dispatchGuard {
+	return func(tx *sql.Tx, _ evaluatedRule) (bool, error) {
+		return transactional.NotificationRuleStateRepository.Transition(tx, ruleId, loaded, firing, now)
 	}
-}
-
-func dispatchRecovery(ctx context.Context, rule *models.NotificationRuleWithChannel, msg Message) {
-	if rule.ChannelType == "escalation" {
-		if pageResolver == nil {
-			return
-		}
-		if err := pageResolver(ctx, rule.Id, msg.DedupToken); err != nil {
-			traceway.CaptureException(fmt.Errorf("failed to auto-resolve page for recovered rule %d: %w", rule.Id, err))
-		}
-		return
-	}
-	dispatch(ctx, rule, msg)
 }
 
 func windowLabel(minutes int) string {

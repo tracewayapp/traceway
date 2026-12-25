@@ -215,7 +215,7 @@ fn prepare(app: &Arc<App>) -> anyhow::Result<()> {
     backfill::run(app)?;
     bootstrap::apply(app)?;
     #[cfg(feature = "pgch")]
-    unwind::connection(&app.main).share()?;
+    crate::db::reset::connection(&app.main).share()?;
     Ok(())
 }
 

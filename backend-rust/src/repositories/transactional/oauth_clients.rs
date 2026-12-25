@@ -32,3 +32,15 @@ pub fn find(db: &Connection, id: &str) -> Result<Option<Client>> {
         redirect_uris: serde_json::from_value(uris).unwrap_or_default(),
     }))
 }
+
+/// Deletes the clients nobody signed in with, and tells how many those were.
+pub fn prune(db: &Connection, created_before: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM oauth_clients WHERE created_at < ?
+            AND NOT EXISTS (SELECT 1 FROM refresh_tokens
+                WHERE refresh_tokens.client_id=oauth_clients.id)
+            AND NOT EXISTS (SELECT 1 FROM authorization_codes
+                WHERE authorization_codes.client_id=oauth_clients.id)",
+        [created_before],
+    )
+}

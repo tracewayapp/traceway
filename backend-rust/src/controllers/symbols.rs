@@ -14,7 +14,6 @@ use axum::{
     routing::post,
 };
 use regex::Regex;
-use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use crate::symbols::{
@@ -31,6 +30,7 @@ use crate::{
         extract::{bearer, text},
     },
     monitoring,
+    repositories::transactional::projects,
     scope::blocking,
     storage,
 };
@@ -127,14 +127,8 @@ async fn project(app: &Arc<App>, headers: &HeaderMap) -> Result<String> {
     }
     let app = app.clone();
     blocking(move || {
-        app.read()?
-            .query_row(
-                "SELECT id FROM projects WHERE source_map_token=?",
-                [token],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or(err(401, ""))
+        let db = app.read()?;
+        projects::by_source_map_token(&db, &token)?.ok_or(err(401, ""))
     })
     .await?
 }

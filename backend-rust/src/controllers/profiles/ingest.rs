@@ -6,8 +6,8 @@ use axum::response::Response;
 use chrono::Utc;
 use uuid::Uuid;
 
-use super::{Labels, archives, project};
-use crate::profiling::{batch::Batch, otlp, parse};
+use super::{Labels, project};
+use crate::profiling::{archives, batch::Batch, otlp, parse};
 use crate::{
     app::App,
     controllers::otel::{Received, Signal, accepted},

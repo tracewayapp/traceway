@@ -98,3 +98,12 @@ pub fn decide(db: &Connection, id: &str, decision: &Decision, at: &str) -> Resul
     )?;
     Ok(decided == 1)
 }
+
+/// Deletes the plans that were decided on, or proposed, before a time, and tells how many those were.
+pub fn prune(db: &Connection, decided_before: &str, created_before: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM setup_plans WHERE (status <> 'pending' AND decided_at < ?)
+            OR (status = 'pending' AND created_at < ?)",
+        params![decided_before, created_before],
+    )
+}

@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::unwind::{self, Reset};
+use crate::db::reset::{self, Reset};
 
 #[cfg(not(feature = "pgch"))]
 use super::sql;
@@ -44,10 +44,10 @@ impl Pool {
         #[cfg(not(feature = "pgch"))]
         sql::namespace(self.name);
         if !taken(connection) {
-            return Ok(unwind::connection(connection));
+            return Ok(reset::connection(connection));
         }
         let started = Instant::now();
-        let guard = unwind::connection(connection);
+        let guard = reset::connection(connection);
         self.waits.fetch_add(1, Ordering::Relaxed);
         self.waited_ns
             .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);

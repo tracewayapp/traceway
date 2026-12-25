@@ -6,6 +6,7 @@ mod insert;
 mod sql;
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 mod sqlite;
+pub mod value;
 
 use chrono::{DateTime, Utc};
 

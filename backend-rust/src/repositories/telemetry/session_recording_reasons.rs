@@ -89,3 +89,11 @@ pub fn attach(db: &telemetry::Connection, project: &str, sessions: &mut [Session
     }
     Ok(())
 }
+
+/// Deletes the reasons from before a time, in milliseconds, and tells how many those were.
+pub fn prune(db: &telemetry::Connection, before: i64) -> telemetry::Result<usize> {
+    db.execute(
+        "DELETE FROM session_recording_reasons WHERE fired_at < ?",
+        [before],
+    )
+}

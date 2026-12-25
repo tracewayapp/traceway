@@ -8,7 +8,7 @@ use std::{
 };
 
 use super::{HOUR, days, every};
-use crate::{app::App, controllers::profiles, monitoring, storage};
+use crate::{app::App, monitoring, profiling, storage};
 
 /// A directory below `STORAGE_PATH`, and the variable for how long its files are kept.
 struct Kind {
@@ -43,7 +43,7 @@ pub fn start(app: &Arc<App>) {
         return;
     };
     let mut kinds = vec![RECORDINGS, SYNTHETICS];
-    if profiles::archives() {
+    if profiling::archives() {
         kinds.push(PROFILES);
     }
     let cleanups: Vec<_> = kinds

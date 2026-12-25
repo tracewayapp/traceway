@@ -4,7 +4,6 @@
 mod convert;
 mod day;
 mod identity;
-mod legacy;
 mod pass;
 
 use std::{env, sync::Arc, thread, time::Duration};

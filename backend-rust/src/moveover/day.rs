@@ -7,21 +7,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, ensure};
+use anyhow::ensure;
 use chrono::{DateTime, DurationRound, NaiveDate, NaiveTime, TimeDelta, Utc};
 use uuid::Uuid;
 
 use super::{
-    convert::{Converted, Entity, Owners, Span, convert},
+    convert::{Converted, Owners, Span, convert},
     identity::nanoseconds,
-    legacy::{Legacy, LegacyKind, Sql, Table, alias, as_text, parse_time, selected, text, uuid},
     log,
     pass::{State, save},
 };
 use crate::{
     app::App,
-    db::telemetry::{self, Inserts, Row, params_from_iter},
-    time::stamp,
+    db::telemetry::{self, Connection, Inserts},
+    repositories::telemetry::legacy_traces::{
+        self, Between, Entity, Legacy, LegacyKind, Page, Table,
+    },
 };
 
 const REPORT_EVERY: Duration = Duration::from_secs(10);
@@ -75,8 +76,8 @@ impl Slice {
         }
     }
 
-    fn args(self) -> [Sql; 2] {
-        [text(stamp(self.from)), text(stamp(self.to))]
+    fn between(self) -> Between {
+        [self.from, self.to]
     }
 }
 
@@ -128,17 +129,19 @@ impl Mover<'_> {
     /// The rows of a slice, or nothing when they do not fit into a page. They have no order, so rows
     /// of a full page could be any.
     fn fitting(&self, slice: Slice) -> anyhow::Result<Option<Vec<Legacy>>> {
-        let rows = self.rows_of(slice, &format!("LIMIT {}", self.page))?;
+        let rows = self.rows_of(slice, &Page::First(self.page))?;
         Ok((rows.len() < self.page).then_some(rows))
     }
 
     /// Moves a second page by page.
     fn move_pages(&self, slice: Slice, progress: &Progress) -> anyhow::Result<usize> {
-        let order = self.table.total_order();
         let mut moved = 0;
         loop {
             self.check_stop()?;
-            let page = format!("ORDER BY {order} LIMIT {} OFFSET {moved}", self.page);
+            let page = Page::Ordered {
+                size: self.page,
+                offset: moved,
+            };
             let rows = self.rows_of(slice, &page)?;
             let count = rows.len();
             self.move_rows(rows, slice)?;
@@ -150,51 +153,21 @@ impl Mover<'_> {
         }
     }
 
-    fn rows_of(&self, slice: Slice, page: &str) -> anyhow::Result<Vec<Legacy>> {
-        let sql = format!(
-            "SELECT {} FROM {} WHERE recorded_at>=? AND recorded_at<? {page}",
-            self.table.selection(),
-            self.table.name()
-        );
-        self.read(&sql, slice.args().into(), |row| {
-            Legacy::read(self.table, row)
-        })
-    }
-
-    fn read<T>(
-        &self,
-        sql: &str,
-        args: Vec<Sql>,
-        read: impl Fn(&Row) -> telemetry::Result<T>,
-    ) -> anyhow::Result<Vec<T>> {
+    fn rows_of(&self, slice: Slice, page: &Page) -> anyhow::Result<Vec<Legacy>> {
         let db = self.app.view(None)?;
-        let rows = || -> telemetry::Result<Vec<T>> {
-            let mut statement = db.prepare(sql)?;
-            let mut rows = statement.query(params_from_iter(args))?;
-            let mut found = vec![];
-            while let Some(row) = rows.next()? {
-                found.push(read(row)?);
-            }
-            Ok(found)
-        };
-        rows().with_context(|| format!("reading {sql}"))
+        legacy_traces::list(&db, self.table, slice.between(), page)
     }
 
-    /// `read`, for rows that are looked up by many ids. The statement gets the placeholders of a chunk
-    /// of them, and takes them before the other arguments.
+    /// Reads what belongs to many ids, a chunk of them at a time.
     fn look_up<T>(
         &self,
         ids: &[String],
-        args: &[Sql],
-        sql: impl Fn(&str) -> String,
-        read: impl Fn(&Row) -> telemetry::Result<T>,
+        read: impl Fn(&Connection, &[String]) -> anyhow::Result<Vec<T>>,
     ) -> anyhow::Result<Vec<T>> {
         let mut found = vec![];
         for chunk in ids.chunks(CHUNK) {
-            let sql = sql(&vec!["?"; chunk.len()].join(","));
-            let ids = chunk.iter().map(|id| text(id.as_str()));
-            let args = ids.chain(args.iter().cloned()).collect();
-            found.extend(self.read(&sql, args, &read)?);
+            let db = self.app.view(None)?;
+            found.extend(read(&db, chunk)?);
         }
         Ok(found)
     }
@@ -226,18 +199,12 @@ impl Mover<'_> {
             .map(|id| id.to_string())
             .collect();
         let ids: Vec<_> = ids.into_iter().collect();
-        let args = slice.widened(DAY).args();
+        let between = slice.widened(DAY).between();
         let mut owners = Owners::default();
         for table in Table::RUNS {
-            let sql = |ids: &str| {
-                format!(
-                    "SELECT {} FROM {} WHERE {} IN ({ids}) AND recorded_at>=? AND recorded_at<?",
-                    table.selection(),
-                    table.name(),
-                    as_text("id")
-                )
-            };
-            for run in self.look_up(&ids, &args, sql, |row| Legacy::read(table, row))? {
+            let runs =
+                self.look_up(&ids, |db, ids| legacy_traces::find(db, table, ids, between))?;
+            for run in runs {
                 owners.add(table, run);
             }
         }
@@ -278,27 +245,15 @@ impl Mover<'_> {
             .iter()
             .map(|entity| entity.id.to_string())
             .collect();
-        let sql = |ids: &str| {
-            format!(
-                "SELECT {},{},trace_id,span_id,{} FROM {} WHERE {} IN ({ids}) AND recorded_at>=? AND recorded_at<?",
-                selected("project_id", as_text),
-                selected("id", as_text),
-                selected("recorded_at", as_text),
-                self.table.successor(),
-                as_text("id")
-            )
-        };
-        let moved = self.look_up(&ids, &slice.rounded_out().args(), sql, |row| {
-            let at = parse_time(&aliased(row, "recorded_at")?).unwrap_or_default();
-            Ok((
-                uuid(&aliased(row, "project_id")?),
-                uuid(&aliased(row, "id")?),
-                row.get("trace_id")?,
-                row.get("span_id")?,
-                stored_time(self.table, at),
-            ))
+        let between = slice.rounded_out().between();
+        let moved = self.look_up(&ids, |db, ids| {
+            legacy_traces::moved(db, self.table, ids, between)
         })?;
-        Ok(moved.into_iter().collect())
+        let moved = moved.into_iter().map(|row| {
+            let at = stored_time(self.table, row.at);
+            (row.project, row.id, row.trace, row.span, at)
+        });
+        Ok(moved.collect())
     }
 
     fn moved_spans(&self, spans: &[&Span]) -> anyhow::Result<HashSet<SpanKey>> {
@@ -307,18 +262,9 @@ impl Mover<'_> {
         };
         let traces: HashSet<_> = spans.iter().map(|span| span.trace.clone()).collect();
         let traces: Vec<_> = traces.into_iter().collect();
-        let sql = |traces: &str| {
-            format!(
-                "SELECT {},trace_id,span_id FROM spans_v2 WHERE trace_id IN ({traces}) AND recorded_at>=? AND recorded_at<?",
-                selected("project_id", as_text)
-            )
-        };
-        let moved = self.look_up(&traces, &slice.rounded_out().args(), sql, |row| {
-            Ok((
-                uuid(&aliased(row, "project_id")?),
-                row.get("trace_id")?,
-                row.get("span_id")?,
-            ))
+        let between = slice.rounded_out().between();
+        let moved = self.look_up(&traces, |db, traces| {
+            legacy_traces::moved_spans(db, traces, between)
         })?;
         Ok(moved.into_iter().collect())
     }
@@ -337,16 +283,9 @@ impl Mover<'_> {
         }
         inserts.finish()?;
         // An entity that is stored stands for its span too when the day is resumed.
-        #[cfg(feature = "pgch")]
-        transaction.commit_in_order(&["spans_v2"])?;
-        #[cfg(not(feature = "pgch"))]
-        transaction.commit()?;
+        telemetry::commit_in_order(transaction, &["spans_v2"])?;
         Ok(())
     }
-}
-
-fn aliased(row: &Row, column: &str) -> telemetry::Result<String> {
-    row.get(alias(column).as_str())
 }
 
 fn span_key(span: &Span) -> SpanKey {
@@ -365,11 +304,7 @@ fn span_of(mut times: impl Iterator<Item = DateTime<Utc>>) -> Option<Slice> {
 
 /// A time in nanoseconds, as exact as the V2 table of `table` keeps it.
 fn stored_time(table: Table, time: DateTime<Utc>) -> i64 {
-    let precision = match table {
-        Table::AiTraces if cfg!(feature = "pgch") => 1_000_000,
-        _ if cfg!(any(feature = "pgch", feature = "duckdb")) => 1_000,
-        _ => 1,
-    };
+    let precision = table.precision();
     let time = nanoseconds(time);
     time - time.rem_euclid(precision)
 }

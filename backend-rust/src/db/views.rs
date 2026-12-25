@@ -12,12 +12,13 @@ use std::{
 use crate::{
     db::{
         pool::{Leased, Pool, Session},
+        reset::Reset,
         telemetry,
     },
     error::{Result, internal},
     monitoring,
     scope::Scope,
-    unwind::{Lock, Reset},
+    unwind::Lock,
 };
 
 /// How many pages read at once.

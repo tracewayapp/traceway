@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use super::legacy::Attributes;
+use crate::repositories::telemetry::legacy_traces::Attributes;
 
 /// Attributes with which the old ingest kept the ids of a span from OpenTelemetry.
 const KEPT_IDS: &str = "traceway.otel.";

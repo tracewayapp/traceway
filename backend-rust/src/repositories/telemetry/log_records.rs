@@ -59,3 +59,11 @@ impl<'a> Writer<'a> {
         self.0.finish()
     }
 }
+
+/// Deletes the oldest records past the newest `rows`, and tells how many those were. Those of one
+/// instant stay together.
+pub fn cap(db: &Connection, rows: i64) -> Result<usize> {
+    const SQL: &str = "DELETE FROM log_records WHERE timestamp <
+        (SELECT timestamp FROM log_records ORDER BY timestamp DESC LIMIT 1 OFFSET ?)";
+    db.execute(SQL, [rows - 1])
+}

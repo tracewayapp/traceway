@@ -85,3 +85,11 @@ pub fn insert(db: &Connection, id: &str, new: &NewEvent, at: &str) -> Result<()>
     )?;
     Ok(())
 }
+
+/// Deletes what was written before a time, and tells how much that was.
+pub fn prune(db: &Connection, before: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM agent_write_events WHERE created_at < ?",
+        [before],
+    )
+}

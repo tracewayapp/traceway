@@ -60,3 +60,8 @@ pub fn replace(db: &Connection, new: &NewSetupToken, at: &str) -> Result<()> {
     )?;
     Ok(())
 }
+
+/// Deletes what expired before a time, and tells how much that was.
+pub fn prune(db: &Connection, before: &str) -> Result<usize> {
+    db.execute("DELETE FROM setup_tokens WHERE expires_at < ?", [before])
+}

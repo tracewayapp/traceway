@@ -118,3 +118,13 @@ pub fn revoke_family_of(db: &Db, hash: &str) -> Result<()> {
     )?;
     Ok(())
 }
+
+/// Deletes what no longer works, and tells how much that was. A used one is kept for a while, to
+/// notice when it is used again.
+pub fn prune(db: &Db, at: &str, used_before: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM refresh_tokens
+        WHERE revoked=true OR expires_at < ? OR (used=true AND used_at < ?)",
+        params![at, used_before],
+    )
+}

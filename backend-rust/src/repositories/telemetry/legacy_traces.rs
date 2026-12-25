@@ -2,45 +2,21 @@
 
 use std::collections::BTreeMap;
 
+use anyhow::Context;
 use chrono::{DateTime, NaiveDateTime, Utc};
-#[cfg(feature = "duckdb")]
-use duckdb::types::Value;
-#[cfg(not(feature = "duckdb"))]
-use rusqlite::types::Value;
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::db::telemetry::{self, Row};
+use super::store::legacy_traces::{AI_TRACES_PRECISION, PRECISION, comparable};
+use crate::{
+    db::telemetry::{
+        self, Connection, Inserts, Row, ToSql, as_text, params_from_iter,
+        value::{Sql, integer, real, text},
+    },
+    time::stamp,
+};
 
 pub type Attributes = BTreeMap<String, String>;
-pub type Sql = Value;
-
-pub fn text(text: impl Into<String>) -> Sql {
-    Sql::Text(text.into())
-}
-
-pub fn integer(number: i64) -> Sql {
-    #[cfg(feature = "duckdb")]
-    return Sql::BigInt(number);
-    #[cfg(not(feature = "duckdb"))]
-    Sql::Integer(number)
-}
-
-pub fn as_integer(value: &Sql) -> Option<i64> {
-    match value {
-        #[cfg(feature = "duckdb")]
-        Sql::BigInt(number) => Some(*number),
-        #[cfg(not(feature = "duckdb"))]
-        Sql::Integer(number) => Some(*number),
-        _ => None,
-    }
-}
-
-fn real(number: f64) -> Sql {
-    #[cfg(feature = "duckdb")]
-    return Sql::Double(number);
-    #[cfg(not(feature = "duckdb"))]
-    Sql::Real(number)
-}
 
 /// A table of the old layout.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -85,7 +61,7 @@ impl Table {
     }
 
     /// The table that replaced it.
-    pub fn successor(self) -> &'static str {
+    fn successor(self) -> &'static str {
         match self {
             Self::Endpoints => "endpoints_v2",
             Self::Tasks => "tasks_v2",
@@ -191,7 +167,7 @@ impl Table {
     }
 
     /// What `Legacy::read` needs of a row.
-    pub fn selection(self) -> String {
+    fn selection(self) -> String {
         let mut columns = vec![
             selected("id", as_text),
             selected("project_id", as_text),
@@ -208,7 +184,7 @@ impl Table {
 
     /// An order in which no two rows tie unless they are the same: the history does not change, so
     /// pages of it are repeatable.
-    pub fn total_order(self) -> String {
+    fn total_order(self) -> String {
         let columns = match self {
             Self::Endpoints => {
                 "id, project_id, endpoint, duration, recorded_at, status_code, body_size, client_ip, attributes, app_version, server_name, distributed_trace_id, span_id, is_stream, is_root"
@@ -226,23 +202,15 @@ impl Table {
                 "project_id, id, trace_id, parent_span_id, name, start_time, duration, recorded_at, attributes"
             }
         };
-        if cfg!(feature = "pgch") {
-            // It cannot compare maps.
-            format!("toJSONString(tuple({columns}))")
-        } else {
-            columns.into()
-        }
+        comparable(columns)
     }
-}
 
-/// A UUID or a time as the text every store writes for it.
-pub fn as_text(expression: &str) -> String {
-    if cfg!(feature = "pgch") {
-        format!("toString({expression})")
-    } else if cfg!(feature = "duckdb") {
-        format!("CAST({expression} AS VARCHAR)")
-    } else {
-        expression.into()
+    /// How exact its successor keeps a time, in nanoseconds.
+    pub fn precision(self) -> i64 {
+        match self {
+            Self::AiTraces => AI_TRACES_PRECISION,
+            _ => PRECISION,
+        }
     }
 }
 
@@ -252,11 +220,11 @@ fn or_empty(column: &str) -> String {
 
 /// An expression over a column, under a name of its own: ClickHouse would take the name of the column
 /// for the expression in the rest of the statement.
-pub fn selected(column: &str, expression: impl Fn(&str) -> String) -> String {
+fn selected(column: &str, expression: impl Fn(&str) -> String) -> String {
     format!("{} AS {}", expression(column), alias(column))
 }
 
-pub fn alias(column: &str) -> String {
+fn alias(column: &str) -> String {
     format!("{column}_t")
 }
 
@@ -294,7 +262,7 @@ pub enum LegacyKind {
 }
 
 impl Legacy {
-    pub fn read(table: Table, row: &Row) -> telemetry::Result<Self> {
+    fn read(table: Table, row: &Row) -> telemetry::Result<Self> {
         let string = |column: &str| -> telemetry::Result<String> {
             Ok(row.get::<_, Option<String>>(column)?.unwrap_or_default())
         };
@@ -354,13 +322,222 @@ impl Legacy {
     }
 }
 
+/// A stretch of time, without its end.
+pub type Between = [DateTime<Utc>; 2];
+
+fn args(between: Between) -> [Sql; 2] {
+    between.map(|time| text(stamp(time)))
+}
+
+/// Which rows of a stretch of time are read.
+pub enum Page {
+    /// Any, but not more than this.
+    First(usize),
+    /// Those of a page, in an order that is the same every time.
+    Ordered { size: usize, offset: usize },
+}
+
+/// The rows of an old table.
+pub fn list(
+    db: &Connection,
+    table: Table,
+    between: Between,
+    page: &Page,
+) -> anyhow::Result<Vec<Legacy>> {
+    let page = match page {
+        Page::First(size) => format!("LIMIT {size}"),
+        Page::Ordered { size, offset } => {
+            let order = table.total_order();
+            format!("ORDER BY {order} LIMIT {size} OFFSET {offset}")
+        }
+    };
+    let sql = format!(
+        "SELECT {} FROM {} WHERE recorded_at>=? AND recorded_at<? {page}",
+        table.selection(),
+        table.name()
+    );
+    read(db, &sql, args(between).into(), |row| {
+        Legacy::read(table, row)
+    })
+}
+
+/// The rows of an old table with one of these ids.
+pub fn find(
+    db: &Connection,
+    table: Table,
+    ids: &[String],
+    between: Between,
+) -> anyhow::Result<Vec<Legacy>> {
+    let sql = format!(
+        "SELECT {} FROM {} WHERE {} IN ({}) AND recorded_at>=? AND recorded_at<?",
+        table.selection(),
+        table.name(),
+        as_text("id"),
+        placeholders(ids)
+    );
+    look_up(db, &sql, ids, between, |row| Legacy::read(table, row))
+}
+
+/// The first and the last time in an old table, if it has rows.
+pub fn bounds(
+    db: &Connection,
+    table: Table,
+) -> telemetry::Result<Option<(DateTime<Utc>, DateTime<Utc>)>> {
+    let sql = format!(
+        "SELECT count(*), {}, {} FROM {}",
+        as_text("min(recorded_at)"),
+        as_text("max(recorded_at)"),
+        table.name()
+    );
+    let (count, first, last): (i64, Option<String>, Option<String>) =
+        db.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    let time = |time: Option<String>| time.as_deref().and_then(parse_time);
+    Ok(time(first).zip(time(last)).filter(|_| count > 0))
+}
+
+/// A row of any V2 table but the one for spans.
+pub struct Entity {
+    pub table: Table,
+    pub id: Uuid,
+    pub project: Uuid,
+    pub trace: String,
+    pub span: String,
+    pub at: DateTime<Utc>,
+    pub attributes: Attributes,
+    /// The columns that only its table has.
+    pub own: Vec<(&'static str, Sql)>,
+}
+
+impl Entity {
+    pub fn insert(&self, rows: &Inserts) -> telemetry::Result<()> {
+        let mut columns = vec![
+            "id",
+            "project_id",
+            "trace_id",
+            "span_id",
+            "recorded_at",
+            "attributes",
+        ];
+        let common = [
+            text(self.id.to_string()),
+            text(self.project.to_string()),
+            text(self.trace.clone()),
+            text(self.span.clone()),
+            text(stamp(self.at)),
+            text(json!(self.attributes).to_string()),
+        ];
+        columns.extend(self.own.iter().map(|(column, _)| *column));
+        let own = self.own.iter().map(|(_, value)| value);
+        let row: Vec<_> = common
+            .iter()
+            .chain(own)
+            .map(|value| value as &dyn ToSql)
+            .collect();
+        rows.add(self.table.successor(), &columns.join(","), &row)
+    }
+}
+
+/// What tells a row that was moved apart.
+pub struct Moved {
+    pub project: Uuid,
+    pub id: Uuid,
+    pub trace: String,
+    pub span: String,
+    pub at: DateTime<Utc>,
+}
+
+/// The rows with one of these ids in the table that replaced an old one.
+pub fn moved(
+    db: &Connection,
+    table: Table,
+    ids: &[String],
+    between: Between,
+) -> anyhow::Result<Vec<Moved>> {
+    let sql = format!(
+        "SELECT {},{},trace_id,span_id,{} FROM {} WHERE {} IN ({}) AND recorded_at>=? AND recorded_at<?",
+        selected("project_id", as_text),
+        selected("id", as_text),
+        selected("recorded_at", as_text),
+        table.successor(),
+        as_text("id"),
+        placeholders(ids)
+    );
+    look_up(db, &sql, ids, between, |row| {
+        Ok(Moved {
+            at: parse_time(&aliased(row, "recorded_at")?).unwrap_or_default(),
+            project: uuid(&aliased(row, "project_id")?),
+            id: uuid(&aliased(row, "id")?),
+            trace: row.get("trace_id")?,
+            span: row.get("span_id")?,
+        })
+    })
+}
+
+/// The project, the trace and the id of every V2 span in one of these traces.
+pub fn moved_spans(
+    db: &Connection,
+    traces: &[String],
+    between: Between,
+) -> anyhow::Result<Vec<(Uuid, String, String)>> {
+    let sql = format!(
+        "SELECT {},trace_id,span_id FROM spans_v2 WHERE trace_id IN ({}) AND recorded_at>=? AND recorded_at<?",
+        selected("project_id", as_text),
+        placeholders(traces)
+    );
+    look_up(db, &sql, traces, between, |row| {
+        Ok((
+            uuid(&aliased(row, "project_id")?),
+            row.get("trace_id")?,
+            row.get("span_id")?,
+        ))
+    })
+}
+
+fn placeholders(ids: &[String]) -> String {
+    vec!["?"; ids.len()].join(",")
+}
+
+/// `read`, for a statement that takes the ids before the time.
+fn look_up<T>(
+    db: &Connection,
+    sql: &str,
+    ids: &[String],
+    between: Between,
+    read_row: impl Fn(&Row) -> telemetry::Result<T>,
+) -> anyhow::Result<Vec<T>> {
+    let ids = ids.iter().map(|id| text(id.as_str()));
+    read(db, sql, ids.chain(args(between)).collect(), read_row)
+}
+
+fn read<T>(
+    db: &Connection,
+    sql: &str,
+    args: Vec<Sql>,
+    read: impl Fn(&Row) -> telemetry::Result<T>,
+) -> anyhow::Result<Vec<T>> {
+    let rows = || -> telemetry::Result<Vec<T>> {
+        let mut statement = db.prepare(sql)?;
+        let mut rows = statement.query(params_from_iter(args))?;
+        let mut found = vec![];
+        while let Some(row) = rows.next()? {
+            found.push(read(row)?);
+        }
+        Ok(found)
+    };
+    rows().with_context(|| format!("reading {sql}"))
+}
+
+fn aliased(row: &Row, column: &str) -> telemetry::Result<String> {
+    row.get(alias(column).as_str())
+}
+
 /// The nil one for anything that is no UUID.
-pub fn uuid(id: &str) -> Uuid {
+fn uuid(id: &str) -> Uuid {
     Uuid::parse_str(id).unwrap_or_default()
 }
 
 /// A time as any of the stores writes it.
-pub fn parse_time(time: &str) -> Option<DateTime<Utc>> {
+fn parse_time(time: &str) -> Option<DateTime<Utc>> {
     let time = time.trim().trim_end_matches(" +0000 UTC");
     if let Ok(time) = DateTime::parse_from_rfc3339(time) {
         return Some(time.with_timezone(&Utc));

@@ -3,10 +3,11 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
+use uuid::Uuid;
 
 use super::sessions::{days_around, placeholders};
 use crate::{
-    db::telemetry,
+    db::telemetry::{self, Inserter, params},
     error::Result,
     models::session::{Activity, Segment, Session},
 };
@@ -94,4 +95,47 @@ pub fn of_exception(
         [project, exception],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
+}
+
+/// A segment to store.
+pub struct NewSegment<'a> {
+    pub project: &'a str,
+    pub exception: Uuid,
+    /// Of its file.
+    pub key: &'a str,
+    pub recorded: &'a str,
+    pub session: Option<&'a str>,
+    pub index: i32,
+    pub end: Option<&'a str>,
+}
+
+/// Inserts many segments.
+pub struct Writer<'a>(Inserter<'a>);
+
+impl<'a> Writer<'a> {
+    pub fn new(db: &'a telemetry::Connection) -> Self {
+        Self(Inserter::new(
+            db,
+            "session_recordings",
+            "id,project_id,exception_id,file_path,recorded_at,session_id,segment_index,ended_at",
+        ))
+    }
+
+    pub fn add(&mut self, new: &NewSegment) -> telemetry::Result<()> {
+        self.0.add(params![
+            Uuid::new_v4().to_string(),
+            new.project,
+            new.exception.to_string(),
+            new.key,
+            new.recorded,
+            new.session,
+            new.index,
+            new.end
+        ])
+    }
+
+    /// Before the transaction commits.
+    pub fn finish(self) -> telemetry::Result<()> {
+        self.0.finish()
+    }
 }

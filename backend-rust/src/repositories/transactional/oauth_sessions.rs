@@ -26,3 +26,8 @@ pub fn take(db: &Connection, id: &str, at: &str) -> Result<Option<Value>> {
     )
     .optional()
 }
+
+/// Deletes what expired before a time, and tells how much that was.
+pub fn prune(db: &Connection, before: &str) -> Result<usize> {
+    db.execute("DELETE FROM oauth_sessions WHERE expires_at < ?", [before])
+}

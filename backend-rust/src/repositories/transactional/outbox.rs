@@ -118,3 +118,13 @@ pub fn alerts(db: &Connection) -> Result<Vec<(i64, String)>> {
     .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
     .collect()
 }
+
+/// Deletes what was settled, or failed, before a time, and tells how much that was.
+pub fn prune(db: &Connection, settled_before: &str, failed_before: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM notification_outbox
+        WHERE (status IN ('sent','cancelled') AND created_at < ?)
+            OR (status='failed' AND created_at < ?)",
+        params![settled_before, failed_before],
+    )
+}

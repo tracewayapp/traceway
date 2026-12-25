@@ -12,7 +12,7 @@ use std::{
 use anyhow::Context;
 
 use super::{Connection, params};
-use crate::{DUCKDB_TELEMETRY, Error, monitoring, unwind};
+use crate::{DUCKDB_TELEMETRY, Error, db::reset, monitoring};
 
 impl From<duckdb::Error> for Error {
     fn from(error: duckdb::Error) -> Self {
@@ -53,7 +53,7 @@ pub fn reader(
     _: &str,
 ) -> anyhow::Result<impl Fn() -> anyhow::Result<Connection> + Send + Sync + 'static> {
     let db = Mutex::new(db.try_clone()?);
-    Ok(move || Ok(unwind::connection(&db).try_clone()?))
+    Ok(move || Ok(reset::connection(&db).try_clone()?))
 }
 
 pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
@@ -101,6 +101,6 @@ impl Writers {
 
     pub fn acquire(&self) -> MutexGuard<'_, Connection> {
         let next = self.next.fetch_add(1, Ordering::Relaxed);
-        unwind::connection(&self.connections[next % self.connections.len()])
+        reset::connection(&self.connections[next % self.connections.len()])
     }
 }

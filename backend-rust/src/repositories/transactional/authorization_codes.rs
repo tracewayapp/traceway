@@ -62,3 +62,11 @@ pub fn take(db: &Connection, hash: &str) -> Result<Option<Approved>> {
     )
     .optional()
 }
+
+/// Deletes what expired before a time, and tells how much that was.
+pub fn prune(db: &Connection, before: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM authorization_codes WHERE expires_at < ?",
+        [before],
+    )
+}

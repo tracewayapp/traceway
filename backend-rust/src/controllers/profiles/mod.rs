@@ -15,7 +15,6 @@ pub use ingest::ingest;
 
 use crate::{
     app::App,
-    config,
     error::Result,
     middleware::endpoint::{Role::Project, allow},
 };
@@ -60,11 +59,6 @@ pub fn routes() -> Router<Arc<App>> {
             "/api/profiles/series/breakdown",
             post(allow(Project, crate::profiling::series::breakdown).agents_read()),
         )
-}
-
-/// Whether the original upload of a pprof profile is kept beside its rows.
-pub fn archives() -> bool {
-    config::flag("PROFILE_ARCHIVE_RAW").unwrap_or_default()
 }
 
 /// The name of a project, and the labels its profiles keep.

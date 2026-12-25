@@ -3,16 +3,18 @@
 
 mod accounts;
 mod disk;
-#[cfg(not(feature = "pgch"))]
 mod histograms;
-#[cfg(not(feature = "pgch"))]
+mod metric_rollup_repair;
 mod telemetry;
 
 use std::{sync::Arc, thread, time::Duration};
 
-#[cfg(feature = "pgch")]
-use crate::db::remote::repair;
-use crate::{app::App, config, unwind::tick};
+use crate::{
+    app::App,
+    config,
+    repositories::telemetry::{expiry, metric_rollup_repair as repair},
+    unwind::tick,
+};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -20,21 +22,21 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const DEFAULT_DAYS: u32 = 30;
 
 pub fn start(app: &Arc<App>) {
-    #[cfg(not(feature = "pgch"))]
-    telemetry::start(app);
+    if !expiry::IN_STORE {
+        telemetry::start(app);
+    }
     disk::start(app);
     accounts::start(app);
-    #[cfg(feature = "pgch")]
-    if config::flag("METRIC_ROLLUP_REPAIR") == Some(true) {
-        repair::start(app);
+    if repair::HAS_ROLLUPS && config::flag("METRIC_ROLLUP_REPAIR") == Some(true) {
+        metric_rollup_repair::start(app);
     }
 }
 
 /// For how many days this server keeps telemetry. ClickHouse decides that itself, by table.
 pub fn history_days() -> Option<u32> {
-    #[cfg(feature = "pgch")]
-    return None;
-    #[cfg(not(feature = "pgch"))]
+    if expiry::IN_STORE {
+        return None;
+    }
     telemetry::days().0
 }
 

@@ -14,14 +14,16 @@ use std::{
 
 use anyhow::{Context, ensure};
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
-use rusqlite::params;
 
-use super::{
-    day::Mover,
-    legacy::{Table, as_text, parse_time},
-    log,
+use super::{day::Mover, log};
+use crate::{
+    app::App,
+    repositories::{
+        telemetry::legacy_traces::{self, Table},
+        transactional::move_over::{self, Progress},
+    },
+    unwind::Lock,
 };
-use crate::{app::App, unwind::Lock};
 
 pub struct Limits {
     pub oldest: Option<NaiveDate>,
@@ -175,35 +177,25 @@ pub fn save(
     state: State,
     rows: usize,
 ) -> anyhow::Result<()> {
-    app.db()?
-        .execute(
-            "INSERT INTO v2_move_over_days (source_table, day, state, moved_rows, updated_at) VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT (source_table, day) DO UPDATE SET state = excluded.state, moved_rows = excluded.moved_rows, updated_at = excluded.updated_at",
-            params![
-                table.name(),
-                day.to_string(),
-                state.name(),
-                rows as i64,
-                Utc::now().to_rfc3339_opts(SecondsFormat::AutoSi, true)
-            ],
-        )
-        .context("saving the progress")?;
-    Ok(())
+    let db = app.db()?;
+    let new = Progress {
+        table: table.name().into(),
+        day: day.to_string(),
+        state: state.name().into(),
+    };
+    let at = Utc::now().to_rfc3339_opts(SecondsFormat::AutoSi, true);
+    move_over::save(&db, &new, rows as i64, &at).context("saving the progress")
 }
 
 fn states(app: &App) -> anyhow::Result<HashMap<(String, NaiveDate), State>> {
-    let db = app.db()?;
-    let mut statement = db.prepare("SELECT source_table, day, state FROM v2_move_over_days")?;
-    let mut rows = statement.query([])?;
     let mut states = HashMap::new();
-    while let Some(row) = rows.next()? {
-        let day: String = row.get(1)?;
-        let state = match row.get::<_, String>(2)?.as_str() {
+    for Progress { table, day, state } in move_over::list(&*app.db()?)? {
+        let state = match state.as_str() {
             "done" => State::Done,
             "started" => State::Started,
             _ => continue,
         };
-        states.insert((row.get(0)?, day.parse()?), state);
+        states.insert((table, day.parse()?), state);
     }
     Ok(states)
 }
@@ -220,17 +212,8 @@ fn ranges(app: &App) -> anyhow::Result<HashMap<Table, Range>> {
 }
 
 fn range(app: &App, table: Table) -> anyhow::Result<Option<Range>> {
-    let sql = format!(
-        "SELECT count(*), {}, {} FROM {}",
-        as_text("min(recorded_at)"),
-        as_text("max(recorded_at)"),
-        table.name()
-    );
-    let (count, first, last): (i64, Option<String>, Option<String>) =
-        app.view(None)?
-            .query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-    let day = |time: Option<String>| time.as_deref().and_then(parse_time).map(day_of);
-    Ok(day(first).zip(day(last)).filter(|_| count > 0))
+    let bounds = legacy_traces::bounds(&*app.view(None)?, table)?;
+    Ok(bounds.map(|(first, last)| (day_of(first), day_of(last))))
 }
 
 fn day_of(time: DateTime<Utc>) -> NaiveDate {

@@ -96,3 +96,11 @@ pub fn set_last_used(db: &Connection, id: &str, at: &str) -> Result<()> {
     )?;
     Ok(())
 }
+
+/// Deletes what no longer works, and tells how much that was.
+pub fn prune(db: &Connection, at: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM personal_access_tokens WHERE revoked=true OR expires_at < ?",
+        [at],
+    )
+}

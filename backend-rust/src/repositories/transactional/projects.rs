@@ -406,3 +406,13 @@ pub fn flagged_languages_and_terms(db: &Connection, id: &str) -> Result<(Value, 
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
 }
+
+/// The project whose builds upload source maps with this token.
+pub fn by_source_map_token(db: &Connection, token: &str) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT id FROM projects WHERE source_map_token=?",
+        [token],
+        |row| row.get(0),
+    )
+    .optional()
+}

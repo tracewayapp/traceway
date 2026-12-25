@@ -13,6 +13,7 @@ pub mod escalation_policies;
 pub mod incident_updates;
 pub mod invitations;
 pub mod metric_registry;
+pub mod move_over;
 pub mod named;
 pub mod notification_channels;
 pub mod notification_rule_firings;

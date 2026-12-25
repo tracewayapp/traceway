@@ -104,3 +104,14 @@ pub fn quantile(column: &str, q: f64) -> String {
         "0".into()
     }
 }
+
+/// A UUID or a time as the text every store writes for it.
+pub fn as_text(expression: &str) -> String {
+    if cfg!(feature = "pgch") {
+        format!("toString({expression})")
+    } else if cfg!(feature = "duckdb") {
+        format!("CAST({expression} AS VARCHAR)")
+    } else {
+        expression.into()
+    }
+}

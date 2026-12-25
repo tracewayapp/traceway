@@ -15,7 +15,7 @@ use super::{
     sql::{self, Database, begin, end_transaction, record},
     wire::now,
 };
-use crate::unwind::Reset;
+use crate::db::reset::Reset;
 
 static DATABASE: Database = Database {
     system: "duckdb",

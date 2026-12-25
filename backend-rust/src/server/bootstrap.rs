@@ -11,13 +11,13 @@ use serde::Deserialize;
 use crate::{
     Connection,
     app::App,
+    db::reset,
     ext,
     models::{organization::OrgRole, project::Framework},
     monitoring,
     repositories::transactional::{organizations, projects, users},
     services::{self, password},
     time::{now, stamp},
-    unwind,
 };
 
 const MAX_BYTES: u64 = 1 << 20;
@@ -63,7 +63,7 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
     else {
         return Ok(());
     };
-    let mut db = unwind::connection(&app.main);
+    let mut db = reset::connection(&app.main);
     if !organizations::is_new_instance(&db)? {
         monitoring::log(&format!(
             "Bootstrap: {path} was not applied, the database already has an organization or a user"

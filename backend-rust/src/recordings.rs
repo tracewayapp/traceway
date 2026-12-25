@@ -23,9 +23,10 @@ use uuid::Uuid;
 use crate::{
     app::App,
     config,
-    db::telemetry::{Inserter, params},
     error::Result,
-    monitoring, storage,
+    monitoring,
+    repositories::telemetry::session_recordings::{NewSegment, Writer},
+    storage,
     unwind::Lock,
 };
 
@@ -228,22 +229,17 @@ fn insert(app: &App, batch: &[Job]) {
 fn store(app: &App, batch: &[Job]) -> Result<()> {
     let mut db = app.store()?;
     let transaction = db.transaction()?;
-    let mut rows = Inserter::new(
-        &transaction,
-        "session_recordings",
-        "id,project_id,exception_id,file_path,recorded_at,session_id,segment_index,ended_at",
-    );
+    let mut rows = Writer::new(&transaction);
     for job in batch {
-        rows.add(params![
-            Uuid::new_v4().to_string(),
-            job.project,
-            job.exception.to_string(),
-            job.key,
-            job.recorded,
-            job.session,
-            job.index,
-            job.end
-        ])?;
+        rows.add(&NewSegment {
+            project: &job.project,
+            exception: job.exception,
+            key: &job.key,
+            recorded: &job.recorded,
+            session: job.session.as_deref(),
+            index: job.index,
+            end: job.end.as_deref(),
+        })?;
     }
     rows.finish()?;
     transaction.commit()?;

@@ -6,7 +6,6 @@ mod migrations;
 mod placeholders;
 mod pool;
 mod postgres;
-pub mod repair;
 mod statement;
 
 use std::{env, fmt, io, ops::Deref, time::Instant};
@@ -14,8 +13,7 @@ use std::{env, fmt, io, ops::Deref, time::Instant};
 use rusqlite::{Error, Result};
 
 use crate::{config::dotenv, monitoring};
-use clickhouse::Store as ClickHouse;
-pub use clickhouse::TRANSIENT;
+pub use clickhouse::{Store as ClickHouse, TRANSIENT};
 pub use pool::{LOOKUPS, Lease, READERS, lookups, readers};
 use postgres::{Role, Store as Postgres};
 pub use postgres::{UNAVAILABLE, gave_up_since};

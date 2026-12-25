@@ -5,36 +5,22 @@ use std::collections::HashMap;
 use anyhow::ensure;
 use chrono::{DateTime, TimeDelta, Utc};
 use opentelemetry_proto::tonic::trace::v1::{span::SpanKind, status::StatusCode};
-use serde_json::json;
 use uuid::Uuid;
 
-use super::{
-    identity::{hex, nanoseconds, row_id, span_id, trace_id, trace_of, without_ids},
-    legacy::{Attributes, Legacy, LegacyKind, Sql, Table, as_integer, integer, text},
-};
+use super::identity::{hex, nanoseconds, row_id, span_id, trace_id, trace_of, without_ids};
 use crate::{
-    db::telemetry::{Inserts, ToSql},
+    db::telemetry::{
+        Inserts,
+        value::{Sql, as_integer, integer, text},
+    },
     ingest::native,
-    time::stamp,
+    repositories::telemetry::legacy_traces::{Attributes, Entity, Legacy, LegacyKind, Table},
 };
 
 /// What an old row becomes. A run was one row, and is an entity with a span of its own now.
 pub struct Converted {
     pub entity: Option<Entity>,
     pub span: Option<Span>,
-}
-
-/// A row of any V2 table but the one for spans.
-pub struct Entity {
-    pub table: Table,
-    pub id: Uuid,
-    pub project: Uuid,
-    pub trace: String,
-    pub span: String,
-    pub at: DateTime<Utc>,
-    attributes: Attributes,
-    /// The columns that only its table has.
-    own: Vec<(&'static str, Sql)>,
 }
 
 pub struct Span {
@@ -242,36 +228,6 @@ fn run_span(
         }
         (_, true) => (hex(id), SpanKind::Server, at),
         (_, false) => (span, SpanKind::Server, at),
-    }
-}
-
-impl Entity {
-    pub fn insert(&self, rows: &Inserts) -> anyhow::Result<()> {
-        let mut columns = vec![
-            "id",
-            "project_id",
-            "trace_id",
-            "span_id",
-            "recorded_at",
-            "attributes",
-        ];
-        let common = [
-            text(self.id.to_string()),
-            text(self.project.to_string()),
-            text(self.trace.clone()),
-            text(self.span.clone()),
-            text(stamp(self.at)),
-            text(json!(self.attributes).to_string()),
-        ];
-        columns.extend(self.own.iter().map(|(column, _)| *column));
-        let own = self.own.iter().map(|(_, value)| value);
-        let row: Vec<_> = common
-            .iter()
-            .chain(own)
-            .map(|value| value as &dyn ToSql)
-            .collect();
-        rows.add(self.table.successor(), &columns.join(","), &row)?;
-        Ok(())
     }
 }
 

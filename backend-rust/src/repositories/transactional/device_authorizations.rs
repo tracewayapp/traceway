@@ -94,3 +94,11 @@ pub fn delete(db: &Connection, hash: &str) -> Result<bool> {
     )?;
     Ok(taken == 1)
 }
+
+/// Deletes what expired before a time, and tells how much that was.
+pub fn prune(db: &Connection, before: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM device_authorizations WHERE expires_at < ?",
+        [before],
+    )
+}

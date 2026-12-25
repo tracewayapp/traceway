@@ -29,7 +29,7 @@ use crate::{
     },
     oncall,
     repositories::transactional::{
-        check_incidents, check_runs,
+        check_incidents, check_runs, notification_rules,
         synthetic_checks::{self, Settings},
     },
     synthetics::{browser, probe::Probe, queue},
@@ -235,7 +235,7 @@ fn delete(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     lock(&tx, &project.id, id)?;
-    let rules = synthetic_checks::alert_rules(&tx, &project.id)?;
+    let rules = notification_rules::about_checks(&tx, &project.id)?;
     for rule in rules {
         oncall::recover(&tx, &project.id, rule, &Check::token(id))?;
     }

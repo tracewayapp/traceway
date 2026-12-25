@@ -2,7 +2,6 @@
 
 mod chart;
 mod distributed;
-mod stats;
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -11,48 +10,39 @@ use axum::{
     extract::{Path, State},
     routing::post,
 };
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     app::App,
     controllers::filters::suggestions,
-    db::telemetry::{self, params_from_iter},
+    db::telemetry,
     error::{Result, err, validation},
     middleware::{
         endpoint::{Role, allow},
         extract::{Body, Query, Raw, json},
     },
     models::{
-        ai_trace::Call,
         attribute_filter::AttributeFilter,
         filter::{Listing, Suggest},
         page::{Page, Paginated},
         project::Project,
-        run::Kind,
+        run::{Kind, Run, RunStats},
         span::Graph,
+        trace_node::{Entity, TraceException},
     },
     monitoring,
     repositories::telemetry::{
-        attributes, scope::Scope, span_graph::Graphs, spans::Lookup, suggestions::Source,
+        runs, scope::Scope, span_graph::Graphs, suggestions::Source, trace_exceptions,
     },
-    time::{date, display_date, stamp},
+    time::date,
 };
-use stats::Stats;
 
 const METHODS: [&str; 9] = [
     "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH",
 ];
-
-/// The attributes of a run `e` as a map.
-const ATTRIBUTES: &str = if cfg!(feature = "pgch") {
-    "JSONExtract(e.attributes,'Map(String, String)')"
-} else {
-    "e.attributes"
-};
 
 pub fn routes() -> Router<Arc<App>> {
     use Role::{Project, User};
@@ -124,110 +114,7 @@ struct List {
 struct Runs {
     #[serde(flatten)]
     page: Paginated<Run>,
-    stats: Stats,
-}
-
-/// A request an endpoint answered, or a run of a task.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Run {
-    id: String,
-    project_id: String,
-    #[serde(flatten)]
-    name: Name,
-    duration: i64,
-    recorded_at: String,
-    #[serde(rename = "clientIP")]
-    client_ip: String,
-    attributes: Value,
-    app_version: String,
-    server_name: String,
-    trace_id: String,
-    span_id: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    parent_span_id: String,
-    is_root: bool,
-}
-
-#[derive(Serialize)]
-#[serde(untagged, rename_all_fields = "camelCase")]
-enum Name {
-    Endpoint {
-        endpoint: String,
-        status_code: i64,
-        body_size: i64,
-        is_stream: bool,
-    },
-    Task {
-        task_name: String,
-    },
-}
-
-impl Run {
-    fn read(row: &telemetry::Row, kind: Kind) -> telemetry::Result<Self> {
-        Ok(Self {
-            id: row.get("id")?,
-            project_id: row.get("project_id")?,
-            name: match kind {
-                Kind::Endpoint => Name::Endpoint {
-                    endpoint: row.get("endpoint")?,
-                    status_code: row.get("status_code")?,
-                    body_size: row.get("body_size")?,
-                    is_stream: row.get("is_stream")?,
-                },
-                Kind::Task => Name::Task {
-                    task_name: row.get("task_name")?,
-                },
-            },
-            duration: row.get("duration")?,
-            recorded_at: display_date(row.get("recorded_at")?),
-            client_ip: row.get("client_ip")?,
-            attributes: row.get("attributes")?,
-            app_version: row.get("app_version")?,
-            server_name: row.get("server_name")?,
-            trace_id: row.get("trace_id")?,
-            span_id: row.get("span_id")?,
-            parent_span_id: row.get("parent_span_id")?,
-            is_root: row.get("is_root")?,
-        })
-    }
-}
-
-/// An exception or a message on a span.
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Occurrence {
-    exception_hash: String,
-    stack_trace: String,
-    /// In whole seconds.
-    recorded_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    attributes: Option<Value>,
-}
-
-impl Occurrence {
-    fn read(row: &telemetry::Row) -> telemetry::Result<Self> {
-        let at = display_date(row.get("recorded_at")?);
-        Ok(Self {
-            exception_hash: row.get("exception_hash")?,
-            stack_trace: row.get("stack_trace")?,
-            recorded_at: date(&at).map_or(at, |at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
-            id: None,
-            attributes: None,
-        })
-    }
-}
-
-/// What a span is stored as besides a span.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-enum Entity {
-    Endpoint(Run),
-    Task(Run),
-    AiTrace(Box<Call>),
-    Exception(Occurrence),
+    stats: RunStats,
 }
 
 #[derive(Serialize)]
@@ -238,9 +125,9 @@ struct Detail {
     #[serde(flatten)]
     graph: Graph,
     has_spans: bool,
-    messages: Vec<Occurrence>,
+    messages: Vec<TraceException>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    exception: Option<Occurrence>,
+    exception: Option<TraceException>,
 }
 
 fn endpoints(
@@ -275,7 +162,7 @@ fn endpoint_requests(
             from: scope.from,
             args: scope.args,
             fields: &[],
-            attributes: &[(ATTRIBUTES, "")],
+            attributes: &[(runs::ATTRIBUTES, "")],
         };
         let suggestions = suggestions(&app, suggest, (list.from_date, list.to_date), source)?;
         return Ok(Json(Listing::Suggestions(suggestions)));
@@ -316,14 +203,11 @@ fn name(query: &Query, key: &str) -> Result<String> {
 }
 
 impl List {
-    fn scope(&self, project: &Project, kind: Kind) -> Scope {
-        Scope::new(kind.table(), &project.id, self.from_date, self.to_date)
-    }
-
     /// Every run in the range, newest or largest first whatever else is asked.
     fn every(mut self, app: &App, project: &Project, kind: Kind) -> Result<Json<Paginated<Run>>> {
         self.sort_direction.clear();
-        self.read(app, &self.scope(project, kind), kind).map(Json)
+        let scope = Scope::new(kind.table(), &project.id, self.from_date, self.to_date);
+        self.read(app, &scope, kind).map(Json)
     }
 
     fn named(
@@ -338,54 +222,22 @@ impl List {
 
     /// The runs of one name that pass the filters.
     fn named_scope(&self, project: &Project, kind: Kind, name: &str) -> Scope {
-        let mut scope = self.scope(project, kind);
-        scope.and(&format!("{}=?", kind.column()), [name.into()]);
-        let search = self.search.trim();
-        if !search.is_empty() {
-            scope.and(&attributes::any_value(ATTRIBUTES), [search.into()]);
-        }
-        for filter in &self.attribute_filters {
-            if !filter.key.is_empty() {
-                let (test, args) = attributes::test(filter, ATTRIBUTES);
-                scope.and(&test, args);
-            }
-        }
+        let mut scope = runs::named(kind, name, &project.id, self.from_date, self.to_date);
+        runs::filter(&mut scope, &self.search, &self.attribute_filters);
         scope
     }
 
-    fn stats(&self, app: &App, project: &Project, kind: Kind, name: &str) -> Result<Stats> {
-        let mut scope = self.scope(project, kind);
-        scope.and(&format!("{}=?", kind.column()), [name.into()]);
+    fn stats(&self, app: &App, project: &Project, kind: Kind, name: &str) -> Result<RunStats> {
+        let scope = runs::named(kind, name, &project.id, self.from_date, self.to_date);
         let minutes = (self.to_date - self.from_date).num_milliseconds() as f64 / 60_000.;
-        Stats::read(&*app.view(None)?, &scope, kind, minutes)
+        runs::stats(&*app.view(None)?, &scope, kind, minutes)
     }
 
     fn read(&self, app: &App, scope: &Scope, kind: Kind) -> Result<Paginated<Run>> {
         let page = self.pagination.check()?;
-        let order = match self.order_by.as_str() {
-            "duration" => "duration",
-            "status_code" if kind == Kind::Endpoint => "status_code",
-            "body_size" if kind == Kind::Endpoint => "body_size",
-            _ => "recorded_at",
-        };
-        let direction = if self.sort_direction == "asc" {
-            "ASC"
-        } else {
-            "DESC"
-        };
+        let ascending = self.sort_direction == "asc";
         let db = app.view(None)?;
-        let total = scope.count(&db, "count(*)")?;
-        let data = db
-            .prepare(&format!(
-                "SELECT e.* {} ORDER BY e.{order} {direction} LIMIT {} OFFSET {}",
-                scope.from,
-                page.size(),
-                page.offset()
-            ))?
-            .query_map(params_from_iter(scope.args.iter()), |row| {
-                Run::read(row, kind)
-            })?
-            .collect::<telemetry::Result<_>>()?;
+        let (data, total) = runs::list(&db, kind, scope, &self.order_by, ascending, page)?;
         Ok(Paginated {
             data,
             pagination: page.of(total),
@@ -402,8 +254,7 @@ fn endpoint(
     let db = app.view(None)?;
     let run = {
         let _loading = monitoring::span("loading endpoint");
-        let read = |row: &telemetry::Row| Run::read(row, Kind::Endpoint);
-        find(&db, "endpoints_v2", &project.id, id, &body, read)?
+        runs::find(&db, Kind::Endpoint, &project.id, id, recorded_at(&body))?
             .ok_or_else(|| err(404, "Endpoint not found"))?
     };
     Detail::read(&db, run, Entity::Endpoint).map(Json)
@@ -418,33 +269,10 @@ fn task(
     let db = app.view(None)?;
     let run = {
         let _loading = monitoring::span("loading task");
-        let read = |row: &telemetry::Row| Run::read(row, Kind::Task);
-        find(&db, "tasks_v2", &project.id, id, &body, read)?
+        runs::find(&db, Kind::Task, &project.id, id, recorded_at(&body))?
             .ok_or_else(|| err(404, "Task not found"))?
     };
     Detail::read(&db, run, Entity::Task).map(Json)
-}
-
-/// The record `id` of `table`. The body may name the time the record was made, which spares a look
-/// into every day there is.
-pub fn find<T>(
-    db: &telemetry::Connection,
-    table: &str,
-    project: &str,
-    id: Uuid,
-    body: &[u8],
-    read: impl Fn(&telemetry::Row) -> telemetry::Result<T>,
-) -> telemetry::Result<Option<T>> {
-    let mut sql = format!("SELECT * FROM {table} WHERE project_id=? AND id=?");
-    let mut args = vec![project.to_owned(), id.to_string()];
-    if let Some(bounds) = recorded_at(body).and_then(near) {
-        sql += " AND recorded_at BETWEEN ? AND ?";
-        args.extend(bounds);
-    }
-    sql += " ORDER BY recorded_at DESC LIMIT 1";
-    let mut statement = db.prepare(&sql)?;
-    let mut rows = statement.query(params_from_iter(args))?;
-    rows.next()?.map(read).transpose()
 }
 
 /// The time a request for one record names. It only makes the lookup faster, so a body without one
@@ -458,14 +286,6 @@ pub fn recorded_at(body: &[u8]) -> Option<DateTime<Utc>> {
     json::<Near>(body).ok().map(|near| near.at)
 }
 
-/// The two days before and after a time that a client may only know roughly.
-fn near(at: DateTime<Utc>) -> Option<[String; 2]> {
-    let margin = TimeDelta::hours(48);
-    let from = at.checked_sub_signed(margin)?;
-    let to = at.checked_add_signed(margin)?;
-    Some([stamp(from), stamp(to)])
-}
-
 impl Detail {
     fn read(db: &telemetry::Connection, run: Run, entity: fn(Run) -> Entity) -> Result<Self> {
         let at = date(&run.recorded_at)?;
@@ -475,29 +295,11 @@ impl Detail {
         let _loading = monitoring::span("loading exceptions");
         let mut subtree = HashSet::from([run.span_id.as_str()]);
         subtree.extend(graph.spans.iter().map(|span| span.span_id.as_str()));
-        let mut messages = vec![];
-        let mut exception = None;
-        if !run.trace_id.is_empty() {
-            let lookup = Lookup::around(&run.project_id, &run.trace_id, at, TimeDelta::hours(24))?;
-            let mut statement = db.prepare(&format!(
-                "SELECT * FROM exceptions_v2 WHERE {} ORDER BY recorded_at",
-                Lookup::TEST
-            ))?;
-            let mut rows = statement.query(params_from_iter(lookup.args()))?;
-            while let Some(row) = rows.next()? {
-                if !subtree.contains(row.get::<_, String>("span_id")?.as_str()) {
-                    continue;
-                }
-                let mut occurrence = Occurrence::read(row)?;
-                if row.get("is_message")? {
-                    occurrence.id = Some(row.get("id")?);
-                    occurrence.attributes = Some(row.get("attributes")?);
-                    messages.push(occurrence);
-                } else {
-                    exception.get_or_insert(occurrence);
-                }
-            }
-        }
+        let (messages, exception) = if run.trace_id.is_empty() {
+            (vec![], None)
+        } else {
+            trace_exceptions::on_spans(db, &run.project_id, &run.trace_id, at, &subtree)?
+        };
         Ok(Self {
             has_spans: !graph.spans.is_empty(),
             entity: entity(run),

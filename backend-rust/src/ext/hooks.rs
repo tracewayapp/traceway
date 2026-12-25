@@ -8,8 +8,8 @@ use crate::{
     Connection,
     app::App,
     error::{Error, Result, err, internal, validation},
+    models::message::Message,
     monitoring::{self, Exception},
-    notifications::message::Message,
     unwind,
 };
 use axum::{extract::Request, response::Response};

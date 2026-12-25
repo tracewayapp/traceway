@@ -16,7 +16,7 @@ use sha2::Sha256;
 use url::{Host, Url};
 
 use super::{Failure, required};
-use crate::{egress, json::or_default, notifications::message::Message, synthetics::failure};
+use crate::{egress, json::or_default, models::message::Message, synthetics::failure};
 
 const MAX_REDIRECTS: usize = 3;
 /// What a receiver answers to a payload it will never take. The delivery keeps the settings it was

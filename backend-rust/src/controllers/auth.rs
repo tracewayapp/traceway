@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::{
     Connection,
     app::App,
-    controllers::{account::Bundle, oauth, organizations::FirstProject},
+    controllers::{account::Bundle, organizations::FirstProject},
     error::{Result, err, invalid},
     ext,
     middleware::{
@@ -30,7 +30,9 @@ use crate::{
     },
     models::credential::Scope,
     repositories::transactional::users,
-    services::{captcha, password, projects, registration, sso::cookies::other_cookies},
+    services::{
+        captcha, oauth::Grant, password, projects, registration, sso::cookies::other_cookies,
+    },
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -85,7 +87,7 @@ fn login(
         Scope::Read => "traceway-cli",
         Scope::Write => "traceway-cli-write",
     };
-    let grant = oauth::Grant::new(user, input.email, scope, client);
+    let grant = Grant::new(user, input.email, scope, client);
     let tokens = grant.issue(&app, &*app.db()?)?;
     bundle.token = tokens.access_token;
     bundle.refresh_token = Some(tokens.refresh_token);

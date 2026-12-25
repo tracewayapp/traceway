@@ -7,6 +7,7 @@ pub mod mail;
 pub mod mcp;
 pub mod metric_query;
 pub mod names;
+pub mod oauth;
 pub mod password;
 pub mod project_access;
 pub mod projects;

@@ -6,13 +6,17 @@ use chrono::{TimeDelta, Utc};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Kind, Rule, critical_if};
+use super::critical_if;
 use crate::{
     app::App,
     db::telemetry::params,
     error::{Result, internal},
     json,
-    notifications::message::{Alert, Email, Flagged, Message, Severity},
+    models::{
+        message::{Alert, Email, Flagged, Message, Severity},
+        notification_rule::{Kind, Rule},
+    },
+    repositories::transactional::notification_rules,
     time::stamp,
 };
 
@@ -49,7 +53,7 @@ pub fn report(app: &App, project: &str, calls: Vec<Value>) -> Result<()> {
         Kind::AiFlaggedContent,
         Kind::AiTraceCost,
     ];
-    let rules = Rule::waiting_for(&*app.read()?, project, &kinds)?;
+    let rules = notification_rules::waiting_for(&*app.read()?, project, &kinds)?;
     for rule in rules {
         let settings: Settings = rule.settings()?;
         let mut conversations = BTreeSet::new();

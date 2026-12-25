@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{Answer, Failure};
-use crate::notifications::message::{Message, Severity};
+use crate::models::message::{Message, Severity};
 
 pub const UNAVAILABLE: &str =
     "SMS is not available on this Traceway instance because no Twilio credentials are configured.";

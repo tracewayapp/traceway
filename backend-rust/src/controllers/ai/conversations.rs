@@ -13,12 +13,12 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::groups::{self, contains},
-    db::telemetry,
+    db::telemetry::{self, contains},
     error::{Result, err},
     middleware::extract::Body,
     models::{page::Pagination, project::Project},
     monitoring,
+    repositories::telemetry::scope::Scope,
     time::stamp,
 };
 
@@ -173,7 +173,7 @@ impl GroupedSearch {
     }
 
     /// Keeps the conversations of which one turn meets every filter, with all of their turns.
-    fn filter(&self, scope: &mut groups::Scope) {
+    fn filter(&self, scope: &mut Scope) {
         let mut tests = Vec::new();
         let mut args = scope.args.clone();
         let search = &self.base.search;
@@ -254,7 +254,7 @@ fn percentile(mut values: Vec<f64>, q: f64) -> f64 {
 }
 
 impl Facets {
-    fn read(db: &telemetry::Connection, scope: &groups::Scope) -> Result<Self> {
+    fn read(db: &telemetry::Connection, scope: &Scope) -> Result<Self> {
         let values = |column: &str, tail: &str| -> Result<Vec<String>> {
             let sql = format!(
                 "SELECT DISTINCT e.{column} {} AND e.{column}!='' {tail}",

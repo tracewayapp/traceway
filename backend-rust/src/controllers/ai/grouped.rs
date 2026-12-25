@@ -3,7 +3,11 @@
 use std::{cmp::Ordering, collections::HashMap};
 
 use super::Search;
-use crate::{controllers::groups, db::telemetry, error::Result};
+use crate::{
+    db::telemetry,
+    error::Result,
+    repositories::telemetry::quantiles::{percentile, runs},
+};
 
 /// The columns such a list can be ordered by, and how two of its rows compare. The first is what it
 /// is ordered by when a request names none of them.
@@ -81,8 +85,8 @@ pub(super) fn quantiles<const N: usize>(
     qs: [f64; N],
 ) -> Result<HashMap<String, [f64; N]>> {
     let mut found = HashMap::new();
-    groups::runs(db, sql, args, |_, group, sorted| {
-        found.insert(group, qs.map(|q| groups::percentile(sorted, q)));
+    runs(db, sql, args, |_, group, sorted| {
+        found.insert(group, qs.map(|q| percentile(sorted, q)));
     })?;
     Ok(found)
 }

@@ -1,8 +1,5 @@
 //! The endpoints and the tasks of a project, grouped by name.
 
-mod scope;
-mod stats;
-
 use std::sync::Arc;
 
 use axum::{Json, Router, extract::State, routing::post};
@@ -21,13 +18,12 @@ use crate::{
     models::{
         page::{Page as PageRequest, Paginated},
         project::Project,
+        run::Kind,
+        run_group::{Order, Sort},
     },
     monitoring,
+    repositories::telemetry::{run_groups, scope::Scope},
 };
-use stats::{Order, Sort, Stats};
-
-pub use scope::{Kind, QUANTILES, Scope, contains, percentile, quantile, runs, tally};
-pub use stats::{impacts, worst};
 
 pub fn routes() -> Router<Arc<App>> {
     use Role::Project;
@@ -96,7 +92,7 @@ impl List {
             order: Order::named(&self.order_by, kind),
             ascending: self.sort_direction == "asc",
         };
-        let (groups, count) = Stats::page(&*app.view(None)?, kind, &scope, sort, page)?;
+        let (groups, count) = run_groups::page(&*app.view(None)?, kind, &scope, sort, page)?;
         let groups = groups.into_iter().map(|group| group.into_json(kind));
         Ok(Json(Paginated {
             data: groups.collect::<Result<_>>()?,

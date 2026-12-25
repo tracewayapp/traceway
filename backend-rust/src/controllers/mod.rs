@@ -69,7 +69,7 @@ use crate::{
     error::{Result, err},
     ext, ingest,
     middleware::{body, extract::ClientIp, observe, security_headers::security_headers},
-    notifications, query, sdk,
+    oncall, query, sdk,
     services::mcp,
     slo,
 };
@@ -100,7 +100,15 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(logs::routes())
         .merge(mcp::routes())
         .merge(metrics::routes())
-        .merge(notifications::routes())
+        .merge(notification_channels::routes())
+        .merge(checks::routes())
+        .merge(notification_history::routes())
+        .merge(email_preview::routes())
+        .merge(oncall::routes())
+        .merge(check_results::routes())
+        .merge(notification_rules::routes())
+        .merge(runners::routes())
+        .merge(status::routes())
         .merge(overview::routes())
         .merge(post_mortems::routes())
         .merge(profiles::routes())

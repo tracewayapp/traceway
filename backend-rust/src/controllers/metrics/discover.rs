@@ -16,7 +16,10 @@ use crate::{
     middleware::{auth::Identity, extract::Query},
     models::project::Project,
     monitoring,
-    repositories::{telemetry::metric_names, transactional::metric_registry},
+    repositories::{
+        telemetry::metric_names,
+        transactional::{metric_registry, organizations, projects},
+    },
     services::metric_query::validate,
     time::date,
 };
@@ -143,17 +146,10 @@ pub(super) fn organization(
         organization.map_err(|_| err(400, "organizationId query param is required"))?;
     let mut projects = {
         let db = app.read()?;
-        let member = "SELECT 1 FROM organization_users WHERE organization_id=? AND user_id=?";
-        if !db.prepare(member)?.exists([organization, user.id])? {
+        if !organizations::has_member(&db, organization, user.id)? {
             return Err(err(404, "Organization not found"));
         }
-        let sql = format!(
-            "SELECT id FROM projects WHERE organization_id=? ORDER BY created_at LIMIT {}",
-            MAX_PROJECTS + 1
-        );
-        let mut statement = db.prepare(&sql)?;
-        let ids = statement.query_map([organization], |row| row.get::<_, String>(0))?;
-        ids.collect::<rusqlite::Result<Vec<_>>>()?
+        projects::oldest_ids(&db, organization, MAX_PROJECTS)?
     };
     let range = range(&query)?;
     let truncated = projects.len() > MAX_PROJECTS;

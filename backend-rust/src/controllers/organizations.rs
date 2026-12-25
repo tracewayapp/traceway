@@ -9,15 +9,12 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
-use chrono::Utc;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{
-    account::Bundle,
-    projects::{self, Framework},
-};
+use super::{account::Bundle, projects};
+use crate::models::project::Framework;
 use crate::{
     Connection,
     app::App,
@@ -30,7 +27,8 @@ use crate::{
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body},
     },
-    time::stamp,
+    repositories::transactional::organizations,
+    services::registration,
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -48,49 +46,8 @@ fn has_any(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     if cloud_mode() {
         return Err(err(404, "Not found"));
     }
-    let any = exists(&*app.read()?)?;
+    let any = organizations::exists(&*app.read()?)?;
     Ok(Json(json!({"hasOrganizations": any})))
-}
-
-fn exists(db: &Connection) -> Result<bool> {
-    Ok(db
-        .prepare_cached("SELECT 1 FROM organizations")?
-        .exists([])?)
-}
-
-/// Whether there may be another organization: a self-hosted instance has one.
-pub fn may_found(db: &Connection) -> Result<bool> {
-    Ok(cloud_mode() || !exists(db)?)
-}
-
-/// Creates an organization that belongs to `owner`, which an extension can refuse.
-pub fn found(
-    tx: &Connection,
-    owner: ext::CreatedUser,
-    name: &str,
-    timezone: &str,
-    cookies: &str,
-) -> Result<i64> {
-    let created_at = Utc::now();
-    let at = stamp(created_at);
-    tx.execute(
-        "INSERT INTO organizations(name,timezone,created_at) VALUES (?,?,?)",
-        params![name, timezone, at],
-    )?;
-    let id = tx.last_insert_rowid();
-    tx.execute(
-        "INSERT INTO organization_users(user_id,organization_id,role,created_at)
-         VALUES (?,?,'owner',?)",
-        params![owner.id, id, at],
-    )?;
-    let organization = ext::CreatedOrg {
-        id,
-        name: name.into(),
-        timezone: timezone.into(),
-        created_at,
-    };
-    ext::organization_created(tx, organization, owner, cookies)?;
-    Ok(id)
 }
 
 /// The project an organization starts with, when its owner describes one.
@@ -160,13 +117,13 @@ fn create(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     ext::limit_organization(&tx, user.id)?;
-    if !may_found(&tx)? {
+    if !registration::may_found(&tx)? {
         return Err(validation(
             "This instance already has an organization. Ask an administrator to invite you to it.",
         ));
     }
     let owner = account(&tx, user.id)?;
-    let id = found(&tx, owner, name, timezone, &sso::other_cookies(&headers))?;
+    let id = registration::found(&tx, owner, name, timezone, &sso::other_cookies(&headers))?;
     tx.commit()?;
     let created = json!({"id": id, "name": name, "role": "owner", "timezone": timezone});
     Ok((StatusCode::CREATED, Json(created)))
@@ -202,14 +159,15 @@ fn finish_setup(
     {
         return Err(err(409, "Setup already complete"));
     }
-    if !may_found(&tx)? {
+    if !registration::may_found(&tx)? {
         return Err(err(
             409,
             "An organization already exists. Please ask an admin to invite you.",
         ));
     }
     let email = owner.email.clone();
-    let organization = found(&tx, owner, name, timezone, &sso::other_cookies(&headers))?;
+    let organization =
+        registration::found(&tx, owner, name, timezone, &sso::other_cookies(&headers))?;
     if let Some((name, framework)) = project {
         projects::insert(&tx, organization, name, framework, user.id)?;
     }

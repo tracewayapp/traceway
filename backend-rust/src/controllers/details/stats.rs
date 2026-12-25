@@ -3,9 +3,13 @@
 use serde::Serialize;
 
 use crate::{
-    controllers::groups::{Kind, QUANTILES, Scope, percentile, quantile, runs, tally},
-    db::telemetry::{self, params_from_iter},
+    db::telemetry::{self, QUANTILES, params_from_iter, quantile, tally},
     error::Result,
+    models::run::Kind,
+    repositories::telemetry::{
+        quantiles::{percentile, runs},
+        scope::Scope,
+    },
 };
 
 /// Durations are in milliseconds. An endpoint that streams has none, and no Apdex.

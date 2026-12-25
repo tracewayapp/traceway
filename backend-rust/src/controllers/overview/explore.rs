@@ -15,20 +15,24 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{check_range, projects};
+use super::check_range;
 use crate::{
     app::App,
     controllers::{
         filters::{Listing, Suggestions},
         logs,
-        spans::{ServiceMap, Source, Trace, Traces, unread, valid_trace},
+        spans::{ServiceMap, Source, Trace, Traces, unread},
     },
     db::telemetry::{self, params_from_iter},
     error::{Result, validation},
     json::or_default,
     middleware::extract::Body,
-    models::page::{Page, Paginated},
+    models::{
+        page::{Page, Paginated},
+        span::valid_trace,
+    },
     monitoring,
+    repositories::transactional::projects,
 };
 
 const PATIENCE: Duration = Duration::from_secs(25);
@@ -69,7 +73,7 @@ impl Projects {
 }
 
 fn all_projects(app: &App, organization: i64) -> Result<Vec<String>> {
-    let projects = projects(&*app.read()?, organization)?;
+    let projects = projects::names(&*app.read()?, organization)?;
     Ok(projects.into_iter().map(|(id, _)| id).collect())
 }
 

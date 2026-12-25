@@ -6,13 +6,14 @@ use serde_json::json;
 
 use crate::{
     app::App,
-    controllers::{
-        filters::{FieldFilter, Operator, check_count},
-        spans::{stored_trace, valid_trace},
-    },
+    controllers::filters::{FieldFilter, Operator, check_count},
     db::telemetry,
     error::{Result, err, validation},
-    models::project::Project,
+    models::{
+        project::Project,
+        span::{stored_trace, valid_trace},
+    },
+    repositories::transactional::projects,
     time::stamp,
 };
 
@@ -135,11 +136,7 @@ impl Selection {
         if !self.trace_id_op.is_exact() {
             return Err(err(400, INVALID_OPERATOR));
         }
-        let projects = app
-            .read()?
-            .prepare("SELECT id FROM projects WHERE organization_id=?")?
-            .query_map([project.org], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        let projects = projects::ids(&*app.read()?, project.org)?;
         self.records_of(projects)
     }
 

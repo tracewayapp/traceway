@@ -14,6 +14,7 @@ mod store;
 #[cfg(not(feature = "pgch"))]
 mod embedded;
 
+pub mod attributes;
 pub mod charts;
 pub mod issue_owners;
 pub mod issues;
@@ -21,3 +22,9 @@ pub mod metric_exemplars;
 pub mod metric_histograms;
 pub mod metric_names;
 pub mod metric_points;
+pub mod quantiles;
+pub mod run_groups;
+pub mod scope;
+pub mod span_graph;
+pub mod span_scope;
+pub mod spans;

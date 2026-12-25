@@ -18,11 +18,7 @@ use uuid::Uuid;
 use crate::{
     Connection, Row,
     app::App,
-    controllers::{
-        account::Bundle,
-        members::{self, OrgRole},
-        organizations, password_reset,
-    },
+    controllers::{account::Bundle, password_reset},
     error::{Error, Result, err, invalid},
     ext,
     middleware::{
@@ -30,7 +26,9 @@ use crate::{
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body},
     },
-    services::password,
+    models::organization::OrgRole,
+    repositories::transactional::organizations,
+    services::{password, registration},
     time::{date, display_date, now, stamp},
 };
 
@@ -145,7 +143,7 @@ impl Invitation {
     }
 
     fn accept(&self, tx: &Connection, user: i64) -> Result<()> {
-        if members::role(tx, self.organization_id, user)?.is_some() {
+        if organizations::role(tx, self.organization_id, user)?.is_some() {
             return Err(err(409, "You are already a member of this organization"));
         }
         // It can be revoked in the meantime, and then only one of the two may succeed.
@@ -432,7 +430,7 @@ fn own(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Value>> {
     };
     Ok(Json(json!({
         "invitations": invitations,
-        "canCreateOrganization": organizations::may_found(&db)?,
+        "canCreateOrganization": registration::may_found(&db)?,
     })))
 }
 

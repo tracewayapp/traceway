@@ -33,3 +33,4 @@ pub mod status_page;
 pub mod synthetic_check;
 pub mod team;
 pub mod trace;
+pub mod trace_node;

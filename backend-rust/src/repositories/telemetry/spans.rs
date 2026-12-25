@@ -1,10 +1,14 @@
 //! Stored spans as the dashboard gets them, and the SQL that picks the one row of each.
 
 use chrono::{DateTime, TimeDelta, Utc};
+#[cfg(feature = "duckdb")]
+use duckdb::OptionalExt;
+#[cfg(not(feature = "duckdb"))]
+use rusqlite::OptionalExtension;
 
 pub use super::store::spans::{END, PREVIEW, SETTINGS, START};
 use crate::{
-    db::telemetry,
+    db::telemetry::{self, params_from_iter},
     error::{Result, invalid},
     models::span::Span,
     time::{display_date, stamp},
@@ -17,6 +21,9 @@ pub fn winning(scope: &str) -> String {
         "(SELECT *,row_number() OVER (PARTITION BY project_id,trace_id,span_id ORDER BY duration DESC,otlp DESC) AS version FROM spans_v2 WHERE {scope}) WHERE version=1"
     )
 }
+
+/// A server or consumer span: a service was called from elsewhere.
+pub const ENTERS: &str = "span_kind IN (2,5)";
 
 /// Reads a `START` column.
 pub fn started(row: &telemetry::Row, column: &str) -> telemetry::Result<DateTime<Utc>> {
@@ -88,4 +95,17 @@ impl<'a> Lookup<'a> {
     pub fn args(&self) -> [&str; 4] {
         [self.project, self.trace, &self.from, &self.to]
     }
+}
+
+/// A span with its resource and scope, as OTLP.
+pub fn payload(db: &telemetry::Connection, lookup: &Lookup, span: &str) -> Result<Option<Vec<u8>>> {
+    let scope = winning(&format!("{} AND span_id=?", Lookup::TEST));
+    let payload = db
+        .query_row(
+            &format!("SELECT otlp FROM {scope}"),
+            params_from_iter(lookup.args().into_iter().chain([span])),
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(payload)
 }

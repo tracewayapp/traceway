@@ -18,10 +18,7 @@ use uuid::Uuid;
 use super::check_range;
 use crate::{
     app::App,
-    controllers::{
-        logs,
-        spans::{ServiceMap, Source, Trace, Traces, unread},
-    },
+    controllers::{logs, spans::unread},
     db::telemetry::{self, params_from_iter},
     error::{Result, validation},
     json::or_default,
@@ -29,10 +26,15 @@ use crate::{
     models::{
         filter::{Listing, Suggestions},
         page::{Page, Paginated},
+        service_map::{ServiceMap, Source},
         span::valid_trace,
+        trace::{Trace, TraceFilter},
     },
     monitoring,
-    repositories::transactional::projects,
+    repositories::{
+        telemetry::{service_map, traces},
+        transactional::projects,
+    },
 };
 
 const PATIENCE: Duration = Duration::from_secs(25);
@@ -241,7 +243,7 @@ pub(super) struct TracesRequest {
 
 impl TracesRequest {
     /// The traces it asks for among those of `projects`.
-    fn traces(self, projects: Vec<String>) -> Result<Traces> {
+    fn traces(self, projects: Vec<String>) -> Result<TraceFilter> {
         let (from, to) = self.range.check()?;
         let across = match self.scope.as_str() {
             "" | "across" => true,
@@ -283,7 +285,7 @@ impl TracesRequest {
         if through.as_ref().is_some_and(|id| !projects.contains(id)) {
             return Err(validation(UNKNOWN_PROJECT));
         }
-        Ok(Traces {
+        Ok(TraceFilter {
             projects,
             from,
             to,
@@ -307,9 +309,9 @@ pub(super) fn traces(
 ) -> Result<Json<Paginated<Trace>>> {
     let page = check_page(request.pagination)?;
     let projects = request.projects.read(&app, organization)?;
-    let traces = request.traces(projects)?;
+    let filter = request.traces(projects)?;
     let (found, total) = read(&app, "listing organization traces", |db| {
-        Ok(traces.read(db, page)?)
+        Ok(traces::list(db, &filter, page)?)
     })?;
     Ok(Json(paginated(found, page, total)))
 }
@@ -331,7 +333,7 @@ pub(super) fn service_map(
     let projects = request.projects.read(&app, organization)?;
     let map = read(&app, "drawing organization service map", |db| {
         let range = Source::Range(from, to);
-        Ok(ServiceMap::read(db, &projects, &range)?)
+        Ok(service_map::read(db, &projects, &range)?)
     })?;
     Ok(Json(map))
 }

@@ -370,7 +370,7 @@ func evaluateMetricReleaseRegression(ctx context.Context, rule *models.Notificat
 			}
 		}
 	}
-	fresh, err := unnotifiedReleaseFindings(ctx, rule.Id, comparison.newest, findings)
+	fresh, err := unnotifiedReleaseFindings(ctx, rule, comparison.newest, findings)
 	if err != nil {
 		return nil, err
 	}
@@ -409,12 +409,12 @@ const maxReleaseSegmentsRemembered = 1000
 // record is what makes the rule notify once per release and segment; it is stored
 // with the rule, so a restart does not repeat a notification and, of several
 // instances evaluating the rule, the one whose write applies is the one that notifies.
-func unnotifiedReleaseFindings(ctx context.Context, ruleId int, release string, findings []releaseFinding) ([]releaseFinding, error) {
+func unnotifiedReleaseFindings(ctx context.Context, rule *models.NotificationRule, release string, findings []releaseFinding) ([]releaseFinding, error) {
 	if len(findings) == 0 {
 		return nil, nil
 	}
 	state, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationRuleState, error) {
-		return transactional.NotificationRuleStateRepository.Find(tx, ruleId)
+		return transactional.NotificationRuleStateRepository.Find(tx, rule.Id)
 	})
 	if err != nil {
 		return nil, err
@@ -449,7 +449,11 @@ func unnotifiedReleaseFindings(ctx context.Context, ruleId int, release string, 
 		return nil, err
 	}
 	swapped, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
-		return transactional.NotificationRuleStateRepository.SwapDetail(tx, ruleId, previous, string(encoded), time.Now().UTC())
+		evaluated, err := lockEvaluatedRule(tx, rule.Id, rule.RuleType, rule.ChannelId, rule.Config)
+		if err != nil || evaluated.outdated || evaluated.held {
+			return false, err
+		}
+		return transactional.NotificationRuleStateRepository.SwapDetail(tx, rule.Id, previous, string(encoded), time.Now().UTC())
 	})
 	if err != nil || !swapped {
 		return nil, err

@@ -74,6 +74,18 @@ func getImpactEndpoints(ctx context.Context, projectId uuid.UUID, minRequests in
 	return endpoints, nil
 }
 
+func impactStateKey(ruleId int, projectId uuid.UUID) string {
+	return fmt.Sprintf("%d:%s", ruleId, projectId.String())
+}
+
+// forgetImpactEndpoint makes the next evaluation report an endpoint again whose
+// alert was not sent: the evaluation has already remembered it as reported.
+func forgetImpactEndpoint(ruleId int, projectId uuid.UUID, endpoint string) {
+	impactStateMu.Lock()
+	defer impactStateMu.Unlock()
+	delete(impactState[impactStateKey(ruleId, projectId)], endpoint)
+}
+
 func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, projectId uuid.UUID, threshold float64, buildMsg impactMessageBuilder) (*EvalResult, error) {
 	var cfg impactScoreConfig
 	if err := json.Unmarshal(rule.Config, &cfg); err != nil {
@@ -95,7 +107,7 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 		}
 	}
 
-	stateKey := fmt.Sprintf("%d:%s", rule.Id, projectId.String())
+	stateKey := impactStateKey(rule.Id, projectId)
 
 	impactStateMu.RLock()
 	prevSet := impactState[stateKey]

@@ -326,3 +326,86 @@ func TestSLORuleCooldownHoldsAcrossInstances(t *testing.T) {
 		t.Fatal("a rule whose alert was held back must not stay firing")
 	}
 }
+
+// The evaluator remembers a critical endpoint before its alert is sent. An
+// alert held back by a snooze goes out once the snooze is over.
+func TestImpactAlertHeldBackBySnoozeIsSentLater(t *testing.T) {
+	fixture := setupSLORuleDB(t, "impact_score_critical", `{}`, 60)
+	t.Cleanup(func() { ClearRuleState(fixture.Rule.Id) })
+	key := fixture.ProjectId.String() + ":50"
+	report := func(endpoints ...impactEndpointData) {
+		impactCacheMu.Lock()
+		defer impactCacheMu.Unlock()
+		impactCache[key] = cachedImpact{endpoints: endpoints, computedAt: time.Now()}
+	}
+	t.Cleanup(func() {
+		impactCacheMu.Lock()
+		defer impactCacheMu.Unlock()
+		delete(impactCache, key)
+	})
+	snooze := func(until any) {
+		t.Helper()
+		if _, err := db.DB.Exec("UPDATE notification_rules SET snoozed_until = ? WHERE id = ?", until, fixture.Rule.Id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snoozeMeanwhile := false
+	evaluate := polledEvaluators["impact_score_critical"]
+	stubPolledEvaluator(t, "impact_score_critical", func(ctx context.Context, rule *models.NotificationRule, projectId uuid.UUID) (*EvalResult, error) {
+		result, err := evaluate(ctx, rule, projectId)
+		if snoozeMeanwhile {
+			snooze(time.Now().UTC().Add(time.Hour))
+		}
+		return result, err
+	})
+
+	report()
+	evaluatePolledRules(context.Background())
+	report(impactEndpointData{endpoint: "GET /a", impact: 0.9, totalCount: 100})
+	snoozeMeanwhile = true
+	evaluatePolledRules(context.Background())
+	if got := queuedSubjects(t); len(got) != 0 {
+		t.Fatalf("queued %v for a snoozed rule, want nothing", got)
+	}
+
+	snoozeMeanwhile = false
+	snooze(nil)
+	evaluatePolledRules(context.Background())
+	if got := queuedSubjects(t); len(got) != 1 {
+		t.Fatalf("queued %v after the snooze, want the endpoint once", got)
+	}
+}
+
+// A rule marked as firing for an alert another instance's cooldown refuses would
+// stay silent if the process stopped before taking the mark back.
+func TestSLORuleIsNotMarkedFiringDuringTheSharedCooldown(t *testing.T) {
+	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1}`, 60)
+	sentAt := time.Now().UTC().Add(-10 * time.Minute)
+	if _, err := db.ExecuteTransaction(func(tx *sql.Tx) (bool, error) {
+		return transactional.NotificationCooldownRepository.Claim(tx, fixture.Rule.Id, "", time.Hour, sentAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	transition := func(now time.Time) bool {
+		t.Helper()
+		fire, _, err := transitionRuleState(context.Background(), fixture.Rule, true, false, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fire != ruleState(t, fixture.Rule.Id) {
+			t.Fatal("the stored state must follow the transition")
+		}
+		return fire
+	}
+	if transition(time.Now().UTC()) {
+		t.Fatal("the rule fired within the cooldown of another instance's alert")
+	}
+	if cooldowns.canFire(fixture.Rule.Id, fixture.Rule.CooldownMinutes) {
+		t.Fatal("the instance must take over the cooldown")
+	}
+	ClearRuleState(fixture.Rule.Id)
+	if !transition(sentAt.Add(61 * time.Minute)) {
+		t.Fatal("the rule must fire once the cooldown is over")
+	}
+}

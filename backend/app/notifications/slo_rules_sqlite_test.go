@@ -374,7 +374,7 @@ func TestSLORuleStateTransitionsOnce(t *testing.T) {
 func TestSLORuleRetriesWhenTheSendFails(t *testing.T) {
 	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 0)
 	seedBuckets(t, fixture, 60, 90, 100)
-	if _, err := db.DB.Exec(`UPDATE notification_channels SET channel_type = 'escalation', config = '{"policyId":1}'`); err != nil {
+	if _, err := db.DB.Exec("UPDATE notification_channels SET channel_type = 'escalation', config = ?", []byte(`{"policyId":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	previous := rulePager

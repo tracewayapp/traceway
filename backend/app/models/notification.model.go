@@ -35,6 +35,10 @@ type NotificationRule struct {
 	UpdatedAt       time.Time       `json:"updatedAt" lit:"updated_at"`
 }
 
+func (r *NotificationRule) Cooldown() time.Duration {
+	return time.Duration(r.CooldownMinutes) * time.Minute
+}
+
 type NotificationHistoryEntry struct {
 	RuleId       int       `json:"ruleId"`
 	RuleType     string    `json:"ruleType"`

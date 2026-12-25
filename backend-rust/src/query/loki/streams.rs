@@ -11,9 +11,13 @@ use super::{
     line::{Kind, Line},
     pipeline::Pipeline,
     plan::Plan,
-    read::{Order, Reader, Scan},
+    read::Reader,
 };
-use crate::{error::Result, query::Labels};
+use crate::{
+    error::Result,
+    models::logql::{Order, Scan},
+    query::Labels,
+};
 
 /// The first stretch of the range that is read. Each one after it is four times as long, so a recent
 /// page of a long range reads little.

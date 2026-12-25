@@ -7,8 +7,9 @@ use uuid::Uuid;
 use super::{MetricsRequest, Run, Series, bucket, check_range, quantile};
 use crate::{
     error::Result,
+    models::traceql::MARGIN,
     query::trace::{
-        Deadline, MARGIN, MAX_RANGE,
+        Deadline, MAX_RANGE,
         fixture::{BASE, TestSpan, deadline, text, texts, trace},
         parse,
         tree::Trace,

@@ -19,6 +19,7 @@ pub mod incidents;
 pub mod invitations;
 pub mod issues;
 pub mod logs;
+pub mod loki;
 pub mod members;
 pub mod metrics;
 pub mod monitor_overview;
@@ -37,7 +38,10 @@ pub mod post_mortems;
 pub mod preferences;
 pub mod profiles;
 pub mod projects;
+pub mod prometheus;
 pub mod public_status;
+mod query_params;
+mod query_protocol;
 pub mod runners;
 pub mod schedules;
 pub mod sdk_config;
@@ -73,7 +77,6 @@ use crate::{
     middleware::{
         body, extract::ClientIp, method::wrong_method, observe, security_headers::security_headers,
     },
-    query,
     services::mcp,
     slo,
 };
@@ -122,7 +125,8 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(overview::routes())
         .merge(post_mortems::routes())
         .merge(profiles::routes())
-        .merge(query::routes())
+        .merge(prometheus::routes())
+        .merge(loki::routes())
         .merge(sdk_config::routes())
         .merge(opamp::routes())
         .merge(sessions::routes())

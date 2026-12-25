@@ -16,7 +16,7 @@ use super::{
     engine::{self, Source},
     loki,
     promql::text,
-    timestamp, trace,
+    trace,
     variables::parse_dashboard,
 };
 use crate::{
@@ -24,7 +24,7 @@ use crate::{
     error::{Error, Result, err, internal, validation},
     monitoring,
     query::TagFilters,
-    time::display_date,
+    time::{display_date, timestamp},
 };
 
 /// Series a query answers with.

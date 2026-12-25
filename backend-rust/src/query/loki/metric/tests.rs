@@ -1,3 +1,5 @@
+#![cfg(not(any(feature = "duckdb", feature = "pgch")))]
+
 use std::collections::BTreeMap;
 
 use chrono::DateTime;

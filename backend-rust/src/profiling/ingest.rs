@@ -1,27 +1,36 @@
 //! Stores an upload of profiles, from OpenTelemetry or in pprof's own format.
 
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Instant,
+};
 
-use axum::response::Response;
 use chrono::Utc;
 use uuid::Uuid;
 
-use super::{Labels, archives, project};
-use crate::profiling::{batch::Batch, otlp, parse};
+use super::{archives, batch::Batch, otlp, parse, project};
 use crate::{
     app::App,
-    controllers::otel::{Received, Signal, accepted},
     db::telemetry,
     error::{Result, err},
+    models::profile::Labels,
     monitoring, storage, unwind,
 };
 
-pub fn ingest(app: &App, upload: &Received, id: &str, data: &[u8]) -> Result<Response> {
+/// Stores `data`: in OpenTelemetry's format, or in pprof's own if there is a `query` that tells whose
+/// profile it is.
+pub fn ingest(
+    app: &App,
+    id: &str,
+    data: &[u8],
+    query: Option<&HashMap<String, String>>,
+    protobuf: bool,
+) -> Result<()> {
     let started = Instant::now();
     let (name, allowed) = project(app, id)?;
-    let native = upload.signal == Signal::Pprof;
-    let batches = if native {
-        let param = |key| upload.query.get(key).map_or("", String::as_str);
+    let native = query.is_some();
+    let batches = if let Some(query) = query {
+        let param = |key| query.get(key).map_or("", String::as_str);
         let service = match param("service") {
             "" => &name,
             service => service,
@@ -29,7 +38,7 @@ pub fn ingest(app: &App, upload: &Received, id: &str, data: &[u8]) -> Result<Res
         let batch = Batch::new(service, param("serverName"), param("appVersion"));
         vec![pprof(data, batch, &allowed, app.report_limit)?]
     } else {
-        otlp::decode(data, upload.protobuf, &allowed)?
+        otlp::decode(data, protobuf, &allowed)?
     };
     let mut key = String::new();
     if native && archives() && batches.iter().any(|batch| !batch.series.is_empty()) {
@@ -67,7 +76,7 @@ pub fn ingest(app: &App, upload: &Received, id: &str, data: &[u8]) -> Result<Res
         samples,
         data.len(),
     );
-    Ok(accepted(upload.protobuf && !native))
+    Ok(())
 }
 
 fn pprof(data: &[u8], mut batch: Batch, allowed: &BTreeSet<String>, limit: usize) -> Result<Batch> {

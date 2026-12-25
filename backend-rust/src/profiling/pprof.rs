@@ -158,7 +158,7 @@ pub(super) fn read(data: &[u8]) -> Result<Profile, String> {
 }
 
 /// The gzipped profile of what `stacks`, each outermost first, add up to.
-pub(super) fn write(
+pub fn write(
     kind: &str,
     unit: &str,
     stacks: &BTreeMap<Vec<String>, i64>,

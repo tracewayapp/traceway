@@ -2,26 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Duration, Utc};
-use serde_json::json;
-use uuid::Uuid;
+use chrono::{DateTime, Utc};
 
-use crate::controllers::profiles::Labels;
 use crate::{
     db::telemetry,
     error::{Result, err},
-    time::stamp,
+    models::profile::{Labels, Series},
+    repositories::telemetry::profiles::{self, Upload},
 };
 
 /// What the names in an upload may add up to once every sample carries its own.
 pub(super) const MAX_EXPANDED: usize = 64 << 20;
-
-/// The samples of one type, by stack and labels.
-#[derive(Default)]
-pub struct Series {
-    unit: String,
-    pub samples: BTreeMap<(u64, Labels), i64>,
-}
 
 pub struct Batch {
     service: String,
@@ -94,71 +85,16 @@ impl Batch {
 
     /// Stores the batch. `key` is where its original upload is kept, if it is.
     pub fn store(self, tx: &telemetry::Connection, project: &str, key: &str) -> Result<()> {
-        let start = stamp(self.start);
-        let end = stamp(self.start + Duration::nanoseconds(self.duration));
-        for (hash, frames) in self.stacks {
-            tx.prepare_cached(
-                "INSERT OR REPLACE INTO profiling_stacks(project_id,service_name,stack_hash,stack,last_seen)
-                VALUES(?,?,?,?,?)",
-            )?
-            .execute(telemetry::params![
-                project,
-                self.service,
-                hash as i64,
-                json!(frames).to_string(),
-                end
-            ])?;
-        }
-        let rows = telemetry::Inserts::new(tx);
-        for (kind, series) in self.series {
-            let id = Uuid::new_v4().to_string();
-            let count = series.samples.len() as i64;
-            let gauge = i64::from(is_gauge(&kind));
-            let mut sum = 0i64;
-            for ((hash, labels), value) in series.samples {
-                sum = sum.wrapping_add(value);
-                rows.add(
-                    "profiling_samples",
-                    "project_id,profile_id,service_name,type,unit,is_gauge,start_time,end_time,stack_hash,value,labels,server_name,app_version",
-                    telemetry::params![
-                        project,
-                        id,
-                        self.service,
-                        kind,
-                        series.unit,
-                        gauge,
-                        start,
-                        end,
-                        hash as i64,
-                        value,
-                        json!(labels).to_string(),
-                        self.host,
-                        self.version
-                    ],
-                )?;
-            }
-            rows.add(
-                "profiles",
-                "id,project_id,recorded_at,duration,service_name,profile_type,unit,is_gauge,sample_count,total_value,server_name,app_version,storage_key",
-                telemetry::params![
-                    id,
-                    project,
-                    start,
-                    self.duration,
-                    self.service,
-                    kind,
-                    series.unit,
-                    gauge,
-                    count,
-                    sum,
-                    self.host,
-                    self.version,
-                    key
-                ],
-            )?;
-        }
-        rows.finish()?;
-        Ok(())
+        let upload = Upload {
+            project,
+            key,
+            service: &self.service,
+            host: &self.host,
+            version: &self.version,
+            start: self.start,
+            duration: self.duration,
+        };
+        profiles::insert(tx, upload, self.stacks, self.series)
     }
 }
 
@@ -168,13 +104,4 @@ fn hash(frames: &[String]) -> u64 {
     bytes.fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
     })
-}
-
-/// Whether a type counts what there is at a moment rather than what happened since the last profile.
-fn is_gauge(kind: &str) -> bool {
-    let kind = kind.to_ascii_lowercase();
-    matches!(kind.as_str(), "goroutine" | "goroutines" | "threads")
-        || ["inuse", "in_use", "live"]
-            .iter()
-            .any(|word| kind.contains(word))
 }

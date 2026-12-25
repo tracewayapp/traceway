@@ -39,6 +39,7 @@ pub mod metric_points;
 pub mod metric_samples;
 pub mod metric_series;
 pub mod otel_span_traceql;
+pub mod profiles;
 pub mod project_snapshots;
 pub mod quantiles;
 pub mod run_groups;

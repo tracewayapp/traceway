@@ -1,6 +1,5 @@
 //! Spans: how uploads store them, and the span explorer.
 
-mod list;
 mod search;
 mod service_map;
 mod trace;
@@ -19,9 +18,6 @@ use crate::{
     middleware::endpoint::{Role, allow},
     monitoring,
 };
-
-pub use list::{Trace, Traces};
-pub use service_map::{ServiceMap, Source};
 
 pub fn routes() -> Router<Arc<App>> {
     use Role::Project;

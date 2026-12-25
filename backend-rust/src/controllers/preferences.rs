@@ -7,7 +7,6 @@ use axum::{
     extract::State,
     routing::{get, put},
 };
-use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -20,6 +19,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::Body,
     },
+    repositories::transactional::user_preferences,
     time::now,
 };
 
@@ -104,13 +104,7 @@ fn all(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Value>> {
 
 /// What the user chose, or the default when that is nothing this version understands.
 fn stored<P: Preference>(db: &Connection, user: i64) -> Result<P> {
-    let value: Option<String> = db
-        .query_row(
-            "SELECT value FROM user_preferences WHERE user_id=? AND pref_key=?",
-            params![user, P::KEY],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let value = user_preferences::find(db, user, P::KEY)?;
     Ok(value
         .and_then(|value| serde_json::from_str::<P>(&value).ok())
         .filter(|preference| preference.check().is_ok())
@@ -123,11 +117,6 @@ fn save<P: Preference>(
     Body(preference): Body<P>,
 ) -> Result<Json<P>> {
     preference.check()?;
-    app.db()?.execute(
-        "INSERT INTO user_preferences(user_id,pref_key,value,updated_at) VALUES (?,?,?,?)
-         ON CONFLICT(user_id,pref_key)
-         DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
-        params![user.id, P::KEY, json!(preference), now()],
-    )?;
+    user_preferences::set(&*app.db()?, user.id, P::KEY, &json!(preference), &now())?;
     Ok(Json(preference))
 }

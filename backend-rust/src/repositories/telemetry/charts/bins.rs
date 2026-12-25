@@ -1,6 +1,7 @@
 //! The bins of a distribution, with edges that read well.
 
 use super::finite;
+#[cfg(any(feature = "duckdb", feature = "pgch"))]
 use crate::db::telemetry::{self, params_from_iter};
 
 /// Logarithmic bins start here at the lowest, since zero has no logarithm.
@@ -8,10 +9,10 @@ pub const LOWEST_LOG: f64 = 0.001;
 
 /// Equal steps from `start`, of the values or of their logarithms.
 pub struct Bins {
-    start: f64,
-    width: f64,
-    count: usize,
-    log: bool,
+    pub start: f64,
+    pub width: f64,
+    pub count: usize,
+    pub log: bool,
 }
 
 impl Bins {
@@ -73,65 +74,36 @@ impl Bins {
         let edge = finite(self.start + at as f64 * self.width);
         if self.log { 10f64.powf(edge) } else { edge }
     }
+}
 
-    /// How many of the values fall into each bin; those outside count in the nearest.
-    #[cfg(any(feature = "duckdb", feature = "pgch"))]
-    pub fn counts(
-        &self,
-        db: &telemetry::Connection,
-        values: &str,
-        args: &[String],
-        settings: &str,
-    ) -> telemetry::Result<Vec<i64>> {
-        // An exponent makes a literal a double everywhere.
-        let value = if self.log {
-            format!("log10(greatest(v,{:e}))", self.edge(0))
-        } else {
-            "v".into()
-        };
-        let at = format!("floor(({value}-({:e}))/{:e})", self.start, self.width);
-        let last = self.count - 1;
-        let at = if cfg!(feature = "pgch") {
-            format!("toInt64(greatest(0,least({at},{last})))")
-        } else {
-            format!("CAST(greatest(0,least({at},{last})) AS BIGINT)")
-        };
-        let mut counts = vec![0; self.count];
-        let mut statement = db.prepare(&format!(
-            "SELECT {at} AS bin,CAST(count(*) AS BIGINT) FROM ({values}) AS x WHERE v IS NOT NULL GROUP BY bin{settings}"
-        ))?;
-        let mut rows = statement.query(params_from_iter(args))?;
-        while let Some(row) = rows.next()? {
-            counts[row.get::<_, i64>(0)? as usize] = row.get(1)?;
-        }
-        Ok(counts)
+/// How many of the values fall into each bin; those outside count in the nearest. `whole` rounds
+/// the first number to a place that is at most the second.
+#[cfg(any(feature = "duckdb", feature = "pgch"))]
+pub fn count_by_place(
+    bins: &Bins,
+    db: &telemetry::Connection,
+    values: &str,
+    args: &[String],
+    settings: &str,
+    whole: impl Fn(&str, usize) -> String,
+) -> telemetry::Result<Vec<i64>> {
+    // An exponent makes a literal a double everywhere.
+    let value = if bins.log {
+        format!("log10(greatest(v,{:e}))", bins.edge(0))
+    } else {
+        "v".into()
+    };
+    let at = format!("floor(({value}-({:e}))/{:e})", bins.start, bins.width);
+    let at = whole(&at, bins.count - 1);
+    let mut counts = vec![0; bins.count];
+    let mut statement = db.prepare(&format!(
+        "SELECT {at} AS bin,CAST(count(*) AS BIGINT) FROM ({values}) AS x WHERE v IS NOT NULL GROUP BY bin{settings}"
+    ))?;
+    let mut rows = statement.query(params_from_iter(args))?;
+    while let Some(row) = rows.next()? {
+        counts[row.get::<_, i64>(0)? as usize] = row.get(1)?;
     }
-
-    /// How many of the values fall into each bin; those outside count in the nearest. SQLite is
-    /// built without floor() and log10().
-    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-    pub fn counts(
-        &self,
-        db: &telemetry::Connection,
-        values: &str,
-        args: &[String],
-        _: &str,
-    ) -> telemetry::Result<Vec<i64>> {
-        let mut counts = vec![0; self.count];
-        let mut statement = db.prepare(&format!("SELECT v FROM ({values}) WHERE v IS NOT NULL"))?;
-        let mut rows = statement.query(params_from_iter(args))?;
-        while let Some(row) = rows.next()? {
-            let value: f64 = row.get(0)?;
-            let value = if self.log {
-                value.max(self.edge(0)).log10()
-            } else {
-                value
-            };
-            let at = ((value - self.start) / self.width).floor() as usize;
-            counts[at.min(self.count - 1)] += 1;
-        }
-        Ok(counts)
-    }
+    Ok(counts)
 }
 
 #[cfg(test)]

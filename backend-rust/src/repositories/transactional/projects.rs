@@ -7,7 +7,7 @@ use crate::{
     Connection, Row,
     models::{
         organization::{OrgRole, effective},
-        project::{Details, Project},
+        project::{Details, Project, TokenProject},
     },
     time::display_date,
 };
@@ -17,6 +17,118 @@ const MEMBERSHIP: &str = "FROM projects p
     JOIN organization_users m ON m.organization_id=p.organization_id
     LEFT JOIN project_user_roles r ON r.user_id=m.user_id AND r.project_id=p.id
     WHERE m.user_id=?";
+
+/// A project to store. Everything else is what a new project has.
+pub struct NewProject<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub framework: &'a str,
+    pub token: &'a str,
+    pub organization: i64,
+    pub source_map_token: Option<String>,
+}
+
+pub fn insert(db: &Connection, new: &NewProject, at: &str) -> Result<()> {
+    db.execute(
+        r#"INSERT INTO projects(id,name,framework,token,organization_id,source_map_token,created_at,
+            drop_healthy_healthchecks,healthcheck_paths,profile_label_allowlist,ai_flagged_terms,
+            ai_flagged_languages)
+        VALUES(?,?,?,?,?,?,?,true,'[]','[]','[]','["en"]')"#,
+        params![
+            new.id,
+            new.name,
+            new.framework,
+            new.token,
+            new.organization,
+            new.source_map_token,
+            at
+        ],
+    )?;
+    Ok(())
+}
+
+/// Healthy health checks are dropped as before when `drop_healthchecks` is missing.
+pub fn update(
+    db: &Connection,
+    id: &str,
+    name: &str,
+    framework: &str,
+    drop_healthchecks: Option<bool>,
+) -> Result<()> {
+    db.execute(
+        "UPDATE projects SET name=?,framework=?,
+            drop_healthy_healthchecks=coalesce(?,drop_healthy_healthchecks) WHERE id=?",
+        params![name, framework, drop_healthchecks, id],
+    )?;
+    Ok(())
+}
+
+/// `column` is one of those that hold a list.
+pub fn set_list(db: &Connection, id: &str, column: &str, list: &Value) -> Result<()> {
+    db.execute(
+        &format!("UPDATE projects SET {column}=? WHERE id=?"),
+        params![list, id],
+    )?;
+    Ok(())
+}
+
+/// `column` is the one of either token.
+pub fn set_token(db: &Connection, id: &str, column: &str, token: &str) -> Result<()> {
+    db.execute(
+        &format!("UPDATE projects SET {column}=? WHERE id=?"),
+        params![token, id],
+    )?;
+    Ok(())
+}
+
+pub fn set_source_map_token(db: &Connection, id: &str, token: &str) -> Result<()> {
+    db.execute(
+        "UPDATE projects SET source_map_token=? WHERE id=?",
+        params![token, id],
+    )?;
+    Ok(())
+}
+
+/// Gives a project a token to upload source maps with, unless it has one.
+pub fn add_source_map_token(db: &Connection, id: &str, token: &str) -> Result<()> {
+    db.execute(
+        "UPDATE projects SET source_map_token=? WHERE id=? AND source_map_token IS NULL",
+        params![token, id],
+    )?;
+    Ok(())
+}
+
+pub fn has_name(db: &Connection, id: &str, name: &str) -> Result<bool> {
+    db.prepare("SELECT 1 FROM projects WHERE id=? AND name=?")?
+        .exists(params![id, name])
+}
+
+/// Deletes a project with what belongs to it, and cancels the messages it would still send.
+pub fn delete(db: &Connection, id: &str, at: &str) -> Result<()> {
+    // The delivery of a page may name its project through the page alone.
+    db.execute(
+        "UPDATE notification_outbox SET status='cancelled',sent_at=?
+         WHERE status IN ('pending','sending') AND (project_id=? OR
+         cancel_key IN (SELECT 'page:' || CAST(id AS TEXT) FROM pages WHERE project_id=?))",
+        params![at, id, id],
+    )?;
+    for table in [
+        "notification_rules",
+        "notification_channels",
+        "widget_groups",
+        "project_dashboards",
+        "starred_dashboard_widgets",
+        "source_maps",
+        "metric_registry",
+        "project_user_roles",
+        "sdk_config_rules",
+        "sdk_captures",
+    ] {
+        db.execute(&format!("DELETE FROM {table} WHERE project_id=?"), [id])?;
+    }
+    db.execute("DELETE FROM projects WHERE id=?", [id])?;
+    Ok(())
+}
 
 /// The project as `user` may use it, if they see it.
 pub fn seen_by(db: &Connection, user: i64, id: String) -> Result<Option<Project>> {
@@ -107,9 +219,60 @@ fn read(row: &Row, backend_url: &str) -> Result<Details> {
     })
 }
 
-pub fn belongs_to(db: &Connection, id: &str, organization: i64) -> Result<bool> {
-    db.prepare_cached("SELECT 1 FROM projects WHERE id=? AND organization_id=?")?
-        .exists(params![id, organization])
+/// The ids, names and frameworks of the projects of an organization, the oldest one first.
+pub fn with_frameworks(
+    db: &Connection,
+    organization: i64,
+) -> Result<Vec<(String, String, String)>> {
+    db.prepare(
+        "SELECT id,name,framework FROM projects WHERE organization_id=? ORDER BY created_at",
+    )?
+    .query_map([organization], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })?
+    .collect()
+}
+
+/// The id and the framework of the oldest project with a name.
+pub fn by_name(db: &Connection, organization: i64, name: &str) -> Result<Option<(String, String)>> {
+    db.query_row(
+        "SELECT id,framework FROM projects WHERE organization_id=? AND name=?
+                 ORDER BY created_at LIMIT 1",
+        params![organization, name],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+}
+
+/// What an SDK needs to report to a project.
+pub struct Credentials {
+    pub name: String,
+    pub framework: String,
+    pub token: String,
+    pub source_map_token: Option<String>,
+}
+
+pub fn credentials(db: &Connection, organization: i64, id: &str) -> Result<Option<Credentials>> {
+    db.query_row(
+        "SELECT name,framework,token,source_map_token FROM projects
+                     WHERE organization_id=? AND id=?",
+        params![organization, id],
+        |row| {
+            Ok(Credentials {
+                name: row.get(0)?,
+                framework: row.get(1)?,
+                token: row.get(2)?,
+                source_map_token: row.get(3)?,
+            })
+        },
+    )
+    .optional()
+}
+
+pub fn token(db: &Connection, id: &str) -> Result<String> {
+    db.query_row("SELECT token FROM projects WHERE id=?", [id], |row| {
+        row.get(0)
+    })
 }
 
 /// The ids and names of the projects of an organization, by name.
@@ -197,4 +360,49 @@ pub fn is_client(db: &Connection, id: &str) -> Result<bool> {
     let sql = "SELECT framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android')
         FROM projects WHERE id=?";
     db.query_row(sql, [id], |row| row.get(0))
+}
+
+/// The project that `token` uploads telemetry to.
+pub fn by_token(db: &Connection, token: &str) -> Result<Option<TokenProject>> {
+    db.query_row(
+                "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android'),organization_id
+                FROM projects WHERE token=?",
+                [token],
+                |row| {
+                    Ok(TokenProject {
+                        id: row.get(0)?,
+                        symbols: row.get(1)?,
+                        client: row.get(2)?,
+                        org: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+}
+
+/// Whether the project drops its healthy healthchecks, and which paths are ones.
+pub fn healthchecks(db: &Connection, id: &str) -> Result<(bool, Value)> {
+    db.query_row(
+        "SELECT drop_healthy_healthchecks,healthcheck_paths FROM projects WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
+/// `healthchecks`, and the framework.
+pub fn healthchecks_and_framework(db: &Connection, id: &str) -> Result<(bool, Value, String)> {
+    db.query_row(
+        "SELECT drop_healthy_healthchecks,healthcheck_paths,framework FROM projects WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+}
+
+/// The languages whose words are flagged in AI conversations, and the terms of the project's own.
+pub fn flagged_languages_and_terms(db: &Connection, id: &str) -> Result<(Value, Value)> {
+    db.query_row(
+        "SELECT ai_flagged_languages,ai_flagged_terms FROM projects WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
 }

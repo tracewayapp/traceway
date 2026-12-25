@@ -6,20 +6,22 @@ use std::{
 };
 
 use chrono::TimeDelta;
-use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Rule, Window, critical_if,
+    Window, critical_if,
     metric::{LAG, MAX_SERIES, SEPARATOR, has_tags, is_percentile, labels, quantile},
 };
 use crate::{
     app::App,
     error::{Result, internal, validation},
     json,
-    models::histogram::{Dims, Histogram},
-    notifications::message::{Alert, window},
-    repositories::telemetry::metric_histograms,
+    models::{
+        histogram::{Dims, Histogram},
+        message::{Alert, window},
+        notification_rule::Rule,
+    },
+    repositories::{telemetry::metric_histograms, transactional::notification_rule_states},
     sdk,
     time::now,
 };
@@ -356,14 +358,7 @@ fn unreported(
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let before: String = tx
-        .query_row(
-            "SELECT detail FROM notification_rule_states WHERE rule_id=?",
-            [rule],
-            |row| row.get(0),
-        )
-        .optional()?
-        .unwrap_or_default();
+    let before = notification_rule_states::detail(&tx, rule)?.unwrap_or_default();
     let mut reported: Reported = serde_json::from_str(&before).unwrap_or_default();
     if reported.release != release {
         reported = Reported {
@@ -381,19 +376,13 @@ fn unreported(
         reported.segments.pop_last();
     }
     let detail = serde_json::to_string(&reported).map_err(internal)?;
-    let mut written = tx.execute(
-        "UPDATE notification_rule_states SET detail=?,updated_at=? WHERE rule_id=? AND detail=?",
-        params![detail, now(), rule, before],
-    )?;
-    if written == 0 && before.is_empty() {
-        written = tx.execute(
-            "INSERT INTO notification_rule_states(rule_id,firing,updated_at,detail)
-            VALUES(?,false,?,?) ON CONFLICT(rule_id) DO NOTHING",
-            params![rule, now(), detail],
-        )?;
+    let mut written =
+        notification_rule_states::replace_detail(&tx, rule, &before, &detail, &now())?;
+    if !written && before.is_empty() {
+        written = notification_rule_states::insert_detail(&tx, rule, &detail, &now())?;
     }
     tx.commit()?;
-    if written == 0 {
+    if !written {
         found.clear();
     }
     Ok(found)

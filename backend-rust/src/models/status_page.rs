@@ -26,3 +26,10 @@ impl StatusPage {
         ids.into_iter().flatten().filter_map(Value::as_i64)
     }
 }
+
+/// What a visitor of a page's own domain is told before the page loads.
+pub struct Shown {
+    pub name: String,
+    pub slug: String,
+    pub description: String,
+}

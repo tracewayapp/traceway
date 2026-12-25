@@ -6,17 +6,16 @@ use std::{collections::HashSet, env, fs::File, io::Read, ops::RangeInclusive, sy
 use anyhow::{Context, anyhow, ensure};
 use chrono::Utc;
 use regex::Regex;
-use rusqlite::params;
 use serde::Deserialize;
 
 use crate::{
     Connection,
     app::App,
-    controllers::projects,
     ext,
     models::{organization::OrgRole, project::Framework},
     monitoring,
-    services::password,
+    repositories::transactional::{organizations, projects, users},
+    services::{self, password},
     time::{now, stamp},
     unwind,
 };
@@ -57,15 +56,6 @@ struct Project {
     source_map_token: String,
 }
 
-/// A database without an organization or a user.
-fn is_new(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT NOT EXISTS(SELECT 1 FROM organizations) AND NOT EXISTS(SELECT 1 FROM users)",
-        [],
-        |row| row.get(0),
-    )
-}
-
 pub fn apply(app: &App) -> anyhow::Result<()> {
     let Some(path) = env::var("BOOTSTRAP_FILE")
         .ok()
@@ -74,7 +64,7 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
         return Ok(());
     };
     let mut db = unwind::connection(&app.main);
-    if !is_new(&db)? {
+    if !organizations::is_new_instance(&db)? {
         monitoring::log(&format!(
             "Bootstrap: {path} was not applied, the database already has an organization or a user"
         ));
@@ -93,9 +83,8 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
     }
 
     let tx = db.transaction()?;
-    #[cfg(feature = "pgch")]
-    tx.query_row("SELECT pg_advisory_xact_lock(824737010)", [], |_| Ok(()))?;
-    if !is_new(&tx)? {
+    organizations::lock_bootstrap(&tx)?;
+    if !organizations::is_new_instance(&tx)? {
         monitoring::log(&format!(
             "Bootstrap: {path} was not applied, another instance starting at the same time applied it"
         ));
@@ -205,7 +194,7 @@ impl Bootstrap {
         let (mut names, mut tokens) = (HashSet::new(), HashSet::new());
         for (i, project) in self.projects.iter().enumerate() {
             check(
-                projects::check_name(&project.name).is_ok()
+                services::projects::check_name(&project.name).is_ok()
                     && names.insert(project.name.to_lowercase()),
                 format!("invalid or duplicate projects[{i}].name"),
             );
@@ -226,15 +215,12 @@ impl Bootstrap {
     /// Creates everything, and returns the projects that got a token nobody chose, with it.
     fn create(&self, tx: &Connection) -> anyhow::Result<Vec<(&str, String)>> {
         let created_at = Utc::now();
-        tx.execute(
-            "INSERT INTO organizations(name,timezone,created_at) VALUES(?,?,?)",
-            params![
-                self.organization.name,
-                self.organization.timezone,
-                stamp(created_at)
-            ],
+        let organization = organizations::insert(
+            tx,
+            &self.organization.name,
+            &self.organization.timezone,
+            &stamp(created_at),
         )?;
-        let organization = tx.last_insert_rowid();
         let mut owner = None;
         for user in &self.users {
             let id = user.create(tx, organization)?;
@@ -262,11 +248,7 @@ impl Bootstrap {
                 .create(tx, organization, creator)
                 .context("creating a bootstrap project failed")?;
             if project.token.is_empty() {
-                let token =
-                    tx.query_row("SELECT token FROM projects WHERE id=?", [&id], |row| {
-                        row.get(0)
-                    })?;
-                generated.push((project.name.as_str(), token));
+                generated.push((project.name.as_str(), projects::token(tx, &id)?));
             }
         }
         Ok(generated)
@@ -306,16 +288,8 @@ impl User {
     }
 
     fn create(&self, tx: &Connection, organization: i64) -> rusqlite::Result<i64> {
-        tx.execute(
-            "INSERT INTO users(email,name,password,created_at) VALUES(?,?,?,?)",
-            params![self.email, self.name, self.password_hash, now()],
-        )?;
-        let id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO organization_users(user_id,organization_id,role,created_at)
-             VALUES(?,?,?,?)",
-            params![id, organization, self.role, now()],
-        )?;
+        let id = users::insert(tx, &self.email, &self.name, &self.password_hash, &now())?;
+        organizations::add_member(tx, organization, id, &self.role, &now())?;
         Ok(id)
     }
 }
@@ -323,16 +297,13 @@ impl User {
 impl Project {
     fn create(&self, tx: &Connection, organization: i64, creator: i64) -> crate::Result<String> {
         let framework = Framework::parse(&self.framework)?;
-        let id = projects::insert(tx, organization, &self.name, framework, creator)?;
+        let id = services::projects::create(tx, organization, &self.name, framework, creator)?;
         for (column, token) in [
             ("token", &self.token),
             ("source_map_token", &self.source_map_token),
         ] {
             if !token.is_empty() {
-                tx.execute(
-                    &format!("UPDATE projects SET {column}=? WHERE id=?"),
-                    params![token, id],
-                )?;
+                projects::set_token(tx, &id, column, token)?;
             }
         }
         Ok(id)

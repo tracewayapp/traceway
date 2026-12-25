@@ -73,11 +73,10 @@ use tower_http::compression::{
 use crate::{
     app::App,
     error::{Result, err},
-    ext, ingest,
+    ext,
     middleware::{
         body, extract::ClientIp, method::wrong_method, observe, security_headers::security_headers,
     },
-    oncall,
     services::mcp,
     slo,
 };
@@ -103,7 +102,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(tokens::routes())
         .merge(filters::routes())
         .merge(groups::routes())
-        .merge(ingest::routes())
+        .merge(otel::routes())
         .merge(issues::routes())
         .merge(logs::routes())
         .merge(mcp::routes())
@@ -112,7 +111,13 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(checks::routes())
         .merge(notification_history::routes())
         .merge(email_preview::routes())
-        .merge(oncall::routes())
+        .merge(contact_methods::routes())
+        .merge(ack::routes())
+        .merge(page_lists::routes())
+        .merge(pages::routes())
+        .merge(escalation_policies::routes())
+        .merge(schedules::routes())
+        .merge(teams::routes())
         .merge(check_results::routes())
         .merge(notification_rules::routes())
         .merge(runners::routes())

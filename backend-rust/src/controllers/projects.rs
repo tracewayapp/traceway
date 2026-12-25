@@ -8,10 +8,8 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::{
     Connection,
@@ -30,7 +28,10 @@ use crate::{
         project::{Details, Framework, Project},
     },
     repositories::transactional::{organizations, projects},
-    services::dashboards::templates,
+    services::{
+        self,
+        projects::{check_name, new_token},
+    },
     time::now,
 };
 
@@ -96,60 +97,10 @@ fn create(
     }
     let framework = Framework::parse(&input.framework)?;
     ext::limit_project(&tx, organization)?;
-    let id = insert(&tx, organization, &input.name, framework, user.id)?;
+    let id = services::projects::create(&tx, organization, &input.name, framework, user.id)?;
     let created = find(&tx, user.id, &id, &base)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(created)))
-}
-
-/// Adds a project with new tokens and the dashboards of its framework, and returns its id.
-pub fn insert(
-    db: &Connection,
-    organization: i64,
-    name: &str,
-    framework: Framework,
-    creator: i64,
-) -> Result<String> {
-    let id = Uuid::new_v4().to_string();
-    db.execute(
-        r#"INSERT INTO projects(id,name,framework,token,organization_id,source_map_token,created_at,
-            drop_healthy_healthchecks,healthcheck_paths,profile_label_allowlist,ai_flagged_terms,
-            ai_flagged_languages)
-        VALUES(?,?,?,?,?,?,?,true,'[]','[]','[]','["en"]')"#,
-        params![
-            id,
-            name,
-            framework.name(),
-            new_token(),
-            organization,
-            framework.uploads_symbols().then(new_token),
-            now()
-        ],
-    )?;
-    changed(db, "project_cache_changed", &id)?;
-    templates::populate(db, organization, creator, &id, name, framework.name())?;
-    Ok(id)
-}
-
-pub fn new_token() -> String {
-    Uuid::new_v4().simple().to_string()
-}
-
-pub fn check_name(name: &str) -> Result<()> {
-    if !(1..=100).contains(&name.chars().count()) {
-        return Err(validation(
-            "Project name must be between 1 and 100 characters",
-        ));
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c.is_ascii_whitespace() || matches!(c, '-' | '_'))
-    {
-        return Err(validation(
-            "Project name can only contain letters, numbers, spaces, hyphens, and underscores",
-        ));
-    }
-    Ok(())
 }
 
 /// The lists are left as they are when they are missing.
@@ -209,22 +160,16 @@ fn update(
     ];
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    tx.execute(
-        "UPDATE projects SET name=?,framework=?,
-            drop_healthy_healthchecks=coalesce(?,drop_healthy_healthchecks) WHERE id=?",
-        params![
-            input.name,
-            framework.name(),
-            input.drop_healthy_healthchecks,
-            project.id
-        ],
+    projects::update(
+        &tx,
+        &project.id,
+        &input.name,
+        framework.name(),
+        input.drop_healthy_healthchecks,
     )?;
     for (column, list) in lists {
         if let Some(list) = list {
-            tx.execute(
-                &format!("UPDATE projects SET {column}=? WHERE id=?"),
-                params![json!(list), project.id],
-            )?;
+            projects::set_list(&tx, &project.id, column, &json!(list))?;
         }
     }
     let updated = find(&tx, user.id, &project.id, &base)?;
@@ -340,37 +285,10 @@ fn delete(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    if !tx
-        .prepare("SELECT 1 FROM projects WHERE id=? AND name=?")?
-        .exists(params![project.id, input.name])?
-    {
+    if !projects::has_name(&tx, &project.id, &input.name)? {
         return Err(validation("Project name does not match"));
     }
-    // The delivery of a page may name its project through the page alone.
-    tx.execute(
-        "UPDATE notification_outbox SET status='cancelled',sent_at=?
-         WHERE status IN ('pending','sending') AND (project_id=? OR
-         cancel_key IN (SELECT 'page:' || CAST(id AS TEXT) FROM pages WHERE project_id=?))",
-        params![now(), project.id, project.id],
-    )?;
-    for table in [
-        "notification_rules",
-        "notification_channels",
-        "widget_groups",
-        "project_dashboards",
-        "starred_dashboard_widgets",
-        "source_maps",
-        "metric_registry",
-        "project_user_roles",
-        "sdk_config_rules",
-        "sdk_captures",
-    ] {
-        tx.execute(
-            &format!("DELETE FROM {table} WHERE project_id=?"),
-            [&project.id],
-        )?;
-    }
-    tx.execute("DELETE FROM projects WHERE id=?", [&project.id])?;
+    projects::delete(&tx, &project.id, &now())?;
     changed(&tx, "project_cache_changed", &project.id)?;
     tx.commit()?;
     Ok(Json(json!({})))
@@ -379,10 +297,7 @@ fn delete(
 fn new_source_map_token(State(app): State<Arc<App>>, project: Project) -> Result<Json<Value>> {
     let token = new_token();
     let db = app.db()?;
-    db.execute(
-        "UPDATE projects SET source_map_token=? WHERE id=?",
-        params![token, project.id],
-    )?;
+    projects::set_source_map_token(&db, &project.id, &token)?;
     changed(&db, "project_cache_changed", &project.id)?;
     Ok(Json(json!({"sourceMapToken": token})))
 }

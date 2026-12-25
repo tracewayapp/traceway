@@ -9,11 +9,14 @@ use std::{
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 
-use super::{Rule, endpoints_page};
+use super::endpoints_page;
 use crate::{
     app::App,
     error::Result,
-    notifications::message::{Alert, Severity},
+    models::{
+        message::{Alert, Severity},
+        notification_rule::Rule,
+    },
     repositories::telemetry::run_groups,
     unwind::Lock,
 };

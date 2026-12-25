@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{Answer, Failure, required};
-use crate::notifications::message::{Message, Severity};
+use crate::models::message::{Message, Severity};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

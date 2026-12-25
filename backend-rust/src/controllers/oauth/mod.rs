@@ -12,7 +12,6 @@ use axum::{
     routing::{get, post},
 };
 use chrono::{TimeDelta, Utc};
-use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use url::{Host, Url, form_urlencoded};
@@ -30,13 +29,17 @@ use crate::{
         extract::{BaseUrl, Query, Raw, json as parse},
     },
     models::credential::Scope,
-    services::mcp,
+    repositories::transactional::{
+        authorization_codes::{self, NewCode},
+        oauth_clients,
+    },
+    services::{mcp, oauth::Grantee},
     time::{now, stamp},
 };
 
 mod token;
 
-pub use token::{Grant, Rotations, TokenSet, parameters};
+pub use token::parameters;
 
 const CODE_MINUTES: i64 = 5;
 const MAX_URL: usize = 2048;
@@ -100,10 +103,7 @@ fn register(State(app): State<Arc<App>>, Raw(body): Raw) -> Result<(StatusCode, 
     }
     let id = Uuid::new_v4().to_string();
     let at = Utc::now();
-    app.db()?.execute(
-        "INSERT INTO oauth_clients(id,name,redirect_uris,created_at) VALUES(?,?,?,?)",
-        params![id, name, json!(redirect_uris), stamp(at)],
-    )?;
+    oauth_clients::insert(&*app.db()?, &id, name, &redirect_uris, &stamp(at))?;
     let registered = json!({
         "client_id": id,
         "client_name": name,
@@ -181,27 +181,6 @@ fn is_registered(registered: &[String], raw: &str, presented: &Url) -> bool {
     })
 }
 
-struct Client {
-    name: String,
-    redirect_uris: Vec<String>,
-}
-
-impl Client {
-    fn find(db: &Connection, id: &str) -> Result<Option<Self>> {
-        let found: Option<(String, Value)> = db
-            .query_row(
-                "SELECT name,redirect_uris FROM oauth_clients WHERE id=?",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        Ok(found.map(|(name, uris)| Self {
-            name,
-            redirect_uris: serde_json::from_value(uris).unwrap_or_default(),
-        }))
-    }
-}
-
 /// What the consent page shows before the user decides.
 fn client(State(app): State<Arc<App>>, user: Identity, query: Query) -> Result<Json<Value>> {
     let id = query.text("client_id");
@@ -209,10 +188,10 @@ fn client(State(app): State<Arc<App>>, user: Identity, query: Query) -> Result<J
         return Err(err(400, "client_id is required"));
     }
     let db = app.read()?;
-    let client = Client::find(&db, id)?.ok_or_else(|| err(404, "not_found"))?;
+    let client = oauth_clients::find(&db, id)?.ok_or_else(|| err(404, "not_found"))?;
     Ok(Json(json!({
         "clientName": client.name,
-        "grantee": device::Grantee::read(&db, user.id)?,
+        "grantee": Grantee::read(&db, user.id)?,
     })))
 }
 
@@ -237,7 +216,7 @@ impl Authorization {
     /// Nothing may be sent to an address before it is known to be the client's.
     fn check_target(&self, db: &Connection) -> Result<()> {
         let client =
-            Client::find(db, &self.client_id)?.ok_or_else(|| err(400, "invalid_client"))?;
+            oauth_clients::find(db, &self.client_id)?.ok_or_else(|| err(400, "invalid_client"))?;
         redirect_url(&self.redirect_uri)
             .ok()
             .filter(|url| is_registered(&client.redirect_uris, &self.redirect_uri, url))
@@ -285,25 +264,17 @@ fn approve(
     }
     check_resource(&base, &request.resource)?;
     let code = auth::opaque("twa_");
-    tx.execute(
-        "DELETE FROM authorization_codes WHERE expires_at<?",
-        [now()],
-    )?;
-    tx.execute(
-        "INSERT INTO authorization_codes(code_hash,client_id,user_id,redirect_uri,code_challenge,
-            scope,expires_at,created_at)
-         VALUES(?,?,?,?,?,?,?,?)",
-        params![
-            auth::hash(&code),
-            request.client_id,
-            user.id,
-            request.redirect_uri,
-            request.code_challenge,
-            request.scope(),
-            stamp(Utc::now() + TimeDelta::minutes(CODE_MINUTES)),
-            now()
-        ],
-    )?;
+    authorization_codes::delete_expired(&tx, &now())?;
+    let new = NewCode {
+        hash: &auth::hash(&code),
+        client: &request.client_id,
+        user: user.id,
+        redirect_uri: &request.redirect_uri,
+        challenge: &request.code_challenge,
+        scope: request.scope(),
+        expires_at: &stamp(Utc::now() + TimeDelta::minutes(CODE_MINUTES)),
+    };
+    authorization_codes::insert(&tx, &new, &now())?;
     tx.commit()?;
     Ok(request.answer("code", &code))
 }

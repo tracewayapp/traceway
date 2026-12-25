@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use url::Url;
 
-use crate::controllers::sso::setting;
+use super::setting;
 use crate::{egress, models::organization::OrgRole, monitoring};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

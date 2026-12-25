@@ -3,31 +3,34 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::controllers::{
-    contact_methods,
-    contact_methods::ContactMethod,
-    escalation_policies,
-    escalation_policies::{Definition, Step, Target},
-    pages::Page,
-    schedules,
-};
+use super::schedule;
 use crate::{
     Connection,
     app::App,
-    db::dialect::SKIP_LOCKED,
     error::{Result, validation},
     ext,
     json::object,
     middleware::{auth, origin},
+    models::{
+        contact_method::ContactMethod,
+        escalation_policy::{Definition, Step, Target},
+        message::{self, Email, Message, Severity},
+        oncall_page::Page,
+        organization::Person,
+    },
     monitoring,
     notifications::{
         ESCALATOR, OUTBOX,
         delivery::{self, Purpose},
-        message::{self, Email, Message, Severity},
+    },
+    repositories::transactional::{
+        escalation_policies, notification_channels, organizations,
+        page_notifications::{self, NewNotification},
+        pages::{self, NewPage, NewTestPage},
+        teams, user_contact_methods, user_notification_rules,
     },
     time::{now, stamp},
 };
@@ -73,13 +76,7 @@ fn urgency(policy: &str, severity: Severity) -> &'static str {
 
 /// Resolves the page a rule opened about something, if it is still open.
 pub fn recover(tx: &Connection, project: &str, rule: i64, token: &str) -> Result<()> {
-    let page = tx
-        .query_row(
-            "SELECT id FROM pages WHERE dedup_key=? AND project_id=? AND status<>'resolved'",
-            params![page_key(rule, token), project],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let page = pages::unresolved(tx, project, &page_key(rule, token))?;
     if let Some(page) = page {
         super::resolve(tx, page)?;
     }
@@ -101,12 +98,7 @@ pub fn trigger(
     let key = page_key(rule, &message.dedup_token);
     let at = now();
     // Another alert joins the open page even if its policy is gone, and never restarts it.
-    let joined = tx.execute(
-        "UPDATE pages SET event_count=event_count+1,last_event_at=?,updated_at=?1
-        WHERE dedup_key=? AND status<>'resolved'",
-        params![at, key],
-    )?;
-    if joined > 0 {
+    if pages::join(tx, &key, &at)? {
         return Ok(PageOutcome::Deduped);
     }
     let missing = |reason: String| Ok(PageOutcome::MissingPolicy(reason));
@@ -115,7 +107,7 @@ pub fn trigger(
     if policy == 0 {
         return missing("escalation channel config has no policyId".into());
     }
-    let Some((org, definition)) = stored_policy(tx, policy)? else {
+    let Some((org, definition)) = escalation_policies::definition(tx, policy)? else {
         return missing(format!("escalation policy {policy} not found"));
     };
     if !escalation_policies::belongs_to(tx, project, policy)? {
@@ -128,46 +120,27 @@ pub fn trigger(
         message.severity,
     );
     // Two servers can come here at once with the same alert.
-    let (events, page): (i64, i64) = tx.query_row(
-        "INSERT INTO pages(organization_id,project_id,policy_id,policy_snapshot,rule_id,rule_name,rule_type,
-            subject,body,url,severity,urgency,dedup_key,last_event_at,next_escalation_at,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?14,?14,?14)
-        ON CONFLICT(dedup_key) WHERE status<>'resolved' DO UPDATE SET event_count=pages.event_count+1,
-            last_event_at=excluded.last_event_at,updated_at=excluded.updated_at
-        RETURNING event_count,id",
-        params![
-            org,
-            project,
-            policy,
-            definition,
-            rule,
-            message.rule_name,
-            message.rule_type,
-            message.subject,
-            message.body,
-            message.url,
-            message.severity.as_str(),
-            urgency,
-            key,
-            at
-        ],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let new = NewPage {
+        organization: org,
+        project,
+        policy,
+        policy_snapshot: &definition,
+        rule,
+        rule_name: &message.rule_name,
+        rule_type: &message.rule_type,
+        subject: &message.subject,
+        body: &message.body,
+        url: &message.url,
+        severity: message.severity.as_str(),
+        urgency,
+        dedup_key: &key,
+    };
+    let (events, page) = pages::insert(tx, &new, &at)?;
     if events > 1 {
         return Ok(PageOutcome::Deduped);
     }
     ext::alert_fired(tx, project, rule, &format!("page-{page}"), message)?;
     Ok(PageOutcome::Opened)
-}
-
-fn stored_policy(tx: &Connection, id: i64) -> Result<Option<(i64, Value)>> {
-    Ok(tx
-        .query_row(
-            "SELECT organization_id,definition FROM escalation_policies WHERE id=?",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?)
 }
 
 /// Opens the page of a channel's test button.
@@ -178,28 +151,23 @@ pub fn test_page(
     policy: i64,
 ) -> Result<()> {
     let known = escalation_policies::belongs_to(tx, project, policy)?;
-    let Some((org, definition)) = stored_policy(tx, policy)?.filter(|_| known) else {
+    let Some((org, definition)) = escalation_policies::definition(tx, policy)?.filter(|_| known)
+    else {
         return Err(validation("An escalation policy is required."));
     };
     let urgency = urgency(definition["urgency"].as_str().unwrap_or(""), Severity::Info);
-    let opened = tx.execute(
-        "INSERT INTO pages(organization_id,project_id,policy_id,policy_snapshot,rule_name,rule_type,subject,
-            body,url,severity,urgency,dedup_key,last_event_at,next_escalation_at,created_at,updated_at)
-        VALUES(?,?,?,?,'Channel test','test',?,?,'','info',?,?,?9,?9,?9,?9)
-        ON CONFLICT(dedup_key) WHERE status<>'resolved' DO NOTHING",
-        params![
-            org,
-            project,
-            policy,
-            definition,
-            format!("Test page from channel {name:?}"),
-            "This is a test page sent from the escalation channel test button. Acknowledge or resolve it from the On-Call page.",
-            urgency,
-            format!("test|channel:{channel}"),
-            now()
-        ],
-    )?;
-    if opened == 0 {
+    let new = NewTestPage {
+        organization: org,
+        project,
+        policy,
+        policy_snapshot: &definition,
+        subject: &format!("Test page from channel {name:?}"),
+        body: "This is a test page sent from the escalation channel test button. Acknowledge or resolve it from the On-Call page.",
+        urgency,
+        dedup_key: &format!("test|channel:{channel}"),
+    };
+    let opened = pages::insert_test(tx, &new, &now())?;
+    if !opened {
         return Err(validation(
             "A test page for this channel is still open. Resolve it before testing again.",
         ));
@@ -209,14 +177,7 @@ pub fn test_page(
 
 /// Takes every page that is due to its next step. Returns whether there was one.
 pub fn tick(app: &App) -> Result<bool> {
-    let due = app
-        .read()?
-        .prepare(
-            "SELECT id FROM pages WHERE status='open' AND next_escalation_at<=?
-            ORDER BY next_escalation_at,id",
-        )?
-        .query_map([now()], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    let due = pages::due(&*app.read()?, &now())?;
     let mut any = false;
     // Each in its own transaction, so one that fails does not hold up the rest.
     for page in due {
@@ -242,19 +203,9 @@ pub fn wake() {
 fn escalate(app: &App, id: i64) -> Result<bool> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    #[cfg(feature = "pgch")]
-    tx.query_row("SELECT pg_advisory_xact_lock(824737002)", [], |_| Ok(()))?;
+    pages::lock_escalation(&tx)?;
     let at = Utc::now();
-    let page = tx
-        .query_row(
-            &format!(
-                "SELECT * FROM pages WHERE id=? AND status='open' AND next_escalation_at<=?{SKIP_LOCKED}"
-            ),
-            params![id, stamp(at)],
-            Page::read,
-        )
-        .optional()?;
-    let Some(page) = page else {
+    let Some(page) = pages::claim_due(&tx, id, &stamp(at))? else {
         return Ok(false);
     };
     let policy: Definition = object(&page.policy_snapshot).unwrap_or_default();
@@ -266,10 +217,7 @@ fn escalate(app: &App, id: i64) -> Result<bool> {
     let level = page.escalation_level + 1;
     let position = usize::try_from(level).unwrap_or(usize::MAX);
     let Some(step) = policy.steps.get(position) else {
-        tx.execute(
-            "UPDATE pages SET next_escalation_at=NULL,updated_at=? WHERE id=?",
-            params![stamp(at), id],
-        )?;
+        pages::stop_escalation(&tx, id, &stamp(at))?;
         tx.commit()?;
         return Ok(true);
     };
@@ -289,10 +237,12 @@ fn escalate(app: &App, id: i64) -> Result<bool> {
     } else {
         (level, page.repeat_iteration, None)
     };
-    tx.execute(
-        "UPDATE pages SET escalation_level=?,repeat_iteration=?,next_escalation_at=?,last_escalated_at=?,
-        updated_at=?4 WHERE id=?5",
-        params![reached, iteration, next.map(stamp), stamp(at), id],
+    pages::set_step(
+        &tx,
+        id,
+        (reached, iteration),
+        next.map(stamp).as_deref(),
+        &stamp(at),
     )?;
     tx.commit()?;
     Ok(true)
@@ -337,32 +287,16 @@ impl Dispatch<'_> {
         let org = self.page.organization_id;
         Ok(match target.kind.as_str() {
             "user" => vec![target.id],
-            "schedule" => schedules::on_call(self.tx, org, target.id, self.at)?
+            "schedule" => schedule::on_call(self.tx, org, target.id, self.at)?
                 .into_iter()
                 .collect(),
-            "team" => self
-                .tx
-                .prepare(
-                    "SELECT m.user_id FROM team_members m JOIN teams t ON t.id=m.team_id
-                    WHERE t.organization_id=? AND t.id=?",
-                )?
-                .query_map([org, target.id], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?,
+            "team" => teams::member_ids(self.tx, org, target.id)?,
             _ => vec![],
         })
     }
 
     fn notify_channel(&self, id: i64) -> Result<()> {
-        let channel: Option<(String, Value, String)> = self
-            .tx
-            .query_row(
-                "SELECT c.channel_type,c.config,c.name FROM notification_channels c
-                JOIN projects p ON p.id=c.project_id
-                WHERE p.organization_id=? AND c.id=? AND c.channel_type<>'escalation'",
-                [self.page.organization_id, id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
+        let channel = notification_channels::page_target(self.tx, self.page.organization_id, id)?;
         let Some((kind, config, name)) = channel else {
             return Ok(());
         };
@@ -379,19 +313,11 @@ impl Dispatch<'_> {
     /// Pages somebody by their own chain, else by every method they have, else at the address of
     /// their account.
     fn notify_person(&self, user: i64) -> Result<()> {
-        let account: Option<(String, String)> = self
-            .tx
-            .query_row(
-                "SELECT u.email,u.name FROM users u JOIN organization_users m ON m.user_id=u.id
-                WHERE m.organization_id=? AND u.id=?",
-                [self.page.organization_id, user],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((email, name)) = account else {
+        let account = organizations::person(self.tx, self.page.organization_id, user)?;
+        let Some(Person { name, email }) = account else {
             return Ok(());
         };
-        let mut methods = ContactMethod::of(self.tx, user)?;
+        let mut methods = user_contact_methods::list(self.tx, user)?;
         methods.retain(ContactMethod::usable);
         let reach = |method: &ContactMethod, delay_minutes: i64| {
             let mut label = method.target(&email, &name);
@@ -407,7 +333,7 @@ impl Dispatch<'_> {
             };
             self.send(Some(user), destination)
         };
-        let chain = contact_methods::chain(self.tx, user, &self.page.urgency)?;
+        let chain = user_notification_rules::chain(self.tx, user, &self.page.urgency)?;
         // Without its first steps a chain starts at once with what is left of it.
         let mut skipped = None;
         for (position, step) in chain.iter().enumerate() {
@@ -449,23 +375,17 @@ impl Dispatch<'_> {
         };
         let due = self.at + TimeDelta::minutes(to.delay_minutes.clamp(0, 120));
         let label = &to.label[..to.label.floor_char_boundary(MAX_TARGET)];
-        let notification = self.tx.query_row(
-            "INSERT INTO page_notifications(page_id,level,iteration,user_id,target_desc,method_type,
-                scheduled_for,created_at,ack_token_hash)
-            VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
-            params![
-                id,
-                self.level,
-                page.repeat_iteration,
-                user,
-                label,
-                to.method,
-                stamp(due),
-                stamp(self.at),
-                token
-            ],
-            |row| row.get(0),
-        )?;
+        let new = NewNotification {
+            page: id,
+            level: self.level,
+            iteration: page.repeat_iteration,
+            user,
+            target: label,
+            method: to.method,
+            scheduled_for: &stamp(due),
+            ack_token_hash: &token,
+        };
+        let notification = page_notifications::insert(self.tx, &new, &stamp(self.at))?;
         let purpose = Purpose::Page {
             page: id,
             notification,

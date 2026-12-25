@@ -12,15 +12,16 @@ use tokio::sync::RwLock;
 use crate::db::views::{self, View, Views};
 use crate::{
     Connection, client_logs, client_metrics,
-    controllers::{oauth, overview, sso},
+    controllers::overview,
     db::telemetry,
     error::Result,
     histograms,
     ingest::{self, native},
     memory::Memory,
     middleware::{admission::Admission, limits::Limits, proxies::Proxies},
+    models::project::TokenProject,
     monitoring, notifications, recordings, sdk,
-    services::mcp,
+    services::{mcp, oauth::Rotations, sso::provider::Provider},
 };
 #[cfg(feature = "pgch")]
 use crate::{
@@ -46,7 +47,7 @@ pub struct App {
     /// Uploads of client metrics at once.
     pub client_slots: Admission,
     pub progress: sdk::progress::Progress,
-    pub providers: Vec<sso::Provider>,
+    pub providers: Vec<Provider>,
     pub health: overview::Health,
     pub slo_publish: Mutex<()>,
     pub slo_wake: SyncSender<()>,
@@ -79,7 +80,7 @@ pub struct App {
     pub rules: notifications::rules::Memory,
     pub late_events: notifications::events::Late,
     pub histograms: Mutex<histograms::Cache>,
-    pub rotations: oauth::Rotations,
+    pub rotations: Rotations,
     pub registered: ingest::Registry,
     pub known: Known,
 }
@@ -87,7 +88,7 @@ pub struct App {
 /// The project settings ingest reads (see `Memory`).
 #[derive(Default)]
 pub struct Known {
-    pub tokens: Memory<ingest::Project>,
+    pub tokens: Memory<TokenProject>,
     pub probes: Memory<(bool, Value)>,
     pub native: Memory<native::Settings>,
     pub languages: Memory<(Value, Value)>,

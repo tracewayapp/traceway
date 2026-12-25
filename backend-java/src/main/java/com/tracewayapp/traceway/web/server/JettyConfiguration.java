@@ -15,6 +15,7 @@ import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.HttpConfiguration;
 import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.util.thread.VirtualThreadPool;
 import org.springframework.boot.jetty.servlet.JettyServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -33,6 +34,10 @@ class JettyConfiguration {
     @Bean
     WebServerFactoryCustomizer<JettyServletWebServerFactory> jetty(ServerOptions options, InProcessHttp inProcess) {
         return factory -> factory.addServerCustomizers(server -> {
+            if (server.getThreadPool() instanceof VirtualThreadPool threads) {
+                // Jetty would handle 200 requests at a time. As many that wait for a database must not keep out the others.
+                threads.setMaxConcurrentTasks(0);
+            }
             server.getDescendants(ServletHandler.class).forEach(servlets -> servlets.setDecodeAmbiguousURIs(true));
             HttpConfiguration configuration = configuration();
             List<Connector> connectors = new ArrayList<>(ports(server, configuration, options.config().server().ports()));

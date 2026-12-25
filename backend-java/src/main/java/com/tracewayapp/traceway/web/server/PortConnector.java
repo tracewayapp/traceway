@@ -25,6 +25,9 @@ final class PortConnector extends ServerConnector {
         }
     }
 
+    /** The system lowers it to what it allows. Java's own 50 make the clients of a restarted server wait and try again. */
+    private static final int ACCEPT_QUEUE = 65_535;
+
     private final String port;
     private final Ports ports;
     private boolean open;
@@ -35,6 +38,7 @@ final class PortConnector extends ServerConnector {
         this.port = port;
         setIdleTimeout(configuration.getIdleTimeout());
         setReuseAddress(true);
+        setAcceptQueueSize(ACCEPT_QUEUE);
     }
 
     @Override

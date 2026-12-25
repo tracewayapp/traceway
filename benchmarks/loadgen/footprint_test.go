@@ -3,8 +3,10 @@ package main
 import (
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -90,17 +93,28 @@ func TestSendRowsFailsWhenRowsAreLost(t *testing.T) {
 		answer http.HandlerFunc
 		want   string
 	}{
-		"503 for a batch that may be half stored": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }, "503"},
+		"503 for spans": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }, "could store part of it twice"},
 		"server error":  {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }, "status 500"},
 		"rejected rows": {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(rejected) }, "2 rows rejected"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(c.answer)
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				c.answer(w, r)
+			}))
 			defer srv.Close()
-			err := sendRows(t.Context(), srv.Client(), config{target: srv.URL}, footprintLoad{sender: spansSender{}, clients: 1}, 10, time.Now())
+			spans := footprintLoads[0]
+			if spans.sender.Name() != "spans" {
+				t.Fatalf("the first load is %s", spans.sender.Name())
+			}
+			err := sendRows(t.Context(), srv.Client(), config{target: srv.URL}, spans, 10, time.Now())
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("got %v, want an error with %q", err, c.want)
+			}
+			if n := requests.Load(); n != 1 {
+				t.Errorf("the batch was sent %d times", n)
 			}
 		})
 	}
@@ -156,20 +170,29 @@ func TestParseProcStatus(t *testing.T) {
 }
 
 func TestCheckRows(t *testing.T) {
-	all := storedRows{logs: 200_000, requests: 278_000}
+	stored := storedRows{logs: 200_000, spans: 278_000, requests: 278_000}
+	left := storedRows{logs: 20_000, spans: 27_700, requests: 27_700}
+	if err := checkRows(stored, left); err != nil {
+		t.Errorf("a good run was refused: %v", err)
+	}
 	cases := map[string]struct {
-		stored, left storedRows
-		ok           bool
+		change func(stored, left *storedRows)
+		want   string
 	}{
-		"expired":              {all, storedRows{logs: 20_000, requests: 27_700}, true},
-		"nothing expired":      {all, all, false},
-		"requests not expired": {all, storedRows{logs: 20_000, requests: 278_000}, false},
-		"logs stored twice":    {storedRows{logs: 204_096, requests: 278_000}, storedRows{logs: 20_000, requests: 27_700}, false},
-		"no requests":          {storedRows{logs: 200_000}, storedRows{logs: 20_000}, false},
+		"logs missing":         {func(stored, _ *storedRows) { stored.logs = 195_904 }, "195904 log records stored"},
+		"logs stored twice":    {func(stored, _ *storedRows) { stored.logs = 204_096 }, "204096 log records stored"},
+		"no spans":             {func(stored, _ *storedRows) { stored.spans = 0 }, "no spans stored"},
+		"no requests":          {func(stored, _ *storedRows) { stored.requests = 0 }, "no requests stored"},
+		"logs not expired":     {func(_, left *storedRows) { left.logs = 200_000 }, "retention left 200000 of 200000 log records"},
+		"spans not expired":    {func(_, left *storedRows) { left.spans = 278_000 }, "retention left 278000 of 278000 spans"},
+		"requests not expired": {func(_, left *storedRows) { left.requests = 278_000 }, "retention left 278000 of 278000 requests"},
+		"too much expired":     {func(_, left *storedRows) { left.spans = 0 }, "retention left 0 of 278000 spans"},
 	}
 	for name, c := range cases {
-		if err := checkRows(c.stored, c.left); (err == nil) != c.ok {
-			t.Errorf("%s: got %v", name, err)
+		stored, left := stored, left
+		c.change(&stored, &left)
+		if err := checkRows(stored, left); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", name, err, c.want)
 		}
 	}
 }
@@ -242,37 +265,61 @@ func TestSummaryNamesWhatFailed(t *testing.T) {
 	}
 }
 
-// The file is edited by hand, so a typo in it should fail here and not after a
-// full run.
+// The file is edited by hand, so a mistake in it should fail here and not in a run
+// that takes minutes, or never when a limit is far too high.
 func TestCommittedLimits(t *testing.T) {
 	for _, build := range []string{"sqlite", "duckdb"} {
 		limits, err := loadLimits(filepath.Join("..", "footprint", "limits.json"), build)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(limits) == 0 {
-			t.Errorf("%s has no entries", build)
-		}
 		for key, l := range limits {
 			switch {
 			case l.Limit == 0 && l.Note == "":
 				t.Errorf("%s: %s has neither a limit nor a note that says why", build, key)
-			case l.Limit > 0 && (l.Measured <= 0 || l.Limit <= l.Measured):
-				t.Errorf("%s: %s has a limit of %v for a baseline of %v", build, key, l.Limit, l.Measured)
+			case l.Limit > 0 && (l.Limit <= l.Measured || l.Limit > 1.5*l.Measured+1):
+				t.Errorf("%s: %s has a limit of %v, want 1.5 times its baseline of %v", build, key, l.Limit, l.Measured)
 			}
 		}
 	}
 }
 
-func TestLoadLimitsRefusesATypo(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "limits.json")
-	if err := os.WriteFile(path, []byte(`{"sqlite": {"idle_memory_mb": {"measured": 1, "limits": 2}}}`), 0o644); err != nil {
-		t.Fatal(err)
+func TestLoadLimitsRefusesMistakes(t *testing.T) {
+	complete := map[string]footprintLimit{}
+	for key := range footprintValues {
+		complete[key] = footprintLimit{Measured: 2, Limit: 3}
 	}
-	if _, err := loadLimits(path, "sqlite"); err == nil {
-		t.Error("an unknown field was accepted, so its limit would not apply")
+	write := func(t *testing.T, content any) string {
+		raw, err := json.Marshal(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "limits.json")
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
-	if _, err := loadLimits(path, "duckdb"); err == nil {
-		t.Error("a build without limits was accepted")
+	if _, err := loadLimits(write(t, map[string]any{"sqlite": complete}), "sqlite"); err != nil {
+		t.Errorf("a complete file was refused: %v", err)
+	}
+
+	misspelled := maps.Clone(complete)
+	delete(misspelled, "idle_memory_mb")
+	incomplete := maps.Clone(misspelled)
+	misspelled["idel_memory_mb"] = footprintLimit{Measured: 2, Limit: 3}
+	cases := map[string]struct {
+		content any
+		want    string
+	}{
+		"unknown field": {map[string]any{"sqlite": map[string]any{"idle_memory_mb": map[string]any{"measured": 1, "limits": 2}}}, "unknown field"},
+		"other build":   {map[string]any{"duckdb": complete}, "no limits for the sqlite build"},
+		"misspelled":    {map[string]any{"sqlite": misspelled}, "idel_memory_mb, which is not a value"},
+		"missing":       {map[string]any{"sqlite": incomplete}, "no entry for idle_memory_mb"},
+	}
+	for name, c := range cases {
+		if _, err := loadLimits(write(t, c.content), "sqlite"); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", name, err, c.want)
+		}
 	}
 }

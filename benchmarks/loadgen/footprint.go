@@ -26,7 +26,8 @@ import (
 // The footprint run answers one question: does this build of the backend need
 // more memory or disk than it used to, for the same work? The work is a fixed
 // number of rows and reads, never a duration, so a slow machine does not change
-// the result. limits.json belongs to exactly these numbers and those in
+// the result. The one exception is SQLite's write-ahead log during ingest, which
+// a slow disk keeps from being reused. limits.json belongs to exactly these numbers and those in
 // footprintLoads: change one and the limits have to be measured again.
 const (
 	footprintExpiredPart = 0.9
@@ -49,6 +50,20 @@ var footprintMemorySettings = map[string]string{
 	"SQLITE_CACHE_SIZE_MB": "32",
 	"DUCKDB_MEMORY_LIMIT":  "512MB",
 	"DUCKDB_THREADS":       "2",
+}
+
+// footprintValues is what a run measures, by its name in limits.json.
+var footprintValues = map[string]struct{ label, unit string }{
+	"idle_memory_mb":                          {"Idle memory, empty database", "MB"},
+	"ingest_peak_memory_mb":                   {"Peak memory during ingest", "MB"},
+	"ingest_peak_disk_mb":                     {"Peak disk use during ingest", "MB"},
+	"restart_after_ingest_peak_memory_mb":     {"Peak memory after a restart", "MB"},
+	"reads_peak_memory_mb":                    {"Peak memory during dashboard reads", "MB"},
+	"restart_default_settings_peak_memory_mb": {"Peak memory after a restart, default settings", "MB"},
+	"filled_disk_mb":                          {"Disk use after ingest, write-ahead log emptied", "MB"},
+	"retention_peak_memory_mb":                {"Peak memory during retention", "MB"},
+	"retained_disk_mb":                        {"Disk use after retention", "MB"},
+	"retained_disk_percent":                   {"Share of the disk use left after retention", "%"},
 }
 
 type footprintStage struct {
@@ -223,7 +238,7 @@ func (r *footprintRun) measure(ctx context.Context, fixed, defaults, expiring ma
 	}); err != nil {
 		return err
 	}
-	r.add("idle_memory_mb", "Idle memory, empty database", megabytes(r.backend.currentMemory().Anon), "MB")
+	r.add("idle_memory_mb", megabytes(r.backend.currentMemory().Anon))
 
 	if err := r.register(ctx); err != nil {
 		return fmt.Errorf("register: %w", err)
@@ -231,20 +246,20 @@ func (r *footprintRun) measure(ctx context.Context, fixed, defaults, expiring ma
 	if err := r.stage("Ingest", func() error { return r.ingest(ctx) }); err != nil {
 		return err
 	}
-	r.add("ingest_peak_memory_mb", "Peak memory during ingest", r.lastStage().PeakAnonMB, "MB")
-	r.add("ingest_peak_disk_mb", "Peak disk use during ingest", r.lastStage().PeakDiskMB, "MB")
+	r.add("ingest_peak_memory_mb", r.lastStage().PeakAnonMB)
+	r.add("ingest_peak_disk_mb", r.lastStage().PeakDiskMB)
 
 	// The only start that finds a full write-ahead log. It also gives the reads a
 	// fresh process, or their peak would be what the ingest left behind.
 	if err := r.stage("Restart after ingest", func() error { return r.restart(ctx, fixed) }); err != nil {
 		return err
 	}
-	r.add("restart_after_ingest_peak_memory_mb", "Peak memory after a restart", r.lastStage().PeakAnonMB, "MB")
+	r.add("restart_after_ingest_peak_memory_mb", r.lastStage().PeakAnonMB)
 
 	if err := r.stage("Dashboard reads", func() error { return r.read(ctx) }); err != nil {
 		return err
 	}
-	r.add("reads_peak_memory_mb", "Peak memory during dashboard reads", r.lastStage().PeakAnonMB, "MB")
+	r.add("reads_peak_memory_mb", r.lastStage().PeakAnonMB)
 	stored, err := r.countRows(ctx)
 	if err != nil {
 		return err
@@ -253,19 +268,19 @@ func (r *footprintRun) measure(ctx context.Context, fixed, defaults, expiring ma
 	if err := r.stage("Restart, default memory settings", func() error { return r.restart(ctx, defaults) }); err != nil {
 		return err
 	}
-	r.add("restart_default_settings_peak_memory_mb", "Peak memory after a restart, default settings", r.lastStage().PeakAnonMB, "MB")
+	r.add("restart_default_settings_peak_memory_mb", r.lastStage().PeakAnonMB)
 	// Read after a retention pass, which empties the write-ahead log, so the size
 	// does not depend on when the store last checkpointed.
 	filled := r.telemetryDisk()
-	r.add("filled_disk_mb", "Disk use after ingest, write-ahead log emptied", megabytes(filled), "MB")
+	r.add("filled_disk_mb", megabytes(filled))
 
 	if err := r.stage("Retention expires 90% of the rows", func() error { return r.restart(ctx, expiring) }); err != nil {
 		return err
 	}
-	r.add("retention_peak_memory_mb", "Peak memory during retention", r.lastStage().PeakAnonMB, "MB")
+	r.add("retention_peak_memory_mb", r.lastStage().PeakAnonMB)
 	kept := r.telemetryDisk()
-	r.add("retained_disk_mb", "Disk use after retention", megabytes(kept), "MB")
-	r.add("retained_disk_percent", "Share of the disk use left after retention", 100*float64(kept)/float64(filled), "%")
+	r.add("retained_disk_mb", megabytes(kept))
+	r.add("retained_disk_percent", 100*float64(kept)/float64(filled))
 	left, err := r.countRows(ctx)
 	if err != nil {
 		return err
@@ -302,8 +317,9 @@ func (r *footprintRun) lastStage() footprintStage {
 	return r.stages[len(r.stages)-1]
 }
 
-func (r *footprintRun) add(key, label string, value float64, unit string) {
-	r.values = append(r.values, measurement{Key: key, Label: label, Value: value, Unit: unit})
+func (r *footprintRun) add(key string, value float64) {
+	about := footprintValues[key]
+	r.values = append(r.values, measurement{Key: key, Label: about.label, Value: value, Unit: about.unit})
 }
 
 // start returns once the backend answers and its first retention pass is over.
@@ -421,6 +437,7 @@ func (r *footprintRun) read(ctx context.Context) error {
 
 type storedRows struct {
 	logs     int64
+	spans    int64
 	requests int64
 }
 
@@ -428,12 +445,15 @@ type storedRows struct {
 // through self-monitoring, so a retention pass that expired nothing looks like any
 // other from outside.
 func (r *footprintRun) countRows(ctx context.Context) (storedRows, error) {
-	var logs struct {
+	var logs, spans struct {
 		Pagination struct {
 			Total int64 `json:"total"`
 		} `json:"pagination"`
 	}
 	if err := r.query(ctx, "/api/logs", &logs); err != nil {
+		return storedRows{}, err
+	}
+	if err := r.query(ctx, "/api/spans/search", &spans); err != nil {
 		return storedRows{}, err
 	}
 	var endpoints struct {
@@ -444,7 +464,7 @@ func (r *footprintRun) countRows(ctx context.Context) (storedRows, error) {
 	if err := r.query(ctx, "/api/endpoints/grouped", &endpoints); err != nil {
 		return storedRows{}, err
 	}
-	rows := storedRows{logs: logs.Pagination.Total}
+	rows := storedRows{logs: logs.Pagination.Total, spans: spans.Pagination.Total}
 	for _, e := range endpoints.Data {
 		rows.requests += e.Count
 	}
@@ -471,22 +491,30 @@ func (r *footprintRun) query(ctx context.Context, path string, answer any) error
 	return json.NewDecoder(resp.Body).Decode(answer)
 }
 
-// checkRows refuses a run whose numbers would mean nothing. Requests are fewer than
-// the spans sent, since a new project drops healthy health checks.
+// checkRows refuses a run whose numbers would mean nothing. Only log records have a
+// known count: a new project drops healthy health checks, and with them some spans.
 func checkRows(stored, left storedRows) error {
 	for _, load := range footprintLoads {
 		if load.sender.Name() == "logs" && stored.logs != int64(load.rows) {
 			return fmt.Errorf("%d log records stored, %d sent", stored.logs, load.rows)
 		}
 	}
-	if stored.requests == 0 {
-		return errors.New("no requests stored")
-	}
-	// Twice what should be left, so that this never depends on the exact split.
-	most := 2 * (1 - footprintExpiredPart)
-	if float64(left.logs) > most*float64(stored.logs) || float64(left.requests) > most*float64(stored.requests) {
-		return fmt.Errorf("retention left %d of %d log records and %d of %d requests",
-			left.logs, stored.logs, left.requests, stored.requests)
+	const kept = 1 - footprintExpiredPart
+	for _, rows := range []struct {
+		name         string
+		stored, left int64
+	}{
+		{"log records", stored.logs, left.logs},
+		{"spans", stored.spans, left.spans},
+		{"requests", stored.requests, left.requests},
+	} {
+		if rows.stored == 0 {
+			return fmt.Errorf("no %s stored", rows.name)
+		}
+		// Half to twice the share, so that this never depends on the exact split.
+		if share := float64(rows.left) / float64(rows.stored); share < kept/2 || share > kept*2 {
+			return fmt.Errorf("retention left %d of %d %s", rows.left, rows.stored, rows.name)
+		}
 	}
 	return nil
 }

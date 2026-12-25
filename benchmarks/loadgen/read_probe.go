@@ -359,11 +359,11 @@ func readEndpoint(ctx context.Context, client *http.Client, cfg config, ep readP
 		return elapsed, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, err = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode >= 400 {
 		return elapsed, fmt.Errorf("status %d", resp.StatusCode)
 	}
-	return elapsed, nil
+	return elapsed, err
 }
 
 // buildPostJSON returns a request-builder that POSTs a JSON body. The body

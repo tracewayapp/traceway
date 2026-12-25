@@ -18,7 +18,8 @@ type measurement struct {
 	Unit  string  `json:"unit"`
 }
 
-// footprintLimit is one entry of limits.json. Measured is the highest of five runs.
+// footprintLimit is one entry of limits.json. Measured is the highest of five runs
+// on GitHub runners.
 // An entry without a limit explains in its note why the value has none.
 type footprintLimit struct {
 	Measured float64 `json:"measured"`
@@ -47,6 +48,17 @@ func loadLimits(path, build string) (map[string]footprintLimit, error) {
 	limits, ok := builds[build]
 	if !ok {
 		return nil, fmt.Errorf("%s has no limits for the %s build", path, build)
+	}
+	// Checked before the run, which takes minutes.
+	for _, key := range slices.Sorted(maps.Keys(limits)) {
+		if _, ok := footprintValues[key]; !ok {
+			return nil, fmt.Errorf("%s: %s has %s, which is not a value of the run", path, build, key)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(footprintValues)) {
+		if _, ok := limits[key]; !ok {
+			return nil, fmt.Errorf("%s: %s has no entry for %s", path, build, key)
+		}
 	}
 	return limits, nil
 }

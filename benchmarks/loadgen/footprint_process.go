@@ -151,7 +151,14 @@ func (p *backendProcess) waitForLog(ctx context.Context, text string, timeout ti
 
 func (p *backendProcess) waitHealthy(ctx context.Context, client *http.Client, target string, timeout time.Duration) error {
 	return p.waitFor(ctx, "GET /health", timeout, func() bool {
-		resp, err := client.Get(target + "/health")
+		// A stalled answer must not outlast the wait itself.
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target+"/health", nil)
+		if err != nil {
+			return false
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			return false
 		}

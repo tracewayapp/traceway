@@ -392,10 +392,10 @@ they're missing.
 
 `.github/workflows/footprint.yml` answers a different question from the benchmarks
 above: does this change make a self-hosted instance need more memory or disk? It
-runs on a normal GitHub runner for the SQLite and the DuckDB build, on pull
-requests with the `ci` label and on pushes to `main`, and fails when a value is
-over its limit in `benchmarks/footprint/limits.json`. The job summary lists every
-value.
+runs on a normal GitHub runner for the SQLite and the DuckDB build, when the `ci`
+label is put on a pull request (remove and add it again after a push) and on pushes
+to `main`, if backend or loadgen files changed. It fails when a value is over its
+limit in `benchmarks/footprint/limits.json`. The job summary lists every value.
 
 `loadgen footprint` starts the backend itself and always does the same work, a
 fixed number of rows and reads rather than a duration:
@@ -412,8 +412,17 @@ fixed number of rows and reads rather than a duration:
 Limits on memory apply to the peak of anonymous memory, which is what the backend
 itself allocated. File-backed memory is printed but has no limit: SQLite maps its
 database file, and the kernel can take those pages back. Disk use is the telemetry
-database with its write-ahead log. The run also fails when log records are missing or
-retention left rows behind, since its numbers would mean nothing then.
+database with its write-ahead log.
+
+SQLite's disk use during ingest depends on the runner: 2.0 to 2.2 GB in three of the
+five runs and 5.2 GB in the other two, because the log is only reused once a
+checkpoint has caught up with it. Without any checkpoint it is about the same 5.2 GB,
+so its limit catches ingest that writes much more, but not checkpoints that stopped
+working.
+
+The run also fails when log records are missing, or when retention left clearly more
+or less than the expected tenth of the log records, spans or requests, since its
+numbers would mean nothing then. It does not count metric points.
 
 To run it on Linux, for example for SQLite:
 
@@ -424,14 +433,21 @@ To run it on Linux, for example for SQLite:
   --limits benchmarks/footprint/limits.json
 ```
 
-For DuckDB, build the backend with `CGO_ENABLED=1 go build -tags telemetry_duckdb`
-and pass `--build duckdb`. `--env KEY=VALUE` tries out another setting.
+For DuckDB, build the backend with the following and pass `--build duckdb`:
 
-In `limits.json`, `measured` is the highest of five runs and `limit`, 1.5 times that,
-is where the job fails. When a change is meant to use more, raise both in the same
-pull request and say why there. When a change makes the backend use less, lower them, or
-the gain can be lost again unnoticed. A value without a limit needs a `note` that
-says why.
+```bash
+(cd backend && CGO_ENABLED=1 go build -tags telemetry_duckdb -o /tmp/traceway ./cmd/traceway)
+```
+
+`--env KEY=VALUE` tries out another setting.
+
+In `limits.json`, `measured` is the highest of five runs on GitHub runners and `limit`,
+1.5 times that, is where the job fails. Take new values from there and not from a local
+run: start the workflow for your branch in the Actions tab five times, each after the
+one before has finished, and read the job summaries. When a change is meant to use
+more, raise both in the same pull request and say why there. When a change makes the
+backend use less, lower them, or the gain can be lost again unnoticed. A value without
+a limit needs a `note` that says why.
 
 The limits belong to exactly this work. Measure all of them again after changing the
 fixed settings in `loadgen/footprint.go`, the loads in `footprint_ingest.go`, or

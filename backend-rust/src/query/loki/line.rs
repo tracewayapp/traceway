@@ -7,7 +7,7 @@ use promql_parser::label::Matcher;
 use crate::query::Labels;
 
 pub const UNKNOWN_SERVICE: &str = "unknown_service";
-/// The levels in the order `logs::LEVEL_SQL` numbers them.
+/// The levels in the order `log_level::LEVEL_SQL` numbers them.
 pub const LEVELS: [&str; 7] = [
     "unknown", "trace", "debug", "info", "warn", "error", "critical",
 ];

@@ -22,17 +22,18 @@ use crate::{
         logs,
         spans::{ServiceMap, Source, Trace, Traces, unread},
     },
-    db::telemetry::{self, params_from_iter},
+    db::telemetry,
     error::{Result, validation},
     json::or_default,
     middleware::extract::Body,
     models::{
         filter::{Listing, Suggestions},
+        log::{self, Record},
         page::{Page, Paginated},
         span::valid_trace,
     },
     monitoring,
-    repositories::transactional::projects,
+    repositories::{telemetry::logs as records, transactional::projects},
 };
 
 const PATIENCE: Duration = Duration::from_secs(25);
@@ -118,7 +119,7 @@ pub(super) fn logs(
     State(app): State<Arc<App>>,
     Path(organization): Path<i64>,
     Body(request): Body<LogsRequest>,
-) -> Result<Json<Listing<Paginated<logs::Record>>>> {
+) -> Result<Json<Listing<Paginated<Record>>>> {
     let page = check_page(request.list.pagination)?;
     let selection = &request.list.selection;
     check_log_range(selection.from_date, selection.to_date)?;
@@ -129,13 +130,13 @@ pub(super) fn logs(
             None => Listing::Rows(paginated(vec![], page, 0)),
         }));
     }
-    let (sql, args) = selection.records_of(projects)?;
+    let records = selection.records_of(projects)?;
     if let Some(suggest) = &request.list.suggest {
-        let suggestions = request.list.suggestions(&app, suggest, &sql, args)?;
+        let suggestions = request.list.suggestions(&app, suggest, records)?;
         return Ok(Json(Listing::Suggestions(suggestions)));
     }
     let (records, total) = read(&app, "searching organization logs", |db| {
-        request.list.read(db, &sql, args)
+        request.list.read(db, records)
     })?;
     Ok(Json(Listing::Rows(paginated(records, page, total))))
 }
@@ -160,7 +161,7 @@ pub(super) struct HistogramRequest {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Histogram {
     #[serde(flatten)]
-    histogram: logs::Histogram,
+    histogram: log::Histogram,
     /// The records of every project, selected or not: they label the buttons that select one.
     project_counts: BTreeMap<String, i64>,
 }
@@ -173,20 +174,12 @@ pub(super) fn logs_histogram(
     let selection = &request.histogram.selection;
     check_log_range(selection.from_date, selection.to_date)?;
     let all = all_projects(&app, organization)?;
-    let (selected, args) = selection.records_of(request.projects.among(&all)?)?;
-    let (every, all_args) = selection.records_of(all)?;
+    let selected = selection.records_of(request.projects.among(&all)?)?;
+    let every = selection.records_of(all)?;
     let histogram = read(&app, "charting organization logs", |db| {
-        let counts = format!(
-            "SELECT project_id,count(*) FROM log_records WHERE {every} GROUP BY project_id"
-        );
         Ok(Histogram {
-            histogram: request.histogram.read(db, &selected, &args)?,
-            project_counts: db
-                .prepare(&counts)?
-                .query_map(params_from_iter(&all_args), |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?
-                .collect::<telemetry::Result<_>>()?,
+            histogram: request.histogram.read(db, &selected)?,
+            project_counts: records::count_by_project(db, &every)?,
         })
     })?;
     Ok(Json(histogram))

@@ -15,6 +15,7 @@ pub mod filter;
 pub mod histogram;
 pub mod incident_update;
 pub mod issue;
+pub mod log;
 pub mod metric;
 pub mod name;
 pub mod oncall_page;

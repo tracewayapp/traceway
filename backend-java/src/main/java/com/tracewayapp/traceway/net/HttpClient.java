@@ -41,6 +41,10 @@ public final class HttpClient {
             return new Options(followRedirects, skip, dialer, proxies, host);
         }
 
+        public Options withDialer(Dialer other) {
+            return new Options(followRedirects, skipTlsVerify, other, proxies, host);
+        }
+
         /** Dials directly through {@code guard}, without proxies. */
         public Options guardedBy(Dialer guard) {
             return new Options(followRedirects, skipTlsVerify, guard, null, host);

@@ -19,9 +19,14 @@ public interface Dialer {
     WireSocket dial(CallContext ctx, HostPort address) throws NetException;
 
     /** {@code net.Dialer}: resolves the name and races both address families as RFC 8305 asks. */
-    Dialer DIRECT = Dialer::dialResolved;
+    Dialer DIRECT = connectingWithin(Duration.ofDays(1));
 
-    private static WireSocket dialResolved(CallContext ctx, HostPort address) throws NetException {
+    /** The same, giving up when there is no connection after {@code limit}, however long the call itself may take. */
+    static Dialer connectingWithin(Duration limit) {
+        return (ctx, address) -> dialResolved(ctx, address, limit);
+    }
+
+    private static WireSocket dialResolved(CallContext ctx, HostPort address, Duration limit) throws NetException {
         List<InetAddress> found;
         if (address.host().isEmpty()) {
             found = List.of(new InetSocketAddress(0).getAddress());
@@ -36,16 +41,17 @@ public interface Dialer {
         List<InetAddress> primaries = found.stream().filter(a -> a instanceof Inet4Address == v4First).toList();
         List<InetAddress> fallbacks = found.stream().filter(a -> a instanceof Inet4Address != v4First).toList();
         if (fallbacks.isEmpty()) {
-            return dialEach(ctx, primaries, address);
+            return dialEach(ctx, primaries, address, limit);
         }
-        return new Race(ctx, address).run(primaries, fallbacks);
+        return new Race(ctx, address, limit).run(primaries, fallbacks);
     }
 
     /** {@code dialSerial}: each address in turn, sharing the time left; the first failure is the one reported. */
-    static WireSocket dialEach(CallContext ctx, List<InetAddress> addresses, HostPort address) throws NetException {
+    static WireSocket dialEach(CallContext ctx, List<InetAddress> addresses, HostPort address, Duration limit) throws NetException {
         NetException first = null;
+        long deadline = System.nanoTime() + limit.toNanos();
         for (int i = 0; i < addresses.size(); i++) {
-            Duration left = ctx.remaining();
+            Duration left = Duration.ofNanos(Math.min(ctx.remaining().toNanos(), Math.max(0, deadline - System.nanoTime())));
             Duration share = left.dividedBy(addresses.size() - i);
             Duration minimum = Duration.ofSeconds(2);
             if (share.compareTo(minimum) < 0) {
@@ -101,19 +107,21 @@ public interface Dialer {
 
         private final CallContext ctx;
         private final HostPort address;
+        private final Duration limit;
         private final BlockingQueue<Result> results = new ArrayBlockingQueue<>(2);
         private boolean decided;
 
-        private Race(CallContext ctx, HostPort address) {
+        private Race(CallContext ctx, HostPort address, Duration limit) {
             this.ctx = ctx;
             this.address = address;
+            this.limit = limit;
         }
 
         private void start(List<InetAddress> addresses, boolean primary) {
             Thread.startVirtualThread(() -> {
                 Result result;
                 try {
-                    result = new Result(dialEach(ctx, addresses, address), null, primary);
+                    result = new Result(dialEach(ctx, addresses, address, limit), null, primary);
                 } catch (NetException e) {
                     result = new Result(null, e, primary);
                 }

@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.storage;
 
 import com.tracewayapp.traceway.net.CallContext;
+import com.tracewayapp.traceway.net.Dialer;
 import com.tracewayapp.traceway.net.Headers;
 import com.tracewayapp.traceway.net.HttpClient;
 import java.io.IOException;
@@ -12,7 +13,9 @@ import java.util.regex.Pattern;
 
 /** Objects in an S3 bucket, or a compatible service when an endpoint is set (then addressed by path). */
 final class S3Store implements ObjectStore {
-    private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(30);
+    /** The AWS SDK has no limit at all: a large object on a slow line is not an error. This one ends a call nobody answers. */
+    private static final Duration ATTEMPT_TIMEOUT = Duration.ofMinutes(10);
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
     private static final int ATTEMPTS = 3;
     private static final Pattern ERROR_CODE = Pattern.compile("<Code>([^<]*)</Code>");
 
@@ -44,7 +47,8 @@ final class S3Store implements ObjectStore {
     S3Store(String bucket, String region, String endpoint, AwsCredentials credentials) {
         this.region = region;
         this.credentials = credentials;
-        client = new HttpClient(HttpClient.Options.DEFAULT.withRedirects(false));
+        client = new HttpClient(HttpClient.Options.DEFAULT.withRedirects(false)
+                .withDialer(Dialer.connectingWithin(CONNECT_TIMEOUT)));
         deadline = null;
         if (!endpoint.isEmpty()) {
             prefix = endpoint.replaceFirst("/+$", "") + "/" + escape(bucket) + "/";

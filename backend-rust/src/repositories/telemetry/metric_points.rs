@@ -16,6 +16,9 @@ use crate::{
 /// Minutes before a range in which the points are that its first increase counts from.
 const LOOKBACK: i64 = 10;
 
+/// The label of the only series of a metric that is not grouped.
+const ALL: &str = "__all__";
+
 /// Which points of a metric to read, and how they are grouped.
 pub struct Selection<'a> {
     pub project: &'a str,
@@ -57,11 +60,12 @@ pub fn series(
         telemetry::bucket(step)
     };
     let mut args = Vec::new();
-    let group = if selection.group_by.is_empty() {
-        "'__all__'".to_owned()
-    } else {
+    let grouped = !selection.group_by.is_empty();
+    let (label, keys) = if grouped {
         args.push(path(selection.group_by));
-        label()
+        (format!("{} AS label,", label()), "label,bucket")
+    } else {
+        (String::new(), "bucket")
     };
     args.extend([selection.project.to_owned(), selection.name.to_owned()]);
     let mut from = format!(
@@ -82,8 +86,8 @@ pub fn series(
     }
     let value = aggregate(table, aggregation);
     let sql = format!(
-        "SELECT {bucket} AS bucket,{group} AS label,{value} FROM {from}
-        GROUP BY label,bucket ORDER BY label,bucket LIMIT 402000"
+        "SELECT {bucket} AS bucket,{label}{value} FROM {from}
+        GROUP BY {keys} ORDER BY {keys} LIMIT 402000"
     );
 
     let per_second = match aggregation {
@@ -97,12 +101,12 @@ pub fn series(
         check_time()?;
         // ClickHouse answers `null` for a value that is no number or infinite, which Go stores.
         let Some(value) = row
-            .get::<_, Option<f64>>(2)?
+            .get::<_, Option<f64>>(1 + usize::from(grouped))?
             .filter(|value| value.is_finite())
         else {
             return Ok(());
         };
-        let mut label: String = row.get(1)?;
+        let mut label = if grouped { row.get(1)? } else { ALL.to_owned() };
         if label.is_empty() {
             label = "(empty)".into();
         }

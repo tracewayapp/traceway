@@ -63,17 +63,24 @@ pub fn duration_bucket(column: &str) -> String {
     }
 }
 
+/// How many seconds before 1970 the first time is that SQLite can read, in the year -4713.
+const SQLITE_FIRST: i64 = 210_866_760_000;
+
 pub fn bucket(step: i64) -> String {
     bucket_of("recorded_at", step)
 }
 
 pub fn bucket_of(column: &str, step: i64) -> String {
     let seconds = epoch(column);
-    if cfg!(any(feature = "duckdb", feature = "pgch")) {
+    if cfg!(feature = "duckdb") {
+        format!("CAST(floor(epoch({column})/{step}) AS BIGINT)*{step}")
+    } else if cfg!(feature = "pgch") {
         format!("CAST(floor({seconds}/{step}) AS BIGINT)*{step}")
     } else {
-        // Bundled SQLite lacks floor(). Also align times before the Unix epoch.
-        format!("({seconds}-(({seconds}%{step}+{step})%{step}))")
+        // Bundled SQLite lacks floor(), and its division rounds towards zero. Counted from before
+        // the first time it can read, no time is negative.
+        let before = SQLITE_FIRST / step + 1;
+        format!("((({seconds}+{})/{step}-{before})*{step})", before * step)
     }
 }
 
@@ -113,5 +120,34 @@ pub fn as_text(expression: &str) -> String {
         format!("CAST({expression} AS VARCHAR)")
     } else {
         expression.into()
+    }
+}
+
+#[cfg(all(test, not(feature = "pgch")))]
+mod tests {
+    use super::*;
+    use crate::db::telemetry;
+
+    #[test]
+    fn a_bucket_starts_at_a_multiple_of_its_step_since_1970() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("traceway.db");
+        let db = telemetry::open(path.to_str().unwrap()).unwrap();
+        let bucket = |time: &str, step| -> i64 {
+            let sql = format!("SELECT {}", bucket_of(&format!("TIMESTAMP '{time}'"), step));
+            let sql = if cfg!(feature = "duckdb") {
+                sql
+            } else {
+                sql.replace("TIMESTAMP ", "")
+            };
+            db.query_row(&sql, [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(bucket("1970-01-01 00:00:00", 60), 0);
+        assert_eq!(bucket("1969-12-31 23:59:59.999999", 60), -60);
+        assert_eq!(bucket("2025-06-15 14:59:59.999999", 3600), 1_749_996_000);
+        assert_eq!(bucket("2025-06-15 15:00:00", 3600), 1_749_999_600);
+        // Seven hours divide neither the day nor the time since 1970.
+        assert_eq!(bucket("2025-06-15 15:00:00", 25_200), 1_749_988_800);
+        assert_eq!(bucket("0001-01-01 00:00:00", 86_400), -62_135_596_800);
     }
 }

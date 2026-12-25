@@ -73,13 +73,14 @@ pub fn points(batch: &ExportMetricsServiceRequest) -> usize {
 }
 
 pub fn store(app: &App, project: &str, batch: ExportMetricsServiceRequest) -> Result<()> {
-    let mut db = app.store()?;
-    let mut cache = app.histograms.guard();
+    let in_order = has_cumulative_distributions(&batch);
+    let mut db = app.upload_store(|| !in_order)?;
+    let mut cache = in_order.then(|| app.histograms.guard());
     let transaction = db.transaction()?;
     let (points, mut histograms, names) = {
         let mut rows = Rows {
             project,
-            cache: &cache,
+            cache: cache.as_deref(),
             points: metric_points::Writer::new(&transaction),
             histograms: Batch::default(),
             names: Names::default(),
@@ -93,11 +94,13 @@ pub fn store(app: &App, project: &str, batch: ExportMetricsServiceRequest) -> Re
     histograms.store(&transaction, project)?;
     // The next upload of a cumulative series is differenced against this one, so it is remembered
     // before the write, which may take a while, and forgotten again if the write fails.
-    let undo = histograms.commit(&mut cache);
+    let undo = cache.as_deref_mut().map(|cache| histograms.commit(cache));
     drop(cache);
     let written = telemetry::commit_in_order(transaction, &["metric_points", "metric_histograms"]);
     if let Err(error) = written {
-        undo.revert(&mut app.histograms.guard());
+        if let Some(undo) = undo {
+            undo.revert(&mut app.histograms.guard());
+        }
         return Err(error.into());
     }
     drop(db);
@@ -105,9 +108,22 @@ pub fn store(app: &App, project: &str, batch: ExportMetricsServiceRequest) -> Re
     Ok(())
 }
 
+/// Whether `batch` has distributions that are stored as what was added since the upload before.
+fn has_cumulative_distributions(batch: &ExportMetricsServiceRequest) -> bool {
+    let scopes = batch.resource_metrics.iter().flat_map(|r| &r.scope_metrics);
+    let mut metrics = scopes.flat_map(|scope| &scope.metrics);
+    metrics.any(|metric| match &metric.data {
+        Some(Data::Histogram(histogram)) => is_cumulative(histogram.aggregation_temporality),
+        Some(Data::ExponentialHistogram(histogram)) => {
+            is_cumulative(histogram.aggregation_temporality)
+        }
+        _ => false,
+    })
+}
+
 struct Rows<'a, 'db> {
     project: &'a str,
-    cache: &'a Cache,
+    cache: Option<&'a Cache>,
     points: metric_points::Writer<'db>,
     histograms: Batch,
     names: Names,
@@ -254,4 +270,62 @@ impl Rows<'_, '_> {
 /// Whether each point counts from the start of the process, and not from the point before.
 fn is_cumulative(temporality: i32) -> bool {
     temporality != AggregationTemporality::Delta as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use opentelemetry_proto::tonic::metrics::v1::{Gauge, ScopeMetrics, Sum};
+
+    use super::*;
+
+    #[test]
+    fn only_cumulative_distributions_depend_on_the_upload_before() {
+        let depends = |data: Vec<Data>| {
+            let metric = |data| Metric {
+                data: Some(data),
+                ..Metric::default()
+            };
+            has_cumulative_distributions(&ExportMetricsServiceRequest {
+                resource_metrics: vec![ResourceMetrics {
+                    scope_metrics: vec![ScopeMetrics {
+                        metrics: data.into_iter().map(metric).collect(),
+                        ..ScopeMetrics::default()
+                    }],
+                    ..ResourceMetrics::default()
+                }],
+            })
+        };
+        let gauge = || Data::Gauge(Gauge::default());
+        let explicit = |temporality: AggregationTemporality| {
+            Data::Histogram(Explicit {
+                aggregation_temporality: temporality.into(),
+                ..Explicit::default()
+            })
+        };
+        let exponential = |temporality: AggregationTemporality| {
+            Data::ExponentialHistogram(ExponentialHistogram {
+                aggregation_temporality: temporality.into(),
+                ..ExponentialHistogram::default()
+            })
+        };
+        // The increases of a counter are worked out when it is read.
+        let counter = Data::Sum(Sum {
+            aggregation_temporality: AggregationTemporality::Cumulative.into(),
+            ..Sum::default()
+        });
+        let delta = AggregationTemporality::Delta;
+        assert!(!depends(vec![
+            gauge(),
+            counter,
+            explicit(delta),
+            exponential(delta)
+        ]));
+        for temporality in [
+            AggregationTemporality::Cumulative,
+            AggregationTemporality::Unspecified,
+        ] {
+            assert!(depends(vec![gauge(), explicit(temporality)]));
+            assert!(depends(vec![gauge(), exponential(temporality)]));
+        }
+    }
 }

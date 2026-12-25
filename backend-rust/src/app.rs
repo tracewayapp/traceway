@@ -86,7 +86,7 @@ pub struct App {
     pub views: Views,
     pub telemetry: Mutex<telemetry::Connection>,
     #[cfg(feature = "duckdb")]
-    pub log_writers: telemetry::Writers,
+    pub appenders: telemetry::Writers,
     pub secret: String,
     /// The address people open the dashboard at, if it is configured.
     pub url: String,
@@ -187,26 +187,26 @@ impl App {
         monitoring::TELEMETRY_POOL.lock(&self.telemetry)
     }
 
-    /// Telemetry for an upload of log records, which DuckDB inserts side by side. Events can upsert
-    /// sessions or link issues, and such transactions must follow one another.
+    /// Telemetry for an upload. DuckDB stores those side by side that only append rows. One that
+    /// updates rows, or that depends on the upload before, has to follow it.
     #[cfg(feature = "duckdb")]
-    pub fn log_store(
+    pub fn upload_store(
         &self,
-        has_events: impl FnOnce() -> bool,
+        only_appends: impl FnOnce() -> bool,
     ) -> Result<MutexGuard<'_, telemetry::Connection>> {
-        match has_events() {
-            true => self.store(),
-            false => Ok(self.log_writers.acquire()),
+        match only_appends() {
+            true => Ok(self.appenders.acquire()),
+            false => self.store(),
         }
     }
 
     #[cfg(feature = "pgch")]
-    pub fn log_store(&self, _: impl FnOnce() -> bool) -> Result<remote::Lease> {
+    pub fn upload_store(&self, _: impl FnOnce() -> bool) -> Result<remote::Lease> {
         self.store()
     }
 
     #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-    pub fn log_store(
+    pub fn upload_store(
         &self,
         _: impl FnOnce() -> bool,
     ) -> Result<MutexGuard<'_, telemetry::Connection>> {

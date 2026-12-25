@@ -40,7 +40,8 @@ pub struct Sample<'a> {
 }
 
 impl Batch {
-    pub fn add(&mut self, cache: &Cache, s: Sample<'_>, mut h: Histogram) {
+    /// Distributions that count from the start of a program need the `cache`.
+    pub fn add(&mut self, cache: Option<&Cache>, s: Sample<'_>, mut h: Histogram) {
         if h.count <= 0. {
             return;
         }
@@ -49,7 +50,7 @@ impl Batch {
             let prev = self
                 .seen
                 .insert(key.clone(), h.clone())
-                .or_else(|| cache.0.get(&key).map(|p| p.1.clone()));
+                .or_else(|| cache?.0.get(&key).map(|p| p.1.clone()));
             let Some(prev) = prev else { return };
             h.subtract(&prev);
             if h.count <= 0. {

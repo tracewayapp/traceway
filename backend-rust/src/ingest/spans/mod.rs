@@ -107,7 +107,8 @@ pub fn export(
         refused: 0,
     };
     export.look_up_stacks(&batch);
-    let mut db = app.store()?;
+    // Whether an issue is new shows only once the uploads before are stored.
+    let mut db = app.upload_store(|| !spans(&batch).any(carries_exception))?;
     for insert in 0..days.inserts() {
         let transaction = db.transaction()?;
         let rows = Inserts::new(&transaction);

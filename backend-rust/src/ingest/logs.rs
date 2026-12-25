@@ -45,7 +45,7 @@ pub fn store(
     let events = Events::new(meter);
     let resolved = Resolved::default();
     look_up_stacks(&resolved, project, &batch);
-    let mut db = app.log_store(|| has_events(&batch))?;
+    let mut db = app.upload_store(|| !has_events(&batch))?;
     let transaction = db.transaction()?;
     let rows = Inserts::new(&transaction);
     let mut vitals = vec![];
@@ -291,6 +291,7 @@ fn severity_text(text: &str, number: u8) -> String {
 }
 
 /// Whether any of the records is an event.
+/// Events can write sessions and issues.
 fn has_events(batch: &ExportLogsServiceRequest) -> bool {
     let scopes = batch.resource_logs.iter().flat_map(|r| &r.scope_logs);
     let mut records = scopes.flat_map(|scope| &scope.log_records);

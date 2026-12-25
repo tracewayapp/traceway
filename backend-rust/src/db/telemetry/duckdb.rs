@@ -86,7 +86,7 @@ pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Connections that only insert log records, which DuckDB does side by side.
+/// Connections for uploads that only append rows, which DuckDB stores side by side.
 pub struct Writers {
     next: AtomicUsize,
     connections: Vec<Mutex<Connection>>,
@@ -105,5 +105,32 @@ impl Writers {
     pub fn acquire(&self) -> MutexGuard<'_, Connection> {
         let next = self.next.fetch_add(1, Ordering::Relaxed);
         reset::connection(&self.connections[next % self.connections.len()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const POINT: &str = "INSERT INTO metric_points(project_id,name,value,tags,recorded_at)
+        VALUES ('p','m',1,'{}',now())";
+
+    #[test]
+    fn space_is_reclaimed_while_uploads_are_stored() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("traceway.db");
+        let db = super::super::open(path.to_str().unwrap()).unwrap();
+        let writers = Writers::new(&db).unwrap();
+        let mut writer = writers.acquire();
+        let upload = writer.transaction().unwrap();
+        upload.execute(POINT, []).unwrap();
+        db.execute(POINT, []).unwrap();
+        db.execute("DELETE FROM metric_points", []).unwrap();
+        db.execute_batch("CHECKPOINT").unwrap();
+        upload.commit().unwrap();
+        let points: i64 = db
+            .query_row("SELECT count(*) FROM metric_points", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(points, 1);
     }
 }

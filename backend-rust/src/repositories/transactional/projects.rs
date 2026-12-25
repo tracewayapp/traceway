@@ -133,16 +133,15 @@ pub fn delete(db: &Connection, id: &str, at: &str) -> Result<()> {
 
 /// The project as `user` may use it, if they see it.
 pub fn seen_by(db: &Connection, user: i64, id: String) -> Result<Option<Project>> {
-    db.query_row(
-        &format!("SELECT p.organization_id,m.role,r.role {MEMBERSHIP} AND p.id=?"),
-        params![user, id],
-        |row| {
-            Ok((
-                row.get(0)?,
-                effective(row.get(1)?, row.get(2)?) == OrgRole::Readonly,
-            ))
-        },
-    )
+    db.prepare_cached(&format!(
+        "SELECT p.organization_id,m.role,r.role {MEMBERSHIP} AND p.id=?"
+    ))?
+    .query_row(params![user, id], |row| {
+        Ok((
+            row.get(0)?,
+            effective(row.get(1)?, row.get(2)?) == OrgRole::Readonly,
+        ))
+    })
     .optional()
     .map(|found| found.map(|(org, readonly)| Project { id, org, readonly }))
 }

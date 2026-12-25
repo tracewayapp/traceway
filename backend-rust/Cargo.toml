@@ -42,6 +42,7 @@ uuid = { version = "1", features = ["v4","v5","serde","v7"] }
 promql-parser = "0.11.1"
 duckdb = { version = "1.20001.0", features = ["chrono", "serde_json"], optional = true }
 
+hashlink = { version = "0.10", optional = true }
 libpq = { version = "5", optional = true }
 lz4_flex = { version = "0.11", default-features = false, features = ["std", "frame", "safe-encode", "safe-decode"], optional = true }
 addr2line = { version = "0.25", default-features = false, features = ["std"] }
@@ -72,7 +73,7 @@ default-members = [".","cli"]
 mimalloc = { version = "0.1.52", default-features = false }
 
 [features]
-pgch = ["dep:libpq", "dep:lz4_flex"]
+pgch = ["dep:hashlink", "dep:libpq", "dep:lz4_flex"]
 duckdb = ["dep:duckdb"]
 
 # Line tables let self-monitoring report the file and line of each frame, as Go's stacks do.

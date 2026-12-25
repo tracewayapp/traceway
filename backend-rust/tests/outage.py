@@ -162,6 +162,22 @@ class Outage(unittest.TestCase):
         self.pg.doomed = {}
         self.assertEqual([f["name"] for f in c.call("GET", "saved-filters?page=logs", scoped=True)["data"]], ["once"])
 
+    def test_a_repeated_statement_is_prepared(self):
+        c = self.c
+        for _ in range(3):
+            c.call("GET", "projects")
+        sessions = len(self.pg.sockets)
+        # A session is lost as soon as it sends the text of the statement again.
+        self.pg.doom(b"FROM projects p")
+        for _ in range(5):
+            c.call("GET", "projects")
+        self.assertEqual(len(self.pg.sockets), sessions)
+        # A new session knows none of them.
+        self.pg.doom()
+        for _ in range(5):
+            c.call("GET", "projects")
+        self.assertGreater(len(self.pg.sockets), sessions)
+
     def test_a_refused_connection_does_not_keep_others_out(self):
         c = self.c
         for _ in range(3):

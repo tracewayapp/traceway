@@ -58,11 +58,8 @@ pub fn set_agent_write_enabled(db: &Connection, id: i64, enabled: bool) -> Resul
 }
 
 pub fn agents_may_write(db: &Connection, id: i64) -> Result<bool> {
-    db.query_row(
-        "SELECT agent_write_enabled FROM organizations WHERE id=?",
-        [id],
-        |row| row.get(0),
-    )
+    db.prepare_cached("SELECT agent_write_enabled FROM organizations WHERE id=?")?
+        .query_row([id], |row| row.get(0))
 }
 
 /// Whether there is no organization and no user.
@@ -185,12 +182,9 @@ pub fn reach(db: &Connection, user: i64) -> Result<Vec<Reach>> {
 
 /// The role of a user in an organization, if they are a member.
 pub fn role(db: &Connection, organization: i64, user: i64) -> Result<Option<OrgRole>> {
-    db.query_row(
-        "SELECT role FROM organization_users WHERE organization_id=? AND user_id=?",
-        [organization, user],
-        |row| row.get(0),
-    )
-    .optional()
+    db.prepare_cached("SELECT role FROM organization_users WHERE organization_id=? AND user_id=?")?
+        .query_row([organization, user], |row| row.get(0))
+        .optional()
 }
 
 pub fn has_member(db: &Connection, organization: i64, user: i64) -> Result<bool> {

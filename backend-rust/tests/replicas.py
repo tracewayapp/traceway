@@ -46,6 +46,26 @@ class Replicas(unittest.TestCase):
             self.assertEqual([("project" in x.split('"')[1], c.project in x, second in x) for x in lines],
                              [(True, True, False), (True, True, False), (True, False, True), (False, True, False)], heard)
 
+    def test_another_server_migrates(self):
+        """The plan of a prepared statement no longer fits once a table has another column."""
+        with fresh() as c:
+            c.register()
+            check = dict(name="Shop", checkType="http", intervalSeconds=3600, timeoutSeconds=3, failureThreshold=2,
+                         enabled=False, config=dict(url="https://example.com", method="GET"))
+            path = f"synthetics/checks/{c.call('POST', 'synthetics/checks', check, scoped=True, status=201)['id']}"
+
+            def use(name):
+                for _ in range(3):
+                    self.assertEqual(c.call("GET", "projects")[0]["id"], c.project)
+                    c.call("PUT", path, dict(check, name=name), scoped=True)
+                    self.assertEqual(c.call("GET", path, scoped=True)["check"]["name"], name)
+            use("Before")
+            psql = session()
+            psql.communicate("ALTER TABLE projects ADD COLUMN later TEXT;"
+                             "ALTER TABLE synthetic_checks ADD COLUMN later TEXT;\n", timeout=30)
+            self.assertEqual(psql.returncode, 0)
+            use("After")
+
     def test_two_first_starts(self):
         """ClickHouse applies a migration twice unless one server waits for the other. The peer queues first
         for the lock around it: Go lets go of that lock with PostgreSQL still empty."""

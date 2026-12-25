@@ -223,7 +223,7 @@ On a local cache miss, the backend tries the compiled `.tw` in blob storage befo
 | `SOURCEMAP_CACHE_TYPE` | `memory` | `disk` uses a local directory of `.tw` files |
 | `SOURCEMAP_DISK_CACHE_PATH` | `./twcache` | Directory for local `.tw` files (disk mode only) |
 | `SOURCEMAP_DISK_CACHE_MAX_MB` | `2048` | Byte cap for the local `.tw` directory, LRU-evicted (disk mode only) |
-| `SYMBOLICATOR_PARSER` | `goja` | Bundle parser for function name resolution; `oxc` is faster on large bundles but requires a `-tags oxc` build (see [Bundle parsers](/symbolicator/javascript#bundle-parsers)) |
+| `SYMBOLICATOR_PARSER` | `scan` | Bundle parser for function name resolution; `oxc` uses about a fifth less CPU time on large bundles but requires a `-tags oxc` build (see [Bundle parsers](/symbolicator/javascript#bundle-parsers)) |
 
 Sizing guidance:
 

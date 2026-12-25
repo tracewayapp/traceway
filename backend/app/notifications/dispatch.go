@@ -2,7 +2,9 @@ package notifications
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/tracewayapp/lit/v2"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/hooks"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
@@ -68,6 +71,9 @@ func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, msg
 	}
 
 	_, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (int, error) {
+		if reported, err := reportedElsewhere(tx, rule, msg); reported || err != nil {
+			return 0, err
+		}
 		return enqueueRuleMessage(tx, rule, channel, msg)
 	})
 	if err != nil {
@@ -84,6 +90,47 @@ func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, msg
 	}
 	outbox.Wake()
 	return true
+}
+
+// alertKey tells the alerts of a rule about one thing from those about others. The other instances look
+// for it, Rust ones too (notifications/delivery.rs).
+func alertKey(rule *models.NotificationRuleWithChannel, msg Message) string {
+	if msg.Recovered {
+		return ""
+	}
+	about := ""
+	if eventRuleTypes[rule.RuleType] || isPerSeriesRule(rule.RuleType, rule.Config) {
+		about = msg.DedupToken
+	}
+	sum := sha256.Sum256([]byte(about))
+	return fmt.Sprintf("rule:%d:%s", rule.Id, hex.EncodeToString(sum[:8]))
+}
+
+var eventRuleTypes = map[string]bool{
+	"new_error":            true,
+	"error_regression":     true,
+	"ai_trace_cost":        true,
+	"ai_conversation_cost": true,
+	"ai_flagged_content":   true,
+	"check_down":           true,
+}
+
+// reportedElsewhere reports whether another instance queued this alert within the rule's cooldown. The
+// instances evaluate the same data, and each knows only the cooldowns it started itself. The rule stays
+// locked until the transaction ends, so of two that ask at once the second finds what the first queued.
+func reportedElsewhere(tx *sql.Tx, rule *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+	if db.Driver != lit.PostgreSQL || msg.Recovered || statefulRuleTypes[rule.RuleType] || rule.RuleType == "check_down" {
+		return false, nil
+	}
+	if _, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id); err != nil {
+		return false, err
+	}
+	minutes := rule.CooldownMinutes
+	if rule.RuleType == "new_error" {
+		minutes = max(minutes, 1)
+	}
+	after := time.Now().UTC().Add(-time.Duration(minutes) * time.Minute)
+	return transactional.OutboxRepository.QueuedSince(tx, alertKey(rule, msg), rule.Id, after)
 }
 
 func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) Message {
@@ -124,6 +171,7 @@ func enqueueRuleMessage(tx *sql.Tx, rule *models.NotificationRuleWithChannel, ch
 		// Snapshot: later channel edits do not affect queued sends.
 		AdapterConfig: json.RawMessage(channel.Config),
 		Message:       msg,
+		CancelKey:     alertKey(rule, msg),
 		RuleId:        &rule.Id,
 		ProjectId:     &rule.ProjectId,
 		ChannelName:   channel.Name,

@@ -19,6 +19,8 @@ CLICKHOUSE_DATABASE=traceway
 CLICKHOUSE_USERNAME=default
 CLICKHOUSE_PASSWORD=
 CLICKHOUSE_TLS=false
+RUST_ALLOW_SCHEMA_UPGRADE=false       # Rust pgch only. Set to true for a planned offline database upgrade after backups and testing a matching Go fallback. Pending remote migrations block startup by default. Fresh databases initialize automatically. Remove the setting after migrating.
+SHUTDOWN_TIMEOUT_SECONDS=25           # Go ShutdownOnSignal and Rust. Budget for draining accepted uploads, replay metadata, extension usage, worker handoffs and self-monitoring. Range 1..3600, invalid values use 25. Set the supervisor stop timeout higher, e.g. 35s. A forced kill loses pending work.
 POSTGRES_HOST=localhost
 POSTGRES_PORT=5432
 POSTGRES_DATABASE=traceway
@@ -33,6 +35,7 @@ DUCKDB_CHECKPOINT_THRESHOLD=          # e.g. 256MB. Unset = DuckDB default (16MB
 
 # Ingest admission gate (all telemetry ingest endpoints: /api/report, /api/profiles/ingest, /api/otel/*)
 INGEST_MAX_CONCURRENT=                # max concurrently processed ingest requests. Unset = 4×CPU cores (`middleware.IngestSlotsPerCPU`, which a binary built on `Run` may raise before calling it), min 4 (a slot is held while the store inserts, so it is mostly waiting, not CPU; a body the prefetch could not read ahead is also uploaded under it). Bounds ingest memory so overload sheds load with 503s instead of the process being OOM-killed (on DuckDB an OOM death is followed by a minutes-long WAL-replay stall on restart). The gate (`newAdmissionGate` in `middleware/ingest_admission.go`, a buffered-channel semaphore) also bounds waiters at 16×capacity (min 64, `admissionWaitersPerSlot`; a waiter holds a connection and a timer but no body, so the room is sized by what the slots can serve inside the wait window, not by memory); beyond that a request gets an immediate 503 instead of parking a goroutine and a timer for the wait window.
+CLIENT_LOG_LIMIT_30S=1000             # browser and mobile OTLP logs per project and client IP per 30s. Session events and exceptions share a separate allowance of the same size. Excess records produce partial success and one review issue per window.
 CLIENT_METRICS_MAX_CONCURRENT=        # concurrent OTLP metrics requests of client (browser/mobile) projects; unset = 64x CPU cores, min 256. Own gate (`client_metrics`, `middleware.MetricsAdmission` picks it by `clientlogs.IsClient`), no waiting: over it an immediate 503 + Retry-After: 60, and the SDK sends the payload once more on the next page load. A slot costs one body of at most 64 KB and is held while a slow phone delivers it, hence the high default.
 CLIENT_METRICS_FLUSH_SECONDS=10       # how often the in-memory client metrics cells are written (see telemetry-internals.md). A crash loses at most this much; the binary flushes on SIGTERM/SIGINT.
 CLIENT_METRICS_MAX_CELLS=500000       # cells held between two flushes; bounds the aggregator's memory. New cells past it are dropped and counted (reason `memory`).
@@ -69,6 +72,15 @@ SYNTHETICS_ALLOW_PRIVATE_TARGETS=true # "false" rejects checks that resolve to p
 SYNTHETICS_PLAYWRIGHT_DIR=/opt/traceway-playwright   # Playwright harness dir (node_modules with pinned @playwright/test; docker/playwright/package.json pins the version)
 SYNTHETICS_SCREENSHOT_RETENTION_DAYS=30 # browser failure artifacts under STORAGE_PATH/synthetics/ (.png screenshots AND .log Playwright output tails — failed browser runs store both, referenced by screenshot_key/output_key on check_results, served via GET /api/synthetics/screenshot|output?key= with project prefix checks); local storage only, 0 disables the cleanup worker
 
+# Object storage
+STORAGE_TYPE=local                    # local or s3
+STORAGE_PATH=./storage                # root for local objects
+S3_BUCKET=                            # required for s3
+S3_REGION=                            # required for s3
+S3_ACCESS_KEY=                        # supply both credentials or use AWS credentials
+S3_SECRET_KEY=
+S3_ENDPOINT=                          # custom endpoint uses path-style requests
+
 # Retention (see "Data Retention" in AGENTS.md)
 SQLITE_RETENTION_DAYS=30              # 0 to disable; only applies in SQLite mode
 DUCKDB_RETENTION_DAYS=30              # telemetry TTL on the DuckDB backend; when set it wins over SQLITE_RETENTION_DAYS there, when unset SQLITE_RETENTION_DAYS applies as fallback; 0 to disable
@@ -90,8 +102,18 @@ SESSION_RECORDING_UPLOAD_WORKERS=32   # 0 to disable uploads entirely
 SESSION_RECORDING_UPLOAD_QUEUE_SIZE=2048
 
 # Source map symbolicator
-SYMBOLICATOR_PARSER=goja              # goja (default) or oxc (requires -tags oxc build, see scripts/build-oxc-shim.sh)
+SYMBOLICATOR_PARSER=scan              # scan (default) or oxc (the same scan in Rust; requires -tags oxc build, see scripts/build-oxc-shim.sh). goja, the parser scan replaced, still works and means scan
 SOURCEMAP_CACHE_TYPE=memory           # memory (default) or disk (mmap-backed .tw cache)
 SOURCEMAP_DISK_CACHE_PATH=./twcache   # only used when SOURCEMAP_CACHE_TYPE=disk
 SOURCEMAP_DISK_CACHE_MAX_MB=2048      # capacity-based LRU eviction of local .tw files
+```
+
+## Experimental Rust backend
+
+It reads the variables above, with the same defaults. Only these are its own:
+
+```
+CLICKHOUSE_HTTP_URL=                  # pgch build. ClickHouse's HTTP interface, which the Rust backend uses instead of the native protocol. Unset = derived from CLICKHOUSE_SERVER and CLICKHOUSE_TLS: https://<host>:8443, or http://<host>:8123 with CLICKHOUSE_TLS=false. The scheme decides on TLS
+INGEST_SLOTS_PER_CPU=4                # overrides middleware.IngestSlotsPerCPU (or Extensions.ingest_slots_per_cpu); INGEST_MAX_CONCURRENT wins
+CH_ASYNC_INSERT_DEFAULT=false         # overrides chdb.AsyncInsertDefault (or Extensions.async_insert_default); CH_ASYNC_INSERT wins
 ```

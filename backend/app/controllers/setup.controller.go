@@ -264,6 +264,7 @@ type setupPlanResultItem struct {
 
 func resolvePlanResultProjects(ctx *gin.Context, plan *transactional.SetupPlanRow) ([]BatchProjectResponseItem, bool) {
 	tx := db.GetTx(ctx)
+	userId := middleware.GetUserId(ctx)
 
 	var resultItems []setupPlanResultItem
 	if plan.Result != "" {
@@ -282,6 +283,15 @@ func resolvePlanResultProjects(ctx *gin.Context, plan *transactional.SetupPlanRo
 		}
 		if project == nil {
 			continue
+		}
+		role, err := transactional.ProjectRepository.GetEffectiveRole(tx, project.Id, userId)
+		if err != nil {
+			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("load setup plan project role: %w", err))
+			return nil, false
+		}
+		if role == "" || role == "readonly" {
+			project.Token = "read-only-hidden-token"
+			project.SourceMapToken = nil
 		}
 		items = append(items, BatchProjectResponseItem{
 			Id:             project.Id,

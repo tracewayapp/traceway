@@ -27,7 +27,7 @@ func benchFixture(t testing.TB, parts ...string) string {
 			return filepath.Join(append([]string{root, "symbolic-testutils", "fixtures"}, parts...)...)
 		}
 	}
-	return filepath.Join(append([]string{"..", "..", "services", "testdata"}, parts...)...)
+	return filepath.Join(append([]string{"..", "..", "..", "services", "testdata"}, parts...)...)
 }
 
 func benchRead(t testing.TB, parts []string) []byte {

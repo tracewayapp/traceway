@@ -4,22 +4,48 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/tracewayapp/traceway/backend/v2/app/config"
+	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
+	"github.com/tracewayapp/traceway/backend/v2/app/recordings"
 	"github.com/tracewayapp/traceway/backend/v2/app/services"
 	"github.com/tracewayapp/traceway/backend/v2/app/slo"
 	"github.com/tracewayapp/traceway/backend/v2/app/synthetics"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
-// Shutdown is the work a stopping process must not skip. The server has no
-// graceful shutdown of its own: it hands its SLO shards to the instances that
-// remain and its claimed synthetic runs back to the queue, writes the client
-// metric cells that live only in memory, and flushes self-monitoring.
+// ShutdownHooks run after the last admitted upload has reported its usage.
+// The recording queue drains independently so slow storage cannot prevent
+// a billing extension from persisting its final counts.
+var ShutdownHooks []func(context.Context)
+
+func drainIngest(ctx context.Context) {
+	middleware.DrainIngest()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		recordings.Drain()
+	}()
+	for _, hook := range ShutdownHooks {
+		func() {
+			defer traceway.Recover()
+			hook(ctx)
+		}()
+	}
+	<-done
+}
+
+// Shutdown drains ingest, hands off SLO shards and synthetic runs, flushes
+// client metrics and finally shuts down self-monitoring.
 func Shutdown(ctx context.Context) {
 	drain := func(ctx context.Context) { _ = services.ClientMetrics().Flush(ctx) }
-	runShutdownWorkers(ctx, drain, traceway.ForceFlush, traceway.Shutdown, slo.Stop, synthetics.Stop)
+	runShutdownWorkers(ctx, drain, traceway.ForceFlush, traceway.Shutdown, drainIngest, slo.Stop, synthetics.Stop)
+	if ctx.Err() != nil {
+		config.LogfLocal("ERROR: shutdown did not finish: %v", ctx.Err())
+	}
 }
 
 // A slow handoff gets the whole caller budget. Export a snapshot halfway
@@ -78,8 +104,16 @@ func runShutdownWorkers(ctx context.Context, drain, flush func(context.Context),
 	}
 }
 
+func shutdownTimeout() time.Duration {
+	seconds, err := strconv.Atoi(os.Getenv("SHUTDOWN_TIMEOUT_SECONDS"))
+	if err != nil || seconds < 1 || seconds > 3600 {
+		seconds = 25
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 // ShutdownOnSignal waits for SIGTERM or an interrupt, runs Shutdown with a
-// five second budget, then raises the signal again so the process ends exactly
+// bounded budget, then raises the signal again so the process ends exactly
 // as it would have without it. Run does not install it, since an embedding app
 // owns its own signals: a binary opts in with `go ShutdownOnSignal()`.
 func ShutdownOnSignal() {
@@ -87,7 +121,7 @@ func ShutdownOnSignal() {
 	signal.Notify(signals, syscall.SIGTERM, os.Interrupt)
 	sig := <-signals
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout())
 	Shutdown(ctx)
 	cancel()
 

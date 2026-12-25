@@ -50,7 +50,7 @@ jobs:
       - name: Publish summary
         run: |
           {
-            echo '## Symbolicator bundle parser benchmarks (goja vs oxc)'
+            echo '## Symbolicator bundle parser benchmarks (scan vs oxc)'
             echo
             echo '```'
             cat "$GITHUB_WORKSPACE/symbolicator-bench.txt"

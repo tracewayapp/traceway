@@ -15,6 +15,10 @@ frontend/.svelte-kit
 # Go
 backend/vendor
 
+# Rust
+backend-rust/target
+backend-rust/tests
+
 # Build artifacts (will be rebuilt in Docker)
 frontend/build
 

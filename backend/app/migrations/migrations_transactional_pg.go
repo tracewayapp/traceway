@@ -5,7 +5,10 @@ package migrations
 import (
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/url"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
@@ -13,8 +16,9 @@ import (
 
 	"github.com/golang-migrate/migrate/v4"
 	migratePg "github.com/golang-migrate/migrate/v4/database/postgres"
+	"github.com/golang-migrate/migrate/v4/source"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 //go:embed pg/*.sql
@@ -67,6 +71,9 @@ func runExtensionMigrations(db *sql.DB, ext ExtensionMigration) error {
 	if tableName == "" {
 		tableName = "schema_migrations_ext"
 	}
+	if ext.Atomic {
+		return runAtomicExtension(db, source, tableName)
+	}
 
 	driver, err := migratePg.WithInstance(db, &migratePg.Config{
 		MigrationsTable: tableName,
@@ -89,6 +96,94 @@ func runExtensionMigrations(db *sql.DB, ext ExtensionMigration) error {
 	return nil
 }
 
+func runAtomicExtension(db *sql.DB, files source.Driver, name string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// The normal driver commits a dirty marker before executing each
+	// statement, including on first install.
+	if _, err := tx.Exec(takeMigrationLock); err != nil {
+		return err
+	}
+	table := pq.QuoteIdentifier(name)
+	if _, err := tx.Exec("CREATE TABLE IF NOT EXISTS " + table + " (version bigint PRIMARY KEY, dirty boolean NOT NULL)"); err != nil {
+		return err
+	}
+	var applied uint
+	var clean bool
+	if err := tx.QueryRow("SELECT COALESCE(MAX(version),0), COUNT(*) <= 1 AND COALESCE(bool_and(version > 0 AND NOT dirty),true) FROM "+table).Scan(&applied, &clean); err != nil {
+		return err
+	}
+	if !clean {
+		return fmt.Errorf("incomplete or inconsistent migration history in %s", name)
+	}
+	version, err := files.First()
+	for err == nil && version < applied {
+		version, err = files.Next(version)
+	}
+	if applied != 0 {
+		if err != nil || version != applied {
+			return fmt.Errorf("%s version %d is unknown to this binary", name, applied)
+		}
+		version, err = files.Next(version)
+	}
+	latest := applied
+	for err == nil {
+		file, _, openErr := files.ReadUp(version)
+		if openErr != nil {
+			return openErr
+		}
+		sqlText, readErr := io.ReadAll(file)
+		file.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if _, err := tx.Exec(string(sqlText)); err != nil {
+			return fmt.Errorf("%s migration %d: %w", name, version, err)
+		}
+		latest = version
+		version, err = files.Next(version)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if latest != applied {
+		if _, err := tx.Exec("DELETE FROM " + table); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO "+table+" (version,dirty) VALUES ($1,false)", latest); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Shared with the Rust migrator.
+const takeMigrationLock = "SELECT pg_advisory_xact_lock(824737010)"
+
+// ClickHouse has no lock of its own: two servers starting together would both
+// apply a migration, and the second one fails and may leave the ledger dirty.
+func lockTelemetryMigrations() (func(), error) {
+	conn, err := sql.Open("postgres", postgresURL())
+	if err != nil {
+		return nil, err
+	}
+	tx, err := conn.Begin()
+	if err == nil {
+		_, err = tx.Exec(takeMigrationLock)
+	}
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("lock migrations in postgres: %w", err)
+	}
+	return func() {
+		_ = tx.Rollback()
+		conn.Close()
+	}, nil
+}
+
 func runMainDBMigrations(dbType string) error {
 	if dbType == "sqlite" {
 		if err := runMigrationsOn(db.DB, migrationsSqliteFS, "sqlite", "schema_migrations", sqliteTrackingDDL); err != nil {
@@ -97,6 +192,14 @@ func runMainDBMigrations(dbType string) error {
 		return nil
 	}
 
+	if err := runMigrationsPostgres(postgresURL()); err != nil {
+		return fmt.Errorf("postgres migrations failed: %w", err)
+	}
+
+	return nil
+}
+
+func postgresURL() string {
 	cfg := config.Config
 
 	pgPort := cfg.PostgresPort
@@ -109,12 +212,6 @@ func runMainDBMigrations(dbType string) error {
 		pgPort = "5432"
 	}
 
-	pgConnStr := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
+	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
 		url.QueryEscape(cfg.PostgresUsername), url.QueryEscape(cfg.PostgresPassword), cfg.PostgresHost, pgPort, cfg.PostgresDatabase, pgSSLMode)
-
-	if err := runMigrationsPostgres(pgConnStr); err != nil {
-		return fmt.Errorf("postgres migrations failed: %w", err)
-	}
-
-	return nil
 }

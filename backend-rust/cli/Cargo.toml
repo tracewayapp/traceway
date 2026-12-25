@@ -1,0 +1,19 @@
+[package]
+name = "traceway-cli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+flate2 = "1"
+clap = {version = "4", features = ["derive", "string"]}
+clap_complete = "4"
+reqwest = {version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls"]}
+tempfile = "3"
+rpassword = "7"
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+serde-saphyr = { version = "3", default-features = false, features = ["serialize"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }

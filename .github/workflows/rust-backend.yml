@@ -1,0 +1,160 @@
+name: Rust Backend
+
+# The experimental Rust backend (backend-rust/, AGENTS.md "Experimental Rust Backend"). Every job also
+# builds the Go backend at the same commit: the tests move databases between the two servers and compare
+# their query results. A change to backend/ alone starts it on main only, and only for the files the Rust
+# server embeds.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend-rust/**"
+      - "Dockerfile.rust-experimental"
+      # Embedded in the Rust server.
+      - "backend/app/migrations/**"
+      - "backend/app/symbolicator/sourcemap/scopes/oxc-shim/src/**"
+      - ".github/workflows/rust-backend.yml"
+  pull_request:
+    types: [labeled]
+    paths:
+      - "backend-rust/**"
+      - "Dockerfile.rust-experimental"
+      - ".github/workflows/rust-backend.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The compiler of Dockerfile.rust-experimental, so a new stable release cannot fail Clippy here.
+  RUSTUP_TOOLCHAIN: "1.100"
+
+jobs:
+  test:
+    name: Test (${{ matrix.storage }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - storage: sqlite
+          - storage: duckdb
+            features: --features duckdb
+            tags: telemetry_duckdb
+          - storage: pgch
+            features: --features pgch
+            tags: transactional_pg telemetry_ch
+    defaults:
+      run:
+        working-directory: backend-rust
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: |
+            backend/go.sum
+            cli/go.sum
+
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends clang libclang-dev libpq-dev libssl-dev pkg-config
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend-rust
+          key: ${{ matrix.storage }}
+
+      # The library the image links, and its shell, which the tests read the database with. Same
+      # version as Dockerfile.rust-experimental.
+      - name: Install DuckDB
+        if: matrix.storage == 'duckdb'
+        run: |
+          mkdir -p "$RUNNER_TEMP/duckdb" && cd "$RUNNER_TEMP/duckdb"
+          for kind in shared-libs cli; do
+            curl -fsSL --retry 3 -O "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-$kind-linux-amd64.tar.gz"
+          done
+          sha256sum -c <<'SUMS'
+          e25502612fed533a243b61f23a2a574daad030e7e88906222a5f0ab30d06769e  duckdb-shared-libs-linux-amd64.tar.gz
+          b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb-cli-linux-amd64.tar.gz
+          SUMS
+          for file in *.tar.gz; do tar -xzf "$file"; done
+          echo "$PWD" >> "$GITHUB_PATH"
+          echo "DUCKDB_LIB_DIR=$PWD" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD" >> "$GITHUB_ENV"
+
+      # tests/storage.py starts a disposable cluster per case. The ClickHouse version is the one
+      # docker-compose.yml runs.
+      - name: Install PostgreSQL and ClickHouse
+        if: matrix.storage == 'pgch'
+        run: |
+          mkdir -p "$RUNNER_TEMP/clickhouse" && cd "$RUNNER_TEMP/clickhouse"
+          curl -fsSL --retry 3 -o clickhouse.tgz "https://github.com/ClickHouse/ClickHouse/releases/download/v24.8.14.39-lts/clickhouse-common-static-24.8.14.39-amd64.tgz"
+          echo "78609e9a081a3be5e61a688785684554182c1d5c8915f415747d3371e26e58fd  clickhouse.tgz" | sha256sum -c -
+          tar -xzf clickhouse.tgz --strip-components=3 --wildcards '*/usr/bin/clickhouse' && rm clickhouse.tgz
+          echo "$PWD" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends postgresql postgresql-client
+          pg_config --bindir >> "$GITHUB_PATH"
+
+      # Formatting, Clippy, the unit tests and the black-box suites.
+      - name: Check
+        if: matrix.storage == 'sqlite'
+        run: ./check.sh
+
+      - name: Build both servers
+        if: matrix.storage != 'sqlite'
+        run: |
+          cargo clippy --release --locked -p traceway-rust ${{ matrix.features }} --all-targets -- -D warnings
+          cargo test --release --locked -p traceway-rust ${{ matrix.features }}
+          cargo build --release --locked -p traceway-rust ${{ matrix.features }}
+          cp target/release/traceway-rust "$RUNNER_TEMP/rust-server"
+          cd ../backend && go build -tags "${{ matrix.tags }}" -o "$RUNNER_TEMP/go-server" ./cmd/traceway
+
+      - name: Test
+        if: matrix.storage != 'sqlite'
+        run: |
+          if [ "${{ matrix.storage }}" = pgch ]; then
+            cargo build --release --locked -p traceway-rust --features pgch --example ext_example
+            export EXTENSION_BIN="$PWD/target/release/examples/ext_example"
+          fi
+          SERVER="$RUNNER_TEMP/rust-server" PEER="$RUNNER_TEMP/go-server" tests/${{ matrix.storage }}.sh
+
+      - name: Upgrade from released Go versions, write after rollback and reopen on Rust
+        run: tests/upgrade.sh target/release/traceway-rust "${{ matrix.storage }}"
+
+  # What release-rust-experimental.yml publishes, built and used without publishing it.
+  image:
+    name: Image (${{ matrix.storage }}, ${{ matrix.runner }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        storage: [sqlite, duckdb, pgch]
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build
+        run: |
+          docker build -f Dockerfile.rust-experimental --build-arg NODE_VERSION="$(cat .nvmrc)" \
+            --build-arg STORAGE=${{ matrix.storage }} -t traceway-rust-experimental:${{ matrix.storage }} .
+
+      - name: Use it
+        run: python3 backend-rust/tests/image.py traceway-rust-experimental:${{ matrix.storage }} ${{ matrix.storage }}

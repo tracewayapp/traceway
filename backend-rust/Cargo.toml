@@ -1,0 +1,87 @@
+[package]
+name = "traceway-rust"
+version = "0.1.0"
+edition = "2024"
+default-run = "traceway-rust"
+publish = false
+
+[dependencies]
+libc = "0.2"
+ipnet = "2"
+openssl-probe = "0.2"
+futures-util = "0.3"
+http-body = "1"
+traceway-cli = { path = "cli" }
+hmac = "0.12"
+reqwest = {version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls", "rustls-tls-native-roots", "socks", "stream"]}
+base64 = "0.22"
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["json", "matched-path", "original-uri", "query", "tokio", "http1"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["server-graceful", "tokio"] }
+percent-encoding = "2"
+socket2 = "0.6"
+bcrypt = "0.17"
+chrono = { version = "0.4", features = ["serde"] }
+flate2 = "1"
+hex = "0.4"
+jsonwebtoken = "9"
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages","with-serde","logs","metrics","trace"] }
+prost = "0.14"
+regex = "1"
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+rusqlite = { version = "0.37", features = ["bundled", "functions", "serde_json", "trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+sha2 = "0.10"
+subtle = "2"
+tempfile = "3"
+tokio = { version = "1", features = ["macros","rt-multi-thread","signal","net","sync","time"] }
+url = "2"
+uuid = { version = "1", features = ["v4","v5","serde","v7"] }
+promql-parser = "0.11.1"
+duckdb = { version = "1.20001.0", features = ["chrono", "serde_json"], optional = true }
+
+hashlink = { version = "0.10", optional = true }
+libpq = { version = "5", optional = true }
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "frame", "safe-encode", "safe-decode"], optional = true }
+addr2line = { version = "0.25", default-features = false, features = ["std"] }
+object = "0.37"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls", "rustls-native-certs"] }
+minijinja = "2"
+openssl = "0.10"
+chrono-tz = "0.10"
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-zoneinfo"] }
+serde_yaml_ng = "0.10.0"
+indexmap = "2"
+rusty-s3 = { version = "0.12.0", default-features = false, features = ["rustcrypto"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "cors"] }
+ruzstd = "0.8"
+memchr = "2"
+maxminddb = "0.34"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
+[workspace]
+members = ["cli"]
+default-members = [".","cli"]
+
+# musl's own allocator serves one thread at a time.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[features]
+pgch = ["dep:hashlink", "dep:libpq", "dep:lz4_flex"]
+duckdb = ["dep:duckdb"]
+
+# Line tables let self-monitoring report the file and line of each frame, as Go's stacks do.
+[profile.release.package.traceway-rust]
+debug = "line-tables-only"

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -137,6 +138,25 @@ func TestWebhookKeepsHeadersOnTheChannelHost(t *testing.T) {
 	}
 	if hit.custom != "" || hit.signature != "" {
 		t.Errorf("headers and signature must not leave the channel's host, got %+v", hit)
+	}
+}
+
+func TestWebhookTrustedTarget(t *testing.T) {
+	for _, tc := range []struct {
+		target, origin string
+		want           bool
+	}{
+		{"https://api.example.com/", "https://example.com/", true},
+		{"https://example.com/", "http://example.com/", true},
+		{"http://example.com/", "http://example.com/", true},
+		{"http://example.com/", "https://example.com/", false},
+		{"https://other.test/", "https://example.com/", false},
+	} {
+		target, _ := url.Parse(tc.target)
+		origin, _ := url.Parse(tc.origin)
+		if got := trustedTarget(target, origin); got != tc.want {
+			t.Errorf("trustedTarget(%s, %s) = %v, want %v", tc.target, tc.origin, got, tc.want)
+		}
 	}
 }
 

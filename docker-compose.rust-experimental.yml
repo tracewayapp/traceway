@@ -1,0 +1,39 @@
+# Traceway's experimental Rust backend (see backend-rust/README.md). Pick the storage
+# with STORAGE: sqlite (default) or duckdb.
+#
+#   STORAGE=duckdb docker compose -f docker-compose.rust-experimental.yml up --build
+#
+# Start it on a new volume. The files have the same layout as the Go images', but moving a
+# Go installation's data here and back is not a supported upgrade path yet.
+services:
+  traceway:
+    image: ghcr.io/tracewayapp/traceway-rust-experimental:${STORAGE:-sqlite}
+    build:
+      context: .
+      dockerfile: Dockerfile.rust-experimental
+      args:
+        STORAGE: ${STORAGE:-sqlite}
+    ports:
+      - "80:80"
+    environment:
+      JWT_SECRET: change-this-to-a-secure-secret-at-least-32-chars
+      # APP_BASE_URL: "https://traceway.example.com"
+      # Proxies whose X-Forwarded-For is trusted for the real client IP (the
+      # per-IP rate limits key on it). Only loopback is trusted by default, so
+      # list every hop in front of Traceway: a proxy container, an ingress, a CDN.
+      # TRUSTED_PROXIES: "172.18.0.0/16"
+      # TRUSTED_PROXY_HEADER: "X-Real-IP"
+
+      # DuckDB sizes its memory budget from host RAM, not the container limit. On a
+      # memory-capped deployment set this to roughly half the container's RAM.
+      DUCKDB_MEMORY_LIMIT: "2GB"
+
+      # Telemetry older than this is deleted hourly. "0" keeps everything.
+      # SQLITE_RETENTION_DAYS: "30"
+      # SESSION_RECORDING_RETENTION_DAYS: "30"
+    volumes:
+      - traceway-rust-data:/data
+    restart: unless-stopped
+
+volumes:
+  traceway-rust-data:

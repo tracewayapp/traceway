@@ -83,9 +83,9 @@ pub fn time(stored: String) -> crate::Result<DateTime<Utc>> {
 pub fn over_limit(error: &Error) -> bool {
     #[cfg(feature = "pgch")]
     return crate::db::remote::Failure::of(error).is_some_and(|failure| failure.is_over_limit);
-    // DuckDB's errors have no codes.
+    // DuckDB's errors have no codes, but start with their kind.
     #[cfg(feature = "duckdb")]
-    return error.to_string().to_lowercase().contains("interrupt");
+    return error.to_string().starts_with("INTERRUPT Error");
     #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
     return error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted);
 }

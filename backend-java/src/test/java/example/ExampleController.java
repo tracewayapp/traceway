@@ -1,6 +1,7 @@
 package example;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.tracewayapp.traceway.error.ApiException;
 import com.tracewayapp.traceway.models.accounts.User;
 import com.tracewayapp.traceway.repositories.transactional.UserRepository;
 import com.tracewayapp.traceway.security.AgentAccess;
@@ -31,6 +32,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -161,5 +163,12 @@ class ExampleController {
     @SignedIn
     SreStatus sreStatus(@PathVariable String organization) {
         return new SreStatus(1, true, "on", "#" + organization, List.of(), List.of(), "https://cloud.tracewayapp.com/sre");
+    }
+
+    @PostMapping("/organizations/{organizationId}/sre/switch")
+    @AgentAccess(write = true)
+    @SignedIn
+    void sreSwitch() {
+        throw ApiException.conflict("Resume AI SRE first");
     }
 }

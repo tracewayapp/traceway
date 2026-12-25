@@ -10,7 +10,6 @@ import com.tracewayapp.traceway.services.ingest.IngestPlan;
 import com.tracewayapp.traceway.services.ingest.ReportEvent;
 import com.tracewayapp.traceway.services.ingest.ReportListener;
 import com.tracewayapp.traceway.services.notifications.AlertListener;
-import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -97,10 +96,8 @@ class Billing implements PlanLimits, IngestPlan, RegistrationListener, ReportLis
         }
         jdbc.sql("INSERT INTO example_ext_notes (note) VALUES (:note)").param("note", "org:" + organization.id()).update();
         created.add(organization.name() + " by " + owner.email());
-        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes current) {
-            HttpServletRequest request = current.getRequest();
-            cookies.add(Objects.requireNonNullElse(request.getHeader(HttpHeaders.COOKIE), ""));
-        }
+        cookies.add(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes current
+                ? Objects.requireNonNullElse(current.getRequest().getHeader(HttpHeaders.COOKIE), "") : "");
     }
 
     @Override
@@ -110,6 +107,13 @@ class Billing implements PlanLimits, IngestPlan, RegistrationListener, ReportLis
 
     @Override
     public void fired(Alert alert) {
+        if ((alert.subject() + alert.body()).contains("Hook")) {
+            jdbc.sql("INSERT INTO example_ext_notes (note) VALUES ('failure')").update();
+            if ((alert.subject() + alert.body()).contains("HookPanic")) {
+                throw new IllegalStateException("the alert listener failed");
+            }
+            jdbc.sql("INSERT INTO no_such_table VALUES (1)").update();
+        }
         alerts.add(alert);
     }
 

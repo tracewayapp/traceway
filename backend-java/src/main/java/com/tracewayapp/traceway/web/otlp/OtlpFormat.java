@@ -20,6 +20,9 @@ enum OtlpFormat {
                 return batch.build();
             } catch (InvalidProtocolBufferException e) {
                 throw new UnreadableExportException(signal.complaint() + wireError(e), e);
+            } catch (StackOverflowError e) {
+                // The library reads nested messages and groups by recursion, and a sender chooses how many there are.
+                throw new UnreadableExportException(signal.complaint() + INVALID_WIRE_FORMAT, new IOException("nested too deeply"));
             }
         }
 
@@ -48,6 +51,7 @@ enum OtlpFormat {
     };
 
     private static final int MAX_NESTING = 10_000;
+    private static final String INVALID_WIRE_FORMAT = "proto: cannot parse invalid wire-format data";
 
     private final MediaType mediaType;
 
@@ -70,7 +74,7 @@ enum OtlpFormat {
     /** The library has no type for a text that is not UTF-8. */
     private static String wireError(InvalidProtocolBufferException error) {
         return String.valueOf(error.getMessage()).contains("invalid UTF-8")
-                ? "string field contains invalid UTF-8" : "proto: cannot parse invalid wire-format data";
+                ? "string field contains invalid UTF-8" : INVALID_WIRE_FORMAT;
     }
 
     /**

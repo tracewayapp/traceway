@@ -30,7 +30,6 @@ import tools.jackson.core.JsonGenerator;
  */
 public final class ProtoJson {
     private static final Set<String> ID_FIELDS = Set.of("trace_id", "span_id", "parent_span_id");
-    private static final int MAX_DEPTH = 10_000;
 
     private ProtoJson() {}
 
@@ -48,7 +47,7 @@ public final class ProtoJson {
      */
     public static void merge(byte[] json, Message.Builder builder, boolean hexIds) throws IOException {
         ProtoJsonReader in = new ProtoJsonReader(json);
-        readMessage(in, builder, hexIds, MAX_DEPTH);
+        readMessage(in, builder, hexIds, ProtoJsonReader.MAX_DEPTH);
         Token end = in.read();
         if (end.kind() != Kind.END) {
             throw in.unexpected(end);
@@ -57,7 +56,7 @@ public final class ProtoJson {
 
     private static void readMessage(ProtoJsonReader in, Message.Builder builder, boolean hexIds, int depthLeft) throws IOException {
         if (depthLeft == 0) {
-            throw tooDeep();
+            throw ProtoJsonReader.tooDeep();
         }
         Token open = in.read();
         if (open.kind() != Kind.OBJECT_OPEN) {
@@ -110,10 +109,6 @@ public final class ProtoJson {
             }
         }
         in.read();
-    }
-
-    private static ProtoJsonException tooDeep() {
-        return new ProtoJsonException("proto: exceeded max recursion depth");
     }
 
     private static FieldDescriptor fieldNamed(Descriptor type, String name) {

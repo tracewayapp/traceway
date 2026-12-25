@@ -205,7 +205,7 @@ public final class JsonSyntax {
             byte c = token();
             if (c == '{' || c == '[') {
                 if (depth == MAX_DEPTH) {
-                    throw unexpected("exceeded max depth");
+                    throw new SyntaxException("exceeded max depth");
                 }
                 if (depth == open.length) {
                     open = Arrays.copyOf(open, depth * 2);

@@ -23,6 +23,8 @@ final class ProtoJsonReader {
         }
     }
 
+    static final int MAX_DEPTH = 10_000;
+
     private final byte[] in;
     private int next;
     private Token last;
@@ -109,12 +111,20 @@ final class ProtoJsonReader {
         return open[depth - 1] == '{' ? last.kind() == Kind.NAME : last.kind() == Kind.ARRAY_OPEN || last.kind() == Kind.COMMA;
     }
 
+    static ProtoJson.ProtoJsonException tooDeep() {
+        return new ProtoJson.ProtoJsonException("proto: exceeded max recursion depth");
+    }
+
     /** Skips the value that comes next, whatever it is. */
     void skipValue() throws IOException {
         int nested = 0;
         do {
             switch (read().kind()) {
-                case OBJECT_OPEN, ARRAY_OPEN -> nested++;
+                case OBJECT_OPEN, ARRAY_OPEN -> {
+                    if (++nested > MAX_DEPTH) {
+                        throw tooDeep();
+                    }
+                }
                 case OBJECT_CLOSE, ARRAY_CLOSE -> nested--;
                 default -> { }
             }

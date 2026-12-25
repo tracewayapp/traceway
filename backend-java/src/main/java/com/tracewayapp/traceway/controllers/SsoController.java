@@ -75,8 +75,11 @@ class SsoController {
     }
 
     private void setSession(HttpServletResponse response, String session, Duration lifetime) {
-        response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(SESSION_COOKIE, session).path("/").maxAge(lifetime)
-                .httpOnly(true).secure(secureCookie).sameSite("Lax").build().toString());
+        String cookie = ResponseCookie.from(SESSION_COOKIE, session).path("/").maxAge(lifetime)
+                .httpOnly(true).secure(secureCookie).sameSite("Lax").build().toString();
+        // The order of the Go server: Max-Age after Expires and Secure after HttpOnly.
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.replaceFirst("(Max-Age=[^;]*); (Expires=[^;]*)", "$2; $1")
+                .replace("; Secure; HttpOnly", "; HttpOnly; Secure"));
     }
 
     @PostMapping("/finish-setup")

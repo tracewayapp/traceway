@@ -52,6 +52,17 @@ class OtlpFormatTest {
                 OtlpSignal.TRACES));
     }
 
+    /** "[" opens a list in JSON and a group in the wire format. */
+    @Test
+    void refusesWhatIsNestedTooDeeply() {
+        byte[] body = ("{\"resourceSpans\":" + "[".repeat(200_000)).getBytes(StandardCharsets.UTF_8);
+        assertEquals("failed to unmarshal protobuf: proto: cannot parse invalid wire-format data",
+                refusal(OtlpFormat.PROTOBUF, body, OtlpSignal.TRACES));
+        assertEquals("failed to decode OTLP JSON: exceeded max depth", refusal(OtlpFormat.JSON, body, OtlpSignal.TRACES));
+        assertEquals("failed to unmarshal JSON: proto: exceeded max recursion depth",
+                refusal(OtlpFormat.JSON, body, OtlpSignal.METRICS));
+    }
+
     @Test
     void answersInTheFormatOfTheRequest() {
         ExportMetricsServiceRequest empty = ExportMetricsServiceRequest.getDefaultInstance();

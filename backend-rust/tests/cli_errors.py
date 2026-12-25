@@ -337,6 +337,22 @@ class Errors(unittest.TestCase):
                 with open(path, "w") as f:
                     f.write(good)
 
+    def test_explains_the_command_line(self):
+        """Go is silent about most of these; test_arguments compares the exit codes."""
+        for args, words in [(["pages", "list", "--status", "zz"], ["--status", "active", "open", "acknowledged", "resolved"]),
+                            (["-o", "xml", "pages", "list"], ["--output", "json", "yaml", "table"]),
+                            (["pages", "list", "extra"], ["extra"]), (["pages", "list", "--nope"], ["--nope"]),
+                            (["pages", "list", "--page", "x"], ["--page", "'x'"]), (["pages", "show"], ["<ID>"]),
+                            (["nope"], ["nope"])]:
+            for write in EDITIONS:
+                code, out, err = self.run_cli(os.environ[EDITIONS[write][1]], args, None, None, False)
+                with self.subTest(args=args, write=write):
+                    report = json.loads(err)
+                    self.assertEqual((code, out, report["error"], report["exit_code"]), (2, "", "usage_error", 2))
+                    self.assertEqual([word for word in words if word not in report["message"]], [])
+        self.same(False, "pages", "list", "--status", "zz")
+        self.same(False, "pages", "list", "--status", "open", "--status", "resolved", "--page-size", "0", "--page-size", "5")
+
     def test_arguments(self):
         org = ["--organization", str(self.org)]
         team = self.file(dict(name="Support"))

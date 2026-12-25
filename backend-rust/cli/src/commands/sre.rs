@@ -228,13 +228,19 @@ pub enum Command {
         page_size: i64,
     },
     /// Ask AI SRE to investigate an issue of the current project (billed after the free bug fixes)
-    Investigate { hash: String },
+    Investigate {
+        /// Issue hash, 16 hex characters, from "exceptions list"
+        hash: String,
+    },
     /// Turn AI SRE on for the organization (subscribes the add-on with the card on file)
     Enable,
     /// Turn AI SRE off for the organization (pauses it; billing stays set up)
     Disable,
     /// Set the most AI SRE may bill the organization in a month, in US dollars
-    Limit { dollars: String },
+    Limit {
+        /// Dollar amount from 0 to 100000, e.g. 50
+        dollars: String,
+    },
 }
 
 fn read_hash(text: &str) -> Result<String> {

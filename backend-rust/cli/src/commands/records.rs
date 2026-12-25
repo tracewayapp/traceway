@@ -10,31 +10,81 @@ use chrono::{TimeDelta, Utc};
 use serde_json::{Value, json};
 
 #[derive(clap::Subcommand)]
-pub enum Show {
-    Show {
-        id: String,
-        #[arg(long)]
-        recorded_at: Option<String>,
-    },
+pub enum Tasks {
+    /// Show one background task run by id with spans and linked errors
+    ///
+    /// This is the detail behind /tasks/<name>/<taskId>.
+    ///
+    /// --recorded-at is REQUIRED. The tasks table is daily-partitioned; the timestamp
+    /// bounds the lookup to a window around it so ClickHouse prunes partitions instead
+    /// of scanning all of them. Source it from the dashboard URL's t= param
+    /// (/tasks/<name>/<id>?t=...) or a distributed-trace node's recordedAt.
+    #[command(verbatim_doc_comment)]
+    Show(Record),
 }
 
-impl Show {
-    pub fn run(&self, context: &Context, resource: &str) -> Result {
-        let Self::Show { id, recorded_at } = self;
+#[derive(clap::Subcommand)]
+pub enum AiTraces {
+    /// Show one AI trace by id with its conversation
+    ///
+    /// The answer includes token/cost stats and the stored conversation. This is
+    /// the detail behind /ai-traces/<name>/<id>. The UUID is the AI trace's own id,
+    /// not the 32 hex traceId that "traces show" takes.
+    ///
+    /// --recorded-at is REQUIRED. The ai_traces table is daily-partitioned; the
+    /// timestamp bounds the lookup to a window around it so ClickHouse prunes
+    /// partitions instead of scanning all of them. Source it from the dashboard URL's
+    /// t= param (/ai-traces/<name>/<id>?t=...) or a distributed-trace node's
+    /// recordedAt.
+    #[command(verbatim_doc_comment)]
+    Show(Record),
+}
+
+#[derive(clap::Subcommand)]
+pub enum Traces {
+    /// Show the available service nodes for a trace id
+    ///
+    /// These make a cross-service timeline: endpoint, task, ai-trace, and exception
+    /// nodes across the projects you can see. Time windows, retention and read limits
+    /// can make the view incomplete. The GRAPH column reports partial or unavailable
+    /// span graphs; exceptions on missing spans may be absent.
+    ///
+    /// The trace id is the traceId of an occurrence (in "exceptions show" /
+    /// "exceptions occurrence" output) or of an endpoint, task or ai-trace: 32 hex
+    /// characters, the OpenTelemetry trace id shared by all participating services.
+    ///
+    /// --recorded-at is REQUIRED. The lookup is bounded to a window around it so
+    /// ClickHouse prunes partitions instead of scanning all of them. Use the recordedAt
+    /// of the occurrence/node you got the trace id from.
+    #[command(verbatim_doc_comment)]
+    Show(Record),
+}
+
+#[derive(clap::Args)]
+pub struct Record {
+    /// Id of the record
+    id: String,
+    /// Timestamp of the record, RFC3339 (required; its recordedAt, or the t= param of its dashboard URL)
+    #[arg(long)]
+    recorded_at: Option<String>,
+}
+
+impl Record {
+    pub fn show(&self, context: &Context, resource: &str) -> Result {
+        let mut project = context.project()?;
         show(
-            &mut context.project()?,
+            &mut project,
             resource,
-            id,
-            recorded_at.as_deref(),
+            &self.id,
+            self.recorded_at.as_deref(),
         )
     }
 
     /// For what can be in several projects.
-    pub fn run_unscoped(&self, context: &Context, resource: &str) -> Result {
-        let Self::Show { id, recorded_at } = self;
+    pub fn show_unscoped(&self, context: &Context, resource: &str) -> Result {
         let mut session = context.session()?;
-        let body = json!({"recordedAt": recorded_time(recorded_at.as_deref())?});
-        session.post(&format!("{resource}/{}", path_id(id)?), &[], body)
+        let body = json!({"recordedAt": recorded_time(self.recorded_at.as_deref())?});
+        session.post(&format!("{resource}/{}", path_id(&self.id)?), &[], body)
     }
 }
 
@@ -70,18 +120,21 @@ pub fn requests<A: Api>(project: &mut Project<A>, endpoint: &str, body: Value) -
     project.send(Method::POST, "endpoints/endpoint", &query, Body::Json(body))
 }
 
-/// The flags of a command that lists records.
+// The flags of a command that lists records.
 #[derive(clap::Args)]
 pub struct Rows {
     #[command(flatten)]
     range: Range,
     #[command(flatten)]
     pagination: Pagination,
+    /// Sort field
     #[arg(long)]
     order_by: Option<String>,
+    /// Sort direction: asc or desc
     #[arg(long, default_value = "desc")]
     sort_direction: String,
-    #[arg(long, default_value = "")]
+    /// Match attribute values, such as a user id
+    #[arg(long, default_value = "", hide_default_value = true)]
     search: String,
 }
 
@@ -104,9 +157,33 @@ impl Rows {
 
 #[derive(clap::Subcommand)]
 pub enum Sessions {
+    /// List the sessions that started in a time window, newest first
+    ///
+    /// These are the project's user sessions (browser, Flutter, Android, iOS). Each row
+    /// has the session id and startedAt that "sessions show" takes, its duration, the
+    /// app version and whether a replay was recorded. --search matches the session id,
+    /// the client IP and attribute values such as a user id or email.
+    #[command(
+        verbatim_doc_comment,
+        mut_arg("order_by", |arg| arg.help("Sort field: startedAt or duration (default: startedAt)")),
+        mut_arg("search", |arg| arg.help("Match the session id, client IP or an attribute value (user id, email, ...)")),
+    )]
     List(Rows),
+    /// Show one session by id with the exceptions that fired during it
+    ///
+    /// This is the detail behind /sessions/<sessionId>.
+    ///
+    /// --started-at bounds the lookup to a window around the session's start (sessions
+    /// are partitioned on started_at, not recorded_at), so ClickHouse prunes partitions
+    /// instead of scanning all of them. Pass it when you have it: the startedAt of
+    /// "sessions list", the URL's from=, or the recordedAt of a linked exception
+    /// occurrence (it falls inside the window). Without it the start is looked up
+    /// first among the sessions of the last 30 days.
+    #[command(verbatim_doc_comment)]
     Show {
+        /// Session UUID, from "sessions list"
         id: String,
+        /// Session start timestamp, RFC3339 (from sessions list, the session's startedAt or a linked occurrence's recordedAt; looked up when omitted)
         #[arg(long)]
         started_at: Option<String>,
     },

@@ -9,12 +9,16 @@ use serde_json::{Map, Value, json};
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// Query a single metric over time
     Query(Query),
+    /// Discover recorded metric names, types, units and tag keys, or values for one tag
     Discover {
         #[command(flatten)]
         range: Range,
+        /// Metric name for tag-value discovery (requires --key)
         #[arg(long)]
         name: Option<String>,
+        /// Tag key for value discovery (requires --name)
         #[arg(long)]
         key: Option<String>,
     },
@@ -24,20 +28,28 @@ pub enum Command {
 pub struct Query {
     #[command(flatten)]
     range: Range,
-    #[arg(long, default_value = "")]
+    /// Metric name (this or --promql is required)
+    #[arg(long, default_value = "", hide_default_value = true)]
     name: String,
-    #[arg(long, default_value = "")]
+    /// A PromQL query to evaluate instead of a metric and aggregation, as a dashboard's PromQL source does
+    #[arg(long, default_value = "", hide_default_value = true)]
     promql: String,
+    /// Aggregation: avg, sum, count, min, max, rate, last, p50, p75, p90, p95, p99, good_ratio. Use percentiles and good_ratio with distribution metrics. Use last with point metrics. (default: avg)
     #[arg(long)]
     aggregation: Option<String>,
+    /// good_ratio only: the share of observations at or under this value (rated web vitals have a default)
     #[arg(long)]
     threshold: Option<f64>,
+    /// One value per series for the whole range, as an alert over that window computes it, instead of a time series
     #[arg(long)]
     whole_range: bool,
+    /// Tag filter as key=value (repeatable)
     #[arg(long, value_parser = lists::list)]
     tag: Vec<String>,
+    /// Tag to group series by
     #[arg(long)]
     group_by: Option<String>,
+    /// Time bucket size in minutes (0 = auto)
     #[arg(long, default_value_t = 0)]
     interval_minutes: i64,
 }

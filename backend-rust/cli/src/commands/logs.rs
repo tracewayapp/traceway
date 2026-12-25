@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// Query logs by time, service, severity, or trace, or with LogQL
     Query(Query),
 }
 
@@ -17,29 +18,41 @@ pub enum Command {
 pub struct Query {
     #[command(flatten)]
     range: Range,
+    /// Page number, 1-indexed (default: 1)
     #[arg(long)]
     page: Option<u32>,
+    /// Page size, max records per response (default: 50)
     #[arg(long)]
     page_size: Option<u32>,
+    /// Filter by service name
     #[arg(long)]
     service: Option<String>,
+    /// Minimum OTel severity number (1=TRACE, 5=DEBUG, 9=INFO, 13=WARN, 17=ERROR, 21=FATAL)
     #[arg(long)]
     min_severity: Option<u8>,
+    /// Filter to a specific OpenTelemetry trace ID
     #[arg(long)]
     trace_id: Option<String>,
+    /// Free-text search in body
     #[arg(long)]
     search: Option<String>,
+    /// Search type: body or attribute (default: body)
     #[arg(long)]
     search_type: Option<String>,
+    /// Sort field (default: timestamp)
     #[arg(long)]
     order_by: Option<String>,
+    /// Sort direction: asc or desc (default: desc)
     #[arg(long)]
     sort_direction: Option<String>,
-    #[arg(long, default_value = "")]
+    /// A LogQL query to evaluate instead of the filters above
+    #[arg(long, default_value = "", hide_default_value = true)]
     logql: String,
+    /// With --logql: the most log lines to return, 1 to 5000 (default: 100)
     #[arg(long)]
     limit: Option<i64>,
-    #[arg(long, default_value = "")]
+    /// With --logql: the time between the points of a metric query, e.g. 60s
+    #[arg(long, default_value = "", hide_default_value = true)]
     step: String,
 }
 

@@ -8,8 +8,10 @@ use serde_json::json;
 
 #[derive(clap::Subcommand)]
 pub enum Members {
+    /// List the members of an organization and their user IDs
     List {
-        #[arg(long, default_value = "")]
+        /// Organization ID
+        #[arg(long, default_value = "", hide_default_value = true)]
         organization: String,
     },
 }
@@ -31,10 +33,29 @@ impl Members {
 
 #[derive(clap::Subcommand)]
 pub enum Tokens {
+    /// List your personal access tokens (names, prefixes, scopes; never the tokens)
     List,
+    /// Create a read-only personal access token (twp_) for your account
+    ///
+    /// The token reads everything you can read in Traceway and issues dashboard
+    /// links, for example for a host application that embeds a dashboard. It
+    /// never expires unless --expires-in-days is given, and only the dashboard
+    /// (Account > Personal Access Tokens) revokes it. The CLI cannot create write
+    /// tokens. The token is printed once: hand it straight to the secret store
+    /// that needs it and do not log it.
+    ///
+    /// Creating a token is an agent write: the selected project's organization
+    /// must allow agent writes, and the creation appears in its agent activity log.
+    ///
+    /// Examples:
+    ///   traceway-write tokens create --name "Acme admin embed" --yes --output json
+    ///   traceway-write tokens create --name "CI read" --expires-in-days 30 --yes
+    #[command(verbatim_doc_comment)]
     Create {
-        #[arg(long, default_value = "")]
+        /// Name shown in Account > Personal Access Tokens (required, at most 100 characters)
+        #[arg(long, default_value = "", hide_default_value = true)]
         name: String,
+        /// Lifetime in whole days, 1 to 3650 (default: never expires)
         #[arg(long)]
         expires_in_days: Option<i64>,
     },

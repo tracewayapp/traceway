@@ -20,6 +20,13 @@ impl Edition {
         }
     }
 
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Read => "CLI for the Traceway observability platform (read-only)",
+            Self::Write => "CLI for the Traceway observability platform, with write access",
+        }
+    }
+
     /// What a login asks for.
     pub fn scope(self) -> &'static str {
         match self {

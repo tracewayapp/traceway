@@ -230,6 +230,8 @@ In the same suite, `ChildSpans` drives the log, span, endpoint, task, issue, ses
 
 `tests/cli_surface.py` walks both help trees and checks every Go long flag. It compares invalid-option exits and output and runs commands with no operands in a fresh home, except interactive login, logout, setup, MCP and the separately tested version flags. A hidden write action in the read edition reports write_required even when supplied an invalid trailing flag. The comparison also checks the empty profile list and authentication versus argument error precedence. An early optimized build misidentified ordinary read commands as writes. Both debug and release comparisons exercise this behavior.
 
+Where Go exits with 2 and prints nothing (an unknown flag or command, a missing or surplus operand, an unreadable flag value), the Rust CLI prints a `usage_error` with exit code 2 that says what is wrong.
+
 `tests/mcp_inputs.py` compares the complete tools/list response and invalid tool calls against Go for both editions. It exercises missing required properties, unknown properties, type errors at each top-level argument, nullable types, numeric bounds and nested query arrays. These errors are MCP results with isError, whereas an unknown tool produces a JSON-RPC error. No live instance is needed for these checks.
 
 ## HTTP deadlines, rate limits and client address

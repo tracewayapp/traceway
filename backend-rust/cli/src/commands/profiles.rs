@@ -11,14 +11,26 @@ use std::collections::BTreeSet;
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// List configured profiles
     List,
-    Use { id: String },
+    /// Set the current profile
+    Use {
+        /// Profile name, from "profiles list"
+        #[arg(value_name = "PROFILE")]
+        id: String,
+    },
 }
 
 #[derive(clap::Subcommand)]
 pub enum Projects {
+    /// List projects visible to the authenticated user
     List,
-    Use { id: String },
+    /// Set the current project for the active profile
+    Use {
+        /// Project ID, from "projects list"
+        #[arg(value_name = "PROJECT_ID")]
+        id: String,
+    },
 }
 
 impl Failure {

@@ -52,13 +52,17 @@ pub fn parse_duration(text: &str) -> Parsed<TimeDelta> {
     Ok(TimeDelta::nanoseconds(nanoseconds as i64))
 }
 
-/// The period a query covers: the last hour unless told otherwise.
+// The period a query covers: the last hour unless told otherwise. A doc comment here would become
+// the description of the commands that take it.
 #[derive(clap::Args, Default)]
 pub struct Range {
+    /// Relative time range, e.g. 1h, 24h, 7d (default: 1h, mutually exclusive with --from/--to)
     #[arg(long, allow_hyphen_values = true)]
     since: Option<String>,
+    /// Start of explicit time range, RFC3339 (mutually exclusive with --since)
     #[arg(long, allow_hyphen_values = true)]
     from: Option<String>,
+    /// End of explicit time range, RFC3339 (required with --from)
     #[arg(long, allow_hyphen_values = true)]
     to: Option<String>,
 }

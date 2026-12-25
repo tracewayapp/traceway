@@ -13,22 +13,53 @@ use serde_json::{Map, Value, json};
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// List dashboards applied to the selected project
     List,
+    /// List dashboards and project assignments across accessible organizations
     Library,
+    /// Export a dashboard as importable JSON
     Export {
+        /// Dashboard id, from "dashboards list"
         id: String,
     },
+    /// Validate dashboard JSON locally without login or writes
     Validate {
+        /// JSON request file, or - for stdin
         #[arg(long)]
         file: String,
     },
+    /// Create dashboards from JSON and apply them to the selected project
     Import {
+        /// JSON request file, or - for stdin
         #[arg(long)]
         file: String,
+        /// create adds copies; upsert replaces dashboards matched by organization-wide name
         #[arg(long, default_value = "create")]
         mode: String,
     },
+    /// Issue an expiring read-only link to a dashboard of the selected project
+    ///
+    /// The link opens the dashboard without a Traceway account, directly or inside an
+    /// iframe, and shows only the signed view: the project, the time range and the tag
+    /// filters. It works until it expires (five minutes unless an expiry is given, 90
+    /// days at most) and cannot be revoked on its own; removing the dashboard from the
+    /// project stops every link issued for that project. The output carries the signed
+    /// token, so handle it like a credential.
+    ///
+    /// With no range the link shows the last 42 hours. --timeframe picks another
+    /// relative window; with an expiry it is resolved each time the link is opened,
+    /// without one at issuance. --from and --to pin a fixed range instead.
+    ///
+    /// A host application that embeds a dashboard for its own users calls the same
+    /// API from its backend for every authorized viewer: see
+    /// traceway://knowledge/dashboard-embedding or the traceway-write skill.
+    ///
+    /// Examples:
+    ///   traceway-write dashboards embed 42 --tag account_id=acme --theme light --yes --output json
+    ///   traceway-write dashboards embed 42 --timeframe 7d --expires-in-days 3 --yes
+    #[command(verbatim_doc_comment)]
     Embed {
+        /// Dashboard id, from "dashboards list"
         id: String,
         #[command(flatten)]
         link: Link,
@@ -37,18 +68,25 @@ pub enum Command {
 
 #[derive(clap::Args)]
 pub struct Link {
-    #[arg(long, default_value = "")]
+    /// Relative window such as 30m, 42h or 7d, up to 731 days (default: the last 42 hours)
+    #[arg(long, default_value = "", hide_default_value = true)]
     timeframe: String,
-    #[arg(long, default_value = "")]
+    /// Theme of the linked page: light or dark (default: dark)
+    #[arg(long, default_value = "", hide_default_value = true)]
     theme: String,
+    /// Limit every widget to a tag value, as key=value; repeat for several (at most 20)
     #[arg(long)]
     tag: Vec<String>,
-    #[arg(long, default_value = "")]
+    /// Start of a fixed range, RFC 3339 (needs --to, excludes --timeframe)
+    #[arg(long, default_value = "", hide_default_value = true)]
     from: String,
-    #[arg(long, default_value = "")]
+    /// End of a fixed range, RFC 3339 (needs --from)
+    #[arg(long, default_value = "", hide_default_value = true)]
     to: String,
-    #[arg(long, default_value = "")]
+    /// Expiry as an RFC 3339 timestamp, at most 90 days ahead (excludes --expires-in-days)
+    #[arg(long, default_value = "", hide_default_value = true)]
     expires_at: String,
+    /// Lifetime in whole days, 1 to 90 (default: five minutes)
     #[arg(long)]
     expires_in_days: Option<i64>,
 }

@@ -23,42 +23,45 @@ use commands::Context;
 pub use edition::Edition;
 use error::{Failure, Hint, Kind};
 use output::Mode;
-use std::process::exit;
+use std::{io::Write, process::exit};
 
 const VERSION: &str = "dev";
-/// The exit code for a command line that makes no sense.
-const USAGE: i32 = 2;
 
 pub fn run(edition: Edition) {
-    let mut typed: Vec<_> = std::env::args_os().collect();
-    if typed.get(1).is_some_and(|flag| flag == "-v") {
-        typed[1] = "--version".into();
-    }
-    let matches = args::command(edition)
-        .try_get_matches_from(typed)
+    let typed: Vec<_> = std::env::args_os().collect();
+    let mut root = args::command(edition);
+    let matches = root
+        .try_get_matches_from_mut(&typed)
         .unwrap_or_else(|e| match e.kind() {
             ErrorKind::DisplayVersion => {
                 println!("{} version {VERSION}", edition.binary());
                 exit(0)
             }
             ErrorKind::DisplayHelp => e.exit(),
+            // A group of commands alone asks what it has.
+            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+                let _ = write!(std::io::stdout(), "{e}");
+                exit(0)
+            }
             _ => {
-                if output::debugging() {
-                    eprintln!("debug: {e}");
-                }
-                exit(USAGE)
+                let (words, mode) = args::refused(&root, &typed);
+                quit(&misused(edition, args::problem(&e), &words), mode)
             }
         });
+    let mode = matches.get_one("output").copied();
     let words = match args::typed(&matches) {
         Typed::Command(words) => words,
-        Typed::Unknown => exit(USAGE),
+        Typed::Unknown(words) => {
+            let message = format!("{} has no command '{words}'", edition.binary());
+            quit(&misused(edition, message, ""), mode)
+        }
         Typed::WriteOnly(words) => {
             let failure = Failure::new(
                 Kind::WriteRequired,
                 format!("'{words}' changes data, and this traceway CLI is read-only"),
             )
             .hint("install the separate traceway-write CLI (install.sh --write), log in with it, and ask an organization admin to turn on Settings > Agent Access");
-            quit(&failure, matches.get_one("output").copied())
+            quit(&failure, mode)
         }
     };
     let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
@@ -98,8 +101,21 @@ fn usual_hint(context: &Context, kind: Kind, command: &str) -> String {
         (Kind::NoProject, _) => {
             format!("{binary} projects use <project-id> (or pass --project)")
         }
-        _ => format!("{binary} {command} --help"),
+        _ => help_of(context.edition, command),
     }
+}
+
+fn help_of(edition: Edition, command: &str) -> String {
+    let binary = edition.binary();
+    match command {
+        "" => format!("{binary} --help"),
+        command => format!("{binary} {command} --help"),
+    }
+}
+
+/// A command line that makes no sense.
+fn misused(edition: Edition, message: String, command: &str) -> Failure {
+    error::usage(message).hint(help_of(edition, command))
 }
 
 fn quit(failure: &Failure, mode: Option<Mode>) -> ! {

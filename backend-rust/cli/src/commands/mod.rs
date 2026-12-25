@@ -18,11 +18,12 @@ pub mod sre;
 use crate::{
     VERSION, answers,
     api::{Api, Body, Method, Query},
-    args::{Args, Command},
+    args::{Args, Command, completion},
     edition::Edition,
     error::{Failure, Kind, Result, usage},
     session::Session,
 };
+use records::{AiTraces, Tasks, Traces};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -131,6 +132,7 @@ impl<A: Api> Project<A> {
 pub fn run(context: &Context) -> Result {
     match &context.args.command {
         Command::Mcp => unreachable!("the MCP server answers on its own"),
+        Command::Completion { shell } => Ok(json!(completion(context.edition, *shell))),
         Command::Version => Ok(json!({"version": VERSION})),
         Command::Login(login) => login.run(context),
         Command::Logout => login::logout(context),
@@ -142,13 +144,15 @@ pub fn run(context: &Context) -> Result {
         Command::Pages(command) => command.run(context),
         Command::Sre(command) => command.run(context),
         Command::Opamp(command) => command.run(context),
-        Command::Tasks(command) => command.run(context, "tasks"),
-        Command::AiTraces(command) => {
-            let mut answer = command.run(context, "ai-traces")?;
+        Command::Tasks(Tasks::Show(record)) => record.show(context, "tasks"),
+        Command::AiTraces(AiTraces::Show(record)) => {
+            let mut answer = record.show(context, "ai-traces")?;
             answers::ai_trace(&mut answer);
             Ok(answer)
         }
-        Command::Traces(command) => command.run_unscoped(context, "distributed-traces"),
+        Command::Traces(Traces::Show(record)) => {
+            record.show_unscoped(context, "distributed-traces")
+        }
         Command::Sessions(command) => command.run(context),
         Command::Dashboards(command) => command.run(context),
         Command::PostMortems(command) => command.run(context),

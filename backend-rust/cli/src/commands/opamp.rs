@@ -12,32 +12,46 @@ const PATH: &str = "sdk-config/rules";
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// Preview saved rules for client attributes, including plan limits; does not write
     Preview {
+        /// JSON request file, or - for stdin
         #[arg(long)]
         file: String,
     },
+    /// Ordered remote collection rules; later matching rules win
     #[command(subcommand)]
     Rules(Rules),
 }
 
 #[derive(clap::Subcommand)]
 pub enum Rules {
+    /// List rules with their settings, conditions and updatedAt
     List,
+    /// Create a rule from a complete document: name, enabled, conditions and settings
     Create {
+        /// JSON request file, or - for stdin
         #[arg(long)]
         file: String,
     },
+    /// Save a complete rule: name, enabled, conditions and settings
     Update {
+        /// Rule id, from "opamp rules list"
         id: String,
+        /// JSON request file, or - for stdin
         #[arg(long)]
         file: String,
+        /// updatedAt from rules list; stale edits fail with 409
         #[arg(long)]
         expected_updated_at: String,
     },
+    /// Delete a rule; earlier rules and SDK defaults take over
     Delete {
+        /// Rule id, from "opamp rules list"
         id: String,
     },
+    /// Set every rule's evaluation order; list every id exactly once
     Reorder {
+        /// Rule ids, the first to be evaluated first
         #[arg(required = true)]
         ids: Vec<String>,
     },

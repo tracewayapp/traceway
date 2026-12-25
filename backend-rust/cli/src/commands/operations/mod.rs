@@ -90,8 +90,30 @@ pub struct Invocation {
     arguments: ArgMatches,
 }
 
-fn flag(name: &'static str) -> Arg {
-    Arg::new(name).long(name)
+fn operand(name: &'static str, help: &'static str) -> Arg {
+    Arg::new(name).value_name(name.to_uppercase()).help(help)
+}
+
+fn flag(name: &'static str, help: &'static str) -> Arg {
+    operand(name, help).long(name)
+}
+
+fn file() -> Arg {
+    flag("file", "JSON request file, or - for stdin").required(true)
+}
+
+fn organization() -> Arg {
+    flag(
+        "organization",
+        "Organization ID (must own the selected project)",
+    )
+}
+
+fn period() -> [Arg; 2] {
+    [
+        flag("from", "Start time (RFC3339)"),
+        flag("to", "End time (RFC3339, at most 62 days later)"),
+    ]
 }
 
 /// Adds the commands to the command line. The read edition has stubs for those that change things.
@@ -102,7 +124,10 @@ pub fn register(root: Command, edition: Edition) -> Command {
         .collect();
     resources.into_iter().fold(root, |root, resource| {
         let operations = OPERATIONS.iter().filter(|op| op.resource == resource);
-        let mut group = Command::new(resource).subcommand_required(true);
+        let mut group = Command::new(resource)
+            .about(table::about(resource))
+            .subcommand_required(true)
+            .arg_required_else_help(true);
         for operation in operations.clone() {
             group = group.subcommand(match operation.write && !edition.can_write() {
                 true => write_only(operation.action),
@@ -112,11 +137,12 @@ pub fn register(root: Command, edition: Edition) -> Command {
         if operations.clone().any(|operation| operation.body) {
             group = group.subcommand(
                 Command::new(VALIDATE)
-                    .about("Check request structure offline")
-                    .arg(Arg::new("action").required(true))
-                    .arg(Arg::new("ids").num_args(0..))
-                    .arg(flag("file").required(true))
-                    .args(["organization", "from", "to"].map(flag)),
+                    .about("Validate JSON structure offline; server checks referenced entities and nested configuration")
+                    .arg(operand("action", "The command the request is for, e.g. create").required(true))
+                    .arg(operand("ids", "The ids that command takes").num_args(0..))
+                    .arg(file())
+                    .arg(organization())
+                    .args(period()),
             );
         }
         root.subcommand(group)
@@ -124,24 +150,27 @@ pub fn register(root: Command, edition: Edition) -> Command {
 }
 
 fn command(operation: &Operation) -> Command {
-    let mut command = Command::new(operation.action);
+    let mut command = Command::new(operation.action).about(operation.about);
     if operation.has_id() {
-        command = command.arg(Arg::new("id").required(true));
+        command = command.arg(operand("id", "Id, as the lists show it").required(true));
     }
     if operation.has_child() {
-        command = command.arg(Arg::new("child").required(true));
+        command = command.arg(
+            operand("child", "Id of the override")
+                .required(true)
+                .value_name("OVERRIDE_ID"),
+        );
     }
     if operation.scope == Scope::Organization {
-        command = command.arg(flag("organization"));
+        command = command.arg(organization());
     }
     if operation.body {
-        let help = "JSON request file or - for stdin";
-        command = command.arg(flag("file").help(help).required(true));
+        command = command.arg(file());
     }
     match operation.action {
-        "timeline" => command.args(["from", "to"].map(flag)),
+        "timeline" => command.args(period()),
         "snooze" => command.arg(
-            flag("minutes")
+            flag("minutes", "Snooze duration in minutes; 0 clears the snooze")
                 .default_value("60")
                 .allow_negative_numbers(true)
                 .value_parser(clap::value_parser!(i64)),

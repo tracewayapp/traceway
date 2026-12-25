@@ -20,18 +20,25 @@ pub const CLOUD: &str = "https://cloud.tracewayapp.com";
 
 #[derive(clap::Args)]
 pub struct Login {
+    /// Do not attempt to open a browser during the device flow
     #[arg(long)]
     no_browser: bool,
+    /// Traceway base URL (default: existing or https://cloud.tracewayapp.com)
     #[arg(long)]
     url: Option<String>,
+    /// Email address for password login, implies --password (default: existing or interactive prompt)
     #[arg(long)]
     username: Option<String>,
+    /// Read password from stdin (implies --password)
     #[arg(long)]
     password_stdin: bool,
+    /// Authenticate with email + password instead of the browser device flow
     #[arg(long)]
     password: bool,
+    /// Authenticate with a personal access token
     #[arg(long)]
     token: Option<String>,
+    /// Read a personal access token from stdin
     #[arg(long)]
     token_stdin: bool,
 }

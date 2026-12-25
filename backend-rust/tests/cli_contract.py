@@ -64,6 +64,9 @@ def run(go, rust, args=()):
     found = [] if go[0] == rust[0] else [f"exit code {rust[0]}, it was {go[0]}: {go[2]} {rust[2]}"]
     found += output(go[1], rust[1], as_yaml="yaml" in args)
     errors = error(go[2]), error(rust[2])
+    # Go says nothing about a command line it cannot read. An explanation is no difference.
+    if go[0] == 2 and not go[2] and errors[1] in [(("usage_error", 2), []), ("Error", [])]:
+        return found
     return found + ([] if errors[0] == errors[1] else [f"stderr {rust[2]!r}, it was {go[2]!r}"])
 
 

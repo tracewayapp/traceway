@@ -12,24 +12,34 @@ const PATH: &str = "post-mortems";
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// List post-mortems, newest first
     List {
         #[command(flatten)]
         pagination: Pagination,
+        /// Match title, content and tags
         #[arg(long)]
         search: Option<String>,
+        /// Only post-mortems with this tag (repeatable, ANDed)
         #[arg(long, value_parser = lists::list)]
         tag: Vec<String>,
     },
+    /// Show one post-mortem with its markdown content
     Show {
+        /// Post-mortem id, from "post-mortems list"
         id: String,
     },
+    /// Create a post-mortem
     Create(Fields),
+    /// Update a post-mortem; only the flags you pass change
     Update {
+        /// Post-mortem id, from "post-mortems list"
         id: String,
         #[command(flatten)]
         fields: Fields,
-        #[arg(long, default_value = "")]
+        /// updatedAt of the version the edit is based on (from post-mortems show); a newer document fails with a conflict instead of being overwritten
+        #[arg(long, default_value = "", hide_default_value = true)]
         expected_updated_at: String,
+        /// Remove the incident link
         #[arg(long)]
         unlink_incident: bool,
     },
@@ -37,12 +47,16 @@ pub enum Command {
 
 #[derive(clap::Args)]
 pub struct Fields {
+    /// Post-mortem title
     #[arg(long)]
     title: Option<String>,
+    /// Markdown file with the whole body, or - for stdin
     #[arg(long)]
     content_file: Option<String>,
+    /// Tag (repeatable); an update replaces all tags
     #[arg(long, value_parser = lists::list)]
     tag: Vec<String>,
+    /// Incident id to link
     #[arg(long)]
     incident: Option<i64>,
 }

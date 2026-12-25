@@ -6,7 +6,8 @@ publish = false
 
 [dependencies]
 flate2 = "1"
-clap = {version = "4", features = ["derive"]}
+clap = {version = "4", features = ["derive", "string"]}
+clap_complete = "4"
 reqwest = {version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls"]}
 tempfile = "3"
 rpassword = "7"

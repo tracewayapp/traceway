@@ -7,20 +7,29 @@ use serde_json::json;
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// List on-call pages (default: open and acknowledged)
     List {
+        /// Status of the pages; active is open or acknowledged
         #[arg(long, default_value = "active", value_parser = ["active", "open", "acknowledged", "resolved"])]
         status: String,
         #[command(flatten)]
         pagination: Pagination,
     },
+    /// Show one page and its delivery log
     Show {
+        /// Page id, from "pages list"
         id: String,
     },
+    /// Acknowledge an open page so it stops escalating
     Ack {
+        /// Page id, from "pages list"
         id: String,
     },
+    /// Resolve a page
     Resolve {
+        /// Page id, from "pages list"
         id: String,
+        /// Also archive the issue the page was opened for
         #[arg(long)]
         archive_issue: bool,
     },

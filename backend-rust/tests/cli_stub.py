@@ -311,7 +311,7 @@ class Stub(unittest.TestCase):
         # The read edition has no such command.
         out, _ = self.sre({}, lambda cli, home, env: [self.command(cli, home, env, *args) for args in ([], ["status"], ["--help"])],
                           ("GO_CLI", "CLI"))
-        self.assertEqual([o["run"] for o in out], [[2, "", ""]] * 3)
+        self.assertEqual([[*o["run"][:2], contract.error(o["run"][2])] for o in out], [[2, "", (("usage_error", 2), [])]] * 3)
 
     def test_sre_tools(self):
         def play(cli, home, env):

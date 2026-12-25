@@ -24,19 +24,87 @@ const POLL: Duration = Duration::from_secs(3);
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// Submit a setup plan for approval and write the resulting tokens into env files
+    ///
+    /// The plan is proposed as a draft: nothing is created until a logged-in user
+    /// approves it in the Traceway dashboard (the /setup?mode=add page, or step 2
+    /// of registration). This command waits for that decision, then writes each
+    /// project's token into the env file named by the plan. Token values are
+    /// never printed.
+    ///
+    /// Plan file format (JSON):
+    ///
+    ///   {
+    ///     "url": "https://cloud.tracewayapp.com",
+    ///     "projects": [
+    ///       {"name": "Product Backend", "framework": "opentelemetry",
+    ///        "envFile": "backend/.env", "envVar": "TRACEWAY_TOKEN"},
+    ///       {"name": "Product Web", "framework": "svelte",
+    ///        "envFile": "web/.env", "envVar": "PUBLIC_TRACEWAY_TOKEN",
+    ///        "uploadTokenEnvFile": "web/.env.sourcemaps",
+    ///        "deployment": {"platform": "Vercel", "instructions": "vercel env add ... <token>"}},
+    ///       {"name": "Product iOS", "framework": "ios",
+    ///        "envFile": "ios/Traceway.xcconfig", "envVar": "TRACEWAY_TOKEN"}
+    ///     ]
+    ///   }
+    ///
+    /// envVar gets the project token. On a server other than Traceway Cloud the same
+    /// file also gets the server URL, under urlEnvVar (default: envVar with TOKEN
+    /// replaced by URL, so PUBLIC_TRACEWAY_TOKEN gets PUBLIC_TRACEWAY_URL). On Cloud the
+    /// SDKs need no URL: none is added, and a URL variable already in the file is
+    /// reset to https://cloud.tracewayapp.com. The URL written is the one the server
+    /// reports for itself, or the URL this command reached it at when the server
+    /// names the same host with another scheme or path. A .properties file (Android
+    /// local.properties) also takes dotted keys such as traceway.token, and an
+    /// .xcconfig file stores "//" as "/$()/" so Xcode does not read the rest of the
+    /// line as a comment. Missing directories are created.
+    ///
+    /// Projects whose release builds upload artifacts (browser source maps, Flutter
+    /// symbols, Android mappings, iOS dSYMs) get an upload token. It is written only
+    /// when the plan names uploadTokenEnvFile or uploadTokenEnvVar (default
+    /// TRACEWAY_SOURCEMAP_TOKEN for browsers, TRACEWAY_UPLOAD_TOKEN otherwise; a public
+    /// prefix such as VITE_ is refused), together with TRACEWAY_URL off Cloud (on
+    /// Cloud a TRACEWAY_URL already in that file is reset to Cloud); otherwise it
+    /// stays on the project's Connection page.
+    ///
+    /// envFormat "connectionString" (deprecated, from 1.x plans) writes a connection
+    /// string instead of the token: envVar is set to <token>@<server>/api/report, on
+    /// Cloud too, and no URL variable is written. An app that stays on
+    /// @tracewayapp/react-native 1.x or 2.0 needs it; 2.1.0 starts from the token like
+    /// every other SDK. An existing value is left alone only when it is exactly that
+    /// string.
+    ///
+    /// Relative paths resolve against the plan file's directory. A deployment block
+    /// marks a credential that must live in the hosting platform instead; its exact
+    /// command (with the secret value) is shown on the dashboard's /setup?mode=add
+    /// page after approval. The setup token is short-lived; pass it via --token-stdin
+    /// or the TRACEWAY_SETUP_TOKEN env var rather than --token to keep it out of
+    /// shell history. Re-running is safe: a pending draft is replaced and approved
+    /// projects are matched by name instead of duplicated.
+    ///
+    /// A mobile app (Flutter, React Native, Android, iOS) whose written server URL is
+    /// localhost or plain http:// gets a note on stderr: emulators and phones reach
+    /// the computer by another address, and both platforms block cleartext http by
+    /// default.
+    #[command(verbatim_doc_comment)]
     Apply(Apply),
 }
 
 #[derive(clap::Args)]
 pub struct Apply {
+    /// Path to the setup plan JSON file (required)
     #[arg(long)]
     plan: String,
-    #[arg(long, default_value = "")]
+    /// Traceway base URL (default: the plan file's "url")
+    #[arg(long, default_value = "", hide_default_value = true)]
     url: String,
+    /// Setup token (tws_...); prefer --token-stdin or TRACEWAY_SETUP_TOKEN
     #[arg(long, conflicts_with = "token_stdin")]
     token: Option<String>,
+    /// Read the setup token from stdin
     #[arg(long)]
     token_stdin: bool,
+    /// How long to wait for the user to approve the plan
     #[arg(long, default_value = "30m")]
     wait_timeout: String,
 }

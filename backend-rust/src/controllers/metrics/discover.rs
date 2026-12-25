@@ -10,16 +10,15 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{registry, validate};
-use crate::histograms;
 use crate::{
     app::App,
-    db::telemetry,
     error::{Result, err},
     middleware::{auth::Identity, extract::Query},
     models::project::Project,
     monitoring,
-    time::{date, stamp},
+    repositories::{telemetry::metric_names, transactional::metric_registry},
+    services::metric_query::validate,
+    time::date,
 };
 
 /// Projects of an organization that are looked into.
@@ -39,80 +38,6 @@ fn range(query: &Query) -> Result<Range> {
     let to = date(query.text("to")).unwrap_or(to);
     validate(from, to)?;
     Ok((from, to))
-}
-
-/// The tags of the metrics a store has, by the name of the metric.
-type Tags = BTreeMap<String, BTreeSet<String>>;
-
-fn stored(
-    db: &telemetry::Connection,
-    project: &str,
-    table: &str,
-    tags: &str,
-    (from, to): Range,
-) -> Result<Tags> {
-    let within = "WHERE project_id=? AND recorded_at BETWEEN ? AND ?";
-    let sql = if cfg!(feature = "pgch") {
-        format!(
-            "SELECT name,groupUniqArrayArray(mapKeys({tags})) FROM {table} {within} GROUP BY name"
-        )
-    } else {
-        format!("SELECT DISTINCT name,{tags} FROM {table} {within}")
-    };
-    let args = [project.to_owned(), stamp(from), stamp(to)];
-    let mut found = Tags::new();
-    telemetry::collect(db, &sql, args, |row| {
-        let keys = match row.get(1)? {
-            Value::Object(tags) => tags.into_iter().map(|(key, _)| key).collect(),
-            keys => serde_json::from_value(keys).unwrap_or_else(|_| Vec::new()),
-        };
-        found.entry(row.get(0)?).or_default().extend(keys);
-        Ok(())
-    })?;
-    Ok(found)
-}
-
-fn points(db: &telemetry::Connection, project: &str, range: Range) -> Result<Tags> {
-    stored(db, project, "metric_points", "tags", range)
-}
-
-fn distributions(db: &telemetry::Connection, project: &str, (from, to): Range) -> Result<Tags> {
-    let (table, from) = histograms::discovery(from);
-    stored(db, project, table, &histograms::DIMENSIONS, (from, to))
-}
-
-/// The values of a tag, in one metric or in all.
-fn values(
-    db: &telemetry::Connection,
-    project: &str,
-    metric: Option<&str>,
-    tag: &str,
-    (from, to): Range,
-) -> Result<BTreeSet<String>> {
-    let (table, start) = histograms::discovery(from);
-    let mut values = BTreeSet::new();
-    for (table, tags, from) in [
-        ("metric_points", "tags", from),
-        (table, histograms::DIMENSIONS.as_str(), start),
-    ] {
-        let mut args = vec![
-            format!("$.{}", json!(tag)),
-            project.to_owned(),
-            stamp(from),
-            stamp(to),
-        ];
-        args.extend(metric.map(str::to_owned));
-        let of_metric = metric.map_or("", |_| " AND name=?");
-        let sql = format!(
-            "SELECT DISTINCT {} FROM (SELECT {tags} AS found FROM {table}
-                WHERE project_id=? AND recorded_at BETWEEN ? AND ?{of_metric}) AS metrics",
-            telemetry::json_string("found")
-        );
-        let stored =
-            telemetry::collect(db, &sql, args, |row| Ok(row.get::<_, Option<String>>(0)?))?;
-        values.extend(stored.into_iter().flatten().filter(|v| !v.is_empty()));
-    }
-    Ok(values)
 }
 
 #[derive(Serialize)]
@@ -137,11 +62,11 @@ pub(super) fn metrics(
     query: Query,
 ) -> Result<Json<Metrics>> {
     let range = range(&query)?;
-    let mut registry = registry(&app, &project.id)?;
+    let mut registry = metric_registry::list(&*app.read()?, &project.id)?;
     let db = app.view(None)?;
     let _discovering = monitoring::span("discover metrics");
-    let points = points(&db, &project.id, range)?;
-    let distributions = distributions(&db, &project.id, range)?;
+    let points = metric_names::points(&db, &project.id, range)?;
+    let distributions = metric_names::distributions(&db, &project.id, range)?;
     let points = points.into_iter().map(|(name, keys)| (name, (keys, "")));
     let mut metrics: BTreeMap<_, _> = points.collect();
     // What is stored as a distribution is read as one.
@@ -171,7 +96,7 @@ pub(super) fn instances(
     let range = range(&query)?;
     let db = app.view(None)?;
     let _discovering = monitoring::span("discover instances");
-    let instances = values(&db, &project.id, None, "server_name", range)?;
+    let instances = metric_names::values(&db, &project.id, None, "server_name", range)?;
     Ok(Json(json!({"instances": instances})))
 }
 
@@ -186,7 +111,7 @@ pub(super) fn tags(
     }
     let db = app.view(None)?;
     let _discovering = monitoring::span(&format!("discover tag values: {name}.{key}"));
-    let values = values(&db, &project.id, Some(name), key, last_week())?;
+    let values = metric_names::values(&db, &project.id, Some(name), key, last_week())?;
     Ok(Json(json!({"values": values})))
 }
 
@@ -238,9 +163,9 @@ pub(super) fn organization(
     for project in projects {
         let _discovering = monitoring::span(&format!("discover metrics: project {project}"));
         for (found, kind, metric_type) in [
-            (points(&db, &project, range), "", None),
+            (metric_names::points(&db, &project, range), "", None),
             (
-                distributions(&db, &project, range),
+                metric_names::distributions(&db, &project, range),
                 "distribution ",
                 Some("histogram"),
             ),
@@ -248,7 +173,7 @@ pub(super) fn organization(
             let found = found.unwrap_or_else(|e| {
                 let context = format!("failed to discover {kind}metrics for project {project}");
                 monitoring::capture_error(&context, &e);
-                Tags::new()
+                metric_names::Tags::new()
             });
             for (name, keys) in found {
                 let metric = metrics.entry(name.clone()).or_default();

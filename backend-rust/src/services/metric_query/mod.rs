@@ -1,29 +1,31 @@
 //! What charts ask for: series of metric points, of distributions and of query expressions.
 
+mod distributions;
+mod points;
+
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
     time::{Duration, Instant},
 };
 
-use axum::{Json, extract::State, http::StatusCode};
-use chrono::{DateTime, Utc};
+use axum::http::StatusCode;
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{check_filters, distributions, points, registry, validate};
 use crate::{
     app::App,
     client_metrics,
     db::telemetry,
     error::{Error, Result, err, invalid, validation},
-    middleware::extract::{self, Body},
-    models::project::Project,
-    monitoring, query,
+    middleware::extract,
+    models::metric::{Aggregation, Point, Registry},
+    monitoring,
+    query::{self, MAX_GROUPS},
+    repositories::transactional::metric_registry,
 };
 
-/// Series a query answers with.
-pub const MAX_GROUPS: usize = 200;
+const MAX_FILTERS: usize = 20;
 const MAX_QUERIES: usize = 50;
 const MAX_POINTS: i64 = 2000;
 /// The longest interval of a chart in minutes, a leap year.
@@ -32,7 +34,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Request {
+pub struct Request {
     queries: Vec<Source>,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -45,7 +47,7 @@ pub(super) struct Request {
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub(super) struct Source {
+pub struct Source {
     /// The language of `query`. A source without one names a metric.
     r#type: String,
     query: String,
@@ -56,19 +58,6 @@ pub(super) struct Source {
     pub group_by: String,
     #[serde(deserialize_with = "crate::json::or_default")]
     pub tag_filters: HashMap<String, String>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Aggregation {
-    Avg,
-    Min,
-    Max,
-    Sum,
-    Count,
-    Last,
-    Rate,
-    Percentile,
-    GoodRatio,
 }
 
 const AGGREGATIONS: [(&str, Aggregation); 13] = [
@@ -149,7 +138,7 @@ impl Request {
 }
 
 /// What all sources of a request are read with.
-pub(super) struct Reader<'a> {
+pub struct Reader<'a> {
     pub db: &'a telemetry::Connection,
     pub project: &'a str,
     pub from: DateTime<Utc>,
@@ -180,28 +169,14 @@ fn too_slow() -> Error {
 }
 
 #[derive(Serialize)]
-pub(super) struct Point {
-    pub timestamp: DateTime<Utc>,
-    pub value: f64,
-}
-
-#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Series {
+pub struct Series {
     pub name: String,
     pub unit: String,
     pub series: BTreeMap<String, Vec<Point>>,
     /// Whether there are more than `MAX_GROUPS` of them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated_groups: bool,
-}
-
-pub(super) fn read(
-    State(app): State<Arc<App>>,
-    project: Project,
-    Body(request): Body<Request>,
-) -> Result<Json<Value>> {
-    answer(&app, &project.id, &request, false).map(Json)
 }
 
 /// Answers a request for the server itself. A shared dashboard is `hidden`: whoever looks at it is
@@ -219,7 +194,26 @@ pub fn execute(app: &App, project: &str, request: &[u8], hidden: bool) -> Result
     })
 }
 
-fn answer(app: &App, project: &str, request: &Request, hidden: bool) -> Result<Value> {
+/// Refuses a range that is reversed or longer than two years.
+pub fn validate(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
+    if to < from {
+        return Err(validation("to must not be before from"));
+    }
+    if to - from > TimeDelta::days(731) {
+        return Err(validation("the time range must be at most 731 days"));
+    }
+    Ok(())
+}
+
+pub fn check_filters(count: usize) -> Result<()> {
+    if count > MAX_FILTERS {
+        let message = format!("a maximum of {MAX_FILTERS} tag filters can be applied per query");
+        return Err(validation(&message));
+    }
+    Ok(())
+}
+
+pub fn answer(app: &App, project: &str, request: &Request, hidden: bool) -> Result<Value> {
     let deadline = Instant::now() + TIMEOUT;
     if request.queries.is_empty() {
         return Err(invalid());
@@ -230,7 +224,7 @@ fn answer(app: &App, project: &str, request: &Request, hidden: bool) -> Result<V
     }
     validate(request.from, request.to)?;
     let interval = request.interval()?;
-    let registry = registry(app, project)?;
+    let registry = metric_registry::list(&*app.read()?, project)?;
     let sources = Sources {
         registry: &registry,
         client: reads_unregistered(app, project, request, &registry)?,
@@ -256,7 +250,7 @@ fn reads_unregistered(
     app: &App,
     project: &str,
     request: &Request,
-    registry: &BTreeMap<String, (String, String)>,
+    registry: &Registry,
 ) -> Result<bool> {
     let outdated = |source: &Source| {
         let registered = registry.get(&source.name);
@@ -273,7 +267,7 @@ fn reads_unregistered(
 
 struct Sources<'a> {
     reader: Reader<'a>,
-    registry: &'a BTreeMap<String, (String, String)>,
+    registry: &'a Registry,
     client: bool,
     hidden: bool,
 }

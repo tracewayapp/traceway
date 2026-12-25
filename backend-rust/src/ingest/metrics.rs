@@ -20,7 +20,8 @@ use crate::{
     app::App,
     db::telemetry::{Inserter, params},
     error::Result,
-    histograms::{Batch, Cache, Histogram, Sample},
+    histograms::{Batch, Cache, Sample},
+    models::histogram::Histogram,
     unwind::Lock,
 };
 

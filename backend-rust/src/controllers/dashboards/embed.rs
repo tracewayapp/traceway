@@ -27,13 +27,13 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::metrics,
     error::{Result, err, internal, validation},
     middleware::{
         endpoint::{Role, allow, public},
         extract::{QueryPairs, Raw, bearer},
     },
     models::project::Project,
+    services::metric_query,
 };
 
 const AUDIENCE: &str = "traceway-dashboard-embed";
@@ -212,7 +212,7 @@ impl Options {
                 ));
             }
         };
-        metrics::validate(range.0, range.1)?;
+        metric_query::validate(range.0, range.1)?;
         Ok(range)
     }
 
@@ -395,7 +395,7 @@ fn widget(
         "wholeRange": whole_range,
     });
     let project = claims.project_id.to_string();
-    metrics::execute(&app, &project, request.to_string().as_bytes(), true).map(Json)
+    metric_query::execute(&app, &project, request.to_string().as_bytes(), true).map(Json)
 }
 
 /// What the dashboard page would ask for to draw the widget, and whether as one value for the

@@ -31,20 +31,20 @@ use serde_json::{Value, json};
 use crate::{
     app::App,
     error::{Result, err},
+    models::metric::Registry,
     time::stamp,
 };
 
 pub use loki::validate_widget as validate_logql_widget;
 pub use slo::{slo, validate_slo};
 pub use widget::{
-    Widget, traceql_metrics, traceql_widget, validate_traceql_widget, validate_widget, widget,
+    MAX_GROUPS, Widget, traceql_metrics, traceql_widget, validate_traceql_widget, validate_widget,
+    widget,
 };
 
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 const TIMED_OUT: &str = "the query timed out after 30s; shorten the range or add label matchers";
 
-/// The type and the unit of each registered metric, by its name.
-type Registry = BTreeMap<String, (String, String)>;
 /// What a dashboard adds to every query it shows: tags and the values they must have.
 pub type TagFilters = HashMap<String, String>;
 type Labels = BTreeMap<String, String>;

@@ -34,11 +34,11 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::metrics,
     error::{Error, Result, err, internal},
     models::project::Project,
     monitoring,
     query::TagFilters,
+    repositories::transactional::metric_registry,
 };
 
 const MAX_RANGE: i64 = 731 * 86_400_000;
@@ -381,7 +381,7 @@ fn run(
         Some(d) => Duration::from_nanos(d as u64).min(TIMEOUT),
     };
     let deadline = Instant::now() + timeout;
-    let registry = metrics::registry(app, &project.id)?;
+    let registry = metric_registry::list(&*app.read()?, &project.id)?;
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Err(err(503, TIMED_OUT));

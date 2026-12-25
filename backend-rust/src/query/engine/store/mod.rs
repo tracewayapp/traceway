@@ -19,8 +19,9 @@ use names::matches_metric;
 use crate::{
     db::telemetry::{Connection, params},
     error::{Error, Result, validation},
-    histograms::Histogram,
+    models::histogram::Histogram,
     query::{Labels, Registry, timestamp},
+    repositories::telemetry::metric_histograms,
     time::date,
 };
 
@@ -105,7 +106,7 @@ impl<'a> Store<'a> {
         };
         // Distributions are stored by the minute they start in.
         let before = date(&timestamp(from - 60_000)?)?;
-        let (histograms_table, histograms_from) = crate::histograms::discovery(before);
+        let (histograms_table, histograms_from) = metric_histograms::discovery(before);
         let names = |table, from| metric_names(db, table, project, (from, to));
         let counters = registry.iter().filter(|(_, (kind, _))| kind == "counter");
         Ok(Self {

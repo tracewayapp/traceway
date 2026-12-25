@@ -2,6 +2,7 @@
 
 pub mod dashboard;
 pub mod issue;
+pub mod name;
 pub mod page;
 pub mod project;
 pub mod saved_filter;

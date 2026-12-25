@@ -18,6 +18,7 @@ use crate::controllers::{
 use crate::{
     Connection,
     app::App,
+    db::dialect::SKIP_LOCKED,
     error::{Result, validation},
     ext,
     json::object,
@@ -244,15 +245,10 @@ fn escalate(app: &App, id: i64) -> Result<bool> {
     #[cfg(feature = "pgch")]
     tx.query_row("SELECT pg_advisory_xact_lock(824737002)", [], |_| Ok(()))?;
     let at = Utc::now();
-    let lock = if cfg!(feature = "pgch") {
-        " FOR UPDATE SKIP LOCKED"
-    } else {
-        ""
-    };
     let page = tx
         .query_row(
             &format!(
-                "SELECT * FROM pages WHERE id=? AND status='open' AND next_escalation_at<=?{lock}"
+                "SELECT * FROM pages WHERE id=? AND status='open' AND next_escalation_at<=?{SKIP_LOCKED}"
             ),
             params![id, stamp(at)],
             Page::read,

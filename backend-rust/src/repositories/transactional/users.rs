@@ -125,7 +125,7 @@ pub fn request_reset(db: &Connection, email: &str, new: &Reset, since: &str) -> 
             time_column(new.expires_at),
             time_column(new.requested_at),
             email,
-            since
+            time_column(since)
         ],
     )?;
     Ok(requested > 0)

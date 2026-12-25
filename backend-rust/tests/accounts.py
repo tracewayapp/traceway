@@ -1,3 +1,4 @@
+import queue
 import re
 import unittest
 import channels
@@ -32,6 +33,15 @@ class Accounts(unittest.TestCase):
         c.call("POST",link,password,status=400)
         c.call("POST","login",REGISTRATION,status=401)
         self.assertTrue(c.call("POST","login",dict(request,**password))["token"])
+
+    def test_one_reset_an_hour(self):
+        request = dict(email=REGISTRATION["email"])
+        self.c.call("POST","forgot-password",request)
+        link = "password-reset/"+self.link("reset-password")
+        self.c.call("POST","forgot-password",request)
+        with self.assertRaises(queue.Empty):
+            self.mail.messages.get(timeout=1)
+        self.assertTrue(self.c.call("GET",link)["valid"],"the first link is still good")
 
     def test_membership(self):
         c = self.c

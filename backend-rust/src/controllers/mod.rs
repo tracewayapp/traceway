@@ -26,6 +26,7 @@ pub mod notification_channels;
 pub mod notification_history;
 pub mod notification_rules;
 pub mod oauth;
+pub mod opamp;
 pub mod organizations;
 pub mod otel;
 pub mod overview;
@@ -39,6 +40,7 @@ pub mod projects;
 pub mod public_status;
 pub mod runners;
 pub mod schedules;
+pub mod sdk_config;
 pub mod sessions;
 pub mod setup;
 pub mod slow_endpoints;
@@ -71,7 +73,7 @@ use crate::{
     middleware::{
         body, extract::ClientIp, method::wrong_method, observe, security_headers::security_headers,
     },
-    query, sdk,
+    query,
     services::mcp,
     slo,
 };
@@ -121,7 +123,8 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(post_mortems::routes())
         .merge(profiles::routes())
         .merge(query::routes())
-        .merge(sdk::routes())
+        .merge(sdk_config::routes())
+        .merge(opamp::routes())
         .merge(sessions::routes())
         .merge(slo::routes())
         .merge(spans::routes())

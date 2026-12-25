@@ -1,29 +1,24 @@
 //! What one client gets: the rules and captures that match its attributes, put together.
 
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
-use axum::{Json, extract::State};
 use chrono::SecondsFormat;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json, value::RawValue};
 use uuid::Uuid;
 
 use super::{
-    captures::Capture,
-    check,
     conditions::Conditions,
     heartbeat,
-    rules::Rule,
     settings::{ClientCapture, ClientSettings, Settings, overlay},
 };
 use crate::{
     Connection,
-    app::App,
-    error::{Result, internal, validation},
-    ext::{self, Permission},
+    error::{Result, internal},
+    ext::Permission,
     json::canonical,
-    middleware::{auth, extract::Body},
-    models::project::Project,
+    middleware::auth,
+    repositories::transactional::sdk_config,
     time::date,
 };
 
@@ -56,7 +51,10 @@ pub fn evaluate(
 ) -> Result<Evaluation> {
     let mut matched_rules = vec![];
     let mut merged = json!({"schemaVersion": 1});
-    for rule in Rule::of(db, project)?.into_iter().filter(|r| r.enabled) {
+    for rule in sdk_config::rules(db, project)?
+        .into_iter()
+        .filter(|r| r.enabled)
+    {
         let meant = stored::<Conditions>(&rule.conditions).is_some_and(|conditions| {
             conditions.match_client(attributes, instance, &format!("rule:{}", rule.id))
         });
@@ -70,7 +68,10 @@ pub fn evaluate(
     }
     let merged = serde_json::from_value(merged).map_err(internal)?;
     let mut settings = ClientSettings::new(merged, allowed);
-    for capture in Capture::of(db, project)?.into_iter().filter(|c| c.active) {
+    for capture in sdk_config::captures(db, project)?
+        .into_iter()
+        .filter(|c| c.active)
+    {
         let meant = stored::<Conditions>(&capture.conditions)
             .is_some_and(|conditions| conditions.match_client(attributes, instance, &capture.id));
         if let Some(actions) = stored(&capture.actions).filter(|_| meant) {
@@ -101,35 +102,4 @@ pub fn evaluate(
 /// then go without the rule rather than with a part of it.
 fn stored<T: DeserializeOwned>(document: &Value) -> Option<T> {
     T::deserialize(document).ok()
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Preview {
-    attributes: HashMap<String, String>,
-    instance_uid: String,
-}
-
-/// The document a client with these attributes would get.
-pub fn preview(
-    State(app): State<Arc<App>>,
-    project: Project,
-    Body(input): Body<Preview>,
-) -> Result<Json<Evaluation>> {
-    let instance = match input.instance_uid.as_str() {
-        "" => Uuid::nil(),
-        uid => Uuid::parse_str(uid).map_err(|_| validation("instanceUid must be a UUID"))?,
-    };
-    let mut attributes = input.attributes;
-    attributes.retain(|_, value| !value.is_empty());
-    if !input.instance_uid.is_empty() {
-        attributes
-            .entry("service.instance.id".into())
-            .or_insert(input.instance_uid);
-    }
-    // Asked before the database is taken, which an extension may need to answer.
-    let allowed = ext::permission(Some(project.org));
-    let db = app.read()?;
-    check(&db, &project.id)?;
-    evaluate(&db, &project.id, &attributes, &instance, allowed).map(Json)
 }

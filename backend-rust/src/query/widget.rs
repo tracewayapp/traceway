@@ -20,7 +20,6 @@ use super::{
     variables::parse_dashboard,
 };
 use crate::{
-    controllers::metrics::MAX_GROUPS,
     db::telemetry::Connection,
     error::{Error, Result, err, internal, validation},
     monitoring,
@@ -28,6 +27,8 @@ use crate::{
     time::display_date,
 };
 
+/// Series a query answers with.
+pub const MAX_GROUPS: usize = 200;
 const MINUTE: i64 = 60_000;
 
 /// What a widget shows of its query. The times are in milliseconds.

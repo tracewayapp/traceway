@@ -8,7 +8,7 @@ use std::{
 };
 
 use super::{HOUR, days, every};
-use crate::{app::App, monitoring, profiles, storage};
+use crate::{app::App, controllers::profiles, monitoring, storage};
 
 /// A directory below `STORAGE_PATH`, and the variable for how long its files are kept.
 struct Kind {

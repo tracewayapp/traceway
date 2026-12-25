@@ -20,11 +20,11 @@ use super::{
     variables::parse_dashboard,
 };
 use crate::{
+    controllers::metrics::MAX_GROUPS,
+    db::telemetry::Connection,
     error::{Error, Result, err, internal, validation},
-    metrics::MAX_GROUPS,
     monitoring,
     query::TagFilters,
-    telemetry::Connection,
     time::display_date,
 };
 

@@ -6,10 +6,11 @@ use promql_parser::label::Matcher;
 
 use super::{MAX_METADATA_SERIES, MAX_SERIES, Store, fits, marks, too_many_samples};
 use crate::{
+    db::telemetry::params_from_iter,
     error::{Result, internal},
-    metrics::histogram::{self, Histogram},
+    histograms,
+    histograms::Histogram,
     query::{Labels, timestamp},
-    telemetry::params_from_iter,
     time::{date, stamp},
 };
 
@@ -23,13 +24,13 @@ impl Store<'_> {
         matchers: &[Matcher],
     ) -> Result<BTreeSet<Labels>> {
         let from = date(&timestamp(self.reading.from)?)?;
-        let (table, from) = histogram::discovery(from);
+        let (table, from) = histograms::discovery(from);
         let mut args = vec![self.project.to_owned()];
         args.extend(metrics.iter().map(|metric| (*metric).to_owned()));
         args.extend([stamp(from), timestamp(self.reading.to)?]);
         let mut statement = self.db.prepare(&format!(
             "SELECT DISTINCT name,{} FROM {table} WHERE project_id=? AND name IN ({}) AND recorded_at BETWEEN ? AND ? LIMIT {}",
-            *histogram::DIMENSIONS,
+            *histograms::DIMENSIONS,
             marks(metrics),
             MAX_METADATA_SERIES + 1
         ))?;
@@ -60,7 +61,7 @@ impl Store<'_> {
         let (after, until) = (self.reading.from, self.reading.to);
         let from = date(&timestamp(after - step * 1000)?)?;
         let to = date(&timestamp(until)?)?;
-        let (groups, truncated) = histogram::groups(
+        let (groups, truncated) = histograms::groups(
             self.db,
             self.project,
             metric,
@@ -82,7 +83,7 @@ impl Store<'_> {
             let mut points = vec![];
             let mut total = Histogram::default();
             for (at, increment) in
-                histogram::spread(increments, step, from.timestamp(), to.timestamp())
+                histograms::spread(increments, step, from.timestamp(), to.timestamp())
             {
                 total.merge(increment);
                 self.spend(total.buckets.len().max(1))?;

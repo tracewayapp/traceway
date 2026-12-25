@@ -12,10 +12,10 @@ use super::{
     settings::{Step, check_steps, is_trigger_id},
 };
 use crate::{
+    db::telemetry,
     error::{Result, internal},
     ingest,
     json::canonical,
-    telemetry,
 };
 
 type Fields = BTreeMap<String, String>;

@@ -22,11 +22,12 @@ use super::{
 use crate::{
     app::App,
     client_logs, client_metrics,
+    controllers::{issues, sessions},
+    db::telemetry::{self, Inserter, Inserts},
     error::Result,
-    ext, issues,
-    monitor::Events,
-    monitoring, sdk, sessions, symbols,
-    telemetry::{self, Inserter, Inserts},
+    ext, monitoring,
+    notifications::Events,
+    sdk, symbols,
 };
 
 type Fields = std::collections::BTreeMap<String, String>;

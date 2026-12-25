@@ -1,12 +1,15 @@
 //! What applications upload: OpenTelemetry, and what the Traceway SDKs send besides.
 
+pub mod ai;
 mod attributes;
+pub mod exceptions;
 mod logs;
 mod metrics;
+pub mod native;
 pub mod otlp;
-mod receive;
 mod registry;
 pub mod schema;
+pub mod spans;
 
 use std::{
     borrow::Cow,
@@ -23,19 +26,22 @@ use serde_json::Map;
 
 use crate::{
     app::App,
-    auth, client_logs, compression,
+    client_logs, compression,
+    controllers::profiles,
     error::{Error, Result, err},
-    ext, monitoring, native, profiles, spans,
+    ext,
+    middleware::auth,
+    monitoring,
     unwind::Lock,
 };
 
+pub use crate::controllers::otel::{Received, Signal, authorized, routes};
 pub use attributes::{
     attrs, float_text, json_object, otel_id, otel_time, received_at, stored_attrs, string_attr,
     text, typed_attrs,
 };
 #[cfg(feature = "duckdb")]
 pub use logs::Writers;
-pub use receive::{Received, Signal, authorized, routes};
 pub use registry::{Names, Registry};
 
 /// The project a telemetry token belongs to.
@@ -50,7 +56,7 @@ pub struct Project {
 }
 
 /// `asked` is when the upload began to wait for its turn here.
-fn authorize(app: &App, token: &str, asked: Instant) -> Result<Project> {
+pub fn authorize(app: &App, token: &str, asked: Instant) -> Result<Project> {
     if token.is_empty() {
         return Err(err(401, ""));
     }
@@ -90,12 +96,12 @@ fn retryable(error: Error) -> Error {
     }
 }
 
-fn import(app: &App, upload: &Received) -> Result<Response> {
+pub fn import(app: &App, upload: &Received) -> Result<Response> {
     let _ingesting = monitoring::ingesting();
     let project = &upload.project;
     let Some(data) = decompress(app, upload)? else {
         return match upload.signal {
-            Signal::Report => Ok(receive::discarded(project)),
+            Signal::Report => Ok(crate::controllers::otel::discarded(project)),
             _ => Err(err(413, "request body exceeds the size limit")),
         };
     };

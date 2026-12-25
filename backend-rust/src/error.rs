@@ -9,7 +9,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use crate::{auth, monitoring::Exception};
+use crate::{middleware::auth, monitoring::Exception};
 
 pub type Result<T = Value, E = Error> = std::result::Result<T, E>;
 
@@ -165,9 +165,9 @@ impl From<rusqlite::Error> for Error {
                 "database table is locked",
                 "sqlite_busy",
                 #[cfg(feature = "pgch")]
-                crate::remote::TRANSIENT,
+                crate::db::remote::TRANSIENT,
                 #[cfg(feature = "pgch")]
-                crate::remote::UNAVAILABLE,
+                crate::db::remote::UNAVAILABLE,
                 #[cfg(feature = "pgch")]
                 "lock timeout",
             ],

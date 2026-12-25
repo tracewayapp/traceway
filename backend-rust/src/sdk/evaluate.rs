@@ -18,13 +18,12 @@ use super::{
 };
 use crate::{
     Connection,
-    account::Project,
     app::App,
-    auth,
+    controllers::account::Project,
     error::{Result, internal, validation},
     ext::{self, Permission},
-    http::extract::Body,
     json::canonical,
+    middleware::{auth, extract::Body},
     time::date,
 };
 

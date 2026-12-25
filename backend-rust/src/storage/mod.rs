@@ -1,6 +1,7 @@
 //! Files too large for a database: replays, source maps, profiles, screenshots. They are kept on the
 //! server's disk, or in a bucket that every server of the instance shares.
 
+pub mod aws;
 mod s3;
 
 use std::{
@@ -14,7 +15,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::environment;
+use crate::config;
 
 static REMOTE: OnceLock<s3::Store> = OnceLock::new();
 
@@ -22,7 +23,7 @@ static REMOTE: OnceLock<s3::Store> = OnceLock::new();
 const TIMEOUT: Duration = Duration::from_secs(300);
 
 pub fn init() -> Result<()> {
-    match environment::text("STORAGE_TYPE").as_deref() {
+    match config::text("STORAGE_TYPE").as_deref() {
         None | Some("local") => fs::create_dir_all(root())?,
         Some("s3") => {
             let store = s3::Store::from_environment()?;
@@ -34,7 +35,7 @@ pub fn init() -> Result<()> {
 }
 
 fn root() -> PathBuf {
-    environment::text("STORAGE_PATH")
+    config::text("STORAGE_PATH")
         .unwrap_or_else(|| "storage".into())
         .into()
 }

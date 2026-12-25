@@ -7,8 +7,8 @@ use std::{
 
 use crate::{
     app::App,
+    db::telemetry::{Connection, params_from_iter},
     monitoring::metrics::{gauge, gauge_of},
-    telemetry::{Connection, params_from_iter},
 };
 
 const TABLES: [&str; 14] = [

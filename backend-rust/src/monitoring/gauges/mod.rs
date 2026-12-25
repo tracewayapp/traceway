@@ -18,7 +18,7 @@ use super::{
     pool::MAIN_POOL,
     runtime,
 };
-use crate::{app::App, overview, symbols, unwind};
+use crate::{app::App, controllers::overview, symbols, unwind};
 
 const INTERVAL: Duration = Duration::from_secs(10);
 
@@ -295,7 +295,7 @@ impl Gauges {
         let views = app.views.stats();
         self.pool(PoolUse {
             name: "telemetry",
-            max: 1 + crate::views::READERS as u64,
+            max: 1 + crate::db::views::READERS as u64,
             open: 1 + views.open as u64,
             in_use: writer.0 + views.in_use as u64,
             waits: writer.1 + views.waits,
@@ -305,7 +305,7 @@ impl Gauges {
 
     #[cfg(feature = "pgch")]
     fn pools(&mut self, app: &App) {
-        use crate::remote::{LOOKUPS, Lease, READERS};
+        use crate::db::remote::{LOOKUPS, Lease, READERS};
 
         gauge("traceway.ch.pool.in_use", Lease::in_use() as f64);
         let (in_use, waits, wait_ms) = MAIN_POOL.stats(&app.main);

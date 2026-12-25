@@ -17,9 +17,9 @@ use super::{
     variables::parse_dashboard,
 };
 use crate::{
+    db::telemetry::{Connection, params},
     error::{Result, internal, validation},
     query::TagFilters,
-    telemetry::{Connection, params},
 };
 
 /// Checks the query of an objective whose slices are `step` milliseconds long. An objective is read

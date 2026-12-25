@@ -10,9 +10,9 @@ use super::{
     plan::{Field, Filter},
 };
 use crate::{
+    db::telemetry::{self, Connection, params_from_iter},
     error::{Result, err, internal},
     query::Labels,
-    telemetry::{self, Connection, params_from_iter},
     time::{date, display_date},
 };
 

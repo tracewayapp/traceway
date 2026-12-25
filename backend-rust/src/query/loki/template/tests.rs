@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use super::{super::line::Line, Template};
+use super::Template;
+use crate::query::loki::line::Line;
 
 fn line() -> Line {
     let mut line = Line {

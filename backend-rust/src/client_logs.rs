@@ -25,10 +25,12 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
+    controllers::issues,
+    db::telemetry::{Inserts, params},
     error::Result,
-    fingerprint, ingest, issues,
-    monitor::Events,
-    telemetry::{Inserts, params},
+    ingest,
+    notifications::Events,
+    services::fingerprint,
     time::now,
     unwind::Lock,
 };

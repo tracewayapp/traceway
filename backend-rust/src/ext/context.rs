@@ -1,20 +1,22 @@
 //! What the routes and tasks of an extension may ask of the server.
+#[cfg(feature = "pgch")]
+use crate::db::{pool, remote};
 use crate::{
     Connection,
     app::App,
-    auth,
+    db::peers::changed,
     error::{Error, Result, err, internal, invalid, validation},
-    http::{
-        Bare,
+    middleware::{
+        auth,
         endpoint::{Access, Agent, Role, Target},
         extract::bearer,
+        origin,
+        security_headers::Bare,
     },
-    monitor, monitoring, origin,
-    peers::changed,
+    monitoring,
+    services::mail,
     time::{display_date, now, stamp},
 };
-#[cfg(feature = "pgch")]
-use crate::{pool, remote};
 use axum::{
     extract::Request,
     http::{HeaderMap, StatusCode},
@@ -242,7 +244,7 @@ impl Context {
 
     /// Sends an email using core's SMTP configuration (or logs in log-only mode).
     pub fn send_email(to: &[&str], subject: &str, html: &str, plain: &str) -> anyhow::Result<()> {
-        monitor::mail::send_raw(to, subject, html, plain, None)
+        mail::send_raw(to, subject, html, plain, None)
     }
 
     pub fn send_email_with_reply_to(
@@ -252,7 +254,7 @@ impl Context {
         plain: &str,
         reply_to: &str,
     ) -> anyhow::Result<()> {
-        monitor::mail::send_raw(to, subject, html, plain, Some(reply_to))
+        mail::send_raw(to, subject, html, plain, Some(reply_to))
     }
 
     /// Looks up a user's role in an organization (`owner`, `admin`, `user`, `readonly`).

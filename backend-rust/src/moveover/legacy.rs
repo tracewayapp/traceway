@@ -9,7 +9,7 @@ use duckdb::types::Value;
 use rusqlite::types::Value;
 use uuid::Uuid;
 
-use crate::telemetry::{self, Row};
+use crate::db::telemetry::{self, Row};
 
 pub type Attributes = BTreeMap<String, String>;
 pub type Sql = Value;

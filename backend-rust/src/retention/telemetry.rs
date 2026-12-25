@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 use chrono::{DateTime, Days, Utc};
 
 use super::{HOUR, every, histograms};
-use crate::{app::App, environment, error::Result, monitoring, telemetry, time::stamp};
+use crate::{app::App, config, db::telemetry, error::Result, monitoring, time::stamp};
 
 /// The tables that are pruned, and the column that says how old a row is. `archived_exceptions` and
 /// `slow_endpoints` hold what users decided, and stay.
@@ -55,13 +55,13 @@ const PAUSE: Duration = Duration::from_millis(150);
 pub fn days() -> (Option<u32>, &'static str) {
     const DUCKDB: &str = "DUCKDB_RETENTION_DAYS";
     const SQLITE: &str = "SQLITE_RETENTION_DAYS";
-    let is_own = cfg!(feature = "duckdb") && environment::text(DUCKDB).is_some();
+    let is_own = cfg!(feature = "duckdb") && config::text(DUCKDB).is_some();
     let setting = if is_own { DUCKDB } else { SQLITE };
     (super::days(setting), setting)
 }
 
 pub fn start(app: &Arc<App>) {
-    if environment::flag("METRIC_ROLLUP_REPAIR") == Some(true) {
+    if config::flag("METRIC_ROLLUP_REPAIR") == Some(true) {
         monitoring::log(
             "metric rollup repair: METRIC_ROLLUP_REPAIR only applies to ClickHouse telemetry, nothing to do",
         );
@@ -86,7 +86,7 @@ pub fn start(app: &Arc<App>) {
             }
         });
     });
-    if let Some(rows) = environment::number("LOG_RECORDS_MAX_ROWS").filter(|rows| *rows > 0) {
+    if let Some(rows) = config::number("LOG_RECORDS_MAX_ROWS").filter(|rows| *rows > 0) {
         monitoring::log(&format!(
             "Starting log_records row cap worker (max rows: {rows}, interval: 1m0s)"
         ));

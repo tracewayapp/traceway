@@ -5,8 +5,8 @@ use std::time::Instant;
 use super::count::{Slices, align, instant};
 use crate::{
     app::App,
+    db::telemetry::{self, params},
     error::Result,
-    telemetry::{self, params},
     time::{now, stamp},
 };
 

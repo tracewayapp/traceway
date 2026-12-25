@@ -11,8 +11,8 @@ mod telemetry;
 use std::{sync::Arc, thread, time::Duration};
 
 #[cfg(feature = "pgch")]
-use crate::remote::repair;
-use crate::{app::App, environment, unwind::tick};
+use crate::db::remote::repair;
+use crate::{app::App, config, unwind::tick};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -25,7 +25,7 @@ pub fn start(app: &Arc<App>) {
     disk::start(app);
     accounts::start(app);
     #[cfg(feature = "pgch")]
-    if environment::flag("METRIC_ROLLUP_REPAIR") == Some(true) {
+    if config::flag("METRIC_ROLLUP_REPAIR") == Some(true) {
         repair::start(app);
     }
 }
@@ -40,7 +40,7 @@ pub fn history_days() -> Option<u32> {
 
 /// The days a variable sets, where 0 keeps everything.
 fn days(name: &str) -> Option<u32> {
-    let days = environment::number(name).unwrap_or(DEFAULT_DAYS);
+    let days = config::number(name).unwrap_or(DEFAULT_DAYS);
     (days > 0).then_some(days)
 }
 

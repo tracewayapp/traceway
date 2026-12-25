@@ -7,9 +7,9 @@ use serde_json::json;
 
 use crate::{
     app::App,
+    db::telemetry::{self, Inserter, epoch, params},
     error::{Result, internal, invalid},
-    metrics::histogram::Histogram,
-    telemetry::{self, Inserter, epoch, params},
+    histograms::Histogram,
     time::stamp,
 };
 

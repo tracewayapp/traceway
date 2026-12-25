@@ -13,8 +13,8 @@ use super::{
     legacy::{Attributes, Legacy, LegacyKind, Sql, Table, as_integer, integer, text},
 };
 use crate::{
-    native,
-    telemetry::{Inserts, ToSql},
+    db::telemetry::{Inserts, ToSql},
+    ingest::native,
     time::stamp,
 };
 

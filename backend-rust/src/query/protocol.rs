@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::{
     error::Error,
-    http::{
+    middleware::{
         endpoint::{Endpoint, Role, allow},
         extract::text,
     },

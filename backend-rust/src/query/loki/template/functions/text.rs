@@ -7,10 +7,8 @@ use base64::{DecodeError, Engine, engine::general_purpose::STANDARD};
 use regex::Regex;
 use url::form_urlencoded;
 
-use super::{
-    super::{MAX_BYTES, append, too_long},
-    Function, Value, get, integer, text,
-};
+use super::{Function, Value, get, integer};
+use crate::query::loki::template::{MAX_BYTES, append, functions::text, too_long};
 use crate::query::re2;
 
 /// The most a text is repeated, or characters are padded.

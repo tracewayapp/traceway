@@ -5,7 +5,7 @@ use std::{collections::HashMap, mem, sync::LazyLock};
 use super::{edit_installed, lock, template};
 use crate::{
     Connection,
-    dashboards::{self, Definition, Widget},
+    controllers::dashboards::{self, Definition, Widget},
 };
 
 const TEMPLATE: &str = "browser-performance";

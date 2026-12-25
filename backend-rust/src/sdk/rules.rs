@@ -15,12 +15,11 @@ use serde_json::{Value, json};
 use super::{check, conditions::Conditions, heartbeat, lock, settings::Settings};
 use crate::{
     Connection, Row,
-    account::Project,
     app::App,
-    auth::Identity,
+    controllers::account::Project,
+    db::peers::changed,
     error::{Error, Result, err, validation},
-    http::extract::Body,
-    peers::changed,
+    middleware::{auth::Identity, extract::Body},
     time::{date, display_date},
 };
 

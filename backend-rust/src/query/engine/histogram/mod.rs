@@ -14,8 +14,8 @@ use super::{
 };
 use crate::{
     error::{Result, invalid, validation},
+    histograms::Histogram,
     ingest::float_text,
-    metrics::histogram::Histogram,
     query::{Labels, Vector, number, seconds, units},
 };
 

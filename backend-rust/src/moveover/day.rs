@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     app::App,
-    telemetry::{self, Inserts, Row, params_from_iter},
+    db::telemetry::{self, Inserts, Row, params_from_iter},
     time::stamp,
 };
 

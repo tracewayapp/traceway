@@ -13,9 +13,10 @@ use serde_json::json;
 use super::{Cell, Example, Key, catalog};
 use crate::{
     app::App,
+    db::telemetry,
     error::{Result, invalid},
-    metrics::histogram::Writer,
-    monitoring, telemetry,
+    histograms::Writer,
+    monitoring,
     time::{now, stamp},
     unwind::Lock,
 };

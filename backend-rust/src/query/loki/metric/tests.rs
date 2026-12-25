@@ -7,11 +7,11 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
+    db::telemetry,
     query::loki::{
         limits::TIMEOUT,
         parse::{Parsed, parse},
     },
-    telemetry,
     time::stamp,
 };
 

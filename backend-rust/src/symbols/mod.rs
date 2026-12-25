@@ -4,30 +4,28 @@
 mod binary;
 mod cache;
 mod debug;
-mod debug_files;
+pub mod debug_files;
 pub mod dwarf;
 mod flat;
-mod form;
-mod javascript;
+pub mod form;
+pub mod javascript;
 mod jsstack;
 mod mapfile;
 mod r8;
 mod scopes;
-mod spool;
-mod upload;
+pub mod spool;
 
 use std::env;
 
 pub use cache::stats;
 pub use javascript::{ids, js, recording, resolve};
 pub use jsstack::canonicalize;
-pub use upload::routes;
 
 use crate::{monitoring, storage};
 use cache::Artifact;
 
 /// Where the index compiled from an uploaded file is kept.
-fn index(file: &str) -> String {
+pub fn index(file: &str) -> String {
     let base = [".map", ".txt", ".symbols", ".dsym"]
         .iter()
         .find_map(|kind| file.strip_suffix(kind))
@@ -37,7 +35,7 @@ fn index(file: &str) -> String {
 
 /// The file of this index was uploaded again. An index is read before the file, so the old one
 /// has to go from everywhere it is kept, and from memory last: a build could still pick it up.
-fn replaced(index: &str) {
+pub fn replaced(index: &str) {
     if let Err(error) = storage::delete(index) {
         monitoring::capture_error(
             &format!("deleting the stale index {index}"),

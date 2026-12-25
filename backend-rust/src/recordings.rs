@@ -22,10 +22,10 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
-    environment,
+    config,
+    db::telemetry::{Inserter, params},
     error::Result,
     monitoring, storage,
-    telemetry::{Inserter, params},
     unwind::Lock,
 };
 
@@ -134,7 +134,7 @@ impl Queue {
 }
 
 fn setting(name: &str) -> Option<usize> {
-    environment::number(name).filter(|number| *number <= sync::Semaphore::MAX_PERMITS)
+    config::number(name).filter(|number| *number <= sync::Semaphore::MAX_PERMITS)
 }
 
 /// Starts the uploads. The task ends when the queue is closed and everything in it is stored.

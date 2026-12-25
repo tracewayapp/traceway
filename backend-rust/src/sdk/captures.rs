@@ -16,13 +16,12 @@ use uuid::Uuid;
 use super::{check, conditions::Conditions, heartbeat, lock, settings::CaptureActions};
 use crate::{
     Connection, Row,
-    account::Project,
     app::App,
-    auth::Identity,
+    controllers::account::Project,
+    db::peers::changed,
     error::{Result, internal, validation},
-    http::extract::Body,
     json::canonical,
-    peers::changed,
+    middleware::{auth::Identity, extract::Body},
     time::{date, display_date, now, stamp},
 };
 

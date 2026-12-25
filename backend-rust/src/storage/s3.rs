@@ -13,7 +13,7 @@ use reqwest::{
 };
 use rusty_s3::{Bucket, S3Action, UrlStyle};
 
-use crate::{aws, egress, environment::text, monitoring};
+use crate::{config::text, egress, monitoring, storage::aws};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a signed address is good for. The attempts of a request share one.

@@ -1,6 +1,9 @@
 //! Starting and stopping the server.
 
+pub mod bootstrap;
+pub mod connection;
 mod shutdown;
+pub mod systemd;
 
 use std::{
     env, fs, io,
@@ -22,15 +25,24 @@ use tokio::{
 };
 
 use crate::{
-    Extensions, admission::Admission, app::App, auth, backfill, bootstrap, client_metrics, dotenv,
-    ext, http, ingest, mcp, monitor, monitoring, moveover, origin, proxies::Proxies, recordings,
-    retention, sdk, slo, sso, storage, symbols, systemd, unwind,
+    Extensions,
+    app::App,
+    backfill, client_metrics,
+    config::dotenv,
+    controllers::{self, runners, sso},
+    ext, ingest,
+    middleware::{admission::Admission, auth, origin, proxies::Proxies},
+    monitoring, moveover, notifications, recordings, retention, sdk,
+    services::mcp,
+    slo, storage, symbols, unwind,
 };
 #[cfg(not(feature = "pgch"))]
 use crate::{
     SQLITE,
-    database::{connect, migrate},
-    telemetry, views,
+    db::{
+        embedded::{connect, migrate},
+        telemetry, views,
+    },
 };
 
 const DATABASE: &str = if cfg!(feature = "pgch") {
@@ -106,7 +118,7 @@ async fn serve(
 
     let heartbeat = systemd::migrations();
     #[cfg(feature = "pgch")]
-    let (main_db, telemetry_db) = monitoring::blocking(crate::remote::open).await??;
+    let (main_db, telemetry_db) = monitoring::blocking(crate::db::remote::open).await??;
     #[cfg(not(feature = "pgch"))]
     let path = sqlite_path();
     #[cfg(not(feature = "pgch"))]
@@ -119,7 +131,7 @@ async fn serve(
         reporter,
         draining: Arc::default(),
         recordings,
-        executor: monitor::Executor::default(),
+        executor: notifications::Executor::default(),
         client_metrics: Mutex::default(),
         client_flush: Mutex::default(),
         client_logs: Mutex::default(),
@@ -137,9 +149,9 @@ async fn serve(
         report_limit: report_limit(),
         main: Mutex::new(main_db),
         #[cfg(feature = "pgch")]
-        readers: crate::remote::readers(),
+        readers: crate::db::remote::readers(),
         #[cfg(feature = "pgch")]
-        lookups: crate::remote::lookups(),
+        lookups: crate::db::remote::lookups(),
         #[cfg(not(feature = "pgch"))]
         views: views::open(&telemetry_db, &path)?,
         #[cfg(feature = "duckdb")]
@@ -163,7 +175,7 @@ async fn serve(
     let listeners = listen(reserved)?;
     // Before the workers take leases and claim runs, which only a clean stop hands back.
     let mut signals = Signals::new()?;
-    monitor::runner::start(&app)?;
+    runners::start(&app)?;
     start_progress(&app);
     let served = app.clone();
     let recordings =
@@ -173,14 +185,14 @@ async fn serve(
     }
     prune_mcp_sessions(&app);
 
-    let router = http::router(app.clone());
+    let router = controllers::router(app.clone());
     let (stop, stopped) = watch::channel(false);
     let mut servers = JoinSet::new();
     for listener in listeners {
         if let Ok(address) = listener.local_addr() {
             monitoring::log(&format!("Starting server on {address}"));
         }
-        servers.spawn(http::serve(listener, router.clone(), stopped.clone()));
+        servers.spawn(connection::serve(listener, router.clone(), stopped.clone()));
     }
     systemd::ready();
     let signal = tokio::select! {
@@ -215,7 +227,7 @@ fn start_workers(
     uploads: Receiver<recordings::Job>,
 ) -> anyhow::Result<Option<JoinHandle<()>>> {
     log_email_mode();
-    monitor::start(app);
+    notifications::start(app);
     ingest::Registry::start(app);
     slo::start(app, wakeups);
     retention::start(app);
@@ -249,7 +261,7 @@ fn reserve_ports() -> anyhow::Result<Vec<Socket>> {
             monitoring::log(&format!("WARNING: not listening on :{value}: invalid port"));
             continue;
         };
-        match http::reserve(port) {
+        match connection::reserve(port) {
             Ok(socket) => reserved.push(socket),
             Err(error) => {
                 monitoring::log(&format!("WARNING: not listening on :{port}: {error}"));
@@ -266,7 +278,7 @@ fn listen(reserved: Vec<Socket>) -> anyhow::Result<Vec<TcpListener>> {
     let mut listeners = vec![];
     for socket in reserved {
         let address = socket.local_addr()?.as_socket();
-        match http::listen(socket) {
+        match connection::listen(socket) {
             Ok(listener) => listeners.push(listener),
             Err(error) => {
                 monitoring::log(&format!("WARNING: not listening on {address:?}: {error}"));

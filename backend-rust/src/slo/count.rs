@@ -12,9 +12,10 @@ use serde_json::{Value, json};
 use super::sli::{Aggregation, Language, Metric, Monitor, Sli};
 use crate::{
     app::App,
+    controllers::{metrics, spans},
+    db::telemetry::{self, params_from_iter},
     error::{Error, Result, err, internal, invalid, validation},
-    metrics, query, spans,
-    telemetry::{self, params_from_iter},
+    histograms, query,
     time::{date, stamp},
 };
 
@@ -374,7 +375,7 @@ impl Window<'_> {
             threshold = threshold.next_down();
         }
         let above = matches!(metric.operator, Gt | Gte);
-        let (groups, _) = metrics::histogram::groups(
+        let (groups, _) = histograms::groups(
             &*app.view(self.until)?,
             self.project,
             &metric.metric_name,
@@ -385,7 +386,7 @@ impl Window<'_> {
                 let matches = metric
                     .tags
                     .iter()
-                    .all(|(key, value)| metrics::histogram::matches(dims, key, value));
+                    .all(|(key, value)| histograms::matches(dims, key, value));
                 Ok(matches.then(String::new))
             },
         )?;

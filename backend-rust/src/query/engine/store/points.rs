@@ -7,9 +7,9 @@ use promql_parser::label::{MatchOp, Matcher};
 
 use super::{MAX_METADATA_SERIES, Pick, Store, fits, marks, too_many_samples};
 use crate::{
+    db::telemetry::params_from_iter,
     error::{Result, internal},
     query::{Labels, engine::rollup, timestamp},
-    telemetry::params_from_iter,
     time::{date, display_date},
 };
 
@@ -287,13 +287,13 @@ mod tests {
         use std::{env, fs, process};
 
         use crate::{
+            db::telemetry,
             query::{
                 Registry,
                 engine::store::{Names, Reading, Store},
                 promql::parse_selector,
                 timestamp,
             },
-            telemetry,
         };
 
         let dir = env::temp_dir().join(format!("promql-store-{}", process::id()));

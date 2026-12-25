@@ -23,16 +23,14 @@ use super::{check, evaluate::evaluate, progress::Stage};
 use crate::{
     app::App,
     error::{Result, err},
-    ext,
-    http::{
-        any_origin,
+    ext, ingest,
+    json::canonical,
+    middleware::cors::{any_origin, cross_origin},
+    middleware::{
         body::{self, Pace},
-        cross_origin,
         extract::{self, bearer},
         scope::blocking,
     },
-    ingest,
-    json::canonical,
 };
 
 #[derive(Message)]

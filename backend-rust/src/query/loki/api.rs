@@ -25,20 +25,19 @@ use super::{
     streams::{self, Request, Stream},
 };
 use crate::{
-    account::Project,
     app::App,
+    controllers::account::Project,
+    db::telemetry::Connection,
     error::{Error, Result, err},
-    http::extract::text,
+    middleware::extract::text,
     monitoring,
-    query::TagFilters,
     query::{
-        Labels, Series, Window,
+        Labels, Series, TagFilters, Window,
         params::{self, Form},
         protocol::{basic_auth, loki_errors, read, reads},
         sample,
         units::duration_text,
     },
-    telemetry::Connection,
 };
 
 const SECOND: i64 = 1_000_000_000;

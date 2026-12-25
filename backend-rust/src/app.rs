@@ -9,17 +9,26 @@ use serde_json::Value;
 use tokio::sync::RwLock;
 
 #[cfg(not(feature = "pgch"))]
-use crate::views::{self, View, Views};
+use crate::db::views::{self, View, Views};
 use crate::{
-    Connection, admission::Admission, client_logs, client_metrics, error::Result,
-    http::limits::Limits, ingest, mcp, memory::Memory, metrics, monitor, monitoring, native, oauth,
-    overview, proxies::Proxies, recordings, sdk, sso, telemetry,
+    Connection, client_logs, client_metrics,
+    controllers::{oauth, overview, sso},
+    db::telemetry,
+    error::Result,
+    histograms,
+    ingest::{self, native},
+    memory::Memory,
+    middleware::{admission::Admission, limits::Limits, proxies::Proxies},
+    monitoring, notifications, recordings, sdk,
+    services::mcp,
 };
 #[cfg(feature = "pgch")]
 use crate::{
+    db::{
+        pool::{Leased, Pool},
+        remote,
+    },
     error::internal,
-    pool::{Leased, Pool},
-    remote,
     unwind::Lock,
 };
 
@@ -30,7 +39,7 @@ pub struct App {
     /// Whether recordings are no longer taken, since the server stops.
     pub draining: Arc<RwLock<bool>>,
     pub recordings: recordings::Queue,
-    pub executor: monitor::Executor,
+    pub executor: notifications::Executor,
     pub client_metrics: Mutex<client_metrics::Pipeline>,
     pub client_flush: Mutex<()>,
     pub client_logs: Mutex<client_logs::Limiter>,
@@ -67,9 +76,9 @@ pub struct App {
     /// The address people open the dashboard at, if it is configured.
     pub url: String,
     pub limits: Limits,
-    pub rules: monitor::rules::Memory,
-    pub late_events: monitor::events::Late,
-    pub histograms: Mutex<metrics::histogram::Cache>,
+    pub rules: notifications::rules::Memory,
+    pub late_events: notifications::events::Late,
+    pub histograms: Mutex<histograms::Cache>,
     pub rotations: oauth::Rotations,
     pub registered: ingest::Registry,
     pub known: Known,

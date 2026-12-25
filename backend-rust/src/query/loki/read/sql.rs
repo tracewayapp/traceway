@@ -4,7 +4,7 @@ use chrono::DateTime;
 
 use super::{Count, MAX_VALUE, Order, Scan};
 use crate::{
-    logs::LEVEL_SQL,
+    controllers::logs::LEVEL_SQL,
     query::loki::{
         limits::MAX_GROUPS,
         line::{LEVELS, UNKNOWN_SERVICE},

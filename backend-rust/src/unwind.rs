@@ -68,7 +68,7 @@ impl Reset for duckdb::Connection {
 }
 
 #[cfg(feature = "pgch")]
-impl Reset for crate::remote::Connection {
+impl Reset for crate::db::remote::Connection {
     fn reset(&mut self) {
         self.rollback()
     }

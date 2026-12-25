@@ -26,9 +26,9 @@ use store::{Names, Reading, Store};
 
 use super::{Registry, Series, Window};
 use crate::{
+    db::telemetry::Connection,
     error::{Result, err},
     query::TagFilters,
-    telemetry::Connection,
 };
 
 /// What a query reads.

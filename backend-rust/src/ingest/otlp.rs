@@ -404,7 +404,8 @@ mod tests {
     };
     use prost::Message as _;
 
-    use super::{super::schema, *};
+    use super::*;
+    use crate::ingest::schema;
 
     fn span(members: &str) -> serde_json::Result<Span> {
         let body = format!(

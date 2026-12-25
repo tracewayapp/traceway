@@ -23,9 +23,9 @@ use super::{
     value::{Value, seconds},
 };
 use crate::{
+    db::telemetry::Connection,
     error::{Error, Result, err},
     query::units::duration_text,
-    telemetry::Connection,
 };
 use compare::Sides;
 use series::{Label, Sample, Series, ranked};

@@ -11,7 +11,7 @@ use std::{env, sync::Arc, thread, time::Duration};
 
 use chrono::{Days, NaiveDate, Utc};
 
-use crate::{app::App, environment, monitoring, retention, unwind::tick};
+use crate::{app::App, config, monitoring, retention, unwind::tick};
 use pass::Limits;
 
 const INTERVAL: Duration = Duration::from_secs(3600);
@@ -21,7 +21,7 @@ const PAGE: usize = 20_000;
 
 /// Moves the history in the background, and once an hour what was not moved before.
 pub fn start(app: &Arc<App>) {
-    if environment::flag("V2_MOVE_OVER") != Some(true) {
+    if config::flag("V2_MOVE_OVER") != Some(true) {
         return;
     }
     let oldest = env::var("V2_MOVE_OVER_OLDEST").unwrap_or_default();
@@ -32,7 +32,7 @@ pub fn start(app: &Arc<App>) {
         ));
         return;
     };
-    let workers = workers(environment::number("V2_MOVE_OVER_WORKERS"));
+    let workers = workers(config::number("V2_MOVE_OVER_WORKERS"));
     let weak = Arc::downgrade(app);
     thread::spawn(move || {
         while let Some(app) = weak.upgrade() {

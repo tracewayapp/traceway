@@ -4,11 +4,11 @@ use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
 use uuid::Uuid;
 
 use crate::{
+    db::telemetry::ToSql,
     query::trace::{
         MARGIN, nanoseconds,
         predicate::{Operand, Predicate},
     },
-    telemetry::ToSql,
     time::stamp,
 };
 

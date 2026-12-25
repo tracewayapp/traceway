@@ -12,7 +12,7 @@ use super::{
 use crate::{
     app::App,
     error::{Result, invalid},
-    metrics::histogram,
+    histograms,
     time::stamp,
     unwind::Lock,
 };
@@ -105,7 +105,7 @@ fn exchange(
 fn count(app: &App, day: i64) -> Result<()> {
     let midnight = DateTime::from_timestamp_millis(day * DAY).ok_or_else(invalid)?;
     let (least, most) = (SERIES_BUDGET / 2, SERIES_BUDGET * 2);
-    let stored = histogram::busy(&*app.view(None)?, midnight, least, most)?;
+    let stored = histograms::busy(&*app.view(None)?, midnight, least, most)?;
     let mut state = app.client_metrics.guard();
     for (project, name, series) in stored {
         let guard = state.guards.entry(project).or_default();

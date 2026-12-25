@@ -30,7 +30,7 @@ use super::{
 use crate::{
     error::Error,
     ext,
-    http::{endpoint::route_of, extract::text},
+    middleware::{endpoint::route_of, extract::text},
 };
 
 /// The self-monitoring of this server.

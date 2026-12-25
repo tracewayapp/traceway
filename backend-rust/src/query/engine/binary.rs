@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     error::{Result, validation},
-    metrics::histogram::Histogram,
+    histograms::Histogram,
     query::{Labels, display_labels},
 };
 

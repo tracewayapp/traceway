@@ -152,7 +152,7 @@ fn labels_of_every_type_stay_apart() {
         None,
     ];
     let traces = values.map(|value| {
-        let attrs = value.map(|value| super::super::fixture::attribute("a", value));
+        let attrs = value.map(|value| crate::query::trace::fixture::attribute("a", value));
         trace(&[with("s", attrs.into_iter().collect())])
     });
     check(

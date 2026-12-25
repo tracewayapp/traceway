@@ -18,9 +18,9 @@ use super::{
 };
 use crate::{
     app::App,
+    db::telemetry::{Inserter, params},
     error::Result,
-    metrics::histogram::{Batch, Cache, Histogram, Sample},
-    telemetry::{Inserter, params},
+    histograms::{Batch, Cache, Histogram, Sample},
     unwind::Lock,
 };
 

@@ -12,8 +12,8 @@ use anyhow::Context;
 use rusqlite::params;
 
 use crate::{
-    Connection, app::App, dashboards::Definition, json::canonical, monitoring, time::now,
-    unwind::connection,
+    Connection, app::App, controllers::dashboards::Definition, json::canonical, monitoring,
+    time::now, unwind::connection,
 };
 
 /// A change, by the name under which `backfill_runs` remembers it.

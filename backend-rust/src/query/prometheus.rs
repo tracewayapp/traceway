@@ -33,10 +33,10 @@ use super::{
     sample, seconds,
 };
 use crate::{
-    account::Project,
     app::App,
+    controllers::{account::Project, metrics},
     error::{Error, Result, err, internal},
-    metrics, monitoring,
+    monitoring,
     query::TagFilters,
 };
 

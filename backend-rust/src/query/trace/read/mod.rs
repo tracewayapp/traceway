@@ -9,8 +9,8 @@ use super::{
     tree::{SpanRow, Trace, TraceRows},
 };
 use crate::{
+    db::telemetry::{self, Connection, params_from_iter},
     error::{Result, internal, validation},
-    telemetry::{self, Connection, params_from_iter},
 };
 use sql::{Arg, DIALECT, Scan};
 

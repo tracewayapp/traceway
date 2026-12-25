@@ -33,7 +33,7 @@ pub use country::country;
 pub use flush::flush;
 pub use vitals::{Vital, observe, vitals};
 
-use crate::{app::App, ingest, metrics::histogram::Histogram, monitoring, slo, unwind};
+use crate::{app::App, histograms::Histogram, ingest, monitoring, slo, unwind};
 use dims::Guard;
 use seen::Seen;
 

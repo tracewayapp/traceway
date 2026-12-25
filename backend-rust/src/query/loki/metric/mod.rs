@@ -17,13 +17,12 @@ use super::{
     windows,
 };
 use crate::{
+    db::telemetry::Connection,
     error::{Error, Result, err},
-    query::TagFilters,
     query::{
-        Labels, Series, Window,
+        Labels, Series, TagFilters, Window,
         engine::{self, Source},
     },
-    telemetry::Connection,
 };
 
 const MILLISECOND: i64 = 1_000_000;

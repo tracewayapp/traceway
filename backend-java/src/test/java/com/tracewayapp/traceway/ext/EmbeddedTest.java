@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.ext;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -38,9 +39,25 @@ class EmbeddedTest {
     /** In a process of its own, since the server can only be started once in one. */
     @Test
     void runsInsideAnotherApplication(@TempDir Path directory) throws Exception {
+        String said = run(directory, "example.HostApplication");
+        assertTrue(said.contains("signed in: 200\n"), said);
+        assertTrue(said.contains("dashboards: Mobile Performance, Mobile Performance · iOS App\n"), said);
+        assertTrue(said.contains("stopped: true\n"), said);
+    }
+
+    @Test
+    void answersWhileARequestKeepsTheOnlyCpuBusy(@TempDir Path directory) throws Exception {
+        String said = run(directory, BusyApplication.class.getName(), "-XX:ActiveProcessorCount=1");
+        assertTrue(said.contains("health: 200\n"), said);
+    }
+
+    private static String run(Path directory, String application, String... options) throws Exception {
         Path output = directory.resolve("output");
-        Process host = new ProcessBuilder(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx512m",
-                "--enable-native-access=ALL-UNNAMED", "-cp", absolute(System.getProperty("java.class.path")), "example.HostApplication"))
+        List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Xmx512m", "--enable-native-access=ALL-UNNAMED", "-cp", absolute(System.getProperty("java.class.path"))));
+        command.addAll(List.of(options));
+        command.add(application);
+        Process host = new ProcessBuilder(command)
                 .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(output.toFile()).start();
         try {
             assertTrue(host.waitFor(Duration.ofSeconds(90).toMillis(), TimeUnit.MILLISECONDS), "did not end");
@@ -49,9 +66,7 @@ class EmbeddedTest {
         }
         String said = Files.readString(output);
         assertEquals(0, host.exitValue(), said);
-        assertTrue(said.contains("signed in: 200\n"), said);
-        assertTrue(said.contains("dashboards: Mobile Performance, Mobile Performance · iOS App\n"), said);
-        assertTrue(said.contains("stopped: true\n"), said);
+        return said;
     }
 
     private static String absolute(String classPath) {

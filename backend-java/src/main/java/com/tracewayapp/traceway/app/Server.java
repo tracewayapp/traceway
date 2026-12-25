@@ -12,10 +12,13 @@ import com.tracewayapp.traceway.net.Dns;
 import com.tracewayapp.traceway.security.Jwt;
 import com.tracewayapp.traceway.util.IpAddresses;
 import io.opentelemetry.api.logs.Severity;
+import java.lang.management.ManagementFactory;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
+import jdk.management.VirtualThreadSchedulerMXBean;
 import org.springframework.boot.Banner;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -28,6 +31,7 @@ import org.springframework.context.ConfigurableApplicationContext;
  */
 public final class Server {
     private static final AtomicBoolean STARTED = new AtomicBoolean();
+    private static final int EXTRA_CARRIERS = 16;
 
     private final ConfigurableApplicationContext context;
 
@@ -79,6 +83,7 @@ public final class Server {
             throw new IllegalStateException("a Traceway server was already started in this process");
         }
         Dns.configure();
+        addCarriers();
         if (config.storage() == Storage.PGCH && System.getProperty("jdk.httpclient.keepalive.timeout") == null) {
             // ClickHouse closes an idle connection after ten seconds; an insert sent on one that just closed would fail.
             System.setProperty("jdk.httpclient.keepalive.timeout", "5");
@@ -95,6 +100,18 @@ public final class Server {
                         "spring.lifecycle.timeout-per-shutdown-phase", ShutdownClock.limit().toString()))
                 .initializers(context -> context.getBeanFactory().registerSingleton("serverOptions", options))
                 .run());
+    }
+
+    /**
+     * Every request has a virtual thread, and one that computes or is in native code, as SQLite and DuckDB are, does not let go
+     * of the platform thread that carries it. The JVM has one of those per CPU, so two uploads on two CPUs would keep all other
+     * requests waiting.
+     */
+    private static void addCarriers() {
+        if (Stream.of("parallelism", "maxPoolSize").allMatch(name -> System.getProperty("jdk.virtualThreadScheduler." + name) == null)) {
+            VirtualThreadSchedulerMXBean scheduler = ManagementFactory.getPlatformMXBean(VirtualThreadSchedulerMXBean.class);
+            scheduler.setParallelism(Runtime.getRuntime().availableProcessors() + EXTRA_CARRIERS);
+        }
     }
 
     /** What has to be right before a database is opened. Self-monitoring gets the reason before the process ends. */

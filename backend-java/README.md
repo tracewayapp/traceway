@@ -31,6 +31,8 @@ Open http://localhost:8082. Keep the secret: a new one signs everybody out. All 
 
 All start the same jar. Without a launcher, name the storage with `-Dtraceway.storage=sqlite|duckdb|pgch` or `TRACEWAY_STORAGE`. ClickHouse's HTTP address is derived from `CLICKHOUSE_SERVER` and `CLICKHOUSE_TLS`; `CLICKHOUSE_HTTP_URL` overrides it. `TRACEWAY_JAVA_OPTS` replaces the JVM options, `-Xmx512m -XX:+UseSerialGC`. The heap limit does not cover DuckDB, which `DUCKDB_MEMORY_LIMIT` does.
 
+Requests run on virtual threads, carried by 16 platform threads more than there are CPUs: SQLite, DuckDB and long computations hold on to theirs, and with the JVM's default of one per CPU a few of them would keep every other request waiting, also on `/health`. `-Djdk.virtualThreadScheduler.parallelism` in `TRACEWAY_JAVA_OPTS` sets another number.
+
 ## Docker image
 
 No image is published. Build it from the repository's root, where `STORAGE` is `sqlite`, `duckdb` or `pgch`:

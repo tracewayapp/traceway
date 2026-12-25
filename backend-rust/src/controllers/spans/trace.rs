@@ -13,20 +13,15 @@ use axum::{
     response::IntoResponse,
 };
 use chrono::{DateTime, TimeDelta, Utc};
-#[cfg(feature = "duckdb")]
-use duckdb::OptionalExt;
 use opentelemetry_proto::tonic::{
     collector::trace::v1::ExportTraceServiceRequest, trace::v1::ResourceSpans,
 };
 use prost::Message;
-#[cfg(not(feature = "duckdb"))]
-use rusqlite::OptionalExtension;
 use serde::Serialize;
 use serde_json::value::RawValue;
 
 use crate::{
     app::App,
-    db::telemetry::{self, params_from_iter},
     error::{Result, err, internal},
     middleware::extract::Query,
     models::{
@@ -36,8 +31,8 @@ use crate::{
     monitoring,
     repositories::{
         telemetry::{
-            span_graph::{BUDGET, LIMIT, MAX_ROWS, SETTINGS, attributes, clock, limited},
-            spans::{self, Lookup, PREVIEW, winning},
+            span_graph::{BUDGET, MAX_ROWS, attributes, clock, limited, most_important},
+            spans::{self, Lookup},
         },
         transactional::projects,
     },
@@ -112,11 +107,12 @@ pub fn whole(
     let trace = trace.to_ascii_lowercase();
     let lookup = requested(&project, &trace, &query)?;
     let projects = projects(&app, &project)?;
+    let ids: Vec<_> = projects.iter().map(|project| project.id.as_str()).collect();
     let read = {
         let db = app.view(None)?;
         let _clock = clock(&db);
         let _loading = monitoring::span("loading trace spans");
-        match most_important(&db, &projects, &lookup) {
+        match most_important(&db, &ids, &lookup) {
             Err(error) if limited(&error) => None,
             read => Some(read?),
         }
@@ -144,30 +140,6 @@ pub fn whole(
         graph: Graph { status, spans },
         projects,
     }))
-}
-
-/// The spans of a trace, failed ones first, then those at the edges of services and the longest.
-fn most_important(
-    db: &telemetry::Connection,
-    projects: &[Named],
-    lookup: &Lookup,
-) -> telemetry::Result<Vec<Span>> {
-    let marks = vec!["?"; projects.len()].join(",");
-    let scope = winning(&format!(
-        "project_id IN ({marks}) AND trace_id=? AND recorded_at BETWEEN ? AND ?"
-    ));
-    let [_, trace, from, to] = lookup.args();
-    let ids = projects.iter().map(|project| project.id.as_str());
-    db.prepare(&format!(
-        "SELECT {},{PREVIEW} FROM {scope}
-        ORDER BY (status_code=2) DESC,(parent_span_id='' OR span_kind IN (2,5)) DESC,duration DESC,span_id LIMIT {LIMIT}{SETTINGS}",
-        spans::COLUMNS
-    ))?
-    .query_map(
-        params_from_iter(ids.chain([trace, from, to])),
-        spans::read_with_preview,
-    )?
-    .collect()
 }
 
 /// The attributes of one span, for those a whole trace has no room for.
@@ -211,17 +183,13 @@ pub fn raw(
     }
     let (trace, span) = (trace.to_ascii_lowercase(), span.to_ascii_lowercase());
     let lookup = lookup(&project.id, &trace, &query, TIME_REQUIRED)?;
-    let scope = winning(&format!("{} AND span_id=?", Lookup::TEST));
-    let payload: Vec<u8> = app
-        .view(Some(Instant::now() + Duration::from_secs(10)))?
-        .query_row(
-            &format!("SELECT otlp FROM {scope}"),
-            params_from_iter(lookup.args().into_iter().chain([span.as_str()])),
-            |row| row.get(0),
-        )
-        .optional()?
-        .filter(|payload: &Vec<u8>| !payload.is_empty())
-        .ok_or_else(|| err(404, "Span not found"))?;
+    let payload = spans::payload(
+        &*app.view(Some(Instant::now() + Duration::from_secs(10)))?,
+        &lookup,
+        &span,
+    )?
+    .filter(|payload: &Vec<u8>| !payload.is_empty())
+    .ok_or_else(|| err(404, "Span not found"))?;
     let resource = ResourceSpans::decode(payload.as_slice()).map_err(internal)?;
     let message = ExportTraceServiceRequest {
         resource_spans: vec![resource],

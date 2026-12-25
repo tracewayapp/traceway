@@ -4,9 +4,11 @@ import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.models.notifications.NotificationMessage;
 import com.tracewayapp.traceway.net.CallContext;
 import com.tracewayapp.traceway.net.Headers;
+import com.tracewayapp.traceway.net.HostOverride;
 import com.tracewayapp.traceway.net.HttpClient;
 import com.tracewayapp.traceway.net.NetException;
 import com.tracewayapp.traceway.net.Url;
+import com.tracewayapp.traceway.services.outbox.PermanentException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -18,6 +20,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.jspecify.annotations.Nullable;
 
 record WebhookAdapter(String url, String method, Map<String, String> headers, String secret) implements Adapter {
     /** The outbox's per-attempt budget: receivers such as Google Apps Script answer only after running. */
@@ -34,6 +37,7 @@ record WebhookAdapter(String url, String method, Map<String, String> headers, St
         if (url.isEmpty()) {
             throw new InvalidException("webhook URL is required");
         }
+        WebhookHost.of(headers);
     }
 
     @Override
@@ -42,12 +46,18 @@ record WebhookAdapter(String url, String method, Map<String, String> headers, St
                 "severity", msg.severity(), "ruleType", msg.ruleType(), "ruleName", msg.ruleName(), "url", msg.url(),
                 "timestamp", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()));
         byte[] body = Json.encode(payload);
+        String host;
+        try {
+            host = WebhookHost.of(headers);
+        } catch (InvalidException e) {
+            throw new PermanentException(e.getMessage());
+        }
         try (CallContext ctx = CallContext.withTimeout(TIMEOUT)) {
             String target = url;
             for (int redirects = 0; ; redirects++) {
-                Outbound.Response r = deliver(ctx, target, body);
+                Outbound.Response r = deliver(ctx, target, host, body);
                 if (r.status() >= 400) {
-                    throw new Exception("webhook returned status " + r.status());
+                    throw refused(r.status());
                 }
                 String next = resendTarget(r.status(), r.url(), r.location());
                 if (next == null) {
@@ -61,12 +71,27 @@ record WebhookAdapter(String url, String method, Map<String, String> headers, St
         }
     }
 
-    private Outbound.Response deliver(CallContext ctx, String target, byte[] body) throws Exception {
+    /** The delivery carries the channel as it was, so a receiver that refuses it for good will refuse every retry. */
+    private static Exception refused(int status) {
+        String error = "webhook returned status " + status;
+        return switch (status) {
+            case 400, 401, 403, 404, 405, 410, 422 -> new PermanentException(error);
+            default -> new Exception(error);
+        };
+    }
+
+    private Outbound.Response deliver(CallContext ctx, String target, @Nullable String host, byte[] body) throws Exception {
         Headers out = new Headers();
         out.set("Content-Type", "application/json");
-        String destination = hostname(target);
-        if (destination != null && hostname(url) != null && sameSite(destination, hostname(url))) {
-            headers.forEach(out::set);
+        HttpClient client = Outbound.WITHOUT_REDIRECTS;
+        Url destination = parse(target);
+        Url origin = parse(url);
+        if (destination != null && origin != null && isTrusted(destination, origin)) {
+            if (host != null) {
+                client = Outbound.withoutRedirects(new HostOverride(destination, host));
+            }
+            headers.entrySet().stream().filter(header -> !WebhookHost.isHost(header.getKey()))
+                    .forEach(header -> out.set(header.getKey(), header.getValue()));
             if (!secret.isEmpty()) {
                 Mac mac = Mac.getInstance("HmacSHA256");
                 mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
@@ -76,7 +101,7 @@ record WebhookAdapter(String url, String method, Map<String, String> headers, St
         Map<String, String> flat = new LinkedHashMap<>();
         out.asMap().forEach((name, values) -> flat.put(name, values.getFirst()));
         try {
-            return Outbound.send(Outbound.WITHOUT_REDIRECTS, ctx, method.isEmpty() ? "POST" : method, target, flat, body);
+            return Outbound.send(client, ctx, method.isEmpty() ? "POST" : method, target, flat, body);
         } catch (HttpClient.RequestException e) {
             // Webhook URLs often carry a token, so the error may not repeat the URL.
             throw new Exception("webhook request failed: " + e.reason());
@@ -105,12 +130,18 @@ record WebhookAdapter(String url, String method, Map<String, String> headers, St
         };
     }
 
-    private static String hostname(String url) {
+    private static @Nullable Url parse(String url) {
         try {
-            return Url.parse(url).hostname();
+            return Url.parse(url);
         } catch (Url.ParseException e) {
             return null;
         }
+    }
+
+    /** Whether the target may see the credentials meant for the origin: never in the clear when the channel asks for https. */
+    static boolean isTrusted(Url target, Url origin) {
+        return sameSite(target.hostname(), origin.hostname())
+                && (target.scheme().equals("https") || !origin.scheme().equals("https"));
     }
 
     static boolean sameSite(String host, String origin) {

@@ -7,6 +7,11 @@ import com.tracewayapp.traceway.util.IpAddresses;
  * inherits it, and never decides where the connection goes or which certificate name is checked.
  */
 public record HostOverride(Url origin, String host) {
+    /** Whether a Host header can hold it. */
+    public static boolean canSend(String host) {
+        return HttpWire.validHost(host);
+    }
+
     boolean appliesTo(Url url) {
         return !url.host().equals(host) && sameOrigin(url, origin);
     }

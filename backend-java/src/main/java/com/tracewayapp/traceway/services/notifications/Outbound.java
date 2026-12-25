@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.services.notifications;
 
 import com.tracewayapp.traceway.net.CallContext;
+import com.tracewayapp.traceway.net.HostOverride;
 import com.tracewayapp.traceway.net.HttpClient;
 import com.tracewayapp.traceway.net.NetException;
 import com.tracewayapp.traceway.net.Url;
@@ -19,6 +20,10 @@ final class Outbound {
 
     static final HttpClient DEFAULT = new HttpClient(HttpClient.Options.DEFAULT);
     static final HttpClient WITHOUT_REDIRECTS = new HttpClient(HttpClient.Options.DEFAULT.withRedirects(false));
+
+    static HttpClient withoutRedirects(HostOverride host) {
+        return new HttpClient(HttpClient.Options.DEFAULT.withRedirects(false).withHost(host));
+    }
 
     /** {@code body} holds the first 64 KiB. */
     record Response(int status, Url url, String location, byte[] body) {}

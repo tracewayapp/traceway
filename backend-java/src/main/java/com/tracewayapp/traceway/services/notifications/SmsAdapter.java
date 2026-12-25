@@ -4,15 +4,17 @@ import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.TwilioSettings;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.models.notifications.NotificationMessage;
+import com.tracewayapp.traceway.services.outbox.PermanentException;
 import com.tracewayapp.traceway.util.UrlText;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
 
 /**
  * Delivers through the Twilio Messages API. Without Twilio credentials SMS is not offered at all, so {@link #send} only
@@ -21,6 +23,8 @@ import tools.jackson.databind.JsonNode;
 public final class SmsAdapter implements Adapter {
     private static final Pattern E164 = Pattern.compile("\\+[1-9][0-9]{1,14}");
     private static final int SUBJECT_LIMIT = 110;
+    /** No phone number, unsubscribed with STOP, and no mobile number. */
+    private static final Set<Integer> UNREACHABLE = Set.of(21211, 21610, 21614);
 
     private final Config config;
     private final String phoneNumber;
@@ -69,18 +73,29 @@ public final class SmsAdapter implements Adapter {
         if (r.status() == 200 || r.status() == 201) {
             return;
         }
-        JsonNode body = null;
-        try {
-            body = Json.tree(r.body());
-        } catch (JacksonException e) {
-            // Reported by status below.
-        }
-        if (body != null && !body.path("message").asString("").isEmpty()) {
-            throw new Exception("twilio returned " + r.status() + " (code " + body.path("code").asInt(0) + "): "
-                    + body.path("message").asString("").replace(phoneNumber, mask(phoneNumber)));
-        }
-        throw new Exception("twilio returned " + r.status());
+        throw refused(r.status(), r.body());
     }
+
+    /**
+     * Only a number that cannot get messages is final. Everything else, such as a sender that is not set up or an answer that is
+     * not Twilio's, may be repaired while the delivery waits.
+     */
+    Exception refused(int status, byte[] answer) {
+        String error = "twilio returned " + status;
+        TwilioError reason;
+        try {
+            reason = Json.decode(answer, TwilioError.class);
+        } catch (JacksonException e) {
+            return new Exception(error);
+        }
+        if (reason != null && reason.message() != null && !reason.message().isEmpty()) {
+            error += " (code " + reason.code() + "): " + reason.message().replace(phoneNumber, mask(phoneNumber));
+        }
+        return status == 400 && reason != null && UNREACHABLE.contains(reason.code()) ? new PermanentException(error)
+                : new Exception(error);
+    }
+
+    private record TwilioError(int code, @Nullable String message) {}
 
     /** {@code MaskPhoneNumber}: only the last 4 digits, for logs, errors and delivery records. */
     public static String mask(String number) {

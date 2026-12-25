@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.tracewayapp.traceway.config.Config;
 import com.tracewayapp.traceway.config.Storage;
 import com.tracewayapp.traceway.models.notifications.NotificationMessage;
+import com.tracewayapp.traceway.net.Url;
 import com.tracewayapp.traceway.services.outbox.PermanentException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +18,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -35,6 +38,7 @@ class AdaptersTest {
 
     private final List<HttpServer> servers = new ArrayList<>();
     private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+    private final List<String> hosts = Collections.synchronizedList(new ArrayList<>());
 
     @AfterEach
     void stop() {
@@ -46,6 +50,7 @@ class AdaptersTest {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             exchange.getRequestBody().readAllBytes();
+            hosts.add(exchange.getRequestHeaders().getFirst("Host"));
             requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI() + " "
                     + exchange.getRequestHeaders().getFirst("X-Custom") + " "
                     + (exchange.getRequestHeaders().getFirst("X-Traceway-Signature") != null));
@@ -142,13 +147,86 @@ class AdaptersTest {
 
     @Test
     void webhooksFollowAnUpgradeToHttps() throws Exception {
-        var from = com.tracewayapp.traceway.net.Url.parse("http://example.com/hook");
+        var from = Url.parse("http://example.com/hook");
         for (int status : new int[] {301, 302, 303, 307, 308}) {
             assertEquals("https://www.example.com/hook", WebhookAdapter.resendTarget(status, from, "https://www.example.com/hook"));
         }
         assertTrue(WebhookAdapter.sameSite("EXAMPLE.com", "example.com"));
         assertFalse(WebhookAdapter.sameSite("evilexample.com", "example.com"));
         assertFalse(WebhookAdapter.sameSite("example.com", "www.example.com"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"400, true", "401, true", "403, true", "404, true", "405, true", "410, true", "422, true",
+            "408, false", "425, false", "429, false", "500, false", "502, false", "503, false"})
+    void aWebhookThatRefusesForGoodIsNotTriedAgain(int status, boolean permanent) throws Exception {
+        String url = respond(status, null, "");
+        Exception e = assertThrows(Exception.class, () -> webhook(url).send(message("s", "b", "", "")));
+        assertEquals("webhook returned status " + status, e.getMessage());
+        assertEquals(permanent, e instanceof PermanentException);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "https://api.example.com/, https://example.com/, true",
+            "https://example.com/, http://example.com/, true",
+            "http://example.com/, http://example.com/, true",
+            "http://example.com/, https://example.com/, false",
+            "https://other.test/, https://example.com/, false"})
+    void credentialsStayWithTheReceiverAndItsEncryption(String target, String origin, boolean trusted) throws Exception {
+        assertEquals(trusted, WebhookAdapter.isTrusted(Url.parse(target), Url.parse(origin)));
+    }
+
+    private static WebhookAdapter webhookTo(String url, Map<String, String> headers) {
+        return new WebhookAdapter(url + "/hook", "", headers, "");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '"', value = {
+            "Host|hooks.example.com|hooks.example.com",
+            "host|hooks.example.com|hooks.example.com",
+            "Host|\" \thooks.example.com:8443 \t\"|hooks.example.com:8443",
+            "Host|[::1]:8443|[::1]:8443",
+            "Host|hooks_internal|hooks_internal",
+            "Host|münchen.example|xn--mnchen-3ya.example",
+            "Host|münchen.example:81|xn--mnchen-3ya.example:81"})
+    void webhooksSendTheHostOfTheirHeaders(String header, String value, String sent) throws Exception {
+        WebhookAdapter webhook = webhookTo(respond(200, null, ""), Map.of(header, value));
+        webhook.validate();
+        webhook.send(message("s", "b", "", ""));
+        assertEquals(List.of(sent), hosts);
+    }
+
+    @Test
+    void aBlankHostIsNone() throws Exception {
+        String url = respond(200, null, "");
+        WebhookAdapter webhook = webhookTo(url, Map.of("Host", " \t "));
+        webhook.validate();
+        webhook.send(message("s", "b", "", ""));
+        assertEquals(List.of(url.substring("http://".length())), hosts);
+    }
+
+    @Test
+    void aRedirectToAnotherSiteGetsItsOwnHost() throws Exception {
+        String elsewhere = respond(200, null, "").replace("127.0.0.1", "localhost");
+        webhookTo(respond(307, elsewhere + "/hook", ""), Map.of("Host", "hooks.example.com")).send(message("s", "b", "", ""));
+        assertEquals(List.of("hooks.example.com", elsewhere.substring("http://".length())), hosts);
+    }
+
+    private void refusesHost(Map<String, String> headers, String reason) throws Exception {
+        WebhookAdapter webhook = webhookTo(respond(200, null, ""), headers);
+        assertEquals(reason, assertThrows(Adapter.InvalidException.class, webhook::validate, headers::toString).getMessage());
+        assertEquals(reason, assertThrows(PermanentException.class, () -> webhook.send(message("s", "b", "", ""))).getMessage());
+        assertEquals(List.of(), hosts);
+    }
+
+    @Test
+    void webhooksRefuseAHostThatCannotBeSent() throws Exception {
+        refusesHost(Map.of("Host", "one.example", "host", "two.example"), "specify Host only once in webhook headers");
+        for (String bad : List.of("not a host", "hooks.example.com/path", "user@hooks.example.com", "bad\"host", "<bad>", ":8080",
+                "hooks.example.com:abc", "hooks.example.com\r\nX-Injected: 1", "\r\n", "[münchen]")) {
+            refusesHost(Map.of("Host", bad), "invalid webhook Host header");
+        }
     }
 
     @Test
@@ -214,6 +292,31 @@ class AdaptersTest {
         TestServer server = new TestServer(dir, Map.of());
         Exception e = assertThrows(Exception.class, () -> new SmsAdapter(server.parts.get(Config.class), "+12025550123").send(message("s", "", "info", "")));
         assertEquals("sms delivery to ***0123 is not configured: no Twilio credentials", e.getMessage());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+            "400|{\"code\":21211,\"message\":\"Invalid 'To' Phone Number: +12025550123\",\"status\":400}|true",
+            "400|{\"code\":21614,\"message\":\"'To' number +12025550123 is not a valid mobile number\"}|true",
+            "400|{\"code\":21610,\"message\":\"Attempt to send to unsubscribed recipient\"}|true",
+            "400|{\"code\":21610}|true",
+            "400|{\"code\":21212,\"message\":\"Invalid 'From' Phone Number\"}|false",
+            "400|{\"code\":21408,\"message\":\"Permission to send an SMS has not been enabled for the region\"}|false",
+            "400|<html>bad request</html>|false",
+            "401|{\"code\":20003,\"message\":\"Authenticate\"}|false",
+            "404|{\"code\":21211,\"message\":\"not found\"}|false",
+            "502|upstream|false"})
+    void onlyANumberThatCannotGetMessagesIsNotTriedAgain(int status, String answer, boolean permanent) {
+        Exception e = new SmsAdapter(SETTINGS, "+12025550123").refused(status, answer.getBytes(StandardCharsets.UTF_8));
+        assertEquals(permanent, e instanceof PermanentException);
+    }
+
+    @Test
+    void smsRefusalsMaskTheNumber() {
+        byte[] answer = "{\"code\":21211,\"message\":\"Invalid 'To' Phone Number: +12025550123\"}".getBytes(StandardCharsets.UTF_8);
+        assertEquals("twilio returned 400 (code 21211): Invalid 'To' Phone Number: ***0123",
+                new SmsAdapter(SETTINGS, "+12025550123").refused(400, answer).getMessage());
+        assertEquals("twilio returned 502", new SmsAdapter(SETTINGS, "+12025550123").refused(502, "x".getBytes()).getMessage());
     }
 
     @Test

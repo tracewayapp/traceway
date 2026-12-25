@@ -48,21 +48,8 @@ func runMigrationsPostgres(connStr string) error {
 
 	m.Log = migrateLogger{store: "postgres"}
 
-	deferIndex := false
-	if KeepPostgresRollback {
-		version, dirty, err := m.Version()
-		if err == nil && !dirty && version == 183 {
-			// A later migration, including a required schema change, must
-			// never be suppressed by this compatibility exception.
-			_, nextErr := source.Next(184)
-			_, indexErr := fs.Stat(migrationsPgFS, "pg/0184_create_refresh_tokens_user_idx.up.sql")
-			deferIndex = indexErr == nil && errors.Is(nextErr, fs.ErrNotExist)
-		}
-	}
-	if !deferIndex {
-		if err := m.Up(); err != nil && err != migrate.ErrNoChange {
-			return fmt.Errorf("postgres migration failed: %w", err)
-		}
+	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+		return fmt.Errorf("postgres migration failed: %w", err)
 	}
 
 	for _, ext := range ExtensionPostgresMigrations {

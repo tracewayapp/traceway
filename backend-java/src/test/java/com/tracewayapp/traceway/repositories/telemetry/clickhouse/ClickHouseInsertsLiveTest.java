@@ -32,24 +32,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Holds what the inserts declare to the migrated schema, and the order of tags to one row per series. */
 @EnabledIfEnvironmentVariable(named = "TEST_CLICKHOUSE_URL", matches = ".+")
 class ClickHouseInsertsLiveTest {
-    private static final List<String> WRITERS = List.of(
-            "telemetry.store.ClickHouseAiTraceRepository",
-            "telemetry.store.ClickHouseEndpointRepository",
-            "telemetry.store.ClickHouseExceptionRepository",
-            "telemetry.store.ClickHouseLogRecordRepository",
-            "telemetry.store.ClickHouseMetricHistogramRepository",
-            "telemetry.store.ClickHouseMetricPointRepository",
-            "telemetry.store.ClickHouseProfileRepository",
-            "telemetry.store.ClickHouseSessionReasonRepository",
-            "telemetry.store.ClickHouseSessionRecordingRepository",
-            "telemetry.store.ClickHouseSessionRepository",
-            "telemetry.store.ClickHouseSpanRepository",
-            "telemetry.store.ClickHouseTaskRepository",
-            "telemetry.read.ClickHouseEndpointReads",
-            "telemetry.read.ClickHouseExceptionReads",
-            "alerting.ClickHouseFiredNotificationRepository",
-            "monitors.store.ClickHouseCheckResultRepository",
-            "slo.ClickHouseSloBucketRepository");
+    private static final List<Class<?>> WRITERS = List.of(
+            ClickHouseAiTraceRepository.class,
+            ClickHouseEndpointRepository.class,
+            ClickHouseExceptionRepository.class,
+            ClickHouseLogRecordRepository.class,
+            ClickHouseMetricHistogramRepository.class,
+            ClickHouseMetricPointRepository.class,
+            ClickHouseProfileRepository.class,
+            ClickHouseSessionReasonRepository.class,
+            ClickHouseSessionRecordingRepository.class,
+            ClickHouseSessionRepository.class,
+            ClickHouseSpanRepository.class,
+            ClickHouseTaskRepository.class,
+            ClickHouseEndpointReads.class,
+            ClickHouseExceptionReads.class,
+            ClickHouseFiredNotificationRepository.class,
+            ClickHouseCheckResultRepository.class,
+            ClickHouseSloBucketRepository.class);
     /** Their rows carry times the server chose, a few at a time. */
     private static final Set<String> SERVER_TIMES = Set.of("check_results", "fired_notifications", "slo_buckets");
     private static final List<String> KEYS = List.of("server_name", "host.name", "device", "direction", "os.type", "Zone", "état");
@@ -69,8 +69,8 @@ class ClickHouseInsertsLiveTest {
 
     private static List<InsertStatement> inserts() throws ReflectiveOperationException {
         List<InsertStatement> inserts = new ArrayList<>();
-        for (String writer : WRITERS) {
-            for (Field field : Class.forName("com.tracewayapp.traceway." + writer).getDeclaredFields()) {
+        for (Class<?> writer : WRITERS) {
+            for (Field field : writer.getDeclaredFields()) {
                 if (field.getType() == InsertStatement.class && Modifier.isStatic(field.getModifiers())) {
                     field.setAccessible(true);
                     inserts.add((InsertStatement) field.get(null));

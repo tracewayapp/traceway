@@ -1,3 +1,5 @@
+//! What every request passes before and after its handler, and what handlers take from a request.
+
 pub mod admission;
 pub mod auth;
 pub mod body;

@@ -40,7 +40,7 @@ pub struct App {
     /// Whether recordings are no longer taken, since the server stops.
     pub draining: Arc<RwLock<bool>>,
     pub recordings: recordings::Queue,
-    pub executor: notifications::Executor,
+    pub executor: crate::synthetics::lifecycle::Executor,
     pub client_metrics: Mutex<client_metrics::Pipeline>,
     pub client_flush: Mutex<()>,
     pub client_logs: Mutex<client_logs::Limiter>,

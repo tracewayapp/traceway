@@ -1,4 +1,4 @@
-//! Monitors, alert rules and what they set off: notifications, on-call pages, status pages.
+//! Alert rules and what they set off: the outbox and the services it delivers to.
 
 pub mod adapters;
 pub mod delivery;
@@ -13,7 +13,6 @@ use std::{
 
 use crate::unwind::Lock;
 
-pub use crate::synthetics::lifecycle::Executor;
 pub use events::Events;
 pub use worker::start;
 

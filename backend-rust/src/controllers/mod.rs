@@ -1,4 +1,5 @@
-//! The HTTP server: connections, the layers every request passes, and what handlers are made of.
+//! What the server answers: one module per subject, with its routes and handlers. The statements are
+//! in `repositories`.
 
 pub mod account;
 pub mod ack;

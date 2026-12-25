@@ -19,6 +19,8 @@ pub mod ext;
 mod histograms;
 mod ingest;
 mod json;
+#[cfg(test)]
+mod layers;
 mod memory;
 mod middleware;
 mod models;

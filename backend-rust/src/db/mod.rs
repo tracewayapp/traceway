@@ -1,3 +1,5 @@
+//! Opening, migrating and pooling the databases, and the words in which their SQL differs.
+
 pub mod dialect;
 #[cfg(not(feature = "pgch"))]
 pub mod embedded;

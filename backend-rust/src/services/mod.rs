@@ -1,3 +1,5 @@
+//! Logic that several callers share and that is neither HTTP nor SQL.
+
 pub mod captcha;
 pub mod dashboards;
 pub mod fingerprint;

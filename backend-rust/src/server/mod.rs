@@ -130,7 +130,7 @@ async fn serve(
         reporter,
         draining: Arc::default(),
         recordings,
-        executor: notifications::Executor::default(),
+        executor: crate::synthetics::lifecycle::Executor::default(),
         client_metrics: Mutex::default(),
         client_flush: Mutex::default(),
         client_logs: Mutex::default(),

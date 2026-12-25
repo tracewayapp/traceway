@@ -1,7 +1,7 @@
 //! Rules about the impact score of endpoints: one alerts when an endpoint reaches its level.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, hash_map::Entry},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -127,10 +127,21 @@ pub fn evaluate(app: &App, rule: &Rule, level: Level) -> Result<()> {
     let memory = &app.rules.impact;
     let mut reached = memory.impacts(app, &rule.project, requests, now)?;
     reached.retain(|impact| impact.score >= level.least());
-    let endpoints = reached.iter().map(|impact| impact.endpoint.clone());
-    // The first look only learns which endpoints are there already.
-    let Some(known) = memory.known.guard().insert(rule.id, endpoints.collect()) else {
-        return Ok(());
+    let endpoints: BTreeSet<_> = reached
+        .iter()
+        .map(|impact| impact.endpoint.clone())
+        .collect();
+    let known = match memory.known.guard().entry(rule.id) {
+        // The first look only learns which endpoints are there already.
+        Entry::Vacant(rule) => {
+            rule.insert(endpoints);
+            return Ok(());
+        }
+        Entry::Occupied(rule) => {
+            let known = rule.into_mut();
+            known.retain(|endpoint| endpoints.contains(endpoint));
+            known.clone()
+        }
     };
     let name = level.name();
     for impact in reached {
@@ -162,6 +173,10 @@ pub fn evaluate(app: &App, rule: &Rule, level: Level) -> Result<()> {
             app,
             rule.alert(level.severity(), subject, &page, &endpoint, alert),
         )?;
+        // Only now, so that an alert that could not be queued is tried again.
+        if let Some(known) = memory.known.guard().get_mut(&rule.id) {
+            known.insert(endpoint);
+        }
     }
     Ok(())
 }

@@ -219,12 +219,16 @@ fn delete(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     find(&tx, &project.id, id)?;
-    for rule in edit::watching(&tx, &project.id, id)? {
-        edit::remove(&tx, &rule)?;
+    let rules = edit::watching(&tx, &project.id, id)?;
+    for rule in &rules {
+        edit::remove(&tx, rule)?;
     }
     slos::delete(&tx, &project.id, id)?;
     tx.commit()?;
     drop(db);
+    for rule in rules {
+        app.rules.forget(rule.id);
+    }
     let cleared = app
         .store()
         .and_then(|db| slo_buckets::clear(&db, &project.id, id));

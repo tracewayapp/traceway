@@ -32,7 +32,7 @@ regex = "1"
 rustls = { version = "0.23", default-features = false, features = ["std"] }
 rusqlite = { version = "0.37", features = ["bundled", "functions", "serde_json", "trace"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order", "raw_value", "unbounded_depth"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 subtle = "2"
 tempfile = "3"

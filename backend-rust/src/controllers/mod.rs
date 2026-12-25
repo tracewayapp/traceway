@@ -69,7 +69,7 @@ use tower_http::compression::{
 use crate::{
     app::App,
     error::{Result, err},
-    ext, ingest,
+    ext,
     middleware::{
         body, extract::ClientIp, method::wrong_method, observe, security_headers::security_headers,
     },
@@ -99,7 +99,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(tokens::routes())
         .merge(filters::routes())
         .merge(groups::routes())
-        .merge(ingest::routes())
+        .merge(otel::routes())
         .merge(issues::routes())
         .merge(logs::routes())
         .merge(mcp::routes())

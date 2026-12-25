@@ -10,15 +10,9 @@ use std::{
     time::Instant,
 };
 
-use axum::{
-    Json,
-    response::{IntoResponse, Response},
-};
 use chrono::Utc;
 use opentelemetry_proto::tonic::{
-    collector::trace::v1::{
-        ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse,
-    },
+    collector::trace::v1::ExportTraceServiceRequest,
     common::v1::{InstrumentationScope, KeyValue},
     trace::v1::{ResourceSpans, ScopeSpans, Span},
 };
@@ -40,12 +34,13 @@ use crate::{
     ext::Upload,
     ingest::exceptions::source::Source,
     ingest::{
-        Project, accepted,
         ai::{CallData, Matcher, Payload, is_model, upload as store_payloads},
         attrs, otel_id, otel_time, stored_attrs, string_attr,
     },
+    models::project::TokenProject,
     monitoring, notifications,
     notifications::Events,
+    repositories::transactional::projects,
     sdk::progress::Captures,
     time::now,
 };
@@ -59,16 +54,23 @@ const NANOS: u64 = 1_000_000_000;
 
 const SPAN_COLUMNS: &str = "span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp";
 
+/// How many spans of an upload were not stored.
+pub struct Unstored {
+    /// Their ids are not valid.
+    pub rejected: i64,
+    /// They are of more days than an upload may span.
+    pub refused: i64,
+}
+
 pub fn export(
     app: &App,
-    project: &Project,
+    project: &TokenProject,
     batch: ExportTraceServiceRequest,
-    protobuf: bool,
     upload: &Upload,
-) -> Result<Response> {
+) -> Result<Unstored> {
     let started = Instant::now();
     let kept = upload.allowed.data;
-    let Project { id, client, .. } = project;
+    let TokenProject { id, client, .. } = project;
     let client = *client;
     let calls_models = !client && kept && spans(&batch).any(is_model);
     let days = Days::of(spans(&batch));
@@ -133,42 +135,17 @@ pub fn export(
     if let Err(error) = notifications::rules::ai(app, id, export.ai_calls) {
         monitoring::capture_error("AI notification failed", &error);
     }
-    Ok(answer(export.rejected, export.refused, protobuf))
-}
-
-/// How many spans were not stored and why, as OTLP says it.
-fn answer(rejected: i64, refused: i64, protobuf: bool) -> Response {
-    let mut reasons = vec![];
-    if rejected > 0 {
-        reasons.push(format!(
-            "{rejected} spans need valid non-zero trace and span IDs"
-        ));
-    }
+    let refused = export.refused;
     if refused > 0 {
         let limit = DAYS_PER_INSERT * INSERTS;
         monitoring::capture(format!(
             "otel span insert: rejected {refused} spans, one request spans more than {limit} daily partitions"
         ));
-        reasons.push(format!("{refused} spans could not be stored"));
     }
-    let rejected = rejected + refused;
-    let message = reasons.join("; ");
-    if protobuf {
-        let answer = ExportTraceServiceResponse {
-            partial_success: (rejected > 0).then_some(ExportTracePartialSuccess {
-                rejected_spans: rejected,
-                error_message: message,
-            }),
-        };
-        let content_type = [("content-type", "application/x-protobuf")];
-        (content_type, answer.encode_to_vec()).into_response()
-    } else if rejected > 0 {
-        // OTLP/JSON writes 64-bit integers as strings.
-        let partial = json!({"rejectedSpans": rejected.to_string(), "errorMessage": message});
-        Json(json!({"partialSuccess": partial})).into_response()
-    } else {
-        accepted(false)
-    }
+    Ok(Unstored {
+        rejected: export.rejected,
+        refused,
+    })
 }
 
 pub fn spans(batch: &ExportTraceServiceRequest) -> impl Iterator<Item = &Span> {
@@ -185,11 +162,8 @@ fn healthy_healthchecks<'a>(
     batch: &'a ExportTraceServiceRequest,
 ) -> Result<HashSet<Key<'a>>> {
     let (enabled, paths): (bool, Value) = app.known.probes.or_last(project, || {
-        Ok(app.lookup()?.query_row(
-            "SELECT drop_healthy_healthchecks,healthcheck_paths FROM projects WHERE id=?",
-            [project],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?)
+        let db = app.lookup()?;
+        Ok(projects::healthchecks(&db, project)?)
     })?;
     if !enabled {
         return Ok(HashSet::new());

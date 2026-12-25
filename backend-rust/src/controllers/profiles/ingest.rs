@@ -10,8 +10,8 @@ use super::{Labels, archives, project};
 use crate::profiling::{batch::Batch, otlp, parse};
 use crate::{
     app::App,
+    controllers::otel::{Received, Signal, accepted},
     error::{Result, err},
-    ingest::{Received, Signal, accepted},
     monitoring, storage, unwind,
 };
 

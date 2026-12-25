@@ -8,13 +8,11 @@ use axum::{
     http::StatusCode,
     routing::{get, post, put},
 };
-use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::oncall::verification::{self, Outcome};
 use crate::{
-    Connection, Row,
+    Connection,
     app::App,
     error::{Result, err, validation},
     json::{object, same},
@@ -23,6 +21,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::Body,
     },
+    models::contact_method::{ChainStep, ContactMethod},
     notifications::{
         OUTBOX,
         adapters::{
@@ -31,9 +30,17 @@ use crate::{
         },
         delivery::{self, Purpose},
     },
+    oncall::{
+        contact::Email,
+        verification::{self, Outcome},
+    },
+    repositories::transactional::{
+        user_contact_methods::{self, Settings},
+        user_notification_rules,
+    },
     services::mail,
     synthetics::network,
-    time::{display_date, now},
+    time::now,
 };
 
 const MAX_EMAIL: usize = 254;
@@ -75,102 +82,8 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContactMethod {
-    pub id: i64,
-    user_id: i64,
-    pub method_type: String,
-    config: Value,
-    enabled: bool,
-    verified: bool,
-    created_at: String,
-}
-
-/// The settings of an email method. Without an address it is that of the account.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Email {
-    email: String,
-}
-
-impl ContactMethod {
-    fn read(row: &Row) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: row.get("id")?,
-            user_id: row.get("user_id")?,
-            method_type: row.get("method_type")?,
-            config: row.get("config")?,
-            enabled: row.get("enabled")?,
-            verified: row.get("verified")?,
-            created_at: display_date(row.get("created_at")?),
-        })
-    }
-
-    pub fn of(db: &Connection, user: i64) -> Result<Vec<Self>> {
-        Ok(db
-            .prepare("SELECT * FROM user_contact_methods WHERE user_id=? ORDER BY id")?
-            .query_map([user], Self::read)?
-            .collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn find(db: &Connection, user: i64, id: i64) -> Result<Self> {
-        db.query_row(
-            "SELECT * FROM user_contact_methods WHERE user_id=? AND id=?",
-            [user, id],
-            Self::read,
-        )
-        .optional()?
-        .ok_or_else(|| err(404, "Contact method not found"))
-    }
-
-    fn is_sms(&self) -> bool {
-        self.method_type == "sms"
-    }
-
-    /// Whether a page can go out this way now.
-    pub fn usable(&self) -> bool {
-        self.enabled && self.verified && (!self.is_sms() || sms::enabled())
-    }
-
-    fn phone(&self) -> Sms {
-        object(&self.config).unwrap_or_default()
-    }
-
-    fn email(&self) -> String {
-        object::<Email>(&self.config).unwrap_or_default().email
-    }
-
-    /// The settings to send with. `account` is the address of the account.
-    pub fn delivery_config(&self, account: &str) -> Value {
-        if self.method_type != "email" {
-            return self.config.clone();
-        }
-        let own = self.email();
-        json!({"recipients": [if own.is_empty() { account } else { &own }]})
-    }
-
-    /// What the delivery log calls it. An address the owner typed in is not for everybody to read.
-    pub fn target(&self, account: &str, name: &str) -> String {
-        match self.method_type.as_str() {
-            "email" => match self.email().as_str() {
-                "" => format!("{account} (email)"),
-                own => format!("{} (email)", masked(own)),
-            },
-            "sms" => format!("{} (sms)", self.phone().masked()),
-            kind => format!("{name} ({kind})"),
-        }
-    }
-}
-
-fn masked(email: &str) -> String {
-    match email.rfind('@') {
-        None | Some(0) => email.into(),
-        Some(at) => {
-            let first: String = email.chars().take(1).collect();
-            format!("{first}***{}", &email[at..])
-        }
-    }
+fn find(db: &Connection, user: i64, id: i64) -> Result<ContactMethod> {
+    user_contact_methods::find(db, user, id)?.ok_or_else(|| err(404, "Contact method not found"))
 }
 
 /// Looks up the host of a webhook, so it must not run inside a transaction.
@@ -202,7 +115,7 @@ fn check(kind: &str, config: &Value) -> Result<()> {
 }
 
 fn list(State(app): State<Arc<App>>, user: Identity) -> Result<Json<Value>> {
-    let methods = ContactMethod::of(&*app.read()?, user.id)?;
+    let methods = user_contact_methods::list(&*app.read()?, user.id)?;
     Ok(Json(
         json!({"methods": methods, "smsEnabled": sms::enabled()}),
     ))
@@ -230,28 +143,22 @@ fn create(
     check(kind, &config)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let known = ContactMethod::of(&tx, user.id)?;
+    let known = user_contact_methods::list(&tx, user.id)?;
     let same = |method: &ContactMethod| method.method_type == kind && same(&method.config, &config);
     if known.iter().any(same) {
         return Err(validation("You already have this contact method."));
     }
-    let id = tx.query_row(
-        "INSERT INTO user_contact_methods(user_id,method_type,config,enabled,created_at,verified)
-        VALUES(?,?,?,?,?,true) RETURNING id",
-        params![
-            user.id,
-            kind,
-            config.to_string(),
-            input.enabled.unwrap_or(true),
-            now()
-        ],
-        |row| row.get(0),
-    )?;
+    let settings = Settings {
+        kind,
+        config: &config,
+        enabled: input.enabled.unwrap_or(true),
+    };
+    let id = user_contact_methods::insert(&tx, user.id, &settings, &now())?;
     if kind == "sms" {
         let phone = object(&config).unwrap_or_default();
         verification::begin(&app, &tx, id, &phone)?;
     }
-    let method = ContactMethod::find(&tx, user.id, id)?;
+    let method = find(&tx, user.id, id)?;
     tx.commit()?;
     OUTBOX.notify();
     Ok((StatusCode::CREATED, Json(method)))
@@ -263,7 +170,7 @@ fn update(
     Path(id): Path<i64>,
     Body(input): Body<Edit>,
 ) -> Result<Json<ContactMethod>> {
-    let old = ContactMethod::find(&*app.read()?, user.id, id)?;
+    let old = find(&*app.read()?, user.id, id)?;
     let kind = match input.method_type.as_str() {
         "" => old.method_type.as_str(),
         kind => kind,
@@ -275,30 +182,26 @@ fn update(
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let old = ContactMethod::find(&tx, user.id, id)?;
+    let old = find(&tx, user.id, id)?;
     let phone: Sms = object(config).unwrap_or_default();
     let new_number = kind == "sms" && (changed || phone.phone_number != old.phone().phone_number);
     if new_number && !sms::enabled() {
         return Err(validation(sms::UNAVAILABLE));
     }
     let verified = kind != "sms" || (!new_number && old.verified);
-    tx.execute(
-        "UPDATE user_contact_methods SET method_type=?,config=?,enabled=?,verified=? WHERE id=?",
-        params![
-            kind,
-            config.to_string(),
-            input.enabled.unwrap_or(old.enabled),
-            verified,
-            id
-        ],
-    )?;
+    let settings = Settings {
+        kind,
+        config,
+        enabled: input.enabled.unwrap_or(old.enabled),
+    };
+    user_contact_methods::update(&tx, id, &settings, verified)?;
     if old.is_sms() && kind != "sms" {
         delivery::cancel(&tx, Purpose::Verification { method: id })?;
     }
     if new_number {
         verification::begin(&app, &tx, id, &phone)?;
     }
-    let method = ContactMethod::find(&tx, user.id, id)?;
+    let method = find(&tx, user.id, id)?;
     tx.commit()?;
     OUTBOX.notify();
     Ok(Json(method))
@@ -307,15 +210,15 @@ fn update(
 fn delete(State(app): State<Arc<App>>, user: Identity, Path(id): Path<i64>) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    ContactMethod::find(&tx, user.id, id)?;
+    find(&tx, user.id, id)?;
     delivery::cancel(&tx, Purpose::Verification { method: id })?;
-    tx.execute("DELETE FROM user_contact_methods WHERE id=?", [id])?;
+    user_contact_methods::delete(&tx, id)?;
     tx.commit()?;
     Ok(Json(json!({"message": "Contact method deleted"})))
 }
 
 fn test(State(app): State<Arc<App>>, user: Identity, Path(id): Path<i64>) -> Result<Json<Value>> {
-    let method = ContactMethod::find(&*app.read()?, user.id, id)?;
+    let method = find(&*app.read()?, user.id, id)?;
     if method.is_sms() && !sms::enabled() {
         return Err(validation(sms::UNAVAILABLE));
     }
@@ -339,7 +242,7 @@ fn verify(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    ContactMethod::find(&tx, user.id, id)?;
+    find(&tx, user.id, id)?;
     let outcome = verification::check(&tx, id, input.code.trim())?;
     tx.commit()?;
     match outcome {
@@ -355,7 +258,7 @@ fn resend_code(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let method = ContactMethod::find(&tx, user.id, id)?;
+    let method = find(&tx, user.id, id)?;
     if !method.is_sms() {
         return Err(validation("Only phone numbers need verification."));
     }
@@ -368,43 +271,17 @@ fn resend_code(
     Ok(Json(json!({"message": "Verification code sent"})))
 }
 
-/// A step of a chain: which method, and how long after the page.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Step {
-    id: i64,
-    pub contact_method_id: i64,
-    pub delay_minutes: i64,
-}
-
-/// The steps for pages of an urgency, `high` or `low`.
-pub fn chain(db: &Connection, user: i64, urgency: &str) -> Result<Vec<Step>> {
-    Ok(db
-        .prepare(
-            "SELECT id,contact_method_id,delay_minutes FROM user_notification_rules
-            WHERE user_id=? AND urgency=? ORDER BY position",
-        )?
-        .query_map(params![user, urgency], |row| {
-            Ok(Step {
-                id: row.get(0)?,
-                contact_method_id: row.get(1)?,
-                delay_minutes: row.get(2)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
 #[derive(Serialize)]
 struct Chains {
-    high: Vec<Step>,
-    low: Vec<Step>,
+    high: Vec<ChainStep>,
+    low: Vec<ChainStep>,
 }
 
 impl Chains {
     fn of(db: &Connection, user: i64) -> Result<Self> {
         Ok(Self {
-            high: chain(db, user, "high")?,
-            low: chain(db, user, "low")?,
+            high: user_notification_rules::chain(db, user, "high")?,
+            low: user_notification_rules::chain(db, user, "low")?,
         })
     }
 }
@@ -464,72 +341,23 @@ fn set_chains(
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let methods = ContactMethod::of(&tx, user.id)?;
+    let methods = user_contact_methods::list(&tx, user.id)?;
     for step in input.high.iter().chain(&input.low) {
         check_step(step, &methods)?;
     }
-    tx.execute(
-        "DELETE FROM user_notification_rules WHERE user_id=?",
-        [user.id],
-    )?;
+    user_notification_rules::clear(&tx, user.id)?;
     for (urgency, steps) in [("high", &input.high), ("low", &input.low)] {
         for (position, step) in steps.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO user_notification_rules(user_id,urgency,position,delay_minutes,
-                    contact_method_id,created_at) VALUES(?,?,?,?,?,?)",
-                params![
-                    user.id,
-                    urgency,
-                    position,
-                    step.delay_minutes,
-                    step.contact_method_id,
-                    now()
-                ],
-            )?;
+            let step = user_notification_rules::NewStep {
+                urgency,
+                position,
+                delay_minutes: step.delay_minutes,
+                contact_method: step.contact_method_id,
+            };
+            user_notification_rules::insert(&tx, user.id, &step, &now())?;
         }
     }
     let chains = Chains::of(&tx, user.id)?;
     tx.commit()?;
     Ok(Json(chains))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn method(kind: &str, config: Value) -> ContactMethod {
-        ContactMethod {
-            id: 1,
-            user_id: 1,
-            method_type: kind.into(),
-            config,
-            enabled: true,
-            verified: true,
-            created_at: String::new(),
-        }
-    }
-
-    #[test]
-    fn the_delivery_log_shows_no_private_address() {
-        let target = |kind, config| method(kind, config).target("ann@example.com", "Ann");
-        assert_eq!(target("email", json!({})), "ann@example.com (email)");
-        assert_eq!(
-            target("email", json!({"email": "ann@home.org"})),
-            "a***@home.org (email)"
-        );
-        assert_eq!(
-            target("sms", json!({"phoneNumber": "+12025550123"})),
-            "***0123 (sms)"
-        );
-        assert_eq!(target("sms", json!({"phoneNumber": "+12"})), "*** (sms)");
-        assert_eq!(target("slack", json!({})), "Ann (slack)");
-    }
-
-    #[test]
-    fn email_goes_to_the_account_unless_another_address_is_given() {
-        let config = |config| method("email", config).delivery_config("ann@example.com");
-        assert_eq!(config(json!({}))["recipients"][0], "ann@example.com");
-        let own = config(json!({"email": "ann@home.org"}));
-        assert_eq!(own["recipients"][0], "ann@home.org");
-    }
 }

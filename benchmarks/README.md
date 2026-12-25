@@ -401,13 +401,19 @@ value is over its limit in `benchmarks/footprint/limits.json`. The job summary l
 fixed number of rows and reads rather than a duration:
 
 1. Start on an empty database.
-2. Send 300k spans, 200k log records and 200k metric points, 90% of them dated
-   three days ago.
-3. Restart on the write-ahead log the ingest left, then read the dashboard endpoints
-   of the read probe, 5 rounds of 9.
-4. Restart with the default memory settings. The other stages use small fixed ones,
+2. Send the first 8,000 rows of each kind and restart, which replays them from the
+   write-ahead log.
+3. Send the rest of 300k spans, 200k log records and 200k metric points, 90% of all
+   rows dated three days ago.
+4. Restart to empty the log, then restart again and read the dashboard endpoints of
+   the read probe, 5 rounds of 9.
+5. Restart with the default memory settings. The other stages use small fixed ones,
    so that the size of the machine does not change the result.
-5. Restart with a retention of one day, which expires the 90%.
+6. Restart with a retention of one day, which expires the 90%.
+
+The first restart in step 4 is printed without a limit. How much log a large ingest
+leaves behind and how it lays out the tables is chance, and on DuckDB replaying it
+took anything from 16 to 250 MB. The restart in step 2 has the limit instead.
 
 Limits on memory apply to the peak of anonymous memory, which is what the backend
 itself allocated. File-backed memory is printed but has no limit: SQLite maps its

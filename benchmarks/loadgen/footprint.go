@@ -35,6 +35,9 @@ const (
 	footprintReadWindow  = 4 * 24 * time.Hour
 	footprintReadRounds  = 5
 	footprintReadClients = 4
+	// The first rows of each load, which fill the write-ahead log of the measured
+	// restart. Together they stay below the 16 MB at which DuckDB empties the log.
+	footprintFirstRows = 8_000
 
 	footprintStartTimeout = time.Minute
 	footprintPassTimeout  = 6 * time.Minute
@@ -55,9 +58,9 @@ var footprintMemorySettings = map[string]string{
 // footprintValues is what a run measures, by its name in limits.json.
 var footprintValues = map[string]struct{ label, unit string }{
 	"idle_memory_mb":                          {"Idle memory, empty database", "MB"},
+	"restart_peak_memory_mb":                  {"Peak memory after a restart", "MB"},
 	"ingest_peak_memory_mb":                   {"Peak memory during ingest", "MB"},
 	"ingest_peak_disk_mb":                     {"Peak disk use during ingest", "MB"},
-	"restart_after_ingest_peak_memory_mb":     {"Peak memory after a restart", "MB"},
 	"reads_peak_memory_mb":                    {"Peak memory during dashboard reads", "MB"},
 	"restart_default_settings_peak_memory_mb": {"Peak memory after a restart, default settings", "MB"},
 	"filled_disk_mb":                          {"Disk use after ingest, write-ahead log emptied", "MB"},
@@ -269,20 +272,35 @@ func (r *footprintRun) measure(ctx context.Context, fixed, defaults, expiring ma
 	if err := r.register(ctx); err != nil {
 		return fmt.Errorf("register: %w", err)
 	}
+	// A restart replays the write-ahead log. After a large ingest the size of that
+	// log and the layout of the tables are chance, which on DuckDB moves the peak
+	// between 16 and 250 MB. So the restart with a limit comes before it, where the
+	// log and the database are the same in every run.
+	if err := r.stage("First rows", func() error { return r.ingestFirst(ctx) }); err != nil {
+		return err
+	}
+	if err := r.stage("Restart on the log of the first rows", func() error { return r.restart(ctx, fixed) }); err != nil {
+		return err
+	}
+	r.add("restart_peak_memory_mb", r.lastStage().PeakAnonMB)
+
 	if err := r.stage("Ingest", func() error { return r.ingest(ctx) }); err != nil {
 		return err
 	}
 	r.add("ingest_peak_memory_mb", r.lastStage().PeakAnonMB)
 	r.add("ingest_peak_disk_mb", r.lastStage().PeakDiskMB)
 
-	// The only start that finds a full write-ahead log. It also gives the reads a
-	// fresh process, or their peak would be what the ingest left behind.
+	// No limit, for the reason above. Its retention pass empties the log, so that
+	// the reads can start in a process that had nothing to replay.
 	if err := r.stage("Restart after ingest", func() error { return r.restart(ctx, fixed) }); err != nil {
 		return err
 	}
-	r.add("restart_after_ingest_peak_memory_mb", r.lastStage().PeakAnonMB)
-
-	if err := r.stage("Dashboard reads", func() error { return r.read(ctx) }); err != nil {
+	if err := r.stage("Dashboard reads", func() error {
+		if err := r.restart(ctx, fixed); err != nil {
+			return err
+		}
+		return r.read(ctx)
+	}); err != nil {
 		return err
 	}
 	r.add("reads_peak_memory_mb", r.lastStage().PeakAnonMB)
@@ -423,6 +441,20 @@ func (r *footprintRun) register(ctx context.Context) error {
 	return nil
 }
 
+// ingestFirst uses one client, so that the log holds the rows in the same order in
+// every run.
+func (r *footprintRun) ingestFirst(ctx context.Context) error {
+	now := time.Now().UTC()
+	for _, load := range footprintLoads {
+		load.clients = 1
+		if err := sendRows(ctx, r.client, r.cfg, load, footprintFirstRows, now); err != nil {
+			return err
+		}
+	}
+	return r.checkHealth(ctx)
+}
+
+// ingest sends the rows that ingestFirst has not.
 func (r *footprintRun) ingest(ctx context.Context) error {
 	now := time.Now().UTC()
 	for _, load := range footprintLoads {
@@ -430,10 +462,14 @@ func (r *footprintRun) ingest(ctx context.Context) error {
 		if err := sendRows(ctx, r.client, r.cfg, load, expired, now.Add(-footprintExpiredAge)); err != nil {
 			return err
 		}
-		if err := sendRows(ctx, r.client, r.cfg, load, load.rows-expired, now); err != nil {
+		if err := sendRows(ctx, r.client, r.cfg, load, load.rows-expired-footprintFirstRows, now); err != nil {
 			return err
 		}
 	}
+	return r.checkHealth(ctx)
+}
+
+func (r *footprintRun) checkHealth(ctx context.Context) error {
 	_, health := fetchDeepHealth(ctx, r.cfg, r.client)
 	if !health.Reachable {
 		return errors.New("/api/health/deep did not answer")

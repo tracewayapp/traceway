@@ -108,7 +108,7 @@ func evaluatePolledRules(ctx context.Context) {
 		if len(messages) == 0 {
 			messages = []Message{result.Message}
 		}
-		guards := []dispatchGuard{unchangedRule(rule)}
+		guards := []dispatchGuard{unchangedRule(rule.Id, rule.UpdatedAt)}
 		if result.Fired && !perSeries {
 			guards = append(guards, claimCooldown(rule, ""))
 		}

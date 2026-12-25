@@ -342,21 +342,15 @@ func TestSLOBurnRateRecoversOnTheShortWindow(t *testing.T) {
 
 func TestSLORuleStateTransitionsOnce(t *testing.T) {
 	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1}`, 0)
-	now := time.Now().UTC()
-	transition := func(firing bool) bool {
-		changed, err := db.ExecuteTransaction(func(tx *sql.Tx) (bool, error) {
-			return transactional.NotificationRuleStateRepository.Transition(tx, fixture.Rule.Id, firing, now)
-		})
+	for _, firing := range []bool{true, false, true} {
+		loaded, err := loadRuleState(context.Background(), fixture.Rule.Id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return changed
-	}
-	if !transition(true) || transition(true) {
-		t.Fatal("only the first of two instances may record the fire")
-	}
-	if !transition(false) || transition(false) {
-		t.Fatal("only the first of two instances may record the recovery")
+		transition := transitionRule(fixture.Rule.Id, loaded, firing, time.Now().UTC())
+		if !inTx(t, transition) || inTx(t, transition) {
+			t.Fatalf("only the first of two instances may record firing = %v", firing)
+		}
 	}
 }
 
@@ -384,28 +378,6 @@ func TestSLORuleRetriesWhenTheSendFails(t *testing.T) {
 	}
 }
 
-func TestSLORecoveryResolvesThePageOfAnEscalationRule(t *testing.T) {
-	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 15)
-	if _, err := db.DB.Exec("UPDATE notification_channels SET channel_type = 'escalation', config = ?", []byte(`{"policyId":1}`)); err != nil {
-		t.Fatal(err)
-	}
-	var paged []bool
-	stubRulePager(t, func(_ *sql.Tx, _ *models.NotificationRuleWithChannel, msg Message) (bool, error) {
-		if msg.DedupToken != SLODedupToken(fixture.SLO.Id) {
-			t.Errorf("dedup token = %q", msg.DedupToken)
-		}
-		paged = append(paged, msg.Recovered)
-		return true, nil
-	})
-	for _, good := range []int64{90, 100} {
-		seedBuckets(t, fixture, 60, good, 100)
-		evaluatePolledRules(context.Background())
-	}
-	if len(paged) != 2 || paged[0] || !paged[1] {
-		t.Fatalf("expected the page to open and then to resolve during the cooldown, got recovered = %v", paged)
-	}
-}
-
 // The transition commits with the message that reports it, so a recovery that
 // could not be stored is due again.
 func TestSLORecoveryIsRetriedWhenThePageCannotBeResolved(t *testing.T) {
@@ -415,6 +387,9 @@ func TestSLORecoveryIsRetriedWhenThePageCannotBeResolved(t *testing.T) {
 	}
 	attempts := 0
 	stubRulePager(t, func(_ *sql.Tx, _ *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+		if msg.DedupToken != SLODedupToken(fixture.SLO.Id) {
+			t.Errorf("dedup token = %q", msg.DedupToken)
+		}
 		if msg.Recovered {
 			attempts++
 			if attempts == 1 {
@@ -465,5 +440,34 @@ func TestOutdatedSLOEvaluationLeavesTheNewerAlertFiring(t *testing.T) {
 	evaluatePolledRules(ctx)
 	if got := len(outboxRows(t)); got != 2 {
 		t.Fatalf("the newer alert never recovered: %d deliveries", got)
+	}
+}
+
+// One instance decides that the rule recovered and is held up. Meanwhile another
+// one reports that recovery and, once the cooldown is over, a new alert.
+func TestDelayedSLORecoveryLeavesTheNewerAlertFiring(t *testing.T) {
+	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 15)
+	ctx := context.Background()
+	seedBuckets(t, fixture, 60, 90, 100)
+	evaluatePolledRules(ctx)
+
+	t.Cleanup(func() { polledEvaluators["slo_burn_rate"] = evaluateSLOBurnRate })
+	polledEvaluators["slo_burn_rate"] = func(ctx context.Context, rule *models.NotificationRule, projectId uuid.UUID) (*EvalResult, error) {
+		delayed, err := evaluateSLOBurnRate(ctx, rule, projectId)
+		polledEvaluators["slo_burn_rate"] = evaluateSLOBurnRate
+		evaluatePolledRules(ctx)
+		ageCooldowns(t, 16*time.Minute)
+		seedBuckets(t, fixture, 60, 90, 100)
+		evaluatePolledRules(ctx)
+		return delayed, err
+	}
+	seedBuckets(t, fixture, 60, 100, 100)
+	evaluatePolledRules(ctx)
+
+	if got := len(outboxRows(t)); got != 3 {
+		t.Errorf("expected an alert, its recovery and the newer alert, got %d deliveries", got)
+	}
+	if !ruleState(t, fixture.Rule.Id) {
+		t.Error("the delayed recovery ended the newer episode")
 	}
 }

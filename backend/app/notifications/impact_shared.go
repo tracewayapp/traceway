@@ -2,6 +2,7 @@ package notifications
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -132,7 +133,12 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 	}
 	if len(crossed) == 0 {
 		if next != state.Detail {
-			_, err = db.ExecuteTransactionContext(ctx, advance)
+			_, err = db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
+				if unchanged, err := unchangedRule(rule.Id, rule.UpdatedAt)(tx); err != nil || !unchanged {
+					return false, err
+				}
+				return advance(tx)
+			})
 		}
 		return &EvalResult{Fired: false}, err
 	}

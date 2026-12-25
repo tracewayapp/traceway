@@ -154,7 +154,7 @@ func TestAlertWaitsForARuleEditPostgres(t *testing.T) {
 			return struct{}{}, err
 		}
 		wg.Go(func() {
-			sent = dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, unchangedRule(rule), claimCooldown(rule, ""), signal)
+			sent = dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, unchangedRule(rule.Id, rule.UpdatedAt), claimCooldown(rule, ""), signal)
 		})
 		waitUntilBlocked(t, editor, claimed)
 		return struct{}{}, transactional.NotificationRuleRepository.UpdateEnabled(tx, rule.Id, true)
@@ -169,7 +169,7 @@ func TestAlertWaitsForARuleEditPostgres(t *testing.T) {
 		t.Error("the edited rule starts in a cooldown")
 	}
 	rule = inTx(t, transactional.NotificationRuleRepository.FindEnabledPolledRules)[0]
-	if !dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, unchangedRule(rule), claimCooldown(rule, "")) {
+	if !dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, unchangedRule(rule.Id, rule.UpdatedAt), claimCooldown(rule, "")) {
 		t.Error("the next poll should send")
 	}
 }

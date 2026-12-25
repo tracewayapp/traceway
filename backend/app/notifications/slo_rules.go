@@ -97,16 +97,16 @@ func evaluateSLOBurnRate(ctx context.Context, rule *models.NotificationRule, pro
 	met := long.Total > 0 && longBurn >= cfg.BurnRateThreshold && shortBurn >= cfg.BurnRateThreshold
 	clear := longBurn < cfg.BurnRateThreshold || shortBurn < cfg.BurnRateThreshold
 
-	fire, recover, err := nextRuleState(ctx, rule, met, clear, now)
+	fire, recover, transition, err := nextRuleState(ctx, rule, met, clear, now)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case fire:
-		return &EvalResult{Fired: true, Message: buildSLOBurnRateMessage(entity, longBurn, shortBurn, cfg.LongWindowMinutes, cfg.ShortWindowMinutes, cfg.BurnRateThreshold, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, true, now)}, nil
+		return &EvalResult{Fired: true, Message: buildSLOBurnRateMessage(entity, longBurn, shortBurn, cfg.LongWindowMinutes, cfg.ShortWindowMinutes, cfg.BurnRateThreshold, getProjectName(ctx, projectId)), guard: transition}, nil
 	case recover:
 		detail := fmt.Sprintf("The burn rate is back to %.1fx over the last %s and %.1fx over the last %s (threshold %.1fx).", longBurn, windowLabel(cfg.LongWindowMinutes), shortBurn, windowLabel(cfg.ShortWindowMinutes), cfg.BurnRateThreshold)
-		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, false, now)}, nil
+		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId)), guard: transition}, nil
 	}
 	return &EvalResult{}, nil
 }
@@ -139,19 +139,19 @@ func evaluateSLOBudgetConsumed(ctx context.Context, rule *models.NotificationRul
 	met := ok && consumed >= cfg.ConsumedPercent
 	clear := !ok || consumed < cfg.ConsumedPercent
 
-	fire, recover, err := nextRuleState(ctx, rule, met, clear, now)
+	fire, recover, transition, err := nextRuleState(ctx, rule, met, clear, now)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case fire:
-		return &EvalResult{Fired: true, Message: buildSLOBudgetConsumedMessage(entity, consumed, cfg.ConsumedPercent, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, true, now)}, nil
+		return &EvalResult{Fired: true, Message: buildSLOBudgetConsumedMessage(entity, consumed, cfg.ConsumedPercent, getProjectName(ctx, projectId)), guard: transition}, nil
 	case recover:
 		detail := fmt.Sprintf("%.1f%% of the %d-day error budget is consumed, below the %.0f%% line again.", consumed, entity.WindowDays, cfg.ConsumedPercent)
 		if !ok {
 			detail = fmt.Sprintf("The SLO has no data in its %d-day window.", entity.WindowDays)
 		}
-		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, false, now)}, nil
+		return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, detail, getProjectName(ctx, projectId)), guard: transition}, nil
 	}
 	return &EvalResult{}, nil
 }
@@ -164,37 +164,39 @@ func sliceAligned(minutes, bucketMinutes int) int {
 }
 
 func recoverDisabledSLO(ctx context.Context, rule *models.NotificationRule, entity *models.SLO, projectId uuid.UUID, now time.Time) (*EvalResult, error) {
-	_, recover, err := nextRuleState(ctx, rule, false, true, now)
+	_, recover, transition, err := nextRuleState(ctx, rule, false, true, now)
 	if err != nil || !recover {
 		return &EvalResult{}, err
 	}
-	return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, "The SLO was disabled.", getProjectName(ctx, projectId)), guard: transitionRule(rule.Id, false, now)}, nil
+	return &EvalResult{Recovered: true, Message: buildSLORecoveredMessage(entity, "The SLO was disabled.", getProjectName(ctx, projectId)), guard: transition}, nil
 }
 
 // nextRuleState decides whether a rule starts or stops firing. It stores nothing:
-// the result carries transitionRule as its guard, so the state changes with the
-// alert or the recovery that reports it, or is found again by the next poll.
-func nextRuleState(ctx context.Context, rule *models.NotificationRule, met bool, clear bool, now time.Time) (fire bool, recover bool, err error) {
-	var lastFired *time.Time
-	state, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationRuleState, error) {
-		state, err := transactional.NotificationRuleStateRepository.Find(tx, rule.Id)
-		if err == nil && met && (state == nil || !state.Firing) {
-			lastFired, err = transactional.NotificationRuleCooldownRepository.LastFired(tx, rule.Id)
-		}
-		return state, err
-	})
+// the result carries transition as its guard, so the state changes with the alert
+// or the recovery that reports it, or is found again by the next poll.
+func nextRuleState(ctx context.Context, rule *models.NotificationRule, met bool, clear bool, now time.Time) (fire bool, recover bool, transition dispatchGuard, err error) {
+	state, err := loadRuleState(ctx, rule.Id)
 	if err != nil {
-		return false, false, err
+		return false, false, nil, err
 	}
-	if state != nil && state.Firing {
-		return false, clear, nil
+	if state.Firing {
+		return false, clear, transitionRule(rule.Id, state, false, now), nil
 	}
-	return met && !models.CoolingDown(lastFired, models.CooldownDuration(rule.CooldownMinutes), now), false, nil
+	if !met {
+		return false, false, nil, nil
+	}
+	lastFired, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*time.Time, error) {
+		return transactional.NotificationRuleCooldownRepository.LastFired(tx, rule.Id)
+	})
+	if err != nil || models.CoolingDown(lastFired, models.CooldownDuration(rule.CooldownMinutes), now) {
+		return false, false, nil, err
+	}
+	return true, false, transitionRule(rule.Id, state, true, now), nil
 }
 
-func transitionRule(ruleId int, firing bool, now time.Time) dispatchGuard {
+func transitionRule(ruleId int, previous models.NotificationRuleState, firing bool, now time.Time) dispatchGuard {
 	return func(tx *sql.Tx) (bool, error) {
-		return transactional.NotificationRuleStateRepository.Transition(tx, ruleId, firing, now)
+		return transactional.NotificationRuleStateRepository.Transition(tx, ruleId, previous, firing, now)
 	}
 }
 

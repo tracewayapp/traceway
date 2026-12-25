@@ -22,17 +22,19 @@ func (r *notificationRuleStateRepository) Find(tx *sql.Tx, ruleId int) (*models.
 	)
 }
 
-func (r *notificationRuleStateRepository) Transition(tx *sql.Tx, ruleId int, firing bool, now time.Time) (bool, error) {
+// Transition starts or ends a rule's firing episode, but only while its row is still the one the caller loaded
+// (a zero previous means there was none). A recovery that was held up must not end an episode that began since.
+func (r *notificationRuleStateRepository) Transition(tx *sql.Tx, ruleId int, previous models.NotificationRuleState, firing bool, now time.Time) (bool, error) {
 	var since any
 	if firing {
 		since = now.UTC()
 	}
-	params := lit.P{"rule_id": ruleId, "firing": firing, "since": since, "updated_at": now.UTC()}
-	changed, err := execAffected(tx, "UPDATE notification_rule_states SET firing = :firing, since = :since, updated_at = :updated_at WHERE rule_id = :rule_id AND firing <> :firing", params)
-	if err != nil || changed {
-		return changed, err
+	if previous.Id == 0 {
+		return execAffected(tx, "INSERT INTO notification_rule_states (rule_id, firing, since, updated_at) VALUES (:rule_id, :firing, :since, :updated_at) ON CONFLICT(rule_id) DO NOTHING",
+			lit.P{"rule_id": ruleId, "firing": firing, "since": since, "updated_at": now.UTC()})
 	}
-	return execAffected(tx, "INSERT INTO notification_rule_states (rule_id, firing, since, updated_at) VALUES (:rule_id, :firing, :since, :updated_at) ON CONFLICT(rule_id) DO NOTHING", params)
+	return execAffected(tx, "UPDATE notification_rule_states SET firing = :firing, since = :since, updated_at = :updated_at WHERE id = :id AND firing <> :firing AND updated_at = :loaded_at",
+		lit.P{"id": previous.Id, "firing": firing, "since": since, "loaded_at": previous.UpdatedAt.UTC(), "updated_at": now.UTC()})
 }
 
 // SwapDetail replaces what a rule remembers about its last notifications, but only while its row is still the

@@ -21,6 +21,70 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
+// The cases share one database, because migrating a new one takes seconds under
+// the race detector.
+func TestSharedCooldown(t *testing.T) {
+	fixture := setupDispatchDB(t)
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, fixture *dispatchFixture)
+	}{
+		{"PolledRuleAlertsOncePerCooldownOverAllInstances", testPolledRuleAlertsOncePerCooldownOverAllInstances},
+		{"LostClaimSendsNothingAndLeavesNoTrace", testLostClaimSendsNothingAndLeavesNoTrace},
+		{"FailedDispatchReleasesTheClaimAndEarlierMessages", testFailedDispatchReleasesTheClaimAndEarlierMessages},
+		{"EscalationRuleOpensNoSecondPageDuringTheCooldown", testEscalationRuleOpensNoSecondPageDuringTheCooldown},
+		{"PolledAlertIsHeldBackWhenItsRuleChangedMeanwhile", testPolledAlertIsHeldBackWhenItsRuleChangedMeanwhile},
+		{"DisabledRuleIsNotDispatched", testDisabledRuleIsNotDispatched},
+		{"IngestRulesAlertOncePerErrorOverAllInstances", testIngestRulesAlertOncePerErrorOverAllInstances},
+		{"LostEventClaimKeepsTheOriginalCooldown", testLostEventClaimKeepsTheOriginalCooldown},
+		{"EventClaimAcceptsAnyClientToken", testEventClaimAcceptsAnyClientToken},
+		{"ImpactRuleReportsEachCrossingOnceOverAllInstances", testImpactRuleReportsEachCrossingOnceOverAllInstances},
+		{"SwapNeedsTheRowItLoaded", testSwapNeedsTheRowItLoaded},
+		{"ImpactBaselineOfAnEditedConditionIsNotStored", testImpactBaselineOfAnEditedConditionIsNotStored},
+		{"ImpactRuleDoesNotJudgeByAScanOlderThanItsState", testImpactRuleDoesNotJudgeByAScanOlderThanItsState},
+		{"ImpactCrossingSurvivesALostClaim", testImpactCrossingSurvivesALostClaim},
+		{"UpgradeSeedsCooldownsFromTheOutbox", testUpgradeSeedsCooldownsFromTheOutbox},
+		{"PruneTokensFollowsEachRulesOwnCooldown", testPruneTokensFollowsEachRulesOwnCooldown},
+		{"CooldownPastWhatADurationHoldsStillHolds", testCooldownPastWhatADurationHoldsStillHolds},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture.reset(t)
+			tc.run(t, fixture)
+		})
+	}
+}
+
+// reset puts the database back to what setupDispatchDB made.
+func (f *dispatchFixture) reset(t *testing.T) {
+	t.Helper()
+	ClearRuleState(f.Rule.Id)
+	impactCacheMu.Lock()
+	clear(impactCache)
+	impactCacheMu.Unlock()
+	for _, table := range []string{"endpoints_v2", "archived_exceptions"} {
+		if _, err := db.TelemetryDB.Exec("DELETE FROM " + table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.Channel.ChannelType = "slack"
+	f.Rule.CooldownMinutes = 15
+	inTx(t, func(tx *sql.Tx) (struct{}, error) {
+		for _, table := range []string{"notification_rule_cooldowns", "notification_rule_states", "notification_outbox"} {
+			if _, err := tx.Exec("DELETE FROM " + table); err != nil {
+				return struct{}{}, err
+			}
+		}
+		if _, err := tx.Exec("DELETE FROM notification_rules WHERE id <> ?", f.Rule.Id); err != nil {
+			return struct{}{}, err
+		}
+		if _, err := tx.Exec("UPDATE notification_rules SET name = ?, enabled = 1, snoozed_until = NULL, cooldown_minutes = 15", f.Rule.Name); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, transactional.NotificationChannelRepository.Update(tx, f.Channel)
+	})
+	setRule(t, f, "new_error", "{}")
+}
+
 func storedCooldown(t *testing.T, ruleId int) *time.Time {
 	t.Helper()
 	return inTx(t, func(tx *sql.Tx) (*time.Time, error) {
@@ -53,6 +117,13 @@ func setRule(t *testing.T, fixture *dispatchFixture, ruleType, config string) {
 	fixture.Rule.RuleType, fixture.Rule.Config = ruleType, []byte(config)
 }
 
+func loadRule(t *testing.T, ruleId int) *models.NotificationRule {
+	t.Helper()
+	return inTx(t, func(tx *sql.Tx) (*models.NotificationRule, error) {
+		return transactional.NotificationRuleRepository.FindById(tx, ruleId)
+	})
+}
+
 func useEscalationChannel(t *testing.T, fixture *dispatchFixture) {
 	t.Helper()
 	inTx(t, func(tx *sql.Tx) (struct{}, error) {
@@ -76,8 +147,7 @@ func stubPolledRule(t *testing.T, fixture *dispatchFixture) *int {
 	return &evaluations
 }
 
-func TestPolledRuleAlertsOncePerCooldownOverAllInstances(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testPolledRuleAlertsOncePerCooldownOverAllInstances(t *testing.T, fixture *dispatchFixture) {
 	evaluations := stubPolledRule(t, fixture)
 	ctx := context.Background()
 
@@ -97,8 +167,7 @@ func TestPolledRuleAlertsOncePerCooldownOverAllInstances(t *testing.T) {
 
 // Both instances evaluated before either alerted, so only the claim is left to
 // tell them apart.
-func TestLostClaimSendsNothingAndLeavesNoTrace(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testLostClaimSendsNothingAndLeavesNoTrace(t *testing.T, fixture *dispatchFixture) {
 	ctx := context.Background()
 	alert := []Message{{Subject: "error rate"}}
 
@@ -117,8 +186,7 @@ func TestLostClaimSendsNothingAndLeavesNoTrace(t *testing.T) {
 	}
 }
 
-func TestFailedDispatchReleasesTheClaimAndEarlierMessages(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testFailedDispatchReleasesTheClaimAndEarlierMessages(t *testing.T, fixture *dispatchFixture) {
 	setRule(t, fixture, "impact_score_high", "{}")
 	useEscalationChannel(t, fixture)
 	calls := 0
@@ -146,8 +214,7 @@ func TestFailedDispatchReleasesTheClaimAndEarlierMessages(t *testing.T) {
 }
 
 // A resolved page no longer absorbs a repeat, so the cooldown has to.
-func TestEscalationRuleOpensNoSecondPageDuringTheCooldown(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testEscalationRuleOpensNoSecondPageDuringTheCooldown(t *testing.T, fixture *dispatchFixture) {
 	useEscalationChannel(t, fixture)
 	opened := 0
 	stubRulePager(t, func(*sql.Tx, *models.NotificationRuleWithChannel, Message) (bool, error) {
@@ -162,8 +229,7 @@ func TestEscalationRuleOpensNoSecondPageDuringTheCooldown(t *testing.T) {
 	}
 }
 
-func TestPolledAlertIsHeldBackWhenItsRuleChangedMeanwhile(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testPolledAlertIsHeldBackWhenItsRuleChangedMeanwhile(t *testing.T, fixture *dispatchFixture) {
 	stubPolledRule(t, fixture)
 	evaluate := polledEvaluators["error_rate_threshold"]
 	polledEvaluators["error_rate_threshold"] = func(ctx context.Context, rule *models.NotificationRule, projectId uuid.UUID) (*EvalResult, error) {
@@ -183,8 +249,7 @@ func TestPolledAlertIsHeldBackWhenItsRuleChangedMeanwhile(t *testing.T) {
 	}
 }
 
-func TestDisabledRuleIsNotDispatched(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testDisabledRuleIsNotDispatched(t *testing.T, fixture *dispatchFixture) {
 	inTx(t, func(tx *sql.Tx) (struct{}, error) {
 		return struct{}{}, transactional.NotificationRuleRepository.UpdateEnabled(tx, fixture.Rule.Id, false)
 	})
@@ -207,10 +272,10 @@ func seedErrors(t *testing.T, projectId uuid.UUID, hashes ...string) hooks.Repor
 	return event
 }
 
-func TestIngestRulesAlertOncePerErrorOverAllInstances(t *testing.T) {
+func testIngestRulesAlertOncePerErrorOverAllInstances(t *testing.T, fixture *dispatchFixture) {
 	for _, ruleType := range []string{"new_error", "error_regression"} {
 		t.Run(ruleType, func(t *testing.T) {
-			fixture := setupDispatchDB(t)
+			fixture.reset(t)
 			setRule(t, fixture, ruleType, "{}")
 			event := seedErrors(t, fixture.Rule.ProjectId, "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb")
 
@@ -235,8 +300,7 @@ func TestIngestRulesAlertOncePerErrorOverAllInstances(t *testing.T) {
 
 // The instance that lost must be ready when the cooldown ends, not a whole
 // cooldown after it lost.
-func TestLostEventClaimKeepsTheOriginalCooldown(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testLostEventClaimKeepsTheOriginalCooldown(t *testing.T, fixture *dispatchFixture) {
 	ctx := context.Background()
 	key := errorDedupKey(fixture.Rule.Id, "aaaaaaaaaaaaaaaa")
 	dispatchEvent(ctx, fixture.Rule, key, Message{Subject: "s"})
@@ -255,8 +319,7 @@ func TestLostEventClaimKeepsTheOriginalCooldown(t *testing.T) {
 	}
 }
 
-func TestEventClaimAcceptsAnyClientToken(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testEventClaimAcceptsAnyClientToken(t *testing.T, fixture *dispatchFixture) {
 	for i, name := range []string{strings.Repeat("conversation", 1000), "bad \xff utf-8 \x00"} {
 		dispatchEvent(context.Background(), fixture.Rule, aiConversationCostDedupKey(fixture.Rule.Id, name), Message{Subject: "s"})
 		if got := len(outboxRows(t)); got != i+1 {
@@ -280,8 +343,7 @@ func setImpactScannedAt(projectId uuid.UUID, at time.Time, endpoints ...string) 
 	impactCacheMu.Unlock()
 }
 
-func TestImpactRuleReportsEachCrossingOnceOverAllInstances(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testImpactRuleReportsEachCrossingOnceOverAllInstances(t *testing.T, fixture *dispatchFixture) {
 	setRule(t, fixture, "impact_score_high", "{}")
 	projectId := fixture.Rule.ProjectId
 	ctx := context.Background()
@@ -320,8 +382,7 @@ func TestImpactRuleReportsEachCrossingOnceOverAllInstances(t *testing.T) {
 
 // A write that was held up can find the detail back at the value it started
 // from, with other changes in between.
-func TestSwapNeedsTheRowItLoaded(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testSwapNeedsTheRowItLoaded(t *testing.T, fixture *dispatchFixture) {
 	ctx := context.Background()
 	swap := func(from models.NotificationRuleState, next string) bool {
 		t.Helper()
@@ -348,10 +409,39 @@ func TestSwapNeedsTheRowItLoaded(t *testing.T) {
 	}
 }
 
+// The edit reset what the rule remembers, so the first scan of the new condition
+// has to find no baseline, not one that the old condition left behind.
+func testImpactBaselineOfAnEditedConditionIsNotStored(t *testing.T, fixture *dispatchFixture) {
+	setRule(t, fixture, "impact_score_high", `{"minRequests":100}`)
+	projectId := fixture.Rule.ProjectId
+	ctx := context.Background()
+	outdated := loadRule(t, fixture.Rule.Id)
+	setRule(t, fixture, "impact_score_high", `{"minRequests":50}`)
+	inTx(t, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, transactional.NotificationRuleRepository.UpdateEnabled(tx, fixture.Rule.Id, true)
+	})
+	impactCacheMu.Lock()
+	impactCache[fmt.Sprintf("%s:100", projectId)] = cachedImpact{computedAt: time.Now().Add(time.Minute)}
+	impactCacheMu.Unlock()
+	setImpact(projectId, "GET /quiet")
+
+	if _, err := evaluateImpactScoreHigh(ctx, outdated, projectId); err != nil {
+		t.Fatal(err)
+	}
+	evaluatePolledRules(ctx)
+	if got := queuedSubjects(t); len(got) != 0 {
+		t.Fatalf("the first scan of the new condition alerted: %q", got)
+	}
+	setImpact(projectId, "GET /quiet", "GET /a")
+	evaluatePolledRules(ctx)
+	if got := queuedSubjects(t); len(got) != 1 {
+		t.Fatalf("a crossing after it should alert, got %q", got)
+	}
+}
+
 // The impact rules of a project share a scan for up to 30 seconds, in which
 // another instance may have reported what the scan does not show yet.
-func TestImpactRuleDoesNotJudgeByAScanOlderThanItsState(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testImpactRuleDoesNotJudgeByAScanOlderThanItsState(t *testing.T, fixture *dispatchFixture) {
 	setRule(t, fixture, "impact_score_high", "{}")
 	projectId := fixture.Rule.ProjectId
 	ctx := context.Background()
@@ -375,7 +465,7 @@ func TestImpactRuleDoesNotJudgeByAScanOlderThanItsState(t *testing.T) {
 
 	// Another instance loaded its rules before that alert and still has the scan.
 	setImpactScannedAt(projectId, staleScan, "GET /old")
-	rule := &models.NotificationRule{Id: fixture.Rule.Id, ProjectId: projectId, Config: []byte("{}")}
+	rule := loadRule(t, fixture.Rule.Id)
 	if _, err := evaluateImpactScoreHigh(ctx, rule, projectId); err != nil {
 		t.Fatal(err)
 	}
@@ -386,11 +476,10 @@ func TestImpactRuleDoesNotJudgeByAScanOlderThanItsState(t *testing.T) {
 	}
 }
 
-func TestImpactCrossingSurvivesALostClaim(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testImpactCrossingSurvivesALostClaim(t *testing.T, fixture *dispatchFixture) {
 	setRule(t, fixture, "impact_score_high", "{}")
 	ctx := context.Background()
-	rule := &models.NotificationRule{Id: fixture.Rule.Id, ProjectId: fixture.Rule.ProjectId, Config: []byte("{}")}
+	rule := loadRule(t, fixture.Rule.Id)
 	evaluate := func() *EvalResult {
 		t.Helper()
 		result, err := evaluateImpactScoreHigh(ctx, rule, rule.ProjectId)
@@ -448,8 +537,7 @@ func TestSLOCooldownHoldsWhenAnotherInstanceAlerted(t *testing.T) {
 	}
 }
 
-func TestUpgradeSeedsCooldownsFromTheOutbox(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testUpgradeSeedsCooldownsFromTheOutbox(t *testing.T, fixture *dispatchFixture) {
 	dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s"}})
 	seed, err := os.ReadFile("../migrations/sqlite/0105_seed_notification_rule_cooldowns.up.sql")
 	if err != nil {
@@ -463,8 +551,7 @@ func TestUpgradeSeedsCooldownsFromTheOutbox(t *testing.T) {
 	}
 }
 
-func TestPruneTokensFollowsEachRulesOwnCooldown(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testPruneTokensFollowsEachRulesOwnCooldown(t *testing.T, fixture *dispatchFixture) {
 	repo := transactional.NotificationRuleCooldownRepository
 	now := time.Now().UTC()
 	addRule := func(cooldownMinutes int) int {
@@ -513,8 +600,7 @@ func TestPruneTokensFollowsEachRulesOwnCooldown(t *testing.T) {
 	}
 }
 
-func TestCooldownPastWhatADurationHoldsStillHolds(t *testing.T) {
-	fixture := setupDispatchDB(t)
+func testCooldownPastWhatADurationHoldsStillHolds(t *testing.T, fixture *dispatchFixture) {
 	fixture.Rule.CooldownMinutes = math.MaxInt32
 	for i, want := range []bool{true, false} {
 		if got := dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s"}}, claimCooldown(fixture.Rule, "")); got != want {

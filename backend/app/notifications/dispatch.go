@@ -54,14 +54,15 @@ func claimCooldown(rule *models.NotificationRuleWithChannel, dedupKey string) di
 	}
 }
 
-// unchangedRule holds an alert back when its rule was edited, snoozed or toggled
-// since it was loaded. Sent anyway, it would describe a condition the rule no
-// longer has and start the cooldown the edit just reset. Only for polled rules:
+// unchangedRule holds back what an evaluation found when its rule was edited,
+// snoozed or toggled since it was loaded, and keeps the rule from changing until
+// the transaction ends. Stored or sent anyway, it would be about a condition the
+// rule no longer has and undo the reset the edit just made. Only for polled rules:
 // the next poll evaluates them again, while an upload is evaluated once.
-func unchangedRule(rule *models.NotificationRuleWithChannel) dispatchGuard {
+func unchangedRule(ruleId int, updatedAt time.Time) dispatchGuard {
 	return func(tx *sql.Tx) (bool, error) {
-		current, err := transactional.NotificationRuleRepository.FindById(tx, rule.Id)
-		return current != nil && current.UpdatedAt.Equal(rule.UpdatedAt), err
+		current, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, ruleId)
+		return current != nil && current.UpdatedAt.Equal(updatedAt), err
 	}
 }
 

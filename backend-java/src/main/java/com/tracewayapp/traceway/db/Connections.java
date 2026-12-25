@@ -137,6 +137,9 @@ public final class Connections {
         hc.setUsername(settings.username());
         hc.setPassword(settings.password());
         hc.addDataSourceProperty("sslmode", settings.sslMode());
+        if (settings.sslMode().startsWith("verify-")) {
+            hc.addDataSourceProperty("sslfactory", SystemTrust.class.getName());
+        }
         hc.addDataSourceProperty("ApplicationName", "traceway");
         hc.addDataSourceProperty("stringtype", "unspecified");
         hc.setConnectionInitSql("SET TIME ZONE 'UTC'");

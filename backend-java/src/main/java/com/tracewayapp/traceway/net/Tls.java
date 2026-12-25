@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
@@ -19,6 +20,7 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.StandardConstants;
 import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
 
 /** crypto/tls's client side: the handshake, with Go's verification and Go's error texts. */
@@ -61,6 +63,31 @@ public final class Tls {
             Map.entry("bad_certificate_hash_value", "bad certificate hash value"),
             Map.entry("unknown_psk_identity", "unknown PSK identity"), Map.entry("certificate_required", "certificate required"),
             Map.entry("no_application_protocol", "no application protocol"));
+
+    /**
+     * For clients that do their own handshake: accepts what the system trusts, as every Go program does, and not what the
+     * Java runtime brings along.
+     */
+    public static SSLContext systemContext() {
+        return trusting(Roots.system());
+    }
+
+    static SSLContext trusting(List<X509Certificate> roots) {
+        try {
+            KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
+            store.load(null, null);
+            for (X509Certificate root : roots) {
+                store.setCertificateEntry(Integer.toString(store.size()), root);
+            }
+            TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            trust.init(store);
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, trust.getTrustManagers(), null);
+            return context;
+        } catch (GeneralSecurityException | IOException e) {
+            throw new IllegalStateException("TLS is unavailable", e);
+        }
+    }
 
     /**
      * Runs the handshake over a connected socket. {@code serverName} is what the certificate must be valid for; it

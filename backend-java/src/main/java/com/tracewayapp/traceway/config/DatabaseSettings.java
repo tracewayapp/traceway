@@ -8,6 +8,7 @@ package com.tracewayapp.traceway.config;
 public record DatabaseSettings(boolean usesPostgres, Postgres postgres, ClickHouse clickHouse, Sqlite sqlite, DuckDb duckDb) {
     public record Postgres(String host, String port, String database, String username, String password, String sslMode) {}
 
+    /** @param database {@code ""} for the default database of the user */
     public record ClickHouse(String url, boolean urlIsDerived, String database, String username, String password) {}
 
     /** @param cacheMegabytes the page cache of each connection to the telemetry database */
@@ -35,7 +36,7 @@ public record DatabaseSettings(boolean usesPostgres, Postgres postgres, ClickHou
             String host = env.text("CLICKHOUSE_SERVER", "localhost:9000").replaceFirst(":[0-9]*$", "");
             url = env.text("CLICKHOUSE_TLS").equals("false") ? "http://" + host + ":8123" : "https://" + host + ":8443";
         }
-        return new ClickHouse(url, derived, env.text("CLICKHOUSE_DATABASE", "traceway"), env.text("CLICKHOUSE_USERNAME", "default"),
+        return new ClickHouse(url, derived, env.text("CLICKHOUSE_DATABASE"), env.text("CLICKHOUSE_USERNAME", "default"),
                 env.text("CLICKHOUSE_PASSWORD"));
     }
 }

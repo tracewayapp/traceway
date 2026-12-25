@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.db;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +12,8 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,19 +24,21 @@ class ClickHouseTest {
     private ClickHouse clickHouse;
     private volatile int status;
     private volatile String answer;
+    private final List<String> requests = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void start() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", exchange -> {
             exchange.getRequestBody().readAllBytes();
+            requests.add(exchange.getRequestURI().getQuery());
             byte[] body = answer.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
         });
         server.start();
-        clickHouse = new ClickHouse("http://127.0.0.1:" + server.getAddress().getPort(), "default", "", "default", AsyncInserts.OFF);
+        clickHouse = new ClickHouse("http://127.0.0.1:" + server.getAddress().getPort(), "default", "", "", AsyncInserts.OFF);
     }
 
     @AfterEach
@@ -63,8 +68,25 @@ class ClickHouseTest {
         assertDoesNotThrow(() -> clickHouse.exec("INSERT INTO t VALUES (1)"));
     }
 
+    /** By the sender of the data, that is: this client does not know whether it arrived. */
     @Test
     void aProxyThatIsOverloadedIsWorthARetry() {
         assertTrue(refused(503, "upstream").transient_());
+    }
+
+    /** A read that waited ten seconds for a connection must not wait for another ten. */
+    @Test
+    void onlyADeadConnectionHasAReadSentAgain() {
+        status = 503;
+        answer = "upstream";
+        assertThrows(ClickHouseException.class, () -> clickHouse.query("SELECT 1"));
+        assertEquals(1, requests.size());
+    }
+
+    /** Like the Go server, whose tables are in the default database of the user then. */
+    @Test
+    void aDatabaseThatIsNotNamedIsNotNamedInARequest() {
+        refused(503, "");
+        assertFalse(requests.getFirst().contains("database="), requests.toString());
     }
 }

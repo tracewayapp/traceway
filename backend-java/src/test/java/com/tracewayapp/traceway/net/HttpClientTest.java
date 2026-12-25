@@ -7,7 +7,11 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.X509Certificate;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
@@ -19,6 +23,7 @@ import java.util.function.Function;
 import java.util.zip.GZIPOutputStream;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -283,6 +288,13 @@ class HttpClientTest {
         }
     }
 
+    /** What ClickHouse and PostgreSQL are asked with. */
+    private static String overJavasClient(String url, List<X509Certificate> roots) throws Exception {
+        try (var client = java.net.http.HttpClient.newBuilder().sslContext(Tls.trusting(roots)).build()) {
+            return client.send(HttpRequest.newBuilder(URI.create(url)).build(), HttpResponse.BodyHandlers.ofString()).body();
+        }
+    }
+
     @Test
     void checksCertificatesLikeGo(@TempDir Path dir) throws Exception {
         Path store = dir.resolve("k.p12");
@@ -306,6 +318,9 @@ class HttpClientTest {
             String port = ":" + server.socket.getLocalPort();
             assertEquals("tls: failed to verify certificate: x509: certificate signed by unknown authority",
                     fetch(DIRECT, get("https://localhost" + port)));
+            X509Certificate own = (X509Certificate) keys.getCertificate("t");
+            assertEquals("secure", overJavasClient("https://localhost" + port, List.of(own)));
+            assertThrows(SSLException.class, () -> overJavasClient("https://localhost" + port, List.of()));
             assertEquals("tls: failed to verify certificate: x509: cannot validate certificate for 127.0.0.1 because it doesn't contain any IP SANs",
                     fetch(DIRECT, get("https://127.0.0.1" + port)));
             assertEquals("200 secure", fetch(DIRECT.withoutTlsVerification(true), get("https://localhost" + port)));

@@ -12,6 +12,7 @@ import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.db.clickhouse.TableTypes;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.monitoring.StatementSpans;
+import com.tracewayapp.traceway.net.Tls;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -121,11 +122,14 @@ public final class ClickHouse {
     }
 
     public ClickHouse(String url, String user, String password, String database, AsyncInserts asyncInserts) {
-        this.client = HttpClient.newBuilder()
+        HttpClient.Builder http = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
-                .version(HttpClient.Version.HTTP_1_1)
-                .build();
+                .version(HttpClient.Version.HTTP_1_1);
+        if (url.startsWith("https:")) {
+            http.sslContext(Tls.systemContext());
+        }
+        this.client = http.build();
         this.url = url;
         this.authorization = "Basic " + Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
         this.database = database;
@@ -254,7 +258,8 @@ public final class ClickHouse {
         try {
             return send(statement);
         } catch (ClickHouseException e) {
-            if (e.code() != null || e.getCause() instanceof HttpTimeoutException || Thread.currentThread().isInterrupted()) {
+            boolean connectionDied = e.getCause() != null && !(e.getCause() instanceof HttpTimeoutException);
+            if (!connectionDied || Thread.currentThread().isInterrupted()) {
                 throw e;
             }
             return send(statement);
@@ -298,7 +303,9 @@ public final class ClickHouse {
     private HttpRequest request(Statement statement) {
         Duration limit = statement.limit() == null ? REQUEST_TIMEOUT : statement.limit();
         Map<String, String> query = new LinkedHashMap<>();
-        query.put("database", database);
+        if (!database.isEmpty()) {
+            query.put("database", database);
+        }
         query.put("date_time_input_format", "best_effort");
         query.put("output_format_json_quote_64bit_integers", "0");
         query.put("session_timezone", "UTC");

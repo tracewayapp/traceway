@@ -144,10 +144,14 @@ func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChanne
 // dispatchEvent sends the alert of an on-ingest rule about one error, trace name
 // or conversation, at most once per cooldown over all instances.
 func dispatchEvent(ctx context.Context, rule *models.NotificationRuleWithChannel, dedupKey string, msg Message) {
-	// Record before dispatch: a persistently failing dispatch retries once
-	// per cooldown window, never on every ingest event.
-	dedup.record(dedupKey)
-	dispatch(ctx, rule, []Message{msg}, claimCooldown(dedupKey, func(sentAt time.Time) {
+	// Recorded before the send, so one that keeps failing is retried once per
+	// cooldown and not on every upload, but only once the rule may notify: an
+	// alert a snooze held back must not silence the ones after the snooze.
+	record := func(*sql.Tx, evaluatedRule) (bool, error) {
+		dedup.record(dedupKey)
+		return true, nil
+	}
+	dispatch(ctx, rule, []Message{msg}, record, claimCooldown(dedupKey, func(sentAt time.Time) {
 		dedup.recordAt(dedupKey, sentAt)
 	}))
 }

@@ -447,6 +447,9 @@ func testIngestAlertFollowsTheRuleAsItIsNow(t *testing.T, fixture *dispatchFixtu
 	if len(outboxRows(t)) != 1 || storedCooldown(t, fixture.Rule.Id, key) != nil {
 		t.Fatal("a rule snoozed since it was loaded must not alert or start a cooldown")
 	}
+	if dedup.isDuplicate(key, 15*time.Minute) {
+		t.Fatal("the alert held back by the snooze silences this instance after it")
+	}
 }
 
 // Every error, trace name and conversation gets a row, so they must not pile up.

@@ -2,6 +2,8 @@
 
 pub mod attribute_filter;
 pub mod issue;
+pub mod name;
+pub mod organization;
 pub mod page;
 pub mod project;
 pub mod run;

@@ -26,9 +26,10 @@ use crate::{
     time::{display_date, now},
 };
 use crate::{
-    notifications::{Name, adapters::Adapter, config_column, delivery},
-    oncall,
-    oncall::EscalationChannel,
+    db::dialect::config_column,
+    models::name::Name,
+    notifications::{adapters::Adapter, delivery},
+    oncall::{self, EscalationChannel},
 };
 
 const ESCALATION: &str = "escalation";

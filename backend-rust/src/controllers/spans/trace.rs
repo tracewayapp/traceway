@@ -34,9 +34,12 @@ use crate::{
         span::{Graph, Reason, Span, Status, valid_span, valid_trace},
     },
     monitoring,
-    repositories::telemetry::{
-        span_graph::{BUDGET, LIMIT, MAX_ROWS, SETTINGS, attributes, clock, limited},
-        spans::{self, Lookup, PREVIEW, winning},
+    repositories::{
+        telemetry::{
+            span_graph::{BUDGET, LIMIT, MAX_ROWS, SETTINGS, attributes, clock, limited},
+            spans::{self, Lookup, PREVIEW, winning},
+        },
+        transactional::projects,
     },
     time::date,
 };
@@ -96,15 +99,8 @@ pub(super) fn requested<'a>(
 /// The projects of the organization, all of which a trace can pass through.
 pub(super) fn projects(app: &App, project: &Project) -> Result<Vec<Named>> {
     let db = app.read()?;
-    let mut statement =
-        db.prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY created_at")?;
-    let projects = statement.query_map([project.org], |row| {
-        Ok(Named {
-            id: row.get(0)?,
-            name: row.get(1)?,
-        })
-    })?;
-    Ok(projects.collect::<rusqlite::Result<_>>()?)
+    let projects = projects::names_by_age(&db, project.org)?.into_iter();
+    Ok(projects.map(|(id, name)| Named { id, name }).collect())
 }
 
 pub fn whole(

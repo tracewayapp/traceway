@@ -14,10 +14,11 @@ use uuid::Uuid;
 use crate::models::project::Project;
 use crate::{
     app::App,
-    controllers::{account, members},
     error::{Result, err, internal},
     middleware::endpoint::{Access, Agent, Role, Target},
     monitoring,
+    repositories::transactional::organizations,
+    services::project_access,
     time::now,
 };
 
@@ -225,13 +226,13 @@ pub fn admit(app: &App, token: &str, target: &Target, access: Access) -> Result<
     }
     let project = target.project.as_deref();
     let project = if agent_write {
-        let project = account::access(app, project, user.id);
+        let project = project_access::find(app, project, user.id);
         Some(project.map_err(|error| match error.status() {
             403 => err(403, "You do not have access to this project"),
             _ => error,
         })?)
     } else if matches!(access.role, Role::Project | Role::ProjectWriter) {
-        Some(account::access(app, project, user.id)?)
+        Some(project_access::find(app, project, user.id)?)
     } else {
         None
     };
@@ -277,7 +278,7 @@ fn check(app: &App, session: &Session, target: &Target, role: Role) -> Result<()
         }
         Role::ProjectWriter => Ok(()),
         Role::Member | Role::Admin => {
-            let member = members::role(&*app.read()?, organization()?, session.user.id)?;
+            let member = organizations::role(&*app.read()?, organization()?, session.user.id)?;
             match member {
                 Some(member) if member.manages() || role == Role::Member => Ok(()),
                 _ if role == Role::Admin => Err(err(403, "Admin or owner access required")),

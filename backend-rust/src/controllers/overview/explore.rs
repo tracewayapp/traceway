@@ -15,7 +15,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{check_range, projects};
+use super::check_range;
 use crate::{
     app::App,
     controllers::{
@@ -32,6 +32,7 @@ use crate::{
         span::valid_trace,
     },
     monitoring,
+    repositories::transactional::projects,
 };
 
 const PATIENCE: Duration = Duration::from_secs(25);
@@ -72,7 +73,7 @@ impl Projects {
 }
 
 fn all_projects(app: &App, organization: i64) -> Result<Vec<String>> {
-    let projects = projects(&*app.read()?, organization)?;
+    let projects = projects::names(&*app.read()?, organization)?;
     Ok(projects.into_iter().map(|(id, _)| id).collect())
 }
 

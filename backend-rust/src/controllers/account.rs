@@ -3,63 +3,25 @@
 use std::sync::Arc;
 
 use axum::Router;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::OptionalExtension;
 use serde::Serialize;
-use uuid::Uuid;
 
-use crate::models::project::Project;
 use crate::{
     Connection,
     app::App,
-    controllers::members::OrgRole,
     error::{Result, err},
+    middleware::origin,
+    models::{organization::Membership, project::Details},
+    repositories::transactional::{organizations, projects},
     time::display_date,
 };
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
-        .merge(crate::controllers::organizations::routes())
-        .merge(crate::controllers::preferences::routes())
-        .merge(crate::controllers::projects::routes())
-        .merge(crate::controllers::slow_endpoints::routes())
-}
-
-/// The projects a user (the first parameter) sees, with what decides their role in each.
-pub const MEMBERSHIP: &str = "FROM projects p
-    JOIN organization_users m ON m.organization_id=p.organization_id
-    LEFT JOIN project_user_roles r ON r.user_id=m.user_id AND r.project_id=p.id
-    WHERE m.user_id=?";
-
-/// A role in one project replaces the role in its organization, except that of its managers.
-pub fn effective(role: OrgRole, in_project: Option<OrgRole>) -> OrgRole {
-    if role.manages() {
-        role
-    } else {
-        in_project.unwrap_or(role)
-    }
-}
-
-pub fn access(app: &App, project: Option<&str>, user: i64) -> Result<Project> {
-    let id = project
-        .and_then(|id| Uuid::parse_str(id).ok())
-        .filter(|id| !id.is_nil())
-        .ok_or_else(|| err(400, "projectId is required"))?
-        .to_string();
-    let found = app
-        .read()?
-        .query_row(
-            &format!("SELECT p.organization_id,m.role,r.role {MEMBERSHIP} AND p.id=?"),
-            params![user, id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    effective(row.get(1)?, row.get(2)?) == OrgRole::Readonly,
-                ))
-            },
-        )
-        .optional()?;
-    let (org, readonly) = found.ok_or_else(|| err(403, "Access denied"))?;
-    Ok(Project { id, org, readonly })
+        .merge(super::organizations::routes())
+        .merge(super::preferences::routes())
+        .merge(super::projects::routes())
+        .merge(super::slow_endpoints::routes())
 }
 
 /// What the dashboard loads when somebody signs in.
@@ -74,8 +36,8 @@ pub struct Bundle {
     user: User,
     /// The project that was created along with the organization.
     #[serde(skip_serializing_if = "Option::is_none")]
-    project: Option<crate::controllers::projects::Details>,
-    pub projects: Vec<crate::controllers::projects::Details>,
+    project: Option<Details>,
+    pub projects: Vec<Details>,
     pub organizations: Vec<Membership>,
 }
 
@@ -86,14 +48,6 @@ struct User {
     email: String,
     name: String,
     created_at: String,
-}
-
-#[derive(Serialize)]
-pub struct Membership {
-    id: i64,
-    name: String,
-    role: OrgRole,
-    timezone: String,
 }
 
 impl Bundle {
@@ -114,27 +68,14 @@ impl Bundle {
             )
             .optional()?
             .ok_or_else(|| err(401, ""))?;
-        let organizations = db
-            .prepare(
-                "SELECT o.id,o.name,o.timezone,m.role FROM organizations o
-                 JOIN organization_users m ON m.organization_id=o.id WHERE m.user_id=? ORDER BY o.id",
-            )?
-            .query_map([user], |row| {
-                Ok(Membership {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    timezone: row.get(2)?,
-                    role: row.get(3)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+        let organizations = organizations::of_user(db, user)?;
         Ok(Self {
             token: String::new(),
             refresh_token: None,
             expires_in: None,
             user: account,
             project: None,
-            projects: crate::controllers::projects::Details::list(db, user, base)?,
+            projects: projects::list(db, user, &origin::instance(base))?,
             organizations,
         })
     }

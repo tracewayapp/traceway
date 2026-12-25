@@ -33,15 +33,17 @@ Every organization member can open these pages, read-only members included. They
 
 ## Overview
 
-The Overview has a card for every project, the ones that need attention first. A card shows the last 24 hours: requests, success rate and errors for a backend, sessions, the share of them without an error, and errors for a browser or mobile app. Below the numbers are the errors over time, and what is wrong right now: open on-call pages, monitors that are down, and SLOs that used up their error budget. Select a card to open the project.
+The Overview has a card for every project, the ones that need attention first. A card shows the last 24 hours: requests, success rate and errors for a backend, sessions, the share of them without an error, and errors for a browser or mobile app. Below the numbers are the requests or sessions of each hour in blue, the errors of each hour in red when there were any, and what is wrong right now: open on-call pages, monitors that are down, and SLOs that used up their error budget. Select a card to open the project, or one of its problems to go straight to it.
 
 <img src="/organization-projects.png" alt="The project cards of the organization Overview: Shoply API is down with open pages listed on its card, Shoply Storefront is degraded, and the other projects have no alerts" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
+
+When no server has reported for seven days, or every project is a website or an app, there is no **Servers** list and each project gets a wide row instead. A row also shows how fast the project is: the 95th percentile response time of a backend, the 75th percentile [Largest Contentful Paint](/learn/rum) of a website, or the 75th percentile cold start of an app. A project that received nothing in the last 24 hours says so and links to its **Connection** page.
 
 ## Servers
 
 The **Servers** list below the project cards is a live view of every server reporting into the organization over the last 30 minutes. One row per distinct `server_name`, per project.
 
-Rows come from server metrics, not from any registry, so a server appears when it starts reporting and disappears when it stops. Nothing to register, nothing to clean up.
+Rows come from server metrics, not from any registry, so a server appears when it starts reporting and disappears when it stops. The list itself stays on the page for seven days after the last server reported. Nothing to register, nothing to clean up.
 
 ### Fleet health
 

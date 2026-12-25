@@ -38,6 +38,42 @@ const server = {
 };
 
 describe('buildProjectHealth', () => {
+	it('puts traffic and errors in the same 24 hours, the current one last', () => {
+		const { api } = build({
+			issues: [
+				{
+					projectId: 'api',
+					count: 3,
+					hourlyTrend: [
+						{ timestamp: '2026-12-23T12:00:00Z', count: 1 },
+						{ timestamp: '2026-12-22T13:00:00Z', count: 2 }
+					]
+				}
+			],
+			perProject: [
+				{
+					slos: [],
+					traffic: {
+						good: 9,
+						total: 10,
+						sli: 90,
+						hourly: [
+							{ bucket: '2026-12-22T12:00:00Z', total: 1 },
+							{ bucket: '2026-12-22T13:00:00Z', total: 4 },
+							{ bucket: '2026-12-23T12:00:00Z', total: 5 }
+						]
+					}
+				}
+			]
+		});
+		expect(api.traffic).toBe(10);
+		expect(api.trafficTrend.map((p) => p.value)).toEqual([4, ...Array(22).fill(0), 5]);
+		expect(api.errorTrend.map((p) => p.value)).toEqual([2, ...Array(22).fill(0), 1]);
+		expect(api.trafficTrend.map((p) => p.timestamp)).toEqual(
+			api.errorTrend.map((p) => p.timestamp)
+		);
+	});
+
 	it('is healthy without problems', () => {
 		const { api } = build({
 			servers: [server],

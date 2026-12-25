@@ -388,6 +388,57 @@ they're missing.
   ingest path. Read-probe surfaces the cluster's read scaling, which is what
   you actually buy from a managed offering.
 
+## Memory and disk limits in CI
+
+`.github/workflows/footprint.yml` answers a different question from the benchmarks
+above: does this change make a self-hosted instance need more memory or disk? It
+runs on a normal GitHub runner for the SQLite and the DuckDB build, on pull
+requests with the `ci` label and on pushes to `main`, and fails when a value is
+over its limit in `benchmarks/footprint/limits.json`. The job summary lists every
+value.
+
+`loadgen footprint` starts the backend itself and always does the same work, a
+fixed number of rows and reads rather than a duration:
+
+1. Start on an empty database.
+2. Send 300k spans, 200k log records and 200k metric points, 90% of them dated
+   three days ago.
+3. Restart on the write-ahead log the ingest left, then read the dashboard endpoints
+   of the read probe, 5 rounds of 9.
+4. Restart with the default memory settings. The other stages use small fixed ones,
+   so that the size of the machine does not change the result.
+5. Restart with a retention of one day, which expires the 90%.
+
+Limits on memory apply to the peak of anonymous memory, which is what the backend
+itself allocated. File-backed memory is printed but has no limit: SQLite maps its
+database file, and the kernel can take those pages back. Disk use is the telemetry
+database with its write-ahead log. The run also fails when log records are missing or
+retention left rows behind, since its numbers would mean nothing then.
+
+To run it on Linux, for example for SQLite:
+
+```bash
+(cd backend && CGO_ENABLED=0 go build -o /tmp/traceway ./cmd/traceway)
+(cd benchmarks/loadgen && go build -o /tmp/loadgen .)
+/tmp/loadgen footprint --binary /tmp/traceway --build sqlite \
+  --limits benchmarks/footprint/limits.json
+```
+
+For DuckDB, build the backend with `CGO_ENABLED=1 go build -tags telemetry_duckdb`
+and pass `--build duckdb`. `--env KEY=VALUE` tries out another setting.
+
+In `limits.json`, `measured` is the highest of five runs and `limit`, 1.5 times that,
+is where the job fails. When a change is meant to use more, raise both in the same
+pull request and say why there. When a change makes the backend use less, lower them, or
+the gain can be lost again unnoticed. A value without a limit needs a `note` that
+says why.
+
+The limits belong to exactly this work. Measure all of them again after changing the
+fixed settings in `loadgen/footprint.go`, the loads in `footprint_ingest.go`, or
+anything they share with the benchmarks above: the rows built in `otlp_*.go` and the
+reads in `read_probe.go`. A lighter load would otherwise leave limits that no longer
+catch anything.
+
 ## Symbolicator benchmarks
 
 Two additional workflows benchmark the JS symbolicator. They answer different
@@ -483,8 +534,11 @@ benchmarks/
     otlp_logs.go                 # ExportLogsServiceRequest builder
     ramp.go                      # Three-phase ramp + CH-restart detection
     ch_snapshot.go               # GET /api/health/deep -> per-step ch{} block
+    footprint*.go                # `loadgen footprint`: memory and disk limits in CI
     stats.go                     # Latency tracker (percentiles via sort)
     util.go, log.go              # Misc helpers
+  footprint/
+    limits.json                  # Memory and disk limits per embedded build
   scripts/
     run-local.sh                 # ★ Laptop entry point
     run-matrix-entry.sh          # One matrix cycle (used by local + CI)

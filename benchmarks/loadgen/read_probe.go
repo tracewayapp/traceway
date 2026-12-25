@@ -340,8 +340,13 @@ func probeReadEndpoint(ctx context.Context, client *http.Client, cfg config, ep 
 
 	probeCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.readThresholdMs+1000)*time.Millisecond)
 	defer cancel()
+	return readEndpoint(probeCtx, client, cfg, ep, fromDate, toDate)
+}
 
-	req, err := ep.Build(cfg, fromDate, toDate, probeCtx)
+// readEndpoint issues one dashboard read over the given range and returns its
+// wall-clock latency in ms.
+func readEndpoint(ctx context.Context, client *http.Client, cfg config, ep readProbeEndpoint, fromDate, toDate string) (float64, error) {
+	req, err := ep.Build(cfg, fromDate, toDate, ctx)
 	if err != nil {
 		return 0, err
 	}

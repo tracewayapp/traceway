@@ -3,16 +3,20 @@
 package retention
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/tracewayapp/lit/v2"
+	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	_ "modernc.org/sqlite"
 )
@@ -130,6 +134,29 @@ func TestRunSQLiteRetention_AlreadyCancelledContextIsNoOp(t *testing.T) {
 	runSQLiteRetention(ctx, 30)
 
 	assertCount(t, db.TelemetryDB, "endpoints", 1)
+}
+
+// The memory and disk check in CI (benchmarks/loadgen footprint) waits for this line.
+func TestRunSQLiteRetention_LogsTheEndOfAPass(t *testing.T) {
+	setupRetentionTestDB(t)
+	var output bytes.Buffer
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	prev := config.LoggingEnabled
+	config.LoggingEnabled = true
+	t.Cleanup(func() { config.LoggingEnabled = prev })
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	runSQLiteRetention(cancelled, 30)
+	if strings.Contains(output.String(), "Telemetry retention pass finished") {
+		t.Errorf("a cancelled pass logged that it finished: %q", output.String())
+	}
+
+	runSQLiteRetention(context.Background(), 30)
+	if !strings.Contains(output.String(), "Telemetry retention pass finished in ") {
+		t.Errorf("no line at the end of the pass: %q", output.String())
+	}
 }
 
 func TestRunSQLiteRetention_PrunesProfilingTables(t *testing.T) {

@@ -12,18 +12,19 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::{
-    Signal,
-    message::{Attribute, Email, Exception, Message, Severity},
-    rules::{Kind, Rule},
-};
+use super::Signal;
 use crate::{
     app::App,
     db::telemetry,
     error::Result,
     ext,
     json::or_default,
+    models::{
+        message::{Attribute, Email, Exception, Message, Severity},
+        notification_rule::{Kind, Rule},
+    },
     monitoring,
+    repositories::transactional::notification_rules,
     services::issue_owner,
     time::{date, display_date},
     unwind::{self, Lock},
@@ -68,7 +69,7 @@ impl<'a> Events<'a> {
         }
         let rules = app
             .lookup()
-            .and_then(|db| Rule::waiting_for(&db, project, &KINDS));
+            .and_then(|db| Ok(notification_rules::waiting_for(&db, project, &KINDS)?));
         match rules {
             Err(error) if error.is_transient() => app.late_events.add(project, counts),
             rules => report(rules.and_then(|rules| evaluate(app, project, &rules, counts))),
@@ -138,7 +139,7 @@ pub fn start(app: &Arc<App>) {
 }
 
 fn evaluate_late(app: &App, project: &str, counts: Counts) -> Result<()> {
-    let rules = Rule::waiting_for(&*app.read()?, project, &KINDS)?;
+    let rules = notification_rules::waiting_for(&*app.read()?, project, &KINDS)?;
     evaluate(app, project, &rules, counts)
 }
 

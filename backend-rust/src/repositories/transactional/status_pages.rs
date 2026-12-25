@@ -4,7 +4,10 @@ use rusqlite::{OptionalExtension, Result, params};
 use serde_json::json;
 
 use crate::{
-    Connection, Row, db::dialect::EDIT_LOCK, models::status_page::StatusPage, time::display_date,
+    Connection, Row,
+    db::dialect::EDIT_LOCK,
+    models::status_page::{Shown, StatusPage},
+    time::display_date,
 };
 
 fn read(row: &Row) -> Result<StatusPage> {
@@ -53,6 +56,23 @@ pub fn public(db: &Connection, slug: &str) -> Result<Option<StatusPage>> {
         "SELECT * FROM status_pages WHERE slug=? AND is_public=true",
         [slug.to_lowercase()],
         read,
+    )
+    .optional()
+}
+
+/// The public page that has this domain for its own.
+pub fn at_domain(db: &Connection, domain: &str) -> Result<Option<Shown>> {
+    db.query_row(
+        "SELECT name,slug,description FROM status_pages
+                 WHERE custom_domain=? AND is_public=true",
+        [domain],
+        |row| {
+            Ok(Shown {
+                name: row.get(0)?,
+                slug: row.get(1)?,
+                description: row.get(2)?,
+            })
+        },
     )
     .optional()
 }

@@ -2,7 +2,7 @@ use reqwest::blocking::{Client, RequestBuilder};
 use serde::Deserialize;
 
 use super::{Answer, Failure, required};
-use crate::notifications::message::Message;
+use crate::models::message::Message;
 
 /// The priority that repeats until somebody acknowledges it.
 const EMERGENCY: i64 = 2;

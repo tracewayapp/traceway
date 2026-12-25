@@ -7,20 +7,20 @@ use std::{
 };
 
 use chrono::{DateTime, TimeDelta, Utc};
-use rusqlite::{OptionalExtension, params};
 
-use super::{Rule, metric::Settings};
+use super::metric::Settings;
 use crate::{
     Connection,
     app::App,
-    db::dialect::EDIT_LOCK_OF_R,
     error::Result,
-    notifications::{
-        delivery::PageHistory,
+    models::{
         message::{Alert, Message, Severity, window},
+        notification_rule::{Firing, Rule},
     },
+    notifications::delivery::PageHistory,
     oncall,
-    time::{date, display_date, now, stamp},
+    repositories::transactional::{notification_rule_firings as firings, notification_rules},
+    time::stamp,
 };
 
 /// The most alerts one look opens, and the most it closes.
@@ -34,36 +34,6 @@ pub struct Observation {
     /// `None` when there is too little data to tell.
     pub sample: Option<f64>,
     pub breached: bool,
-}
-
-/// An alert that has not been closed.
-struct Open {
-    token: String,
-    notified_at: DateTime<Utc>,
-    silent_since: Option<DateTime<Utc>>,
-}
-
-impl Open {
-    fn of(db: &Connection, rule: i64) -> Result<Vec<Self>> {
-        type Row = (String, String, Option<String>);
-        let rows = db
-            .prepare(
-                "SELECT token,coalesce(last_notified_at,since),silent_since
-                FROM notification_rule_firing WHERE rule_id=? ORDER BY token",
-            )?
-            .query_map([rule], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<Vec<Row>>>()?;
-        let time = |text| date(&display_date(text));
-        rows.into_iter()
-            .map(|(token, notified_at, silent_since)| {
-                Ok(Self {
-                    token,
-                    notified_at: time(notified_at)?,
-                    silent_since: silent_since.map(time).transpose()?,
-                })
-            })
-            .collect()
-    }
 }
 
 enum Notice {
@@ -182,7 +152,7 @@ pub fn evaluate(
     let held = app.rules.held(rule.id);
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    if !unchanged(&tx, rule)? {
+    if !notification_rules::unchanged(&tx, rule)? {
         return Ok(());
     }
     let look = Look {
@@ -192,7 +162,7 @@ pub fn evaluate(
         at: Utc::now(),
         history: RefCell::default(),
     };
-    let open = Open::of(&tx, rule.id)?;
+    let open = firings::list(&tx, rule.id)?;
     let cooldown = rule.cooldown_minutes.max(0);
     let cooling: BTreeSet<&str> = open
         .iter()
@@ -231,30 +201,6 @@ pub fn evaluate(
     history.into_iter().try_for_each(|page| page.record(app))
 }
 
-/// Whether the rule and its channel are still what they were when the rule was read, and holds them
-/// until the transaction ends.
-fn unchanged(tx: &Connection, rule: &Rule) -> Result<bool> {
-    let channel = tx
-        .query_row(
-            &format!(
-                "SELECT c.channel_type,CAST(c.config AS TEXT),c.name FROM notification_rules r
-                JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
-                WHERE r.id=? AND r.updated_at=? AND r.enabled=true AND c.enabled=true
-                AND (r.snoozed_until IS NULL OR r.snoozed_until<=?){EDIT_LOCK_OF_R}"
-            ),
-            params![rule.id, rule.revision, now()],
-            |row| {
-                Ok(super::Channel {
-                    kind: row.get(0)?,
-                    config: row.get(1)?,
-                    name: row.get(2)?,
-                })
-            },
-        )
-        .optional()?;
-    Ok(channel.is_some_and(|channel| channel == rule.channel))
-}
-
 struct Look<'a> {
     tx: &'a Connection,
     rule: &'a Rule,
@@ -272,24 +218,15 @@ impl Look<'_> {
     }
 
     fn open(&self, token: &str, notice: Notice) -> Result<()> {
-        self.tx.execute(
-            "INSERT INTO notification_rule_firing(rule_id,token,page_key,since,last_notified_at)
-            VALUES(?1,?2,?3,?4,?4) ON CONFLICT(rule_id,page_key)
-            DO UPDATE SET last_notified_at=excluded.last_notified_at,silent_since=NULL",
-            params![
-                self.rule.id,
-                token,
-                oncall::page_key(self.rule.id, token),
-                stamp(self.at)
-            ],
-        )?;
+        let key = oncall::page_key(self.rule.id, token);
+        firings::open(self.tx, self.rule.id, token, &key, &stamp(self.at))?;
         self.tell(token, notice)
     }
 
     /// Closes the alerts whose series is fine again, or gone.
     fn close(
         &self,
-        open: &[Open],
+        open: &[Firing],
         series: &[Observation],
         overflow: &str,
         truncated: bool,
@@ -317,7 +254,7 @@ impl Look<'_> {
                     Some(Some(value)) if closed < LIMIT => Notice::Recovered(*value),
                     Some(_) => {
                         if alert.silent_since.is_some() {
-                            self.set_silent(token, None)?;
+                            firings::set_silent(self.tx, self.rule.id, token, None)?;
                         }
                         continue;
                     }
@@ -328,29 +265,22 @@ impl Look<'_> {
                         }
                         Some(_) => continue,
                         None => {
-                            self.set_silent(token, Some(stamp(self.at)))?;
+                            firings::set_silent(
+                                self.tx,
+                                self.rule.id,
+                                token,
+                                Some(&stamp(self.at)),
+                            )?;
                             continue;
                         }
                     },
                 }
             };
-            let removed = self.tx.execute(
-                "DELETE FROM notification_rule_firing WHERE rule_id=? AND token=?",
-                params![self.rule.id, token],
-            )?;
-            if removed > 0 {
+            if firings::close(self.tx, self.rule.id, token)? {
                 self.tell(token, notice)?;
                 closed += usize::from(token != overflow);
             }
         }
-        Ok(())
-    }
-
-    fn set_silent(&self, token: &str, since: Option<String>) -> Result<()> {
-        self.tx.execute(
-            "UPDATE notification_rule_firing SET silent_since=? WHERE rule_id=? AND token=?",
-            params![since, self.rule.id, token],
-        )?;
         Ok(())
     }
 }

@@ -2,20 +2,27 @@
 //! statements here, so each is written once.
 
 pub mod agent_write_events;
+pub mod authorization_codes;
 pub mod check_incidents;
 pub mod check_runs;
 pub mod dashboard_templates;
 pub mod dashboards;
+pub mod device_authorizations;
 pub mod escalation_policies;
 pub mod incident_updates;
 pub mod invitations;
 pub mod metric_registry;
 pub mod named;
 pub mod notification_channels;
+pub mod notification_rule_firings;
+pub mod notification_rule_states;
+pub mod notification_rules;
+pub mod oauth_clients;
 pub mod oauth_sessions;
 pub mod oncall_overrides;
 pub mod oncall_schedules;
 pub mod organizations;
+pub mod outbox;
 pub mod page_notifications;
 pub mod pages;
 pub mod personal_access_tokens;
@@ -27,6 +34,7 @@ pub mod saved_filters;
 pub mod sdk_config;
 pub mod setup_plans;
 pub mod setup_tokens;
+pub mod slos;
 pub mod starred_dashboard_widgets;
 pub mod status_pages;
 pub mod synthetic_checks;

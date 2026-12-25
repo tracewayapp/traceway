@@ -3,7 +3,6 @@
 pub mod adapters;
 pub mod delivery;
 pub mod events;
-pub mod message;
 pub mod rules;
 mod worker;
 

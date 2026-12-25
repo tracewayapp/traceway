@@ -4,12 +4,12 @@ use chrono::DateTime;
 
 use super::{Count, MAX_VALUE, Order, Scan};
 use crate::{
-    controllers::logs::LEVEL_SQL,
     query::loki::{
         limits::MAX_GROUPS,
         line::{LEVELS, UNKNOWN_SERVICE},
         plan::{Condition, Field, Filter},
     },
+    repositories::telemetry::log_level::LEVEL_SQL,
     time::stamp,
 };
 

@@ -3,20 +3,23 @@
 use std::sync::atomic::Ordering;
 
 use super::probe::Measurement;
-use crate::notifications::{
-    delivery::PageHistory,
-    message::{self, Email, Message, Severity},
-    rules::{Kind, Rule},
-};
 use crate::{
     Connection,
     app::App,
     error::{Error, Result},
-    models::{check_run::Claim, synthetic_check::Check},
+    models::{
+        check_run::Claim,
+        message::{self, Email, Message, Severity},
+        notification_rule::{Kind, Rule},
+        synthetic_check::Check,
+    },
     monitoring,
+    notifications::delivery::PageHistory,
     repositories::{
         telemetry::check_results::{self, NewResult},
-        transactional::{check_incidents, check_runs, incident_updates, synthetic_checks},
+        transactional::{
+            check_incidents, check_runs, incident_updates, notification_rules, synthetic_checks,
+        },
     },
     time::now,
 };
@@ -124,9 +127,9 @@ impl Outcome<'_> {
     ) -> Result<Vec<PageHistory>> {
         let project = &check.project_id;
         let rules = if self.passed() {
-            Rule::told_of_recovery(tx, project)?
+            notification_rules::told_of_recovery(tx, project)?
         } else {
-            Rule::waiting_for(tx, project, &[Kind::CheckDown])?
+            notification_rules::waiting_for(tx, project, &[Kind::CheckDown])?
         };
         let mut history = vec![];
         for rule in rules {

@@ -15,7 +15,7 @@ use crate::{
     app::App,
     error::{Result, err, internal},
     middleware::{endpoint::public, extract::Query},
-    notifications::message::{
+    models::message::{
         Alert, Attribute, Check, Email, Exception, Flagged, Message, Page, Severity,
     },
 };

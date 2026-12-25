@@ -36,7 +36,7 @@ pub fn percentile(
     Ok(db.query_row(
         &format!(
             "SELECT {} FROM {rows}",
-            groups::quantile("duration/1e6", quantile)
+            telemetry::quantile("duration/1e6", quantile)
         ),
         params_from_iter(values),
         |row| row.get(0),

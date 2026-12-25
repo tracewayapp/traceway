@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     app::App,
-    controllers::spans::{SETTINGS, unread},
-    db::telemetry,
+    controllers::spans::unread,
+    db::telemetry::{self, SETTINGS},
     error::{Result, validation},
 };
 

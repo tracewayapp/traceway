@@ -15,10 +15,10 @@ use serde::Serialize;
 use serde_json::json;
 use url::Url;
 
-use super::{SETTINGS, scope::Scope, trace, unread};
+use super::{scope::Scope, trace, unread};
 use crate::{
     app::App,
-    db::telemetry::{self, DURATION_BUCKETS, params_from_iter},
+    db::telemetry::{self, DURATION_BUCKETS, SETTINGS, params_from_iter},
     error::Result,
     middleware::extract::Query,
     models::project::Project,

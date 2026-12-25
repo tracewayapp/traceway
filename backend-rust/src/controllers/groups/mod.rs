@@ -26,7 +26,7 @@ use crate::{
 };
 use stats::{Order, Sort, Stats};
 
-pub use scope::{Kind, QUANTILES, Scope, contains, percentile, quantile, runs, tally};
+pub use scope::{Kind, Scope, percentile, runs, tally};
 pub use stats::{impacts, worst};
 
 pub fn routes() -> Router<Arc<App>> {

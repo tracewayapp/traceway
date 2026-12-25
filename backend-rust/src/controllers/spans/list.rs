@@ -5,9 +5,9 @@ use std::{cmp::Reverse, collections::HashMap};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 
-use super::{SETTINGS, row::START, scope::Scope, service_map::ENTERS};
+use super::{row::START, scope::Scope, service_map::ENTERS};
 use crate::{
-    db::telemetry::{self, params_from_iter},
+    db::telemetry::{self, SETTINGS, params_from_iter},
     models::page::Page,
     time::stamp,
 };

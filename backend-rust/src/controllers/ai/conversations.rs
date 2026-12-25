@@ -13,8 +13,8 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::groups::{self, contains},
-    db::telemetry,
+    controllers::groups,
+    db::telemetry::{self, contains},
     error::{Result, err},
     middleware::extract::Body,
     models::{page::Pagination, project::Project},

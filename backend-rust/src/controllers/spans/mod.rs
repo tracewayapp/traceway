@@ -28,13 +28,6 @@ pub use list::{Trace, Traces};
 pub use row::{START, SpanRow, started, winning};
 pub use service_map::{ServiceMap, Source};
 
-/// What one read may hold in ClickHouse's memory.
-pub const SETTINGS: &str = if cfg!(feature = "pgch") {
-    " SETTINGS max_memory_usage=1073741824"
-} else {
-    ""
-};
-
 pub fn routes() -> Router<Arc<App>> {
     use Role::Project;
     Router::new()

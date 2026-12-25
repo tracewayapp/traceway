@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    SETTINGS,
     row::{START, SpanRow, winning},
     stored_trace, unread, valid_trace,
 };
@@ -22,7 +21,7 @@ use crate::{
         details::graph::over_limit,
         filters::{FieldFilter, Listing, Operator, Source, Suggest, check_count},
     },
-    db::telemetry::{self, params_from_iter},
+    db::telemetry::{self, SETTINGS, params_from_iter},
     error::{Result, validation},
     middleware::extract::Body,
     models::{

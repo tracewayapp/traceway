@@ -56,7 +56,7 @@ impl Scope {
     /// Applies the filters of a list; an empty one matches everything.
     pub fn filter(&mut self, column: &str, search: &str, root: &str, method: &str) {
         if !search.is_empty() {
-            self.and(&contains(column), [search.into()]);
+            self.and(&telemetry::contains(column), [search.into()]);
         }
         match root {
             "root" => self.and("e.is_root=1", []),
@@ -76,32 +76,9 @@ impl Scope {
     }
 }
 
-/// `column` contains the bound text, whatever its case.
-pub fn contains(column: &str) -> String {
-    if cfg!(feature = "pgch") {
-        format!("positionCaseInsensitive({column},?)>0")
-    } else {
-        format!("instr(lower({column}),lower(?))>0")
-    }
-}
-
 /// How many rows pass `test`.
 pub fn tally(test: &str) -> String {
     format!("CAST(sum(CASE WHEN {test} THEN 1 ELSE 0 END) AS BIGINT)")
-}
-
-/// Whether the store computes quantiles.
-pub const QUANTILES: bool = cfg!(any(feature = "duckdb", feature = "pgch"));
-
-/// SQLite has no quantile function: it selects 0 here and `runs` reads the durations.
-pub fn quantile(column: &str, q: f64) -> String {
-    if cfg!(feature = "pgch") {
-        format!("quantile({q})({column})")
-    } else if cfg!(feature = "duckdb") {
-        format!("quantile_cont({column},{q})")
-    } else {
-        "0".into()
-    }
 }
 
 /// The quantile of sorted values, interpolated as the stores that have the function do.

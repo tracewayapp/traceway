@@ -38,6 +38,15 @@ pub fn json_has(column: &str) -> String {
     format!("({} IS NOT NULL)", json_string(column))
 }
 
+/// `column` contains the bound text, whatever its case.
+pub fn contains(column: &str) -> String {
+    if cfg!(feature = "pgch") {
+        format!("positionCaseInsensitive({column},?)>0")
+    } else {
+        format!("instr(lower({column}),lower(?))>0")
+    }
+}
+
 pub fn epoch(column: &str) -> String {
     if cfg!(feature = "pgch") {
         return format!("toInt64(toUnixTimestamp({column}))");
@@ -76,3 +85,24 @@ pub fn bucket_of(column: &str, step: i64) -> String {
         format!("({seconds}-(({seconds}%{step}+{step})%{step}))")
     }
 }
+
+/// Whether the store computes quantiles.
+pub const QUANTILES: bool = cfg!(any(feature = "duckdb", feature = "pgch"));
+
+/// SQLite has no quantile function: it selects 0 here and `runs` reads the durations.
+pub fn quantile(column: &str, q: f64) -> String {
+    if cfg!(feature = "pgch") {
+        format!("quantile({q})({column})")
+    } else if cfg!(feature = "duckdb") {
+        format!("quantile_cont({column},{q})")
+    } else {
+        "0".into()
+    }
+}
+
+/// What one read may hold in ClickHouse's memory.
+pub const SETTINGS: &str = if cfg!(feature = "pgch") {
+    " SETTINGS max_memory_usage=1073741824"
+} else {
+    ""
+};

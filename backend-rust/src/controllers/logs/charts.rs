@@ -18,9 +18,12 @@ use crate::{
     db::telemetry::{self, params_from_iter},
     error::{Error, Result, err, validation},
     middleware::extract::Body,
-    models::project::Project,
+    models::{
+        chart::{Distribution, Series},
+        project::Project,
+    },
     monitoring,
-    repositories::telemetry::charts::{Chart, Distribution, Measure, Series, interval},
+    repositories::telemetry::charts::{Chart, Measure, interval},
 };
 
 const PATIENCE: Duration = Duration::from_secs(30);

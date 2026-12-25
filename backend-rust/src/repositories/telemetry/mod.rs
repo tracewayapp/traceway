@@ -14,10 +14,14 @@ mod store;
 #[cfg(not(feature = "pgch"))]
 mod embedded;
 
+pub mod ai_conversations;
+pub mod ai_traces;
+pub mod ai_users;
 pub mod attributes;
 pub mod charts;
 pub mod check_results;
 pub mod fields;
+pub mod grouped;
 pub mod issue_owners;
 pub mod issues;
 pub mod metric_exemplars;
@@ -27,8 +31,10 @@ pub mod metric_points;
 pub mod quantiles;
 pub mod run_groups;
 pub mod scope;
+pub mod service_map;
 pub mod session_recording_reasons;
 pub mod span_graph;
 pub mod span_scope;
 pub mod spans;
 pub mod suggestions;
+pub mod traces;

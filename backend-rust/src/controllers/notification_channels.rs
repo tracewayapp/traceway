@@ -24,7 +24,10 @@ use crate::{
     models::{name::Name, notification_channel::NotificationChannel, project::Project},
     notifications::{adapters::Adapter, delivery},
     oncall::{self, EscalationChannel},
-    repositories::transactional::notification_channels::{self, ChannelEdit},
+    repositories::transactional::{
+        escalation_policies,
+        notification_channels::{self, ChannelEdit},
+    },
     time::now,
 };
 
@@ -93,7 +96,7 @@ impl Edit {
             if policy == 0 {
                 return Err(validation("An escalation policy is required."));
             }
-            if !oncall::policy_belongs_to(tx, project, policy)? {
+            if !escalation_policies::belongs_to(tx, project, policy)? {
                 return Err(validation(
                     "Escalation policy not found in this project's organization.",
                 ));

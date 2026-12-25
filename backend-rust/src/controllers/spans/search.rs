@@ -19,6 +19,7 @@ use crate::{
     error::{Result, validation},
     middleware::extract::Body,
     models::{
+        chart::{Distribution, Series},
         filter::{FieldFilter, Listing, Operator, Suggest},
         page::{Page, Paginated},
         project::Project,
@@ -26,7 +27,7 @@ use crate::{
     },
     monitoring,
     repositories::telemetry::{
-        charts::{self, Chart, Distribution, Measure, Series},
+        charts::{self, Chart, Measure},
         fields,
         spans::{self, SETTINGS, START, winning},
         suggestions::Source,

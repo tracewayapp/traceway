@@ -7,15 +7,17 @@ use axum::{
     extract::{Path, State},
     routing::get,
 };
-use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-use super::pages::{Page, acknowledged, missing, users};
+use super::pages::missing;
 use crate::{
     Connection,
     app::App,
     error::Result,
     middleware::{auth, endpoint::public},
+    models::oncall_page::Page,
+    oncall,
+    repositories::transactional::{organizations, pages},
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -25,39 +27,19 @@ pub fn routes() -> Router<Arc<App>> {
     )
 }
 
-/// The page a link was sent for, until it is resolved.
-struct Linked {
-    page: Page,
-    recipient: Option<i64>,
-}
-
-impl Linked {
-    fn find(db: &Connection, token: &str) -> Result<Self> {
-        if !token.starts_with("twk_") {
-            return Err(missing());
-        }
-        db.query_row(
-            "SELECT p.*,n.user_id AS recipient,pr.name AS project_name FROM pages p
-            JOIN page_notifications n ON n.page_id=p.id JOIN projects pr ON pr.id=p.project_id
-            WHERE n.ack_token_hash=? AND p.status<>'resolved'",
-            [auth::hash(token)],
-            |row| {
-                let mut page = Page::read(row)?;
-                page.project_name = row.get("project_name")?;
-                let recipient = row.get("recipient")?;
-                Ok(Self { page, recipient })
-            },
-        )
-        .optional()?
-        .ok_or_else(missing)
+/// The page a link was sent for, until it is resolved, and who got the link.
+fn linked(db: &Connection, token: &str) -> Result<(Page, Option<i64>)> {
+    if !token.starts_with("twk_") {
+        return Err(missing());
     }
+    pages::linked(db, &auth::hash(token))?.ok_or_else(missing)
 }
 
 /// Mail scanners open every link, so looking at one changes nothing.
 fn show(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Json<Value>> {
     let db = app.read()?;
-    let Linked { page, .. } = Linked::find(&db, &token)?;
-    let users = users(&db, page.organization_id)?;
+    let (page, _) = linked(&db, &token)?;
+    let users = organizations::member_names(&db, page.organization_id)?;
     let by = page.acknowledged_by.and_then(|user| users.get(&user));
     Ok(Json(json!({
         "subject": page.subject,
@@ -78,8 +60,8 @@ fn show(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Json<V
 fn acknowledge(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let Linked { page, recipient } = Linked::find(&tx, &token)?;
-    let first = acknowledged(&tx, page.id, recipient, "link")?;
+    let (page, recipient) = linked(&tx, &token)?;
+    let first = oncall::acknowledge(&tx, page.id, recipient, "link")?;
     tx.commit()?;
     Ok(Json(if first {
         json!({"status": "acknowledged", "acknowledgedBy": recipient})

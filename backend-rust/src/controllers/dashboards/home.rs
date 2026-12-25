@@ -14,9 +14,9 @@ use super::{board::Board, widgets::no_widget};
 use crate::{
     Connection,
     app::App,
-    controllers::account::Project,
     error::{Result, err, validation},
     middleware::{auth::Identity, extract::Body},
+    models::project::Project,
     time::{display_date, now},
 };
 

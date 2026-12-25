@@ -25,10 +25,10 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
-    controllers::issues,
     db::telemetry::{Inserts, params},
     error::Result,
     ingest,
+    ingest::exceptions::source,
     notifications::Events,
     services::fingerprint,
     time::now,
@@ -276,7 +276,7 @@ pub fn throttle(
                 if mem::take(&mut admitted.review) {
                     let mut fields = ingest::attrs(about);
                     fields.extend(ingest::attrs(&record.attributes));
-                    outcome.session = issues::session_id(&[&record.attributes, about]);
+                    outcome.session = source::session_id(&[&record.attributes, about]);
                     outcome.review = Some(review(&fields, ip, outcome.dropped, limit));
                 }
                 false
@@ -295,7 +295,7 @@ impl Outcome {
         let hash = fingerprint::hash(REVIEW, true);
         rows.add(
             "exceptions_v2",
-            issues::EXCEPTION,
+            source::EXCEPTION,
             params![
                 Uuid::new_v4().to_string(),
                 project,

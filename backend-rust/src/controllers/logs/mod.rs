@@ -11,17 +11,17 @@ use serde_json::Value;
 
 use crate::{
     app::App,
-    controllers::{
-        account::Project,
-        filters::{Listing, Source, Suggest, Suggestions},
-    },
+    controllers::filters::{Listing, Source, Suggest, Suggestions},
     db::telemetry::{self, params_from_iter},
     error::Result,
     middleware::{
         endpoint::{Role, allow},
         extract::Body,
     },
-    models::page::{Page, Paginated},
+    models::{
+        page::{Page, Paginated},
+        project::Project,
+    },
     monitoring,
     time::display_date,
 };

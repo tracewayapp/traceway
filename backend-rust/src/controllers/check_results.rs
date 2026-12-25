@@ -14,14 +14,16 @@ use serde_json::{Value, json};
 use super::checks::Check;
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Result, err, internal},
     middleware::{
         endpoint::{Role, allow},
         extract::Body,
     },
-    models::page::{Page, Paginated},
+    models::{
+        page::{Page, Paginated},
+        project::Project,
+    },
     time::{display_date, stamp},
 };
 

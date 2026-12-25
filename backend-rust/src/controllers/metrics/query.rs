@@ -15,10 +15,10 @@ use super::{check_filters, distributions, points, registry, validate};
 use crate::{
     app::App,
     client_metrics,
-    controllers::account::Project,
     db::telemetry,
     error::{Error, Result, err, invalid, validation},
     middleware::extract::{self, Body},
+    models::project::Project,
     monitoring, query,
 };
 

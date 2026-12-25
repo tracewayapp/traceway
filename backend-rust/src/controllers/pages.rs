@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 use crate::{
     Connection, Row,
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Error, Result, err, validation},
     middleware::{
@@ -26,6 +25,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::{self, Body, Raw},
     },
+    models::project::Project,
     notifications::delivery,
     time::{display_date, now},
 };

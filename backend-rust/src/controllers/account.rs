@@ -7,6 +7,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::models::project::Project;
 use crate::{
     Connection,
     app::App,
@@ -21,14 +22,6 @@ pub fn routes() -> Router<Arc<App>> {
         .merge(crate::controllers::preferences::routes())
         .merge(crate::controllers::projects::routes())
         .merge(crate::controllers::slow_endpoints::routes())
-}
-
-/// The project of a request, as far as its sender may see it.
-#[derive(Clone)]
-pub struct Project {
-    pub id: String,
-    pub org: i64,
-    pub readonly: bool,
 }
 
 /// The projects a user (the first parameter) sees, with what decides their role in each.

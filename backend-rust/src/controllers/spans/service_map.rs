@@ -18,10 +18,10 @@ use url::Url;
 use super::{SETTINGS, scope::Scope, trace, unread};
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry::{self, DURATION_BUCKETS, params_from_iter},
     error::Result,
     middleware::extract::Query,
+    models::project::Project,
     monitoring,
 };
 

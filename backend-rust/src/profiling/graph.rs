@@ -14,9 +14,9 @@ use super::pprof;
 use crate::controllers::profiles::read::{Samples, labels_in};
 use crate::{
     app::App,
-    controllers::account::Project,
     error::{Result, err, internal},
     middleware::extract::Body,
+    models::project::Project,
 };
 
 /// How much of a flame graph is drawn.

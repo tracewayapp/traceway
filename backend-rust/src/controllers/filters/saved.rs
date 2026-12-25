@@ -8,23 +8,23 @@ use axum::{
     http::StatusCode,
     routing::{get, put},
 };
-use rusqlite::{OptionalExtension, params};
-use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 
 use super::chips;
 use crate::{
-    Connection, Row,
+    Connection,
     app::App,
-    controllers::account::Project,
     error::{Result, err, validation},
     middleware::{
         auth::Identity,
         endpoint::{Role, allow},
         extract::{Body, Query},
     },
+    models::{project::Project, saved_filter::SavedFilter},
     monitoring,
-    time::{display_date, now},
+    repositories::transactional::saved_filters::{self, NewFilter},
+    time::now,
 };
 
 const MAX_PER_PAGE: usize = 100;
@@ -45,54 +45,22 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SavedFilter {
-    id: i64,
-    project_id: String,
-    /// Who keeps it for themselves, or nobody when the project shares it.
-    owner_id: Option<i64>,
-    page: String,
-    name: String,
-    query: String,
-    created_by: Option<i64>,
-    created_at: String,
-    updated_at: String,
+/// The filter, or a 404.
+fn find(db: &Connection, project: &Project, user: &Identity, id: i64) -> Result<SavedFilter> {
+    saved_filters::find(db, &project.id, user.id, id)?
+        .ok_or_else(|| err(404, "Saved filter not found"))
 }
 
-impl SavedFilter {
-    fn read(row: &Row) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: row.get("id")?,
-            project_id: row.get("project_id")?,
-            owner_id: row.get("owner_id")?,
-            page: row.get("page")?,
-            name: row.get("name")?,
-            query: row.get("query")?,
-            created_by: row.get("created_by")?,
-            created_at: display_date(row.get("created_at")?),
-            updated_at: display_date(row.get("updated_at")?),
-        })
-    }
-
-    /// A filter `user` sees: to anyone else one that is kept private does not exist.
-    fn find(db: &Connection, project: &Project, user: &Identity, id: i64) -> Result<Self> {
-        db.query_row(
-            "SELECT * FROM saved_filters
-            WHERE project_id=? AND id=? AND (owner_id IS NULL OR owner_id=?)",
-            params![project.id, id, user.id],
-            Self::read,
-        )
-        .optional()?
-        .ok_or_else(|| err(404, "Saved filter not found"))
-    }
-
-    /// `find` of a filter that is about to be changed.
-    fn find_writable(db: &Connection, project: &Project, user: &Identity, id: i64) -> Result<Self> {
-        let filter = Self::find(db, project, user, id)?;
-        check_write(project, filter.owner_id)?;
-        Ok(filter)
-    }
+/// `find` of a filter that is about to be changed.
+fn find_writable(
+    db: &Connection,
+    project: &Project,
+    user: &Identity,
+    id: i64,
+) -> Result<SavedFilter> {
+    let filter = find(db, project, user, id)?;
+    check_write(project, filter.owner_id)?;
+    Ok(filter)
 }
 
 /// Anyone may keep filters for themselves, whatever they may change in the project.
@@ -106,14 +74,6 @@ fn check_write(project: &Project, owner: Option<i64>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Listed {
-    #[serde(flatten)]
-    filter: SavedFilter,
-    created_by_name: Option<String>,
-}
-
 fn list(
     State(app): State<Arc<App>>,
     project: Project,
@@ -125,19 +85,7 @@ fn list(
         return Err(err(400, UNKNOWN_PAGE));
     }
     let _loading = monitoring::span("listing saved filters");
-    let filters = app
-        .read()?
-        .prepare(
-            "SELECT f.*,u.name AS creator FROM saved_filters f LEFT JOIN users u ON u.id=f.created_by
-            WHERE project_id=? AND page=? AND (owner_id IS NULL OR owner_id=?) ORDER BY f.name,f.id",
-        )?
-        .query_map(params![project.id, page, user.id], |row| {
-            Ok(Listed {
-                filter: SavedFilter::read(row)?,
-                created_by_name: row.get("creator")?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let filters = saved_filters::list(&*app.read()?, &project.id, page, user.id)?;
     Ok(Json(json!({"data": filters})))
 }
 
@@ -170,20 +118,23 @@ fn create(
     let query = canonical_query(&input.page, &input.query)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let others = names(&tx, &project, &input.page, owner, None)?;
+    let others = saved_filters::names(&tx, &project.id, &input.page, owner, None)?;
     if others.len() >= MAX_PER_PAGE {
         return Err(validation(
             "A page can have at most 100 filters in this group",
         ));
     }
     refuse_taken(name, &others)?;
-    let at = now();
-    tx.execute(
-        "INSERT INTO saved_filters(project_id,owner_id,page,name,query,created_by,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?)",
-        params![project.id, owner, input.page, name, query, user.id, at, at],
-    )?;
-    let created = SavedFilter::find(&tx, &project, &user, tx.last_insert_rowid())?;
+    let new = NewFilter {
+        project: &project.id,
+        owner,
+        page: &input.page,
+        name,
+        query: &query,
+        created_by: user.id,
+    };
+    let id = saved_filters::insert(&tx, &new, &now())?;
+    let created = find(&tx, &project, &user, id)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -205,7 +156,7 @@ fn update(
 ) -> Result<Json<SavedFilter>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let old = SavedFilter::find_writable(&tx, &project, &user, id)?;
+    let old = find_writable(&tx, &project, &user, id)?;
     if input.visibility.is_some() {
         return Err(validation("Save a new filter to change visibility"));
     }
@@ -214,7 +165,7 @@ fn update(
             let name = checked_name(name)?;
             refuse_taken(
                 name,
-                &names(&tx, &project, &old.page, old.owner_id, Some(id))?,
+                &saved_filters::names(&tx, &project.id, &old.page, old.owner_id, Some(id))?,
             )?;
             name
         }
@@ -224,11 +175,8 @@ fn update(
         Some(query) => canonical_query(&old.page, query)?,
         None => old.query.clone(),
     };
-    tx.execute(
-        "UPDATE saved_filters SET name=?,query=?,updated_at=? WHERE project_id=? AND id=?",
-        params![name, query, now(), project.id, id],
-    )?;
-    let updated = SavedFilter::find(&tx, &project, &user, id)?;
+    saved_filters::update(&tx, &project.id, id, name, &query, &now())?;
+    let updated = find(&tx, &project, &user, id)?;
     tx.commit()?;
     Ok(Json(updated))
 }
@@ -241,11 +189,8 @@ fn delete(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    SavedFilter::find_writable(&tx, &project, &user, id)?;
-    tx.execute(
-        "DELETE FROM saved_filters WHERE project_id=? AND id=?",
-        params![project.id, id],
-    )?;
+    find_writable(&tx, &project, &user, id)?;
+    saved_filters::delete(&tx, &project.id, id)?;
     tx.commit()?;
     Ok(Json(json!({})))
 }
@@ -263,29 +208,6 @@ fn checked_name(name: &str) -> Result<&str> {
         return Err(validation("Name must be at most 100 characters"));
     }
     Ok(name)
-}
-
-/// The names in use on `page` among those of `owner` or the shared ones, other than that of the
-/// filter `except`.
-fn names(
-    db: &Connection,
-    project: &Project,
-    page: &str,
-    owner: Option<i64>,
-    except: Option<i64>,
-) -> Result<Vec<String>> {
-    // No user has the number 0, which stands for the shared ones.
-    let names = db
-        .prepare(
-            "SELECT name FROM saved_filters
-            WHERE project_id=? AND page=? AND coalesce(owner_id,0)=? AND id<>?",
-        )?
-        .query_map(
-            params![project.id, page, owner.unwrap_or(0), except.unwrap_or(0)],
-            |row| row.get(0),
-        )?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(names)
 }
 
 fn refuse_taken(name: &str, others: &[String]) -> Result<()> {

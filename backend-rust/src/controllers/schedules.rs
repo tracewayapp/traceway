@@ -24,10 +24,7 @@ use crate::oncall::{
 use crate::{
     Connection, Row,
     app::App,
-    controllers::{
-        account::Project,
-        members::{self, OrgRole},
-    },
+    controllers::members::{self, OrgRole},
     error::{Result, err, internal, validation},
     json::{canonical, object_or_default},
     middleware::{
@@ -35,6 +32,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::{Body, Query},
     },
+    models::project::Project,
     monitoring,
     time::{date, display_date, now, stamp},
 };

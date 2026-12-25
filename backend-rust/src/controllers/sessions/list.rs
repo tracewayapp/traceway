@@ -11,7 +11,6 @@ use super::{Activity, IDLE, MAX, Reason, Shown, TABLE, Time, days_around, placeh
 use crate::{
     app::App,
     controllers::{
-        account::Project,
         details::{Filter, any_value},
         filters::{Listing, Source, Suggest, Suggestions},
     },
@@ -19,7 +18,10 @@ use crate::{
     error::{Result, validation},
     json::or_default,
     middleware::extract::Body,
-    models::page::{Page, Paginated},
+    models::{
+        page::{Page, Paginated},
+        project::Project,
+    },
     monitoring,
     time::stamp,
 };

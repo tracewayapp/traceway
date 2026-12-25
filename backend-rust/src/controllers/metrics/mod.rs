@@ -21,7 +21,6 @@ pub use query::{MAX_GROUPS, execute};
 
 use crate::{
     app::App,
-    controllers::account::Project,
     error::{Result, err, invalid, validation},
     middleware::{
         endpoint::{
@@ -30,6 +29,7 @@ use crate::{
         },
         extract::Body,
     },
+    models::project::Project,
     time::display_date,
 };
 

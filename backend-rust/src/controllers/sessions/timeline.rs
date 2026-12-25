@@ -15,10 +15,11 @@ use uuid::Uuid;
 use super::{Time, attribute, window};
 use crate::{
     app::App,
-    controllers::{account::Project, spans},
+    controllers::spans,
     db::telemetry,
     error::{Result, err, validation},
     middleware::extract::Query,
+    models::project::Project,
     time::stamp,
 };
 

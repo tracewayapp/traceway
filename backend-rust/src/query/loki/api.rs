@@ -26,10 +26,10 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry::Connection,
     error::{Error, Result, err},
     middleware::extract::text,
+    models::project::Project,
     monitoring,
     query::{
         Labels, Series, TagFilters, Window,

@@ -14,12 +14,14 @@ use serde_json::Value;
 use super::{Labels, project};
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Result, err},
     json::or_default,
     middleware::extract::Body,
-    models::page::{Page, Paginated},
+    models::{
+        page::{Page, Paginated},
+        project::Project,
+    },
     time::stamp,
 };
 

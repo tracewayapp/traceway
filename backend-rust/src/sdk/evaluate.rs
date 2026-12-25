@@ -19,11 +19,11 @@ use super::{
 use crate::{
     Connection,
     app::App,
-    controllers::account::Project,
     error::{Result, internal, validation},
     ext::{self, Permission},
     json::canonical,
     middleware::{auth, extract::Body},
+    models::project::Project,
     time::date,
 };
 

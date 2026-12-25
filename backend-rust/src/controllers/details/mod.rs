@@ -22,7 +22,6 @@ use uuid::Uuid;
 use crate::{
     app::App,
     controllers::{
-        account::Project,
         ai,
         filters::{Listing, Source, Suggest},
         groups::{Kind, Scope},
@@ -33,7 +32,10 @@ use crate::{
         endpoint::{Role, allow},
         extract::{Body, Query, Raw, json},
     },
-    models::page::{Page, Paginated},
+    models::{
+        page::{Page, Paginated},
+        project::Project,
+    },
     monitoring,
     time::{date, display_date, stamp},
 };

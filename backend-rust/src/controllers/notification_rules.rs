@@ -17,7 +17,7 @@ use crate::notifications::rules::{Kind, metric, read_settings, release, slo};
 use crate::{
     Connection, Row,
     app::App,
-    controllers::{account::Project, notification_channels},
+    controllers::notification_channels,
     error::{Result, err, invalid, validation},
     json::same,
     middleware::{
@@ -25,6 +25,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::{self, Body, Raw},
     },
+    models::project::Project,
     notifications::{EDIT_LOCK, Name, config_column},
     oncall,
     time::{display_date, now, stamp},

@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 use crate::{
     Connection, Row,
     app::App,
-    controllers::account::Project,
     error::{Error, Result, err, internal, validation},
     json::canonical,
     middleware::{
@@ -24,7 +23,10 @@ use crate::{
         endpoint::{Role, allow},
         extract::{Body, Query, QueryPairs},
     },
-    models::page::{Page, Paginated},
+    models::{
+        page::{Page, Paginated},
+        project::Project,
+    },
     time::{date, display_date, now},
 };
 

@@ -27,12 +27,13 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::{account::Project, metrics},
+    controllers::metrics,
     error::{Result, err, internal, validation},
     middleware::{
         endpoint::{Role, allow, public},
         extract::{QueryPairs, Raw, bearer},
     },
+    models::project::Project,
 };
 
 const AUDIENCE: &str = "traceway-dashboard-embed";

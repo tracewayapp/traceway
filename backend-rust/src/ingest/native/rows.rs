@@ -12,9 +12,10 @@ use super::{
     span::Span,
 };
 use crate::{
-    controllers::{issues, sessions},
+    controllers::sessions,
     db::telemetry::{Inserts, params},
     error::Result,
+    ingest::exceptions::source,
     notifications,
     services::fingerprint,
     symbols,
@@ -190,7 +191,7 @@ impl Rows<'_, '_> {
         let hash = fingerprint::hash(&stack, exception.is_message);
         self.inserts.add(
             "exceptions_v2",
-            issues::EXCEPTION,
+            source::EXCEPTION,
             params![
                 key.to_string(),
                 self.project,

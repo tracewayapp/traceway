@@ -11,7 +11,7 @@ use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::account::Project;
+use crate::models::project::Project;
 use crate::{
     app::App,
     db::telemetry,

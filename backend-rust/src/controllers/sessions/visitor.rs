@@ -17,10 +17,10 @@ use serde_json::Value;
 use super::{MAX, Time, attribute, window};
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Error, Result, err, internal, validation},
     middleware::extract::Query,
+    models::project::Project,
     time::stamp,
 };
 

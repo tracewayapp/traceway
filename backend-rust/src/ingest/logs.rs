@@ -22,10 +22,12 @@ use super::{
 use crate::{
     app::App,
     client_logs, client_metrics,
-    controllers::{issues, sessions},
+    controllers::sessions,
     db::telemetry::{self, Inserter, Inserts},
     error::Result,
-    ext, monitoring,
+    ext,
+    ingest::exceptions::source::Source,
+    monitoring,
     notifications::Events,
     sdk, symbols,
 };
@@ -164,7 +166,7 @@ impl Import<'_, '_> {
         let trace = otel_id(&record.trace_id, 16);
         let span = otel_id(&record.span_id, 8);
         let body = record.body.as_ref().map(text).unwrap_or_default();
-        let source = issues::Source {
+        let source = Source {
             symbols_enabled: project.symbols,
             client: project.client,
             events: self.events,

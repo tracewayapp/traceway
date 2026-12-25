@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::controllers::profiles::read::{Samples, TABLE, labels_in};
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Result, err},
     middleware::extract::Body,
+    models::project::Project,
 };
 
 #[derive(Deserialize)]

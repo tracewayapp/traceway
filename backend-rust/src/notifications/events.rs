@@ -19,12 +19,12 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::issues,
     db::telemetry,
     error::Result,
     ext,
     json::or_default,
     monitoring,
+    services::issue_owner,
     time::{date, display_date},
     unwind::{self, Lock},
 };
@@ -273,14 +273,15 @@ impl Occurrence {
         )?;
         let at = date(&recorded)?;
         occurrence.at = at.format("%Y-%m-%d %H:%M:%S UTC").to_string();
-        let owner = issues::owner(app, project, &trace, &span, &recorded).unwrap_or_else(|error| {
-            let id = &occurrence.id;
-            monitoring::capture_error(
-                &format!("failed to resolve the entity of exception {id} for a notification"),
-                &error,
-            );
-            None
-        });
+        let owner =
+            issue_owner::find(app, project, &trace, &span, &recorded).unwrap_or_else(|error| {
+                let id = &occurrence.id;
+                monitoring::capture_error(
+                    &format!("failed to resolve the entity of exception {id} for a notification"),
+                    &error,
+                );
+                None
+            });
         if let Some(owner) = owner {
             occurrence.trace_name = owner.name;
             occurrence.trace_label = match owner.trace_type {

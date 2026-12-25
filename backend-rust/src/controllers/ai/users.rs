@@ -12,11 +12,11 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::{account::Project, groups},
+    controllers::groups,
     db::telemetry,
     error::Result,
     middleware::extract::Body,
-    models::page::Paginated,
+    models::{page::Paginated, project::Project},
     monitoring,
 };
 

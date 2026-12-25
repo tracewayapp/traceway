@@ -12,15 +12,16 @@ use serde_json::Value;
 
 use crate::{
     app::App,
-    controllers::{
-        account::Project,
-        groups,
-        issues::{Group, List},
-    },
+    controllers::groups,
     db::telemetry,
     error::Result,
-    models::page::Page,
+    models::{
+        issue::{Issue, IssueFilter},
+        page::Page,
+        project::Project,
+    },
     monitoring,
+    repositories::telemetry::issues,
     time::{date, display_date, stamp},
 };
 
@@ -30,7 +31,7 @@ const GUIDED: TimeDelta = TimeDelta::hours(72);
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Home {
-    recent_issues: Vec<Group>,
+    recent_issues: Vec<Issue>,
     worst_endpoints: Vec<Value>,
     /// Without data the page is the setup guide.
     has_data: bool,
@@ -52,8 +53,8 @@ pub(super) fn read(State(app): State<Arc<App>>, project: Project) -> Result<Json
     }))
 }
 
-fn recent_issues(app: &App, project: &str, now: DateTime<Utc>) -> Result<Vec<Group>> {
-    let list = List {
+fn recent_issues(app: &App, project: &str, now: DateTime<Utc>) -> Result<Vec<Issue>> {
+    let filter = IssueFilter {
         from_date: now - TimeDelta::days(1),
         to_date: now,
         order_by: "last_seen".into(),
@@ -63,7 +64,7 @@ fn recent_issues(app: &App, project: &str, now: DateTime<Utc>) -> Result<Vec<Gro
         pagination: Page::new(1, 10),
     };
     monitoring::spanned("loading recent issues", &[], || {
-        let (groups, _) = list.read(&*app.view(None)?, project, 10, 0)?;
+        let (groups, _) = issues::list(&*app.view(None)?, project, &filter, 10, 0)?;
         Ok(groups)
     })
 }

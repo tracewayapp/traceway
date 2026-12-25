@@ -30,13 +30,14 @@ pub use templates::{add as add_template, populate};
 use crate::{
     Connection,
     app::App,
-    controllers::account::{self, Project},
+    controllers::account,
     error::{Result, err},
     middleware::{
         auth::Identity,
         endpoint::{Role, allow},
         extract::{Body, Query},
     },
+    models::project::Project,
 };
 
 const MAX_BODY: usize = 5 << 20;

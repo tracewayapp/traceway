@@ -21,12 +21,12 @@ use super::{
 use crate::{
     Connection, Row,
     app::App,
-    controllers::account::Project,
     error::{Result, err, internal, validation},
     middleware::{
         auth::Identity,
         extract::{Body, Query},
     },
+    models::project::Project,
 };
 
 struct Template {

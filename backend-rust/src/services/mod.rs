@@ -1,6 +1,7 @@
 pub mod captcha;
 pub mod fingerprint;
 pub mod grafana;
+pub mod issue_owner;
 pub mod mail;
 pub mod mcp;
 pub mod password;

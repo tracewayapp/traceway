@@ -35,10 +35,10 @@ use super::spans::{
 };
 use crate::{
     app::App,
-    controllers::issues,
     db::telemetry::{Inserts, params},
     error::{Result, internal},
     ext::Upload,
+    ingest::exceptions::source::Source,
     ingest::{
         Project, accepted,
         ai::{CallData, Matcher, Payload, is_model, upload as store_payloads},
@@ -486,7 +486,7 @@ impl Export<'_> {
             }
             _ => {}
         }
-        issues::Source {
+        Source {
             symbols_enabled: self.symbols_enabled,
             client: self.client,
             events: &self.events,

@@ -16,10 +16,10 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Result, err},
     middleware::extract::{Query, Raw},
+    models::project::Project,
     monitoring,
     time::stamp,
 };

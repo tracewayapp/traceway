@@ -12,10 +12,10 @@ use serde::Serialize;
 use super::{Average, Point, Points, trend};
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Result, invalid},
     middleware::extract::Query,
+    models::project::Project,
     monitoring,
     time::{date, stamp},
 };

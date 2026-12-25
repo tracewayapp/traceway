@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::account::{MEMBERSHIP, Project, effective};
+use super::account::{MEMBERSHIP, effective};
+use crate::models::project::Project;
 use crate::{
     Connection, Row,
     app::App,

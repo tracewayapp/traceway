@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 use super::{check_filters, validate};
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Result, invalid},
     json::or_default,
     middleware::extract::Body,
+    models::project::Project,
     time::stamp,
 };
 

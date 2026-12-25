@@ -15,10 +15,10 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry::{self, params_from_iter},
     error::{Error, Result, err, validation},
     middleware::extract::Body,
+    models::project::Project,
     monitoring,
     repositories::telemetry::charts::{Chart, Distribution, Measure, Series, interval},
 };

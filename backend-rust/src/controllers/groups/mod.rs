@@ -12,13 +12,16 @@ use serde_json::Value;
 
 use crate::{
     app::App,
-    controllers::{account::Project, details::method},
+    controllers::details::method,
     error::Result,
     middleware::{
         endpoint::{Role, allow},
         extract::Body,
     },
-    models::page::{Page as PageRequest, Paginated},
+    models::{
+        page::{Page as PageRequest, Paginated},
+        project::Project,
+    },
     monitoring,
 };
 use stats::{Order, Sort, Stats};

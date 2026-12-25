@@ -9,13 +9,11 @@ use serde::{Deserialize, Serialize};
 use super::method;
 use crate::{
     app::App,
-    controllers::{
-        account::Project,
-        groups::{Kind, QUANTILES, Scope, percentile, quantile, runs},
-    },
+    controllers::groups::{Kind, QUANTILES, Scope, percentile, quantile, runs},
     db::telemetry::{self, params_from_iter},
     error::{Result, invalid},
     middleware::extract::Body,
+    models::project::Project,
     monitoring,
 };
 

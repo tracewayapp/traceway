@@ -7,12 +7,12 @@ use serde_json::json;
 use crate::{
     app::App,
     controllers::{
-        account::Project,
         filters::{FieldFilter, Operator, check_count},
         spans::{stored_trace, valid_trace},
     },
     db::telemetry,
     error::{Result, err, validation},
+    models::project::Project,
     time::stamp,
 };
 

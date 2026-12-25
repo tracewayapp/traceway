@@ -13,14 +13,11 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::{
-        account::Project,
-        groups::{self, contains},
-    },
+    controllers::groups::{self, contains},
     db::telemetry,
     error::{Result, err},
     middleware::extract::Body,
-    models::page::Pagination,
+    models::{page::Pagination, project::Project},
     monitoring,
     time::stamp,
 };

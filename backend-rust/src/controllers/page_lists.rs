@@ -16,14 +16,16 @@ use crate::db::remote::params_from_iter;
 use crate::{
     Connection,
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Result, validation},
     middleware::{
         endpoint::{Role, allow},
         extract::Body,
     },
-    models::page::{self, Paginated, Pagination},
+    models::{
+        page::{self, Paginated, Pagination},
+        project::Project,
+    },
     time::stamp,
 };
 #[cfg(not(feature = "pgch"))]

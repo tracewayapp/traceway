@@ -24,9 +24,9 @@ pub use conditions::compare_versions;
 use crate::{
     Connection,
     app::App,
-    controllers::account::Project,
     error::{Result, err},
     middleware::endpoint::{Role, allow},
+    models::project::Project,
 };
 
 pub fn routes() -> Router<Arc<App>> {

@@ -21,7 +21,6 @@ use crate::{
     app::App,
     browser::{Harness, Job, Report, Status},
     config::cloud_mode,
-    controllers::account::Project,
     error::{Result, err, validation},
     middleware::{
         body::{self, Pace},
@@ -29,6 +28,7 @@ use crate::{
         extract::{self, Query, Raw, bearer},
         scope::blocking,
     },
+    models::project::Project,
     monitoring, storage,
     time::now,
     unwind,

@@ -17,7 +17,6 @@ use super::{
 use crate::{
     app::App,
     controllers::{
-        account::Project,
         details::graph::{Graphs, Status},
         groups,
         spans::SpanRow,
@@ -25,7 +24,10 @@ use crate::{
     db::telemetry,
     error::{Result, err},
     middleware::extract::{Body, Query, Raw},
-    models::page::{Paginated, Pagination},
+    models::{
+        page::{Paginated, Pagination},
+        project::Project,
+    },
     monitoring,
     time::stamp,
 };

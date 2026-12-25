@@ -16,7 +16,6 @@ use crate::oncall::{Named, is_member};
 use crate::{
     Connection, Row,
     app::App,
-    controllers::account::Project,
     error::{Result, err, internal, validation},
     json::{canonical, object, object_or_default, or_default},
     middleware::{
@@ -24,6 +23,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::Body,
     },
+    models::project::Project,
     time::{display_date, now},
 };
 

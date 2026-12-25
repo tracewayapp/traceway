@@ -34,8 +34,9 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::{account::Project, metrics},
+    controllers::metrics,
     error::{Error, Result, err, internal},
+    models::project::Project,
     monitoring,
     query::TagFilters,
 };

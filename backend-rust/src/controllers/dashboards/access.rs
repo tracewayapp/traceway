@@ -5,11 +5,9 @@ use uuid::Uuid;
 
 use crate::{
     Connection,
-    controllers::{
-        account::Project,
-        members::{self, OrgRole},
-    },
+    controllers::members::{self, OrgRole},
     error::{Error, Result, err, validation},
+    models::project::Project,
 };
 
 pub fn no_dashboard() -> Error {

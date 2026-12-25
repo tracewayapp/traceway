@@ -7,7 +7,9 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{Attributes, Time, placeholders};
-use crate::{controllers::issues, db::telemetry, error::Result, time::stamp};
+use crate::{
+    db::telemetry, error::Result, ingest::exceptions::source::client_resource, time::stamp,
+};
 
 pub struct Session {
     pub id: String,
@@ -110,7 +112,7 @@ fn attributes(
     scope: &str,
     scope_version: &str,
 ) -> Attributes {
-    let mut attributes = issues::client_resource(resource);
+    let mut attributes = client_resource(resource);
     attributes.extend(fields.clone());
     attributes.retain(|key, _| {
         !key.starts_with("traceway.session.")

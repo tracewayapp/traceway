@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::models::project::Project;
 use crate::{
     app::App,
     controllers::{account, members},
@@ -206,7 +207,7 @@ pub const SCOPE_REQUIRED: &str = "This credential is read-only. Writes need a wr
 #[derive(Clone)]
 pub struct Session {
     pub user: Identity,
-    pub project: Option<account::Project>,
+    pub project: Option<Project>,
     /// The caller is an agent that may change something, which its organization can look up.
     pub agent_write: bool,
 }

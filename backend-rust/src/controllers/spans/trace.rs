@@ -30,16 +30,14 @@ use super::{
 };
 use crate::{
     app::App,
-    controllers::{
-        account::Project,
-        details::graph::{
-            BUDGET, Graph, LIMIT, Lookup, MAX_ROWS, Reason, SETTINGS, Status, attributes, clock,
-            limited,
-        },
+    controllers::details::graph::{
+        BUDGET, Graph, LIMIT, Lookup, MAX_ROWS, Reason, SETTINGS, Status, attributes, clock,
+        limited,
     },
     db::telemetry::{self, params_from_iter},
     error::{Result, err, internal},
     middleware::extract::Query,
+    models::project::Project,
     monitoring,
     time::date,
 };

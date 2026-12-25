@@ -14,10 +14,10 @@ use super::{registry, validate};
 use crate::histograms;
 use crate::{
     app::App,
-    controllers::account::Project,
     db::telemetry,
     error::{Result, err},
     middleware::{auth::Identity, extract::Query},
+    models::project::Project,
     monitoring,
     time::{date, stamp},
 };

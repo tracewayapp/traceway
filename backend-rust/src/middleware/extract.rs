@@ -13,9 +13,9 @@ use serde_json::{Map, Value};
 use super::body::{self, Pace};
 use crate::{
     app::App,
-    controllers::account::Project,
     error::{Error, Result, err, internal},
     middleware::{auth::Identity, origin},
+    models::project::Project,
 };
 
 /// The address of the client, behind trusted proxies too.

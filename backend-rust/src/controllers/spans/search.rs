@@ -19,14 +19,16 @@ use super::{
 use crate::{
     app::App,
     controllers::{
-        account::Project,
         details::graph::over_limit,
         filters::{FieldFilter, Listing, Operator, Source, Suggest, check_count},
     },
     db::telemetry::{self, params_from_iter},
     error::{Result, validation},
     middleware::extract::Body,
-    models::page::{Page, Paginated},
+    models::{
+        page::{Page, Paginated},
+        project::Project,
+    },
     monitoring,
     repositories::telemetry::charts::{self, Chart, Distribution, Measure, Series},
     time::stamp,

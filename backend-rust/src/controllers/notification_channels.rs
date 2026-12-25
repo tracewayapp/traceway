@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 use crate::{
     Connection, Row,
     app::App,
-    controllers::account::Project,
     error::{Result, err, validation},
     json::object,
     middleware::{
@@ -23,6 +22,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::Body,
     },
+    models::project::Project,
     time::{display_date, now},
 };
 use crate::{

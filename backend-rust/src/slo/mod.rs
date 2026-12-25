@@ -28,7 +28,7 @@ pub use compute::start;
 use crate::{
     Connection, Row,
     app::App,
-    controllers::{account::Project, notification_rules::Rule},
+    controllers::notification_rules::Rule,
     error::{Result, err, internal, validation},
     json::canonical,
     middleware::{
@@ -36,6 +36,7 @@ use crate::{
         endpoint::{Role, allow},
         extract::Body,
     },
+    models::project::Project,
     monitoring,
     time::{display_date, now},
     unwind::Lock,

@@ -1,15 +1,10 @@
 //! Who sent a request, and whether it may do what it asks for.
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Utc;
-use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
     app::App,
-    error::{Result, err, internal},
+    error::{Result, err},
     middleware::endpoint::{Access, Agent, Role, Target},
     models::{credential::Scope, project::Project},
     monitoring,
@@ -17,26 +12,9 @@ use crate::{
         agent_write_events::{self, NewEvent},
         organizations, personal_access_tokens,
     },
-    services::{project_access, token_usage},
+    services::{credentials, project_access, token_usage},
     time::now,
 };
-
-const SESSION_SECONDS: i64 = 7 * 86400;
-pub const ACCESS_SECONDS: i64 = 900;
-
-#[derive(Serialize, Deserialize)]
-struct Claims {
-    #[serde(rename = "userId")]
-    id: i64,
-    email: String,
-    exp: i64,
-    iat: i64,
-    nbf: i64,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    scope: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    cid: String,
-}
 
 /// Whose credential came with a request.
 #[derive(Clone)]
@@ -58,17 +36,6 @@ impl Identity {
     }
 }
 
-/// A new random credential, recognizable by its prefix.
-pub fn opaque(prefix: &str) -> String {
-    let random = [*Uuid::new_v4().as_bytes(), *Uuid::new_v4().as_bytes()].concat();
-    format!("{prefix}{}", URL_SAFE_NO_PAD.encode(random))
-}
-
-/// What is stored of a credential.
-pub fn hash(credential: &str) -> String {
-    hex::encode(Sha256::digest(credential))
-}
-
 pub fn identity(app: &App, token: &str) -> Result<Identity> {
     if token.starts_with("twp_") || token.starts_with("tww_") {
         personal(app, token)
@@ -78,7 +45,7 @@ pub fn identity(app: &App, token: &str) -> Result<Identity> {
 }
 
 fn personal(app: &App, token: &str) -> Result<Identity> {
-    let found = personal_access_tokens::bearer(&*app.read()?, &hash(token), &now())?;
+    let found = personal_access_tokens::bearer(&*app.read()?, &credentials::hash(token), &now())?;
     let bearer = found.ok_or_else(|| err(401, ""))?;
     token_usage::touch(&bearer.token, bearer.last_used_at.as_deref());
     Ok(Identity {
@@ -91,16 +58,7 @@ fn personal(app: &App, token: &str) -> Result<Identity> {
 }
 
 fn signed(app: &App, token: &str) -> Result<Identity> {
-    let mut validation = Validation::default();
-    validation.leeway = 0;
-    validation.validate_nbf = true;
-    let key = DecodingKey::from_secret(app.secret.as_bytes());
-    let claims = decode::<Claims>(token, &key, &validation)
-        .map_err(|_| err(401, ""))?
-        .claims;
-    if claims.exp <= Utc::now().timestamp() || claims.id <= 0 {
-        return Err(err(401, ""));
-    }
+    let claims = credentials::claims(app, token).ok_or_else(|| err(401, ""))?;
     // Access tokens did not always name their scope, and a session lives longer than they do.
     let access = claims.exp.saturating_sub(claims.iat) <= 3600;
     let (kind, scope) = match claims.scope {
@@ -115,33 +73,6 @@ fn signed(app: &App, token: &str) -> Result<Identity> {
         reference: claims.cid,
         scope,
     })
-}
-
-pub fn sign_token(
-    app: &App,
-    id: i64,
-    email: &str,
-    scope: &str,
-    cid: &str,
-    ttl: i64,
-) -> Result<String> {
-    let at = Utc::now().timestamp();
-    let claims = Claims {
-        id,
-        email: email.into(),
-        scope: scope.into(),
-        cid: cid.into(),
-        iat: at,
-        nbf: at,
-        exp: at + ttl,
-    };
-    let key = EncodingKey::from_secret(app.secret.as_bytes());
-    encode(&Header::default(), &claims, &key).map_err(internal)
-}
-
-/// A dashboard session.
-pub fn session_token(app: &App, user: i64, email: &str) -> Result<String> {
-    sign_token(app, user, email, "", "", SESSION_SECONDS)
 }
 
 pub const AGENT_FORBIDDEN: &str = "This endpoint is not available to personal access tokens, the CLI, or MCP clients. Use the Traceway dashboard.";

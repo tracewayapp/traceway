@@ -19,10 +19,11 @@ pub fn list<T>(
 /// The page `search` asks for, ordered and cut by the store.
 pub fn page<T>(groups: &Grouped<T>, db: &telemetry::Connection, search: &Search) -> Result<Vec<T>> {
     let sql = format!(
-        "{} ORDER BY {} {} LIMIT {} OFFSET {}",
+        "{} ORDER BY {} {},{} LIMIT {} OFFSET {}",
         groups.select(),
         groups.order(search).0,
         if search.ascending() { "ASC" } else { "DESC" },
+        groups.columns[0].0,
         search.pagination.size(),
         search.pagination.offset(),
     );

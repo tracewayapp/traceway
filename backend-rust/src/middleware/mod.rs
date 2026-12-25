@@ -9,7 +9,6 @@ pub mod extract;
 pub mod limits;
 pub mod method;
 pub mod observe;
-pub mod origin;
 pub mod passwords;
 pub mod proxies;
 pub mod security_headers;

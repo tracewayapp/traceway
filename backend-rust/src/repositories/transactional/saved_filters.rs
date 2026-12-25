@@ -82,12 +82,12 @@ pub struct NewFilter<'a> {
 
 /// Stores a filter and returns its id.
 pub fn insert(db: &Connection, new: &NewFilter, at: &str) -> Result<i64> {
-    db.execute(
+    db.query_row(
         "INSERT INTO saved_filters(project_id,owner_id,page,name,query,created_by,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?)",
+        VALUES (?,?,?,?,?,?,?,?) RETURNING id",
         params![new.project, new.owner, new.page, new.name, new.query, new.created_by, time_column(at), time_column(at)],
-    )?;
-    Ok(db.last_insert_rowid())
+        |row| row.get(0),
+    )
 }
 
 pub fn update(

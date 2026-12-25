@@ -29,12 +29,13 @@ pub fn page(
         .into_iter()
         .map(|group| (key(&group, sort.order, kind), group))
         .collect();
-    ranked.sort_by(|(a, _), (b, _)| {
-        if sort.ascending {
+    ranked.sort_by(|(a, one), (b, other)| {
+        let order = if sort.ascending {
             a.total_cmp(b)
         } else {
             b.total_cmp(a)
-        }
+        };
+        order.then_with(|| one.name.cmp(&other.name))
     });
     let count = ranked.len();
     let rows = ranked

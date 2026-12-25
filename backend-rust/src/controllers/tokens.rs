@@ -17,7 +17,7 @@ use crate::{
     app::App,
     error::{Result, err, validation},
     middleware::{
-        auth::{self, Identity},
+        auth::Identity,
         endpoint::{Role, allow},
         extract::Body,
     },
@@ -26,6 +26,7 @@ use crate::{
         personal_access_tokens::{self, NewToken},
         refresh_tokens,
     },
+    services::credentials,
     time::{now, stamp},
 };
 
@@ -91,7 +92,7 @@ fn create(
             return Err(validation("Write tokens must expire within 90 days"));
         }
     }
-    let token = auth::opaque(match scope {
+    let token = credentials::opaque(match scope {
         Scope::Read => "twp_",
         Scope::Write => "tww_",
     });
@@ -101,7 +102,7 @@ fn create(
     let expires = days.map(|days| stamp(created + TimeDelta::days(days)));
     let new = NewToken {
         id: &id,
-        hash: &auth::hash(&token),
+        hash: &credentials::hash(&token),
         prefix,
         user: user.id,
         name,

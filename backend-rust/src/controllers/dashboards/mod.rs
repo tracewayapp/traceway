@@ -34,13 +34,15 @@ use crate::{
     repositories::transactional::{
         dashboards as stored, organizations, projects, starred_dashboard_widgets,
     },
-    services::dashboards::{
-        self,
-        access::{Destination, check_member, check_writer, no_organization},
-        check_name, cut_name, free_name, name_taken,
-        templates::default_key,
+    services::{
+        dashboards::{
+            self,
+            access::{Destination, check_member, check_writer, no_organization},
+            check_name, cut_name, free_name, name_taken,
+            templates::default_key,
+        },
+        project_access,
     },
-    services::project_access,
 };
 
 const MAX_BODY: usize = 5 << 20;

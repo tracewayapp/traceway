@@ -13,7 +13,6 @@ use crate::{
     error::{Result, validation},
     ext,
     json::object,
-    middleware::{auth, origin},
     models::{
         contact_method::ContactMethod,
         escalation_policy::{Definition, Step, Target},
@@ -32,6 +31,7 @@ use crate::{
         pages::{self, NewPage, NewTestPage},
         teams, user_contact_methods, user_notification_rules,
     },
+    services::{credentials, origin},
     time::{now, stamp},
 };
 
@@ -45,7 +45,7 @@ pub fn page_key(rule: i64, token: &str) -> String {
     if key.len() <= MAX_KEY {
         key
     } else {
-        format!("{rule}|{}", &auth::hash(token)[..32])
+        format!("{rule}|{}", &credentials::hash(token)[..32])
     }
 }
 
@@ -366,8 +366,8 @@ impl Dispatch<'_> {
         let page = self.page;
         let (base, id) = (&self.base, page.id);
         let (url, token) = if user.is_some() {
-            let token = auth::opaque("twk_");
-            (format!("{base}/ack/{token}"), auth::hash(&token))
+            let token = credentials::opaque("twk_");
+            (format!("{base}/ack/{token}"), credentials::hash(&token))
         } else {
             let project = &page.project_id;
             let url = format!("{base}/on-call?page={id}&projectId={project}");

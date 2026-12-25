@@ -1,6 +1,7 @@
 //! Hands telemetry to one thread, which posts it as OTLP over HTTP every five seconds.
 
 use std::{
+    collections::VecDeque,
     io::Write,
     sync::{OnceLock, mpsc},
     thread,
@@ -29,6 +30,10 @@ const INTERVAL: Duration = Duration::from_secs(5);
 const BATCH: usize = 512;
 /// What waits for the exporter; more is dropped.
 const QUEUE: usize = 8192;
+/// For how long an upload is tried again when the collector does not answer or has no time for it.
+const PATIENCE: Duration = Duration::from_secs(60);
+/// How many bytes wait for that; the oldest are dropped.
+const WAITING: usize = 16 << 20;
 
 pub enum Event {
     Span(Span),
@@ -104,6 +109,14 @@ fn signal(event: fn(mpsc::Sender<()>) -> Event, timeout: Duration) {
     }
 }
 
+/// An upload the collector has not taken yet.
+struct Upload {
+    signal: &'static str,
+    body: Vec<u8>,
+    /// When it is given up.
+    until: Instant,
+}
+
 struct Exporter<'a> {
     client: Client,
     endpoint: &'a str,
@@ -113,6 +126,9 @@ struct Exporter<'a> {
     collected: u64,
     spans: Vec<Span>,
     logs: Vec<LogRecord>,
+    waiting: VecDeque<Upload>,
+    /// When a collector that failed is asked again.
+    again: Instant,
 }
 
 impl<'a> Exporter<'a> {
@@ -128,6 +144,8 @@ impl<'a> Exporter<'a> {
             collected: now,
             spans: Vec::new(),
             logs: Vec::new(),
+            waiting: VecDeque::new(),
+            again: Instant::now(),
         })
     }
 
@@ -158,6 +176,10 @@ impl<'a> Exporter<'a> {
             self.send_spans();
             self.send_logs();
             self.send_metrics();
+            if done.is_some() {
+                self.again = Instant::now();
+            }
+            self.send_waiting();
             due = Instant::now() + INTERVAL;
             if let Some(done) = done {
                 let _ = done.send(());
@@ -225,27 +247,68 @@ impl<'a> Exporter<'a> {
         self.post("metrics", &ExportMetricsServiceRequest { resource_metrics });
     }
 
-    fn post(&self, signal: &str, message: &impl Message) {
+    fn post(&mut self, signal: &'static str, message: &impl Message) {
         let mut body = GzEncoder::new(Vec::new(), Compression::default());
         let written = body.write_all(&message.encode_to_vec());
         let Ok(body) = written.and_then(|()| body.finish()) else {
             return;
         };
+        self.waiting.push_back(Upload {
+            signal,
+            body,
+            until: Instant::now() + PATIENCE,
+        });
+        while self
+            .waiting
+            .iter()
+            .map(|upload| upload.body.len())
+            .sum::<usize>()
+            > WAITING
+        {
+            self.waiting.pop_front();
+        }
+        self.send_waiting();
+    }
+
+    /// Sends what waits, up to the first upload the collector has no time for.
+    fn send_waiting(&mut self) {
+        while Instant::now() >= self.again
+            && let Some(upload) = self.waiting.pop_front()
+        {
+            let Err((error, passing)) = self.send(&upload) else {
+                continue;
+            };
+            if passing {
+                self.again = Instant::now() + INTERVAL;
+                if Instant::now() < upload.until {
+                    self.waiting.push_front(upload);
+                    continue;
+                }
+            }
+            // Not through the log, which would be exported in turn.
+            eprintln!("self-monitoring {} export failed: {error}", upload.signal);
+        }
+    }
+
+    /// Posts an upload. A failure comes with whether it may pass.
+    fn send(&self, upload: &Upload) -> Result<(), (reqwest::Error, bool)> {
         let answer = self
             .client
-            .post(format!("{}/{signal}", self.endpoint))
+            .post(format!("{}/{}", self.endpoint, upload.signal))
             .header("Authorization", self.auth)
             .header("Content-Type", "application/x-protobuf")
             .header("Content-Encoding", "gzip")
-            .body(body)
+            .body(upload.body.clone())
             .send()
             .and_then(|answer| answer.error_for_status());
-        if let Err(e) = answer {
-            // Not through the log, which would be exported in turn.
-            eprintln!(
-                "self-monitoring {signal} export failed: {}",
-                e.without_url()
-            );
+        match answer {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                let passing = error
+                    .status()
+                    .is_none_or(|status| matches!(status.as_u16(), 429 | 502 | 503 | 504));
+                Err((error.without_url(), passing))
+            }
         }
     }
 }

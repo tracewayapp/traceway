@@ -14,10 +14,11 @@ use crate::{
     Connection,
     app::App,
     error::Result,
-    middleware::{auth, endpoint::public},
+    middleware::endpoint::public,
     models::oncall_page::Page,
     oncall,
     repositories::transactional::{organizations, pages},
+    services::credentials,
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -32,7 +33,7 @@ fn linked(db: &Connection, token: &str) -> Result<(Page, Option<i64>)> {
     if !token.starts_with("twk_") {
         return Err(missing());
     }
-    pages::linked(db, &auth::hash(token))?.ok_or_else(missing)
+    pages::linked(db, &credentials::hash(token))?.ok_or_else(missing)
 }
 
 /// Mail scanners open every link, so looking at one changes nothing.

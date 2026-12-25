@@ -3,10 +3,12 @@
 use axum::http::{HeaderMap, header};
 
 use super::pending::COOKIE;
-use crate::middleware::extract::text;
 
 pub fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
-    text(headers, header::COOKIE)
+    let cookies = headers.get(header::COOKIE);
+    cookies
+        .and_then(|cookies| cookies.to_str().ok())
+        .unwrap_or_default()
         .split(';')
         .filter_map(|cookie| cookie.trim().split_once('='))
 }

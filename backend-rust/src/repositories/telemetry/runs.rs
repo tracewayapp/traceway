@@ -66,7 +66,7 @@ pub fn list(
     let total = scope.count(db, "count(*)")?;
     let data = db
         .prepare(&format!(
-            "SELECT e.* {} ORDER BY e.{order} {direction} LIMIT {} OFFSET {}",
+            "SELECT e.* {} ORDER BY e.{order} {direction},e.recorded_at DESC,e.id LIMIT {} OFFSET {}",
             scope.from,
             page.size(),
             page.offset()

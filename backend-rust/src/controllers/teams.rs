@@ -22,7 +22,7 @@ use crate::{
     },
     models::team::Team,
     oncall::{self, Named, is_member},
-    repositories::transactional::{oncall_schedules, teams},
+    repositories::transactional::{oncall_schedules, organizations, teams},
     time::now,
 };
 
@@ -135,6 +135,7 @@ fn create(
 ) -> Result<(StatusCode, Json<Team>)> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     input.check(&tx, org, None)?;
     let id = teams::insert(&tx, org, &input.name, &input.description, &now())?;
     input.assign(&tx, id)?;
@@ -150,6 +151,7 @@ fn update(
 ) -> Result<Json<Team>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, id)?;
     input.check(&tx, org, Some(id))?;
     teams::update(&tx, id, &input.name, &input.description, &now())?;
@@ -162,6 +164,7 @@ fn update(
 fn delete(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, id)?;
     oncall::check_unused(&tx, org, "team", &[id], "This team is used by")?;
     let schedules = oncall_schedules::ids_of_team(&tx, org, id)?;
@@ -191,6 +194,7 @@ fn replace_members(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, id)?;
     check_members(&tx, org, &input.user_ids)?;
     teams::set_members(&tx, id, &input.user_ids)?;
@@ -212,6 +216,7 @@ fn replace_projects(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, id)?;
     check_projects(&tx, org, Some(id), &input.project_ids)?;
     teams::set_projects(&tx, id, &input.project_ids)?;

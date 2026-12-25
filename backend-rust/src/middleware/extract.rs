@@ -14,8 +14,9 @@ use super::body::{self, Pace};
 use crate::{
     app::App,
     error::{Error, Result, err, internal},
-    middleware::{auth::Identity, origin},
+    middleware::auth::Identity,
     models::project::Project,
+    services::origin,
 };
 
 /// The address of the client, behind trusted proxies too.

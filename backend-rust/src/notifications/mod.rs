@@ -29,7 +29,7 @@ pub static OUTBOX: Signal = Signal::new();
 pub static ESCALATOR: Signal = Signal::new();
 
 impl Signal {
-    const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             notified: Mutex::new(false),
             waiting: Condvar::new(),

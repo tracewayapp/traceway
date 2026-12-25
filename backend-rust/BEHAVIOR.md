@@ -15,12 +15,13 @@ The two share their routes, JSON fields, stored formats, hashes, tokens and envi
 | Nothing there | An empty list is `[]` and a record without attributes has `{}`, never `null`. |
 | CORS | A preflight answers 200 and lists header names in lower case. |
 | Encodings | Uploads may be gzipped or plain. Text with broken UTF-8 or half a surrogate pair is repaired, not refused. |
-| Limits | A request target over 64 KiB answers 414. `Retry-After` is sent where waiting helps. A query may hold 16 KiB and 250 operators and brackets. |
+| Limits | A request target over 64 KiB answers 414. `Retry-After` is sent where waiting helps. A query may hold 16 KiB and 250 operators and brackets. An upload whose records would take far more memory than its body answers 413: over 250,000 items in one `/api/report`, or 16 million fields in one OTLP body. A profile's stacks are counted once each, however many samples share them. |
 | PromQL | Parse errors come without positions. `format_query` has its own layout. `offset nan`, ranges and subquery steps under a millisecond and an empty `match[]={}` are refused. |
 | LogQL | `and` binds tighter than `or` in label filters. `offset` and `@` belong to a range aggregation. A template's functions are checked when the query is read, and `range`, `with`, `define`, `block` and variables are refused. Ranges keep fractions of a millisecond. |
 | TraceQL | A query past its deadline answers 504, never a part of its results. |
 | MCP | JSON-RPC's own error codes. A second event stream of a session answers 409, a foreign `Host` 403. |
 | Outbound requests | They follow `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` and use the certificates of the system. |
+| Equal rows | A list breaks ties by id, so that each row is on one page. |
 | Self-monitoring | Errors read `<step>: <cause>` and their frames name Rust functions, so an instance that switches servers gets its own issues once. |
 
 ## Observed boundaries

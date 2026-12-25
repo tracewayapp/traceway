@@ -15,7 +15,7 @@ use crate::{
     Connection,
     app::App,
     controllers::{account::Bundle, organizations::FirstProject},
-    error::{Result, err, invalid},
+    error::{Error, Result, err, invalid},
     ext,
     middleware::{
         endpoint::{Role, allow, public},
@@ -24,14 +24,15 @@ use crate::{
     time::now,
 };
 use crate::{
-    middleware::{
-        auth::{ACCESS_SECONDS, Identity, session_token},
-        passwords,
-    },
+    middleware::{auth::Identity, passwords},
     models::credential::Scope,
     repositories::transactional::users,
     services::{
-        captcha, oauth::Grant, password, projects, registration, sso::cookies::other_cookies,
+        captcha,
+        credentials::{ACCESS_SECONDS, session_token},
+        oauth::Grant,
+        password, projects, registration,
+        sso::cookies::other_cookies,
     },
 };
 
@@ -128,8 +129,10 @@ fn register(
 
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    registration::take_turn(&tx)?;
     may_register(&tx, &input.email)?;
-    let id = users::insert(&tx, &input.email, &input.name, &hash, &now())?;
+    let id =
+        users::insert(&tx, &input.email, &input.name, &hash, &now())?.ok_or_else(has_account)?;
     let owner = ext::CreatedUser {
         id,
         email: input.email,
@@ -167,7 +170,11 @@ fn may_register(db: &Connection, email: &str) -> Result<()> {
         ));
     }
     if users::exists(db, email)? {
-        return Err(err(409, "Email already exists"));
+        return Err(has_account());
     }
     Ok(())
+}
+
+fn has_account() -> Error {
+    err(409, "Email already exists")
 }

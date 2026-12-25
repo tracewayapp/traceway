@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 import uuid
 
 from native import frame
+from otlp_sink import Sink
 from parity_follow import Proxy
 from server import Client, logs, serve
 
@@ -410,6 +411,22 @@ class Outage(unittest.TestCase):
         for t in threads:
             t.join(20)
         self.assertFalse(any(t.is_alive() for t in threads))
+
+    def test_an_outage_is_reported_in_a_few_words(self):
+        """The workers fail over and over while PostgreSQL is away."""
+        sink = Sink()
+        self.addCleanup(sink.close)
+        settings = json.loads(os.environ["TEST_DATABASES"])
+        pg = Proxy(settings["POSTGRES_PORT"])
+        overrides = dict(POSTGRES_PORT=str(pg.port), MONITORING_TRACEWAY_URL=f"token@http://127.0.0.1:{sink.port}/api/report")
+        with tempfile.TemporaryDirectory() as home, serve(os.environ["SERVER"], Path(home), self.secret, settings=overrides):
+            time.sleep(6)
+            pg.close()
+            time.sleep(10)
+            pg.open()
+            time.sleep(7)
+        exceptions = sum(str(item).count("exception.stacktrace") for item in sink.spans + sink.logs)
+        self.assertLess(exceptions, 30)
 
 
 if __name__ == "__main__":

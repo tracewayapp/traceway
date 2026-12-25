@@ -130,6 +130,7 @@ pub fn export(
             }
         }
         rows.finish()?;
+        export.events.before_commit(&transaction, id);
         transaction.commit()?;
     }
     drop(db);

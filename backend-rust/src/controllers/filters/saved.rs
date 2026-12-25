@@ -23,7 +23,10 @@ use crate::{
     },
     models::{project::Project, saved_filter::SavedFilter},
     monitoring,
-    repositories::transactional::saved_filters::{self, NewFilter},
+    repositories::transactional::{
+        projects,
+        saved_filters::{self, NewFilter},
+    },
     services::names::same_name,
     time::now,
 };
@@ -119,6 +122,7 @@ fn create(
     let query = canonical_query(&input.page, &input.query)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    projects::lock(&tx, &project.id)?;
     let others = saved_filters::names(&tx, &project.id, &input.page, owner, None)?;
     if others.len() >= MAX_PER_PAGE {
         return Err(validation(
@@ -157,6 +161,7 @@ fn update(
 ) -> Result<Json<SavedFilter>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    projects::lock(&tx, &project.id)?;
     let old = find_writable(&tx, &project, &user, id)?;
     if input.visibility.is_some() {
         return Err(validation("Save a new filter to change visibility"));

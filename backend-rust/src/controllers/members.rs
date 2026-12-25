@@ -174,6 +174,7 @@ fn update_role(
         .ok_or_else(invalid)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, organization)?;
     let (own, current) = roles(&tx, organization, &user, target)?;
     if current == OrgRole::Owner {
         return Err(err(403, "Cannot change the owner's role"));
@@ -202,6 +203,7 @@ fn remove(
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, organization)?;
     let (own, current) = roles(&tx, organization, &user, target)?;
     if current == OrgRole::Owner {
         return Err(err(403, "Cannot remove the owner from the organization"));
@@ -268,6 +270,7 @@ fn update_project_role(
     };
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, organization)?;
     if !projects::is_of(&tx, &project, organization)? {
         return Err(err(404, "Project not found in this organization"));
     }

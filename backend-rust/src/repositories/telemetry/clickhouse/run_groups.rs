@@ -55,7 +55,7 @@ pub fn page(
     };
     let direction = if sort.ascending { "ASC" } else { "DESC" };
     let tail = format!(
-        "ORDER BY {column} {direction} LIMIT {} OFFSET {}",
+        "ORDER BY {column} {direction},name LIMIT {} OFFSET {}",
         page.size(),
         page.offset()
     );

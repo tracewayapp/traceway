@@ -1,9 +1,12 @@
 //! What one server consists of, and how the rest of it reaches the databases.
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard, mpsc::SyncSender},
+    sync::{Arc, Mutex, mpsc::SyncSender},
     time::Instant,
 };
+
+#[cfg(not(feature = "pgch"))]
+use std::sync::MutexGuard;
 
 use axum::body::Bytes;
 use serde_json::Value;
@@ -13,6 +16,7 @@ use tokio::sync::RwLock;
 use crate::db::views::{self, View, Views};
 use crate::{
     Connection, client_logs, client_metrics,
+    controllers::mcp::Sessions,
     db::telemetry,
     error::Result,
     histograms,
@@ -22,7 +26,7 @@ use crate::{
     models::project::TokenProject,
     monitoring::{self, health::Health},
     notifications, recordings, sdk,
-    services::{mcp, oauth::Rotations, sso::provider::Provider},
+    services::{oauth::Rotations, sso::provider::Provider},
 };
 #[cfg(feature = "pgch")]
 use crate::{
@@ -33,6 +37,12 @@ use crate::{
     error::internal,
     unwind::Lock,
 };
+
+/// The main database for as long as it is held.
+#[cfg(feature = "pgch")]
+pub type Main<'a> = Leased<'a, Connection>;
+#[cfg(not(feature = "pgch"))]
+pub type Main<'a> = MutexGuard<'a, Connection>;
 
 /// Everything the handlers and workers of one server share.
 pub struct App {
@@ -54,7 +64,7 @@ pub struct App {
     pub slo_wake: SyncSender<()>,
     /// Where this server reaches itself.
     pub local: String,
-    pub mcp: mcp::Sessions,
+    pub mcp: Sessions,
     /// Uploads of telemetry at once.
     pub gate: Admission,
     /// Uploads of source maps and symbols at once.
@@ -63,8 +73,11 @@ pub struct App {
     pub polls: Admission,
     /// The most bytes a report of an SDK may have.
     pub report_limit: usize,
-    /// The session that writes to the main database.
+    /// The connection to the main database, which writes and answers lookups.
+    #[cfg(not(feature = "pgch"))]
     pub main: Mutex<Connection>,
+    #[cfg(feature = "pgch")]
+    pub writers: Pool<Connection>,
     #[cfg(feature = "pgch")]
     pub readers: Pool<Connection>,
     #[cfg(feature = "pgch")]
@@ -99,35 +112,49 @@ pub struct Known {
 }
 
 impl App {
-    /// The main database, for whoever may write. There is one such session, so keep it briefly.
-    pub fn db(&self) -> Result<MutexGuard<'_, Connection>> {
-        #[cfg_attr(not(feature = "pgch"), allow(unused_mut))]
-        let mut db = monitoring::MAIN_POOL.lock(&self.main)?;
-        #[cfg(feature = "pgch")]
-        db.revive()?;
-        Ok(db)
+    /// The main database, for whoever may write. SQLite has one connection and PostgreSQL a few sessions,
+    /// so keep it briefly, and never take it twice.
+    #[cfg(feature = "pgch")]
+    pub fn db(&self) -> Result<Main<'_>> {
+        self.writers.get()
+    }
+
+    #[cfg(not(feature = "pgch"))]
+    pub fn db(&self) -> Result<Main<'_>> {
+        monitoring::MAIN_POOL.lock(&self.main)
+    }
+
+    /// A session of the main database for work that keeps it for long.
+    #[cfg(feature = "pgch")]
+    pub fn apart(&self) -> Result<Connection> {
+        Ok(Connection::apart()?)
+    }
+
+    #[cfg(not(feature = "pgch"))]
+    pub fn apart(&self) -> Result<Main<'_>> {
+        self.db()
     }
 
     /// The main database for a lookup. On PostgreSQL it waits for no writer and cannot write.
     #[cfg(feature = "pgch")]
-    pub fn read(&self) -> Result<Leased<'_, Connection>> {
+    pub fn read(&self) -> Result<Main<'_>> {
         self.readers.get()
     }
 
     #[cfg(not(feature = "pgch"))]
-    pub fn read(&self) -> Result<MutexGuard<'_, Connection>> {
+    pub fn read(&self) -> Result<Main<'_>> {
         self.db()
     }
 
     /// The main database for what an upload needs to know about its project (see `Memory`). On
     /// PostgreSQL it fails within seconds when the server is stuck, and with the lookup it queued behind.
     #[cfg(feature = "pgch")]
-    pub fn lookup(&self) -> Result<Leased<'_, Connection>> {
+    pub fn lookup(&self) -> Result<Main<'_>> {
         self.lookup_asked(Instant::now())
     }
 
     #[cfg(feature = "pgch")]
-    pub fn lookup_asked(&self, asked: Instant) -> Result<Leased<'_, Connection>> {
+    pub fn lookup_asked(&self, asked: Instant) -> Result<Main<'_>> {
         let answers = || {
             if remote::gave_up_since(asked) {
                 return Err(internal("the main database does not answer").retry_after(2));
@@ -141,12 +168,12 @@ impl App {
     }
 
     #[cfg(not(feature = "pgch"))]
-    pub fn lookup(&self) -> Result<MutexGuard<'_, Connection>> {
+    pub fn lookup(&self) -> Result<Main<'_>> {
         self.db()
     }
 
     #[cfg(not(feature = "pgch"))]
-    pub fn lookup_asked(&self, _: Instant) -> Result<MutexGuard<'_, Connection>> {
+    pub fn lookup_asked(&self, _: Instant) -> Result<Main<'_>> {
         self.db()
     }
 

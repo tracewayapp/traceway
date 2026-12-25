@@ -1,6 +1,6 @@
 //! A type of profile over time, as a whole or by server, version or label.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use axum::{Json, extract::State};
 use chrono::{DateTime, Utc};
@@ -11,7 +11,7 @@ use crate::{
     error::{Result, err},
     middleware::extract::Body,
     models::{
-        profile::{Dimension, Samples, Totals},
+        profile::{Dimension, Intervals, Samples},
         project::Project,
     },
     repositories::telemetry::profiles,
@@ -56,24 +56,13 @@ impl Request {
         i64::from(self.interval_minutes).max(1) * 60
     }
 
-    fn totals(
-        &self,
-        app: &App,
-        project: &str,
-        dimension: Option<Dimension>,
-    ) -> Result<BTreeMap<String, Totals>> {
-        let db = app.view(None)?;
-        profiles::totals(&db, project, &self.samples, dimension, self.step())
-    }
-
-    fn points(&self, totals: &Totals) -> Vec<Point> {
+    fn points(&self, intervals: &Intervals) -> Vec<Point> {
         let scale = if self.normalize {
             self.step() as f64
         } else {
             1.
         };
-        let intervals = totals.intervals.iter();
-        let points = intervals.map(|(&at, sum)| Point {
+        let points = intervals.iter().map(|(&at, sum)| Point {
             timestamp: DateTime::from_timestamp(at, 0),
             value: if self.samples.is_gauge {
                 sum.mean()
@@ -91,9 +80,9 @@ pub fn read(
     Body(request): Body<Request>,
 ) -> Result<Json<Vec<Point>>> {
     request.samples.check(&app, &project.id)?;
-    let totals = request.totals(&app, &project.id, None)?;
-    let points = totals.values().flat_map(|totals| request.points(totals));
-    Ok(Json(points.collect()))
+    let db = app.view(None)?;
+    let intervals = profiles::intervals(&db, &project.id, &request.samples, request.step())?;
+    Ok(Json(request.points(&intervals)))
 }
 
 pub fn breakdown(
@@ -115,19 +104,16 @@ pub fn breakdown(
         err(400, message)
     })?;
     let limit = if limit < 1 { 8 } else { limit.min(20) };
-    let totals = series.totals(&app, &project.id, Some(dimension))?;
-    let mut totals: Vec<_> = totals.into_iter().collect();
-    let size = |totals: &Totals| {
-        if series.samples.is_gauge {
-            totals.whole.mean()
-        } else {
-            totals.whole.value
-        }
-    };
-    totals.sort_by(|(_, a), (_, b)| size(b).total_cmp(&size(a)));
-    totals.truncate(limit as usize);
-    let lines = totals.into_iter().map(|(key, totals)| Series {
-        points: series.points(&totals),
+    let lines = profiles::breakdown(
+        &*app.view(None)?,
+        &project.id,
+        &series.samples,
+        dimension,
+        series.step(),
+        limit,
+    )?;
+    let lines = lines.into_iter().map(|(key, intervals)| Series {
+        points: series.points(&intervals),
         key,
     });
     Ok(Json(lines.collect()))

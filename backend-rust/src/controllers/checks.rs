@@ -29,7 +29,7 @@ use crate::{
     },
     oncall,
     repositories::transactional::{
-        check_incidents, check_runs, notification_rules,
+        check_incidents, check_runs, notification_rules, organizations,
         synthetic_checks::{self, Settings},
     },
     synthetics::{browser, probe::Probe, queue},
@@ -168,6 +168,7 @@ fn create(
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, project.org)?;
     ext::limit_check(&tx, project.org)?;
     let settings = Settings {
         name: input.name.as_str(),
@@ -247,7 +248,7 @@ fn delete(
 fn run(State(app): State<Arc<App>>, project: Project, Path(id): Path<i64>) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let check = find(&tx, &project.id, id)?;
+    let check = lock(&tx, &project.id, id)?;
     if check.check_type == Kind::Browser {
         browser::require_browser()?;
     }
@@ -256,6 +257,7 @@ fn run(State(app): State<Arc<App>>, project: Project, Path(id): Path<i64>) -> Re
     }
     queue::enqueue(&tx, &check, Utc::now())?;
     tx.commit()?;
+    queue::wake();
     Ok(Json(json!({"queued": true})))
 }
 

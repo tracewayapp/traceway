@@ -10,6 +10,7 @@ type Vars = Vec<(Vec<u8>, Vec<u8>)>;
 ///
 /// # Safety
 /// No other thread may exist yet.
+#[expect(unsafe_code)]
 pub unsafe fn load() {
     let Ok(file) = std::fs::read(".env") else {
         return;
@@ -28,6 +29,7 @@ pub unsafe fn load() {
         .filter(|(k, _)| env::var_os(OsStr::from_bytes(k)).is_none())
         .collect();
     for (key, value) in set {
+        // SAFETY: the caller promises that no other thread reads the environment.
         unsafe { env::set_var(OsStr::from_bytes(&key), OsStr::from_bytes(&value)) }
     }
 }

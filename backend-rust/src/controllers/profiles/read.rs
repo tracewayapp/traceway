@@ -1,13 +1,13 @@
 //! What there is to look at: the profiled services, and the types, servers and labels of one.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use axum::{Json, extract::State};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 
 use crate::{
@@ -23,6 +23,8 @@ use crate::{
     repositories::telemetry::profiles,
 };
 
+/// How far back a type still counts.
+const TYPES_KEPT: TimeDelta = TimeDelta::days(30);
 /// How long is spent on finding the values of labels.
 const LABELS_WITHIN: Duration = Duration::from_secs(10);
 
@@ -75,7 +77,7 @@ pub(super) fn labels(
     State(app): State<Arc<App>>,
     owner: Project,
     Body(selection): Body<Selection>,
-) -> Result<Json<BTreeMap<String, BTreeSet<String>>>> {
+) -> Result<Json<BTreeMap<String, Vec<String>>>> {
     selection.check()?;
     let (_, allowed) = project(&app, &owner.id)?;
     let db = app.view(Some(Instant::now() + LABELS_WITHIN))?;
@@ -112,7 +114,9 @@ pub(super) fn types(
     if service.service_name.is_empty() {
         return Err(err(400, "serviceName is required"));
     }
-    let range = (service.from_date, service.to_date);
+    // A type stays listed while nothing of it came in the chosen range.
+    let from = service.from_date.min(service.to_date - TYPES_KEPT);
+    let range = (from, service.to_date);
     let types = profiles::types(&*app.view(None)?, &project.id, &service.service_name, range)?;
     Ok(Json(types))
 }

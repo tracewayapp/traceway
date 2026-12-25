@@ -84,19 +84,16 @@ fn start_probes(app: &Arc<App>) {
     for _ in 0..threads {
         let app = Arc::downgrade(app);
         thread::spawn(move || {
-            while let Some(app) = app.upgrade() {
-                if app.executor.stopped() {
-                    break;
-                }
-                let ran = unwind::tick(|| {
+            while let Some(app) = app.upgrade().filter(|app| !app.executor.stopped()) {
+                let next = || {
                     execute(&app).unwrap_or_else(|error| {
                         monitoring::capture_error("failed to execute a synthetic run", error);
                         false
                     })
-                });
-                if !ran.unwrap_or(false) {
-                    thread::sleep(Duration::from_millis(150));
-                }
+                };
+                while unwind::tick(next).unwrap_or(false) {}
+                drop(app);
+                queue::PROBES.wait(queue::period());
             }
         });
     }
@@ -129,8 +126,7 @@ fn execute(app: &App) -> Result<bool> {
 }
 
 fn start_scheduler(app: &Arc<App>) {
-    let seconds = setting("SYNTHETICS_POLL_SECONDS").filter(|seconds| *seconds >= 5);
-    let period = Duration::from_secs(seconds.unwrap_or(15));
+    let period = queue::period();
     monitoring::log(&format!(
         "Starting synthetics scheduler (interval: {period:?}, browser mode: {}, sandbox: {})",
         browser::mode(),

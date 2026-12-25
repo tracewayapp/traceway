@@ -21,12 +21,12 @@ use crate::{
     error::{Result, err, invalid, validation},
     ext,
     middleware::{
-        auth::{self, Identity},
+        auth::Identity,
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body},
     },
     repositories::transactional::{organizations, users},
-    services::{projects, registration, sso::cookies::other_cookies},
+    services::{credentials, projects, registration, sso::cookies::other_cookies},
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -107,6 +107,8 @@ fn create(
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    registration::take_turn(&tx)?;
+    users::lock(&tx, user.id)?;
     ext::limit_organization(&tx, user.id)?;
     if !registration::may_found(&tx)? {
         return Err(validation(
@@ -143,6 +145,8 @@ fn finish_setup(
     let project = input.project.checked()?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    registration::take_turn(&tx)?;
+    users::lock(&tx, user.id)?;
     let owner = account(&tx, user.id)?;
     if organizations::any_of(&tx, user.id)? {
         return Err(err(409, "Setup already complete"));
@@ -159,7 +163,7 @@ fn finish_setup(
         projects::create(&tx, organization, name, framework, user.id)?;
     }
     let mut bundle = Bundle::read(&tx, user.id, &base)?.with_first_project();
-    bundle.token = auth::session_token(&app, user.id, &email)?;
+    bundle.token = credentials::session_token(&app, user.id, &email)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(bundle)))
 }

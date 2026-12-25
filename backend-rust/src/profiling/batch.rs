@@ -11,8 +11,21 @@ use crate::{
     repositories::telemetry::profiles::{self, Upload},
 };
 
-/// What the names in an upload may add up to once every sample carries its own.
-pub(super) const MAX_EXPANDED: usize = 64 << 20;
+/// What the stacks and labels in an upload may take in memory. A few bytes can name a long one.
+pub(super) const MAX_EXPANDED: usize = 128 << 20;
+
+/// The names of the functions on a stack, the outermost first.
+pub struct Stack {
+    frames: Vec<String>,
+    hash: u64,
+}
+
+impl Stack {
+    pub fn new(frames: Vec<String>) -> Self {
+        let hash = hash(&frames);
+        Self { frames, hash }
+    }
+}
 
 pub struct Batch {
     service: String,
@@ -61,11 +74,11 @@ impl Batch {
         &mut self,
         kind: &str,
         unit: &str,
-        frames: &[String],
+        stack: &Stack,
         labels: &Labels,
         value: i64,
     ) -> Result<()> {
-        if frames.is_empty() || kind.is_empty() || value == 0 {
+        if stack.frames.is_empty() || kind.is_empty() || value == 0 {
             return Ok(());
         }
         self.charge(kind)?;
@@ -74,11 +87,18 @@ impl Batch {
             self.charge(key)?;
             self.charge(value)?;
         }
-        let hash = hash(frames);
-        self.stacks.entry(hash).or_insert_with(|| frames.to_owned());
+        if !self.stacks.contains_key(&stack.hash) {
+            for name in &stack.frames {
+                self.charge(name)?;
+            }
+            self.stacks.insert(stack.hash, stack.frames.clone());
+        }
         let series = self.series.entry(kind.to_owned()).or_default();
         series.unit = unit.to_owned();
-        let total = series.samples.entry((hash, labels.clone())).or_default();
+        let total = series
+            .samples
+            .entry((stack.hash, labels.clone()))
+            .or_default();
         *total = total.wrapping_add(value);
         Ok(())
     }

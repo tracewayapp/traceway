@@ -112,7 +112,7 @@ pub fn list(
         _ => "recorded_at",
     };
     let sql = format!(
-        "SELECT e.* {} ORDER BY e.{order} {} LIMIT {} OFFSET {}",
+        "SELECT e.* {} ORDER BY e.{order} {},e.recorded_at DESC,e.id LIMIT {} OFFSET {}",
         scope.from,
         if search.ascending() { "ASC" } else { "DESC" },
         search.pagination.size(),

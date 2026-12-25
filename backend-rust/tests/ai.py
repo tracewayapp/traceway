@@ -44,6 +44,18 @@ class Calls(unittest.TestCase):
         row, = post("ai-users/grouped")["data"]
         self.assertEqual((row["userId"],row["flaggedConversationCount"],row["totalCalls"]),("jo",1,2))
 
+    def test_a_cost_that_is_no_number(self):
+        """The call has no cost then, and the upload is stored."""
+        c = self.enterContext(fresh())
+        c.register()
+        batch = payload()
+        for attribute in batch["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]:
+            if attribute["key"] == "gen_ai.usage.total_cost":
+                attribute["value"] = dict(doubleValue="NaN")
+        c.call("POST","otel/v1/traces",batch,token=c.ingest)
+        group, = c.call("POST","ai-traces/grouped",dict(WINDOW,**PAGE),scoped=True)["data"]
+        self.assertEqual((group["count"],group["totalCost"]),(2,0.5))
+
 
 if __name__ == "__main__":
     unittest.main()

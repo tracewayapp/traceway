@@ -40,6 +40,17 @@ class ImportPreview(unittest.TestCase):
         self.assertEqual(upload(panels)['dashboard']['name'],'Infra (imported)')
         upload([],422)
 
+    def test_a_panel_that_cannot_be_read_costs_a_warning(self):
+        c = self.enterContext(fresh())
+        c.register()
+        panels = [dict(type='timeseries', title=title, targets=[dict(expr=expr)])
+                  for title, expr in [('Broken', 'rate(up[[[max_interval]]])'), ('Fine', 'rate(up{job!~""}[5m])')]]
+        result = c.call('POST', 'dashboards/import/grafana', dict(grafana=dict(title='Old', panels=panels)),
+                        scoped=True, status=201)
+        self.assertTrue(result['warnings'])
+        board = c.call('GET', f"dashboards/{result['dashboard']['id']}", scoped=True)
+        self.assertIn('rate(up{job!~""}[5m])', str(board['widgets']))
+
 
 if __name__ == '__main__':
     unittest.main()

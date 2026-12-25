@@ -129,6 +129,8 @@ class Sink:
     def __init__(self):
         self.lock = threading.Lock()
         self.requests = []
+        # How many exports to answer with a 503 first.
+        self.refuse = 0
         self.spans, self.logs, self.metrics = [], [], []
         sink = self
 
@@ -146,6 +148,12 @@ class Sink:
                         pass
                 else:
                     body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                if sink.refuse > 0:
+                    sink.refuse -= 1
+                    self.send_response(503)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 signal = self.path.rstrip("/").rsplit("/", 1)[-1]
                 headers = {k.lower(): v for k, v in self.headers.items()}
                 if headers.get("content-encoding") == "gzip":

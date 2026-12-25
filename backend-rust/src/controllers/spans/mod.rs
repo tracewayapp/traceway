@@ -13,7 +13,6 @@ use axum::{
 
 use crate::{
     app::App,
-    db::telemetry::over_limit,
     error::{Error, validation},
     middleware::endpoint::{Role, allow},
     monitoring,
@@ -52,7 +51,7 @@ pub fn routes() -> Router<Arc<App>> {
 /// Refuses with `message` what the store gave up on, instead of failing.
 pub fn unread(error: impl Into<Error>, until: Instant, message: &str) -> Error {
     let error = error.into();
-    let stopped = error.status() == 504 || over_limit(&error.to_string());
+    let stopped = error.status() == 504 || error.is_over_limit();
     let slow = stopped || Instant::now() >= until;
     monitoring::attr("spans.read_limit_hit", &slow.to_string());
     if slow { validation(message) } else { error }

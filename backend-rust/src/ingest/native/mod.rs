@@ -219,6 +219,7 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
     let outcome = quota.outcome;
     outcome.record(&inserts, &project.id, &events)?;
     inserts.finish()?;
+    events.before_commit(&transaction, &project.id);
     telemetry::commit_in_order(
         transaction,
         &[

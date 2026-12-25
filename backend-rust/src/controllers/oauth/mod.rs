@@ -24,7 +24,7 @@ use crate::{
     error::{Error, Result, err},
     middleware::cors::cross_origin,
     middleware::{
-        auth::{self, Identity},
+        auth::Identity,
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Query, Raw, json as parse},
     },
@@ -33,7 +33,7 @@ use crate::{
         authorization_codes::{self, NewCode},
         oauth_clients,
     },
-    services::{mcp, oauth::Grantee},
+    services::{credentials, oauth::Grantee},
     time::{now, stamp},
 };
 
@@ -59,7 +59,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/oauth/client", get(allow(Role::User, client)))
         .route("/api/oauth/approve", post(allow(Role::User, approve)))
         .route("/api/oauth/deny", post(allow(Role::User, deny)))
-        .merge(cross_origin(clients, mcp::cors([Method::POST])))
+        .merge(cross_origin(clients, super::mcp::cors([Method::POST])))
 }
 
 /// What holds a credential is not for a cache to keep (RFC 6749, 5.1).
@@ -263,10 +263,10 @@ fn approve(
         return Err(err(400, "invalid_request"));
     }
     check_resource(&base, &request.resource)?;
-    let code = auth::opaque("twa_");
+    let code = credentials::opaque("twa_");
     authorization_codes::delete_expired(&tx, &now())?;
     let new = NewCode {
-        hash: &auth::hash(&code),
+        hash: &credentials::hash(&code),
         client: &request.client_id,
         user: user.id,
         redirect_uri: &request.redirect_uri,

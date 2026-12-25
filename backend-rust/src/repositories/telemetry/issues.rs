@@ -1,6 +1,6 @@
 //! Issues: exceptions and messages by the hash they have in common, and which are archived.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{TimeDelta, Utc};
 #[cfg(feature = "duckdb")]
@@ -9,12 +9,12 @@ use duckdb::OptionalExt;
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value};
 
-use super::store::issues::{GROUPED, STACK};
+use super::store::issues::{GROUPED, STACK, already_known};
 use crate::{
     db::telemetry::{self, Inserts, params, params_from_iter},
     error::Result,
     models::{
-        issue::{Hour, Issue, IssueFilter, Occurrence, ReportedOccurrence},
+        issue::{Hour, Issue, IssueFilter, Occurrence, ReportedOccurrence, State},
         page::Page,
     },
     time::{display_date, stamp},
@@ -224,31 +224,36 @@ pub fn newest(db: &telemetry::Connection, project: &str, hash: &str) -> Result<R
     Ok(newest)
 }
 
-pub fn is_archived(db: &telemetry::Connection, project: &str, hash: &str) -> Result<bool> {
-    let archived: i64 = db.query_row(
-        "SELECT count(*) FROM archived_exceptions WHERE project_id=? AND exception_hash=?",
-        params![project, hash],
-        |row| row.get(0),
-    )?;
-    Ok(archived > 0)
-}
-
-/// How often an issue occurred, or if it is `archived` how often since then.
-pub fn count(db: &telemetry::Connection, project: &str, hash: &str, archived: bool) -> Result<i64> {
-    let since = if archived {
-        "AND recorded_at>(SELECT max(archived_at) FROM archived_exceptions
-            WHERE project_id=?1 AND exception_hash=?2)"
-    } else {
-        ""
+/// What `arrived` means for its issues, each a hash and how often it occurs in the transaction `tx`,
+/// which stored them and has not committed.
+pub fn states(
+    tx: &telemetry::Connection,
+    project: &str,
+    arrived: &[(&str, i64)],
+) -> Result<BTreeMap<String, State>> {
+    if arrived.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let hashes: Vec<_> = arrived.iter().map(|(hash, _)| *hash).collect();
+    let marks = vec!["?"; hashes.len()].join(",");
+    let sql = format!(
+        "SELECT DISTINCT exception_hash FROM archived_exceptions
+        WHERE project_id=? AND exception_hash IN ({marks})"
+    );
+    let args = [project].into_iter().chain(hashes);
+    let archived: HashSet<String> = tx
+        .prepare(&sql)?
+        .query_map(params_from_iter(args), |row| row.get(0))?
+        .collect::<telemetry::Result<_>>()?;
+    let mut known = already_known(tx, project, arrived, &archived)?;
+    let state = |(hash, _): &(&str, i64)| {
+        let state = State {
+            new: !known.remove(*hash),
+            archived: archived.contains(*hash),
+        };
+        ((*hash).to_owned(), state)
     };
-    let occurrences = db.query_row(
-        &format!(
-            "SELECT count(*) FROM exceptions_v2 WHERE project_id=?1 AND exception_hash=?2 {since}"
-        ),
-        params![project, hash],
-        |row| row.get(0),
-    )?;
-    Ok(occurrences)
+    Ok(arrived.iter().map(state).collect())
 }
 
 /// Hides an issue until it occurs again.

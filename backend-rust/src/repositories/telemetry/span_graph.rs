@@ -1,9 +1,6 @@
 //! The spans under an endpoint request, a task run or an AI call, within what one page may cost.
 
-use std::{
-    collections::{HashMap, HashSet},
-    fmt,
-};
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::value::RawValue;
@@ -32,11 +29,10 @@ const SPANS_PER_READ: usize = 4000;
 const ANCHORED_READS: usize = 8;
 
 /// `over_limit`, reported to self-monitoring unless the reader left.
-pub fn limited(error: &impl fmt::Display) -> bool {
-    let message = error.to_string();
-    let limited = over_limit(&message);
+pub fn limited(error: &telemetry::Error) -> bool {
+    let limited = over_limit(error);
     if limited && !abandoned() {
-        monitoring::capture_error("otel span graph read hit a limit", &message);
+        monitoring::capture_error("otel span graph read hit a limit", error.to_string());
     }
     limited
 }
@@ -310,6 +306,7 @@ mod tests {
         };
         drop(limit);
         assert!(limited(&error));
-        assert!(!limited(&"no such table: spans_v2"));
+        let missing = db.prepare("SELECT interrupted FROM t").err().unwrap();
+        assert!(!limited(&missing));
     }
 }

@@ -80,21 +80,18 @@ fn conclude(outcome: anyhow::Result<Outcome>) -> bool {
 /// One pass, under the lock.
 fn run(app: &App) -> anyhow::Result<Outcome> {
     let rollups = Rollups::of(&*app.store()?)?;
-    if !repair::lock(&*app.db()?)? {
+    // The lock belongs to the session, and is gone with it.
+    let main = app.apart()?;
+    if !repair::lock(&main)? {
         return Ok(Outcome::RunsElsewhere);
     }
-    // The lock belongs to the session of the main database, and is lost when that has to be opened again.
     let guard = |step: &str| {
-        let holds = || repair::holds_lock(&*app.db()?);
         ensure!(
-            holds().unwrap_or_default(),
+            repair::holds_lock(&main).unwrap_or_default(),
             "lost the repair lock before {step}"
         );
         Ok(())
     };
     let result = rollups.repair(&guard);
-    let unlock = || repair::unlock(&*app.db()?);
-    // A lock that cannot be given back went with its session.
-    drop(unlock());
     Ok(result.map_or_else(Outcome::Stopped, Outcome::Finished))
 }

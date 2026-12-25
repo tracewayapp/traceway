@@ -1,8 +1,10 @@
 """Run a real Chromium spec using an already installed docker/playwright harness."""
+from contextlib import closing
 import os
 from pathlib import Path
 import secrets
 import signal
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -94,13 +96,20 @@ class Stop(unittest.TestCase):
             time.sleep(.05)
         if mode == 'remote':
             self.assertEqual(c.call('POST', path+'/results', PAGE, scoped=True)['data'], [])
+        # A run that nobody has started yet.
+        second = 'synthetics/checks/'+str(c.call('POST', 'synthetics/checks', check, scoped=True, status=201)['id'])
         process.send_signal(signal.SIGTERM)
+        if mode == 'remote':
+            c.call('POST', second+'/run', {}, scoped=True)
         self.assertEqual(process.wait(20), -signal.SIGTERM)
         self.assertFalse(Path('/proc', started.read_text()).exists())
         self.assertEqual(list((harness/'.runs').iterdir()), [])
         if mode == 'remote':
             # A script that was stopped says nothing about the site.
             self.assertEqual(c.call('POST', path+'/results', PAGE, scoped=True)['data'], [])
+            with closing(sqlite3.connect(c.directory/'traceway.db')) as db:
+                runs = db.execute('SELECT status FROM check_runs WHERE check_id=?', [second.rsplit('/')[-1]]).fetchall()
+            self.assertEqual(runs, [('queued',)], 'a runner that stops takes no more work')
 
 
 if __name__ == '__main__':

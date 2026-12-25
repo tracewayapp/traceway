@@ -83,6 +83,7 @@ impl Sandbox {
 
     /// Node, to be run in `directory` and in a process group of its own, with an environment that
     /// tells nothing of this process.
+    #[expect(unsafe_code)]
     pub fn command(&self, directory: &Path) -> Command {
         let mut command = if self.isolated {
             self.confined(directory)

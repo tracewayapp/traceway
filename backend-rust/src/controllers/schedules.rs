@@ -263,6 +263,7 @@ fn create(
 ) -> Result<(StatusCode, Json<Schedule>)> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     let (timezone, definition) = input.checked(&tx, org, None)?;
     let settings = Settings {
         team: input.team_id,
@@ -284,6 +285,7 @@ fn update(
 ) -> Result<Json<Schedule>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, id)?;
     let (timezone, definition) = input.checked(&tx, org, Some(id))?;
     let settings = Settings {
@@ -302,6 +304,7 @@ fn update(
 fn remove(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, id)?;
     oncall::check_unused(&tx, org, "schedule", &[id], "This schedule is used by")?;
     oncall_schedules::delete(&tx, id)?;
@@ -326,6 +329,7 @@ fn add_override(
 ) -> Result<(StatusCode, Json<Override>)> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, schedule)?;
     let (start, end) = (input.start_at, input.end_at);
     if end <= start {
@@ -360,6 +364,7 @@ fn remove_override(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, schedule)?;
     let found = find_override(&tx, schedule, id)?;
     let own = found.user_id == user.id || found.created_by == Some(user.id);

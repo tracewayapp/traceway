@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     app::App,
-    error::{Error, Result, err, internal, invalid, validation},
+    error::{Error, Result, err, invalid, validation},
     models::{
         histogram,
         sli::{Aggregation, Language, Metric, Operator, Sli},
@@ -94,7 +94,6 @@ impl Window<'_> {
                 "from": instant(from),
                 "to": instant(to) - Duration::nanoseconds(1),
             });
-            let query = serde_json::to_vec(&query).map_err(internal)?;
             let answer = metric_query::execute(app, self.project, &query, false)?;
             let points = answer["results"]
                 .as_array()

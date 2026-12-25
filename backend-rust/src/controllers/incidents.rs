@@ -244,6 +244,7 @@ fn update(
     let title = input.title.trim();
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    check_incidents::lock(&tx, id)?;
     let old = find(&tx, org, id)?;
     if old.is_manual() && title.is_empty() {
         return Err(validation("Title is required."));
@@ -277,6 +278,7 @@ fn update(
 fn remove(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    check_incidents::lock(&tx, id)?;
     if !find(&tx, org, id)?.is_manual() {
         return Err(validation(
             "Only manually recorded incidents can be deleted.",
@@ -303,6 +305,7 @@ fn post_update(
     let status = input.status.as_str();
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    check_incidents::lock(&tx, id)?;
     let incident = find(&tx, org, id)?;
     if !matches!(
         status,

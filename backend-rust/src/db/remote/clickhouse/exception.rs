@@ -4,38 +4,51 @@ use std::fmt;
 
 use rusqlite::Error;
 
-use crate::db::remote::failure;
-
-/// Starts the text of an error worth a retry, which ingest answers with 503 and Retry-After.
-pub const TRANSIENT: &str = "clickhouse unavailable";
+use crate::db::remote::Failure;
 
 /// Timeouts, limits that are full for the moment, and replicas or a network in trouble.
 const TRANSIENT_CODES: &[i32] = &[
     159, 160, 164, 202, 203, 209, 210, 236, 241, 242, 243, 252, 319, 394, 425, 999,
 ];
 const TOO_MANY_PARTS: i32 = 252;
+/// Rows, time, bytes and memory that one read may take.
+const LIMIT_CODES: &[i32] = &[158, 159, 160, 241, 307, 396];
 
 /// Longest text kept of an exception, in characters.
 const MAX_TEXT: usize = 400;
 
 pub fn unavailable(error: impl fmt::Display) -> Error {
-    failure(format!("{TRANSIENT}: {error}"))
+    transient(error, false)
+}
+
+fn transient(error: impl fmt::Display, is_over_limit: bool) -> Error {
+    Failure {
+        message: format!("clickhouse unavailable: {error}"),
+        is_transient: true,
+        is_over_limit,
+    }
+    .into()
 }
 
 /// The error for an answer that holds an exception, or came with a status of failure.
 pub fn exception(code: Option<&str>, status: u16, answer: &str) -> Error {
     let text = exception_text(answer);
     let code = exception_code(code, &text);
-    let transient = match code {
+    let may_pass = match code {
         Some(code) => is_transient(code, &text),
         None => matches!(status, 429 | 502 | 503 | 504),
     };
     let text: String = readable(&text).chars().take(MAX_TEXT).collect();
-    if transient {
-        unavailable(text)
-    } else {
-        failure(text)
+    let is_over_limit = code.is_some_and(|code| LIMIT_CODES.contains(&code));
+    if may_pass {
+        return transient(text, is_over_limit);
     }
+    Failure {
+        message: text,
+        is_transient: false,
+        is_over_limit,
+    }
+    .into()
 }
 
 /// A server before 25 may have written the names of the columns by then, and puts the exception into a
@@ -68,7 +81,7 @@ fn is_transient(code: i32, text: &str) -> bool {
 }
 
 /// `Code: 60. DB::Exception: Unknown table. (UNKNOWN_TABLE) (version 25.1)` as
-/// `code: 60, message: Unknown table`, whose code `telemetry::over_limit` reads.
+/// `code: 60, message: Unknown table`.
 fn readable(text: &str) -> String {
     let text = text.trim();
     let Some((code, message)) = text

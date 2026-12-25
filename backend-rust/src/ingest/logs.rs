@@ -69,6 +69,7 @@ pub fn store(
     sessions.write(&transaction, &project.id, sender.ip)?;
     outcome.record(&rows, &project.id, &events)?;
     rows.finish()?;
+    events.before_commit(&transaction, &project.id);
     telemetry::commit_in_order(
         transaction,
         &[

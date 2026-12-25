@@ -135,9 +135,8 @@ pub fn list(
     drop(searching);
     let services = span_search::services(&db, &found).unwrap_or_else(|error| {
         // The page can do without the names its filter offers.
-        let error = error.to_string();
         if Instant::now() < until && !over_limit(&error) {
-            monitoring::capture_error("error listing span services", &error);
+            monitoring::capture_error("error listing span services", error.to_string());
         }
         vec![]
     });

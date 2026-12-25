@@ -44,15 +44,6 @@ pub struct Samples {
     pub server_name: String,
 }
 
-impl Samples {
-    /// Whether a sample has the labels that are asked for.
-    pub fn have(&self, labels: &Labels) -> bool {
-        self.labels
-            .iter()
-            .all(|(key, value)| labels.get(key).map_or("", String::as_str) == value)
-    }
-}
-
 /// The profiles of one type a service sent.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,30 +78,20 @@ pub struct Dimensions {
 }
 
 /// A sum of samples and how many they are.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Sum {
     pub value: f64,
-    pub count: usize,
+    pub count: i64,
 }
 
 impl Sum {
-    pub fn add(&mut self, value: f64) {
-        self.value += value;
-        self.count += 1;
-    }
-
     pub fn mean(self) -> f64 {
         self.value / self.count as f64
     }
 }
 
-/// What the samples of one line of a chart add up to.
-#[derive(Default)]
-pub struct Totals {
-    pub whole: Sum,
-    /// By the second an interval starts at.
-    pub intervals: BTreeMap<i64, Sum>,
-}
+/// What the samples of a line of a chart add up to, by the second an interval starts at.
+pub type Intervals = BTreeMap<i64, Sum>;
 
 /// What tells the lines of a chart apart.
 pub enum Dimension<'a> {

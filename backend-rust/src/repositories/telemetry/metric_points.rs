@@ -95,6 +95,13 @@ pub fn series(
     let mut truncated = false;
     telemetry::collect(db, &sql, args, |row| {
         check_time()?;
+        // ClickHouse answers `null` for a value that is no number or infinite, which Go stores.
+        let Some(value) = row
+            .get::<_, Option<f64>>(2)?
+            .filter(|value| value.is_finite())
+        else {
+            return Ok(());
+        };
         let mut label: String = row.get(1)?;
         if label.is_empty() {
             label = "(empty)".into();
@@ -108,7 +115,7 @@ pub fn series(
         } else {
             DateTime::from_timestamp(row.get(0)?, 0).ok_or_else(invalid)?
         };
-        let value = row.get::<_, f64>(2)? / per_second;
+        let value = value / per_second;
         series
             .entry(label)
             .or_default()

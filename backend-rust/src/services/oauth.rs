@@ -14,13 +14,13 @@ use crate::{
     Connection,
     app::App,
     error::Result,
-    middleware::auth::{ACCESS_SECONDS, hash, opaque, sign_token},
     models::{credential::Scope, organization::Reach},
     repositories::transactional::{
         organizations,
         refresh_tokens::{self, NewRefreshToken},
         users,
     },
+    services::credentials::{ACCESS_SECONDS, hash, opaque, sign_token},
     time::{now, stamp},
     unwind::Lock,
 };

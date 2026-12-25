@@ -3,7 +3,9 @@
 use std::{
     env, fs, mem,
     panic::{self, AssertUnwindSafe},
-    process, ptr, thread,
+    process, ptr,
+    sync::{Arc, mpsc},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -70,13 +72,13 @@ impl Runner {
             .header("X-Traceway-Runner-Version", VERSION)
     }
 
-    /// Asks for work until the server refuses the secret.
+    /// Asks for a script at a time, until the server refuses the secret or the runner stops.
     fn work(&self) -> Result<()> {
-        loop {
+        while !browser::stopping() {
             let answer = self
                 .post("poll")
                 .timeout(POLL_TIMEOUT)
-                .json(&json!({"maxJobs": self.workers}))
+                .json(&json!({"maxJobs": 1}))
                 .send();
             if let Ok(answer) = &answer
                 && answer.status() == StatusCode::UNAUTHORIZED
@@ -88,24 +90,19 @@ impl Runner {
                 Err(_) => thread::sleep(RETRY),
             }
         }
+        Ok(())
     }
 
     fn run_all(&self, jobs: &[Job]) {
-        for batch in jobs.chunks(self.workers) {
-            thread::scope(|scope| {
-                for job in batch {
-                    scope.spawn(move || {
-                        // One job that panics must not end the runner.
-                        let run = AssertUnwindSafe(|| self.run(job));
-                        if panic::catch_unwind(run).is_err() {
-                            log(&format!(
-                                "run {} (check {}): panicked",
-                                job.run_id, job.check_id
-                            ));
-                        }
-                    });
-                }
-            });
+        for job in jobs {
+            // One job that panics must not end the runner.
+            let run = AssertUnwindSafe(|| self.run(job));
+            if panic::catch_unwind(run).is_err() {
+                log(&format!(
+                    "run {} (check {}): panicked",
+                    job.run_id, job.check_id
+                ));
+            }
         }
     }
 
@@ -199,6 +196,7 @@ fn monitor(name: &str) {
 
 /// SIGTERM and SIGINT wait on a thread of their own, which kills the running scripts and sends the
 /// buffered telemetry before the process ends.
+#[expect(unsafe_code)]
 fn stop_on_signal() {
     // SAFETY: plain signal-mask calls on a zeroed set, before any other thread exists.
     unsafe {
@@ -226,6 +224,17 @@ fn main() -> Result<()> {
     // Before any other thread starts, which has to inherit the blocked signals.
     stop_on_signal();
     monitor(&name());
-    let runner = Runner::from_environment()?;
-    runner.work()
+    let runner = Arc::new(Runner::from_environment()?);
+    let (refused, wait) = mpsc::channel();
+    for _ in 0..runner.workers {
+        let (runner, refused) = (runner.clone(), refused.clone());
+        thread::spawn(move || {
+            if let Err(error) = runner.work() {
+                let _ = refused.send(error);
+            }
+        });
+    }
+    // The workers of a runner that stops end without a word, and the thread that waits for the
+    // signal ends the process.
+    Err(wait.recv()?)
 }

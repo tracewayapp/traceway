@@ -84,9 +84,9 @@ pub(super) fn read(
     // A retried export stored its spans twice.
     let mut seen = HashSet::new();
     requests.retain(|request| match &request.kind {
-        Kind::Network { span_id, .. } => {
-            read.contains(&request.timestamp) && seen.insert(span_id.clone())
-        }
+        Kind::Network {
+            trace_id, span_id, ..
+        } => read.contains(&request.timestamp) && seen.insert((trace_id.clone(), span_id.clone())),
         _ => true,
     });
 

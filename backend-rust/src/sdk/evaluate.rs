@@ -17,8 +17,8 @@ use crate::{
     error::{Result, internal},
     ext::Permission,
     json::canonical,
-    middleware::auth,
     repositories::transactional::sdk_config,
+    services::credentials,
     time::date,
 };
 
@@ -86,7 +86,7 @@ pub fn evaluate(
     let matched_captures: Vec<_> = settings.captures.iter().map(|c| c.id.clone()).collect();
     let document = canonical(&settings).map_err(internal)?;
     Ok(Evaluation {
-        config_hash: auth::hash(&document),
+        config_hash: credentials::hash(&document),
         heartbeat_interval_seconds: if matched_captures.is_empty() {
             heartbeat()
         } else {

@@ -27,13 +27,15 @@ use crate::{
     controllers::device,
     error::{Error, Result, err},
     middleware::{
-        auth::hash,
         endpoint::public,
         extract::{BaseUrl, ClientIp, Raw, json as parse, text},
     },
     models::oauth::Approved,
     repositories::transactional::{authorization_codes, refresh_tokens, users},
-    services::oauth::{GRACE, Grant, TokenSet},
+    services::{
+        credentials::hash,
+        oauth::{GRACE, Grant, TokenSet},
+    },
     time::{date, now},
 };
 

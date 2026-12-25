@@ -12,6 +12,15 @@ pub fn may_found(db: &Connection) -> Result<bool> {
     Ok(cloud_mode() || !organizations::exists(db)?)
 }
 
+/// Of two people who found the only organization of an instance at once, the second waits here for
+/// what became of the first.
+pub fn take_turn(tx: &Connection) -> Result<()> {
+    if !cloud_mode() {
+        organizations::lock_founding(tx)?;
+    }
+    Ok(())
+}
+
 /// Creates an organization that belongs to `owner`, which an extension can refuse.
 pub fn found(
     tx: &Connection,

@@ -40,9 +40,9 @@ use crate::{
         body::{self, Pace},
         cors::{any_origin, cross_origin},
         extract::{BaseUrl, text},
-        origin,
     },
     scope::blocking,
+    services::origin,
 };
 
 const SESSION: HeaderName = HeaderName::from_static("mcp-session-id");

@@ -64,6 +64,14 @@ pub struct Occurrence {
     pub session_id: Option<String>,
 }
 
+/// What an upload means for an issue.
+#[derive(Clone, Copy, Default)]
+pub struct State {
+    /// It has no occurrence that the upload did not bring, counted from when it was archived.
+    pub new: bool,
+    pub archived: bool,
+}
+
 /// What an alert tells of an occurrence.
 pub struct ReportedOccurrence {
     pub id: String,

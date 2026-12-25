@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection,
-    db::dialect::time_column,
+    db::dialect::{EDIT_LOCK, time_column},
     models::user::{Address, User},
     time::{display_date, restamp},
 };
@@ -74,19 +74,28 @@ pub fn credentials(db: &Connection, email: &str) -> Result<Option<(i64, String)>
     .optional()
 }
 
-/// Stores an account and returns its id.
+/// Makes transactions that change something of the user take turns.
+pub fn lock(tx: &Connection, id: i64) -> Result<()> {
+    let sql = format!("SELECT id FROM users WHERE id=?{EDIT_LOCK}");
+    tx.query_row(&sql, [id], |_| Ok(())).optional()?;
+    Ok(())
+}
+
+/// Stores an account and returns its id, or nothing when the email has one.
 pub fn insert(
     db: &Connection,
     email: &str,
     name: &str,
     password_hash: &str,
     at: &str,
-) -> Result<i64> {
-    db.execute(
-        "INSERT INTO users(email,name,password,created_at) VALUES (?,?,?,?)",
+) -> Result<Option<i64>> {
+    db.query_row(
+        "INSERT INTO users(email,name,password,created_at) VALUES (?,?,?,?)
+         ON CONFLICT DO NOTHING RETURNING id",
         params![email, name, password_hash, time_column(at)],
-    )?;
-    Ok(db.last_insert_rowid())
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 /// `insert` for somebody who proved that the email is theirs.
@@ -96,13 +105,14 @@ pub fn insert_verified(
     name: &str,
     password_hash: &str,
     at: &str,
-) -> Result<i64> {
+) -> Result<Option<i64>> {
     db.query_row(
         "INSERT INTO users(name,email,password,created_at,email_verified_at) VALUES(?,?,?,?,?)
-         RETURNING id",
+         ON CONFLICT DO NOTHING RETURNING id",
         params![name, email, password_hash, time_column(at), time_column(at)],
         |row| row.get(0),
     )
+    .optional()
 }
 
 /// A link to choose a new password with.
@@ -200,9 +210,9 @@ pub fn insert_external(
     external: &External,
     at: &str,
 ) -> Result<i64> {
-    db.execute(
+    db.query_row(
         "INSERT INTO users(email,name,password,oauth_provider,oauth_user_id,avatar_url,created_at)
-         VALUES(?,?,'',?,?,?,?)",
+         VALUES(?,?,'',?,?,?,?) RETURNING id",
         params![
             email,
             name,
@@ -211,8 +221,8 @@ pub fn insert_external(
             external.avatar,
             time_column(at)
         ],
-    )?;
-    Ok(db.last_insert_rowid())
+        |row| row.get(0),
+    )
 }
 
 /// Records that a user owns `email`, if that is the address of the account and it has no password.

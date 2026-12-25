@@ -1,7 +1,7 @@
 //! The telemetry, in ClickHouse, reached over its HTTP interface.
 
 mod bind;
-mod failure;
+mod exception;
 mod insert;
 mod query;
 mod row;
@@ -24,8 +24,7 @@ use rusqlite::{Result, types::Value};
 
 use super::{failure, setting};
 use crate::monitoring::sql;
-pub use failure::TRANSIENT;
-use failure::{exception, unavailable};
+use exception::{exception, unavailable};
 use insert::Pending;
 pub use query::Stream;
 use slots::{Slot, Slots};

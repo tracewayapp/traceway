@@ -17,14 +17,11 @@ use libpq::{Format, PQResult, Status, connection, result::ErrorField, transactio
 use rusqlite::{Error, Result, types::Value};
 use statements::{Statement, Statements, reads_whole_rows};
 
-use super::{failure, statement::Row};
+use super::{Failure, failure, statement::Row};
 use crate::{
     monitoring::sql::{self, Database},
     unwind::Lock,
 };
-
-/// Starts the text of an error that lost the connection. Ingest answers it with 503 and Retry-After.
-pub const UNAVAILABLE: &str = "postgres unavailable";
 
 static DATABASE: Database = Database {
     system: "postgresql",
@@ -35,16 +32,10 @@ static DATABASE: Database = Database {
 const LOOKUP_LIMIT: Duration = Duration::from_secs(1);
 const LOOKUP_PATIENCE: Duration = Duration::from_secs(2);
 
-/// The tables whose rows get their id from the database.
-const GENERATED_IDS: &[&str] = &[
-    "users",
-    "organizations",
-    "synthetic_checks",
-    "notification_rules",
-    "notification_channels",
-    "check_incidents",
-    "saved_filters",
-];
+/// A lock that was not free in time, a deadlock and a failed serialization.
+const MAY_PASS: &[&str] = &["55P03", "40P01", "40001"];
+/// The statement ran into `statement_timeout`.
+const QUERY_CANCELED: &str = "57014";
 
 static GAVE_UP: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -54,11 +45,18 @@ pub fn gave_up_since(then: Instant) -> bool {
 }
 
 fn unavailable(error: impl fmt::Display) -> Error {
-    failure(format!("{UNAVAILABLE}: {error}"))
+    Failure {
+        message: format!("postgres unavailable: {error}"),
+        is_transient: true,
+        ..Failure::default()
+    }
+    .into()
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Role {
+    /// Migrates, and waits for other servers that do.
+    Owner,
     Writer,
     Reader,
     /// Reads what an upload cannot go on without, and gives up on a server that is stuck.
@@ -72,10 +70,7 @@ pub struct Store {
     is_stuck: Cell<bool>,
     /// Inside a transaction, which a new session knows nothing of.
     in_transaction: Cell<bool>,
-    is_shared: Cell<bool>,
     statements: RefCell<Statements>,
-    /// The id the database gave the row inserted last.
-    pub last: Cell<i64>,
 }
 
 impl Store {
@@ -87,9 +82,7 @@ impl Store {
                 role,
                 is_stuck: Cell::default(),
                 in_transaction: Cell::default(),
-                is_shared: Cell::default(),
                 statements: RefCell::default(),
-                last: Cell::default(),
             };
             store.set_up()?;
             Ok(store)
@@ -98,25 +91,22 @@ impl Store {
 
     fn set_up(&self) -> Result<()> {
         self.set("SET TIME ZONE 'UTC'")?;
-        if self.role != Role::Writer {
+        // A peer that froze in a transaction must not hold up every writer.
+        if self.role == Role::Writer {
+            self.set("SET lock_timeout = '3s'")?;
+        }
+        if self.is_read_only() {
             self.set("SET default_transaction_read_only = on")?;
         }
         if self.role == Role::Lookup {
             let limit = LOOKUP_LIMIT.as_millis();
             self.set(&format!("SET statement_timeout = {limit}"))?;
         }
-        if self.is_shared.get() {
-            self.set("SET lock_timeout = '3s'")?;
-        }
         Ok(())
     }
 
-    /// For a server that is about to answer requests: stops waiting for another session's lock after three
-    /// seconds. Every write goes through this one session, so a peer that froze in a transaction would
-    /// hold all of them up. Migrations and backfills run before that, and do wait for a peer's.
-    pub fn share(&self) -> Result<()> {
-        self.is_shared.set(true);
-        self.set_up()
+    fn is_read_only(&self) -> bool {
+        matches!(self.role, Role::Reader | Role::Lookup)
     }
 
     /// Opens the session again if a statement has just found it closed: it can die between the check when
@@ -192,13 +182,7 @@ impl Store {
 
     /// Runs a statement and tells how many rows it changed.
     pub fn execute(&self, sql: &str, args: Vec<Value>) -> Result<usize> {
-        if !has_generated_id(sql) {
-            return Ok(self.run(sql, args)?.cmd_tuples().unwrap_or(0));
-        }
-        let result = self.run(&format!("{sql} RETURNING id"), args)?;
-        let id = result.value(0, 0).ok_or(Error::QueryReturnedNoRows)?;
-        self.last.set(values::parse(id)?);
-        Ok(1)
+        Ok(self.run(sql, args)?.cmd_tuples().unwrap_or(0))
     }
 
     pub fn query(&self, sql: &str, args: Vec<Value>) -> Result<Vec<Row>> {
@@ -215,7 +199,7 @@ impl Store {
         let text = statement.text.clone();
         sql::traced(&DATABASE, &text, 0, || {
             let mut result = self.send(sql, statement, is_repeated, &args);
-            if result.is_err() && self.role != Role::Writer && self.renewed() {
+            if result.is_err() && self.is_read_only() && self.renewed() {
                 result = self.send_text(&text, &args);
             }
             result.map_err(|e| self.classify(e))
@@ -311,6 +295,7 @@ impl Store {
         }
     }
 
+    #[expect(unsafe_code)]
     fn wait_for_input(&self, timeout: Duration) -> Result<()> {
         let mut socket = libc::pollfd {
             fd: self.session.socket().map_err(failure)?,
@@ -324,8 +309,8 @@ impl Store {
 
     /// Marks the error of a statement as worth a retry when it is the connection that failed.
     fn classify(&self, error: Error) -> Error {
-        let gave_up = self.is_stuck.get()
-            || self.role == Role::Lookup && error.to_string().contains("statement timeout");
+        let timed_out = Failure::of(&error).is_some_and(|failure| failure.is_over_limit);
+        let gave_up = self.is_stuck.get() || self.role == Role::Lookup && timed_out;
         if gave_up {
             *GAVE_UP.guard() = Some(Instant::now());
         }
@@ -348,9 +333,18 @@ fn checked(result: PQResult) -> Result<PQResult> {
     let message = primary
         .map(String::from)
         .or_else(|| result.error_message().ok().flatten());
-    Err(failure(
-        message.as_deref().unwrap_or("the statement failed"),
-    ))
+    Err(Failure {
+        message: message.unwrap_or_else(|| "the statement failed".into()),
+        is_transient: has_state(&result, MAY_PASS),
+        is_over_limit: has_state(&result, &[QUERY_CANCELED]),
+    }
+    .into())
+}
+
+/// By its code, because the server may speak any language.
+fn has_state(result: &PQResult, states: &[&str]) -> bool {
+    let state = result.error_field(ErrorField::Sqlstate).ok().flatten();
+    state.is_some_and(|state| states.contains(&state))
 }
 
 /// Whether the server no longer has the plan of a prepared statement, or its result has other columns
@@ -358,12 +352,5 @@ fn checked(result: PQResult) -> Result<PQResult> {
 fn is_outdated(result: &PQResult) -> bool {
     const FEATURE_NOT_SUPPORTED: &str = "0A000";
     const INVALID_STATEMENT_NAME: &str = "26000";
-    let state = result.error_field(ErrorField::Sqlstate).ok().flatten();
-    state.is_some_and(|state| [FEATURE_NOT_SUPPORTED, INVALID_STATEMENT_NAME].contains(&state))
-}
-
-fn has_generated_id(sql: &str) -> bool {
-    sql.strip_prefix("INSERT INTO ")
-        .and_then(|insert| insert.split_once('('))
-        .is_some_and(|(table, _)| GENERATED_IDS.contains(&table.trim()))
+    has_state(result, &[FEATURE_NOT_SUPPORTED, INVALID_STATEMENT_NAME])
 }

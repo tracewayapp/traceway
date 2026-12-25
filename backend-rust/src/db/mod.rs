@@ -7,6 +7,7 @@ pub mod peers;
 pub mod pool;
 #[cfg(feature = "pgch")]
 pub mod remote;
+#[cfg(not(feature = "pgch"))]
 pub mod reset;
 pub mod telemetry;
 #[cfg(not(feature = "pgch"))]

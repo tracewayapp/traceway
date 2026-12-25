@@ -40,6 +40,7 @@ pub fn namespace(name: &'static str) {
 }
 
 /// Takes SQLite's log, which it only gives away before the first connection opens.
+#[expect(unsafe_code)]
 pub fn before_open() {
     static LOG: Once = Once::new();
     if enabled() {

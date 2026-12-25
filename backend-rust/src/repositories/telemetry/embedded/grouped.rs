@@ -20,9 +20,10 @@ pub fn list<T>(
     Ok((cut(groups, found, search), count))
 }
 
-/// Every group, for what a store cannot order by itself.
+/// Every group in the order of its key, for what a store cannot order by itself.
 pub fn all<T>(groups: &Grouped<T>, db: &telemetry::Connection) -> Result<Vec<T>> {
-    telemetry::collect(db, &groups.select(), &groups.args, groups.read)
+    let sql = format!("{} ORDER BY 1", groups.select());
+    telemetry::collect(db, &sql, &groups.args, groups.read)
 }
 
 /// The page `search` asks for out of `all` the groups.

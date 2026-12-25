@@ -9,9 +9,9 @@ use crate::{
     Connection,
     app::App,
     error::{Result, err},
-    middleware::origin,
     models::{organization::Membership, project::Details, user::User},
     repositories::transactional::{organizations, projects, users},
+    services::origin,
 };
 
 pub fn routes() -> Router<Arc<App>> {

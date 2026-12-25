@@ -20,7 +20,7 @@ use crate::{
     controllers::oauth,
     error::{Error, Result, err},
     middleware::{
-        auth::{self, Identity},
+        auth::Identity,
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body, Query, Raw},
     },
@@ -29,7 +29,10 @@ use crate::{
         device_authorizations::{self, NewDevice},
         users,
     },
-    services::oauth::{Grant, Grantee, TokenSet},
+    services::{
+        credentials,
+        oauth::{Grant, Grantee, TokenSet},
+    },
     time::{date, stamp},
 };
 
@@ -104,14 +107,14 @@ fn start(
         "" => &CLIENTS[0],
         id => Client::find(id)?,
     };
-    let device_code = auth::opaque("");
+    let device_code = credentials::opaque("");
     let user_code = new_user_code();
     let at = Utc::now();
     let mut db = app.db()?;
     let tx = db.transaction()?;
     device_authorizations::delete_expired(&tx, &stamp(at))?;
     let new = NewDevice {
-        hash: &auth::hash(&device_code),
+        hash: &credentials::hash(&device_code),
         user_code: &user_code,
         client: client.id,
         expires_at: &stamp(at + LIFETIME),
@@ -207,7 +210,7 @@ fn decide(
 
 /// Answers a device that asks whether its user approved it yet.
 pub fn poll(app: &App, device_code: &str) -> Result<TokenSet> {
-    let digest = auth::hash(device_code);
+    let digest = credentials::hash(device_code);
     let at = Utc::now();
     let mut db = app.db()?;
     let tx = db.transaction()?;

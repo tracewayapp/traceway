@@ -18,7 +18,6 @@ use crate::{
     config::cloud_mode,
     error::{Result, err, internal},
     middleware::{
-        auth,
         endpoint::public,
         extract::{BaseUrl, Query},
     },
@@ -28,7 +27,7 @@ use crate::{
         users::{self, External},
     },
     services::{
-        password, registration,
+        credentials, password, registration,
         sso::{
             pending::{self, Pending},
             provider::{Kind, Profile, Provider},
@@ -79,7 +78,7 @@ fn start(
     BaseUrl(base): BaseUrl,
 ) -> Result<Response> {
     let provider = find(&app, &name).ok_or_else(|| err(400, "Unknown OAuth provider"))?;
-    let url = provider.sign_in_url(&base, &auth::opaque(""));
+    let url = provider.sign_in_url(&base, &credentials::opaque(""));
     let cookie = pending::start(&app, &base, provider.kind, &url)?;
     with_cookie(Redirect::temporary(url.as_str()), &cookie)
 }
@@ -145,12 +144,13 @@ fn complete(app: &App, provider: &Provider, base: &str, code: &str) -> Result<Re
     };
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    registration::take_turn(&tx)?;
     let Some(user) = account(&tx, provider.kind, &profile)? else {
         return Ok(Refusal::InviteRequired.redirect(base));
     };
     let is_member = join(&tx, provider.kind, &profile, user)?;
     let email = users::email(&tx, user)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-    let token = auth::session_token(app, user, &email)?;
+    let token = credentials::session_token(app, user, &email)?;
     tx.commit()?;
     // The fragment stays in the browser, out of the logs of whatever is in between.
     Ok(Redirect::to(&format!(

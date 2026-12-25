@@ -11,6 +11,7 @@ pub mod health;
 mod ingest;
 mod log;
 mod metrics;
+#[cfg(not(feature = "pgch"))]
 mod pool;
 mod request;
 #[cfg(not(test))]
@@ -32,8 +33,9 @@ pub use ingest::{
 pub use log::log_fields;
 pub use log::{fatal, log, log_local};
 pub use metrics::{count, max};
+#[cfg(not(feature = "pgch"))]
 pub use pool::MAIN_POOL;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pgch")))]
 pub use pool::Pool;
 #[cfg(not(feature = "pgch"))]
 pub use pool::{TELEMETRY_POOL, telemetry_reads};

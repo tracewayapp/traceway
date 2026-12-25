@@ -1,22 +1,21 @@
 //! What the routes and tasks of an extension may ask of the server.
 use super::hooks;
 #[cfg(feature = "pgch")]
-use crate::db::{pool, remote};
+use crate::db::remote;
 use crate::{
     Connection,
-    app::App,
+    app::{App, Main},
     db::peers::changed,
     error::{Error, Result, err, internal, invalid, validation},
     middleware::{
         auth,
         endpoint::{Access, Agent, Role, Target},
         extract::bearer,
-        origin,
         security_headers::Bare,
     },
     monitoring,
     repositories::transactional::{organizations, projects},
-    services::{captcha, mail},
+    services::{captcha, credentials, mail, origin},
     time::{display_date, now, stamp},
 };
 use axum::{
@@ -26,12 +25,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use std::{
-    env,
-    net::IpAddr,
-    sync::{Arc, MutexGuard},
-    time::Duration,
-};
+use std::{env, net::IpAddr, sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
 
 /// Authenticated user identity from `Context::authenticate`.
@@ -87,19 +81,14 @@ pub struct ProjectAccess {
 pub struct Context(pub(crate) Arc<App>);
 
 impl Context {
-    /// Main database writer connection (serialized; keep transactions short).
-    pub fn db(&self) -> Result<MutexGuard<'_, Connection>> {
+    /// Main database connection that may write: one of a few on `pgch`, the only one on SQLite. Keep
+    /// transactions short.
+    pub fn db(&self) -> Result<Main<'_>> {
         self.0.db()
     }
 
     /// Main database read-only pooled connection (on `pgch`) or main connection (on SQLite).
-    #[cfg(feature = "pgch")]
-    pub fn read(&self) -> Result<pool::Leased<'_, Connection>> {
-        self.0.read()
-    }
-
-    #[cfg(not(feature = "pgch"))]
-    pub fn read(&self) -> Result<MutexGuard<'_, Connection>> {
+    pub fn read(&self) -> Result<Main<'_>> {
         self.0.read()
     }
 
@@ -190,7 +179,7 @@ impl Context {
 
     /// Signs a 7-day dashboard session JWT for `user_id` and `email`.
     pub fn generate_session_token(&self, user_id: i64, email: &str) -> Result<String> {
-        auth::sign_token(&self.0, user_id, email, "", "", 604800)
+        credentials::sign_token(&self.0, user_id, email, "", "", 604800)
     }
 
     /// Signs a short-lived scoped access JWT (e.g. for internal MCP tool calls).
@@ -202,7 +191,7 @@ impl Context {
         client_id: &str,
         ttl: Duration,
     ) -> Result<String> {
-        auth::sign_token(
+        credentials::sign_token(
             &self.0,
             user_id,
             email,

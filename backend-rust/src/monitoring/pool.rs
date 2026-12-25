@@ -10,23 +10,19 @@ use std::{
 
 use crate::db::reset::{self, Reset};
 
-#[cfg(not(feature = "pgch"))]
 use super::sql;
 
 #[derive(Default)]
 pub struct Pool {
-    #[cfg_attr(feature = "pgch", allow(dead_code))]
     name: &'static str,
     waits: AtomicU64,
     waited_ns: AtomicU64,
 }
 
 pub static MAIN_POOL: Pool = Pool::new("main");
-#[cfg(not(feature = "pgch"))]
 pub static TELEMETRY_POOL: Pool = Pool::new("telemetry");
 
 /// Statements of this thread are the telemetry database's from now on, as after locking it.
-#[cfg(not(feature = "pgch"))]
 pub fn telemetry_reads() {
     sql::namespace(TELEMETRY_POOL.name);
 }
@@ -41,7 +37,6 @@ impl Pool {
     }
 
     pub fn lock<'a, T: Reset>(&self, connection: &'a Mutex<T>) -> crate::Result<MutexGuard<'a, T>> {
-        #[cfg(not(feature = "pgch"))]
         sql::namespace(self.name);
         if !taken(connection) {
             return Ok(reset::connection(connection));

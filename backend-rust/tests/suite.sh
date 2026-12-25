@@ -24,6 +24,7 @@ python3 tests/queries.py Queries.test_promql Queries.test_promql_operators Queri
 python3 tests/issues.py
 python3 tests/archive.py
 python3 tests/tokens.py
+python3 tests/races.py
 python3 tests/device.py
 python3 tests/settings.py
 python3 tests/agent_connections.py

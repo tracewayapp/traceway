@@ -21,10 +21,9 @@ use crate::{
     error::{Error, Result, err, internal, validation},
     ext,
     middleware::{
-        auth::{self, Identity},
+        auth::Identity,
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body, Query, bearer},
-        origin,
     },
     models::{
         organization::OrgRole,
@@ -38,6 +37,7 @@ use crate::{
     },
     scope::blocking,
     services,
+    services::{credentials, origin},
     time::{now, stamp},
 };
 use traceway_cli::plan;
@@ -136,6 +136,7 @@ impl Plan<Planned> {
 
     /// Creates the projects that are not there yet.
     fn carry_out(&self, tx: &Connection, organization: i64, user: i64) -> Result<Vec<Outcome>> {
+        organizations::lock(tx, organization)?;
         self.projects
             .iter()
             .map(|project| project.create(tx, organization, user))
@@ -265,7 +266,7 @@ impl FromRequestParts<Arc<App>> for Holder {
         }
         let app = app.clone();
         blocking(move || {
-            setup_tokens::session(&*app.read()?, &auth::hash(&token), &now())?
+            setup_tokens::session(&*app.read()?, &credentials::hash(&token), &now())?
                 .map(Self)
                 .ok_or_else(|| err(401, ""))
         })
@@ -327,6 +328,7 @@ fn propose(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let plan = plan.checked()?;
+    organizations::lock(&tx, session.organization)?;
     setup_plans::replace(
         &tx,
         session.user,
@@ -355,12 +357,13 @@ fn new_token(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     check_writer(&tx, organization_id, user.id)?;
-    let token = auth::opaque("tws_");
+    organizations::lock(&tx, organization_id)?;
+    let token = credentials::opaque("tws_");
     let prefix = &token[..12];
     let expires = stamp(Utc::now() + TOKEN_LIFETIME);
     let new = NewSetupToken {
         id: &Uuid::new_v4().to_string(),
-        hash: &auth::hash(&token),
+        hash: &credentials::hash(&token),
         prefix,
         user: user.id,
         organization: organization_id,

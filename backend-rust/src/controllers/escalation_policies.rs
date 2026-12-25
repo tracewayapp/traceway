@@ -26,7 +26,7 @@ use crate::{
         project::Project,
     },
     oncall::{Named, SCHEMA_VERSION},
-    repositories::transactional::{escalation_policies, notification_channels},
+    repositories::transactional::{escalation_policies, notification_channels, organizations},
     time::now,
 };
 
@@ -90,6 +90,7 @@ fn create(
 ) -> Result<(StatusCode, Json<Policy>)> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     let (name, definition) = input.checked(&tx, org, None)?;
     let id = escalation_policies::insert(&tx, org, name, &definition, user.id, &now())?;
     let policy = find(&tx, org, id)?;
@@ -104,6 +105,7 @@ fn update(
 ) -> Result<Json<Policy>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, id)?;
     let (name, definition) = input.checked(&tx, org, Some(id))?;
     escalation_policies::update(&tx, id, name, &definition, &now())?;
@@ -115,6 +117,7 @@ fn update(
 fn delete(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, org)?;
     find(&tx, org, id)?;
     let channels = notification_channels::escalations(&tx, org)?;
     let users: Vec<_> = channels

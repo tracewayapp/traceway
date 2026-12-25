@@ -3,17 +3,15 @@
 
 mod browser;
 mod host_agent;
-mod source_maps;
+pub mod source_maps;
 mod widget_groups;
-
-use std::sync::Arc;
 
 use anyhow::Context;
 use rusqlite::params;
 
 use crate::{
-    Connection, app::App, db::dialect::time_column, db::reset::connection, json::canonical,
-    models::dashboard::Definition, monitoring, time::now,
+    Connection, db::dialect::time_column, json::canonical, models::dashboard::Definition,
+    monitoring, time::now,
 };
 
 /// A change, by the name under which `backfill_runs` remembers it.
@@ -60,19 +58,15 @@ const CHANGES: &[Change] = &[
     },
 ];
 
-/// The source maps follow in the background: they are read from storage, and are found where they are
-/// until then.
-pub fn run(app: &Arc<App>) -> anyhow::Result<()> {
-    let mut db = connection(&app.main);
+/// What must be done before the first request.
+pub fn run(db: &mut Connection) -> anyhow::Result<()> {
     for change in CHANGES {
         let name = change.name;
-        let changed = once(&mut db, change).with_context(|| format!("data migration {name}"))?;
+        let changed = once(db, change).with_context(|| format!("data migration {name}"))?;
         if changed > 0 {
             monitoring::log(&format!("Data migration: {changed} {}", change.done));
         }
     }
-    drop(db);
-    source_maps::start(app);
     Ok(())
 }
 

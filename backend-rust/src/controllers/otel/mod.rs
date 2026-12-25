@@ -26,7 +26,6 @@ use crate::{
     error::{Error, Result, err, internal},
     middleware::{
         admission::Admission,
-        auth,
         body::{Pace, Parts, too_large},
         cors::{any_origin, cross_origin},
         extract::{ClientIp, Query, bearer, text},
@@ -35,6 +34,7 @@ use crate::{
     monitoring,
     repositories::transactional::projects,
     scope::blocking,
+    services::credentials,
 };
 
 use signals::retryable;
@@ -193,7 +193,7 @@ fn authorize(app: &App, token: &str, asked: Instant) -> Result<TokenProject> {
         let db = app.lookup_asked(asked)?;
         projects::by_token(&db, token)?.ok_or_else(|| err(401, ""))
     };
-    let project = app.known.tokens.or_last(&auth::hash(token), find);
+    let project = app.known.tokens.or_last(&credentials::hash(token), find);
     let project = project.map_err(retryable)?;
     monitoring::request_attr("project_id", &project.id);
     if let Some(org) = project.org {

@@ -1,5 +1,4 @@
-//! Sessions for reads, opened when they are first needed and kept. Writes have a session of their own,
-//! so no lookup waits for one.
+//! Sessions with a database, opened when they are first needed and kept.
 
 use std::{
     ops::{Deref, DerefMut},

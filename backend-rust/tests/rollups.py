@@ -3,7 +3,7 @@ import time
 import unittest
 from urllib.parse import urlencode
 
-from server import AT, fresh, metrics
+from server import AT, CLICKHOUSE, clickhouse, fresh, iso, metrics
 
 
 class Rollups(unittest.TestCase):
@@ -36,6 +36,50 @@ class Rollups(unittest.TestCase):
             time.sleep(.1)
         c.call('PUT','metrics/registry',dict(name='temp',metricType='counter'),scoped=True)
         self.assertEqual(results('temp'),[[60,12],[120,12]])
+
+    @unittest.skipUnless(CLICKHOUSE,'needs ClickHouse (tests/storage.py case)')
+    def test_what_go_left_on_clickhouse(self):
+        """It stored tags in any order, and values that are no numbers."""
+        c=self.enterContext(fresh())
+        c.register()
+        now=int(time.time())
+        # An upload registers the metric.
+        m=metrics()
+        metric=m['resourceMetrics'][0]['scopeMetrics'][0]['metrics'][0]
+        metric.update(name='orders')
+        metric['gauge']['dataPoints']=[dict(timeUnixNano=str((now-7200)*10**9),asDouble=1)]
+        c.call('POST','otel/v1/metrics',m,token=c.ingest)
+        for _ in range(60):
+            if 'orders' in c.call('GET',f'prometheus/{c.project}/api/v1/metadata')['data']:
+                break
+            time.sleep(.1)
+        rows=[]
+        for i in range(40):
+            tags=['room','A','host','x'] if i%2 else ['host','x','room','A']
+            at=f"fromUnixTimestamp64Milli({(now-(40-i)*15)*1000})"
+            rows+=[f"('{c.project}','orders',{1000+i*5},map({','.join(map(repr,tags))}),{at})",
+                   f"('{c.project}','ratio',{'nan' if i%2 else 'inf' if i==20 else 0.5},map('room','A'),{at})"]
+        clickhouse('INSERT INTO metric_points (project_id,name,value,tags,recorded_at) VALUES '+','.join(rows))
+        def results(query):
+            path=f'prometheus/{c.project}/api/v1/query?'+urlencode(dict(query=query,time=now))
+            return [row['value'][1] for row in c.call('GET',path)['data']['result']]
+        self.assertEqual(results('orders'),['1195'])
+        self.assertEqual(results('count(orders)'),['1'])
+        c.call('PUT','metrics/registry',dict(name='orders',metricType='counter'),scoped=True)
+        self.assertEqual(results('orders'),['1195'])
+        rate,=results('rate(orders[5m])')
+        self.assertAlmostEqual(float(rate),1/3,places=3)
+        self.assertEqual(results('ratio'),['NaN'])
+        self.assertEqual(results('count_over_time(ratio[5m])'),['19'])
+        objective=dict(sliKind='metric',sliConfig=dict(type='promql',query='rate(orders[5m])',operator='gte',threshold=0),
+                       bucketMinutes=1,targetPercent=90,windowDays=7,name='Orders')
+        self.assertGreater(c.call('POST','slos/preview',objective,scoped=True)['total'],0)
+        def widget(name,**extra):
+            query=dict(name=name,aggregation='avg',**extra)
+            body=dict(queries=[query,dict(name='orders',aggregation='max')],intervalMinutes=1,
+                      **{'from':iso(now-600),'to':iso(now)})
+            return c.call('POST','metrics/query',body,scoped=True)
+        self.assertIn('1195',str(widget('ratio')))
 
 
 if __name__=='__main__':

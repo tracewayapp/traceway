@@ -19,6 +19,7 @@ pub struct Error {
     status: StatusCode,
     body: Body,
     retry_after: Option<u64>,
+    is_over_limit: bool,
     /// What went wrong inside, which the client is not told.
     cause: Option<Arc<Exception>>,
 }
@@ -45,6 +46,7 @@ impl Error {
                 Body::Message(message)
             },
             retry_after: None,
+            is_over_limit: false,
             cause: None,
         }
     }
@@ -54,6 +56,7 @@ impl Error {
             status,
             body: Body::Json(body),
             retry_after: None,
+            is_over_limit: false,
             cause: None,
         }
     }
@@ -121,21 +124,31 @@ impl Error {
         }
     }
 
-    /// A failed statement. One whose text contains any of `transient` is worth retrying, which
-    /// ingest tells its clients with a 503.
-    pub(crate) fn storage(error: impl fmt::Display, transient: &[&str]) -> Self {
-        let message = error.to_string().to_lowercase();
-        if interrupted(&message) {
-            return err(
+    /// Whether the store ended a read for what it cost or how long it took.
+    pub fn is_over_limit(&self) -> bool {
+        self.is_over_limit
+    }
+
+    /// A failed statement. If it `is_transient`, ingest tells its clients with a 503 to try again.
+    pub(crate) fn storage(
+        error: impl fmt::Display,
+        is_transient: bool,
+        is_over_limit: bool,
+    ) -> Self {
+        // An embedded database only ever ends what ran into the time a request has.
+        let error = if is_over_limit && !cfg!(feature = "pgch") {
+            err(
                 504,
                 "The query took too long. Narrow the time range or add a filter.",
-            );
-        }
-        let error = internal(error);
-        if transient.iter().any(|part| message.contains(part)) {
-            error.retry_after(2)
+            )
+        } else if is_transient {
+            internal(error).retry_after(2)
         } else {
-            error
+            internal(error)
+        };
+        Self {
+            is_over_limit,
+            ..error
         }
     }
 }
@@ -156,22 +169,23 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+#[cfg(feature = "pgch")]
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        Self::storage(
-            error,
-            &[
-                "database is locked",
-                "database table is locked",
-                "sqlite_busy",
-                #[cfg(feature = "pgch")]
-                crate::db::remote::TRANSIENT,
-                #[cfg(feature = "pgch")]
-                crate::db::remote::UNAVAILABLE,
-                #[cfg(feature = "pgch")]
-                "lock timeout",
-            ],
-        )
+        let failure = crate::db::remote::Failure::of(&error);
+        let is_transient = failure.is_some_and(|failure| failure.is_transient);
+        let is_over_limit = failure.is_some_and(|failure| failure.is_over_limit);
+        Self::storage(error, is_transient, is_over_limit)
+    }
+}
+
+#[cfg(not(feature = "pgch"))]
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked, OperationInterrupted};
+        let code = error.sqlite_error_code();
+        let is_transient = matches!(code, Some(DatabaseBusy | DatabaseLocked));
+        Self::storage(error, is_transient, code == Some(OperationInterrupted))
     }
 }
 
@@ -220,15 +234,6 @@ pub fn internal(error: impl fmt::Display) -> Error {
         cause: Some(Arc::new(Exception::here(&error.to_string()))),
         ..err(500, "")
     }
-}
-
-/// Whether SQLite or DuckDB stopped a read at its limit.
-pub fn interrupted(message: &str) -> bool {
-    let message = message.to_lowercase();
-    !cfg!(feature = "pgch")
-        && ["interrupted", "interrupt error"]
-            .iter()
-            .any(|part| message.contains(part))
 }
 
 #[cfg(test)]

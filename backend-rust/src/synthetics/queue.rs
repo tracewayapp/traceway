@@ -1,6 +1,6 @@
 //! The runs that wait for an executor: this process, or a runner for browser scripts.
 
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Duration};
 
 use chrono::{DateTime, TimeDelta, Utc};
 
@@ -14,6 +14,7 @@ use crate::{
         synthetic_check::{Check, Kind},
     },
     monitoring,
+    notifications::{Signal, rules},
     repositories::{
         telemetry::check_results,
         transactional::{check_runs, synthetic_checks},
@@ -25,6 +26,22 @@ use crate::{
 const LOST: TimeDelta = TimeDelta::minutes(5);
 /// How long a run may wait at most, even if its monitor runs once a day.
 const MAX_WAIT: i64 = 300;
+
+/// A probe may be waiting for this process.
+pub static PROBES: Signal = Signal::new();
+/// A browser script may be.
+pub static SCRIPTS: Signal = Signal::new();
+
+/// How often this process looks for monitors that are due, and for runs another server queued.
+pub fn period() -> Duration {
+    rules::poll_seconds("SYNTHETICS_POLL_SECONDS", 15)
+}
+
+/// Has the queued runs executed at once, after the commit.
+pub fn wake() {
+    PROBES.notify();
+    SCRIPTS.notify();
+}
 
 pub fn enqueue(tx: &Connection, check: &Check, at: DateTime<Utc>) -> Result<()> {
     let wait = TimeDelta::seconds(check.interval_seconds.min(MAX_WAIT));
@@ -49,6 +66,8 @@ pub fn claim_probe(app: &App) -> Result<Option<(Claim, Check)>> {
     if !check_runs::claim(&db, id, &owner, repeatable)? {
         return Ok(None);
     }
+    // More may be due. Another thread looks while this one waits for the target.
+    PROBES.notify();
     let claim = Claim {
         id,
         owner,
@@ -75,6 +94,9 @@ pub fn claim_scripts(app: &App, owner: &str, limit: i64) -> Result<Vec<(i64, Che
         }
     }
     tx.commit()?;
+    if !claimed.is_empty() {
+        SCRIPTS.notify();
+    }
     Ok(claimed)
 }
 
@@ -100,6 +122,7 @@ pub fn schedule(app: &App) -> Result<bool> {
     }
     tx.commit()?;
     drop(db);
+    wake();
     let count = missed.len() as u64;
     app.health.missed.fetch_add(count, Ordering::Relaxed);
     for run in &missed {

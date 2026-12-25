@@ -162,6 +162,19 @@ class Lists(unittest.TestCase):
         else:
             self.assertEqual((answer, recent), ({}, 21))
 
+    def test_pages_of_equal_rows(self):
+        """Each request is on one page, also where the column says nothing about their order."""
+        for part in range(4):
+            self.c.call("POST", "report", dict(collectionFrames=[dict(traces=[dict(
+                id=str(UUID(int=part*10_000+i+1)), endpoint="GET /same", statusCode=200, duration=10**6,
+                recordedAt=iso(AT+(i % 7))) for i in range(3000)])]), token=self.c.ingest)
+        seen = set()
+        for page in range(1, 11):
+            rows = self.post("endpoints/endpoint?endpoint=GET+%2Fsame", orderBy="status_code",
+                             pagination=dict(page=page, pageSize=100))["data"]
+            seen.update(row["id"] for row in rows)
+        self.assertEqual(len(seen), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

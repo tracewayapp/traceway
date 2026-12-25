@@ -1,6 +1,6 @@
 //! Profiles as OpenTelemetry sends them, whose signal is still in development.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, hash_map::Entry};
 
 use opentelemetry_proto::tonic::{
     common::v1::{AnyValue, any_value::Value as Field},
@@ -8,7 +8,7 @@ use opentelemetry_proto::tonic::{
 };
 use prost::Message;
 
-use super::batch::{Batch, MAX_EXPANDED};
+use super::batch::{self, Batch, MAX_EXPANDED};
 use crate::{
     error::Result,
     ingest::{otlp, schema::PROFILES_REQUEST},
@@ -109,19 +109,47 @@ fn string(attr: &Option<AnyValue>) -> Option<&String> {
         _ => None,
     }
 }
+
+impl Dictionary {
+    fn name(&self, at: i32) -> &str {
+        let name = self.string_table.get(at as usize);
+        name.map(String::as_str).unwrap_or_default()
+    }
+
+    /// The names of the functions on a stack, whose memory `batch` pays for.
+    fn stack(&self, at: i32, batch: &mut Batch) -> Result<batch::Stack> {
+        let mut frames = vec![];
+        let stack = self.stack_table.get(at as usize).filter(|_| at > 0);
+        let locations = stack.map_or(&[][..], |stack| &stack.location_indices);
+        for &at in locations.iter().rev().filter(|at| **at > 0) {
+            batch.charge("")?;
+            let location = self.location_table.get(at as usize);
+            for line in location
+                .iter()
+                .flat_map(|location| location.lines.iter().rev())
+            {
+                let at = line.function_index;
+                let function = self.function_table.get(at as usize).filter(|_| at > 0);
+                let name = function.map_or("", |function| self.name(function.name_strindex));
+                if !name.is_empty() {
+                    batch.charge(name)?;
+                    frames.push(name.to_owned());
+                }
+            }
+        }
+        Ok(batch::Stack::new(frames))
+    }
+}
+
 pub fn decode(data: &[u8], protobuf: bool, allow: &BTreeSet<String>) -> Result<Vec<Batch>> {
     let request: Export = otlp::decode(&PROFILES_REQUEST, data, protobuf)?;
     let mut batches = vec![];
     let Some(d) = request.dictionary else {
         return Ok(batches);
     };
-    let name = |i: i32| {
-        d.string_table
-            .get(i as usize)
-            .map(String::as_str)
-            .unwrap_or_default()
-    };
+    let name = |i| d.name(i);
     let mut remaining = MAX_EXPANDED;
+    let mut stacks = HashMap::new();
     for group in request.resource_profiles {
         let service = group
             .resource
@@ -138,32 +166,10 @@ pub fn decode(data: &[u8], protobuf: bool, allow: &BTreeSet<String>) -> Result<V
             batch.remaining = remaining;
             batch.taken(profile.time_unix_nano as i64, profile.duration_nano as i64);
             for sample in profile.samples {
-                let Some(stack) = d
-                    .stack_table
-                    .get(sample.stack_index as usize)
-                    .filter(|_| sample.stack_index > 0)
-                else {
-                    continue;
+                let stack = match stacks.entry(sample.stack_index) {
+                    Entry::Occupied(known) => known.into_mut(),
+                    Entry::Vacant(new) => new.insert(d.stack(sample.stack_index, &mut batch)?),
                 };
-                let mut frames = vec![];
-                for i in stack.location_indices.iter().rev().filter(|i| **i > 0) {
-                    batch.charge("")?;
-                    if let Some(loc) = d.location_table.get(*i as usize) {
-                        for line in loc.lines.iter().rev() {
-                            if let Some(f) = d
-                                .function_table
-                                .get(line.function_index as usize)
-                                .filter(|_| line.function_index > 0)
-                            {
-                                let n = name(f.name_strindex);
-                                batch.charge(n)?;
-                                if !n.is_empty() {
-                                    frames.push(n.to_owned());
-                                }
-                            }
-                        }
-                    }
-                }
                 let mut labels = Labels::new();
                 for i in sample.attribute_indices {
                     if let Some(a) = d.attribute_table.get(i as usize)
@@ -182,7 +188,7 @@ pub fn decode(data: &[u8], protobuf: bool, allow: &BTreeSet<String>) -> Result<V
                 batch.add(
                     name(t.type_strindex),
                     name(t.unit_strindex),
-                    &frames,
+                    stack,
                     &labels,
                     value,
                 )?;

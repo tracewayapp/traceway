@@ -72,6 +72,12 @@ default-members = [".","cli"]
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false }
 
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
 [features]
 pgch = ["dep:hashlink", "dep:libpq", "dep:lz4_flex"]
 duckdb = ["dep:duckdb"]

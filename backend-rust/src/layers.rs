@@ -84,6 +84,21 @@ fn only_the_router_knows_the_controllers() {
     assert_eq!(offenders(&uses("controllers"), &allowed), NONE);
 }
 
+/// Extensions, errors and self-monitoring deal with requests themselves.
+#[test]
+fn what_a_request_passes_is_not_known_below() {
+    let allowed = [
+        "app",
+        "controllers",
+        "error",
+        "ext",
+        "middleware",
+        "monitoring",
+        "server",
+    ];
+    assert_eq!(offenders(&uses("middleware"), &allowed), NONE);
+}
+
 #[test]
 fn repositories_and_models_do_not_look_up() {
     let above = uses("app|controllers|ingest|middleware|notifications|oncall|server|services|slo");

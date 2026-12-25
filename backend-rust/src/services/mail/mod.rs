@@ -17,9 +17,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    middleware::origin,
     models::message::{Message, Severity},
-    monitoring, unwind,
+    monitoring,
+    services::origin,
+    unwind,
 };
 use template::Page;
 

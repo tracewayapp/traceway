@@ -28,13 +28,6 @@ impl Reset for duckdb::Connection {
     }
 }
 
-#[cfg(feature = "pgch")]
-impl Reset for crate::db::remote::Connection {
-    fn reset(&mut self) {
-        self.rollback()
-    }
-}
-
 /// Like `guard`, and a connection a panic left poisoned is rolled back before it is handed out.
 pub fn connection<T: Reset>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| {

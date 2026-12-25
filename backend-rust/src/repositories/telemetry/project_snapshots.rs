@@ -57,7 +57,10 @@ pub fn read(
         let Some(metric) = METRICS.iter().position(named) else {
             return Ok(());
         };
-        let mut value: f64 = row.get(3)?;
+        // ClickHouse has no other way to say that it is no number.
+        let Some(mut value) = row.get::<_, Option<f64>>(3)? else {
+            return Ok(());
+        };
         if metric == GC_PAUSE {
             value /= 1e6;
         }

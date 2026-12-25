@@ -1,5 +1,5 @@
-//! What a user of the databases holds: a read-only PostgreSQL session of its own, on which a write is an
-//! error, or a ClickHouse client.
+//! What a user of the databases holds: a PostgreSQL session of its own, on which a write is an error
+//! unless it is a writer's, or a ClickHouse client.
 
 use std::{
     ops::{Deref, DerefMut},
@@ -13,9 +13,11 @@ use super::{
 };
 use crate::db::pool::{Pool, Session};
 
-/// With the writer and the lookups, the 25 connections a server opens.
-pub const READERS: usize = 18;
-pub const LOOKUPS: usize = 6;
+/// Together the 25 connections a server opens.
+const WRITERS: usize = 8;
+const READERS: usize = 11;
+const LOOKUPS: usize = 6;
+pub const SESSIONS: usize = WRITERS + READERS + LOOKUPS;
 const LOOKUP_PATIENCE: Duration = Duration::from_secs(2);
 
 impl Session for Connection {
@@ -27,6 +29,11 @@ impl Session for Connection {
         self.rollback();
         self.usable()
     }
+}
+
+/// More than one, so that a write which waits for a locked row holds no other up.
+pub fn writers() -> Pool<Connection> {
+    sessions(WRITERS, Role::Writer)
 }
 
 pub fn readers() -> Pool<Connection> {

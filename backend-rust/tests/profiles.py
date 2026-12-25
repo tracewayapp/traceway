@@ -195,6 +195,40 @@ class Profiles(unittest.TestCase):
                 time.sleep(.1)
             self.assertEqual([p.read_bytes() for p in kept], [pprof()])
 
+    def test_many_samples_of_few_stacks(self):
+        """What a sample costs does not depend on how deep its stack is, as long as others have the same."""
+        c = self.enterContext(fresh())
+        c.register()
+        names = [f'com.example.shop.checkout.OrderService$Lambda.process{i}' for i in range(500)]
+        stacks = [dict(locationIndices=[1+(j*7+i) % 500 for i in range(40)]) for j in range(300)]
+        def group(host):
+            samples = [dict(stackIndex=1+i % 300, values=['5']) for i in range(6000)]
+            return dict(resource=dict(attributes=[dict(key='service.name', value=dict(stringValue=host))]),
+                        scopeProfiles=[dict(profiles=[dict(sampleType=dict(typeStrindex=1, unitStrindex=2),
+                                                           timeUnixNano=str(AT*10**9), samples=samples)])])
+        body = dict(dictionary=dict(stringTable=['', 'cpu', 'nanoseconds']+names,
+                                    functionTable=[{}]+[dict(nameStrindex=3+i) for i in range(500)],
+                                    locationTable=[{}]+[dict(lines=[dict(functionIndex=1+i)]) for i in range(500)],
+                                    stackTable=[{}]+stacks),
+                    resourceProfiles=[group(f'shop{i}') for i in range(4)])
+        c.call('POST', 'otel/v1development/profiles', body, token=c.ingest)
+        def read(path, **extra):
+            return c.call('POST', 'profiles/'+path, {**WINDOW, **PAGE, 'serviceName':'shop3', 'type':'cpu',
+                                                     'intervalMinutes':1, **extra}, scoped=True)
+        self.assertEqual(read('flamegraph')['value'], 30000)
+        self.assertEqual({row['flat'] for row in read('top')}, {100})
+        self.assertEqual([point['value'] for point in read('series')], [30000])
+        self.assertEqual([row['totalValue'] for row in read('grouped', search=' shop3 ')['data']], [30000])
+
+    def test_types_without_a_sample_in_the_range(self):
+        c = self.enterContext(fresh())
+        c.register()
+        body = pprof().replace(field(9, AT*10**9), field(9, (AT-86400)*10**9))
+        c.call('POST', 'profiles/ingest?service=shop', body, token=c.ingest,
+               headers={'Content-Type':'application/octet-stream'})
+        query = dict(WINDOW, serviceName='shop')
+        self.assertEqual([kind['type'] for kind in c.call('POST', 'profiles/types', query, scoped=True)], ['cpu'])
+
 
 if __name__ == '__main__':
     unittest.main()

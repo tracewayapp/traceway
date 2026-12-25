@@ -18,7 +18,7 @@ pub struct NewEntry<'a> {
     pub rule: Option<i64>,
     pub project: Option<&'a str>,
     pub channel: &'a str,
-    /// What `withdraw` finds it by.
+    /// What `withdraw` and `queued_since` find it by.
     pub cancel_key: &'a str,
     pub page_notification: Option<i64>,
 }
@@ -54,6 +54,16 @@ pub fn withdraw(db: &Connection, cancel_key: &str, at: &str) -> Result<()> {
         params![time_column(at), cancel_key],
     )?;
     Ok(())
+}
+
+/// Whether an entry with this key was queued after `after`, and since the rule was last changed.
+pub fn queued_since(db: &Connection, cancel_key: &str, rule: i64, after: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM notification_outbox WHERE cancel_key=? AND created_at>?
+            AND created_at>(SELECT updated_at FROM notification_rules WHERE id=?))",
+        params![cancel_key, time_column(after), rule],
+        |row| row.get(0),
+    )
 }
 
 /// Takes the next entry that is due, or that another sender claimed before `lost` and never

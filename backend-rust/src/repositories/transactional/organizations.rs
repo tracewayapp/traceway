@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection,
-    db::dialect::time_column,
+    db::dialect::{EDIT_LOCK, take_turn, time_column},
     models::organization::{Member, Membership, OrgRole, Organization, Person, Reach},
     time::display_date,
 };
@@ -71,21 +71,27 @@ pub fn is_new_instance(db: &Connection) -> Result<bool> {
     )
 }
 
-/// Lets one instance at a time decide whether a database is new, until the transaction ends.
-#[cfg_attr(not(feature = "pgch"), allow(unused_variables))]
-pub fn lock_bootstrap(db: &Connection) -> Result<()> {
-    #[cfg(feature = "pgch")]
-    db.query_row("SELECT pg_advisory_xact_lock(824737010)", [], |_| Ok(()))?;
+/// Whoever founds the first organization or creates the first account takes turns, until the
+/// transaction ends.
+pub fn lock_founding(tx: &Connection) -> Result<()> {
+    take_turn(tx, "SELECT pg_advisory_xact_lock(824737010)", &[])
+}
+
+/// Makes transactions that change something the organization shares take turns: its members, or what
+/// has a name no other may have.
+pub fn lock(tx: &Connection, id: i64) -> Result<()> {
+    let sql = format!("SELECT id FROM organizations WHERE id=?{EDIT_LOCK}");
+    tx.query_row(&sql, [id], |_| Ok(())).optional()?;
     Ok(())
 }
 
 /// Stores an organization and returns its id.
 pub fn insert(db: &Connection, name: &str, timezone: &str, at: &str) -> Result<i64> {
-    db.execute(
-        "INSERT INTO organizations(name,timezone,created_at) VALUES (?,?,?)",
+    db.query_row(
+        "INSERT INTO organizations(name,timezone,created_at) VALUES (?,?,?) RETURNING id",
         params![name, timezone, time_column(at)],
-    )?;
-    Ok(db.last_insert_rowid())
+        |row| row.get(0),
+    )
 }
 
 pub fn add_owner(db: &Connection, id: i64, user: i64, at: &str) -> Result<()> {

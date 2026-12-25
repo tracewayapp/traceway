@@ -18,7 +18,7 @@ use serde::{
     },
 };
 
-use super::{Answer, Store, bind::bind, decoded, failure::unavailable, slots::Slot};
+use super::{Answer, Store, bind::bind, decoded, exception::unavailable, slots::Slot};
 use crate::db::remote::{failure, statement::Row};
 use crate::scope;
 

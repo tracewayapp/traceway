@@ -393,7 +393,7 @@ fn widget(
         "wholeRange": whole_range,
     });
     let project = claims.project_id.to_string();
-    metric_query::execute(&app, &project, request.to_string().as_bytes(), true).map(Json)
+    metric_query::execute(&app, &project, &request, true).map(Json)
 }
 
 /// What the dashboard page would ask for to draw the widget, and whether as one value for the

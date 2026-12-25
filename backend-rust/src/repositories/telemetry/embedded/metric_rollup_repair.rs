@@ -23,7 +23,3 @@ pub fn lock(_: &Connection) -> anyhow::Result<bool> {
 pub fn holds_lock(_: &Connection) -> anyhow::Result<bool> {
     Ok(false)
 }
-
-pub fn unlock(_: &Connection) -> anyhow::Result<bool> {
-    Ok(false)
-}

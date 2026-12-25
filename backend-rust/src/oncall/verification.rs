@@ -9,13 +9,13 @@ use crate::{
     Connection,
     app::App,
     error::{Result, err, internal, validation},
-    middleware::auth,
     models::message::{Message, Severity},
     notifications::{
         adapters::sms::{self, Sms},
         delivery::{self, Purpose},
     },
     repositories::transactional::user_contact_methods,
+    services::credentials,
     time::stamp,
 };
 
@@ -30,7 +30,7 @@ pub fn begin(app: &App, db: &Connection, method: i64, phone: &Sms) -> Result<()>
         return Err(validation(sms::UNAVAILABLE));
     }
     phone.validate().map_err(|problem| validation(&problem))?;
-    let number = auth::hash(&phone.phone_number);
+    let number = credentials::hash(&phone.phone_number);
     app.limits
         .check(format!("sms:{number}"), MAX_CODES_PER_HOUR, HOUR)
         .map_err(|_| {
@@ -44,7 +44,7 @@ pub fn begin(app: &App, db: &Connection, method: i64, phone: &Sms) -> Result<()>
     user_contact_methods::set_code(
         db,
         method,
-        &auth::hash(&code),
+        &credentials::hash(&code),
         &stamp(Utc::now() + LIFETIME),
     )?;
     let message = Message {
@@ -94,7 +94,11 @@ pub fn check(db: &Connection, method: i64, code: &str) -> Result<Outcome> {
     if !counted {
         return Ok(Outcome::Refused("Too many attempts. Request a new code."));
     }
-    if !bool::from(auth::hash(code).as_bytes().ct_eq(sent.code_hash.as_bytes())) {
+    if !bool::from(
+        credentials::hash(code)
+            .as_bytes()
+            .ct_eq(sent.code_hash.as_bytes()),
+    ) {
         return Ok(Outcome::Refused("The code is not correct."));
     }
     user_contact_methods::set_verified(db, method)?;

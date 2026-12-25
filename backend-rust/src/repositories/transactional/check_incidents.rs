@@ -255,13 +255,11 @@ pub fn set_times(
     Ok(())
 }
 
-/// Lets one post-mortem at a time be linked to an incident.
+/// Makes transactions that change an incident, or link a post-mortem to it, take turns.
 pub fn lock(tx: &Connection, id: i64) -> Result<()> {
-    tx.query_row(
-        &format!("SELECT id FROM check_incidents WHERE id=?{EDIT_LOCK}"),
-        [id],
-        |_| Ok(()),
-    )
+    let sql = format!("SELECT id FROM check_incidents WHERE id=?{EDIT_LOCK}");
+    tx.query_row(&sql, [id], |_| Ok(())).optional()?;
+    Ok(())
 }
 
 pub fn delete(db: &Connection, id: i64) -> Result<()> {

@@ -25,16 +25,17 @@ use tokio::{
 };
 
 use crate::{
-    Extensions,
+    Connection, Extensions,
     app::App,
-    backfill, client_metrics,
+    backfill::{self, source_maps},
+    client_metrics,
     config::dotenv,
     controllers::{self, public_status},
     ext, ingest,
     memory::Shared,
-    middleware::{admission::Admission, origin, proxies::Proxies},
+    middleware::{admission::Admission, proxies::Proxies},
     monitoring, moveover, notifications, recordings, retention, sdk,
-    services::{mcp, sso::provider, token_usage},
+    services::{origin, sso::provider, token_usage},
     slo, storage, symbols, synthetics, unwind,
 };
 #[cfg(not(feature = "pgch"))]
@@ -62,6 +63,7 @@ const MAX_BLOCKING_THREADS: usize = 4096;
 const DEFAULT_REPORT_MB: usize = 64;
 
 /// Runs the server until it is told to stop.
+#[expect(unsafe_code)]
 pub fn run(extensions: Extensions) -> anyhow::Result<()> {
     // SAFETY: no other thread exists yet.
     unsafe { dotenv::load() };
@@ -119,11 +121,19 @@ async fn serve(
 
     let heartbeat = systemd::migrations();
     #[cfg(feature = "pgch")]
-    let (main_db, telemetry_db) = monitoring::blocking(crate::db::remote::open).await??;
+    let telemetry_db = monitoring::blocking(|| {
+        let (mut main_db, telemetry_db) = crate::db::remote::open()?;
+        prepare(&mut main_db)?;
+        anyhow::Ok(telemetry_db)
+    })
+    .await??;
     #[cfg(not(feature = "pgch"))]
     let path = sqlite_path();
     #[cfg(not(feature = "pgch"))]
-    let (main_db, telemetry_db) = open(&path)?;
+    let (mut main_db, telemetry_db) = open(&path)?;
+    #[cfg(not(feature = "pgch"))]
+    prepare(&mut main_db)?;
+    drop(heartbeat);
     let (slo_wake, wakeups) = mpsc::sync_channel(1);
     let (progress, start_progress) = sdk::progress::Progress::new();
     let (recordings, uploads) = recordings::Queue::new();
@@ -143,12 +153,15 @@ async fn serve(
         slo_publish: Mutex::default(),
         slo_wake,
         local: format!("http://127.0.0.1:{port}"),
-        mcp: mcp::Sessions::default(),
+        mcp: Default::default(),
         gate: Admission::ingest(),
         upload_gate: Admission::uploads(),
         polls: Admission::polls(),
         report_limit: report_limit(),
+        #[cfg(not(feature = "pgch"))]
         main: Mutex::new(main_db),
+        #[cfg(feature = "pgch")]
+        writers: crate::db::remote::writers(),
         #[cfg(feature = "pgch")]
         readers: crate::db::remote::readers(),
         #[cfg(feature = "pgch")]
@@ -170,9 +183,7 @@ async fn serve(
         status_pages: Shared::new(public_status::HOLDS),
     });
     token_usage::start_touches(&app);
-    let prepared = app.clone();
-    monitoring::blocking(move || prepare(&prepared)).await??;
-    drop(heartbeat);
+    source_maps::start(&app);
 
     let listeners = listen(reserved)?;
     // Before the workers take leases and claim runs, which only a clean stop hands back.
@@ -214,12 +225,9 @@ async fn serve(
 }
 
 /// What must be done before the first request.
-fn prepare(app: &Arc<App>) -> anyhow::Result<()> {
-    backfill::run(app)?;
-    bootstrap::apply(app)?;
-    #[cfg(feature = "pgch")]
-    crate::db::reset::connection(&app.main).share()?;
-    Ok(())
+fn prepare(main: &mut Connection) -> anyhow::Result<()> {
+    backfill::run(main)?;
+    bootstrap::apply(main)
 }
 
 /// Most of them read a store first, which must not hold up a thread of the runtime.
@@ -339,6 +347,7 @@ fn log_email_mode() {
 
 /// glibc keeps what the threads of finished requests freed, under load more than the server uses.
 #[cfg(target_env = "gnu")]
+#[expect(unsafe_code)]
 fn return_freed_memory() -> io::Result<()> {
     let thread = thread::Builder::new().name("freed-memory".into());
     thread.spawn(|| {
@@ -385,6 +394,7 @@ impl Signals {
 }
 
 /// Ends the process as `signal` would have without a handler, which its parent can tell.
+#[expect(unsafe_code)]
 fn end_by(signal: SignalKind) -> ! {
     let signal = signal.as_raw_value();
     // SAFETY: both take a valid signal, and the default action needs no handler.

@@ -25,17 +25,18 @@ use super::delivery::{self, PageHistory};
 use crate::{
     Connection,
     app::App,
+    db::dialect::SHARED,
     error::{Result, validation},
     json::object_or_default,
-    middleware::origin,
     models::{
         message::{Alert, Email, Message, Severity},
         notification_rule::{Kind, Rule},
     },
     monitoring,
     oncall::{self, PageOutcome},
-    repositories::transactional::{notification_rule_states as states, notification_rules},
-    time::now,
+    repositories::transactional::{notification_rule_states as states, notification_rules, outbox},
+    services::origin,
+    time::{now, stamp},
     unwind,
 };
 
@@ -57,6 +58,32 @@ impl Rule {
         self.kind.about_ai()
             || self.kind == Kind::MetricReleaseRegression
             || (self.kind == Kind::MetricThreshold && grouped())
+    }
+
+    /// Which of the things the rule watches a message is about, or nothing if it reports them as one.
+    pub fn about<'a>(&self, message: &'a Message) -> &'a str {
+        if self.per_series() || self.kind.is_event() {
+            &message.dedup_token
+        } else {
+            ""
+        }
+    }
+
+    /// Whether another server has just queued this alert. They look at the same data, and each knows
+    /// only the cooldowns it started itself. The rule stays locked, so of two that ask at once the
+    /// second sees what the first queued.
+    pub fn reported(&self, tx: &Connection, message: &Message, cooldown: i64) -> Result<bool> {
+        if !SHARED {
+            return Ok(false);
+        }
+        notification_rules::lock(tx, &self.project, self.id)?;
+        let after = stamp(before(Utc::now(), cooldown));
+        Ok(outbox::queued_since(
+            tx,
+            &delivery::alert_key(self, message),
+            self.id,
+            &after,
+        )?)
     }
 
     /// Looking is the expensive part, so most rules rest during their cooldown. One that may still have
@@ -138,7 +165,11 @@ impl Rule {
         }
         let mut db = app.db()?;
         let tx = db.transaction()?;
-        if self.kind.has_state() && !states::set_firing(&tx, self.id, !recovered, &now())? {
+        if self.kind.has_state() {
+            if !states::set_firing(&tx, self.id, !recovered, &now())? {
+                return Ok(());
+            }
+        } else if !recovered && self.reported(&tx, &message, self.cooldown_minutes)? {
             return Ok(());
         }
         if recovered {

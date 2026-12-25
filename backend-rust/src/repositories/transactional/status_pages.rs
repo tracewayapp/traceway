@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{
     Connection, Row,
-    db::dialect::{EDIT_LOCK, time_column},
+    db::dialect::{EDIT_LOCK, take_turn, time_column},
     models::status_page::{Shown, StatusPage},
     time::display_date,
 };
@@ -75,6 +75,11 @@ pub fn at_domain(db: &Connection, domain: &str) -> Result<Option<Shown>> {
         },
     )
     .optional()
+}
+
+/// Lets one status page at a time take an address, which no other of the instance may have.
+pub fn lock_addresses(tx: &Connection) -> Result<()> {
+    take_turn(tx, "SELECT pg_advisory_xact_lock(824739)", &[])
 }
 
 /// Whether a page other than `id` has this slug.

@@ -170,6 +170,7 @@ impl Edit {
                 "One of the selected checks does not belong to this organization.",
             ));
         }
+        status_pages::lock_addresses(tx)?;
         if status_pages::slug_taken(tx, &self.slug, id)? {
             return Err(validation("This slug is already taken."));
         }

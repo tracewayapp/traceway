@@ -6,12 +6,15 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::store::profiles::JOIN;
+use super::{
+    sessions::placeholders,
+    store::profiles::{JOIN, LABEL},
+};
 use crate::{
     db::telemetry,
     error::{Result, internal},
     models::profile::{
-        Dimension, Dimensions, Group, Labels, SPARKS, Samples, Selection, Series, Stacks, Totals,
+        Dimension, Dimensions, Group, Intervals, SPARKS, Samples, Selection, Series, Stacks, Sum,
         Type, is_gauge,
     },
     time::stamp,
@@ -21,8 +24,8 @@ type Time = DateTime<Utc>;
 
 /// Values of a label that are offered to filter by.
 const MAX_LABEL_VALUES: usize = 1000;
-const TABLE: &str = "profiling_samples s";
-const NO_FILTERS: [(&str, &str); 2] = [("", ""); 2];
+/// Stacks of a graph. A page could not show more.
+const MAX_STACKS: usize = 50_000;
 
 /// What each service sent of each type. `search` is part of the name of a service.
 pub fn grouped(
@@ -33,7 +36,7 @@ pub fn grouped(
 ) -> Result<Vec<Group>> {
     let step = ((to - from).num_seconds() / SPARKS as i64).max(1);
     let first = from.timestamp().div_euclid(step);
-    let wanted = search.to_lowercase();
+    let wanted = search.trim().to_lowercase();
     let sql = format!(
         "SELECT service_name,profile_type,unit,is_gauge,sample_count,total_value,{},profiles.recorded_at
         FROM profiles WHERE project_id=? AND recorded_at BETWEEN ? AND ? ORDER BY profiles.recorded_at",
@@ -76,58 +79,37 @@ pub fn grouped(
     Ok(groups.into_values().collect())
 }
 
-/// Reads `columns` of the samples in `from`, the newest first. A filter that is empty is none.
-fn read(
-    db: &telemetry::Connection,
-    project: &str,
-    selection: &Selection,
-    columns: &str,
-    from: &str,
-    filters: [(&str, &str); 2],
-    read: impl FnMut(&telemetry::Row) -> Result<()>,
-) -> Result<()> {
-    let mut sql = format!(
-        "SELECT {columns} FROM {from}
-        WHERE s.project_id=? AND s.service_name=? AND s.type=? AND s.start_time BETWEEN ? AND ?"
-    );
-    let mut args = vec![
+/// The condition that the samples `s` of a selection meet, and what it binds.
+fn selected(project: &str, selection: &Selection) -> (String, Vec<String>) {
+    let condition =
+        "s.project_id=? AND s.service_name=? AND s.type=? AND s.start_time BETWEEN ? AND ?";
+    let args = vec![
         project.to_owned(),
         selection.service_name.clone(),
         selection.kind.clone(),
         stamp(selection.from_date),
         stamp(selection.to_date),
     ];
-    for (column, value) in filters {
+    (condition.into(), args)
+}
+
+/// The condition that the samples `s` that are drawn meet, and what it binds.
+fn drawn(project: &str, samples: &Samples) -> (String, Vec<String>) {
+    let (mut condition, mut args) = selected(project, &samples.of);
+    for (column, value) in [
+        ("app_version", &samples.app_version),
+        ("server_name", &samples.server_name),
+    ] {
         if !value.is_empty() {
-            sql += &format!(" AND s.{column}=?");
-            args.push(value.to_owned());
+            condition += &format!(" AND s.{column}=?");
+            args.push(value.clone());
         }
     }
-    sql += " ORDER BY s.start_time DESC";
-    telemetry::collect(db, &sql, args, read)?;
-    Ok(())
-}
-
-/// Reads `columns` of the samples in `from`, the newest first, whatever labels they have.
-fn read_samples(
-    db: &telemetry::Connection,
-    project: &str,
-    samples: &Samples,
-    columns: &str,
-    from: &str,
-    each: impl FnMut(&telemetry::Row) -> Result<()>,
-) -> Result<()> {
-    let filters = [
-        ("app_version", samples.app_version.as_str()),
-        ("server_name", samples.server_name.as_str()),
-    ];
-    read(db, project, &samples.of, columns, from, filters, each)
-}
-
-/// The labels in a row, which are stored as an object of strings.
-fn labels_in(row: &telemetry::Row, column: usize) -> Result<Labels> {
-    let labels: Value = row.get(column)?;
-    Ok(serde_json::from_value(labels).unwrap_or_default())
+    for (key, value) in &samples.labels {
+        condition += &format!(" AND {LABEL}=?");
+        args.extend([key.clone(), value.clone()]);
+    }
+    (condition, args)
 }
 
 /// The values of each label that is `allowed`.
@@ -136,28 +118,20 @@ pub fn labels(
     project: &str,
     selection: &Selection,
     allowed: &BTreeSet<String>,
-) -> Result<BTreeMap<String, BTreeSet<String>>> {
-    let mut found = BTreeMap::<_, BTreeSet<_>>::new();
-    read(
-        db,
-        project,
-        selection,
-        "s.labels",
-        TABLE,
-        NO_FILTERS,
-        |row| {
-            for (key, value) in labels_in(row, 0)? {
-                if value.is_empty() || !allowed.contains(&key) {
-                    continue;
-                }
-                let values = found.entry(key).or_default();
-                if values.len() < MAX_LABEL_VALUES {
-                    values.insert(value);
-                }
-            }
-            Ok(())
-        },
-    )?;
+) -> Result<BTreeMap<String, Vec<String>>> {
+    let (condition, args) = selected(project, selection);
+    let sql = format!(
+        "SELECT value FROM (SELECT DISTINCT {LABEL} AS value FROM profiling_samples s WHERE {condition}) v
+        WHERE value<>'' ORDER BY value LIMIT {MAX_LABEL_VALUES}"
+    );
+    let mut found = BTreeMap::new();
+    for key in allowed {
+        let args = [key].into_iter().chain(&args);
+        let values: Vec<String> = telemetry::collect(db, &sql, args, |row| Ok(row.get(0)?))?;
+        if !values.is_empty() {
+            found.insert(key.clone(), values);
+        }
+    }
     Ok(found)
 }
 
@@ -166,9 +140,12 @@ pub fn dimensions(
     project: &str,
     selection: &Selection,
 ) -> Result<Dimensions> {
-    let columns = "s.app_version,s.server_name";
+    let (condition, args) = selected(project, selection);
+    let sql = format!(
+        "SELECT DISTINCT s.app_version,s.server_name FROM profiling_samples s WHERE {condition}"
+    );
     let mut found = Dimensions::default();
-    read(db, project, selection, columns, TABLE, NO_FILTERS, |row| {
+    telemetry::collect(db, &sql, args, |row| {
         for (values, column) in [(&mut found.app_versions, 0), (&mut found.server_names, 1)] {
             let value: String = row.get(column)?;
             if !value.is_empty() {
@@ -204,71 +181,112 @@ pub fn types(
     })
 }
 
-/// Adds up the samples of each stack.
+/// Adds up the samples of each stack, the biggest `MAX_STACKS` of them.
 pub fn stacks(db: &telemetry::Connection, project: &str, samples: &Samples) -> Result<Stacks> {
-    let from = format!(
-        "profiling_samples s {JOIN} profiling_stacks st
-        ON st.project_id=s.project_id AND st.service_name=s.service_name AND st.stack_hash=s.stack_hash"
+    let (mut condition, mut args) = drawn(project, samples);
+    if samples.is_gauge {
+        // A gauge counts what is there now: the last profile of each server.
+        condition = format!(
+            "{condition} AND s.profile_id IN (SELECT profile_id FROM
+                (SELECT profile_id,row_number() OVER (PARTITION BY server_name ORDER BY latest DESC,profile_id) AS place
+                FROM (SELECT s.server_name AS server_name,s.profile_id AS profile_id,max(s.start_time) AS latest
+                    FROM profiling_samples s WHERE {condition} GROUP BY s.server_name,s.profile_id) p) l
+                WHERE place=1)"
+        );
+        args.extend(args.clone());
+    }
+    // Sums are read as floats, which cannot overflow.
+    let sql = format!(
+        "SELECT st.stack,t.total FROM
+            (SELECT s.stack_hash AS stack_hash,sum(CAST(s.value AS DOUBLE)) AS total
+            FROM profiling_samples s WHERE {condition}
+            GROUP BY s.stack_hash ORDER BY total DESC LIMIT {MAX_STACKS}) t
+        {JOIN} (SELECT stack_hash,stack FROM profiling_stacks WHERE project_id=? AND service_name=?) st
+        ON st.stack_hash=t.stack_hash"
     );
-    let columns = "s.labels,s.value,s.server_name,s.profile_id,st.stack";
-    // A gauge counts what is there now: the last profile of each server.
-    let mut latest = HashMap::<String, String>::new();
+    args.extend([project.to_owned(), samples.of.service_name.clone()]);
     let mut stacks = Stacks::new();
-    read_samples(db, project, samples, columns, &from, |row| {
-        if !samples.have(&labels_in(row, 0)?) {
-            return Ok(());
-        }
-        if samples.is_gauge {
-            let profile: String = row.get(3)?;
-            let last = latest.entry(row.get(2)?);
-            if *last.or_insert_with(|| profile.clone()) != profile {
-                return Ok(());
-            }
-        }
-        let frames = serde_json::from_value(row.get::<_, Value>(4)?).map_err(internal)?;
+    telemetry::collect(db, &sql, args, |row| {
+        let frames = serde_json::from_value(row.get::<_, Value>(0)?).map_err(internal)?;
         let total = stacks.entry(frames).or_default();
-        *total = total.wrapping_add(row.get(1)?);
+        *total = i64::saturating_add(*total, row.get::<_, f64>(1)? as i64);
         Ok(())
     })?;
     Ok(stacks)
 }
 
-/// The samples added up in intervals of `step` seconds, by `dimension` if there is one. What has no
-/// value for it is left out.
-pub fn totals(
+/// The samples added up in intervals of `step` seconds.
+pub fn intervals(
     db: &telemetry::Connection,
     project: &str,
     samples: &Samples,
-    dimension: Option<Dimension>,
     step: i64,
-) -> Result<BTreeMap<String, Totals>> {
-    let columns = format!(
-        "s.labels,s.value,{},s.app_version,s.server_name",
-        telemetry::epoch("s.start_time")
+) -> Result<Intervals> {
+    let (condition, args) = drawn(project, samples);
+    let interval = telemetry::bucket_of("s.start_time", step);
+    let sql = format!(
+        "SELECT {interval} AS bucket,sum(CAST(s.value AS DOUBLE)),count(*)
+        FROM profiling_samples s WHERE {condition} GROUP BY bucket"
     );
-    let mut totals = BTreeMap::<_, Totals>::new();
-    read_samples(db, project, samples, &columns, TABLE, |row| {
-        let mut labels = labels_in(row, 0)?;
-        if !samples.have(&labels) {
-            return Ok(());
+    let intervals = telemetry::collect(db, &sql, args, |row| Ok((row.get(0)?, sum(row, 1)?)))?;
+    Ok(intervals.into_iter().collect())
+}
+
+fn sum(row: &telemetry::Row, column: usize) -> Result<Sum> {
+    Ok(Sum {
+        value: row.get(column)?,
+        count: row.get(column + 1)?,
+    })
+}
+
+/// `intervals` for each of the `limit` biggest values of `dimension`, the biggest first.
+pub fn breakdown(
+    db: &telemetry::Connection,
+    project: &str,
+    samples: &Samples,
+    dimension: Dimension,
+    step: i64,
+    limit: i64,
+) -> Result<Vec<(String, Intervals)>> {
+    let (condition, mut args) = drawn(project, samples);
+    let column = match dimension {
+        Dimension::AppVersion => "s.app_version",
+        Dimension::ServerName => "s.server_name",
+        Dimension::Label(key) => {
+            args.insert(0, key.to_owned());
+            LABEL
         }
-        let key = match dimension {
-            None => String::new(),
-            Some(Dimension::AppVersion) => row.get(3)?,
-            Some(Dimension::ServerName) => row.get(4)?,
-            Some(Dimension::Label(key)) => labels.remove(key).unwrap_or_default(),
-        };
-        if dimension.is_some() && key.is_empty() {
-            return Ok(());
-        }
-        let value = row.get::<_, i64>(1)? as f64;
-        let interval = row.get::<_, i64>(2)?.div_euclid(step) * step;
-        let total = totals.entry(key).or_default();
-        total.whole.add(value);
-        total.intervals.entry(interval).or_default().add(value);
+    };
+    let samples_of = format!(
+        "(SELECT {column} AS name,{} AS bucket,CAST(s.value AS DOUBLE) AS amount
+        FROM profiling_samples s WHERE {condition}) v",
+        telemetry::bucket_of("s.start_time", step)
+    );
+    let size = if samples.is_gauge { "avg" } else { "sum" };
+    let biggest = format!(
+        "SELECT name FROM {samples_of} WHERE name<>''
+        GROUP BY name ORDER BY {size}(amount) DESC,name LIMIT {limit}"
+    );
+    let names: Vec<String> = telemetry::collect(db, &biggest, &args, |row| Ok(row.get(0)?))?;
+    if names.is_empty() {
+        return Ok(vec![]);
+    }
+    let sql = format!(
+        "SELECT name,bucket,sum(amount),count(*) FROM {samples_of} WHERE name IN ({})
+        GROUP BY name,bucket",
+        placeholders(names.len())
+    );
+    args.extend(names.clone());
+    let mut lines = HashMap::<String, Intervals>::new();
+    telemetry::collect(db, &sql, args, |row| {
+        let line = lines.entry(row.get(0)?).or_default();
+        line.insert(row.get(1)?, sum(row, 2)?);
         Ok(())
     })?;
-    Ok(totals)
+    let lines = names
+        .into_iter()
+        .filter_map(|name| lines.remove_entry(&name));
+    Ok(lines.collect())
 }
 
 /// What the profiles of an upload have in common.

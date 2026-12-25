@@ -74,7 +74,7 @@ pub fn attach(db: &telemetry::Connection, project: &str, sessions: &mut [Session
     let sql = format!(
         "SELECT trigger_id,MIN(name),MIN(sequence),revision,MIN(fired_at),session_id
         FROM session_recording_reasons WHERE project_id=? AND session_id IN ({})
-        GROUP BY session_id,trigger_id,revision ORDER BY MIN(fired_at)",
+        GROUP BY session_id,trigger_id,revision ORDER BY MIN(fired_at) LIMIT 2000",
         placeholders(sessions.len())
     );
     let ids = sessions.iter().map(|session| session.id.as_str());

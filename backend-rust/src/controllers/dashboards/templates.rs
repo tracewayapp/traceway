@@ -107,6 +107,7 @@ pub fn populate_defaults(
 ) -> Result<(StatusCode, Json<Value>)> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    repositories::dashboards::lock_names(&tx, project.org)?;
     if repositories::dashboards::any_applied(&tx, &project.id)? {
         return Err(validation("Project already has dashboards."));
     }

@@ -1,14 +1,18 @@
 //! Stores an upload of profiles, from OpenTelemetry or in pprof's own format.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, hash_map::Entry},
     time::Instant,
 };
 
 use chrono::Utc;
 use uuid::Uuid;
 
-use super::{archives, batch::Batch, otlp, parse, project};
+use super::{
+    archives,
+    batch::{Batch, Stack},
+    otlp, parse, project,
+};
 use crate::{
     app::App,
     db::telemetry,
@@ -84,12 +88,19 @@ fn pprof(data: &[u8], mut batch: Batch, allowed: &BTreeSet<String>, limit: usize
         .map_err(|e| err(400, &format!("profiling: parse pprof: {e}")))?
         .ok_or_else(|| err(413, "request body exceeds the size limit"))?;
     batch.taken(profile.start, profile.duration);
+    let mut stacks = HashMap::new();
     for sample in &profile.samples {
-        let mut frames = Vec::new();
-        for name in profile.frames(sample).rev() {
-            batch.charge(name)?;
-            frames.push(name.to_owned());
-        }
+        let stack = match stacks.entry(&sample.stack) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => {
+                let mut frames = Vec::new();
+                for name in profile.frames(sample).rev() {
+                    batch.charge(name)?;
+                    frames.push(name.to_owned());
+                }
+                new.insert(Stack::new(frames))
+            }
+        };
         let mut labels = Labels::new();
         for &(key, value) in &sample.labels {
             let key = &profile.strings[key];
@@ -99,7 +110,7 @@ fn pprof(data: &[u8], mut batch: Batch, allowed: &BTreeSet<String>, limit: usize
         }
         for (&(kind, unit), &value) in profile.types.iter().zip(&sample.values) {
             let (kind, unit) = (&profile.strings[kind], &profile.strings[unit]);
-            batch.add(kind, unit, &frames, &labels, value)?;
+            batch.add(kind, unit, stack, &labels, value)?;
         }
     }
     Ok(batch)

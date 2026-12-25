@@ -54,10 +54,6 @@ pub fn holds_lock(main: &Connection) -> anyhow::Result<bool> {
     )
 }
 
-pub fn unlock(main: &Connection) -> anyhow::Result<bool> {
-    flag(main, "SELECT pg_advisory_unlock(?)")
-}
-
 /// The answer of a statement about the lock.
 fn flag(main: &Connection, sql: &str) -> anyhow::Result<bool> {
     let Connection::Pg(db) = main else {

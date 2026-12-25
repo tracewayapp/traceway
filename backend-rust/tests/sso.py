@@ -141,6 +141,72 @@ class Sso(unittest.TestCase):
             self.assertEqual((query['tenant'],query['client_id'],query['response_type']),(['a'],['web'],['code']))
 
 
+class Keys(unittest.TestCase):
+    """The key set of a provider that signs with RS256 and publishes other kinds of keys as well."""
+    OTHERS = [dict(kty='EC',crv='P-521',alg='ES512',kid='a',use='sig',x='AA',y='AA'),
+              dict(kty='OKP',crv='X25519',kid='b',x='AA'),dict(kty='RSA',alg='RSA-OAEP-512',use='enc',kid='c',n='AQAB',e='AQAB')]
+
+    def sign_in(self,own,others,kid):
+        """Whether an ID token that names its key `kid` signs someone in."""
+        with tempfile.TemporaryDirectory() as home:
+            pem = Path(home)/'key.pem'
+            openssl = lambda *args,**kw: subprocess.run(['openssl',*args],check=True,capture_output=True,**kw).stdout
+            openssl('genrsa','-out',str(pem),'2048')
+            modulus = bytes.fromhex(openssl('rsa','-in',str(pem),'-noout','-modulus').decode().strip().split('=')[1])
+            def sign(jwt):
+                return openssl('dgst','-sha256','-sign',str(pem),input=jwt)
+            key = dict(kty='RSA',use='sig',n=encode(modulus).decode(),e='AQAB',**own)
+            issuer = ThreadingHTTPServer(('127.0.0.1',0),Rs256)
+            issuer.url = 'http://127.0.0.1:'+str(issuer.server_port)
+            issuer.keys, issuer.sign, issuer.kid = [*others,key], sign, kid
+            Thread(target=issuer.serve_forever,daemon=True).start()
+            try:
+                with fresh(OIDC_CLIENT_ID='web',OIDC_CLIENT_SECRET=SECRET,OIDC_DISCOVERY_URL=issuer.url+'/discovery') as c:
+                    def get(path,**headers):
+                        c.conn.request('GET',path,headers=headers)
+                        r = c.conn.getresponse()
+                        r.read()
+                        return r
+                    start = get('/api/auth/start/oidc')
+                    state = parse_qs(urlsplit(start.getheader('Location')).query)['state'][0]
+                    done = get('/api/auth/callback/oidc?'+urlencode(dict(state=state,code='x')),
+                               Cookie=start.getheader('Set-Cookie').split(';')[0])
+                    return urlsplit(done.getheader('Location')).path=='/auth/callback'
+            finally:
+                issuer.shutdown()
+                issuer.server_close()
+
+    def test_other_keys_beside_it(self):
+        self.assertTrue(self.sign_in(dict(kid='own',alg='RS256'),self.OTHERS,'own'))
+        self.assertTrue(self.sign_in(dict(kid='own'),self.OTHERS,None))
+        self.assertTrue(self.sign_in({},[],None))
+
+    def test_a_key_that_is_not_the_tokens(self):
+        self.assertFalse(self.sign_in(dict(kid='own'),self.OTHERS,'other'))
+        # Two could have signed it, and nothing says which.
+        self.assertFalse(self.sign_in(dict(kid='own'),[dict(kty='RSA',kid='d',n='AQAB',e='AQAB')],None))
+
+
+class Rs256(Issuer):
+    def do_GET(self):
+        url = self.server.url
+        if self.path=='/keys':
+            self.send(dict(keys=self.server.keys))
+        elif self.path=='/discovery':
+            self.send(dict(issuer=url,authorization_endpoint=url+'/login',token_endpoint=url+'/token',
+                           userinfo_endpoint=url+'/userinfo',jwks_uri=url+'/keys'))
+        else:
+            super().do_GET()
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers['content-length']))
+        now = int(time.time())
+        claims = dict(iss=self.server.url,sub=self.user,aud='web',exp=now+600,iat=now)
+        header = dict(alg='RS256',typ='JWT',**({} if self.server.kid is None else dict(kid=self.server.kid)))
+        jwt = encode(json.dumps(header).encode())+b'.'+encode(json.dumps(claims).encode())
+        token = (jwt+b'.'+encode(self.server.sign(jwt))).decode()
+        self.send(dict(access_token='local',token_type='Bearer',expires_in=600,id_token=token))
+
 class Tunnel(BaseHTTPRequestHandler):
     """A proxy that opens no connection and remembers the ones asked for."""
     def log_message(self,*args):

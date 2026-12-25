@@ -2,34 +2,37 @@
 //! interface the rest of the server is written against.
 
 mod clickhouse;
+mod failure;
 mod migrations;
 mod placeholders;
 mod pool;
 mod postgres;
 mod statement;
 
-use std::{env, fmt, io, ops::Deref, time::Instant};
+use std::{env, ops::Deref, time::Instant};
 
-use rusqlite::{Error, Result};
+use rusqlite::Result;
 
-use crate::{config::dotenv, monitoring};
-pub use clickhouse::{Store as ClickHouse, TRANSIENT};
-pub use pool::{LOOKUPS, Lease, READERS, lookups, readers};
+use crate::config::dotenv;
+pub use clickhouse::Store as ClickHouse;
+pub use failure::{Failure, failure};
+pub use pool::{Lease, SESSIONS, lookups, readers, writers};
+pub use postgres::gave_up_since;
 use postgres::{Role, Store as Postgres};
-pub use postgres::{UNAVAILABLE, gave_up_since};
 use statement::Bind;
 pub use statement::{Row, Statement, params_from_iter};
 
-/// Opens the main database, for writing, and the telemetry, both migrated.
+/// Opens the main database, for what is done before the first request, and the telemetry, both migrated.
 pub fn open() -> anyhow::Result<(Connection, Connection)> {
     let clickhouse = ClickHouse::connect()?;
-    let postgres = Postgres::connect(Role::Writer)?;
+    let postgres = Postgres::connect(Role::Owner)?;
     migrations::run(&postgres, &clickhouse)?;
     Ok((Connection::Pg(postgres), Connection::Ch(clickhouse)))
 }
 
 /// Opens both databases as they are, without migrating them or starting workers: a release check runs
 /// while the previous process is still up. Reads `.env`, so call it before starting a thread.
+#[expect(unsafe_code)]
 pub fn preflight_connections() -> anyhow::Result<(Connection, Connection)> {
     // SAFETY: the caller has started no thread yet.
     unsafe { dotenv::load() };
@@ -56,24 +59,9 @@ impl Connection {
         }
     }
 
-    /// Opens the session again when the server closed it. Only for a session outside a transaction.
-    pub fn revive(&mut self) -> Result<()> {
-        if let Self::Pg(db) = self
-            && !db.alive()
-        {
-            monitoring::log("PostgreSQL closed the connection, opening a new one");
-            *db = Postgres::connect(Role::Writer)?;
-            db.share()?;
-        }
-        Ok(())
-    }
-
-    /// See `Postgres::share`.
-    pub fn share(&self) -> Result<()> {
-        match self {
-            Self::Pg(db) => db.share(),
-            Self::Ch(_) => Ok(()),
-        }
+    /// A session of the main database for work that keeps it, outside the pools.
+    pub fn apart() -> Result<Self> {
+        Postgres::connect(Role::Writer).map(Self::Pg)
     }
 
     pub fn try_clone(&self) -> Result<Self> {
@@ -99,13 +87,6 @@ impl Connection {
             db: self,
             is_open: true,
         })
-    }
-
-    pub fn last_insert_rowid(&self) -> i64 {
-        match self {
-            Self::Pg(db) => db.last.get(),
-            Self::Ch(_) => unreachable!("no generated keys on ClickHouse"),
-        }
     }
 
     pub fn prepare(&self, sql: &str) -> Result<Statement<'_>> {
@@ -179,11 +160,6 @@ impl Drop for Transaction<'_> {
             self.db.rollback();
         }
     }
-}
-
-/// An error of these databases, as the one `rusqlite` has for a failure outside SQLite.
-fn failure(error: impl fmt::Display) -> Error {
-    Error::ToSqlConversionFailure(io::Error::other(error.to_string()).into())
 }
 
 /// An environment variable, which may be set to nothing.

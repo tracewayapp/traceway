@@ -36,7 +36,7 @@ use crate::{
     },
     repositories::transactional::{
         user_contact_methods::{self, Settings},
-        user_notification_rules,
+        user_notification_rules, users,
     },
     services::mail,
     synthetics::network,
@@ -143,6 +143,7 @@ fn create(
     check(kind, &config)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    users::lock(&tx, user.id)?;
     let known = user_contact_methods::list(&tx, user.id)?;
     let same = |method: &ContactMethod| method.method_type == kind && same(&method.config, &config);
     if known.iter().any(same) {
@@ -182,6 +183,7 @@ fn update(
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    users::lock(&tx, user.id)?;
     let old = find(&tx, user.id, id)?;
     let phone: Sms = object(config).unwrap_or_default();
     let new_number = kind == "sms" && (changed || phone.phone_number != old.phone().phone_number);
@@ -210,6 +212,7 @@ fn update(
 fn delete(State(app): State<Arc<App>>, user: Identity, Path(id): Path<i64>) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    users::lock(&tx, user.id)?;
     find(&tx, user.id, id)?;
     delivery::cancel(&tx, Purpose::Verification { method: id })?;
     user_contact_methods::delete(&tx, id)?;
@@ -242,6 +245,7 @@ fn verify(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    users::lock(&tx, user.id)?;
     find(&tx, user.id, id)?;
     let outcome = verification::check(&tx, id, input.code.trim())?;
     tx.commit()?;
@@ -258,6 +262,7 @@ fn resend_code(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    users::lock(&tx, user.id)?;
     let method = find(&tx, user.id, id)?;
     if !method.is_sms() {
         return Err(validation("Only phone numbers need verification."));
@@ -341,6 +346,7 @@ fn set_chains(
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    users::lock(&tx, user.id)?;
     let methods = user_contact_methods::list(&tx, user.id)?;
     for step in input.high.iter().chain(&input.low) {
         check_step(step, &methods)?;

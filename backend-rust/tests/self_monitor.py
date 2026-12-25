@@ -1,8 +1,10 @@
 """Use an independent local Traceway instance as the OTLP collector."""
 import sqlite3
+import time
 import unittest
 from contextlib import closing
 
+from otlp_sink import Sink
 from server import fresh,logs,TRACE
 
 
@@ -30,6 +32,20 @@ class SelfMonitor(unittest.TestCase):
             metrics=dict(db.execute("select name,max(value) from metric_points group by name"))
             self.assertEqual(metrics.get('traceway.ingest.logs.received'),3)
             self.assertEqual(metrics.get('traceway.ingest.logs.accepted'),3)
+
+    def test_an_instance_that_is_away_for_a_moment(self):
+        """What was refused with a 503 is sent again."""
+        sink = Sink()
+        self.addCleanup(sink.close)
+        with fresh(MONITORING_TRACEWAY_URL=f"token@http://127.0.0.1:{sink.port}/api/report") as c:
+            sink.refuse = 3
+            c.register()
+            c.call("GET","password-reset/first")
+            deadline = time.time()+25
+            while not any("password-reset" in str(span) for span in list(sink.spans)):
+                self.assertLess(time.time(),deadline,"the spans were lost")
+                time.sleep(.2)
+            self.assertLessEqual(sink.refuse,0)
 
 
 if __name__=="__main__":

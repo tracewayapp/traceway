@@ -1,7 +1,7 @@
 //! Browser checks: whether this instance can run them, the ones this process runs itself, and what
 //! becomes of a report.
 
-use std::{env, sync::Arc, thread, time::Duration};
+use std::{env, sync::Arc, thread};
 
 use tokio::time::Instant;
 
@@ -74,18 +74,16 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
         let app = Arc::downgrade(app);
         let harness = harness.clone();
         thread::spawn(move || {
-            while let Some(app) = app.upgrade() {
-                if app.executor.stopped() {
-                    break;
-                }
-                match unwind::tick(|| run_next(&app, &harness)) {
-                    Some(Ok(true)) => continue,
-                    Some(Err(error)) => {
+            while let Some(app) = app.upgrade().filter(|app| !app.executor.stopped()) {
+                let next = || {
+                    run_next(&app, &harness).unwrap_or_else(|error| {
                         monitoring::capture_error("browser check failed", &error);
-                    }
-                    _ => (),
-                }
-                thread::sleep(Duration::from_millis(200));
+                        false
+                    })
+                };
+                while unwind::tick(next).unwrap_or(false) {}
+                drop(app);
+                queue::SCRIPTS.wait(queue::period());
             }
         });
     }

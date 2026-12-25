@@ -93,6 +93,7 @@ fn status(key: &str) -> Option<i64> {
     value.split_whitespace().next()?.parse().ok()
 }
 
+#[expect(unsafe_code)]
 pub fn cpu_time() -> Option<Duration> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: getrusage fills the struct it is handed.
@@ -105,6 +106,7 @@ pub fn cpu_time() -> Option<Duration> {
     Some(time(usage.ru_utime) + time(usage.ru_stime))
 }
 
+#[expect(unsafe_code)]
 pub fn rss_bytes() -> Option<u64> {
     let statm = fs::read_to_string("/proc/self/statm").ok()?;
     let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;

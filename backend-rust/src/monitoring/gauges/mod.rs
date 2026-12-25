@@ -15,7 +15,6 @@ use serde_json::Value;
 use super::{
     enabled, health, ingest,
     metrics::{gauge, gauge_of},
-    pool::MAIN_POOL,
     runtime,
 };
 use crate::{app::App, symbols, unwind};
@@ -282,7 +281,7 @@ impl Gauges {
 
     #[cfg(not(feature = "pgch"))]
     fn pools(&mut self, app: &App) {
-        let (in_use, waits, wait_ms) = MAIN_POOL.stats(&app.main);
+        let (in_use, waits, wait_ms) = super::pool::MAIN_POOL.stats(&app.main);
         self.pool(PoolUse {
             name: "main",
             max: 1,
@@ -305,19 +304,18 @@ impl Gauges {
 
     #[cfg(feature = "pgch")]
     fn pools(&mut self, app: &App) {
-        use crate::db::remote::{LOOKUPS, Lease, READERS};
+        use crate::db::remote::{Lease, SESSIONS};
 
         gauge("traceway.ch.pool.in_use", Lease::in_use() as f64);
-        let (in_use, waits, wait_ms) = MAIN_POOL.stats(&app.main);
         let mut main = PoolUse {
             name: "main",
-            max: 1 + (READERS + LOOKUPS) as u64,
-            open: 1,
-            in_use,
-            waits,
-            wait_ms,
+            max: SESSIONS as u64,
+            open: 0,
+            in_use: 0,
+            waits: 0,
+            wait_ms: 0,
         };
-        for pool in [&app.readers, &app.lookups] {
+        for pool in [&app.writers, &app.readers, &app.lookups] {
             let pool = pool.stats();
             main.open += pool.open as u64;
             main.in_use += pool.in_use as u64;

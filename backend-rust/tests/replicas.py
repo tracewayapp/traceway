@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from server import PAGE, Client, fresh, serve
@@ -175,6 +176,40 @@ class Replicas(unittest.TestCase):
             other.communicate("ROLLBACK;\n", timeout=20)
             write.join(20)
             self.assertFalse(write.is_alive())
+
+    def test_two_servers_report_an_alert_once(self):
+        """Both evaluate every rule."""
+        target = ThreadingHTTPServer(("127.0.0.1", 0), Hook)
+        target.got = []
+        threading.Thread(target=target.serve_forever, args=(.01,), daemon=True).start()
+        self.addCleanup(target.server_close)
+        self.addCleanup(target.shutdown)
+        secret = secrets.token_hex(32)
+        poll = dict(NOTIFICATION_POLL_SECONDS="5", ALLOW_PRIVATE_NOTIFICATION_TARGETS="true")
+        peer = os.getenv("PEER") or os.environ["SERVER"]
+        with (tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two,
+              serve(os.environ["SERVER"], Path(one), secret, settings=poll) as a, serve(peer, Path(two), secret, settings=poll)):
+            a.register()
+            channel = a.call("POST", "notification-channels", dict(name="Hook", channelType="webhook", config=dict(
+                url=f"http://127.0.0.1:{target.server_port}/")), scoped=True, status=201)
+            for i in range(3):
+                a.call("POST", "notification-rules", dict(name=f"Errors {i}", ruleType="error_count_threshold", cooldownMinutes=60,
+                    config=dict(thresholdCount=2, windowMinutes=10), channelId=channel["id"]), scoped=True, status=201)
+            now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            a.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[
+                dict(stackTrace="Error: x", recordedAt=now, attributes={})] * 5)]), token=a.ingest)
+            time.sleep(14)
+            self.assertEqual(len(target.got), 3, target.got)
+
+
+class Hook(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.server.got.append(self.rfile.read(int(self.headers["Content-Length"])))
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
 
 
 if __name__ == "__main__":

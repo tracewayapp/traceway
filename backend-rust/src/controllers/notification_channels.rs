@@ -27,6 +27,7 @@ use crate::{
     repositories::transactional::{
         escalation_policies,
         notification_channels::{self, ChannelEdit},
+        organizations,
     },
     time::now,
 };
@@ -121,6 +122,7 @@ fn create(
 ) -> Result<(StatusCode, Json<NotificationChannel>)> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, project.org)?;
     input.check(&tx, &project.id)?;
     let edit = input.channel(input.enabled.unwrap_or(true));
     let id = notification_channels::insert(&tx, &project.id, &edit, user.id, &now())?;
@@ -137,6 +139,7 @@ fn update(
 ) -> Result<Json<NotificationChannel>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, project.org)?;
     input.check(&tx, &project.id)?;
     let old = find(&tx, &project, id)?;
     let edit = input.channel(input.enabled.unwrap_or(old.enabled));

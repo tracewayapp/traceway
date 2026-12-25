@@ -20,7 +20,10 @@ use promql_parser::{
 use regex::{Captures, Regex};
 
 use super::{re2, size, tree::children_mut};
-use crate::error::{Result, err, invalid};
+use crate::{
+    error::{Result, err, invalid},
+    unwind::tick,
+};
 
 /// A quoted string or a comment, in which nothing else is looked for.
 const SKIPPED: &str = r##""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|#[^\n]*"##;
@@ -128,7 +131,9 @@ pub fn parse(query: &str) -> Result<Expr> {
     let (query, modes) = without_modes(query);
     check_durations(&query)?;
     let (query, patterns) = without_patterns(&query);
-    let mut expr = parser::parse(&query).map_err(|e| err(400, &e))?;
+    let mut expr = tick(|| parser::parse(&query))
+        .ok_or_else(|| err(400, "the query cannot be read"))?
+        .map_err(|e| err(400, &e))?;
     let modes = modes.into_iter();
     Restore { modes, patterns }.restore(&mut expr)?;
     Ok(expr)
@@ -157,7 +162,8 @@ fn without_modes(query: &str) -> (String, Vec<Option<bool>>) {
 }
 
 /// Refuses ranges and steps under a millisecond, and durations longer than nanoseconds can count.
-/// promql-parser panics on the longest ones that are written as a number.
+/// promql-parser panics on the longest ones that are written as a number, and on an `x` that does not
+/// come from one in hexadecimal.
 fn check_durations(query: &str) -> Result<()> {
     static DURATIONS: LazyLock<Regex> = LazyLock::new(|| {
         let gap = r"(?:\s|#[^\n]*\n)*";
@@ -175,6 +181,10 @@ fn check_durations(query: &str) -> Result<()> {
         };
         for duration in found.iter().skip(1).flatten() {
             let text = duration.as_str();
+            let digits = text.to_ascii_lowercase();
+            if digits.contains('x') && !digits.starts_with("0x") {
+                return Err(err(400, &format!("invalid duration {text:?}")));
+            }
             let seconds = match parse_str_radix(text) {
                 Ok(seconds) => seconds,
                 Err(_) => match parse_duration(text) {
@@ -192,7 +202,9 @@ fn check_durations(query: &str) -> Result<()> {
 }
 
 /// Puts a number in the place of each regular expression, and returns the expressions by number.
-/// promql-parser would read them in the syntax of the regex crate.
+/// promql-parser would read them in the syntax of the regex crate. A number that stands for an
+/// expression which matches the empty string can be empty too: a selector must have a matcher that
+/// does not.
 fn without_patterns(query: &str) -> (String, Vec<String>) {
     static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         let string = SKIPPED
@@ -209,8 +221,13 @@ fn without_patterns(query: &str) -> (String, Vec<String>) {
         let Ok(pattern) = unquote_string(&found[2]) else {
             return found[0].to_owned();
         };
+        let or_empty = if re2::matcher(&pattern).is_ok_and(|regex| regex.is_match("")) {
+            "|"
+        } else {
+            ""
+        };
         patterns.push(pattern);
-        format!("{}\"{}\"", op.as_str(), patterns.len() - 1)
+        format!("{}\"{}{or_empty}\"", op.as_str(), patterns.len() - 1)
     });
     (query.into_owned(), patterns)
 }
@@ -253,7 +270,7 @@ impl Restore {
         let alternatives = matchers.or_matchers.iter_mut().flatten();
         for matcher in matchers.matchers.iter_mut().chain(alternatives) {
             if let MatchOp::Re(regex) | MatchOp::NotRe(regex) = &mut matcher.op {
-                let number: Option<usize> = matcher.value.parse().ok();
+                let number: Option<usize> = matcher.value.trim_end_matches('|').parse().ok();
                 let pattern = number.and_then(|number| self.patterns.get(number));
                 matcher.value = pattern.ok_or_else(invalid)?.clone();
                 *regex = re2::matcher(&matcher.value).map_err(|e| err(400, &e))?;

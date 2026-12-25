@@ -80,13 +80,14 @@ pub fn time(stored: String) -> crate::Result<DateTime<Utc>> {
 }
 
 /// Whether the store ended a read for what it cost, or an embedded one for how long it took.
-pub fn over_limit(message: &str) -> bool {
-    const CODES: [&str; 6] = ["158", "159", "160", "241", "307", "396"];
-    let code = message
-        .split_once("code: ")
-        .and_then(|(_, rest)| rest.split_once(','));
-    crate::error::interrupted(message)
-        || cfg!(feature = "pgch") && code.is_some_and(|(code, _)| CODES.contains(&code))
+pub fn over_limit(error: &Error) -> bool {
+    #[cfg(feature = "pgch")]
+    return crate::db::remote::Failure::of(error).is_some_and(|failure| failure.is_over_limit);
+    // DuckDB's errors have no codes.
+    #[cfg(feature = "duckdb")]
+    return error.to_string().to_lowercase().contains("interrupt");
+    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+    return error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted);
 }
 
 /// Reads an unsigned number of 64 bits, for which only DuckDB has a type.

@@ -8,7 +8,9 @@ use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use prost::encoding::{WireType, encode_key, encode_varint};
+use prost::encoding::{
+    DecodeContext, WireType, decode_key, decode_varint, encode_key, encode_varint, skip_field,
+};
 use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::error::{Result, err};
@@ -65,14 +67,34 @@ pub fn decode<T: prost::Message + Default>(
     data: &[u8],
     protobuf: bool,
 ) -> Result<T> {
-    let refused = |e: prost::DecodeError| err(400, &format!("Invalid OTLP: {e}"));
-    if protobuf {
-        return T::decode(data).map_err(refused);
+    let encoded;
+    let data = if protobuf {
+        data
+    } else {
+        encoded =
+            to_protobuf(message, data).map_err(|e| err(400, &format!("Invalid OTLP JSON: {e}")))?;
+        &encoded[..]
+    };
+    let is_small = data.len() < SMALL;
+    if !is_small
+        && message
+            .fields(data, 0)
+            .is_some_and(|fields| fields > MAX_FIELDS)
+    {
+        return Err(err(413, "request holds too many items"));
     }
-    let encoded =
-        to_protobuf(message, data).map_err(|e| err(400, &format!("Invalid OTLP JSON: {e}")))?;
-    T::decode(&encoded[..]).map_err(refused)
+    T::decode(data).map_err(|e| err(400, &format!("Invalid OTLP: {e}")))
 }
+
+/// How many fields the items of the lists in a request may have, set or not. Each takes about 20 bytes
+/// of memory, and an empty item only two of the request.
+const MAX_FIELDS: usize = 16 << 20;
+
+/// A request under this many bytes cannot hold that many: a span has 16.
+const SMALL: usize = 2 << 20;
+
+/// The depth at which prost gives up.
+const MAX_DEPTH: usize = 100;
 
 /// The protobuf encoding of the JSON document `data`.
 fn to_protobuf(message: &'static Message, data: &[u8]) -> serde_json::Result<Vec<u8>> {
@@ -90,6 +112,32 @@ fn to_protobuf(message: &'static Message, data: &[u8]) -> serde_json::Result<Vec
 }
 
 impl Message {
+    /// The fields of all the list items in `data`, or nothing when it is no such message, which
+    /// decoding it explains.
+    fn fields(&self, mut data: &[u8], depth: usize) -> Option<usize> {
+        let mut fields = 0;
+        while !data.is_empty() && fields <= MAX_FIELDS {
+            let (number, wire) = decode_key(&mut data).ok()?;
+            let field = self.0.iter().find(|field| field.number == number);
+            let Some((field, Kind::Message(message))) = field.map(|field| (field, &field.kind))
+            else {
+                skip_field(wire, number, &mut data, DecodeContext::default()).ok()?;
+                continue;
+            };
+            if wire != WireType::LengthDelimited || depth == MAX_DEPTH {
+                return None;
+            }
+            let size = usize::try_from(decode_varint(&mut data).ok()?).ok()?;
+            let (inner, rest) = data.split_at_checked(size)?;
+            if field.repeated {
+                fields += message.0.len();
+            }
+            fields += message.fields(inner, depth + 1)?;
+            data = rest;
+        }
+        Some(fields)
+    }
+
     /// The field `name` stands for, which is its name in the .proto file or that in camel case.
     fn field(&self, name: &str) -> Option<&'static Field> {
         self.0
@@ -498,6 +546,23 @@ mod tests {
             assert!(read.is_err(), "{body}");
         }
         assert!(span(r#""parentSpanId":"xyz""#).is_err());
+    }
+
+    #[test]
+    fn a_small_request_cannot_fill_the_memory() {
+        let field = |number, inner: &[u8]| {
+            let mut data = vec![];
+            encode_key(number, WireType::LengthDelimited, &mut data);
+            encode_varint(inner.len() as u64, &mut data);
+            data.extend(inner);
+            data
+        };
+        let spans = |count| field(1, &field(2, &[0x12, 0].repeat(count)));
+        let fields = |data: &[u8]| schema::TRACES_REQUEST.fields(data, 0);
+        assert!(fields(&spans(10)).is_some_and(|fields| fields < 1000));
+        let bomb = spans(2 << 20);
+        let read = decode::<ExportTraceServiceRequest>(&schema::TRACES_REQUEST, &bomb, true);
+        assert_eq!(read.unwrap_err().status(), 413);
     }
 
     #[test]

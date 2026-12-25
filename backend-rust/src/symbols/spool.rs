@@ -1,5 +1,6 @@
 //! An upload body: a small one stays in memory, a larger one goes to a temporary file that is
 //! read through a mapping.
+#![expect(unsafe_code)]
 
 use std::{
     fs::File,
@@ -68,6 +69,7 @@ pub struct Mapped {
 }
 // SAFETY: the mapping is read-only and lives until the drop.
 unsafe impl Send for Mapped {}
+// SAFETY: as above, and nobody writes to it.
 unsafe impl Sync for Mapped {}
 impl Mapped {
     fn new(file: &File, len: usize) -> io::Result<Self> {

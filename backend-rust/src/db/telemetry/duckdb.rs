@@ -11,13 +11,16 @@ use std::{
 
 use anyhow::Context;
 
-use super::{Connection, params};
+use super::{Connection, over_limit, params};
 use crate::{DUCKDB_TELEMETRY, Error, db::reset, monitoring};
 
 impl From<duckdb::Error> for Error {
     fn from(error: duckdb::Error) -> Self {
         monitoring::duck::failed(&error);
-        Self::storage(error, &["out of memory", "could not set lock on file"])
+        let transient = ["out of memory", "could not set lock on file"];
+        let message = error.to_string().to_lowercase();
+        let is_transient = transient.iter().any(|part| message.contains(part));
+        Self::storage(&error, is_transient, over_limit(&error))
     }
 }
 

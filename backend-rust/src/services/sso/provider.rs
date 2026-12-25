@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
+use jsonwebtoken::{Algorithm, DecodingKey, Header, Validation, decode, decode_header, jwk::Jwk};
 use reqwest::blocking::Client;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -361,16 +361,43 @@ impl Provider {
                 DecodingKey::from_secret(&[])
             }
             _ => {
-                let keys: JwkSet = http
+                let keys: Keys = http
                     .get(&self.endpoints.keys)
                     .send()?
                     .error_for_status()?
                     .json()?;
-                let id = header.kid.context("the ID token names no signing key")?;
-                DecodingKey::from_jwk(keys.find(&id).context("unknown signing key")?)?
+                keys.of(&header).context("unknown signing key")?
             }
         };
         Ok(decode(token, &key, &validation)?.claims)
+    }
+}
+
+/// What a provider signs with. It may publish keys of kinds this server cannot read next to it.
+#[derive(Deserialize)]
+struct Keys {
+    keys: Vec<Value>,
+}
+
+impl Keys {
+    /// The key a token names. One that names none is signed with the only key there is for its
+    /// algorithm.
+    fn of(self, header: &Header) -> Option<DecodingKey> {
+        let family = match header.alg {
+            Algorithm::ES256 | Algorithm::ES384 => "EC",
+            Algorithm::EdDSA => "OKP",
+            _ => "RSA",
+        };
+        let signs = |key: &Value| match &header.kid {
+            Some(id) => key["kid"] == *id,
+            None => key["kty"] == family && key["use"] != "enc",
+        };
+        let mut keys = self.keys.into_iter().filter(signs).filter_map(|key| {
+            let key: Jwk = serde_json::from_value(key).ok()?;
+            DecodingKey::from_jwk(&key).ok()
+        });
+        let key = keys.next();
+        key.filter(|_| header.kid.is_some() || keys.next().is_none())
     }
 }
 

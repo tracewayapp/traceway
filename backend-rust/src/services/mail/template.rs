@@ -9,8 +9,8 @@ use minijinja::{AutoEscape, Environment};
 use serde_json::json;
 
 use crate::{
-    middleware::origin,
     models::message::{Alert, Email, Severity, window},
+    services::origin,
 };
 
 macro_rules! sources {

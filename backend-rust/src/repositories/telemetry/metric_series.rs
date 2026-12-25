@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 pub use super::store::metric_series::retained;
 use super::store::metric_series::{SERIES, discovery, samples_sql, tag_filter};
 use crate::{
-    db::telemetry::{Connection, params, params_from_iter},
+    db::telemetry::{Connection, Row, params, params_from_iter},
     error::Result,
     models::metric::Pick,
     time::{date, display_date, timestamp},
@@ -85,7 +85,7 @@ pub fn samples(
     let (filter, args) = selection.filter(from)?;
     let sql = if step == 0 {
         format!(
-            "SELECT name,tags,recorded_at,value FROM metric_points {filter} ORDER BY recorded_at LIMIT {limit}"
+            "SELECT name,{SERIES} AS series,recorded_at,value FROM metric_points {filter} ORDER BY recorded_at LIMIT {limit}"
         )
     } else {
         samples_sql(step, &filter, limit)
@@ -104,7 +104,7 @@ pub fn samples(
         let points = stored.entry((metric, row.get(1)?)).or_default();
         if step == 0 {
             let at = date(&display_date(row.get(2)?))?;
-            points.push((at.timestamp_millis(), row.get(3)?));
+            points.push((at.timestamp_millis(), number(row, 3)?));
             continue;
         }
         // A bucket counts from its end on, when its last sample is known.
@@ -112,15 +112,20 @@ pub fn samples(
         if end <= selection.to {
             // The largest value of a counter is its last one.
             let value = match pick {
-                Pick::Minimum => row.get(4)?,
-                Pick::Maximum => row.get(5)?,
-                Pick::Average if is_counter => row.get(5)?,
-                Pick::Average => row.get(3)?,
+                Pick::Minimum => number(row, 4)?,
+                Pick::Maximum => number(row, 5)?,
+                Pick::Average if is_counter => number(row, 5)?,
+                Pick::Average => number(row, 3)?,
             };
             points.push((end, value));
         }
     }
     Ok(Some((stored, read)))
+}
+
+/// ClickHouse answers `null` for a value that is no number or infinite, which Go stores.
+fn number(row: &Row, column: usize) -> Result<f64> {
+    Ok(row.get::<_, Option<f64>>(column)?.unwrap_or(f64::NAN))
 }
 
 /// Hands the tags of each series of a metric to `each`, as they were sent between two times in
@@ -132,9 +137,9 @@ pub fn tags(
     (from, to): (i64, i64),
     mut each: impl FnMut(String) -> Result<()>,
 ) -> Result<()> {
-    let mut statement = db.prepare(
-        "SELECT DISTINCT tags FROM metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?",
-    )?;
+    let mut statement = db.prepare(&format!(
+        "SELECT DISTINCT {SERIES} FROM metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?"
+    ))?;
     let from = timestamp(from)?;
     let mut rows = statement.query(params![project, metric, from, timestamp(to)?])?;
     while let Some(row) = rows.next()? {

@@ -1,5 +1,10 @@
 """Trigger rule evaluation through real ingestion and inspect a signed local webhook."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import contextlib
+from http.client import HTTPConnection
 from http.server import HTTPServer
+import json
 import queue
 import threading
 import time
@@ -167,6 +172,28 @@ class Alerts(unittest.TestCase):
                 break
         self.assertEqual([m.get('ruleName') for m in received], ['past'], received)
         self.assertEqual(received[0]['subject'], '[Orders] 1 errors in last 162129586585336416 minutes')
+
+    def test_a_new_error_that_many_send_at_once(self):
+        """Whoever stores it last still finds it new, and they alert once together."""
+        self.rules(dict(new_error={}))
+        def send(barrier,name):
+            trace = dict(stackTrace=f'{name}Error: boom\n  at {name}.go:1',recordedAt=iso(time.time()),attributes={})
+            with closing(HTTPConnection('127.0.0.1',self.c.conn.port,timeout=30)) as conn:
+                barrier.wait()
+                conn.request('POST','/api/report',json.dumps(dict(collectionFrames=[dict(stackTraces=[trace])])),
+                             {'Content-Type':'application/json','Authorization':'Bearer '+self.c.ingest})
+                self.assertEqual(conn.getresponse().status,200)
+        names = [first+second for first in ('Alpha','Bravo','Delta','Echo') for second in ('Kilo','Lima','Oscar','Tango','Zulu')]
+        with ThreadPoolExecutor(8) as pool:
+            for name in names:
+                barrier = threading.Barrier(8)
+                list(pool.map(lambda _: send(barrier,name),range(8)))
+        found = []
+        with contextlib.suppress(queue.Empty):
+            while True:
+                message,_ = self.messages.get(timeout=5 if len(found)<len(names) else 1)
+                found.append(message['subject']+message.get('body',''))
+        self.assertEqual({name: sum(name+'Error' in text for text in found) for name in names},dict.fromkeys(names,1))
 
 
 if __name__ == '__main__':

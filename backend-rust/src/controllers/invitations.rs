@@ -21,7 +21,7 @@ use crate::{
     error::{Error, Result, err, invalid},
     ext,
     middleware::{
-        auth::{self, Identity},
+        auth::Identity,
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body},
     },
@@ -30,7 +30,7 @@ use crate::{
         invitations::{self, NewInvitation},
         organizations, users,
     },
-    services::{mail, password, registration},
+    services::{credentials, mail, password, registration},
     time::{now, stamp},
 };
 
@@ -70,6 +70,7 @@ fn by_token(db: &Connection, token: &str) -> Result<Invitation> {
 }
 
 fn accept(tx: &Connection, invitation: &Invitation, user: i64) -> Result<()> {
+    organizations::lock(tx, invitation.organization_id)?;
     if organizations::role(tx, invitation.organization_id, user)?.is_some() {
         return Err(err(409, "You are already a member of this organization"));
     }
@@ -115,6 +116,7 @@ fn invite(
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    organizations::lock(&tx, organization)?;
     check_invitable(&tx, organization, &email)?;
     ext::limit_member(&tx, organization)?;
     let token = Uuid::new_v4().to_string();
@@ -205,13 +207,16 @@ fn sign_up(
     if input.name.is_empty() {
         return Err(invalid());
     }
+    let has_account = || {
+        err(
+            409,
+            "User already exists. Please log in and accept the invitation.",
+        )
+    };
     let check = |db: &Connection| {
         let invitation = by_token(db, &token)?;
         if users::exists(db, &invitation.email)? {
-            return Err(err(
-                409,
-                "User already exists. Please log in and accept the invitation.",
-            ));
+            return Err(has_account());
         }
         Ok(invitation)
     };
@@ -221,10 +226,11 @@ fn sign_up(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let invitation = check(&tx)?;
-    let user = users::insert_verified(&tx, &invitation.email, &input.name, &hash, &now())?;
+    let user = users::insert_verified(&tx, &invitation.email, &input.name, &hash, &now())?
+        .ok_or_else(has_account)?;
     accept(&tx, &invitation, user)?;
     let mut bundle = Bundle::read(&tx, user, &base)?;
-    bundle.token = auth::session_token(&app, user, &invitation.email)?;
+    bundle.token = credentials::session_token(&app, user, &invitation.email)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(bundle)))
 }

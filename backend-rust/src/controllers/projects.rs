@@ -21,7 +21,6 @@ use crate::{
         auth::Identity,
         endpoint::{Role, allow},
         extract::{BaseUrl, Body},
-        origin,
     },
     models::{
         organization::OrgRole,
@@ -29,7 +28,7 @@ use crate::{
     },
     repositories::transactional::{organizations, projects},
     services::{
-        self,
+        self, origin,
         projects::{check_name, new_token},
     },
     time::now,
@@ -96,6 +95,7 @@ fn create(
         ));
     }
     let framework = Framework::parse(&input.framework)?;
+    organizations::lock(&tx, organization)?;
     ext::limit_project(&tx, organization)?;
     let id = services::projects::create(&tx, organization, &input.name, framework, user.id)?;
     let created = find(&tx, user.id, &id, &base)?;

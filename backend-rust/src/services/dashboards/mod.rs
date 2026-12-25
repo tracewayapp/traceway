@@ -71,11 +71,15 @@ pub fn visible(db: &Connection, id: i64, user: i64) -> Result<Dashboard> {
     Ok(board)
 }
 
-/// A dashboard the user may change.
-pub fn editable(db: &Connection, id: i64, user: i64) -> Result<Dashboard> {
-    let board = dashboards::find(db, id)?.ok_or_else(no_dashboard)?;
-    check_writer(db, board.organization, user, no_dashboard)?;
-    Ok(board)
+/// A dashboard the user may change. It is stored as a whole, so whoever else changes one of the
+/// organization has to wait until the transaction ends.
+pub fn editable(tx: &Connection, id: i64, user: i64) -> Result<Dashboard> {
+    let organization = dashboards::find(tx, id)?
+        .ok_or_else(no_dashboard)?
+        .organization;
+    check_writer(tx, organization, user, no_dashboard)?;
+    dashboards::lock_names(tx, organization)?;
+    dashboards::find(tx, id)?.ok_or_else(no_dashboard)
 }
 
 /// Gives the dashboard another name, which no other of the organization may have.

@@ -38,7 +38,11 @@ pub fn hosts(
             return Ok(());
         };
         let host = hosts.entry(server.clone()).or_default();
-        let (at, value): (i64, f64) = (row.get(0)?, row.get(3)?);
+        let at: i64 = row.get(0)?;
+        // ClickHouse has no other way to say that it is no number.
+        let Some(value) = row.get::<_, Option<f64>>(3)? else {
+            return Ok(());
+        };
         let name: String = row.get(1)?;
         // The current minute is not over: the last value of its counters is not known yet.
         if name == "system.network.io" && at / 60 >= now.timestamp() / 60 {

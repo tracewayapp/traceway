@@ -1,7 +1,7 @@
 """PromQL functions, label preservation, subqueries and root result types."""
 import unittest
 import queries
-from server import AT, metrics
+from server import AT, iso, metrics
 
 
 class Expressions(unittest.TestCase):
@@ -51,6 +51,19 @@ class Expressions(unittest.TestCase):
             with self.subTest(q=q):
                 self.assertEqual(''.join(i['metric']['room'] for i in self.api('query',q)['result']),order)
         self.assertEqual(self.api('query','quantile(0.25,temp)')['result'][0]['value'][1],'2.5')
+
+    def test_refusals(self):
+        """What the parser cannot read is the fault of the query."""
+        for query in ['up[x]', 'up[1x]', 'rate(up[5mx])', 'up offset 1x', 'up[5m:x]', 'up[max]', 'up offset -2X',
+                      '{a=~".*"}', '{a=~""}', '{a=~"x|"}', '{a!~"x"}', '{}', '{a=""}']:
+            with self.subTest(query=query):
+                self.api('query', query, status=400)
+                item = dict(type='promql', query=query, aggregation='avg')
+                self.c.call('POST', 'metrics/query', dict(queries=[item], intervalMinutes=1, **{
+                    'from': iso(AT), 'to': iso(AT+60)}), scoped=True, status=422)
+        for query in ['{room!~""}', '{room=~".+"}', '{room!~".*", __name__=~"t.*"}', 'temp{room=~".*"}', 'temp offset 0x1']:
+            with self.subTest(query=query):
+                self.api('query', query)
 
 
 if __name__ == '__main__':

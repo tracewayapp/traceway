@@ -177,7 +177,8 @@ struct Bulk {
 }
 
 impl Bulk {
-    fn check(&self, done: &str) -> Result<()> {
+    /// The pages in the order in which everybody locks them.
+    fn checked(mut self, done: &str) -> Result<Self> {
         if self.ids.is_empty() {
             return Err(err(400, "ids array is required"));
         }
@@ -186,7 +187,8 @@ impl Bulk {
                 "a maximum of 100 pages can be {done} at once"
             )));
         }
-        Ok(())
+        self.ids.sort_unstable();
+        Ok(self)
     }
 }
 
@@ -196,7 +198,7 @@ fn bulk_acknowledge(
     user: Identity,
     Body(input): Body<Bulk>,
 ) -> Result<Json<Value>> {
-    input.check("acknowledged")?;
+    let input = input.checked("acknowledged")?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut count = 0;
@@ -214,7 +216,7 @@ fn bulk_resolve(
     user: Identity,
     Body(input): Body<Bulk>,
 ) -> Result<Json<Value>> {
-    input.check("resolved")?;
+    let input = input.checked("resolved")?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut count = 0;

@@ -157,6 +157,51 @@ class Native(unittest.TestCase):
         self.assertEqual(self.post("tasks/grouped")["data"][0]["count"],110)
         print(statistics.median(samples[10:]),sorted(samples[10:])[94])
 
+    def test_null_scalars(self):
+        """JSON.stringify writes NaN that way, and what else is in the report is worth keeping."""
+        for kind, item in [("traces", dict(id=ROOT, endpoint="GET /null", duration=1, statusCode=200, bodySize=1, isTask=False,
+                                           spans=[dict(id=CHILD, name="db", duration=1)])),
+                           ("metrics", dict(name="m", value=1)),
+                           ("stackTraces", dict(stackTrace="Error: x", isTask=False, isMessage=False)),
+                           ("sessions", dict(id=SESSION, startedAt=iso(AT)))]:
+            for field in item:
+                report = frame()
+                report["collectionFrames"][0][kind].append({**item, field: None})
+                with self.subTest(kind=kind, field=field):
+                    self.send(report)
+            for field in item.get("spans", [{}])[0]:
+                report = frame()
+                report["collectionFrames"][0][kind].append({**item, "spans": [{**item["spans"][0], field: None}]})
+                with self.subTest(kind=kind, field="spans."+field):
+                    self.send(report)
+
+    def test_a_small_upload_takes_little_memory(self):
+        """Every visitor of an instrumented site can send one."""
+        def many(start, item, count, end):
+            return gzip.compress(start + b",".join([item]*count) + end)
+        spans = b'\x12\x00' * 4_000_000
+        def nested(tag, data):
+            size, length = len(data), b""
+            while size > 127:
+                length += bytes([size & 127 | 128])
+                size >>= 7
+            return tag + length + bytes([size]) + data
+        for path, kind, body in [
+                ("report", "json", many(b'{"collectionFrames":[', b"{}", 5_000_000, b"]}")),
+                ("report", "json", many(b'{"collectionFrames":[{"traces":[', b"{}", 5_000_000, b"]}]}")),
+                ("report", "json", many(b'{"collectionFrames":[{"metrics":[', b"null", 5_000_000, b"]}]}")),
+                ("otel/v1/traces", "json", many(b'{"resourceSpans":[', b"{}", 6_000_000, b"]}")),
+                ("otel/v1/traces", "x-protobuf", gzip.compress(nested(b"\x0a", nested(b"\x12", spans))))]:
+            with self.subTest(path=path, size=len(body)):
+                self.c.conn.request("POST", "/api/"+path, body, {"Authorization": "Bearer "+self.c.ingest,
+                                    "Content-Type": "application/"+kind, "Content-Encoding": "gzip"})
+                answer = self.c.conn.getresponse()
+                answer.read()
+                self.assertIn(answer.status, (400, 413))
+        with open(f"/proc/{self.c.pid}/status") as status:
+            peak = next(int(line.split()[1]) >> 10 for line in status if line.startswith("VmHWM"))
+        self.assertLess(peak, 400)
+
 
 if __name__ == "__main__":
     if "--bench" in sys.argv:

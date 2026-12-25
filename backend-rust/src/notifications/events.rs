@@ -15,10 +15,12 @@ use serde_json::{Map, Value};
 use super::Signal;
 use crate::{
     app::App,
+    db::telemetry,
     error::Result,
     ext,
     json::or_default,
     models::{
+        issue::State,
         message::{Attribute, Email, Exception, Message, Severity},
         notification_rule::{Kind, Rule},
     },
@@ -29,12 +31,14 @@ use crate::{
     unwind::{self, Lock},
 };
 
-/// How many times each hash occurred.
-type Counts = BTreeMap<String, i64>;
+/// What the rules ask about the issues of an upload, by their hashes.
+type Issues = BTreeMap<String, State>;
 
 /// Collects the exceptions of one upload while they are stored.
 pub struct Events<'a> {
-    counts: RefCell<Counts>,
+    /// How often each hash occurred since the last commit.
+    counts: RefCell<BTreeMap<String, i64>>,
+    issues: RefCell<Issues>,
     upload: &'a ext::Upload,
 }
 
@@ -42,6 +46,7 @@ impl<'a> Events<'a> {
     pub fn new(upload: &'a ext::Upload) -> Self {
         Self {
             counts: RefCell::default(),
+            issues: RefCell::default(),
             upload,
         }
     }
@@ -56,22 +61,43 @@ impl<'a> Events<'a> {
         *self.counts.borrow_mut().entry(hash).or_default() += 1;
     }
 
+    /// Finds out which of the issues are new. That has to happen before the upload is committed:
+    /// afterwards the occurrences of an upload that arrived at the same time count as well, and each
+    /// takes the other for the first.
+    pub fn before_commit(&self, tx: &telemetry::Connection, project: &str) {
+        let counts = self.counts.take();
+        let mut known = self.issues.borrow_mut();
+        let looked_at: Vec<_> = counts
+            .iter()
+            .map(|(hash, count)| (hash.as_str(), *count))
+            .filter(|(hash, _)| !known.contains_key(*hash))
+            .collect();
+        match issues::states(tx, project, &looked_at) {
+            Ok(states) => known.extend(states),
+            // The upload counts for more than its alerts.
+            Err(error) => {
+                monitoring::capture_error("failed to look for new issues", &error);
+            }
+        }
+    }
+
     /// Alerts about what was stored. The upload is committed, so a failure here must not make the SDK
     /// send it again.
     pub fn publish(self, app: &App, project: &str) {
-        let counts = self.counts.into_inner();
-        if counts.is_empty() {
+        let mut issues = self.issues.into_inner();
+        issues.retain(|_, issue| issue.new || issue.archived);
+        if issues.is_empty() {
             return;
         }
         if app.late_events.behind() {
-            return app.late_events.add(project, counts);
+            return app.late_events.add(project, issues);
         }
         let rules = app
             .lookup()
             .and_then(|db| Ok(notification_rules::waiting_for(&db, project, &KINDS)?));
         match rules {
-            Err(error) if error.is_transient() => app.late_events.add(project, counts),
-            rules => report(rules.and_then(|rules| evaluate(app, project, &rules, counts))),
+            Err(error) if error.is_transient() => app.late_events.add(project, issues),
+            rules => report(rules.and_then(|rules| evaluate(app, project, &rules, issues))),
         }
     }
 }
@@ -95,7 +121,7 @@ pub struct Late {
 
 #[derive(Default)]
 struct Waiting {
-    projects: BTreeMap<String, Counts>,
+    projects: BTreeMap<String, Issues>,
     behind: bool,
 }
 
@@ -104,18 +130,20 @@ impl Late {
         self.waiting.guard().behind
     }
 
-    fn add(&self, project: &str, counts: Counts) {
+    fn add(&self, project: &str, issues: Issues) {
         let mut waiting = self.waiting.guard();
         waiting.behind = true;
         let known = waiting.projects.entry(project.to_owned()).or_default();
-        for (hash, count) in counts {
-            *known.entry(hash).or_default() += count;
+        for (hash, issue) in issues {
+            let state = known.entry(hash).or_default();
+            state.new |= issue.new;
+            state.archived |= issue.archived;
         }
         drop(waiting);
         self.arrived.notify();
     }
 
-    fn take(&self) -> BTreeMap<String, Counts> {
+    fn take(&self) -> BTreeMap<String, Issues> {
         let mut waiting = self.waiting.guard();
         waiting.behind = !waiting.projects.is_empty();
         mem::take(&mut waiting.projects)
@@ -130,27 +158,23 @@ pub fn start(app: &Arc<App>) {
             if projects.is_empty() {
                 app.late_events.arrived.wait(Duration::from_secs(60));
             }
-            for (project, counts) in projects {
-                unwind::tick(|| report(evaluate_late(&app, &project, counts)));
+            for (project, issues) in projects {
+                unwind::tick(|| report(evaluate_late(&app, &project, issues)));
             }
         }
     });
 }
 
-fn evaluate_late(app: &App, project: &str, counts: Counts) -> Result<()> {
+fn evaluate_late(app: &App, project: &str, issues: Issues) -> Result<()> {
     let rules = notification_rules::waiting_for(&*app.read()?, project, &KINDS)?;
-    evaluate(app, project, &rules, counts)
+    evaluate(app, project, &rules, issues)
 }
 
-fn evaluate(app: &App, project: &str, rules: &[Rule], counts: Counts) -> Result<()> {
-    for (hash, arrived) in counts {
+fn evaluate(app: &App, project: &str, rules: &[Rule], issues: Issues) -> Result<()> {
+    for (hash, issue) in issues {
         let awake = |rule: &&Rule| !app.rules.cooling(rule.id, &hash);
         let rules: Vec<_> = rules.iter().filter(awake).collect();
         if rules.is_empty() {
-            continue;
-        }
-        let issue = Issue::find(app, project, &hash, arrived)?;
-        if !issue.new && !issue.archived {
             continue;
         }
         let occurrence = Occurrence::newest(app, project, hash)?;
@@ -170,12 +194,20 @@ fn evaluate(app: &App, project: &str, rules: &[Rule], counts: Counts) -> Result<
 fn alert(app: &App, rule: &Rule, message: Message) -> Result<()> {
     let hash = message.dedup_token.clone();
     // Claimed before the alert is written, so of two uploads of one new error a single one alerts.
-    if !app.rules.claim(rule.id, &hash, rule.cooldown_minutes) {
+    // Nor do they without a cooldown: both found the issue new, and it cannot be new again so soon.
+    let cooldown = match rule.kind {
+        Kind::NewError => rule.cooldown_minutes.max(1),
+        _ => rule.cooldown_minutes,
+    };
+    if !app.rules.claim(rule.id, &hash, cooldown) {
         return Ok(());
     }
     let dispatched = || -> Result<_> {
         let mut db = app.db()?;
         let tx = db.transaction()?;
+        if rule.reported(&tx, &message, cooldown)? {
+            return Ok(None);
+        }
         let history = rule.dispatch(&tx, &message)?;
         tx.commit()?;
         Ok(history)
@@ -186,24 +218,6 @@ fn alert(app: &App, rule: &Rule, message: Message) -> Result<()> {
     }
     super::wake();
     Ok(())
-}
-
-struct Issue {
-    /// It has no occurrence that this upload did not bring, counted from when it was archived.
-    new: bool,
-    archived: bool,
-}
-
-impl Issue {
-    fn find(app: &App, project: &str, hash: &str, arrived: i64) -> Result<Self> {
-        let store = app.view(None)?;
-        let archived = issues::is_archived(&store, project, hash)?;
-        let occurrences = issues::count(&store, project, hash, archived)?;
-        Ok(Self {
-            new: occurrences <= arrived,
-            archived,
-        })
-    }
 }
 
 #[derive(Default, Deserialize)]

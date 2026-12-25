@@ -18,7 +18,7 @@ use crate::{
     client_metrics,
     db::telemetry,
     error::{Error, Result, err, invalid, validation},
-    middleware::extract,
+    json,
     models::metric::{Aggregation, Point, Registry},
     monitoring,
     query::{self, MAX_GROUPS},
@@ -181,9 +181,10 @@ pub struct Series {
 
 /// Answers a request for the server itself. A shared dashboard is `hidden`: whoever looks at it is
 /// not told why a stored query was refused, except for a metric that is not a distribution.
-pub fn execute(app: &App, project: &str, request: &[u8], hidden: bool) -> Result<Value> {
-    let answer =
-        extract::json(request).and_then(|request: Request| answer(app, project, &request, hidden));
+pub fn execute(app: &App, project: &str, request: &Value, hidden: bool) -> Result<Value> {
+    let request = json::object::<Request>(request)
+        .map_err(|error| err(400, &format!("Invalid request body: {error}")));
+    let answer = request.and_then(|request| answer(app, project, &request, hidden));
     answer.map_err(|e| {
         let refused = hidden && e.status() == 422;
         if refused && !e.message().contains(points::NEEDS_DISTRIBUTION) {

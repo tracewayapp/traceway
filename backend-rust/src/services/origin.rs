@@ -2,10 +2,8 @@
 
 use std::env;
 
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, HeaderName, header};
 use url::Url;
-
-use crate::middleware::extract::text;
 
 /// Where a link that has to be clickable points when nobody configured an address.
 const DEVELOPMENT: &str = "http://localhost:5173";
@@ -29,11 +27,15 @@ pub fn issuer(configured: &str, headers: &HeaderMap) -> String {
     if !configured.is_empty() {
         return configured.to_owned();
     }
+    let text = |name: HeaderName| {
+        let value = headers.get(name).and_then(|value| value.to_str().ok());
+        value.unwrap_or_default()
+    };
     let forwarded = |name| {
-        let first = text(headers, name).split(',').next();
+        let first = text(HeaderName::from_static(name)).split(',').next();
         first.unwrap_or_default().trim()
     };
-    let host = or_default(forwarded("x-forwarded-host"), text(headers, header::HOST));
+    let host = or_default(forwarded("x-forwarded-host"), text(header::HOST));
     if host.is_empty() {
         return String::new();
     }

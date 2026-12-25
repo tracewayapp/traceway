@@ -40,7 +40,7 @@ pub fn stop(patience: Duration) {
     }
 }
 
-fn stopping() -> bool {
+pub fn stopping() -> bool {
     STOPPING.load(Ordering::SeqCst)
 }
 
@@ -201,6 +201,7 @@ fn set_environment(command: &mut Command, variables: &HashMap<String, String>) {
 
 /// Whether the child ends in time, and before this process does. If not it is killed, with the
 /// browsers it started.
+#[expect(unsafe_code)]
 fn finishes(child: &mut Child, deadline: Instant) -> Result<bool> {
     while child.try_wait()?.is_none() {
         if stopping() || Instant::now() >= deadline {

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     Connection, Row,
-    db::dialect::time_column,
+    db::dialect::{EDIT_LOCK, time_column},
     models::{
         organization::{OrgRole, effective},
         project::{Details, Project, TokenProject},
@@ -354,7 +354,8 @@ pub fn role(db: &Connection, id: &str, user: i64) -> Result<Option<String>> {
 
 /// Makes transactions that change something of the project take turns.
 pub fn lock(db: &Connection, id: &str) -> Result<()> {
-    db.execute("UPDATE projects SET name=name WHERE id=?", params![id])?;
+    let sql = format!("SELECT id FROM projects WHERE id=?{EDIT_LOCK}");
+    db.query_row(&sql, [id], |_| Ok(())).optional()?;
     Ok(())
 }
 

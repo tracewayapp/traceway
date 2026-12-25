@@ -19,7 +19,7 @@ use crate::{
         project::Project,
     },
     repositories::transactional::{
-        dashboards,
+        dashboards, projects,
         starred_dashboard_widgets::{self, NewStar},
     },
     services::dashboards::visible,
@@ -41,6 +41,7 @@ pub fn reorder_dashboards(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    projects::lock(&tx, &project.id)?;
     let known = dashboards::ids_of_project(&tx, &project.id)?;
     check_order(&known, &order.dashboard_ids, "dashboard")?;
     for (position, id) in order.dashboard_ids.into_iter().enumerate() {
@@ -62,6 +63,7 @@ pub fn reorder_starred(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    projects::lock(&tx, &project.id)?;
     let known = starred_dashboard_widgets::ids_of_project(&tx, &project.id)?;
     check_order(&known, &order.ids, "widget")?;
     for (position, id) in order.ids.into_iter().enumerate() {
@@ -113,6 +115,7 @@ pub fn star(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    projects::lock(&tx, &project.id)?;
     let board = visible(&tx, id, user.id)?;
     if !dashboards::projects(&tx, board.id)?.contains(&project.id) {
         return Err(err(404, "Dashboard is not applied to this project"));

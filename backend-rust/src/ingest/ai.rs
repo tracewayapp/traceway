@@ -216,6 +216,7 @@ impl<'a> Attributes<'a> {
                 Field::IntValue(n) => Some(*n as f64),
                 _ => None,
             })
+            .filter(|cost| cost.is_finite())
     }
     fn side(&self, side: &str, legacy: &str) -> String {
         let s = self.text(&[legacy]);

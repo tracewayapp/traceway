@@ -9,10 +9,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use crate::{
-    Connection,
-    app::App,
-    db::reset,
-    ext,
+    Connection, ext,
     models::{organization::OrgRole, project::Framework},
     monitoring,
     repositories::transactional::{organizations, projects, users},
@@ -56,15 +53,14 @@ struct Project {
     source_map_token: String,
 }
 
-pub fn apply(app: &App) -> anyhow::Result<()> {
+pub fn apply(db: &mut Connection) -> anyhow::Result<()> {
     let Some(path) = env::var("BOOTSTRAP_FILE")
         .ok()
         .filter(|path| !path.is_empty())
     else {
         return Ok(());
     };
-    let mut db = reset::connection(&app.main);
-    if !organizations::is_new_instance(&db)? {
+    if !organizations::is_new_instance(db)? {
         monitoring::log(&format!(
             "Bootstrap: {path} was not applied, the database already has an organization or a user"
         ));
@@ -83,7 +79,7 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
     }
 
     let tx = db.transaction()?;
-    organizations::lock_bootstrap(&tx)?;
+    organizations::lock_founding(&tx)?;
     if !organizations::is_new_instance(&tx)? {
         monitoring::log(&format!(
             "Bootstrap: {path} was not applied, another instance starting at the same time applied it"
@@ -288,7 +284,8 @@ impl User {
     }
 
     fn create(&self, tx: &Connection, organization: i64) -> rusqlite::Result<i64> {
-        let id = users::insert(tx, &self.email, &self.name, &self.password_hash, &now())?;
+        let id = users::insert(tx, &self.email, &self.name, &self.password_hash, &now())?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         organizations::add_member(tx, organization, id, &self.role, &now())?;
         Ok(id)
     }

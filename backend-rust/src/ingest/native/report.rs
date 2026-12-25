@@ -1,9 +1,12 @@
 //! What the SDKs send. They leave out what is empty, and some send null for it.
 
-use std::collections::BTreeMap;
+use std::{cell::Cell, collections::BTreeMap, fmt, marker::PhantomData};
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error, SeqAccess, Visitor},
+};
 use uuid::Uuid;
 
 use super::{Attributes, replay::Segment};
@@ -15,7 +18,7 @@ pub struct Report {
     /// The build of an Android app, which its stack traces are mapped back with.
     #[serde(deserialize_with = "or_default")]
     pub proguard_uuid: String,
-    #[serde(deserialize_with = "or_default")]
+    #[serde(deserialize_with = "frames")]
     pub collection_frames: Vec<Frame>,
     #[serde(deserialize_with = "or_default")]
     pub server_name: String,
@@ -31,9 +34,9 @@ pub struct Frame {
     pub traces: Vec<Run>,
     #[serde(deserialize_with = "present")]
     pub metrics: Vec<Metric>,
-    #[serde(deserialize_with = "or_default")]
+    #[serde(deserialize_with = "list")]
     pub stack_traces: Vec<Exception>,
-    #[serde(deserialize_with = "or_default")]
+    #[serde(deserialize_with = "list")]
     pub sessions: Vec<Session>,
     #[serde(deserialize_with = "present")]
     pub session_recordings: Vec<Segment>,
@@ -43,12 +46,18 @@ pub struct Frame {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Run {
+    #[serde(deserialize_with = "or_default")]
     pub id: String,
+    #[serde(deserialize_with = "or_default")]
     pub endpoint: String,
+    #[serde(deserialize_with = "or_default")]
     pub is_task: bool,
     pub recorded_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "or_default")]
     pub duration: i64,
+    #[serde(deserialize_with = "or_default")]
     pub status_code: i64,
+    #[serde(deserialize_with = "or_default")]
     pub body_size: i64,
     #[serde(rename = "clientIP", deserialize_with = "or_default")]
     pub client_ip: String,
@@ -62,11 +71,14 @@ pub struct Run {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Step {
+    #[serde(deserialize_with = "or_default")]
     pub id: String,
     /// The run itself when it is left out.
     #[serde(deserialize_with = "or_default")]
     pub parent_span_id: String,
+    #[serde(deserialize_with = "or_default")]
     pub name: String,
+    #[serde(deserialize_with = "or_default")]
     pub duration: i64,
     pub start_time: Option<DateTime<Utc>>,
     #[serde(deserialize_with = "attributes")]
@@ -76,7 +88,9 @@ pub struct Step {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Metric {
+    #[serde(deserialize_with = "or_default")]
     pub name: String,
+    #[serde(deserialize_with = "or_default")]
     pub value: f64,
     #[serde(deserialize_with = "attributes")]
     pub tags: Attributes,
@@ -88,10 +102,13 @@ pub struct Metric {
 pub struct Exception {
     pub trace_id: Option<String>,
     pub session_id: Option<String>,
+    #[serde(deserialize_with = "or_default")]
     pub stack_trace: String,
     #[serde(deserialize_with = "attributes")]
     pub debug_ids: Attributes,
+    #[serde(deserialize_with = "or_default")]
     pub is_task: bool,
+    #[serde(deserialize_with = "or_default")]
     pub is_message: bool,
     pub recorded_at: Option<DateTime<Utc>>,
     #[serde(deserialize_with = "attributes")]
@@ -103,6 +120,7 @@ pub struct Exception {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Session {
+    #[serde(deserialize_with = "or_default")]
     pub id: String,
     pub started_at: Option<DateTime<Utc>>,
     pub ended_at: Option<DateTime<Utc>>,
@@ -115,12 +133,58 @@ pub fn id(text: &str) -> Option<Uuid> {
     Uuid::parse_str(text).ok().filter(|id| !id.is_nil())
 }
 
+/// How many items the lists of a report may have together. Two bytes of it can be an item that takes
+/// some hundred bytes of memory.
+const MAX_ITEMS: usize = 250_000;
+
+thread_local! {
+    /// How many items the report this thread reads may still have.
+    static ITEMS_LEFT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The list that has all the others in it.
+fn frames<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Frame>, D::Error> {
+    ITEMS_LEFT.set(MAX_ITEMS);
+    list(deserializer)
+}
+
 /// The items of a list that may be null, and so may they.
-pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Vec<T>, D::Error> {
-    let items = Option::<Vec<Option<T>>>::deserialize(deserializer)?;
-    Ok(items.into_iter().flatten().flatten().collect())
+    let items = list::<D, Option<T>>(deserializer)?;
+    Ok(items.into_iter().flatten().collect())
+}
+
+/// The items of a list that may be null.
+fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Vec<T>, D::Error> {
+    struct Items<T>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Items<T> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a list")
+        }
+
+        fn visit_unit<E>(self) -> Result<Vec<T>, E> {
+            Ok(vec![])
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Vec<T>, A::Error> {
+            let mut items = vec![];
+            while let Some(item) = list.next_element()? {
+                let left = ITEMS_LEFT.get().checked_sub(1);
+                ITEMS_LEFT.set(left.ok_or_else(|| Error::custom("too many items"))?);
+                items.push(item);
+            }
+            Ok(items)
+        }
+    }
+
+    deserializer.deserialize_any(Items(PhantomData))
 }
 
 /// Attributes that may be null. One that is null itself is the empty text.

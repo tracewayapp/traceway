@@ -7,17 +7,21 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use rusqlite::params;
 use serde_json::json;
 
 use super::{Cell, Example, Key, catalog};
 use crate::{
     app::App,
-    db::telemetry,
     error::{Result, invalid},
-    histograms::Writer,
     monitoring,
-    time::{now, stamp},
+    repositories::{
+        telemetry::{
+            metric_exemplars::{self, NewExemplar},
+            metric_histograms, metric_points,
+        },
+        transactional::metric_registry,
+    },
+    time::stamp,
     unwind::Lock,
 };
 
@@ -76,21 +80,20 @@ fn store(app: &App, cells: HashMap<Key, Cell>, examples: Vec<Example>) -> Result
     let mut db = app.store()?;
     let tx = db.transaction()?;
 
-    let columns = "project_id,name,value,tags,recorded_at";
-    let mut points = telemetry::Inserter::new(&tx, "metric_points", columns);
+    let mut points = metric_points::Writer::new(&tx);
     for (key, cell) in cells.iter().filter(|(_, cell)| cell.count > 0.) {
         let at = DateTime::from_timestamp(key.minute * 60, 0).ok_or_else(invalid)?;
-        points.add(telemetry::params![
-            key.project,
-            key.name,
+        points.add(
+            &key.project,
+            &key.name,
             cell.count,
             json!(key.dims),
-            stamp(at)
-        ])?;
+            stamp(at),
+        )?;
     }
     points.finish()?;
 
-    let mut rows = Writer::new(&tx);
+    let mut rows = metric_histograms::Writer::new(&tx);
     let distributions = cells.into_iter();
     for (key, cell) in distributions.filter(|(_, cell)| cell.histogram.count > 0.) {
         let time = key.minute as u64 * 60_000_000_000;
@@ -98,25 +101,17 @@ fn store(app: &App, cells: HashMap<Key, Cell>, examples: Vec<Example>) -> Result
     }
     rows.finish()?;
 
-    let columns = "project_id,name,recorded_at,dims,value,session_id,target";
-    let mut rows = telemetry::Inserter::new(&tx, "metric_exemplars", columns);
+    let mut rows = metric_exemplars::Writer::new(&tx);
     for e in examples {
-        // ClickHouse keeps the second alone.
-        let grain = if cfg!(feature = "pgch") {
-            1_000_000_000
-        } else {
-            1
-        };
-        let at = DateTime::from_timestamp_nanos(e.nanos / grain * grain);
-        rows.add(telemetry::params![
-            e.project,
-            e.name,
-            stamp(at),
-            json!(e.dims),
-            e.value,
-            e.session,
-            e.target
-        ])?;
+        rows.add(&NewExemplar {
+            project: &e.project,
+            name: &e.name,
+            at: e.nanos,
+            dims: json!(e.dims),
+            value: e.value,
+            session: &e.session,
+            target: &e.target,
+        })?;
     }
     rows.finish()?;
     Ok(tx.commit()?)
@@ -135,12 +130,7 @@ fn register(app: &App, metrics: Registrations) -> Result<()> {
     let mut db = app.db()?;
     let transaction = db.transaction()?;
     for ((project, name, kind), unit) in &new {
-        transaction.execute(
-            "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?)
-            ON CONFLICT(project_id,name) DO UPDATE SET metric_type=excluded.metric_type
-            WHERE metric_registry.metric_type='gauge' AND excluded.metric_type='histogram'",
-            params![project, name, kind, unit, now()],
-        )?;
+        metric_registry::register(&transaction, project, name, kind, unit)?;
     }
     transaction.commit()?;
     drop(db);

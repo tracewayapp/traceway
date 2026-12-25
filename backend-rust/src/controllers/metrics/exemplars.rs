@@ -5,17 +5,15 @@ use std::{collections::HashMap, sync::Arc};
 use axum::{Json, extract::State};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
-use super::{check_filters, validate};
 use crate::{
     app::App,
-    db::telemetry,
     error::{Result, invalid},
     json::or_default,
     middleware::extract::Body,
-    models::project::Project,
-    time::stamp,
+    models::{metric::Exemplar, project::Project},
+    repositories::telemetry::metric_exemplars,
+    services::metric_query::{check_filters, validate},
 };
 
 #[derive(Deserialize)]
@@ -33,18 +31,6 @@ pub(super) struct Exemplars {
     exemplars: Vec<Exemplar>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Exemplar {
-    name: String,
-    recorded_at: DateTime<Utc>,
-    dims: Value,
-    value: f64,
-    session_id: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    target: String,
-}
-
 pub(super) fn list(
     State(app): State<Arc<App>>,
     project: Project,
@@ -55,29 +41,12 @@ pub(super) fn list(
     }
     validate(search.from, search.to)?;
     check_filters(search.tag_filters.len())?;
-    let mut sql = "SELECT recorded_at,dims,value,session_id,target FROM metric_exemplars
-        WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?"
-        .to_owned();
-    let mut args = vec![
+    let exemplars = metric_exemplars::highest(
+        &*app.view(None)?,
         project.id,
-        search.name.clone(),
-        stamp(search.from),
-        stamp(search.to),
-    ];
-    for (key, value) in search.tag_filters {
-        sql += &format!(" AND {}=?", telemetry::json_value("dims"));
-        args.extend([format!("$.{}", json!(key)), value]);
-    }
-    sql += " ORDER BY value DESC LIMIT 20";
-    let exemplars = telemetry::collect(&*app.view(None)?, &sql, args, |row| {
-        Ok(Exemplar {
-            name: search.name.clone(),
-            recorded_at: telemetry::time(row.get(0)?)?,
-            dims: row.get(1)?,
-            value: row.get(2)?,
-            session_id: row.get(3)?,
-            target: row.get(4)?,
-        })
-    })?;
+        &search.name,
+        (search.from, search.to),
+        search.tag_filters,
+    )?;
     Ok(Json(Exemplars { exemplars }))
 }

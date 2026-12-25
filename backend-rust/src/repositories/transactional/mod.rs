@@ -7,6 +7,7 @@ pub mod check_runs;
 pub mod dashboard_templates;
 pub mod dashboards;
 pub mod incident_updates;
+pub mod metric_registry;
 pub mod oncall_schedules;
 pub mod organizations;
 pub mod pages;

@@ -7,6 +7,7 @@ pub mod check_result;
 pub mod check_run;
 pub mod credential;
 pub mod dashboard;
+pub mod filter;
 pub mod incident_update;
 pub mod issue;
 pub mod name;

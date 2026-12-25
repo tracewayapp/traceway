@@ -19,7 +19,6 @@ use super::check_range;
 use crate::{
     app::App,
     controllers::{
-        filters::{Listing, Suggestions},
         logs,
         spans::{ServiceMap, Source, Trace, Traces, unread},
     },
@@ -28,6 +27,7 @@ use crate::{
     json::or_default,
     middleware::extract::Body,
     models::{
+        filter::{Listing, Suggestions},
         page::{Page, Paginated},
         span::valid_trace,
     },

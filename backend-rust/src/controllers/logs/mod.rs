@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::{
     app::App,
-    controllers::filters::{Listing, Source, Suggest, Suggestions},
+    controllers::filters::suggestions,
     db::telemetry::{self, params_from_iter},
     error::Result,
     middleware::{
@@ -19,10 +19,12 @@ use crate::{
         extract::Body,
     },
     models::{
+        filter::{Listing, Suggest, Suggestions},
         page::{Page, Paginated},
         project::Project,
     },
     monitoring,
+    repositories::telemetry::suggestions::Source,
     time::display_date,
 };
 pub use charts::{Histogram, HistogramRequest};
@@ -151,7 +153,7 @@ impl ListRequest {
         args: Vec<String>,
     ) -> Result<Suggestions> {
         let source = Source {
-            from: &format!("FROM log_records WHERE {sql}"),
+            from: format!("FROM log_records WHERE {sql}"),
             args,
             fields: &[
                 ("serviceName", "service_name"),
@@ -166,7 +168,7 @@ impl ListRequest {
             ],
         };
         let range = (self.selection.from_date, self.selection.to_date);
-        suggest.read(app, range, source)
+        suggestions(app, suggest, range, source)
     }
 
     /// The page of the records that pass the test `sql`, and how many do in all.

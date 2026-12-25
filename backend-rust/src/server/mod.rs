@@ -29,7 +29,9 @@ use crate::{
     app::App,
     backfill, client_metrics,
     config::dotenv,
-    controllers, ext, ingest,
+    controllers::{self, public_status},
+    ext, ingest,
+    memory::Shared,
     middleware::{admission::Admission, origin, proxies::Proxies},
     monitoring, moveover, notifications, recordings, retention, sdk,
     services::{mcp, sso::provider, token_usage},
@@ -165,6 +167,7 @@ async fn serve(
         rotations: Default::default(),
         registered: Default::default(),
         known: Default::default(),
+        status_pages: Shared::new(public_status::HOLDS),
     });
     token_usage::start_touches(&app);
     let prepared = app.clone();

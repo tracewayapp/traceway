@@ -1,9 +1,9 @@
 //! The status page as everybody sees it. What went wrong inside stays out of it.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
-    Json, Router,
+    Router,
     extract::{Path, State},
     http::header,
     response::IntoResponse,
@@ -16,7 +16,7 @@ use super::status_pages::image_type;
 use crate::{
     Connection,
     app::App,
-    error::{Error, Result, err},
+    error::{Error, Result, err, internal},
     middleware::endpoint::public,
     models::{
         check_incident::Entry,
@@ -172,10 +172,29 @@ impl Monitor {
     }
 }
 
-fn show(State(app): State<Arc<App>>, Path(slug): Path<String>) -> Result<Json<PublicPage>> {
+/// How long an outage can go unseen here, against what the visitors of one would cost.
+pub const HOLDS: Duration = Duration::from_secs(30);
+
+/// To be called once a change to these pages, or to what they show, is committed.
+pub fn changed<'a>(app: &App, pages: impl IntoIterator<Item = &'a StatusPage>) {
+    for page in pages {
+        app.status_pages.forget(&page.slug);
+    }
+}
+
+fn show(State(app): State<Arc<App>>, Path(slug): Path<String>) -> Result<impl IntoResponse> {
+    let slug = slug.to_lowercase();
+    let page = app.status_pages.get(&slug, || {
+        let page = build(&app, &slug)?;
+        Ok(serde_json::to_vec(&page).map_err(internal)?.into())
+    })?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], page))
+}
+
+fn build(app: &App, slug: &str) -> Result<PublicPage> {
     let now = Utc::now();
     let db = app.read()?;
-    let page = find(&db, &slug)?;
+    let page = find(&db, slug)?;
     let mut incidents =
         check_incidents::recent(&db, page.organization_id, now - TimeDelta::days(DAYS))?;
     incidents.retain(|entry| entry.is_on(&page));
@@ -188,14 +207,14 @@ fn show(State(app): State<Arc<App>>, Path(slug): Path<String>) -> Result<Json<Pu
     drop(db);
     let checks = checks
         .into_iter()
-        .map(|check| Monitor::read(&app, check, &incidents))
+        .map(|check| Monitor::read(app, check, &incidents))
         .collect::<Result<_>>()?;
-    Ok(Json(PublicPage {
+    Ok(PublicPage {
         has_logo: !page.logo_key.is_empty(),
         name: page.name,
         description: page.description,
         checks,
         past_incidents,
         generated_at: now,
-    }))
+    })
 }

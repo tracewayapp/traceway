@@ -2,6 +2,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 import re
 import sqlite3
+import time
 import unittest
 import uuid
 from server import AT, REGISTRATION, fresh, iso, PAGE
@@ -456,6 +457,47 @@ class Status(unittest.TestCase):
         self.assertEqual(c.call("GET","status/shop",token="")["pastIncidents"],[])
         request(url,method="DELETE")
         c.call("GET","status/shop",token="",status=404)
+
+    def test_visitors_share_a_page(self):
+        """An outage brings many of them, so the page is built once in 30 seconds, and after every change."""
+        c = self.enterContext(fresh())
+        root = f'organizations/{c.register()["organizations"][0]["id"]}/'
+        check = dict(name="Shop", checkType="http", intervalSeconds=3600, timeoutSeconds=3, enabled=False,
+                     failureThreshold=2, config=dict(url="https://example.invalid"))
+        check = c.call("POST", "synthetics/checks", check, scoped=True, status=201)["id"]
+        page = c.call("POST", root+"status-pages", dict(name="Shop", slug="shop", isPublic=True, checkIds=[check]), status=201)
+        path = f'{root}status-pages/{page["id"]}'
+        data = {key: page[key] for key in ("name", "slug", "isPublic", "checkIds")}
+        def read(slug="shop", **kw):
+            time.sleep(.002)
+            return c.call("GET", "status/"+slug, token="", **kw)
+        first = read()
+        self.assertEqual([read(), read("SHOP")], [first]*2)
+        self.assertEqual(c.last_headers["Content-Type"], "application/json")
+        incident = c.call("POST", path+"/incidents", dict(title="Down", message="Looking"), status=201)["id"]
+        incident = f"{root}incidents/{incident}"
+        self.assertEqual(read()["pastIncidents"][0]["title"], "Down")
+        c.call("PUT", incident, dict(title="Slow"))
+        self.assertEqual(read()["pastIncidents"][0]["title"], "Slow")
+        update = c.call("POST", incident+"/updates", dict(status="resolved", message="Fixed"), status=201)["id"]
+        self.assertEqual(len(read()["pastIncidents"][0]["updates"]), 2)
+        c.call("DELETE", f"{incident}/updates/{update}")
+        self.assertEqual(len(read()["pastIncidents"][0]["updates"]), 1)
+        c.call("DELETE", incident)
+        self.assertEqual(read()["pastIncidents"], [])
+        self.assertFalse(read()["hasLogo"])
+        c.call("POST", path+"/logo", b"\x89PNG\r\n\x1a\n"+bytes(256))
+        self.assertTrue(read()["hasLogo"])
+        read("store", status=404)
+        c.call("PUT", path, dict(data, slug="store"))
+        read(status=404)
+        self.assertEqual(read("store")["name"], "Shop")
+        c.call("PUT", path, dict(data, slug="store", isPublic=False))
+        read("store", status=404)
+        c.call("PUT", path, dict(data, slug="store"))
+        read("store")
+        c.call("DELETE", path)
+        read("store", status=404)
 
 
 if __name__ == "__main__":

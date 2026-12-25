@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashMap,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -70,10 +70,115 @@ impl<T: Clone> Memory<T> {
     }
 }
 
+type Slot<T> = Arc<Mutex<Option<(Instant, T)>>>;
+
+/// Answers that take long to find and that many ask for at once. One of them finds an answer while the
+/// others wait for it, and it holds for a while.
+pub struct Shared<T> {
+    holds: Duration,
+    known: Mutex<HashMap<String, Slot<T>>>,
+}
+
+impl<T: Clone> Shared<T> {
+    pub fn new(holds: Duration) -> Self {
+        Self {
+            holds,
+            known: Mutex::default(),
+        }
+    }
+
+    /// Only what was found is kept, so that asking for what does not exist takes no memory.
+    pub fn get(&self, key: &str, find: impl FnOnce() -> Result<T>) -> Result<T> {
+        let slot = self.slot(key);
+        let mut answer = slot.guard();
+        if let Some((_, value)) = answer.as_ref().filter(|(at, _)| self.is_fresh(*at)) {
+            return Ok(value.clone());
+        }
+        let at = Instant::now();
+        let found = find();
+        match &found {
+            Ok(value) => *answer = Some((at, value.clone())),
+            Err(_) => self.leave(key, &slot),
+        }
+        found
+    }
+
+    /// Whoever is finding the answer right now may have read what it was before, and keeps it to itself.
+    pub fn forget(&self, key: &str) {
+        self.known.guard().remove(key);
+    }
+
+    fn slot(&self, key: &str) -> Slot<T> {
+        let mut known = self.known.guard();
+        if !known.contains_key(key) {
+            known.retain(|_, slot| {
+                let Ok(answer) = slot.try_lock() else {
+                    return true;
+                };
+                answer.as_ref().is_some_and(|(at, _)| self.is_fresh(*at))
+            });
+        }
+        known.entry(key.to_owned()).or_default().clone()
+    }
+
+    fn leave(&self, key: &str, slot: &Slot<T>) {
+        let mut known = self.known.guard();
+        if known.get(key).is_some_and(|kept| Arc::ptr_eq(kept, slot)) {
+            known.remove(key);
+        }
+    }
+
+    fn is_fresh(&self, at: Instant) -> bool {
+        at.elapsed() < self.holds
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::error::err;
+    use std::{sync::atomic::*, thread};
+
+    #[test]
+    fn one_caller_finds_what_many_ask_for() {
+        let pages = Shared::new(Duration::from_millis(400));
+        let finds = AtomicUsize::new(0);
+        let find = || {
+            thread::sleep(Duration::from_millis(50));
+            Ok(finds.fetch_add(1, Ordering::SeqCst))
+        };
+        thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| assert_eq!(pages.get("shop", find).unwrap(), 0));
+            }
+        });
+        pages.forget("shop");
+        assert_eq!(pages.get("shop", find).unwrap(), 1);
+        thread::sleep(Duration::from_millis(400));
+        assert_eq!(pages.get("shop", find).unwrap(), 2);
+    }
+
+    #[test]
+    fn an_answer_from_before_a_change_is_not_kept() {
+        let pages = Shared::new(Duration::from_secs(60));
+        let before = pages.get("shop", || {
+            pages.forget("shop");
+            Ok("before")
+        });
+        assert_eq!(before.unwrap(), "before");
+        assert_eq!(pages.get("shop", || Ok("after")).unwrap(), "after");
+    }
+
+    #[test]
+    fn what_does_not_exist_or_is_old_takes_no_memory() {
+        let pages = Shared::<()>::new(Duration::from_millis(1));
+        assert!(pages.get("none", || Err(err(404, ""))).is_err());
+        assert!(pages.known.guard().is_empty());
+        pages.get("old", || Ok(())).unwrap();
+        thread::sleep(Duration::from_millis(5));
+        pages.get("new", || Ok(())).unwrap();
+        assert_eq!(pages.known.guard().len(), 1);
+    }
 
     #[test]
     fn the_last_answer_stands_in_for_a_failed_read_only() {

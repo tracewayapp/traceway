@@ -12,9 +12,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::status_pages;
+use super::{public_status, status_pages};
 use crate::{
-    Connection,
+    Connection, Transaction,
     app::App,
     error::{Result, err, validation},
     middleware::{
@@ -28,6 +28,7 @@ use crate::{
         page::{Page, Paginated},
     },
     repositories::transactional::{
+        self,
         check_incidents::{self, Of},
         incident_updates,
     },
@@ -185,6 +186,14 @@ struct Record {
     message: String,
 }
 
+/// Commits a change that the public status pages of the organization show at once.
+fn commit(app: &App, tx: Transaction<'_>, org: i64) -> Result<()> {
+    let pages = transactional::status_pages::list(&tx, org)?;
+    tx.commit()?;
+    public_status::changed(app, &pages);
+    Ok(())
+}
+
 /// Records an outage that no monitor saw.
 fn record(
     State(app): State<Arc<App>>,
@@ -213,7 +222,7 @@ fn record(
     };
     incident_updates::insert(&tx, id, user.id, (status, message), &stamp(at))?;
     let incident = find(&tx, org, id)?;
-    tx.commit()?;
+    commit(&app, tx, org)?;
     Ok((StatusCode::CREATED, Json(incident)))
 }
 
@@ -261,7 +270,7 @@ fn update(
         }
     }
     let incident = find(&tx, org, id)?;
-    tx.commit()?;
+    commit(&app, tx, org)?;
     Ok(Json(incident))
 }
 
@@ -274,7 +283,7 @@ fn remove(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Res
         ));
     }
     check_incidents::delete(&tx, id)?;
-    tx.commit()?;
+    commit(&app, tx, org)?;
     Ok(Json(json!({"deleted": true})))
 }
 
@@ -315,7 +324,7 @@ fn post_update(
         check_incidents::resolve(&tx, id, &at)?;
     }
     let update = incident_updates::insert(&tx, id, user.id, (status, message), &at)?;
-    tx.commit()?;
+    commit(&app, tx, org)?;
     Ok((StatusCode::CREATED, Json(update)))
 }
 
@@ -329,6 +338,6 @@ fn remove_update(
     if !incident_updates::delete(&tx, incident, id)? {
         return Err(err(404, "Incident update not found"));
     }
-    tx.commit()?;
+    commit(&app, tx, org)?;
     Ok(Json(json!({"deleted": true})))
 }

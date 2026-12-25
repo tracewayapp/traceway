@@ -45,7 +45,11 @@ mod time;
 mod unwind;
 
 #[cfg(feature = "pgch")]
+pub(crate) use db::remote::Transaction;
+#[cfg(feature = "pgch")]
 pub use db::remote::{Connection, Row};
+#[cfg(not(feature = "pgch"))]
+pub(crate) use rusqlite::Transaction;
 #[cfg(not(feature = "pgch"))]
 pub use rusqlite::{Connection, Row};
 

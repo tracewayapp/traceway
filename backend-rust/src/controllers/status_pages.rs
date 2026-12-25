@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
 
+use super::public_status;
 use crate::{
     Connection,
     app::App,
@@ -241,13 +242,17 @@ fn update(
     status_pages::update(&tx, id, &input.settings(), &next_revision(&old)?)?;
     let page = find(&tx, org, id)?;
     tx.commit()?;
+    public_status::changed(&app, [&old, &page]);
     Ok(Json(page))
 }
 
 fn delete(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Result<Json<Value>> {
-    if !status_pages::delete(&*app.db()?, org, id)? {
-        return Err(err(404, "Status page not found"));
-    }
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let page = lock(&tx, org, id)?;
+    status_pages::delete(&tx, org, id)?;
+    tx.commit()?;
+    public_status::changed(&app, [&page]);
     Ok(Json(json!({"deleted": true})))
 }
 
@@ -283,5 +288,6 @@ fn upload_logo(
     status_pages::set_logo(&tx, id, &key, &next_revision(&old)?)?;
     let page = find(&tx, org, id)?;
     tx.commit()?;
+    public_status::changed(&app, [&page]);
     Ok(Json(page))
 }

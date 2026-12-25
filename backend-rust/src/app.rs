@@ -5,6 +5,7 @@ use std::{
     time::Instant,
 };
 
+use axum::body::Bytes;
 use serde_json::Value;
 use tokio::sync::RwLock;
 
@@ -16,7 +17,7 @@ use crate::{
     error::Result,
     histograms,
     ingest::{self, native},
-    memory::Memory,
+    memory::{Memory, Shared},
     middleware::{admission::Admission, limits::Limits, proxies::Proxies},
     models::project::TokenProject,
     monitoring::{self, health::Health},
@@ -83,6 +84,8 @@ pub struct App {
     pub rotations: Rotations,
     pub registered: ingest::Registry,
     pub known: Known,
+    /// The public status pages as JSON, by their addresses.
+    pub status_pages: Shared<Bytes>,
 }
 
 /// The project settings ingest reads (see `Memory`).

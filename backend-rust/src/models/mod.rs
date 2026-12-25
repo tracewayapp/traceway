@@ -30,6 +30,7 @@ pub mod organization;
 pub mod outbox;
 pub mod page;
 pub mod post_mortem;
+pub mod profile;
 pub mod project;
 pub mod run;
 pub mod run_group;

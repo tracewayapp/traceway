@@ -9,10 +9,10 @@ use opentelemetry_proto::tonic::{
 use prost::Message;
 
 use super::batch::{Batch, MAX_EXPANDED};
-use crate::controllers::profiles::Labels;
 use crate::{
     error::Result,
     ingest::{otlp, schema::PROFILES_REQUEST},
+    models::profile::Labels,
 };
 
 #[derive(Message)]

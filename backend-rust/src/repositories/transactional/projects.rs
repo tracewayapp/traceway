@@ -406,3 +406,12 @@ pub fn flagged_languages_and_terms(db: &Connection, id: &str) -> Result<(Value, 
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
 }
+
+/// The name of a project, and the labels its profiles keep besides those that all do.
+pub fn profile_labels(db: &Connection, id: &str) -> Result<(String, Value)> {
+    db.query_row(
+        "SELECT name,profile_label_allowlist FROM projects WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}

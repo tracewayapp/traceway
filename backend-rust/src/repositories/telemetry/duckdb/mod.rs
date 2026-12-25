@@ -2,6 +2,7 @@
 
 pub mod ai_conversations;
 pub mod attributes;
+pub mod charts;
 pub mod grouped;
 pub mod issues;
 pub mod metric_exemplars;

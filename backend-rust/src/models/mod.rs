@@ -3,6 +3,7 @@
 pub mod agent_write;
 pub mod ai_trace;
 pub mod attribute_filter;
+pub mod chart;
 pub mod check_incident;
 pub mod check_result;
 pub mod check_run;

@@ -2,10 +2,11 @@ package com.tracewayapp.traceway.db;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
@@ -27,10 +28,11 @@ public final class ResourceFiles {
         }
     }
 
-    /** The bytes of a classpath resource, or null when it does not exist. */
-    public static byte[] read(String path) {
-        try (InputStream in = ResourceFiles.class.getClassLoader().getResourceAsStream(path)) {
-            return in == null ? null : in.readAllBytes();
+    /** The bytes of a classpath resource; null when there is none, or a directory, which a class loader reads as an empty file. */
+    public static byte @Nullable [] read(String path) {
+        Resource resource = new ClassPathResource(path, ResourceFiles.class.getClassLoader());
+        try {
+            return resource.isReadable() ? resource.getContentAsByteArray() : null;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

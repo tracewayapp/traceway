@@ -117,7 +117,7 @@ export function FleetShowcaseClient({ slides, terminal }: { slides: ShowcaseSlid
 
       <div id="fleet-panel" role="tabpanel" aria-labelledby={`fleet-tab-${current.key}`}>
         <div
-          className={`relative ${current.image ? "aspect-[16/10]" : "md:aspect-[16/10]"}`}
+          className={`relative ${current.image ? "aspect-[1440/944]" : "md:aspect-[1440/944]"}`}
           style={{ background: "#05070c" }}
         >
           {slides.map((s, i) =>

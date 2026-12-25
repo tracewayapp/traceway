@@ -26,7 +26,7 @@ export const WINDOW_SCHEDULE: Shot = {
   src: "/images/on-call/on-call-schedule-week.webp",
   alt: "On-Call schedules in the Shoply API project: the Shoply Primary On-Call week with its Daytime and Overnight layers and the Schedule row they produce",
   width: 2880,
-  height: 1800,
+  height: 1888,
 };
 
 const PAGE = { src: "/images/on-call/on-call-page-detail.webp", width: 2880, height: 1800 };
@@ -39,7 +39,7 @@ export const SCHEDULE_PART: CropSpec = {
   alt: "Shoply Primary On-Call from Monday to Thursday: the Daytime and Overnight layers and the Schedule row that stacking them produces",
   x: 546,
   y: 562,
-  w: 1440,
+  w: 1420,
   h: 620,
 };
 
@@ -47,9 +47,9 @@ export const CHAIN: CropSpec = {
   ...PAGE,
   alt: "A page's escalation chain: Shoply Primary On-Call, Shoply Secondary On-Call after five minutes, Maya Torres after ten more, repeated twice",
   x: 1790,
-  y: 700,
+  y: 684,
   w: 1050,
-  h: 320,
+  h: 336,
 };
 
 export const SHEET: CropSpec = {
@@ -69,7 +69,7 @@ export const NOTIFICATION_RULES: CropSpec = {
   x: 528,
   y: 200,
   w: 1040,
-  h: 680,
+  h: 728,
 };
 
 export const CONTACT_NOTE: CropSpec = {
@@ -337,7 +337,7 @@ export function Collage({
       </div>
       {strip ? (
         // A wide strip only reads at desktop width; under md the two partials carry the point.
-        <div className="relative z-20 mt-5 hidden md:mx-auto md:-mt-8 md:block md:w-[88%]">
+        <div className="relative z-20 mt-5 hidden md:mx-auto md:-mt-4 md:block md:w-[88%]">
           <Crop c={strip} frame="light" />
         </div>
       ) : null}

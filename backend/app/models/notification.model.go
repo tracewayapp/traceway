@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -101,6 +102,12 @@ type NotificationRuleCooldown struct {
 	RuleId      int       `lit:"rule_id"`
 	TokenKey    string    `lit:"token_key"`
 	LastFiredAt time.Time `lit:"last_fired_at"`
+}
+
+// CooldownDuration converts a rule's cooldown setting, which has no upper limit,
+// without overflowing into a negative duration.
+func CooldownDuration(minutes int) time.Duration {
+	return time.Duration(min(int64(minutes), math.MaxInt64/int64(time.Minute))) * time.Minute
 }
 
 func CoolingDown(lastFiredAt *time.Time, cooldown time.Duration, now time.Time) bool {

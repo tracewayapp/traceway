@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/dbtest"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
@@ -40,6 +39,17 @@ func setupPostgresRule(t *testing.T, channelType string, cooldownMinutes int) (*
 		return &models.NotificationRuleWithChannel{Id: id, ProjectId: project.Id, ChannelId: channelId, Name: "Errors", RuleType: "error_rate_threshold", CooldownMinutes: cooldownMinutes, ChannelType: channelType}, err
 	})
 	return rule, organizationId
+}
+
+func seedCooldownsFromHistory(t *testing.T) {
+	t.Helper()
+	seed, err := os.ReadFile("../migrations/pg/0190_seed_notification_rule_cooldowns.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(string(seed)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func dispatchAtOnce(rule *models.NotificationRuleWithChannel, instances int, token string) (sent int) {
@@ -91,33 +101,17 @@ func TestOneOfManyInstancesAlertsPostgres(t *testing.T) {
 	}
 
 	exec("DELETE FROM notification_rule_cooldowns")
-	seed, err := os.ReadFile("../migrations/pg/0190_seed_notification_rule_cooldowns.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(string(seed))
+	seedCooldownsFromHistory(t)
 	if sent := dispatchAtOnce(rule, 8, ""); sent != 0 {
 		t.Fatal("a rule that alerted before the upgrade must still be cooling down after it")
 	}
 }
 
-// A page references its rule, so its insert waits for a rule edit, which in turn
-// deletes the cooldown the alert claimed. Only a common lock order keeps the two
-// from deadlocking.
-func TestDispatchDoesNotDeadlockWithARuleEditPostgres(t *testing.T) {
-	rule, organizationId := setupPostgresRule(t, "escalation", 15)
-	stubRulePager(t, func(tx *sql.Tx, rule *models.NotificationRuleWithChannel, msg Message) (bool, error) {
-		now := time.Now().UTC()
-		_, err := transactional.PageRepository.Create(tx, &models.Page{
-			OrganizationId: organizationId, ProjectId: rule.ProjectId, RuleId: &rule.Id, PolicySnapshot: models.JSONText("{}"), Subject: msg.Subject,
-			Status: models.PageStatusOpen, DedupKey: uuid.NewString(), LastEventAt: now, CreatedAt: now, UpdatedAt: now,
-		})
-		return err == nil, err
-	})
-
-	inTx(t, func(tx *sql.Tx) (*models.NotificationRuleCooldown, error) {
-		return transactional.NotificationRuleCooldownRepository.Claim(tx, rule.Id, "", 0, time.Now().Add(-time.Hour))
-	})
+// An edit resets the cooldown. An alert that is under way must neither claim it
+// in between nor claim it again afterwards.
+func TestAlertWaitsForARuleEditPostgres(t *testing.T) {
+	setupPostgresRule(t, "slack", 15)
+	rule := inTx(t, transactional.NotificationRuleRepository.FindEnabledPolledRules)[0]
 	claimed := make(chan struct{})
 	signal := func(*sql.Tx) (bool, error) {
 		close(claimed)
@@ -125,22 +119,61 @@ func TestDispatchDoesNotDeadlockWithARuleEditPostgres(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	sent := false
-	_, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
+	inTx(t, func(tx *sql.Tx) (struct{}, error) {
 		if _, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id); err != nil {
 			return struct{}{}, err
 		}
 		wg.Go(func() {
-			sent = dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, claimCooldown(rule, ""), signal)
+			sent = dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, unchangedRule(rule), claimCooldown(rule, ""), signal)
 		})
 		select {
 		case <-claimed:
 			t.Error("the alert claimed its cooldown while the rule was being edited")
 		case <-time.After(300 * time.Millisecond):
 		}
-		return struct{}{}, transactional.NotificationRuleCooldownRepository.DeleteByRule(tx, rule.Id)
+		return struct{}{}, transactional.NotificationRuleRepository.UpdateEnabled(tx, rule.Id, true)
 	})
 	wg.Wait()
-	if !sent || err != nil {
-		t.Fatalf("sent = %v, edit error: %v", sent, err)
+	if sent {
+		t.Error("an alert about the condition before the edit was sent after it")
+	}
+	if inTx(t, func(tx *sql.Tx) (*time.Time, error) {
+		return transactional.NotificationRuleCooldownRepository.LastFired(tx, rule.Id)
+	}) != nil {
+		t.Error("the edited rule starts in a cooldown")
+	}
+	rule = inTx(t, transactional.NotificationRuleRepository.FindEnabledPolledRules)[0]
+	if !dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, unchangedRule(rule), claimCooldown(rule, "")) {
+		t.Error("the next poll should send")
+	}
+}
+
+// PostgreSQL refuses a NUL and invalid UTF-8 in text, which client-supplied
+// endpoint names can hold.
+func TestUnstorableNameDoesNotBlockTheOtherMessagesPostgres(t *testing.T) {
+	rule, organizationId := setupPostgresRule(t, "escalation", 15)
+	stubRulePager(t, func(tx *sql.Tx, rule *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+		now := time.Now().UTC()
+		_, err := transactional.PageRepository.Create(tx, &models.Page{
+			OrganizationId: organizationId, ProjectId: rule.ProjectId, RuleId: &rule.Id, PolicySnapshot: models.JSONText("{}"),
+			Subject: msg.Subject, Body: msg.Body, URL: msg.URL, DedupKey: models.RulePageDedupKey(rule.Id, msg.DedupToken),
+			Status: models.PageStatusOpen, LastEventAt: now, CreatedAt: now, UpdatedAt: now,
+		})
+		return err == nil, err
+	})
+	var messages []Message
+	for _, endpoint := range []string{"GET /a", "GET /\x00b", "GET /\xffc"} {
+		messages = append(messages, buildImpactScoreHighMessage(endpoint, 0.6, "errors", "api"))
+	}
+	if !dispatch(context.Background(), rule, messages, claimCooldown(rule, "")) {
+		t.Fatal("the alert was not sent")
+	}
+
+	if _, err := db.DB.Exec("DELETE FROM notification_rule_cooldowns"); err != nil {
+		t.Fatal(err)
+	}
+	seedCooldownsFromHistory(t)
+	if sent := dispatchAtOnce(rule, 1, ""); sent != 0 {
+		t.Fatal("a rule that paged before the upgrade must still be cooling down after it")
 	}
 }

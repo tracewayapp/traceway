@@ -52,16 +52,24 @@ var (
 	impactCache   = make(map[string]cachedImpact)
 )
 
-func getImpactEndpoints(ctx context.Context, projectId uuid.UUID, minRequests int) ([]impactEndpointData, error) {
+// maxClockDifference is how far the clocks of two instances may be apart.
+const maxClockDifference = 10 * time.Second
+
+// getImpactEndpoints reuses a scan the other impact rules of the project made,
+// unless it is older than after. A rule passes the time of its stored state:
+// comparing that to a scan from before another instance stored it would take
+// the crossing that instance just reported back out, and report it again later.
+func getImpactEndpoints(ctx context.Context, projectId uuid.UUID, minRequests int, after time.Time) ([]impactEndpointData, error) {
 	key := fmt.Sprintf("%s:%d", projectId.String(), minRequests)
 
 	impactCacheMu.Lock()
 	cached, ok := impactCache[key]
 	impactCacheMu.Unlock()
-	if ok && time.Since(cached.computedAt) < 30*time.Second {
+	if ok && time.Since(cached.computedAt) < 30*time.Second && cached.computedAt.After(after) {
 		return cached.endpoints, nil
 	}
 
+	computedAt := time.Now()
 	endpoints, err := computeImpactEndpoints(ctx, projectId, minRequests)
 	if err != nil {
 		return nil, err
@@ -73,7 +81,7 @@ func getImpactEndpoints(ctx context.Context, projectId uuid.UUID, minRequests in
 			delete(impactCache, k)
 		}
 	}
-	impactCache[key] = cachedImpact{endpoints: endpoints, computedAt: time.Now()}
+	impactCache[key] = cachedImpact{endpoints: endpoints, computedAt: computedAt}
 	impactCacheMu.Unlock()
 
 	return endpoints, nil
@@ -88,14 +96,14 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 		cfg.MinRequests = 50
 	}
 
-	previous, err := loadRuleDetail(ctx, rule.Id)
+	state, err := loadRuleState(ctx, rule.Id)
 	if err != nil {
 		return nil, err
 	}
 	var known impactLevel
-	hasBaseline := json.Unmarshal([]byte(previous), &known) == nil
+	hasBaseline := json.Unmarshal([]byte(state.Detail), &known) == nil
 
-	endpoints, err := getImpactEndpoints(ctx, projectId, cfg.MinRequests)
+	endpoints, err := getImpactEndpoints(ctx, projectId, cfg.MinRequests, state.UpdatedAt.Add(maxClockDifference))
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +120,7 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 		return nil, err
 	}
 	next := string(encoded)
-	advance := swapRuleDetail(rule.Id, previous, next)
+	advance := swapRuleDetail(rule.Id, state.Detail, next)
 
 	var crossed []string
 	if hasBaseline {
@@ -123,7 +131,7 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 		}
 	}
 	if len(crossed) == 0 {
-		if next != previous {
+		if next != state.Detail {
 			_, err = db.ExecuteTransactionContext(ctx, advance)
 		}
 		return &EvalResult{Fired: false}, err

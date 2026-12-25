@@ -10,19 +10,19 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
-// loadRuleDetail returns what a rule remembers between evaluations, exactly as
-// stored, or "" when it remembers nothing yet.
-func loadRuleDetail(ctx context.Context, ruleId int) (string, error) {
+// loadRuleState returns what a rule remembers between evaluations. Its Detail is
+// "" when it remembers nothing yet.
+func loadRuleState(ctx context.Context, ruleId int) (models.NotificationRuleState, error) {
 	state, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationRuleState, error) {
 		return transactional.NotificationRuleStateRepository.Find(tx, ruleId)
 	})
 	if err != nil || state == nil {
-		return "", err
+		return models.NotificationRuleState{}, err
 	}
-	return state.Detail, nil
+	return *state, nil
 }
 
-// swapRuleDetail replaces what loadRuleDetail returned, unless another instance
+// swapRuleDetail replaces the Detail loadRuleState returned, unless another instance
 // did first. As a guard it commits with the alert that reports the change, so a
 // change whose alert was not sent is found again by the next evaluation.
 func swapRuleDetail(ruleId int, previous, next string) dispatchGuard {

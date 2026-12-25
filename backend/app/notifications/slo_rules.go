@@ -187,7 +187,7 @@ func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met
 	firing := state != nil && state.Firing
 	switch {
 	case !firing && met:
-		if models.CoolingDown(lastFired, time.Duration(rule.CooldownMinutes)*time.Minute, now) {
+		if models.CoolingDown(lastFired, models.CooldownDuration(rule.CooldownMinutes), now) {
 			return false, false, nil
 		}
 		fire = true

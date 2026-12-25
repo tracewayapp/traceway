@@ -43,7 +43,7 @@ var (
 // when the rule cools down per error, trace name or conversation; it is empty
 // when the whole rule does.
 func claimCooldown(rule *models.NotificationRuleWithChannel, dedupKey string) dispatchGuard {
-	cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
+	cooldown := models.CooldownDuration(rule.CooldownMinutes)
 	return func(tx *sql.Tx) (bool, error) {
 		running, err := transactional.NotificationRuleCooldownRepository.Claim(tx, rule.Id, dedupKey, cooldown, time.Now().UTC())
 		if running != nil && dedupKey != "" {
@@ -54,6 +54,17 @@ func claimCooldown(rule *models.NotificationRuleWithChannel, dedupKey string) di
 	}
 }
 
+// unchangedRule holds an alert back when its rule was edited, snoozed or toggled
+// since it was loaded. Sent anyway, it would describe a condition the rule no
+// longer has and start the cooldown the edit just reset. Only for polled rules:
+// the next poll evaluates them again, while an upload is evaluated once.
+func unchangedRule(rule *models.NotificationRuleWithChannel) dispatchGuard {
+	return func(tx *sql.Tx) (bool, error) {
+		current, err := transactional.NotificationRuleRepository.FindById(tx, rule.Id)
+		return current != nil && current.UpdatedAt.Equal(rule.UpdatedAt), err
+	}
+}
+
 // dispatch durably commits the messages of one alert, all or none: escalation
 // rules open a page, everything else lands in the outbox for the drain worker
 // to deliver with retries. It performs no network I/O. Returns true only when
@@ -61,8 +72,8 @@ func claimCooldown(rule *models.NotificationRuleWithChannel, dedupKey string) di
 // not a failure and leaves no trace.
 //
 // The rule's row is locked before anything else. That serializes the instances
-// alerting on one rule, and it is the order a rule edit locks in too: a page
-// references its rule, so claiming first could deadlock with an edit.
+// alerting on one rule, and keeps an edit from landing between a guard's answer
+// and the commit. Whoever locks a rule's page as well must take the rule first.
 func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, messages []Message, guards ...dispatchGuard) bool {
 	prepared := make([]Message, len(messages))
 	for i, msg := range messages {
@@ -129,6 +140,12 @@ func dispatchEvent(ctx context.Context, rule *models.NotificationRuleWithChannel
 }
 
 func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) Message {
+	// Endpoints and trace names come from clients. PostgreSQL refuses a NUL or
+	// invalid UTF-8, and that would fail the other messages of the alert too.
+	msg.Subject = sanitizeForDB(msg.Subject)
+	msg.Body = sanitizeForDB(msg.Body)
+	msg.URL = sanitizeForDB(msg.URL)
+	msg.DedupToken = sanitizeForDB(msg.DedupToken)
 	msg.RuleType = rule.RuleType
 	msg.RuleName = rule.Name
 	// The rule's severity grades the alert, not the notice that closes it.

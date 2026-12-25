@@ -56,24 +56,52 @@ func (r *notificationRuleCooldownRepository) DeleteByRule(tx *sql.Tx, ruleId int
 	return lit.DeleteNamed(db.Driver, tx, "DELETE FROM notification_rule_cooldowns WHERE rule_id = :rule_id", lit.P{"rule_id": ruleId})
 }
 
-// PruneTokens deletes the per-token cooldowns no rule can still be waiting on.
-// There is one per error, trace name or conversation that ever alerted; a
-// rule-wide cooldown is one row per rule and stays.
+// PruneTokens deletes the per-token cooldowns that are over, which is one per
+// error, trace name or conversation that ever alerted. A rule-wide cooldown is
+// one row per rule and stays.
 func (r *notificationRuleCooldownRepository) PruneTokens(tx *sql.Tx, now time.Time) (int64, error) {
-	var longestMinutes int64
-	if err := tx.QueryRow("SELECT COALESCE(MAX(cooldown_minutes), 0) FROM notification_rules").Scan(&longestMinutes); err != nil {
-		return 0, err
-	}
-	keep := max(time.Duration(longestMinutes)*time.Minute, minCooldownTokenAge)
-	query, args, err := lit.ParseNamedQuery(db.Driver, "DELETE FROM notification_rule_cooldowns WHERE token_key <> '' AND last_fired_at < :before", lit.P{"before": now.Add(-keep).UTC()})
+	settings, err := tokenCooldownSettings(tx)
 	if err != nil {
 		return 0, err
 	}
-	result, err := tx.Exec(query, args...)
-	if err != nil {
-		return 0, err
+	var pruned int64
+	for _, minutes := range settings {
+		keep := max(models.CooldownDuration(minutes), minCooldownTokenAge)
+		query, args, err := lit.ParseNamedQuery(db.Driver, "DELETE FROM notification_rule_cooldowns WHERE token_key <> '' AND last_fired_at < :before AND rule_id IN (SELECT id FROM notification_rules WHERE cooldown_minutes = :minutes)",
+			lit.P{"before": now.Add(-keep).UTC(), "minutes": minutes})
+		if err != nil {
+			return pruned, err
+		}
+		result, err := tx.Exec(query, args...)
+		if err != nil {
+			return pruned, err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return pruned, err
+		}
+		pruned += affected
 	}
-	return result.RowsAffected()
+	return pruned, nil
+}
+
+// tokenCooldownSettings returns the distinct cooldowns, in minutes, of the rules
+// that have per-token rows.
+func tokenCooldownSettings(tx *sql.Tx) ([]int, error) {
+	rows, err := tx.Query("SELECT DISTINCT r.cooldown_minutes FROM notification_rules r JOIN notification_rule_cooldowns d ON d.rule_id = r.id WHERE d.token_key <> ''")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var settings []int
+	for rows.Next() {
+		var minutes int
+		if err := rows.Scan(&minutes); err != nil {
+			return nil, err
+		}
+		settings = append(settings, minutes)
+	}
+	return settings, rows.Err()
 }
 
 // cooldownTokenKey hashes the token because conversation ids and trace names

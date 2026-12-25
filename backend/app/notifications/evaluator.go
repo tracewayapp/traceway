@@ -71,7 +71,7 @@ func evaluatePolledRules(ctx context.Context) {
 		}
 
 		perSeries := isPerSeriesRule(rule.RuleType, rule.Config)
-		cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
+		cooldown := models.CooldownDuration(rule.CooldownMinutes)
 		if !statefulRuleTypes[rule.RuleType] && !perSeries && models.CoolingDown(rule.LastFiredAt, cooldown, time.Now()) {
 			continue
 		}
@@ -113,7 +113,7 @@ func evaluatePolledRules(ctx context.Context) {
 			if len(messages) == 0 {
 				messages = []Message{result.Message}
 			}
-			var guards []dispatchGuard
+			guards := []dispatchGuard{unchangedRule(rule)}
 			if !perSeries {
 				guards = append(guards, claimCooldown(rule, ""))
 			}

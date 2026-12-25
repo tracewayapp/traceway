@@ -411,12 +411,12 @@ func unnotifiedReleaseFindings(ctx context.Context, ruleId int, release string, 
 	if len(findings) == 0 {
 		return nil, nil, nil
 	}
-	previous, err := loadRuleDetail(ctx, ruleId)
+	state, err := loadRuleState(ctx, ruleId)
 	if err != nil {
 		return nil, nil, err
 	}
 	var notified releaseNotified
-	if json.Unmarshal([]byte(previous), &notified) != nil || notified.Release != release {
+	if json.Unmarshal([]byte(state.Detail), &notified) != nil || notified.Release != release {
 		notified = releaseNotified{}
 	}
 	var fresh []releaseFinding
@@ -440,7 +440,7 @@ func unnotifiedReleaseFindings(ctx context.Context, ruleId int, release string, 
 	if err != nil {
 		return nil, nil, err
 	}
-	return fresh, swapRuleDetail(ruleId, previous, string(encoded)), nil
+	return fresh, swapRuleDetail(ruleId, state.Detail, string(encoded)), nil
 }
 
 func buildReleaseRegressionMessage(cfg releaseRegressionConfig, newest, previous, segment string, current, baseline float64, adjusted bool, projectName string) Message {

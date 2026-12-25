@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -161,6 +162,27 @@ func TestEscalationRuleOpensNoSecondPageDuringTheCooldown(t *testing.T) {
 	}
 }
 
+func TestPolledAlertIsHeldBackWhenItsRuleChangedMeanwhile(t *testing.T) {
+	fixture := setupDispatchDB(t)
+	stubPolledRule(t, fixture)
+	evaluate := polledEvaluators["error_rate_threshold"]
+	polledEvaluators["error_rate_threshold"] = func(ctx context.Context, rule *models.NotificationRule, projectId uuid.UUID) (*EvalResult, error) {
+		snoozedUntil := time.Now().Add(time.Hour)
+		inTx(t, func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, transactional.NotificationRuleRepository.UpdateSnoozedUntil(tx, rule.Id, &snoozedUntil)
+		})
+		return evaluate(ctx, rule, projectId)
+	}
+
+	evaluatePolledRules(context.Background())
+	if len(outboxRows(t)) != 0 {
+		t.Error("a rule snoozed during its evaluation still alerted")
+	}
+	if storedCooldown(t, fixture.Rule.Id) != nil {
+		t.Error("an alert that was held back started the cooldown")
+	}
+}
+
 func TestDisabledRuleIsNotDispatched(t *testing.T) {
 	fixture := setupDispatchDB(t)
 	inTx(t, func(tx *sql.Tx) (struct{}, error) {
@@ -243,13 +265,18 @@ func TestEventClaimAcceptsAnyClientToken(t *testing.T) {
 	}
 }
 
+// setImpact fixes what the next scan of the project finds.
 func setImpact(projectId uuid.UUID, endpoints ...string) {
+	setImpactScannedAt(projectId, time.Now().Add(time.Minute), endpoints...)
+}
+
+func setImpactScannedAt(projectId uuid.UUID, at time.Time, endpoints ...string) {
 	var data []impactEndpointData
 	for _, name := range endpoints {
 		data = append(data, impactEndpointData{endpoint: name, impact: 0.6, totalCount: 100, bad: 40})
 	}
 	impactCacheMu.Lock()
-	impactCache[fmt.Sprintf("%s:50", projectId)] = cachedImpact{endpoints: data, computedAt: time.Now()}
+	impactCache[fmt.Sprintf("%s:50", projectId)] = cachedImpact{endpoints: data, computedAt: at}
 	impactCacheMu.Unlock()
 }
 
@@ -289,6 +316,44 @@ func TestImpactRuleReportsEachCrossingOnceOverAllInstances(t *testing.T) {
 	setImpact(projectId, "GET /old", "GET /a")
 	evaluatePolledRules(ctx)
 	expect("coming back is a new crossing", 4)
+}
+
+// The impact rules of a project share a scan for up to 30 seconds, in which
+// another instance may have reported what the scan does not show yet.
+func TestImpactRuleDoesNotJudgeByAScanOlderThanItsState(t *testing.T) {
+	fixture := setupDispatchDB(t)
+	setRule(t, fixture, "impact_score_high", "{}")
+	projectId := fixture.Rule.ProjectId
+	ctx := context.Background()
+	fail := func(endpoint string) {
+		t.Helper()
+		for range 60 {
+			if _, err := db.TelemetryDB.Exec("INSERT INTO endpoints_v2 (id, project_id, endpoint, duration, recorded_at, status_code) VALUES (?, ?, ?, 1000000, ?, 500)",
+				uuid.NewString(), projectId.String(), endpoint, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	fail("GET /old")
+	evaluatePolledRules(ctx)
+	staleScan := time.Now()
+	fail("GET /b")
+	evaluatePolledRules(ctx)
+	if got := queuedSubjects(t); len(got) != 1 {
+		t.Fatalf("expected the crossing of GET /b, got %q", got)
+	}
+
+	// Another instance loaded its rules before that alert and still has the scan.
+	setImpactScannedAt(projectId, staleScan, "GET /old")
+	rule := &models.NotificationRule{Id: fixture.Rule.Id, ProjectId: projectId, Config: []byte("{}")}
+	if _, err := evaluateImpactScoreHigh(ctx, rule, projectId); err != nil {
+		t.Fatal(err)
+	}
+	ageCooldowns(t, 16*time.Minute)
+	evaluatePolledRules(ctx)
+	if got := queuedSubjects(t); len(got) != 1 {
+		t.Fatalf("one crossing was reported %d times: %q", len(got), got)
+	}
 }
 
 func TestImpactCrossingSurvivesALostClaim(t *testing.T) {
@@ -368,36 +433,62 @@ func TestUpgradeSeedsCooldownsFromTheOutbox(t *testing.T) {
 	}
 }
 
-func TestPruneTokensKeepsWhatARuleStillWaitsOn(t *testing.T) {
+func TestPruneTokensFollowsEachRulesOwnCooldown(t *testing.T) {
 	fixture := setupDispatchDB(t)
 	repo := transactional.NotificationRuleCooldownRepository
 	now := time.Now().UTC()
-	inTx(t, func(tx *sql.Tx) (struct{}, error) {
-		for token, age := range map[string]time.Duration{"": 90 * 24 * time.Hour, "recent": 20 * time.Hour, "old": 50 * time.Hour} {
-			if _, err := repo.Claim(tx, fixture.Rule.Id, token, 0, now.Add(-age)); err != nil {
-				return struct{}{}, err
+	addRule := func(cooldownMinutes int) int {
+		return inTx(t, func(tx *sql.Tx) (int, error) {
+			id, err := transactional.NotificationRuleRepository.Create(tx, &models.NotificationRule{
+				ProjectId: fixture.Rule.ProjectId, ChannelId: fixture.Channel.Id, Name: "r", RuleType: "new_error",
+				Config: []byte("{}"), Enabled: true, CooldownMinutes: cooldownMinutes, CreatedAt: now, UpdatedAt: now,
+			})
+			if err != nil {
+				return 0, err
 			}
+			for token, age := range map[string]time.Duration{"": 9000 * time.Hour, "20h": 20 * time.Hour, "50h": 50 * time.Hour, "100h": 100 * time.Hour} {
+				if _, err := repo.Claim(tx, id, token, 0, now.Add(-age)); err != nil {
+					return 0, err
+				}
+			}
+			return id, nil
+		})
+	}
+	left := func(ruleId int) (count int) {
+		t.Helper()
+		if err := db.DB.QueryRow("SELECT COUNT(*) FROM notification_rule_cooldowns WHERE rule_id = ? AND token_key <> ''", ruleId).Scan(&count); err != nil {
+			t.Fatal(err)
 		}
-		return struct{}{}, nil
-	})
-	prune := func() int64 {
-		return inTx(t, func(tx *sql.Tx) (int64, error) { return repo.PruneTokens(tx, now) })
+		return count
 	}
-	inTx(t, func(tx *sql.Tx) (struct{}, error) {
-		_, err := tx.Exec("UPDATE notification_rules SET cooldown_minutes = ?", 60*72)
-		return struct{}{}, err
-	})
-	if got := prune(); got != 0 {
-		t.Fatalf("a 72 hour cooldown still needs every row, pruned %d", got)
+	quarterHour, threeDays, never := addRule(15), addRule(72*60), addRule(math.MaxInt32)
+
+	if pruned := inTx(t, func(tx *sql.Tx) (int64, error) { return repo.PruneTokens(tx, now) }); pruned != 3 {
+		t.Errorf("pruned %d rows, want 3", pruned)
 	}
-	inTx(t, func(tx *sql.Tx) (struct{}, error) {
-		_, err := tx.Exec("UPDATE notification_rules SET cooldown_minutes = 15")
-		return struct{}{}, err
-	})
-	if got := prune(); got != 1 {
-		t.Fatalf("only the old token should go, pruned %d", got)
+	for _, tc := range []struct {
+		name         string
+		ruleId, want int
+	}{
+		{"a day is kept at least", quarterHour, 1},
+		{"72 hours", threeDays, 2},
+		{"a cooldown past what a duration holds", never, 3},
+	} {
+		if got := left(tc.ruleId); got != tc.want {
+			t.Errorf("%s: %d tokens left, want %d", tc.name, got, tc.want)
+		}
+		if storedCooldown(t, tc.ruleId) == nil {
+			t.Errorf("%s: the rule-wide cooldown must stay", tc.name)
+		}
 	}
-	if storedCooldown(t, fixture.Rule.Id) == nil {
-		t.Fatal("the rule-wide cooldown must stay")
+}
+
+func TestCooldownPastWhatADurationHoldsStillHolds(t *testing.T) {
+	fixture := setupDispatchDB(t)
+	fixture.Rule.CooldownMinutes = math.MaxInt32
+	for i, want := range []bool{true, false} {
+		if got := dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s"}}, claimCooldown(fixture.Rule, "")); got != want {
+			t.Errorf("alert %d: sent = %v, want %v", i, got, want)
+		}
 	}
 }

@@ -19,10 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
-    controllers::{
-        ai,
-        filters::{Listing, Source, Suggest},
-    },
+    controllers::filters::{Listing, Source, Suggest},
     db::telemetry::{self, params_from_iter},
     error::{Result, err, validation},
     middleware::{
@@ -30,6 +27,7 @@ use crate::{
         extract::{Body, Query, Raw, json},
     },
     models::{
+        ai_trace::Call,
         attribute_filter::AttributeFilter,
         page::{Page, Paginated},
         project::Project,
@@ -225,7 +223,7 @@ impl Occurrence {
 enum Entity {
     Endpoint(Run),
     Task(Run),
-    AiTrace(Box<ai::Call>),
+    AiTrace(Box<Call>),
     Exception(Occurrence),
 }
 

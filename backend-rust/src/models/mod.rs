@@ -1,5 +1,6 @@
 //! The records the server keeps and answers with. They know neither HTTP nor SQL.
 
+pub mod ai_trace;
 pub mod attribute_filter;
 pub mod issue;
 pub mod name;

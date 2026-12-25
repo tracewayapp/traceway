@@ -1,6 +1,8 @@
 //! What only SQLite understands.
 
+pub mod ai_conversations;
 pub mod attributes;
+pub mod grouped;
 pub mod issues;
 pub mod run_groups;
 pub mod span_graph;

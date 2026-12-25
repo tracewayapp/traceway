@@ -173,13 +173,13 @@ func recoverDisabledSLO(ctx context.Context, rule *models.NotificationRule, enti
 }
 
 func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met bool, clear bool, now time.Time) (fire bool, recover bool, err error) {
-	var lastFire *models.NotificationRuleCooldown
+	var lastFired *time.Time
 	state, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationRuleState, error) {
-		var err error
-		if lastFire, err = transactional.NotificationRuleCooldownRepository.FindForRule(tx, rule.Id); err != nil {
-			return nil, err
+		state, err := transactional.NotificationRuleStateRepository.Find(tx, rule.Id)
+		if err == nil && met && (state == nil || !state.Firing) {
+			lastFired, err = transactional.NotificationRuleCooldownRepository.LastFired(tx, rule.Id)
 		}
-		return transactional.NotificationRuleStateRepository.Find(tx, rule.Id)
+		return state, err
 	})
 	if err != nil {
 		return false, false, err
@@ -187,7 +187,7 @@ func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met
 	firing := state != nil && state.Firing
 	switch {
 	case !firing && met:
-		if lastFire.CoolingDown(time.Duration(rule.CooldownMinutes)*time.Minute, now) {
+		if models.CoolingDown(lastFired, time.Duration(rule.CooldownMinutes)*time.Minute, now) {
 			return false, false, nil
 		}
 		fire = true
@@ -212,19 +212,6 @@ func rollBackRuleState(ctx context.Context, ruleId int) {
 	if err != nil {
 		traceway.CaptureException(fmt.Errorf("failed to roll back the state of rule %d after a failed send: %w", ruleId, err))
 	}
-}
-
-func dispatchRecovery(ctx context.Context, rule *models.NotificationRuleWithChannel, msg Message) {
-	if rule.ChannelType == "escalation" {
-		if pageResolver == nil {
-			return
-		}
-		if err := pageResolver(ctx, rule.Id, msg.DedupToken); err != nil {
-			traceway.CaptureException(fmt.Errorf("failed to auto-resolve page for recovered rule %d: %w", rule.Id, err))
-		}
-		return
-	}
-	dispatch(ctx, rule, []Message{msg})
 }
 
 func windowLabel(minutes int) string {

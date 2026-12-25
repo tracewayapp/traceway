@@ -362,7 +362,7 @@ func TestSLORuleStateTransitionsOnce(t *testing.T) {
 func TestSLORuleRetriesWhenTheSendFails(t *testing.T) {
 	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 0)
 	seedBuckets(t, fixture, 60, 90, 100)
-	if _, err := db.DB.Exec(`UPDATE notification_channels SET channel_type = 'escalation', config = '{"policyId":1}'`); err != nil {
+	if _, err := db.DB.Exec("UPDATE notification_channels SET channel_type = 'escalation', config = ?", []byte(`{"policyId":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	previous := rulePager
@@ -380,5 +380,27 @@ func TestSLORuleRetriesWhenTheSendFails(t *testing.T) {
 	}
 	if !result.Fired {
 		t.Fatalf("the next poll should try again: %+v", result)
+	}
+}
+
+func TestSLORecoveryResolvesThePageOfAnEscalationRule(t *testing.T) {
+	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`, 15)
+	if _, err := db.DB.Exec("UPDATE notification_channels SET channel_type = 'escalation', config = ?", []byte(`{"policyId":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	var paged []bool
+	stubRulePager(t, func(_ *sql.Tx, _ *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+		if msg.DedupToken != SLODedupToken(fixture.SLO.Id) {
+			t.Errorf("dedup token = %q", msg.DedupToken)
+		}
+		paged = append(paged, msg.Recovered)
+		return true, nil
+	})
+	for _, good := range []int64{90, 100} {
+		seedBuckets(t, fixture, 60, good, 100)
+		evaluatePolledRules(context.Background())
+	}
+	if len(paged) != 2 || paged[0] || !paged[1] {
+		t.Fatalf("expected the page to open and then to resolve during the cooldown, got recovered = %v", paged)
 	}
 }

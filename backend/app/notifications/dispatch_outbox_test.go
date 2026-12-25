@@ -27,7 +27,6 @@ func setupDispatchDB(t *testing.T) *dispatchFixture {
 	t.Helper()
 
 	dbtest.SetupSQLite(t)
-	forgetLocalDedup(t)
 
 	fixture := &dispatchFixture{}
 	_, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
@@ -72,6 +71,8 @@ func setupDispatchDB(t *testing.T) *dispatchFixture {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
+	ClearRuleState(fixture.Rule.Id)
+	t.Cleanup(func() { ClearRuleState(fixture.Rule.Id) })
 	return fixture
 }
 
@@ -89,7 +90,7 @@ func outboxRows(t *testing.T) []*models.OutboxDelivery {
 func TestDispatchEnqueuesSnapshot(t *testing.T) {
 	fixture := setupDispatchDB(t)
 
-	if !dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s", Body: "b", Severity: SeverityCritical}}, claimCooldown(fixture.Rule, "", nil)) {
+	if !dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s", Body: "b", Severity: SeverityCritical}}, claimCooldown(fixture.Rule, "")) {
 		t.Fatal("dispatch should report a durable enqueue")
 	}
 	rows := outboxRows(t)
@@ -125,7 +126,7 @@ func TestDispatchFailureLeavesNoCooldown(t *testing.T) {
 	fixture := setupDispatchDB(t)
 	fixture.Rule.ChannelId = 99999
 
-	if dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s"}}, claimCooldown(fixture.Rule, "", nil)) {
+	if dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s"}}, claimCooldown(fixture.Rule, "")) {
 		t.Fatal("dispatch with a dangling channel should fail")
 	}
 	if len(outboxRows(t)) != 0 {

@@ -3,7 +3,6 @@ package notifications
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -12,11 +11,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tracewayapp/traceway/backend/v2/app/clientmetrics"
-	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
-	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 	"github.com/tracewayapp/traceway/backend/v2/app/sdkconfig"
 )
 
@@ -370,7 +367,7 @@ func evaluateMetricReleaseRegression(ctx context.Context, rule *models.Notificat
 			}
 		}
 	}
-	fresh, err := unnotifiedReleaseFindings(ctx, rule.Id, comparison.newest, findings)
+	fresh, record, err := unnotifiedReleaseFindings(ctx, rule.Id, comparison.newest, findings)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +389,7 @@ func evaluateMetricReleaseRegression(ctx context.Context, rule *models.Notificat
 		}
 		messages = append(messages, buildReleaseRegressionMessage(cfg, comparison.newest, comparison.previous, label, finding.current, finding.baseline, adjusted, projectName))
 	}
-	return &EvalResult{Fired: true, Messages: messages}, nil
+	return &EvalResult{Fired: true, Messages: messages, guard: record}, nil
 }
 
 // releaseNotified is what a release regression rule keeps in its state row: the
@@ -404,28 +401,23 @@ type releaseNotified struct {
 
 const maxReleaseSegmentsRemembered = 1000
 
-// unnotifiedReleaseFindings keeps the findings not yet reported for this release and
-// records them as reported. The next evaluation finds the same two releases, so the
-// record is what makes the rule notify once per release and segment; it is stored
-// with the rule, so a restart does not repeat a notification and, of several
-// instances evaluating the rule, the one whose write applies is the one that notifies.
-func unnotifiedReleaseFindings(ctx context.Context, ruleId int, release string, findings []releaseFinding) ([]releaseFinding, error) {
+// unnotifiedReleaseFindings keeps the findings not yet reported for this release,
+// with the guard that records them as reported. The next evaluation finds the same
+// two releases, so the record is what makes the rule notify once per release and
+// segment; it is stored with the rule, so a restart does not repeat a notification
+// and, of several instances evaluating the rule, the one whose write applies is the
+// one that notifies.
+func unnotifiedReleaseFindings(ctx context.Context, ruleId int, release string, findings []releaseFinding) ([]releaseFinding, dispatchGuard, error) {
 	if len(findings) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
-	state, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationRuleState, error) {
-		return transactional.NotificationRuleStateRepository.Find(tx, ruleId)
-	})
+	previous, err := loadRuleDetail(ctx, ruleId)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	previous := ""
 	var notified releaseNotified
-	if state != nil {
-		previous = state.Detail
-		if json.Unmarshal([]byte(previous), &notified) != nil || notified.Release != release {
-			notified = releaseNotified{}
-		}
+	if json.Unmarshal([]byte(previous), &notified) != nil || notified.Release != release {
+		notified = releaseNotified{}
 	}
 	var fresh []releaseFinding
 	for _, finding := range findings {
@@ -434,7 +426,7 @@ func unnotifiedReleaseFindings(ctx context.Context, ruleId int, release string, 
 		}
 	}
 	if len(fresh) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	next := releaseNotified{Release: release, Segments: notified.Segments}
 	for _, finding := range fresh {
@@ -446,15 +438,9 @@ func unnotifiedReleaseFindings(ctx context.Context, ruleId int, release string, 
 	}
 	encoded, err := json.Marshal(next)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	swapped, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
-		return transactional.NotificationRuleStateRepository.SwapDetail(tx, ruleId, previous, string(encoded), time.Now().UTC())
-	})
-	if err != nil || !swapped {
-		return nil, err
-	}
-	return fresh, nil
+	return fresh, swapRuleDetail(ruleId, previous, string(encoded)), nil
 }
 
 func buildReleaseRegressionMessage(cfg releaseRegressionConfig, newest, previous, segment string, current, baseline float64, adjusted bool, projectName string) Message {

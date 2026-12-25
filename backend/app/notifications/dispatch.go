@@ -39,18 +39,18 @@ var (
 )
 
 // claimCooldown lets one of the instances evaluating a rule send its alert, and
-// none again until the cooldown is over. token names what the alert is about
+// none again until the cooldown is over. dedupKey names what the alert is about
 // when the rule cools down per error, trace name or conversation; it is empty
-// when the whole rule does. held, if not nil, learns when the alert that is
-// still cooling down was sent.
-func claimCooldown(rule *models.NotificationRuleWithChannel, token string, held func(lastFiredAt time.Time)) dispatchGuard {
+// when the whole rule does.
+func claimCooldown(rule *models.NotificationRuleWithChannel, dedupKey string) dispatchGuard {
 	cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
 	return func(tx *sql.Tx) (bool, error) {
-		claimed, lastFiredAt, err := transactional.NotificationRuleCooldownRepository.Claim(tx, rule.Id, token, cooldown, time.Now().UTC())
-		if err == nil && !claimed && held != nil {
-			held(lastFiredAt)
+		running, err := transactional.NotificationRuleCooldownRepository.Claim(tx, rule.Id, dedupKey, cooldown, time.Now().UTC())
+		if running != nil && dedupKey != "" {
+			// Counting from now would keep this instance quiet past the cooldown.
+			dedup.recordAt(dedupKey, running.LastFiredAt)
 		}
-		return claimed, err
+		return running == nil, err
 	}
 }
 
@@ -104,18 +104,14 @@ func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, mes
 		return false
 	}
 	if err != nil {
-		reason := err.Error()
 		if !errors.Is(err, errChannelUnavailable) {
-			if target.ChannelType != "escalation" {
-				reason = "failed to enqueue: " + reason
-			}
 			traceway.CaptureException(fmt.Errorf("failed to schedule notification (rule=%d, channel=%s): %w", rule.Id, target.ChannelName, err))
 		}
 		// Nothing was committed, so the terminal hook can never record this
 		// delivery; the audit row must be written here or the notification
 		// vanishes from the history entirely.
 		for _, msg := range prepared {
-			recordFiredNotification(&target, msg, "failed", reason)
+			recordFiredNotification(&target, msg, "failed", err.Error())
 		}
 		return false
 	}
@@ -129,11 +125,7 @@ func dispatchEvent(ctx context.Context, rule *models.NotificationRuleWithChannel
 	// Record before dispatch: a persistently failing dispatch retries once
 	// per cooldown window, never on every ingest event.
 	dedup.record(dedupKey)
-	token := strings.TrimPrefix(dedupKey, ruleStatePrefix(rule.Id))
-	dispatch(ctx, rule, []Message{msg}, claimCooldown(rule, token, func(lastFiredAt time.Time) {
-		// Counting from now would keep this instance quiet past the cooldown.
-		dedup.recordAt(dedupKey, lastFiredAt)
-	}))
+	dispatch(ctx, rule, []Message{msg}, claimCooldown(rule, dedupKey))
 }
 
 func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) Message {

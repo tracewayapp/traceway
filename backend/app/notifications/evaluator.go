@@ -53,12 +53,7 @@ func startPolledLoop(ctx context.Context) {
 }
 
 func evaluatePolledRules(ctx context.Context) {
-	var cooldowns map[int]*models.NotificationRuleCooldown
 	rules, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) ([]*models.NotificationRuleWithChannel, error) {
-		var err error
-		if cooldowns, err = transactional.NotificationRuleCooldownRepository.FindRuleWide(tx); err != nil {
-			return nil, err
-		}
 		return transactional.NotificationRuleRepository.FindEnabledPolledRules(tx)
 	})
 	if err != nil {
@@ -77,7 +72,7 @@ func evaluatePolledRules(ctx context.Context) {
 
 		perSeries := isPerSeriesRule(rule.RuleType, rule.Config)
 		cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
-		if !statefulRuleTypes[rule.RuleType] && !perSeries && cooldowns[rule.Id].CoolingDown(cooldown, time.Now()) {
+		if !statefulRuleTypes[rule.RuleType] && !perSeries && models.CoolingDown(rule.LastFiredAt, cooldown, time.Now()) {
 			continue
 		}
 
@@ -110,7 +105,7 @@ func evaluatePolledRules(ctx context.Context) {
 			continue
 		}
 		if result.Recovered {
-			dispatchRecovery(ctx, rule, result.Message)
+			dispatch(ctx, rule, []Message{result.Message})
 			continue
 		}
 		if result.Fired {
@@ -120,7 +115,7 @@ func evaluatePolledRules(ctx context.Context) {
 			}
 			var guards []dispatchGuard
 			if !perSeries {
-				guards = append(guards, claimCooldown(rule, "", nil))
+				guards = append(guards, claimCooldown(rule, ""))
 			}
 			if result.guard != nil {
 				guards = append(guards, result.guard)

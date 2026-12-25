@@ -20,7 +20,7 @@ import (
 
 func TestOnlyAChangedConditionResetsTheCooldown(t *testing.T) {
 	rule, _ := seedEscalationRule(t, "no_data", `{"dataType":"any","silenceMinutes":10}`, nil, func(tx *sql.Tx, rule *models.NotificationRule) error {
-		_, _, err := transactional.NotificationRuleCooldownRepository.Claim(tx, rule.Id, "", time.Hour, time.Now().UTC())
+		_, err := transactional.NotificationRuleCooldownRepository.Claim(tx, rule.Id, "", time.Hour, time.Now().UTC())
 		return err
 	})
 	gin.SetMode(gin.TestMode)
@@ -42,13 +42,13 @@ func TestOnlyAChangedConditionResetsTheCooldown(t *testing.T) {
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", step.name, recorder.Code, recorder.Body)
 		}
-		cooldown, err := db.ExecuteTransaction(func(tx *sql.Tx) (*models.NotificationRuleCooldown, error) {
-			return transactional.NotificationRuleCooldownRepository.FindForRule(tx, rule.Id)
+		lastFired, err := db.ExecuteTransaction(func(tx *sql.Tx) (*time.Time, error) {
+			return transactional.NotificationRuleCooldownRepository.LastFired(tx, rule.Id)
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := cooldown.CoolingDown(time.Hour, time.Now()); got != step.cooling {
+		if got := models.CoolingDown(lastFired, time.Hour, time.Now()); got != step.cooling {
 			t.Errorf("%s: cooling down = %v, want %v", step.name, got, step.cooling)
 		}
 	}

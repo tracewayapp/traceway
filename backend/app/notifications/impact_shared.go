@@ -2,7 +2,6 @@ package notifications
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -14,7 +13,6 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
-	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
 const minImpactThreshold = 0.25
@@ -38,7 +36,7 @@ type impactEndpointData struct {
 }
 
 // impactLevel is what an impact rule keeps in its state row: the endpoints that
-// were at its level when it was last evaluated. All instances compare against
+// were at its level when it was last evaluated, sorted. All instances compare against
 // it, so each crossing is reported once, by whichever instance swaps it.
 type impactLevel struct {
 	Endpoints []string `json:"endpoints"`
@@ -90,10 +88,13 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 		cfg.MinRequests = 50
 	}
 
-	previous, known, err := loadImpactLevel(ctx, rule.Id)
+	previous, err := loadRuleDetail(ctx, rule.Id)
 	if err != nil {
 		return nil, err
 	}
+	var known impactLevel
+	hasBaseline := json.Unmarshal([]byte(previous), &known) == nil
+
 	endpoints, err := getImpactEndpoints(ctx, projectId, cfg.MinRequests)
 	if err != nil {
 		return nil, err
@@ -111,14 +112,12 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 		return nil, err
 	}
 	next := string(encoded)
-	advance := func(tx *sql.Tx) (bool, error) {
-		return transactional.NotificationRuleStateRepository.SwapDetail(tx, rule.Id, previous, next, time.Now().UTC())
-	}
+	advance := swapRuleDetail(rule.Id, previous, next)
 
 	var crossed []string
-	if known != nil {
+	if hasBaseline {
 		for _, name := range names {
-			if !slices.Contains(known.Endpoints, name) {
+			if _, found := slices.BinarySearch(known.Endpoints, name); !found {
 				crossed = append(crossed, name)
 			}
 		}
@@ -141,22 +140,6 @@ func evaluateImpactScore(ctx context.Context, rule *models.NotificationRule, pro
 		messages = append(messages, buildMsg(name, data.impact, reason, projectName))
 	}
 	return &EvalResult{Fired: true, Messages: messages, guard: advance}, nil
-}
-
-// loadImpactLevel returns the stored state as it was written, to swap against,
-// and decoded. The latter is nil for a rule that has no baseline yet.
-func loadImpactLevel(ctx context.Context, ruleId int) (string, *impactLevel, error) {
-	state, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationRuleState, error) {
-		return transactional.NotificationRuleStateRepository.Find(tx, ruleId)
-	})
-	if err != nil || state == nil || state.Detail == "" {
-		return "", nil, err
-	}
-	var level impactLevel
-	if err := json.Unmarshal([]byte(state.Detail), &level); err != nil {
-		return state.Detail, nil, nil
-	}
-	return state.Detail, &level, nil
 }
 
 func evaluateImpactScoreCritical(ctx context.Context, rule *models.NotificationRule, projectId uuid.UUID) (*EvalResult, error) {

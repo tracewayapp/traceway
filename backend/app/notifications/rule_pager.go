@@ -1,7 +1,6 @@
 package notifications
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 
@@ -22,14 +21,4 @@ var wakeRulePager func()
 
 func RegisterRulePager(pager RulePager, wake func()) {
 	rulePager, wakeRulePager = pager, wake
-}
-
-// PageResolver auto-resolves the unresolved page a rule opened, identified by
-// its rule-scoped dedup token, in a transaction of its own. SLO rules use it.
-type PageResolver func(ctx context.Context, ruleId int, dedupToken string) error
-
-var pageResolver PageResolver
-
-func RegisterPageResolver(resolver PageResolver) {
-	pageResolver = resolver
 }

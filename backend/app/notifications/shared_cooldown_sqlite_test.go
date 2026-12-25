@@ -5,7 +5,6 @@ package notifications
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,43 +16,21 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/hooks"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
-// forgetLocalDedup leaves an instance with no memory of its own, which is what
-// a second instance (or a restarted one) starts from.
-func forgetLocalDedup(t *testing.T) {
+func storedCooldown(t *testing.T, ruleId int) *time.Time {
 	t.Helper()
-	forget := func() {
-		dedup.mu.Lock()
-		dedup.seen = make(map[string]time.Time)
-		dedup.mu.Unlock()
-	}
-	forget()
-	t.Cleanup(forget)
-}
-
-func inTx[T any](t *testing.T, fn func(tx *sql.Tx) (T, error)) T {
-	t.Helper()
-	result, err := db.ExecuteTransaction(fn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return result
-}
-
-func storedCooldown(t *testing.T, ruleId int) *models.NotificationRuleCooldown {
-	t.Helper()
-	return inTx(t, func(tx *sql.Tx) (*models.NotificationRuleCooldown, error) {
-		return transactional.NotificationRuleCooldownRepository.FindForRule(tx, ruleId)
+	return inTx(t, func(tx *sql.Tx) (*time.Time, error) {
+		return transactional.NotificationRuleCooldownRepository.LastFired(tx, ruleId)
 	})
 }
 
 func setCooldown(t *testing.T, ruleId int, firedAt time.Time) {
 	t.Helper()
-	inTx(t, func(tx *sql.Tx) (bool, error) {
-		claimed, _, err := transactional.NotificationRuleCooldownRepository.Claim(tx, ruleId, "", 0, firedAt)
-		return claimed, err
+	inTx(t, func(tx *sql.Tx) (*models.NotificationRuleCooldown, error) {
+		return transactional.NotificationRuleCooldownRepository.Claim(tx, ruleId, "", 0, firedAt)
 	})
 }
 
@@ -73,6 +50,14 @@ func setRule(t *testing.T, fixture *dispatchFixture, ruleType, config string) {
 		return struct{}{}, err
 	})
 	fixture.Rule.RuleType, fixture.Rule.Config = ruleType, []byte(config)
+}
+
+func useEscalationChannel(t *testing.T, fixture *dispatchFixture) {
+	t.Helper()
+	inTx(t, func(tx *sql.Tx) (struct{}, error) {
+		fixture.Channel.ChannelType = "escalation"
+		return struct{}{}, transactional.NotificationChannelRepository.Update(tx, fixture.Channel)
+	})
 }
 
 // stubPolledRule makes the fixture's rule a polled one that always breaches.
@@ -116,17 +101,17 @@ func TestLostClaimSendsNothingAndLeavesNoTrace(t *testing.T) {
 	ctx := context.Background()
 	alert := []Message{{Subject: "error rate"}}
 
-	if !dispatch(ctx, fixture.Rule, alert, claimCooldown(fixture.Rule, "", nil)) {
+	if !dispatch(ctx, fixture.Rule, alert, claimCooldown(fixture.Rule, "")) {
 		t.Fatal("the first instance should alert")
 	}
-	before := storedCooldown(t, fixture.Rule.Id).LastFiredAt
-	if dispatch(ctx, fixture.Rule, alert, claimCooldown(fixture.Rule, "", nil)) {
+	before := *storedCooldown(t, fixture.Rule.Id)
+	if dispatch(ctx, fixture.Rule, alert, claimCooldown(fixture.Rule, "")) {
 		t.Fatal("the second instance should be held back")
 	}
 	if got := len(outboxRows(t)); got != 1 {
 		t.Fatalf("expected 1 delivery, got %d", got)
 	}
-	if after := storedCooldown(t, fixture.Rule.Id).LastFiredAt; !after.Equal(before) {
+	if after := *storedCooldown(t, fixture.Rule.Id); !after.Equal(before) {
 		t.Fatalf("a lost claim moved the cooldown from %s to %s", before, after)
 	}
 }
@@ -134,23 +119,18 @@ func TestLostClaimSendsNothingAndLeavesNoTrace(t *testing.T) {
 func TestFailedDispatchReleasesTheClaimAndEarlierMessages(t *testing.T) {
 	fixture := setupDispatchDB(t)
 	setRule(t, fixture, "impact_score_high", "{}")
+	useEscalationChannel(t, fixture)
 	calls := 0
-	previous := rulePager
-	rulePager = func(tx *sql.Tx, _ json.RawMessage, _ *models.NotificationRuleWithChannel, _ Message) (bool, error) {
+	stubRulePager(t, func(tx *sql.Tx, _ *models.NotificationRuleWithChannel, _ Message) (bool, error) {
 		calls++
 		if calls == 2 {
 			return false, errors.New("policy is gone")
 		}
 		_, err := tx.Exec("UPDATE notification_rules SET name = 'written by the first page'")
 		return true, err
-	}
-	t.Cleanup(func() { rulePager = previous })
-	inTx(t, func(tx *sql.Tx) (struct{}, error) {
-		fixture.Channel.ChannelType = "escalation"
-		return struct{}{}, transactional.NotificationChannelRepository.Update(tx, fixture.Channel)
 	})
 
-	if dispatch(context.Background(), fixture.Rule, []Message{{Subject: "a"}, {Subject: "b"}}, claimCooldown(fixture.Rule, "", nil)) {
+	if dispatch(context.Background(), fixture.Rule, []Message{{Subject: "a"}, {Subject: "b"}}, claimCooldown(fixture.Rule, "")) {
 		t.Fatal("dispatch should fail with its second message")
 	}
 	if storedCooldown(t, fixture.Rule.Id) != nil {
@@ -167,19 +147,14 @@ func TestFailedDispatchReleasesTheClaimAndEarlierMessages(t *testing.T) {
 // A resolved page no longer absorbs a repeat, so the cooldown has to.
 func TestEscalationRuleOpensNoSecondPageDuringTheCooldown(t *testing.T) {
 	fixture := setupDispatchDB(t)
+	useEscalationChannel(t, fixture)
 	opened := 0
-	previous := rulePager
-	rulePager = func(*sql.Tx, json.RawMessage, *models.NotificationRuleWithChannel, Message) (bool, error) {
+	stubRulePager(t, func(*sql.Tx, *models.NotificationRuleWithChannel, Message) (bool, error) {
 		opened++
 		return true, nil
-	}
-	t.Cleanup(func() { rulePager = previous })
-	inTx(t, func(tx *sql.Tx) (struct{}, error) {
-		fixture.Channel.ChannelType = "escalation"
-		return struct{}{}, transactional.NotificationChannelRepository.Update(tx, fixture.Channel)
 	})
 	for range 2 {
-		dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s"}}, claimCooldown(fixture.Rule, "", nil))
+		dispatch(context.Background(), fixture.Rule, []Message{{Subject: "s"}}, claimCooldown(fixture.Rule, ""))
 	}
 	if opened != 1 || len(outboxRows(t)) != 0 {
 		t.Fatalf("expected one page and no delivery, got %d pages", opened)
@@ -203,9 +178,9 @@ func seedErrors(t *testing.T, projectId uuid.UUID, hashes ...string) hooks.Repor
 		event.Exceptions = append(event.Exceptions, models.ExceptionStackTrace{
 			Id: uuid.New(), ProjectId: projectId, ExceptionHash: hash, StackTrace: "RuntimeError: " + hash, RecordedAt: time.Now().UTC(),
 		})
-		if _, err := db.TelemetryDB.Exec("INSERT INTO archived_exceptions (project_id, exception_hash, archived_at) VALUES (?, ?, ?)", projectId.String(), hash, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-			t.Fatal(err)
-		}
+	}
+	if err := telemetry.ExceptionStackTraceRepository.ArchiveByHashes(context.Background(), projectId, hashes); err != nil {
+		t.Fatal(err)
 	}
 	return event
 }
@@ -221,12 +196,12 @@ func TestIngestRulesAlertOncePerErrorOverAllInstances(t *testing.T) {
 			if got := len(outboxRows(t)); got != 2 {
 				t.Fatalf("two errors are two alerts, got %d", got)
 			}
-			forgetLocalDedup(t)
+			ClearRuleState(fixture.Rule.Id)
 			evaluateEventRules(event)
 			if got := len(outboxRows(t)); got != 2 {
 				t.Fatalf("a second instance alerted about the same errors: %d deliveries", got)
 			}
-			forgetLocalDedup(t)
+			ClearRuleState(fixture.Rule.Id)
 			ageCooldowns(t, 16*time.Minute)
 			evaluateEventRules(event)
 			if got := len(outboxRows(t)); got != 4 {
@@ -244,7 +219,7 @@ func TestLostEventClaimKeepsTheOriginalCooldown(t *testing.T) {
 	key := errorDedupKey(fixture.Rule.Id, "aaaaaaaaaaaaaaaa")
 	dispatchEvent(ctx, fixture.Rule, key, Message{Subject: "s"})
 	ageCooldowns(t, 14*time.Minute)
-	forgetLocalDedup(t)
+	ClearRuleState(fixture.Rule.Id)
 
 	dispatchEvent(ctx, fixture.Rule, key, Message{Subject: "s"})
 	if got := len(outboxRows(t)); got != 1 {
@@ -338,7 +313,7 @@ func TestImpactCrossingSurvivesALostClaim(t *testing.T) {
 	}
 
 	setCooldown(t, rule.Id, time.Now())
-	if dispatch(ctx, fixture.Rule, first.Messages, claimCooldown(fixture.Rule, "", nil), first.guard) {
+	if dispatch(ctx, fixture.Rule, first.Messages, claimCooldown(fixture.Rule, ""), first.guard) {
 		t.Fatal("the cooldown should hold the alert back")
 	}
 	if !evaluate().Fired {
@@ -346,14 +321,14 @@ func TestImpactCrossingSurvivesALostClaim(t *testing.T) {
 	}
 
 	ageCooldowns(t, 16*time.Minute)
-	if !dispatch(ctx, fixture.Rule, first.Messages, claimCooldown(fixture.Rule, "", nil), first.guard) {
+	if !dispatch(ctx, fixture.Rule, first.Messages, claimCooldown(fixture.Rule, ""), first.guard) {
 		t.Fatal("the crossing should be sent after the cooldown")
 	}
 	ageCooldowns(t, 16*time.Minute)
-	if dispatch(ctx, fixture.Rule, second.Messages, claimCooldown(fixture.Rule, "", nil), second.guard) {
+	if dispatch(ctx, fixture.Rule, second.Messages, claimCooldown(fixture.Rule, ""), second.guard) {
 		t.Fatal("the other instance's result is out of date and must not be sent")
 	}
-	if last := storedCooldown(t, rule.Id).LastFiredAt; time.Since(last) < 15*time.Minute {
+	if last := storedCooldown(t, rule.Id); time.Since(*last) < 15*time.Minute {
 		t.Fatal("an alert that was not sent started a cooldown")
 	}
 }
@@ -388,7 +363,7 @@ func TestUpgradeSeedsCooldownsFromTheOutbox(t *testing.T) {
 	if _, err := db.DB.Exec(string(seed)); err != nil {
 		t.Fatal(err)
 	}
-	if !storedCooldown(t, fixture.Rule.Id).CoolingDown(15*time.Minute, time.Now()) {
+	if !models.CoolingDown(storedCooldown(t, fixture.Rule.Id), 15*time.Minute, time.Now()) {
 		t.Fatal("a rule that alerted before the upgrade must still be cooling down after it")
 	}
 }
@@ -399,7 +374,7 @@ func TestPruneTokensKeepsWhatARuleStillWaitsOn(t *testing.T) {
 	now := time.Now().UTC()
 	inTx(t, func(tx *sql.Tx) (struct{}, error) {
 		for token, age := range map[string]time.Duration{"": 90 * 24 * time.Hour, "recent": 20 * time.Hour, "old": 50 * time.Hour} {
-			if _, _, err := repo.Claim(tx, fixture.Rule.Id, token, 0, now.Add(-age)); err != nil {
+			if _, err := repo.Claim(tx, fixture.Rule.Id, token, 0, now.Add(-age)); err != nil {
 				return struct{}{}, err
 			}
 		}

@@ -5,7 +5,6 @@ package notifications
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"os"
 	"sync"
 	"testing"
@@ -18,20 +17,11 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
-func pgTx[T any](t *testing.T, fn func(tx *sql.Tx) (T, error)) T {
-	t.Helper()
-	result, err := db.ExecuteTransaction(fn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return result
-}
-
 func setupPostgresRule(t *testing.T, channelType string, cooldownMinutes int) (*models.NotificationRuleWithChannel, int) {
 	t.Helper()
 	dbtest.SetupPostgres(t, "../migrations/pg")
 	organizationId := 0
-	rule := pgTx(t, func(tx *sql.Tx) (*models.NotificationRuleWithChannel, error) {
+	rule := inTx(t, func(tx *sql.Tx) (*models.NotificationRuleWithChannel, error) {
 		org, err := transactional.OrganizationRepository.Create(tx, "Acme", "UTC")
 		if err != nil {
 			return nil, err
@@ -59,7 +49,7 @@ func dispatchAtOnce(rule *models.NotificationRuleWithChannel, instances int, tok
 	for i := range instances {
 		wg.Go(func() {
 			<-start
-			results[i] = dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, claimCooldown(rule, token, nil))
+			results[i] = dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, claimCooldown(rule, token))
 		})
 	}
 	close(start)
@@ -75,7 +65,7 @@ func dispatchAtOnce(rule *models.NotificationRuleWithChannel, instances int, tok
 func TestOneOfManyInstancesAlertsPostgres(t *testing.T) {
 	rule, _ := setupPostgresRule(t, "slack", 15)
 	deliveries := func() int {
-		return pgTx(t, func(tx *sql.Tx) (int, error) {
+		return inTx(t, func(tx *sql.Tx) (int, error) {
 			var count int
 			return count, tx.QueryRow("SELECT COUNT(*) FROM notification_outbox").Scan(&count)
 		})
@@ -116,20 +106,17 @@ func TestOneOfManyInstancesAlertsPostgres(t *testing.T) {
 // from deadlocking.
 func TestDispatchDoesNotDeadlockWithARuleEditPostgres(t *testing.T) {
 	rule, organizationId := setupPostgresRule(t, "escalation", 15)
-	previous := rulePager
-	rulePager = func(tx *sql.Tx, _ json.RawMessage, _ *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+	stubRulePager(t, func(tx *sql.Tx, rule *models.NotificationRuleWithChannel, msg Message) (bool, error) {
 		now := time.Now().UTC()
 		_, err := transactional.PageRepository.Create(tx, &models.Page{
 			OrganizationId: organizationId, ProjectId: rule.ProjectId, RuleId: &rule.Id, PolicySnapshot: models.JSONText("{}"), Subject: msg.Subject,
 			Status: models.PageStatusOpen, DedupKey: uuid.NewString(), LastEventAt: now, CreatedAt: now, UpdatedAt: now,
 		})
 		return err == nil, err
-	}
-	t.Cleanup(func() { rulePager = previous })
+	})
 
-	pgTx(t, func(tx *sql.Tx) (bool, error) {
-		claimed, _, err := transactional.NotificationRuleCooldownRepository.Claim(tx, rule.Id, "", 0, time.Now().Add(-time.Hour))
-		return claimed, err
+	inTx(t, func(tx *sql.Tx) (*models.NotificationRuleCooldown, error) {
+		return transactional.NotificationRuleCooldownRepository.Claim(tx, rule.Id, "", 0, time.Now().Add(-time.Hour))
 	})
 	claimed := make(chan struct{})
 	signal := func(*sql.Tx) (bool, error) {
@@ -143,7 +130,7 @@ func TestDispatchDoesNotDeadlockWithARuleEditPostgres(t *testing.T) {
 			return struct{}{}, err
 		}
 		wg.Go(func() {
-			sent = dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, claimCooldown(rule, "", nil), signal)
+			sent = dispatch(context.Background(), rule, []Message{{Subject: "error rate"}}, claimCooldown(rule, ""), signal)
 		})
 		select {
 		case <-claimed:

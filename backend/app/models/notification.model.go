@@ -66,6 +66,8 @@ type NotificationRuleWithChannel struct {
 	UpdatedAt       time.Time       `json:"updatedAt" lit:"updated_at"`
 	ChannelName     string          `json:"channelName" lit:"channel_name"`
 	ChannelType     string          `json:"channelType" lit:"channel_type"`
+	// LastFiredAt is the rule-wide cooldown. Only the polled evaluator's query reads it.
+	LastFiredAt *time.Time `json:"-" lit:"last_fired_at"`
 }
 
 // NotificationRuleFiring is an alert a rule sent and has not yet closed, keyed
@@ -101,6 +103,6 @@ type NotificationRuleCooldown struct {
 	LastFiredAt time.Time `lit:"last_fired_at"`
 }
 
-func (c *NotificationRuleCooldown) CoolingDown(cooldown time.Duration, now time.Time) bool {
-	return c != nil && cooldown > 0 && now.Sub(c.LastFiredAt) < cooldown
+func CoolingDown(lastFiredAt *time.Time, cooldown time.Duration, now time.Time) bool {
+	return lastFiredAt != nil && cooldown > 0 && now.Sub(*lastFiredAt) < cooldown
 }

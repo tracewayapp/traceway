@@ -48,7 +48,9 @@ func ClearRuleState(ruleId int) {
 }
 
 // dedupTracker spares an instance the work of an alert it knows to be cooling
-// down. It decides nothing: claimCooldown does, for all instances.
+// down. For on-ingest rules it decides nothing: claimCooldown does, for all
+// instances. For a grouped metric rule it is all that holds back a series
+// without an open alert (see transitionMetricSeries), so each instance does.
 type dedupTracker struct {
 	mu   sync.RWMutex
 	seen map[string]time.Time

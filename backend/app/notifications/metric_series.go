@@ -260,8 +260,10 @@ type pageOutcome struct {
 
 func (d *transactionalRuleDelivery) persist(tx *sql.Tx, channel *models.NotificationChannel, msg Message) error {
 	if channel.ChannelType != "escalation" {
-		_, err := enqueueRuleMessage(tx, d.rule, channel, msg)
-		return err
+		if _, err := enqueueRuleMessage(tx, d.rule, channel, msg); err != nil {
+			return fmt.Errorf("failed to enqueue: %w", err)
+		}
+		return nil
 	}
 	if rulePager == nil {
 		return fmt.Errorf("escalation pager not initialized for rule %d", d.rule.Id)
@@ -289,7 +291,7 @@ func (d *transactionalRuleDelivery) afterCommit() {
 		wakeRulePager()
 	}
 	for _, page := range d.pages {
-		writeFiredNotification(d.rule, page.message, page.status, "")
+		recordFiredNotification(d.rule, page.message, page.status, "")
 	}
 }
 

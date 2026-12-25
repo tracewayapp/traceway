@@ -14,16 +14,16 @@ use openssl::{
     rand::rand_bytes,
     symm::{Cipher, decrypt, encrypt},
 };
-use rusqlite::{OptionalExtension, params, types::Value as Stored};
+use rusqlite::types::Value as Stored;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::provider::Kind;
-use crate::controllers::sso::{cookies, setting};
+use super::{cookies::cookies, provider::Kind, setting};
 use crate::{
     app::App,
     error::{Result, internal},
+    repositories::transactional::oauth_sessions,
     time::{now, stamp},
 };
 
@@ -220,11 +220,8 @@ pub fn start(app: &App, base: &str, kind: Kind, url: &Url) -> Result<String> {
     let expires = at + TimeDelta::seconds(SECONDS);
     let data = seal(&secret, &session, at.timestamp()).map_err(internal)?;
     let db = app.db()?;
-    db.execute("DELETE FROM oauth_sessions WHERE expires_at<=?", [now()])?;
-    db.execute(
-        "INSERT INTO oauth_sessions(id,data,expires_at) VALUES(?,?,?)",
-        params![id, data.as_bytes(), stamp(expires)],
-    )?;
+    oauth_sessions::delete_expired(&db, &now())?;
+    oauth_sessions::insert(&db, &id, data.as_bytes(), &stamp(expires))?;
     let value = seal(&secret, &encode_id(&id), at.timestamp()).map_err(internal)?;
     Ok(cookie(base, &value, expires, SECONDS))
 }
@@ -249,14 +246,7 @@ pub fn take(app: &App, headers: &HeaderMap, kind: Kind, state: &str) -> Result<P
     let Some(id) = id else {
         return Ok(Pending::Missing);
     };
-    let stored = app
-        .db()?
-        .query_row(
-            "DELETE FROM oauth_sessions WHERE id=? AND expires_at>? RETURNING data",
-            params![id, now()],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let stored = oauth_sessions::take(&*app.db()?, &id, &now())?;
     let data = match stored {
         None => return Ok(Pending::Missing),
         Some(Stored::Blob(data)) => data,

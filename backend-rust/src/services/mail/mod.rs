@@ -14,10 +14,10 @@ use lettre::{
     },
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::notifications::message::{Message, Severity};
-use crate::{middleware::origin, monitoring};
+use crate::{middleware::origin, monitoring, unwind};
 use template::Page;
 
 const MAX_RECIPIENTS: usize = 10;
@@ -71,6 +71,17 @@ impl Config {
 /// Sends a message about an account, given the way it was before messages had a type.
 pub fn send(config: &Value, message: &Value) -> anyhow::Result<()> {
     Config::deserialize(config)?.send(&Message::deserialize(message)?)
+}
+
+/// Mails a message to one address, after the answer: how long it takes would tell whether there is
+/// an account.
+pub fn send_later(email: &str, message: Value) {
+    let recipients = json!({"recipients": [email]});
+    unwind::detached(move || {
+        if let Err(error) = send(&recipients, &message) {
+            monitoring::log(&format!("Failed to send email: {error}"));
+        }
+    });
 }
 
 /// Sends an email that somebody else wrote.

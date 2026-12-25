@@ -146,6 +146,8 @@ public class SyntheticCheckService {
     @Transactional
     public void delete(UUID projectId, int id) {
         get(projectId, id);
+        // A finishing probe locks the check and then its pages. The other order deadlocks with it.
+        syntheticCheckRepository.findByIdForUpdate(id);
         notificationRuleRepository.findByProjectWithChannel(projectId).stream()
                 .filter(rule -> rule.ruleType().equals(RuleType.CHECK_DOWN))
                 .forEach(rule -> pager.resolveRulePage(rule.id(), "check:" + id));

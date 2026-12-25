@@ -34,6 +34,8 @@ import java.util.Set;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 
@@ -56,6 +58,9 @@ public final class ClickHouse {
     private static final int CONNECT_ATTEMPTS = 3;
     /** An insert of a few rows is not worth compressing. */
     private static final int COMPRESSED_FROM = 4 << 10;
+    /** How much is read of the answer to a statement without a result. */
+    private static final int MAX_ANSWER = 1 << 20;
+    private static final Pattern EXCEPTION = Pattern.compile("Code: (\\d{1,9})\\. DB::Exception");
 
     /** ClickHouse error codes worth a retry (Go's transientClickHouseCodes); ingest answers them 503. */
     public static final Set<Integer> TRANSIENT_CODES =
@@ -92,6 +97,12 @@ public final class ClickHouse {
 
         private static ClickHouseException unavailable(String reason) {
             return new ClickHouseException("clickhouse unavailable: " + reason, null, true);
+        }
+
+        private static ClickHouseException unavailable(IOException cause) {
+            ClickHouseException failure = unavailable(cause.getMessage() == null ? cause.toString() : cause.getMessage());
+            failure.initCause(cause);
+            return failure;
         }
 
         public Integer code() {
@@ -150,7 +161,7 @@ public final class ClickHouse {
     public void exec(String sql, List<Object> args, Map<String, String> settings) throws IOException {
         String bound = args.isEmpty() ? sql : Literals.bind(sql, args);
         traced(sql, () -> {
-            send(new Statement(bound, null, settings, REQUEST_TIMEOUT)).close();
+            run(new Statement(bound, null, settings, REQUEST_TIMEOUT));
             return null;
         });
     }
@@ -167,7 +178,7 @@ public final class ClickHouse {
         }
         byte[] data = insert.encode(tables.of(insert.table()), rows, values);
         traced(insert.text(), () -> {
-            send(new Statement(insert.text() + " FORMAT RowBinary", data, insertSettings, limit)).close();
+            run(new Statement(insert.text() + " FORMAT RowBinary", data, insertSettings, limit));
             return null;
         });
     }
@@ -250,6 +261,25 @@ public final class ClickHouse {
         }
     }
 
+    /**
+     * A statement without a result answers with nothing. A server whose settings report progress in the headers sends its
+     * status before it is done; what went wrong after that is in the body of a 200, and nothing was stored.
+     */
+    private void run(Statement statement) throws IOException {
+        String answer;
+        try (InputStream body = send(statement)) {
+            answer = new String(body.readNBytes(MAX_ANSWER), StandardCharsets.UTF_8).trim();
+        } catch (ClickHouseException e) {
+            throw e;
+        } catch (IOException e) {
+            throw ClickHouseException.unavailable(e);
+        }
+        Matcher exception = EXCEPTION.matcher(answer);
+        if (exception.find()) {
+            throw failure(Integer.valueOf(exception.group(1)), 200, answer.substring(exception.start()));
+        }
+    }
+
     private InputStream send(Statement statement) throws IOException {
         HttpRequest request = request(statement);
         HttpResponse<InputStream> response = exchange(request);
@@ -258,7 +288,9 @@ public final class ClickHouse {
             return body;
         }
         try (body) {
-            throw failure(response, new String(body.readAllBytes(), StandardCharsets.UTF_8).trim());
+            Integer code = response.headers().firstValue("X-ClickHouse-Exception-Code").map(String::trim)
+                    .filter(value -> value.matches("\\d{1,9}")).map(Integer::valueOf).orElse(null);
+            throw failure(code, response.statusCode(), new String(body.readAllBytes(), StandardCharsets.UTF_8).trim());
         }
     }
 
@@ -326,9 +358,7 @@ public final class ClickHouse {
         } catch (ClickHouseException e) {
             throw e;
         } catch (IOException e) {
-            ClickHouseException failure = ClickHouseException.unavailable(e.getMessage() == null ? e.toString() : e.getMessage());
-            failure.initCause(e);
-            throw failure;
+            throw ClickHouseException.unavailable(e);
         }
     }
 
@@ -337,10 +367,8 @@ public final class ClickHouse {
                 ? new ZstdInputStreamNoFinalizer(response.body(), RecyclingBufferPool.INSTANCE) : response.body();
     }
 
-    private static ClickHouseException failure(HttpResponse<?> response, String text) {
-        Integer code = response.headers().firstValue("X-ClickHouse-Exception-Code").map(String::trim)
-                .filter(value -> value.matches("\\d{1,9}")).map(Integer::valueOf).orElse(null);
-        boolean transientError = code == null ? Set.of(429, 502, 503, 504).contains(response.statusCode())
+    private static ClickHouseException failure(Integer code, int status, String text) {
+        boolean transientError = code == null ? Set.of(429, 502, 503, 504).contains(status)
                 // One insert into too many partitions has the code of a table with too many parts, but no retry helps it.
                 : TRANSIENT_CODES.contains(code) && !(code == 252 && text.contains("partitions for single INSERT block"));
         return new ClickHouseException(DriverErrors.clickHouse(code, text), code, transientError);

@@ -16,6 +16,7 @@ pub mod histogram;
 pub mod incident_update;
 pub mod invitation;
 pub mod issue;
+pub mod log;
 pub mod message;
 pub mod metric;
 pub mod name;

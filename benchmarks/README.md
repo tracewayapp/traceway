@@ -388,6 +388,80 @@ they're missing.
   ingest path. Read-probe surfaces the cluster's read scaling, which is what
   you actually buy from a managed offering.
 
+## Memory and disk limits in CI
+
+`.github/workflows/footprint.yml` answers a different question from the benchmarks
+above: does this change make a self-hosted instance need more memory or disk? It
+runs on a normal GitHub runner for the SQLite and the DuckDB build, when the `ci`
+label is put on a pull request (remove and add it again after a push) and on pushes
+to `main`, if the backend, loadgen, the limits or the workflow changed. It fails when a
+value is over its limit in `benchmarks/footprint/limits.json`. The job summary lists every value.
+
+`loadgen footprint` starts the backend itself and always does the same work, a
+fixed number of rows and reads rather than a duration:
+
+1. Start on an empty database.
+2. Send 8,000 rows of each kind and restart, which replays them from the write-ahead
+   log.
+3. Send the rest of 300k spans, 200k log records and 200k metric points. The first
+   90%, with the rows of step 2, are dated three days ago.
+4. Restart to empty the log, then restart again and read the dashboard endpoints of
+   the read probe, 5 rounds of 9.
+5. Restart with the default memory settings. The other stages use small fixed ones,
+   so that the size of the machine does not change the result.
+6. Restart with a retention of one day, which expires the 90%.
+
+The first restart in step 4 is printed without a limit. How much log a large ingest
+leaves behind and how it lays out the tables is chance, and on DuckDB that restart
+took anything from 23 to 143 MB. The restart in step 2 has a limit instead.
+
+Limits on memory apply to the peak of anonymous memory, which is what the backend
+itself allocated. File-backed memory is printed but has no limit: SQLite maps its
+database file, and the kernel can take those pages back. Disk use is the telemetry
+database with its write-ahead log.
+
+SQLite's disk use during ingest depends on the runner: 2.1 to 2.2 GB in two of the ten
+runs and 5.2 to 5.7 GB in the other eight, because the log is only reused once a
+checkpoint has caught up with it. Without any checkpoint it is about as much, so its
+limit catches ingest that writes much more, but not checkpoints that stopped working.
+
+The run also fails when log records are missing, or when retention left clearly more
+or less than the expected tenth of the log records, spans or requests, since its
+numbers would mean nothing then. It does not count metric points.
+
+To run it on Linux, for example for SQLite:
+
+```bash
+(cd backend && CGO_ENABLED=0 go build -o /tmp/traceway ./cmd/traceway)
+(cd benchmarks/loadgen && go build -o /tmp/loadgen .)
+/tmp/loadgen footprint --binary /tmp/traceway --build sqlite \
+  --limits benchmarks/footprint/limits.json
+```
+
+For DuckDB, build the backend with the following and pass `--build duckdb`:
+
+```bash
+(cd backend && CGO_ENABLED=1 go build -tags telemetry_duckdb -o /tmp/traceway ./cmd/traceway)
+```
+
+`--env KEY=VALUE` tries out another performance setting, such as `SQLITE_CACHE_SIZE_MB`.
+Any other variable is refused: retention deletes old rows and files as soon as the
+backend starts, so the run only ever works on its own temporary folder.
+
+In `limits.json`, `measured` is the highest of ten runs on GitHub runners and `limit`,
+1.5 times that, is where the job fails. Take new values from there and not from a local
+run: start the workflow for your branch in the Actions tab at least five times, each
+after the one before has finished, and read the job summaries. When a change is meant
+to use more, raise both in the same pull request and say why there. When a change makes
+the backend use less, lower them, or the gain can be lost again unnoticed. A value
+without a limit needs a `note` that says why.
+
+The limits belong to exactly this work. Measure all of them again after changing the
+steps, row counts or fixed settings in `loadgen/footprint.go`, the loads in
+`footprint_ingest.go`, or anything they share with the benchmarks above: the rows
+built in `otlp_*.go` and the reads in `read_probe.go`. A lighter load would otherwise
+leave limits that no longer catch anything.
+
 ## Symbolicator benchmarks
 
 Two additional workflows benchmark the JS symbolicator. They answer different
@@ -483,8 +557,11 @@ benchmarks/
     otlp_logs.go                 # ExportLogsServiceRequest builder
     ramp.go                      # Three-phase ramp + CH-restart detection
     ch_snapshot.go               # GET /api/health/deep -> per-step ch{} block
+    footprint*.go                # `loadgen footprint`: memory and disk limits in CI
     stats.go                     # Latency tracker (percentiles via sort)
     util.go, log.go              # Misc helpers
+  footprint/
+    limits.json                  # Memory and disk limits per embedded build
   scripts/
     run-local.sh                 # ★ Laptop entry point
     run-matrix-entry.sh          # One matrix cycle (used by local + CI)

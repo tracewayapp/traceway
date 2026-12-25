@@ -1,0 +1,104 @@
+name: Memory and disk use
+
+# Runs a fixed amount of work against the embedded builds and fails when one
+# needs more memory or disk than benchmarks/footprint/limits.json allows. See
+# "Memory and disk limits in CI" in benchmarks/README.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "benchmarks/loadgen/**"
+      - "benchmarks/footprint/**"
+      - ".github/workflows/footprint.yml"
+  pull_request:
+    types: [labeled]
+    paths:
+      - "backend/**"
+      - "benchmarks/loadgen/**"
+      - "benchmarks/footprint/**"
+      - ".github/workflows/footprint.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  footprint:
+    name: Memory and disk (${{ matrix.build }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # One build over its limit must not hide the other build's numbers.
+      fail-fast: false
+      matrix:
+        # The build flags mirror Dockerfile.sqlite and Dockerfile.duckdb.
+        include:
+          - build: sqlite
+            cgo: "0"
+            tags: ""
+          - build: duckdb
+            cgo: "1"
+            tags: telemetry_duckdb
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        id: setup-go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+
+      # Restore only: backend.yml saves these, built with the same flags, and a copy
+      # of our own would push them out of the repository's cache limit.
+      - name: Restore the Backend workflow's Go cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ matrix.build }}-${{ hashFiles('backend/go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ matrix.build }}-${{ hashFiles('backend/go.sum') }}-
+            go-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ matrix.build }}-
+
+      # No other pull request workflow builds this module.
+      - name: Check loadgen
+        if: matrix.build == 'sqlite'
+        working-directory: benchmarks/loadgen
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Build loadgen
+        working-directory: benchmarks/loadgen
+        run: go build -o "$RUNNER_TEMP/loadgen" .
+
+      - name: Build the backend
+        working-directory: backend
+        env:
+          CGO_ENABLED: ${{ matrix.cgo }}
+        run: go build -tags "${{ matrix.tags }}" -o "$RUNNER_TEMP/traceway" ./cmd/traceway
+
+      - name: Measure
+        run: |
+          "$RUNNER_TEMP/loadgen" footprint \
+            --binary "$RUNNER_TEMP/traceway" \
+            --build "${{ matrix.build }}" \
+            --limits benchmarks/footprint/limits.json \
+            --report-out "$RUNNER_TEMP/footprint-${{ matrix.build }}.json"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: footprint-${{ matrix.build }}
+          path: ${{ runner.temp }}/footprint-${{ matrix.build }}.json
+          if-no-files-found: ignore

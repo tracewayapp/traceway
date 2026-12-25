@@ -177,7 +177,7 @@ fn show(State(app): State<Arc<App>>, Path(slug): Path<String>) -> Result<Json<Pu
     let db = app.read()?;
     let page = find(&db, &slug)?;
     let mut incidents =
-        check_incidents::all(&db, page.organization_id, Some(now - TimeDelta::days(DAYS)))?;
+        check_incidents::recent(&db, page.organization_id, now - TimeDelta::days(DAYS))?;
     incidents.retain(|entry| entry.is_on(&page));
     let past_incidents = incidents
         .iter()

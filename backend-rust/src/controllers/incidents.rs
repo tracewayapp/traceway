@@ -27,7 +27,10 @@ use crate::{
         incident_update::IncidentUpdate,
         page::{Page, Paginated},
     },
-    repositories::transactional::{check_incidents, incident_updates},
+    repositories::transactional::{
+        check_incidents::{self, Of},
+        incident_updates,
+    },
     time::{date, now, stamp},
 };
 
@@ -67,18 +70,9 @@ fn find(db: &Connection, org: i64, id: i64) -> Result<Incident> {
     check_incidents::find(db, org, id)?.ok_or_else(|| err(404, "Incident not found"))
 }
 
-fn paginate(entries: Vec<Entry>, page: Page) -> Paginated<Entry> {
-    let pagination = page.of(entries.len());
-    let shown = entries.into_iter().skip(page.offset()).take(page.size());
-    Paginated {
-        data: shown.collect(),
-        pagination,
-    }
-}
-
 fn recent(State(app): State<Arc<App>>, Path(org): Path<i64>) -> Result<Json<Value>> {
     let since = Utc::now() - TimeDelta::days(90);
-    let incidents = check_incidents::all(&*app.read()?, org, Some(since))?;
+    let incidents = check_incidents::recent(&*app.read()?, org, since)?;
     Ok(Json(json!({"incidents": incidents})))
 }
 
@@ -98,10 +92,12 @@ fn of_page(
     let pagination = Page::from_query(query.text("page"), query.text("pageSize"));
     let db = app.read()?;
     let page = status_pages::find(&db, org, id)?;
-    let mut entries = check_incidents::all(&db, org, None)?;
-    entries.retain(|entry| entry.is_on(&page));
+    let (data, total) = check_incidents::list(&db, org, Of::StatusPage(&page), pagination)?;
     Ok(Json(PageIncidents {
-        incidents: paginate(entries, pagination),
+        incidents: Paginated {
+            data,
+            pagination: pagination.of(total),
+        },
         status_page: json!({"id": page.id, "name": page.name}),
     }))
 }
@@ -129,14 +125,16 @@ fn search(
             "The end of the range must not be before its start",
         ));
     }
-    let search = input.search.to_lowercase();
-    let mut entries = vec![];
-    for entry in check_incidents::all(&*app.read()?, org, from)? {
-        if entry.overlaps(from, to)? && entry.matches(&search) {
-            entries.push(entry);
-        }
-    }
-    Ok(Json(paginate(entries, page)))
+    let of = Of::Range {
+        search: &input.search.to_lowercase(),
+        from,
+        to,
+    };
+    let (data, total) = check_incidents::list(&*app.read()?, org, of, page)?;
+    Ok(Json(Paginated {
+        data,
+        pagination: page.of(total),
+    }))
 }
 
 fn timeline(State(app): State<Arc<App>>, Path((org, id)): Path<(i64, i64)>) -> Result<Json<Value>> {

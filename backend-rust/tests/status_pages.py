@@ -430,6 +430,16 @@ class Status(unittest.TestCase):
         self.assertEqual(request(q+"?page=-2&pageSize=0")["pagination"],dict(page=1,pageSize=25,total=1,totalPages=1))
         self.assertEqual(request("incidents")["incidents"][0]["title"],"Shop offline")
         self.assertEqual(request("overview/incidents",PAGE)["pagination"]["total"],1)
+        found = lambda **filter: request("overview/incidents",dict(PAGE,**filter))["pagination"]["total"]
+        self.assertEqual([found(search=text) for text in ["shop OFF"," test ","100%","_","nothing"]],[1,0,0,0,0])
+        self.assertEqual(found(search="Test"),1,"the name of its status page")
+        self.assertEqual([found(toDate="2020-01-01T00:00:00Z"),found(fromDate="2020-01-01T00:00:00Z")],[0,1])
+        second = request(q,dict(title="Slow"),status=201)["id"]
+        titles = lambda listed: [entry["title"] for entry in listed["data"]]
+        self.assertEqual([titles(request(q+f"?page={n}&pageSize=1")) for n in [1,2,3]],[["Slow"],["Shop offline"],[]])
+        both = request("overview/incidents",dict(pagination=dict(page=2,pageSize=1)))
+        self.assertEqual((titles(both),both["pagination"]["total"]),(["Shop offline"],2))
+        request("incidents/"+str(second),method="DELETE")
         self.assertEqual(request("overview/counts")["downMonitorsCount"],0)
         self.assertEqual(request("overview/monitors")["checks"][0]["projectName"],"Orders")
         public = c.call("GET","status/shop",token="")

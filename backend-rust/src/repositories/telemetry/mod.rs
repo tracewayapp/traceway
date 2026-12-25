@@ -15,5 +15,6 @@ mod store;
 mod embedded;
 
 pub mod charts;
+pub mod check_results;
 pub mod issue_owners;
 pub mod issues;

@@ -10,7 +10,6 @@ use axum::{
     routing::{get, post},
 };
 use chrono::{TimeDelta, Utc};
-use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -18,7 +17,6 @@ use uuid::Uuid;
 use crate::{
     Connection,
     app::App,
-    controllers::projects,
     db::peers::changed,
     error::{Error, Result, err, internal, validation},
     ext,
@@ -28,10 +26,15 @@ use crate::{
         extract::{BaseUrl, Body, Query, bearer},
         origin,
     },
-    models::{organization::OrgRole, project::Framework},
-    repositories::transactional::organizations,
+    models::{organization::OrgRole, project::Framework, setup::Session},
+    repositories::transactional::{
+        organizations, projects,
+        setup_plans::{self, Decision},
+        setup_tokens::{self, NewSetupToken},
+    },
     scope::blocking,
-    time::{display_date, now, stamp},
+    services,
+    time::{now, stamp},
 };
 use traceway_cli::plan;
 
@@ -153,18 +156,11 @@ enum Status {
 impl Planned {
     fn create(&self, tx: &Connection, organization: i64, user: i64) -> Result<Outcome> {
         let framework = Framework::parse(&self.framework)?;
-        let existing: Option<(String, String)> = tx
-            .query_row(
-                "SELECT id,framework FROM projects WHERE organization_id=? AND name=?
-                 ORDER BY created_at LIMIT 1",
-                params![organization, self.name],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
+        let existing = projects::by_name(tx, organization, &self.name)?;
         let Some((id, current)) = existing else {
             ext::limit_project(tx, organization)?;
             return Ok(Outcome {
-                id: projects::insert(tx, organization, &self.name, framework, user)?,
+                id: services::projects::create(tx, organization, &self.name, framework, user)?,
                 status: Status::Created,
             });
         };
@@ -175,10 +171,7 @@ impl Planned {
             )));
         }
         if framework.uploads_symbols() {
-            tx.execute(
-                "UPDATE projects SET source_map_token=? WHERE id=? AND source_map_token IS NULL",
-                params![projects::new_token(), id],
-            )?;
+            projects::add_source_map_token(tx, &id, &services::projects::new_token())?;
             changed(tx, "project_cache_changed", &id)?;
         }
         Ok(Outcome {
@@ -212,25 +205,16 @@ impl Credentials {
     ) -> Result<Vec<Self>> {
         let mut found = Vec::with_capacity(outcomes.len());
         for Outcome { id, status } in outcomes {
-            let credentials = db
-                .query_row(
-                    "SELECT name,framework,token,source_map_token FROM projects
-                     WHERE organization_id=? AND id=?",
-                    params![organization, id],
-                    |row| {
-                        Ok(Self {
-                            id: id.clone(),
-                            name: row.get(0)?,
-                            framework: row.get(1)?,
-                            token: row.get(2)?,
-                            source_map_token: row.get(3)?,
-                            backend_url: origin::instance(base),
-                            status: *status,
-                        })
-                    },
-                )
-                .optional()?;
-            found.extend(credentials);
+            let project = projects::credentials(db, organization, id)?;
+            found.extend(project.map(|project| Self {
+                id: id.clone(),
+                name: project.name,
+                framework: project.framework,
+                token: project.token,
+                source_map_token: project.source_map_token,
+                backend_url: origin::instance(base),
+                status: *status,
+            }));
         }
         Ok(found)
     }
@@ -247,15 +231,10 @@ impl Credentials {
     }
 }
 
-/// Whoever holds a setup token.
-struct Session {
-    user: i64,
-    organization: i64,
-    organization_name: String,
-    email: String,
-}
+/// Whoever holds the setup token of a request.
+struct Holder(Session);
 
-impl FromRequestParts<Arc<App>> for Session {
+impl FromRequestParts<Arc<App>> for Holder {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
         let token = bearer(&parts.headers).to_owned();
@@ -263,52 +242,25 @@ impl FromRequestParts<Arc<App>> for Session {
             return Err(err(401, ""));
         }
         let app = app.clone();
-        blocking(move || Self::of(&*app.read()?, &token)).await?
-    }
-}
-
-impl Session {
-    fn of(db: &Connection, token: &str) -> Result<Self> {
-        db.query_row(
-            "SELECT s.user_id,s.organization_id,o.name,u.email FROM setup_tokens s
-             JOIN users u ON u.id=s.user_id
-             JOIN organizations o ON o.id=s.organization_id
-             JOIN organization_users m
-                ON m.user_id=s.user_id AND m.organization_id=s.organization_id
-             WHERE m.role<>'readonly' AND s.token_hash=? AND s.expires_at>?",
-            params![auth::hash(token), now()],
-            |row| {
-                Ok(Self {
-                    user: row.get(0)?,
-                    organization: row.get(1)?,
-                    organization_name: row.get(2)?,
-                    email: row.get(3)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or_else(|| err(401, ""))
+        blocking(move || {
+            setup_tokens::session(&*app.read()?, &auth::hash(&token), &now())?
+                .map(Self)
+                .ok_or_else(|| err(401, ""))
+        })
+        .await?
     }
 }
 
 fn session(
     State(app): State<Arc<App>>,
-    session: Session,
+    Holder(session): Holder,
     BaseUrl(base): BaseUrl,
 ) -> Result<Json<Value>> {
     let db = app.read()?;
-    let projects = db
-        .prepare(
-            "SELECT id,name,framework FROM projects WHERE organization_id=? ORDER BY created_at",
-        )?
-        .query_map([session.organization], |row| {
-            Ok(json!({
-                "id": row.get::<_, String>(0)?,
-                "name": row.get::<_, String>(1)?,
-                "framework": row.get::<_, String>(2)?,
-            }))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let projects: Vec<Value> = projects::with_frameworks(&db, session.organization)?
+        .into_iter()
+        .map(|(id, name, framework)| json!({"id": id, "name": name, "framework": framework}))
+        .collect();
     Ok(Json(json!({
         "organizationId": session.organization,
         "organizationName": session.organization_name,
@@ -321,18 +273,11 @@ fn session(
 /// What became of the last plan.
 fn plan_status(
     State(app): State<Arc<App>>,
-    session: Session,
+    Holder(session): Holder,
     BaseUrl(base): BaseUrl,
 ) -> Result<Json<Value>> {
     let db = app.read()?;
-    let plan: Option<(String, Option<String>, Option<String>)> = db
-        .query_row(
-            "SELECT status,reject_reason,result FROM setup_plans
-             WHERE user_id=? AND organization_id=? ORDER BY created_at DESC LIMIT 1",
-            [session.user, session.organization],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
+    let plan = setup_plans::outcome(&db, session.user, session.organization)?;
     let Some((status, reason, result)) = plan else {
         return Ok(Json(json!({"status": "none"})));
     };
@@ -349,26 +294,19 @@ fn plan_status(
 /// Replaces the plan of this user, decided or not.
 fn propose(
     State(app): State<Arc<App>>,
-    session: Session,
+    Holder(session): Holder,
     Body(plan): Body<Plan<Proposed>>,
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let plan = plan.checked()?;
-    tx.execute(
-        "DELETE FROM setup_plans WHERE user_id=? AND organization_id=?",
-        [session.user, session.organization],
-    )?;
-    tx.execute(
-        "INSERT INTO setup_plans(id,user_id,organization_id,payload,status,created_at)
-         VALUES(?,?,?,?,'pending',?)",
-        params![
-            Uuid::new_v4().to_string(),
-            session.user,
-            session.organization,
-            plan,
-            now()
-        ],
+    setup_plans::replace(
+        &tx,
+        session.user,
+        session.organization,
+        &Uuid::new_v4().to_string(),
+        &plan,
+        &now(),
     )?;
     tx.commit()?;
     Ok(Json(json!({"status": "pending"})))
@@ -393,24 +331,15 @@ fn new_token(
     let token = auth::opaque("tws_");
     let prefix = &token[..12];
     let expires = stamp(Utc::now() + TOKEN_LIFETIME);
-    tx.execute(
-        "DELETE FROM setup_tokens WHERE user_id=? AND organization_id=?",
-        [user.id, organization_id],
-    )?;
-    tx.execute(
-        "INSERT INTO setup_tokens(id,token_hash,prefix,user_id,organization_id,created_at,
-            expires_at)
-         VALUES(?,?,?,?,?,?,?)",
-        params![
-            Uuid::new_v4().to_string(),
-            auth::hash(&token),
-            prefix,
-            user.id,
-            organization_id,
-            now(),
-            expires
-        ],
-    )?;
+    let new = NewSetupToken {
+        id: &Uuid::new_v4().to_string(),
+        hash: &auth::hash(&token),
+        prefix,
+        user: user.id,
+        organization: organization_id,
+        expires_at: &expires,
+    };
+    setup_tokens::replace(&tx, &new, &now())?;
     tx.commit()?;
     let created = json!({
         "token": token,
@@ -476,33 +405,20 @@ fn draft(
         .map_err(|_| err(400, "organizationId is required"))?;
     let db = app.read()?;
     check_writer(&db, organization, user.id)?;
-    let found = db
-        .query_row(
-            "SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result
-             FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=?
-             ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",
-            [organization],
-            |row| {
-                let draft = Draft {
-                    id: row.get(0)?,
-                    status: row.get(1)?,
-                    payload: row.get(2)?,
-                    created_at: display_date(row.get(3)?),
-                    requested_by_email: row.get(4)?,
-                    reject_reason: row
-                        .get::<_, Option<String>>(5)?
-                        .filter(|reason| !reason.is_empty()),
-                    backend_url: origin::instance(&base),
-                    projects: None,
-                };
-                Ok((draft, row.get::<_, Option<String>>(6)?))
-            },
-        )
-        .optional()?;
-    let Some((mut draft, result)) = found else {
+    let Some(plan) = setup_plans::of_organization(&db, organization)? else {
         return Ok(Json(json!({"draft": null})));
     };
-    if let Some(outcomes) = result.filter(|outcomes| !outcomes.is_empty()) {
+    let mut draft = Draft {
+        id: plan.id,
+        status: plan.status,
+        payload: plan.payload,
+        created_at: plan.created_at,
+        requested_by_email: plan.requested_by_email,
+        reject_reason: plan.reject_reason.filter(|reason| !reason.is_empty()),
+        backend_url: origin::instance(&base),
+        projects: None,
+    };
+    if let Some(outcomes) = plan.result.filter(|outcomes| !outcomes.is_empty()) {
         draft.projects = Some(Credentials::of_stored(
             &db,
             organization,
@@ -515,14 +431,8 @@ fn draft(
 
 /// The organization and the payload of a plan that `user` may still decide on.
 fn undecided(tx: &Connection, id: &str, user: i64) -> Result<(i64, Value)> {
-    let (organization, status, payload) = tx
-        .query_row(
-            "SELECT organization_id,status,payload FROM setup_plans WHERE id=?",
-            [id],
-            |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)),
-        )
-        .optional()?
-        .ok_or_else(|| err(404, "Proposal not found"))?;
+    let (organization, status, payload) =
+        setup_plans::find(tx, id)?.ok_or_else(|| err(404, "Proposal not found"))?;
     check_writer(tx, organization, user)?;
     if status != "pending" {
         return Err(already_decided());
@@ -583,19 +493,13 @@ fn decide(
     reason: &str,
     outcomes: Option<&[Outcome]>,
 ) -> Result<()> {
-    let decided = tx.execute(
-        "UPDATE setup_plans SET status=?,reject_reason=?,result=?,decided_at=?,decided_by=?
-         WHERE id=? AND status='pending'",
-        params![
-            status,
-            reason,
-            outcomes.map(|outcomes| json!(outcomes)),
-            now(),
-            user,
-            id
-        ],
-    )?;
-    if decided != 1 {
+    let decision = Decision {
+        status,
+        reason,
+        result: outcomes.map(|outcomes| json!(outcomes)),
+        user,
+    };
+    if !setup_plans::decide(tx, id, &decision, &now())? {
         return Err(already_decided());
     }
     Ok(())

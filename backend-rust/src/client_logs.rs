@@ -8,18 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{
-    Json,
-    http::header,
-    response::{IntoResponse, Response},
-};
 use opentelemetry_proto::tonic::{
-    collector::logs::v1::{
-        ExportLogsPartialSuccess, ExportLogsServiceRequest, ExportLogsServiceResponse,
-    },
-    logs::v1::LogRecord,
+    collector::logs::v1::ExportLogsServiceRequest, logs::v1::LogRecord,
 };
-use prost::Message;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -39,7 +30,6 @@ const WINDOW: Duration = Duration::from_secs(30);
 const MAX_ADDRESSES: usize = 65_536;
 const DEFAULT_LIMIT: usize = 1000;
 const REVIEW: &str = "Client log volume exceeded: review this device or shared network";
-const REJECTED: &str = "Client log rate limit exceeded; excess records discarded";
 
 type Attributes = BTreeMap<String, String>;
 
@@ -314,28 +304,6 @@ impl Outcome {
         )?;
         events.add(hash, REVIEW, "", true);
         Ok(())
-    }
-
-    /// The answer to an OpenTelemetry upload, which says how much of it was not stored.
-    pub fn answer(&self, protobuf: bool) -> Response {
-        if self.dropped == 0 {
-            return ingest::accepted(protobuf);
-        }
-        if protobuf {
-            let answer = ExportLogsServiceResponse {
-                partial_success: Some(ExportLogsPartialSuccess {
-                    rejected_log_records: self.dropped as i64,
-                    error_message: REJECTED.into(),
-                }),
-            };
-            let content = [(header::CONTENT_TYPE, "application/x-protobuf")];
-            return (content, answer.encode_to_vec()).into_response();
-        }
-        Json(json!({"partialSuccess": {
-            "rejectedLogRecords": self.dropped.to_string(),
-            "errorMessage": REJECTED,
-        }}))
-        .into_response()
     }
 }
 

@@ -12,11 +12,10 @@ use serde::Deserialize;
 use crate::{
     Connection,
     app::App,
-    controllers::{
-        members::OrgRole,
-        projects::{self, Framework},
-    },
-    ext, monitoring,
+    controllers::projects,
+    ext,
+    models::{organization::OrgRole, project::Framework},
+    monitoring,
     services::password,
     time::{now, stamp},
     unwind,

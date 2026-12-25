@@ -8,17 +8,14 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use rusqlite::{OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use rusqlite::params;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::account::{MEMBERSHIP, effective};
-use crate::models::project::Project;
 use crate::{
-    Connection, Row,
+    Connection,
     app::App,
-    controllers::members::{self, OrgRole},
     db::peers::changed,
     error::{Result, err, validation},
     ext,
@@ -28,8 +25,13 @@ use crate::{
         extract::{BaseUrl, Body},
         origin,
     },
+    models::{
+        organization::OrgRole,
+        project::{Details, Framework, Project},
+    },
+    repositories::transactional::{organizations, projects},
     services::dashboards::templates,
-    time::{display_date, now},
+    time::now,
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -47,133 +49,9 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 
-/// What a project is instrumented with.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Framework(&'static str);
-
-impl Framework {
-    const ALL: [&str; 24] = [
-        "gin",
-        "fiber",
-        "chi",
-        "fasthttp",
-        "stdlib",
-        "custom",
-        "react",
-        "svelte",
-        "vuejs",
-        "nextjs",
-        "nestjs",
-        "express",
-        "remix",
-        "jquery",
-        "react-native",
-        "hono",
-        "cloudflare",
-        "opentelemetry",
-        "symfony",
-        "laravel",
-        "django",
-        "flutter",
-        "android",
-        "ios",
-    ];
-
-    pub fn parse(name: &str) -> Result<Self> {
-        match Self::ALL.into_iter().find(|known| *known == name) {
-            Some(known) => Ok(Self(known)),
-            None => Err(validation(&format!(
-                "Framework must be one of: {}",
-                Self::ALL.join(", ")
-            ))),
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        self.0
-    }
-
-    /// Whether its builds upload source maps or debug symbols, for which a project has a token.
-    pub fn uploads_symbols(self) -> bool {
-        matches!(
-            self.0,
-            "react" | "svelte" | "vuejs" | "jquery" | "flutter" | "android" | "ios"
-        )
-    }
-}
-
-/// A project as its members see it.
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Details {
-    pub id: String,
-    name: String,
-    token: String,
-    framework: String,
-    organization_id: i64,
-    created_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    source_map_token: Option<String>,
-    drop_healthy_healthchecks: bool,
-    healthcheck_paths: Vec<String>,
-    profile_label_allowlist: Vec<String>,
-    ai_flagged_terms: Vec<String>,
-    ai_flagged_languages: Vec<String>,
-    backend_url: String,
-    role: OrgRole,
-}
-
-impl Details {
-    pub fn list(db: &Connection, user: i64, base: &str) -> Result<Vec<Self>> {
-        let projects = db
-            .prepare_cached(&format!("{} ORDER BY p.created_at", Self::select()))?
-            .query_map([user], |row| Self::read(row, base))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(projects)
-    }
-
-    fn find(db: &Connection, user: i64, project: &str, base: &str) -> Result<Self> {
-        db.query_row(
-            &format!("{} AND p.id=?", Self::select()),
-            params![user, project],
-            |row| Self::read(row, base),
-        )
-        .optional()?
+fn find(db: &Connection, user: i64, project: &str, base: &str) -> Result<Details> {
+    projects::find(db, user, project, &origin::instance(base))?
         .ok_or_else(|| err(404, "Project not found"))
-    }
-
-    fn select() -> String {
-        format!("SELECT p.*,m.role AS membership,r.role AS override_role {MEMBERSHIP}")
-    }
-
-    fn read(row: &Row, base: &str) -> rusqlite::Result<Self> {
-        let list = |column: &str| {
-            let stored: Value = row.get(column)?;
-            Ok::<Vec<String>, rusqlite::Error>(serde_json::from_value(stored).unwrap_or_default())
-        };
-        let role = effective(row.get("membership")?, row.get("override_role")?);
-        let (token, source_map_token) = if role == OrgRole::Readonly {
-            ("read-only-hidden-token".into(), None)
-        } else {
-            (row.get("token")?, row.get("source_map_token")?)
-        };
-        Ok(Self {
-            id: row.get("id")?,
-            name: row.get("name")?,
-            token,
-            framework: row.get("framework")?,
-            organization_id: row.get("organization_id")?,
-            created_at: display_date(row.get("created_at")?),
-            source_map_token,
-            drop_healthy_healthchecks: row.get("drop_healthy_healthchecks")?,
-            healthcheck_paths: list("healthcheck_paths")?,
-            profile_label_allowlist: list("profile_label_allowlist")?,
-            ai_flagged_terms: list("ai_flagged_terms")?,
-            ai_flagged_languages: list("ai_flagged_languages")?,
-            backend_url: origin::instance(base),
-            role,
-        })
-    }
 }
 
 fn list(
@@ -181,7 +59,11 @@ fn list(
     user: Identity,
     BaseUrl(base): BaseUrl,
 ) -> Result<Json<Vec<Details>>> {
-    Details::list(&*app.read()?, user.id, &base).map(Json)
+    Ok(Json(projects::list(
+        &*app.read()?,
+        user.id,
+        &origin::instance(&base),
+    )?))
 }
 
 #[derive(Deserialize)]
@@ -205,7 +87,8 @@ fn create(
     let organization = input.organization_id.unwrap_or(project.org);
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    if members::role(&tx, organization, user.id)?.is_none_or(|role| role == OrgRole::Readonly) {
+    if organizations::role(&tx, organization, user.id)?.is_none_or(|role| role == OrgRole::Readonly)
+    {
         return Err(err(
             403,
             "You don't have permission to create projects in this organization",
@@ -214,7 +97,7 @@ fn create(
     let framework = Framework::parse(&input.framework)?;
     ext::limit_project(&tx, organization)?;
     let id = insert(&tx, organization, &input.name, framework, user.id)?;
-    let created = Details::find(&tx, user.id, &id, &base)?;
+    let created = find(&tx, user.id, &id, &base)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -344,7 +227,7 @@ fn update(
             )?;
         }
     }
-    let updated = Details::find(&tx, user.id, &project.id, &base)?;
+    let updated = find(&tx, user.id, &project.id, &base)?;
     changed(&tx, "project_cache_changed", &project.id)?;
     tx.commit()?;
     Ok(Json(updated))

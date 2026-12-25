@@ -24,7 +24,6 @@ use crate::oncall::{
 use crate::{
     Connection, Row,
     app::App,
-    controllers::members::{self, OrgRole},
     error::{Result, err, internal, validation},
     json::{canonical, object_or_default},
     middleware::{
@@ -32,8 +31,9 @@ use crate::{
         endpoint::{Role, allow},
         extract::{Body, Query},
     },
-    models::project::Project,
+    models::{organization::OrgRole, project::Project},
     monitoring,
+    repositories::transactional::organizations,
     time::{date, display_date, now, stamp},
 };
 
@@ -529,7 +529,7 @@ fn remove_override(
     let found = Override::find(&tx, schedule, id)?;
     let own = found.user_id == user.id || found.created_by == Some(user.id);
     if !own {
-        let role = members::role(&tx, org, user.id)?;
+        let role = organizations::role(&tx, org, user.id)?;
         if !role.is_some_and(OrgRole::manages) {
             return Err(err(
                 403,

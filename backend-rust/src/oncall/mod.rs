@@ -12,8 +12,8 @@ use rusqlite::params;
 use crate::{
     Connection,
     app::App,
-    controllers::members,
     error::{Result, validation},
+    repositories::transactional::organizations,
 };
 
 pub use crate::controllers::escalation_policies::belongs_to as policy_belongs_to;
@@ -72,5 +72,5 @@ impl Named {
 }
 
 pub fn is_member(db: &Connection, org: i64, user: i64) -> Result<bool> {
-    Ok(members::role(db, org, user)?.is_some())
+    Ok(organizations::role(db, org, user)?.is_some())
 }

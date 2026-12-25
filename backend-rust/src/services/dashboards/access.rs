@@ -4,10 +4,9 @@ use uuid::Uuid;
 
 use crate::{
     Connection,
-    controllers::members::{self, OrgRole},
     error::{Error, Result, err, validation},
-    models::project::Project,
-    repositories::transactional::projects,
+    models::{organization::OrgRole, project::Project},
+    repositories::transactional::{organizations, projects},
 };
 
 pub fn no_dashboard() -> Error {
@@ -25,7 +24,7 @@ pub fn check_member(
     user: i64,
     missing: fn() -> Error,
 ) -> Result<OrgRole> {
-    members::role(db, organization, user)?.ok_or_else(missing)
+    organizations::role(db, organization, user)?.ok_or_else(missing)
 }
 
 /// Refuses, besides, members who may only read.

@@ -21,7 +21,6 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
-    controllers::account::access,
     error::{Result, err},
     middleware::{
         auth::Identity,
@@ -41,6 +40,7 @@ use crate::{
         check_name, cut_name, free_name, name_taken,
         templates::default_key,
     },
+    services::project_access,
 };
 
 const MAX_BODY: usize = 5 << 20;
@@ -136,7 +136,7 @@ pub fn routes() -> Router<Arc<App>> {
 /// dashboards of an organization, one the user cannot reach is as good as none.
 pub fn open_project(app: &App, query: &Query, user: &Identity) -> Result<Option<Project>> {
     let project = query.get("projectId").map(String::as_str);
-    match access(app, project, user.id) {
+    match project_access::find(app, project, user.id) {
         Ok(project) => Ok(Some(project)),
         Err(refused) if matches!(refused.status(), 400 | 403) => Ok(None),
         Err(failed) => Err(failed),
@@ -147,7 +147,7 @@ pub fn open_project(app: &App, query: &Query, user: &Identity) -> Result<Option<
 fn target_project(app: &App, query: &Query, user: &Identity) -> Result<Option<Project>> {
     query
         .get("projectId")
-        .map(|project| access(app, Some(project), user.id))
+        .map(|project| project_access::find(app, Some(project), user.id))
         .transpose()
 }
 

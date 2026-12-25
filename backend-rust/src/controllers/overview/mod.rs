@@ -7,16 +7,13 @@ mod home;
 mod issues;
 mod servers;
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use axum::{
     Router,
     routing::{get, post},
 };
 use chrono::{DateTime, Utc};
-use serde::Serialize;
-
-pub use health::{Health, snapshot as health_snapshot};
 
 use crate::{
     app::App,
@@ -89,46 +86,4 @@ fn check_range(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
         return Err(validation(message));
     }
     Ok(())
-}
-
-/// A mean of values, some of which may stand for several.
-#[derive(Clone, Copy, Default)]
-struct Average {
-    sum: f64,
-    count: i64,
-}
-
-impl Average {
-    fn of(value: f64) -> Self {
-        Self {
-            sum: value,
-            count: 1,
-        }
-    }
-
-    fn add(&mut self, value: f64, count: i64) {
-        self.sum += value * count as f64;
-        self.count += count;
-    }
-
-    fn get(&self) -> f64 {
-        self.sum / self.count.max(1) as f64
-    }
-}
-
-/// Averages by the second their interval starts at.
-type Points = BTreeMap<i64, Average>;
-
-#[derive(Serialize)]
-struct Point {
-    timestamp: Option<DateTime<Utc>>,
-    value: f64,
-}
-
-fn trend(points: &Points) -> Vec<Point> {
-    let points = points.iter().map(|(&at, average)| Point {
-        timestamp: DateTime::from_timestamp(at, 0),
-        value: average.get(),
-    });
-    points.collect()
 }

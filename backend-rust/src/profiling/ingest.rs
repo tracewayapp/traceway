@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::{archives, batch::Batch, otlp, parse, project};
 use crate::{
     app::App,
+    db::telemetry,
     error::{Result, err},
     models::profile::Labels,
     monitoring, storage, unwind,
@@ -53,10 +54,7 @@ pub fn ingest(
     for batch in batches {
         batch.store(&tx, id, &key)?;
     }
-    #[cfg(feature = "pgch")]
-    tx.commit_in_order(&["profiling_stacks", "profiling_samples", "profiles"])?;
-    #[cfg(not(feature = "pgch"))]
-    tx.commit()?;
+    telemetry::commit_in_order(tx, &["profiling_stacks", "profiling_samples", "profiles"])?;
     if !key.is_empty() {
         let raw = data.to_vec();
         unwind::detached(move || {

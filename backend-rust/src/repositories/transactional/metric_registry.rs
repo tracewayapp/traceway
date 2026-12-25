@@ -92,3 +92,12 @@ pub fn register(db: &Connection, project: &str, name: &str, kind: &str, unit: &s
     )?;
     Ok(())
 }
+
+/// Adds a metric unless its name is known.
+pub fn add(db: &Connection, project: &str, name: &str, kind: &str, unit: &str) -> Result<()> {
+    db.execute(
+                "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+        params![project, name, kind, unit, now()],
+    )?;
+    Ok(())
+}

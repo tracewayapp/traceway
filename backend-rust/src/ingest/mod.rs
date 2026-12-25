@@ -20,8 +20,6 @@ pub use attributes::{
     attrs, float_text, json_object, otel_id, otel_time, received_at, stored_attrs, string_attr,
     text, typed_attrs,
 };
-#[cfg(feature = "duckdb")]
-pub use logs::Writers;
 pub use registry::{Names, Registry};
 
 /// Who sent an upload.

@@ -11,13 +11,15 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::Attributes;
-use crate::{db::telemetry, error::Result, ingest};
+use crate::{
+    db::telemetry,
+    error::Result,
+    ingest,
+    repositories::telemetry::spans::{self, NewNativeSpan},
+};
 
 const ID: &str = "traceway.native.span_id";
 const PARENT: &str = "traceway.native.parent_span_id";
-
-const COLUMNS: &str = "span_id,parent_span_id,name,span_kind,status_code,service_name,\
-    start_time_unix_nano,end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp";
 
 /// The ids are hex: 32 digits for a UUID, 16 for one that came from OpenTelemetry.
 pub struct Span<'a> {
@@ -49,26 +51,26 @@ impl Span<'_> {
         if !self.service.is_empty() {
             resource.insert("service.name".into(), self.service.into());
         }
-        rows.span(
-            project,
-            self.trace,
-            COLUMNS,
-            telemetry::params![
-                self.id,
-                self.parent,
-                self.name,
-                self.kind,
-                self.status,
-                self.service,
-                self.start.to_string(),
-                end.to_string(),
-                self.duration,
-                ingest::received_at(self.start),
-                json!(self.attributes),
-                json!({"attributes": resource}),
-                r#"{"attributes":{}}"#,
-                payload
-            ],
+        spans::insert_native(
+            rows,
+            NewNativeSpan {
+                project,
+                trace: self.trace,
+                id: self.id,
+                parent: self.parent,
+                name: self.name,
+                kind: self.kind,
+                status_code: self.status,
+                service: self.service,
+                start: self.start,
+                end,
+                duration: self.duration,
+                recorded_at: ingest::received_at(self.start),
+                attributes: json!(self.attributes),
+                resource: json!({"attributes": resource}),
+                scope: r#"{"attributes":{}}"#,
+                otlp: payload,
+            },
         )?;
         Ok(())
     }

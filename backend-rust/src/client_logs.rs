@@ -16,11 +16,12 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
-    db::telemetry::{Inserts, params},
+    db::telemetry::Inserts,
     error::Result,
     ingest,
     ingest::exceptions::source,
     notifications::Events,
+    repositories::telemetry::issues::{self, NewOccurrence},
     services::fingerprint,
     time::now,
     unwind::Lock,
@@ -283,24 +284,23 @@ impl Outcome {
             return Ok(());
         };
         let hash = fingerprint::hash(REVIEW, true);
-        rows.add(
-            "exceptions_v2",
-            source::EXCEPTION,
-            params![
-                Uuid::new_v4().to_string(),
+        issues::insert(
+            rows,
+            NewOccurrence {
+                id: Uuid::new_v4().to_string(),
                 project,
-                "",
-                "",
-                "",
-                hash,
-                REVIEW,
-                now(),
-                json!(fields),
-                "",
-                "",
-                true,
-                self.session
-            ],
+                trace: "",
+                span: "",
+                trace_type: "",
+                hash: &hash,
+                stack: REVIEW,
+                recorded_at: now(),
+                attributes: json!(fields),
+                version: "",
+                server: "",
+                is_message: true,
+                session: self.session.clone(),
+            },
         )?;
         events.add(hash, REVIEW, "", true);
         Ok(())

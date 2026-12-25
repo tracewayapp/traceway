@@ -71,7 +71,7 @@ impl Webhook {
         for _ in 0..=MAX_REDIRECTS {
             let mut headers = HeaderMap::new();
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-            if same_site(&target, &origin) {
+            if trusted(&target, &origin) {
                 self.authorize(&mut headers, host.as_deref(), &payload)?;
             }
             let request = client
@@ -198,6 +198,12 @@ fn same_site(url: &Url, origin: &Url) -> bool {
     }
 }
 
+/// Whether `url` may see the credentials meant for `origin`: not elsewhere, and never in the clear
+/// when the channel asks for https.
+fn trusted(url: &Url, origin: &Url) -> bool {
+    same_site(url, origin) && (url.scheme() == "https" || origin.scheme() != "https")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +274,15 @@ mod tests {
         let same = |a, b| same_site(&Url::parse(a).unwrap(), &Url::parse(b).unwrap());
         assert!(same("http://A.Example.com/", "http://example.com/x"));
         assert!(!same("http://badexample.com/", "http://example.com/"));
+    }
+
+    #[test]
+    fn credentials_stay_encrypted_and_on_the_site() {
+        let trusted = |a, b| trusted(&Url::parse(a).unwrap(), &Url::parse(b).unwrap());
+        assert!(trusted("https://api.example.com/", "https://example.com/"));
+        assert!(trusted("https://example.com/", "http://example.com/"));
+        assert!(trusted("http://example.com/", "http://example.com/"));
+        assert!(!trusted("http://example.com/", "https://example.com/"));
+        assert!(!trusted("https://other.test/", "https://example.com/"));
     }
 }

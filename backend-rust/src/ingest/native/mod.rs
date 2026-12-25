@@ -87,7 +87,7 @@ impl Healthchecks {
 /// Stores a report, all of it or nothing, and answers how many of its messages it dropped.
 pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Result<usize> {
     let started = Instant::now();
-    let report: Report = monitoring::spanned("decoding the report", &[], || decode(data))?;
+    let mut report: Report = monitoring::spanned("decoding the report", &[], || decode(data))?;
     let decoded = started.elapsed();
     let (drop_healthchecks, patterns, framework) = settings(app, &project.id)?;
     let client = sdk::is_client(&framework);
@@ -119,6 +119,36 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
         upload.limited();
     }
 
+    let stacks = match framework.as_str() {
+        "android" => Stacks::Android(&report.proguard_uuid),
+        _ if !project.symbols => Stacks::Readable,
+        "flutter" | "ios" => Stacks::Dwarf(&framework),
+        framework if is_javascript(framework) => Stacks::JavaScript,
+        _ => Stacks::Readable,
+    };
+    // Symbols may have to come from a bucket, and with the store taken every upload waits for them.
+    for frame in &mut report.collection_frames {
+        frame.stack_traces.retain(|exception| {
+            let Exception {
+                session_id,
+                attributes,
+                is_message,
+                ..
+            } = exception;
+            let over_quota =
+                client && *is_message && !quota.keep(ip, session_id.as_deref(), attributes);
+            !over_quota && allowed.exceptions
+        });
+        for exception in &mut frame.stack_traces {
+            stacks.resolve(&project.id, exception);
+        }
+        if matches!(stacks, Stacks::JavaScript) {
+            for segment in &mut frame.session_recordings {
+                segment.resolve_logs(&project.id, &Attributes::new())?;
+            }
+        }
+    }
+
     let storing = monitoring::span("storing the report");
     let events = notifications::Events::new(&upload);
     let mut db = app.store()?;
@@ -131,13 +161,6 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
         server: &report.server_name,
         version: &report.app_version,
         ip,
-        stacks: match framework.as_str() {
-            "android" => Stacks::Android(&report.proguard_uuid),
-            _ if !project.symbols => Stacks::Readable,
-            "flutter" | "ios" => Stacks::Dwarf(&framework),
-            framework if is_javascript(framework) => Stacks::JavaScript,
-            _ => Stacks::Readable,
-        },
     };
     let mut stored = 0;
     let mut metrics = BTreeSet::new();
@@ -170,17 +193,6 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
             rows.sessions(frame.sessions, client)?;
         }
         for exception in frame.stack_traces {
-            let Exception {
-                session_id,
-                attributes,
-                is_message,
-                ..
-            } = &exception;
-            let over_quota =
-                client && *is_message && !quota.keep(ip, session_id.as_deref(), attributes);
-            if over_quota || !allowed.exceptions {
-                continue;
-            }
             stored += 1;
             let clip = exception.session_recording_id.clone();
             let key = rows.exception(exception)?;
@@ -193,11 +205,8 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
                 metrics.insert(metric.name);
             }
         }
-        for mut segment in frame.session_recordings {
+        for segment in frame.session_recordings {
             let exception = clips.get(&segment.exception_id).copied();
-            if matches!(rows.stacks, Stacks::JavaScript) {
-                segment.resolve_logs(&project.id, &Attributes::new())?;
-            }
             if let Some(job) = segment.into_job(&project.id, exception)? {
                 recorded_bytes += job.body.len();
                 if allowed.replay {

@@ -7,7 +7,6 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{
-    Attributes,
     report::{self, Exception, Metric, Run, Session, id},
     span::Span,
 };
@@ -45,13 +44,14 @@ pub enum Stacks<'a> {
 }
 
 impl Stacks<'_> {
-    fn resolve(&self, project: &str, stack: String, debug_ids: &Attributes) -> String {
-        match self {
-            Self::Readable => stack,
-            Self::JavaScript => symbols::resolve(project, &stack, Some(debug_ids)),
-            Self::Dwarf(platform) => symbols::dwarf::resolve(project, &stack, platform),
-            Self::Android(build) => symbols::android(project, build, &stack),
-        }
+    pub fn resolve(&self, project: &str, exception: &mut Exception) {
+        let stack = &exception.stack_trace;
+        exception.stack_trace = match self {
+            Self::Readable => return,
+            Self::JavaScript => symbols::resolve(project, stack, Some(&exception.debug_ids)),
+            Self::Dwarf(platform) => symbols::dwarf::resolve(project, stack, platform),
+            Self::Android(build) => symbols::android(project, build, stack),
+        };
     }
 }
 
@@ -62,7 +62,6 @@ pub struct Rows<'a, 'db> {
     pub server: &'a str,
     pub version: &'a str,
     pub ip: IpAddr,
-    pub stacks: Stacks<'a>,
 }
 
 impl Rows<'_, '_> {
@@ -187,9 +186,7 @@ impl Rows<'_, '_> {
         let session = exception
             .session_id
             .and_then(|id| Uuid::parse_str(&id).ok());
-        let stack = self
-            .stacks
-            .resolve(self.project, exception.stack_trace, &exception.debug_ids);
+        let stack = exception.stack_trace;
         let hash = fingerprint::hash(&stack, exception.is_message);
         issues::insert(
             self.inserts,

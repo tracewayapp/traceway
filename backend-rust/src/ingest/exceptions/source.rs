@@ -9,30 +9,22 @@ use opentelemetry_proto::tonic::{
 use serde_json::json;
 use uuid::Uuid;
 
-use super::stack;
+use super::{
+    ID, MESSAGE, STACK, TYPE, field,
+    stacks::{Stacks, exceptions},
+};
 use crate::{
     db::telemetry::Inserts,
     error::{Result, internal},
-    ingest::spans::{classify::has_exception, storable_time},
+    ingest::spans::storable_time,
     ingest::string_attr,
     notifications::Events,
     repositories::telemetry::issues::{self, NewOccurrence},
     services::fingerprint,
-    symbols,
     time::now,
 };
 
 type Fields = BTreeMap<String, String>;
-
-const TYPE: &str = "exception.type";
-const MESSAGE: &str = "exception.message";
-const STACK: &str = "exception.stacktrace";
-const ID: &str = "traceway.exception.id";
-const LANGUAGE: &str = "telemetry.sdk.language";
-
-fn field<'a>(fields: &'a Fields, key: &str) -> &'a str {
-    fields.get(key).map(String::as_str).unwrap_or_default()
-}
 
 /// The attributes of a client's resource that say who and what it is.
 pub fn client_resource(resource: &Fields) -> Fields {
@@ -73,24 +65,13 @@ fn exception_id(attributes: &[KeyValue]) -> Option<Uuid> {
     usable_uuid(string_attr(attributes, ID))
 }
 
-/// Whose stacks need symbols, and which.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Platform {
-    JavaScript,
-    Android,
-    Ios,
-    Dart,
-    Other,
-}
-
 /// Where exceptions come from: the resource and the span they were uploaded with.
 pub struct Source<'a> {
     pub events: &'a Events<'a>,
-    pub symbols_enabled: bool,
+    pub stacks: Stacks<'a>,
     /// Whether the project is a browser's or an app's.
     pub client: bool,
     pub project: &'a str,
-    pub scope: &'a str,
     pub trace: &'a str,
     pub span: &'a str,
     pub resource: &'a Fields,
@@ -112,92 +93,6 @@ struct Issue<'a> {
 }
 
 impl Source<'_> {
-    fn language(&self) -> &str {
-        string_attr(self.resource_raw, LANGUAGE)
-    }
-
-    fn platform(&self) -> Platform {
-        match self.language().trim().to_lowercase().as_str() {
-            "webjs" | "nodejs" | "javascript" | "typescript" => Platform::JavaScript,
-            "android" | "java" | "kotlin" => Platform::Android,
-            "ios" | "swift" => Platform::Ios,
-            "dart" => Platform::Dart,
-            _ => Platform::Other,
-        }
-    }
-
-    fn resolve_js(&self, stack: String, debug_ids: Option<&Fields>) -> String {
-        if !symbols::js(self.language(), self.scope) {
-            return stack;
-        }
-        let canonical = symbols::canonicalize(&stack);
-        if self.symbols_enabled {
-            symbols::resolve(self.project, &canonical, debug_ids)
-        } else {
-            canonical
-        }
-    }
-
-    fn resolve_app(&self, stack: String) -> String {
-        if !self.symbols_enabled {
-            return stack;
-        }
-        match self.platform() {
-            Platform::Android => {
-                let build = string_attr(self.resource_raw, "app.debug.proguard_uuid");
-                symbols::android(self.project, build, &stack)
-            }
-            Platform::Dart => symbols::dwarf::resolve(self.project, &stack, "dart"),
-            Platform::Ios => symbols::dwarf::resolve(self.project, &stack, "ios"),
-            Platform::JavaScript | Platform::Other => stack,
-        }
-    }
-
-    /// Stores the language with an exception whose stack is shown by language.
-    fn mark_language(&self, attributes: &mut Fields) {
-        if matches!(self.platform(), Platform::JavaScript | Platform::Android) {
-            attributes.insert(LANGUAGE.into(), self.language().to_owned());
-        }
-    }
-
-    /// A stored log record carries its exception's stack symbolicated, as the issue shows it.
-    pub fn symbolicate_record(&self, fields: &mut Fields, debug_ids: Option<&Fields>) {
-        let Some(stack) = fields.get_mut(STACK).filter(|stack| !stack.is_empty()) else {
-            return;
-        };
-        let resolved = self.resolve_js(std::mem::take(stack), debug_ids);
-        *stack = if self.platform() == Platform::Ios {
-            self.resolve_app(resolved)
-        } else {
-            resolved
-        };
-    }
-
-    /// R8 retraces the type and the frames of a stored record together; the issue keeps its own
-    /// formatted trace. Says whether that changed anything.
-    fn retrace_record(&self, fields: &mut Fields) -> bool {
-        let stack = field(fields, STACK);
-        if stack.is_empty() || !self.symbols_enabled || self.platform() != Platform::Android {
-            return false;
-        }
-        let exception = Some(field(fields, TYPE)).filter(|name| !name.contains(['\r', '\n']));
-        let exception = exception.unwrap_or_default();
-        let text = format!("{exception}\n{stack}");
-        let retraced = self.resolve_app(text.clone());
-        let Some((line, trace)) = retraced
-            .split_once('\n')
-            .filter(|(_, trace)| retraced != text && !trace.is_empty())
-        else {
-            return false;
-        };
-        let known_type = !exception.is_empty() && !line.is_empty();
-        fields.insert(STACK.into(), trace.into());
-        if known_type {
-            fields.insert(TYPE.into(), line.into());
-        }
-        true
-    }
-
     /// Stores the log record `fields` as an occurrence if `event` names one.
     pub fn log(
         &self,
@@ -210,11 +105,7 @@ impl Source<'_> {
     ) -> Result<()> {
         let is_message = event == "traceway.message";
         let stack = match event {
-            "exception" => {
-                let [exception, message, stack] =
-                    [TYPE, MESSAGE, STACK].map(|key| field(fields, key));
-                Some(self.resolve_app(stack::format(exception, message, stack)))
-            }
+            "exception" => Some(self.stacks.of_record(fields)),
             "traceway.message" => [body, field(fields, MESSAGE)]
                 .into_iter()
                 .find(|text| !text.is_empty())
@@ -222,7 +113,7 @@ impl Source<'_> {
             _ => None,
         };
         let Some(stack) = stack else {
-            self.retrace_record(fields);
+            self.stacks.retrace_record(fields);
             return Ok(());
         };
         let mut attributes = if self.client {
@@ -234,8 +125,8 @@ impl Source<'_> {
         for key in ["event.name", STACK, ID] {
             attributes.remove(key);
         }
-        self.mark_language(&mut attributes);
-        if self.retrace_record(fields)
+        self.stacks.mark_language(&mut attributes);
+        if self.stacks.retrace_record(fields)
             && !is_message
             && let Some(exception) = fields.get(TYPE)
         {
@@ -274,30 +165,17 @@ impl Source<'_> {
         trace_type: &str,
         fields: &Fields,
     ) -> Result<()> {
+        if !self.events.allowed() {
+            return Ok(());
+        }
         let mut attributes = fields.clone();
         if self.client {
             attributes = client_resource(self.resource);
             attributes.extend(fields.clone());
             attributes.remove(ID);
         }
-        self.mark_language(&mut attributes);
-        let mut recorded = false;
-        for event in &span.events {
-            if event.name == "exception" {
-                recorded = true;
-                let raw = &event.attributes;
-                self.span_event(
-                    rows,
-                    span,
-                    event.time_unix_nano,
-                    raw,
-                    trace_type,
-                    &attributes,
-                )?;
-            }
-        }
-        if !recorded && has_exception(&span.attributes) {
-            let (at, raw) = (span.start_time_unix_nano, &span.attributes);
+        self.stacks.mark_language(&mut attributes);
+        for (at, raw) in exceptions(span) {
             self.span_event(rows, span, at, raw, trace_type, &attributes)?;
         }
         Ok(())
@@ -312,13 +190,7 @@ impl Source<'_> {
         trace_type: &str,
         attributes: &Fields,
     ) -> Result<()> {
-        let [exception, message, stack] = [TYPE, MESSAGE, STACK].map(|key| string_attr(raw, key));
-        let stack = stack::honeycomb(exception, message, raw).unwrap_or_else(|| {
-            let frames = stack::android_frames(raw).filter(|_| stack.is_empty());
-            stack::format(exception, message, frames.as_deref().unwrap_or(stack))
-        });
-        let debug_ids = symbols::ids(&[raw, &span.attributes, self.resource_raw]);
-        let stack = self.resolve_app(self.resolve_js(stack, debug_ids.as_ref()));
+        let stack = self.stacks.of_event(span, raw);
         let is_message = raw
             .iter()
             .filter(|attribute| attribute.key == "traceway.is_message")

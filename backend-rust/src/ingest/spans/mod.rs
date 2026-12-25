@@ -32,10 +32,14 @@ use crate::{
     db::telemetry::Inserts,
     error::{Result, internal},
     ext::Upload,
-    ingest::exceptions::source::Source,
     ingest::{
         ai::{CallData, Matcher, Payload, is_model, upload as store_payloads},
-        attrs, otel_id, otel_time, stored_attrs, string_attr,
+        attrs,
+        exceptions::{
+            source::Source,
+            stacks::{Resolved, Stacks},
+        },
+        otel_id, otel_time, stored_attrs, string_attr,
     },
     models::project::TokenProject,
     monitoring, notifications,
@@ -84,6 +88,7 @@ pub fn export(
         project: id,
         namespace: Uuid::parse_str(id).map_err(internal)?,
         symbols_enabled: project.symbols,
+        resolved: Resolved::default(),
         client,
         kept,
         upload,
@@ -101,6 +106,7 @@ pub fn export(
         rejected: 0,
         refused: 0,
     };
+    export.look_up_stacks(&batch);
     let mut db = app.store()?;
     for insert in 0..days.inserts() {
         let transaction = db.transaction()?;
@@ -291,6 +297,7 @@ struct Export<'a> {
     /// The project again, from which the ids of its records are derived.
     namespace: Uuid,
     symbols_enabled: bool,
+    resolved: Resolved,
     /// Whether the project is a browser's or an app's, whose spans are never promoted.
     client: bool,
     /// Whether the plan still stores spans.
@@ -308,6 +315,35 @@ struct Export<'a> {
 }
 
 impl Export<'_> {
+    fn stacks<'a>(&'a self, resource: &'a [KeyValue], scope: &'a str) -> Stacks<'a> {
+        Stacks {
+            resolved: &self.resolved,
+            symbols_enabled: self.symbols_enabled,
+            project: self.project,
+            scope,
+            resource,
+        }
+    }
+
+    fn look_up_stacks(&self, batch: &ExportTraceServiceRequest) {
+        if !self.events.allowed() {
+            return;
+        }
+        for resource in &batch.resource_spans {
+            let about = resource.resource.as_ref();
+            let raw = about.map(|about| &*about.attributes).unwrap_or_default();
+            for group in &resource.scope_spans {
+                let scope = group.scope.as_ref().map_or("", |scope| &scope.name);
+                let stacks = self.stacks(raw, scope);
+                for span in &group.spans {
+                    if valid_ids(span) && !self.removed.contains(&key(span)) {
+                        stacks.look_up_span(span);
+                    }
+                }
+            }
+        }
+    }
+
     fn store(&mut self, rows: &Inserts, origin: &Origin, scope: &Scope, span: &Span) -> Result<()> {
         let trace_id = otel_id(&span.trace_id, 16);
         let span_id = otel_id(&span.span_id, 8);
@@ -461,10 +497,9 @@ impl Export<'_> {
             _ => {}
         }
         Source {
-            symbols_enabled: self.symbols_enabled,
+            stacks: self.stacks(origin.raw, &scope.about.name),
             client: self.client,
             events: &self.events,
-            scope: &scope.about.name,
             project: self.project,
             trace: &trace_id,
             span: &span_id,

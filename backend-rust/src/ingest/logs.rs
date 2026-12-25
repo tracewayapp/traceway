@@ -20,12 +20,15 @@ use crate::{
     db::telemetry::{self, Inserts},
     error::Result,
     ext,
-    ingest::exceptions::source::Source,
+    ingest::exceptions::{
+        source::Source,
+        stacks::{Resolved, Stacks},
+    },
     models::project::TokenProject,
     monitoring,
     notifications::Events,
     repositories::telemetry::logs::{NewRecord, Writer},
-    sdk, symbols,
+    sdk,
 };
 
 type Fields = std::collections::BTreeMap<String, String>;
@@ -40,6 +43,8 @@ pub fn store(
 ) -> Result<()> {
     let project = sender.project;
     let events = Events::new(meter);
+    let resolved = Resolved::default();
+    look_up_stacks(&resolved, project, &batch);
     let mut db = app.log_store(|| has_events(&batch))?;
     let transaction = db.transaction()?;
     let rows = Inserts::new(&transaction);
@@ -47,6 +52,7 @@ pub fn store(
     let (logs, captures, sessions) = {
         let mut import = Import {
             project,
+            resolved: &resolved,
             kept: meter.allowed.data,
             events: &events,
             rows: &rows,
@@ -80,8 +86,31 @@ pub fn store(
     Ok(())
 }
 
+fn look_up_stacks(resolved: &Resolved, project: &TokenProject, batch: &ExportLogsServiceRequest) {
+    for resource in &batch.resource_logs {
+        let about = resource.resource.as_ref();
+        for group in &resource.scope_logs {
+            let stacks = Stacks {
+                resolved,
+                symbols_enabled: project.symbols,
+                project: &project.id,
+                scope: group.scope.as_ref().map_or("", |scope| &scope.name),
+                resource: about.map(|about| &*about.attributes).unwrap_or_default(),
+            };
+            for record in &group.log_records {
+                let event = match record.event_name.as_str() {
+                    "" => string_attr(&record.attributes, "event.name"),
+                    name => name,
+                };
+                stacks.look_up_record(event, &record.attributes);
+            }
+        }
+    }
+}
+
 struct Import<'a, 'db> {
     project: &'a TokenProject,
+    resolved: &'a Resolved,
     /// Whether the plan stores telemetry. Errors and sessions are stored without it too.
     kept: bool,
     events: &'a Events<'a>,
@@ -158,10 +187,15 @@ impl Import<'_, '_> {
         let span = otel_id(&record.span_id, 8);
         let body = record.body.as_ref().map(text).unwrap_or_default();
         let source = Source {
-            symbols_enabled: project.symbols,
+            stacks: Stacks {
+                resolved: self.resolved,
+                symbols_enabled: project.symbols,
+                project: &project.id,
+                scope: &scope.name,
+                resource: &origin.raw,
+            },
             client: project.client,
             events: self.events,
-            scope: &scope.name,
             project: &project.id,
             trace: &trace,
             span: &span,
@@ -169,8 +203,9 @@ impl Import<'_, '_> {
             resource_raw: &origin.raw,
             version: &origin.version,
         };
-        let debug_ids = symbols::ids(&[&record.attributes, &origin.raw]);
-        source.symbolicate_record(&mut fields, debug_ids.as_ref());
+        source
+            .stacks
+            .symbolicate_record(&mut fields, &record.attributes);
 
         let mut vitals = vec![];
         if self.kept {

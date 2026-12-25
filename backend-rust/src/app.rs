@@ -12,7 +12,7 @@ use tokio::sync::RwLock;
 use crate::db::views::{self, View, Views};
 use crate::{
     Connection, client_logs, client_metrics,
-    controllers::{oauth, overview},
+    controllers::overview,
     db::telemetry,
     error::Result,
     histograms,
@@ -21,7 +21,7 @@ use crate::{
     middleware::{admission::Admission, limits::Limits, proxies::Proxies},
     models::project::TokenProject,
     monitoring, notifications, recordings, sdk,
-    services::{mcp, sso::provider::Provider},
+    services::{mcp, oauth::Rotations, sso::provider::Provider},
 };
 #[cfg(feature = "pgch")]
 use crate::{
@@ -80,7 +80,7 @@ pub struct App {
     pub rules: notifications::rules::Memory,
     pub late_events: notifications::events::Late,
     pub histograms: Mutex<histograms::Cache>,
-    pub rotations: oauth::Rotations,
+    pub rotations: Rotations,
     pub registered: ingest::Registry,
     pub known: Known,
 }

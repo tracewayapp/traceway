@@ -16,13 +16,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    ast::{LogQuery, MetricQuery},
-    limits::{MAX_RANGE, Stats, Summary, TIMED_OUT, TIMEOUT},
-    metadata::{Fields, IndexStats, Metadata},
-    metric,
-    parse::{Parsed, parse, parse_selector},
-    read::Reader,
-    streams::{self, Request, Stream},
+    query_params::{self as params, Form},
+    query_protocol::{basic_auth, loki_errors, read, reads},
 };
 use crate::{
     app::App,
@@ -33,8 +28,15 @@ use crate::{
     monitoring,
     query::{
         Labels, Series, TagFilters, Window,
-        params::{self, Form},
-        protocol::{basic_auth, loki_errors, read, reads},
+        loki::{
+            ast::{LogQuery, MetricQuery},
+            limits::{MAX_RANGE, Stats, Summary, TIMED_OUT, TIMEOUT},
+            metadata::{Fields, IndexStats, Metadata},
+            metric,
+            parse::{Parsed, parse, parse_selector},
+            read::Reader,
+            streams::{self, Request, Stream},
+        },
         sample,
         units::duration_text,
     },

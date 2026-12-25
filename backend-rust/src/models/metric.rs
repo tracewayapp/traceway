@@ -23,6 +23,14 @@ pub enum Aggregation {
     GoodRatio,
 }
 
+/// Which value of a rollup bucket is the sample.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pick {
+    Average,
+    Minimum,
+    Maximum,
+}
+
 #[derive(Serialize)]
 pub struct Point {
     pub timestamp: DateTime<Utc>,

@@ -3,23 +3,19 @@
 use std::sync::Arc;
 
 use axum::{Json, Router, extract::State, routing::get};
-#[cfg(feature = "duckdb")]
-use duckdb::OptionalExt;
 use percent_encoding::percent_decode_str;
-#[cfg(not(feature = "duckdb"))]
-use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::models::project::Project;
 use crate::{
     app::App,
-    db::telemetry,
     error::{Result, err},
     middleware::{
         endpoint::{Role, allow},
         extract::{Body, Query},
     },
+    models::project::Project,
+    repositories::telemetry::slow_endpoints,
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -36,14 +32,7 @@ fn show(State(app): State<Arc<App>>, project: Project, query: Query) -> Result<J
     if endpoint.is_empty() {
         return Err(err(400, "endpoint is required"));
     }
-    let marked = app
-        .view(None)?
-        .query_row(
-            "SELECT offset_ms,reason FROM slow_endpoints WHERE project_id=? AND endpoint=?",
-            [project.id.as_str(), &endpoint],
-            |row| Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?)),
-        )
-        .optional()?;
+    let marked = slow_endpoints::find(&*app.view(None)?, &project.id, &endpoint)?;
     let (offset, reason) = marked.unwrap_or_default();
     Ok(Json(json!({"offsetMs": offset, "reason": reason})))
 }
@@ -64,9 +53,12 @@ fn mark(
     if input.endpoint.is_empty() {
         return Err(err(400, "endpoint is required"));
     }
-    app.store()?.execute(
-        "INSERT OR REPLACE INTO slow_endpoints(project_id,endpoint,offset_ms,reason) VALUES(?,?,?,?)",
-        telemetry::params![project.id, input.endpoint, input.offset_ms, input.reason],
+    slow_endpoints::save(
+        &*app.store()?,
+        &project.id,
+        &input.endpoint,
+        input.offset_ms,
+        &input.reason,
     )?;
     Ok(Json(json!({"offsetMs": input.offset_ms})))
 }

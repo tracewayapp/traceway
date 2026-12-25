@@ -22,7 +22,7 @@ use crate::{
     models::metric::{Aggregation, Point, Registry},
     monitoring,
     query::{self, MAX_GROUPS},
-    repositories::transactional::metric_registry,
+    repositories::transactional::{metric_registry, projects},
 };
 
 const MAX_FILTERS: usize = 20;
@@ -260,9 +260,7 @@ fn reads_unregistered(
     if !request.queries.iter().any(outdated) {
         return Ok(false);
     }
-    let sql = "SELECT framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android')
-        FROM projects WHERE id=?";
-    Ok(app.read()?.query_row(sql, [project], |row| row.get(0))?)
+    Ok(projects::is_client(&*app.read()?, project)?)
 }
 
 struct Sources<'a> {

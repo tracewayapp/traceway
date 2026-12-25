@@ -17,26 +17,18 @@ pub use names::{Names, escape_metric};
 use names::matches_metric;
 
 use crate::{
-    db::telemetry::{Connection, params},
+    db::telemetry::Connection,
     error::{Error, Result, validation},
-    models::histogram::Histogram,
-    query::{Labels, Registry, timestamp},
-    repositories::telemetry::metric_histograms,
-    time::date,
+    models::{histogram::Histogram, metric::Pick},
+    query::{Labels, Registry},
+    repositories::telemetry::metric_names,
+    time::{date, timestamp},
 };
 
 const MAX_METRICS: usize = 200;
 const MAX_SERIES: usize = 10_000;
 const MAX_SAMPLES: usize = 5_000_000;
 pub const MAX_METADATA_SERIES: usize = 100_000;
-
-/// Which value of a rollup bucket is the sample.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Pick {
-    Average,
-    Minimum,
-    Maximum,
-}
 
 impl Pick {
     pub fn of_function(name: &str) -> Self {
@@ -92,28 +84,20 @@ impl<'a> Store<'a> {
         registry: &'a Registry,
         reading: Reading,
     ) -> Result<Self> {
-        const DAY: i64 = 86_400_000;
         let Reading { from, to, step, .. } = reading;
         let points_from = if reading.series_only {
             from
         } else {
             from - step
         };
-        let (points_table, points_from) = if cfg!(feature = "pgch") {
-            ("metric_points_1d", points_from - DAY)
-        } else {
-            ("metric_points", points_from)
-        };
         // Distributions are stored by the minute they start in.
         let before = date(&timestamp(from - 60_000)?)?;
-        let (histograms_table, histograms_from) = metric_histograms::discovery(before);
-        let names = |table, from| metric_names(db, table, project, (from, to));
         let counters = registry.iter().filter(|(_, (kind, _))| kind == "counter");
         Ok(Self {
             db,
             project,
-            points: names(points_table, points_from)?,
-            histograms: names(histograms_table, histograms_from.timestamp_millis())?,
+            points: metric_names::with_points(db, project, (points_from, to))?,
+            histograms: metric_names::with_distributions(db, project, before, to)?,
             reading,
             counters: counters.map(|(name, _)| name.as_str()).collect(),
             left: Cell::new(MAX_SAMPLES),
@@ -241,23 +225,6 @@ impl<'a> Store<'a> {
     }
 }
 
-fn metric_names(
-    db: &Connection,
-    table: &str,
-    project: &str,
-    (from, to): (i64, i64),
-) -> Result<Vec<String>> {
-    let mut statement = db.prepare(&format!(
-        "SELECT DISTINCT name FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ?"
-    ))?;
-    let mut rows = statement.query(params![project, timestamp(from)?, timestamp(to)?])?;
-    let mut names = vec![];
-    while let Some(row) = rows.next()? {
-        names.push(row.get(0)?);
-    }
-    Ok(names)
-}
-
 fn fits(matchers: &[Matcher], labels: &Labels) -> bool {
     let value = |name| labels.get(name).map_or("", String::as_str);
     matchers
@@ -274,9 +241,4 @@ fn too_many_samples() -> Error {
     validation(&format!(
         "the query reads more than {MAX_SAMPLES} samples; shorten the range, raise the step or add label matchers"
     ))
-}
-
-/// The placeholders of a list of values.
-fn marks(values: &[&str]) -> String {
-    vec!["?"; values.len()].join(",")
 }

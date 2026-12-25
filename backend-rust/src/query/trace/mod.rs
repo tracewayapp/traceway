@@ -20,7 +20,7 @@ mod fixture;
 
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::TimeDelta;
 
 use crate::error::{Error, Result, err};
 
@@ -30,9 +30,6 @@ pub use parse::parse;
 
 /// The longest range a query may read.
 pub const MAX_RANGE: TimeDelta = TimeDelta::hours(721);
-/// How far on either side of the range the spans of a matching trace are looked for.
-const MARGIN: TimeDelta = TimeDelta::hours(24);
-
 /// When a query has to be done.
 #[derive(Clone, Copy, Debug)]
 pub struct Deadline(Instant);
@@ -55,9 +52,4 @@ fn timed_out() -> Error {
         504,
         "the query timed out after 30s; shorten the range or add conditions",
     )
-}
-
-/// A time that `metrics::check_range` let through, in Unix nanoseconds.
-fn nanoseconds(time: DateTime<Utc>) -> i64 {
-    time.timestamp_nanos_opt().unwrap_or_default()
 }

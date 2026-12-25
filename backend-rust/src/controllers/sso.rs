@@ -149,7 +149,7 @@ fn complete(app: &App, provider: &Provider, base: &str, code: &str) -> Result<Re
         return Ok(Refusal::InviteRequired.redirect(base));
     };
     let is_member = join(&tx, provider.kind, &profile, user)?;
-    let email = users::email(&tx, user)?;
+    let email = users::email(&tx, user)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     let token = auth::session_token(app, user, &email)?;
     tx.commit()?;
     // The fragment stays in the browser, out of the logs of whatever is in between.

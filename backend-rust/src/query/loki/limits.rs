@@ -18,7 +18,6 @@ pub const MAX_POINTS: usize = 10_000_000;
 /// The most points in one series.
 pub const MAX_STEPS: i64 = 11_000;
 /// The most groups SQL counts lines in.
-pub const MAX_GROUPS: usize = 100_000;
 pub const MAX_BYTES: usize = 32 << 20;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 pub const TIMED_OUT: &str =

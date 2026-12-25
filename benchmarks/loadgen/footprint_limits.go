@@ -18,7 +18,7 @@ type measurement struct {
 	Unit  string  `json:"unit"`
 }
 
-// footprintLimit is one entry of limits.json. Measured is the highest of five runs
+// footprintLimit is one entry of limits.json. Measured is the highest of ten runs
 // on GitHub runners.
 // An entry without a limit explains in its note why the value has none.
 type footprintLimit struct {

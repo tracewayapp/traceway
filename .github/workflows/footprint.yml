@@ -56,16 +56,18 @@ jobs:
           go-version-file: backend/go.mod
           cache: false
 
-      - name: Cache Go modules and build
-        uses: actions/cache@v6
+      # Restore only: backend.yml saves these, built with the same flags, and a copy
+      # of our own would push them out of the repository's cache limit.
+      - name: Restore the Backend workflow's Go cache
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-footprint-${{ matrix.build }}-${{ hashFiles('backend/go.sum', 'benchmarks/loadgen/go.sum') }}-${{ github.run_id }}
+          key: go-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ matrix.build }}-${{ hashFiles('backend/go.sum') }}-${{ github.run_id }}
           restore-keys: |
-            go-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-footprint-${{ matrix.build }}-${{ hashFiles('backend/go.sum', 'benchmarks/loadgen/go.sum') }}-
-            go-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-footprint-${{ matrix.build }}-
+            go-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ matrix.build }}-${{ hashFiles('backend/go.sum') }}-
+            go-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ matrix.build }}-
 
       # No other pull request workflow builds this module.
       - name: Check loadgen

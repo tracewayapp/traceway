@@ -9,16 +9,12 @@ use axum::{
     routing::{get, post, put},
 };
 use chrono::{TimeDelta, Utc};
-use rusqlite::{OptionalExtension, params};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::notifications::rules::{Kind, metric, read_settings, release, slo};
 use crate::{
-    Connection, Row,
+    Connection,
     app::App,
-    controllers::notification_channels,
-    db::dialect::{EDIT_LOCK, config_column},
     error::{Result, err, invalid, validation},
     json::same,
     middleware::{
@@ -26,9 +22,17 @@ use crate::{
         endpoint::{Role, allow},
         extract::{self, Body, Raw},
     },
-    models::{name::Name, project::Project},
-    oncall,
-    time::{display_date, now, stamp},
+    models::{
+        name::Name,
+        notification_rule::{Kind, NotificationRule},
+        project::Project,
+    },
+    notifications::rules::{edit, metric, read_settings, release, slo},
+    repositories::transactional::{
+        notification_channels,
+        notification_rules::{self, RuleEdit},
+    },
+    time::{now, stamp},
 };
 
 const DEFAULT_COOLDOWN: i64 = 15;
@@ -56,133 +60,13 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Rule {
-    id: i64,
-    project_id: String,
-    channel_id: i64,
-    name: String,
-    rule_type: String,
-    config: Value,
-    enabled: bool,
-    cooldown_minutes: i64,
-    severity: String,
-    snoozed_until: Option<String>,
-    created_by: Option<i64>,
-    created_at: String,
-    updated_at: String,
-    /// Only in lists.
-    #[serde(flatten)]
-    channel: Option<Channel>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Channel {
-    channel_name: String,
-    channel_type: String,
-}
-
-impl Rule {
-    fn read(row: &Row) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: row.get("id")?,
-            project_id: row.get("project_id")?,
-            channel_id: row.get("channel_id")?,
-            name: row.get("name")?,
-            rule_type: row.get("rule_type")?,
-            config: row.get("config")?,
-            enabled: row.get("enabled")?,
-            cooldown_minutes: row.get("cooldown_minutes")?,
-            severity: row.get("severity")?,
-            snoozed_until: row
-                .get::<_, Option<String>>("snoozed_until")?
-                .map(display_date),
-            created_by: row.get("created_by")?,
-            created_at: display_date(row.get("created_at")?),
-            updated_at: display_date(row.get("updated_at")?),
-            channel: None,
-        })
-    }
-
-    fn all(db: &Connection, project: &str) -> Result<Vec<Self>> {
-        Ok(db
-            .prepare(
-                "SELECT r.*,c.name AS channel_name,c.channel_type FROM notification_rules r
-                JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
-                WHERE r.project_id=? ORDER BY r.created_at DESC,r.id DESC",
-            )?
-            .query_map([project], |row| {
-                let channel = Channel {
-                    channel_name: row.get("channel_name")?,
-                    channel_type: row.get("channel_type")?,
-                };
-                Ok(Self {
-                    channel: Some(channel),
-                    ..Self::read(row)?
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// The rules that watch an objective.
-    pub fn watching(db: &Connection, project: &str, slo: i64) -> Result<Vec<Self>> {
-        let mut rules = Self::all(db, project)?;
-        rules.retain(|rule| rule.slo() == Some(slo));
-        Ok(rules)
-    }
-
-    fn slo(&self) -> Option<i64> {
-        Kind::parse(&self.rule_type).filter(|kind| kind.has_state())?;
-        self.config["sloId"].as_i64()
-    }
-
-    /// Reads a rule to change it. Until the transaction ends nobody else can.
-    fn lock(tx: &Connection, project: &str, id: i64) -> Result<Option<Self>> {
-        Ok(tx
-            .query_row(
-                &format!("SELECT * FROM notification_rules WHERE project_id=? AND id=?{EDIT_LOCK}"),
-                params![project, id],
-                Self::read,
-            )
-            .optional()?)
-    }
-
-    fn known(tx: &Connection, project: &str, id: i64) -> Result<Self> {
-        Self::lock(tx, project, id)?.ok_or_else(|| err(404, "rule not found"))
-    }
-
-    /// Resolves the pages the rule opened, and forgets what it was firing about.
-    fn reset(&self, tx: &Connection) -> Result<()> {
-        let mut tokens = tx
-            .prepare("SELECT token FROM notification_rule_firing WHERE rule_id=?")?
-            .query_map([self.id], |row| row.get(0))?
-            .collect::<rusqlite::Result<Vec<String>>>()?;
-        tokens.extend(self.slo().map(slo::token));
-        for token in tokens {
-            oncall::recover(tx, &self.project_id, self.id, &token)?;
-        }
-        for table in ["notification_rule_firing", "notification_rule_states"] {
-            tx.execute(&format!("DELETE FROM {table} WHERE rule_id=?"), [self.id])?;
-        }
-        Ok(())
-    }
-
-    pub fn remove_with_pages(&self, tx: &Connection) -> Result<()> {
-        self.reset(tx)?;
-        tx.execute("DELETE FROM notification_rules WHERE id=?", [self.id])?;
-        Ok(())
-    }
-
-    /// What the server remembers of a rule that was changed or removed is dropped after the commit.
-    pub fn forget(&self, app: &App) {
-        app.rules.forget(self.id);
-    }
+/// The rule, or a 404. Until the transaction ends nobody else can change it.
+fn lock(tx: &Connection, project: &Project, id: i64) -> Result<NotificationRule> {
+    notification_rules::lock(tx, &project.id, id)?.ok_or_else(|| err(404, "rule not found"))
 }
 
 fn list(State(app): State<Arc<App>>, project: Project) -> Result<Json<Value>> {
-    let rules = Rule::all(&*app.read()?, &project.id)?;
+    let rules = notification_rules::list(&*app.read()?, &project.id)?;
     Ok(Json(json!({"rules": rules})))
 }
 
@@ -230,6 +114,17 @@ impl Edit {
         }
     }
 
+    fn rule(&self) -> RuleEdit<'_> {
+        RuleEdit {
+            name: self.name.as_str(),
+            channel: self.channel_id,
+            rule_type: &self.rule_type,
+            config: &self.config,
+            severity: &self.severity,
+            cooldown_minutes: self.cooldown(),
+        }
+    }
+
     fn cooldown(&self) -> i64 {
         if self.cooldown_minutes > 0 {
             self.cooldown_minutes
@@ -251,29 +146,13 @@ fn create(
     project: Project,
     user: Identity,
     Body(input): Body<Edit>,
-) -> Result<(StatusCode, Json<Rule>)> {
+) -> Result<(StatusCode, Json<NotificationRule>)> {
     let kind = input.check()?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
     input.check_references(&tx, &project.id, kind)?;
-    let id = tx.query_row(
-        "INSERT INTO notification_rules(project_id,name,channel_id,rule_type,config,severity,
-            cooldown_minutes,created_by,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?9) RETURNING id",
-        params![
-            project.id,
-            input.name.as_str(),
-            input.channel_id,
-            input.rule_type,
-            config_column(&input.config),
-            input.severity,
-            input.cooldown(),
-            user.id,
-            now()
-        ],
-        |row| row.get(0),
-    )?;
-    let rule = Rule::known(&tx, &project.id, id)?;
+    let id = notification_rules::insert(&tx, &project.id, &input.rule(), user.id, &now())?;
+    let rule = lock(&tx, &project, id)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(rule)))
 }
@@ -283,36 +162,23 @@ fn update(
     project: Project,
     Path(id): Path<i64>,
     Body(input): Body<Edit>,
-) -> Result<Json<Rule>> {
+) -> Result<Json<NotificationRule>> {
     let kind = input.check()?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let old = Rule::known(&tx, &project.id, id)?;
+    let old = lock(&tx, &project, id)?;
     input.check_references(&tx, &project.id, kind)?;
     let other = old.rule_type != input.rule_type
         || old.channel_id != input.channel_id
         || !same(&old.config, &input.config);
     if other {
-        old.reset(&tx)?;
+        edit::reset(&tx, &old)?;
     }
-    tx.execute(
-        "UPDATE notification_rules SET name=?,channel_id=?,rule_type=?,config=?,severity=?,
-        cooldown_minutes=?,updated_at=? WHERE id=?",
-        params![
-            input.name.as_str(),
-            input.channel_id,
-            input.rule_type,
-            config_column(&input.config),
-            input.severity,
-            input.cooldown(),
-            now(),
-            id
-        ],
-    )?;
-    let rule = Rule::known(&tx, &project.id, id)?;
+    notification_rules::update(&tx, id, &input.rule(), &now())?;
+    let rule = lock(&tx, &project, id)?;
     tx.commit()?;
     if other {
-        rule.forget(&app);
+        app.rules.forget(rule.id);
     }
     Ok(Json(rule))
 }
@@ -324,10 +190,10 @@ fn delete(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    if let Some(rule) = Rule::lock(&tx, &project.id, id)? {
-        rule.remove_with_pages(&tx)?;
+    if let Some(rule) = notification_rules::lock(&tx, &project.id, id)? {
+        edit::remove(&tx, &rule)?;
         tx.commit()?;
-        rule.forget(&app);
+        app.rules.forget(rule.id);
     }
     Ok(Json(json!({"deleted": true})))
 }
@@ -344,7 +210,7 @@ fn toggle(
     project: Project,
     Path(id): Path<i64>,
     Raw(body): Raw,
-) -> Result<Json<Rule>> {
+) -> Result<Json<NotificationRule>> {
     let input: Toggle = if body.trim_ascii().is_empty() {
         Toggle::default()
     } else {
@@ -352,19 +218,16 @@ fn toggle(
     };
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let old = Rule::known(&tx, &project.id, id)?;
+    let old = lock(&tx, &project, id)?;
     let enabled = input.enabled.unwrap_or(!old.enabled);
     if !enabled {
-        old.reset(&tx)?;
+        edit::reset(&tx, &old)?;
     }
-    tx.execute(
-        "UPDATE notification_rules SET enabled=?,updated_at=? WHERE id=?",
-        params![enabled, now(), id],
-    )?;
-    let rule = Rule::known(&tx, &project.id, id)?;
+    notification_rules::set_enabled(&tx, id, enabled, &now())?;
+    let rule = lock(&tx, &project, id)?;
     tx.commit()?;
     if !enabled {
-        rule.forget(&app);
+        app.rules.forget(rule.id);
     }
     Ok(Json(rule))
 }
@@ -382,7 +245,7 @@ fn snooze(
     project: Project,
     Path(id): Path<i64>,
     Body(input): Body<Snooze>,
-) -> Result<Json<Rule>> {
+) -> Result<Json<NotificationRule>> {
     let until = match input.duration_minutes {
         ..1 => None,
         minutes => {
@@ -394,12 +257,9 @@ fn snooze(
     };
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    Rule::known(&tx, &project.id, id)?;
-    tx.execute(
-        "UPDATE notification_rules SET snoozed_until=?,updated_at=? WHERE id=?",
-        params![until, now(), id],
-    )?;
-    let rule = Rule::known(&tx, &project.id, id)?;
+    lock(&tx, &project, id)?;
+    notification_rules::snooze(&tx, id, until.as_deref(), &now())?;
+    let rule = lock(&tx, &project, id)?;
     tx.commit()?;
     Ok(Json(rule))
 }

@@ -5,21 +5,23 @@ use std::sync::atomic::Ordering;
 
 use axum::Json;
 use chrono::{DateTime, TimeDelta, Utc};
-use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
 use super::{
     OUTBOX,
     adapters::{Adapter, Failure},
-    rules::Rule,
 };
-use crate::models::message::Message;
 use crate::{
     Connection,
     app::App,
-    db::{dialect::SKIP_LOCKED, telemetry},
+    db::telemetry,
     error::{Result, internal, validation},
     ext,
+    models::{message::Message, notification_rule::Rule, outbox::Entry},
+    repositories::transactional::{
+        outbox::{self, NewEntry, Outcome},
+        page_notifications,
+    },
     time::{now, stamp},
 };
 
@@ -79,52 +81,32 @@ pub fn enqueue(
         Purpose::Page { notification, .. } => Some(notification),
         _ => None,
     };
-    Ok(tx.query_row(
-        "INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,
-            rule_id,project_id,channel_name,cancel_key,page_notification_id,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-        params![
-            purpose.name(),
-            adapter,
-            config,
-            serde_json::to_string(message).map_err(internal)?,
-            stamp(due),
-            rule.map(|rule| rule.id),
-            rule.map(|rule| rule.project.as_str()),
-            rule.map_or("", |rule| rule.channel.name.as_str()),
-            purpose.cancel_key(),
-            notification,
-            now()
-        ],
-        |row| row.get(0),
-    )?)
+    let new = NewEntry {
+        kind: purpose.name(),
+        adapter,
+        config,
+        message: &serde_json::to_string(message).map_err(internal)?,
+        due: &stamp(due),
+        rule: rule.map(|rule| rule.id),
+        project: rule.map(|rule| rule.project.as_str()),
+        channel: rule.map_or("", |rule| rule.channel.name.as_str()),
+        cancel_key: &purpose.cancel_key(),
+        page_notification: notification,
+    };
+    Ok(outbox::insert(tx, &new, &now())?)
 }
 
 /// Withdraws what has not been sent.
 pub fn cancel(tx: &Connection, purpose: Purpose) -> Result<()> {
-    withdraw(tx, &purpose.cancel_key(), &now())
-}
-
-fn withdraw(tx: &Connection, cancel_key: &str, at: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE notification_outbox SET status='cancelled',sent_at=?
-        WHERE cancel_key=? AND status IN ('pending','sending')",
-        params![at, cancel_key],
-    )?;
-    Ok(())
+    Ok(outbox::withdraw(tx, &purpose.cancel_key(), &now())?)
 }
 
 /// Withdraws what is left of a page. The outbox comes first, as in [`drain`], so that the two never
 /// wait for each other.
 pub fn cancel_page(tx: &Connection, page: i64) -> Result<()> {
     let (key, at) = (page_cancel_key(page), now());
-    withdraw(tx, &key, &at)?;
-    tx.execute(
-        "UPDATE page_notifications SET status='cancelled',sent_at=? WHERE page_id=?
-        AND status='pending' AND id IN (SELECT page_notification_id FROM notification_outbox
-        WHERE cancel_key=? AND status='cancelled')",
-        params![at, page, key],
-    )?;
+    outbox::withdraw(tx, &key, &at)?;
+    page_notifications::cancel_withdrawn(tx, page, &key, &at)?;
     Ok(())
 }
 
@@ -240,83 +222,33 @@ impl PageHistory {
     }
 }
 
-/// An entry of the outbox that this sender claimed.
-struct Entry {
-    id: i64,
-    claimed_at: String,
-    adapter: String,
-    config: Value,
-    message: Value,
-    attempt: usize,
-    project: Option<String>,
-    rule: Option<i64>,
-    channel: String,
-    page_notification: Option<i64>,
-}
-
-impl Entry {
-    fn claim(app: &App) -> Result<Option<Self>> {
-        let claimed_at = now();
-        let due =
-            "((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2))";
-        let sql = format!(
-            "UPDATE notification_outbox SET status='sending',claimed_at=?1,attempts=attempts+1
-            WHERE id=(SELECT id FROM notification_outbox WHERE {due}
-                ORDER BY CASE WHEN kind='page' THEN 0 ELSE 1 END,next_attempt_at,id LIMIT 1{SKIP_LOCKED})
-            AND {due}
-            RETURNING id,adapter_type,adapter_config,message,attempts,project_id,rule_id,channel_name,
-                page_notification_id"
-        );
-        let lost = stamp(Utc::now() - LOST);
-        Ok(app
-            .db()?
-            .query_row(&sql, params![claimed_at, lost], |row| {
-                Ok(Self {
-                    id: row.get(0)?,
-                    claimed_at: claimed_at.clone(),
-                    adapter: row.get(1)?,
-                    config: row.get(2)?,
-                    message: row.get(3)?,
-                    attempt: row.get(4)?,
-                    project: row.get(5)?,
-                    rule: row.get(6)?,
-                    channel: row.get(7)?,
-                    page_notification: row.get(8)?,
-                })
-            })
-            .optional()?)
+/// Records how sending went. Returns whether this sender still held the entry.
+fn settle(
+    app: &App,
+    entry: &Entry,
+    status: &str,
+    next: DateTime<Utc>,
+    error: &str,
+) -> Result<bool> {
+    let at = now();
+    let done = status != "pending";
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let outcome = Outcome {
+        status,
+        next: &stamp(next),
+        error,
+        sent_at: done.then_some(&at),
+    };
+    let held = outbox::settle(&tx, entry, &outcome)?;
+    if held
+        && done
+        && let Some(notification) = entry.page_notification
+    {
+        page_notifications::settle(&tx, notification, status, error, &at)?;
     }
-
-    /// Records how sending went. Returns whether this sender still held the entry.
-    fn settle(&self, app: &App, status: &str, next: DateTime<Utc>, error: &str) -> Result<bool> {
-        let at = now();
-        let done = status != "pending";
-        let mut db = app.db()?;
-        let tx = db.transaction()?;
-        let held = tx.execute(
-            "UPDATE notification_outbox SET status=?,next_attempt_at=?,last_error=?,sent_at=?,claimed_at=NULL
-            WHERE id=? AND claimed_at=? AND status='sending'",
-            params![
-                status,
-                stamp(next),
-                error,
-                done.then_some(&at),
-                self.id,
-                self.claimed_at
-            ],
-        )? == 1;
-        if held
-            && done
-            && let Some(notification) = self.page_notification
-        {
-            tx.execute(
-                "UPDATE page_notifications SET status=?,error_msg=?,sent_at=? WHERE id=?",
-                params![status, error, at, notification],
-            )?;
-        }
-        tx.commit()?;
-        Ok(held)
-    }
+    tx.commit()?;
+    Ok(held)
 }
 
 /// How long to wait after a failed attempt.
@@ -331,7 +263,8 @@ fn backoff(attempt: usize) -> TimeDelta {
 
 /// Sends the next notification that is due. Returns whether there was one.
 pub fn drain(app: &App) -> Result<bool> {
-    let Some(entry) = Entry::claim(app)? else {
+    let (claimed_at, lost) = (now(), stamp(Utc::now() - LOST));
+    let Some(entry) = outbox::claim(&*app.db()?, &claimed_at, &lost)? else {
         return Ok(false);
     };
     // More may be due. Another sender looks while this one waits for its service.
@@ -350,7 +283,7 @@ pub fn drain(app: &App) -> Result<bool> {
         Some(_) => ("pending", now + backoff(entry.attempt)),
     };
     let error = failure.map(|failure| failure.reason).unwrap_or_default();
-    if !entry.settle(app, status, next, &error)? {
+    if !settle(app, &entry, status, next, &error)? {
         return Ok(true);
     }
     match status {

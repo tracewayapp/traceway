@@ -28,7 +28,6 @@ pub use compute::start;
 use crate::{
     Connection, Row,
     app::App,
-    controllers::notification_rules::Rule,
     error::{Result, err, internal, validation},
     json::canonical,
     middleware::{
@@ -38,6 +37,7 @@ use crate::{
     },
     models::project::Project,
     monitoring,
+    notifications::rules::edit,
     time::{display_date, now},
     unwind::Lock,
 };
@@ -192,7 +192,7 @@ fn detail(
 ) -> Result<Json<Value>> {
     let db = app.read()?;
     let slo = Slo::find(&db, &project.id, id)?;
-    let rules = Rule::watching(&db, &project.id, id)?;
+    let rules = edit::watching(&db, &project.id, id)?;
     Ok(Json(json!({"slo": slo, "rules": rules})))
 }
 
@@ -361,8 +361,8 @@ fn delete(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     Slo::find(&tx, &project.id, id)?;
-    for rule in Rule::watching(&tx, &project.id, id)? {
-        rule.remove_with_pages(&tx)?;
+    for rule in edit::watching(&tx, &project.id, id)? {
+        edit::remove(&tx, &rule)?;
     }
     tx.execute(
         "DELETE FROM slos WHERE project_id=? AND id=?",

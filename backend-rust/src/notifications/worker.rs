@@ -8,11 +8,13 @@ use std::{
 };
 
 use super::{ESCALATOR, OUTBOX, Signal, delivery, events, rules};
-use crate::{app::App, error::Result, monitoring, unwind};
 use crate::{
+    app::App,
     controllers::runners,
-    oncall,
+    error::Result,
+    monitoring, oncall,
     synthetics::{outcome::Outcome, probe::Probe, queue},
+    unwind,
 };
 
 /// How many notifications one process sends at a time.

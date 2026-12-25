@@ -6,7 +6,7 @@ use chrono::TimeDelta;
 use serde::Deserialize;
 
 use super::{
-    Rule, Window,
+    Window,
     series::{self, Observation},
 };
 use crate::{
@@ -15,9 +15,9 @@ use crate::{
     controllers::groups,
     db::telemetry,
     error::{Result, validation},
-    histograms,
-    histograms::{Dims, Histogram},
+    histograms::{self, Dims, Histogram},
     json,
+    models::notification_rule::Rule,
     time::stamp,
 };
 

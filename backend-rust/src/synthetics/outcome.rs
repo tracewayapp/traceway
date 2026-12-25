@@ -8,18 +8,17 @@ use super::{probe::Measurement, queue::Claim};
 use crate::{
     Connection,
     app::App,
+    controllers::checks::Check,
     db::telemetry,
     error::{Error, Result},
-    monitoring,
-    time::now,
-};
-use crate::{
-    controllers::checks::Check,
-    models::message::{self, Email, Message, Severity},
-    notifications::{
-        delivery::PageHistory,
-        rules::{Kind, Rule},
+    models::{
+        message::{self, Email, Message, Severity},
+        notification_rule::{Kind, Rule},
     },
+    monitoring,
+    notifications::delivery::PageHistory,
+    repositories::transactional::notification_rules,
+    time::now,
 };
 
 pub struct Outcome<'a> {
@@ -151,9 +150,9 @@ impl Outcome<'_> {
     ) -> Result<Vec<PageHistory>> {
         let project = &check.project_id;
         let rules = if self.passed() {
-            Rule::told_of_recovery(tx, project)?
+            notification_rules::told_of_recovery(tx, project)?
         } else {
-            Rule::waiting_for(tx, project, &[Kind::CheckDown])?
+            notification_rules::waiting_for(tx, project, &[Kind::CheckDown])?
         };
         let mut history = vec![];
         for rule in rules {

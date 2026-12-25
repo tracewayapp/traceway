@@ -1,14 +1,17 @@
 //! Rules about an objective: how fast its error budget goes, and how much of it is gone.
 
-use rusqlite::params;
 use serde::Deserialize;
 
-use super::{Rule, critical_if};
+use super::critical_if;
 use crate::{
     Connection,
     app::App,
     error::{Result, validation},
-    models::message::{Alert, Message, Severity},
+    models::{
+        message::{Alert, Message, Severity},
+        notification_rule::Rule,
+    },
+    repositories::transactional::slos,
     slo::{self, Slo},
 };
 
@@ -63,8 +66,7 @@ fn exists(db: &Connection, project: &str, slo: i64) -> Result<()> {
     if slo < 1 {
         return Err(validation("Select an SLO."));
     }
-    let mut found = db.prepare("SELECT 1 FROM slos WHERE project_id=? AND id=?")?;
-    if found.exists(params![project, slo])? {
+    if slos::exists(db, project, slo)? {
         Ok(())
     } else {
         Err(validation("SLO not found in this project."))

@@ -15,13 +15,14 @@ use reqwest::blocking::{Client, Request};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::models::message::Message;
 use crate::{
     egress,
     error::{Error, validation},
     json,
+    models::message::Message,
+    services::mail,
+    synthetics::failure,
 };
-use crate::{services::mail, synthetics::failure};
 use github::GitHub;
 use pushover::Pushover;
 use slack::Slack;

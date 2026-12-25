@@ -9,12 +9,15 @@ use std::{
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 
-use super::{Rule, endpoints_page};
+use super::endpoints_page;
 use crate::{
     app::App,
     controllers::groups,
     error::Result,
-    models::message::{Alert, Severity},
+    models::{
+        message::{Alert, Severity},
+        notification_rule::Rule,
+    },
     unwind::Lock,
 };
 

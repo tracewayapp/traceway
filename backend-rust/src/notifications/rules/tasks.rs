@@ -2,12 +2,15 @@
 
 use serde::Deserialize;
 
-use super::{Rule, Window, critical_if, requests::percentile};
+use super::{Window, critical_if, requests::percentile};
 use crate::{
     app::App,
     db::telemetry::params_from_iter,
     error::Result,
-    models::message::{Alert, Severity, window},
+    models::{
+        message::{Alert, Severity, window},
+        notification_rule::Rule,
+    },
     time::stamp,
 };
 

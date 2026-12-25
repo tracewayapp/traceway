@@ -18,11 +18,11 @@ use uuid::Uuid;
 use super::{
     Sender,
     attributes::{attrs, otel_id, otel_time, string_attr, text},
+    sessions,
 };
 use crate::{
     app::App,
     client_logs, client_metrics,
-    controllers::sessions,
     db::telemetry::{self, Inserter, Inserts},
     error::Result,
     ext,

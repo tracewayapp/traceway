@@ -107,3 +107,14 @@ pub struct Person {
     pub name: String,
     pub email: String,
 }
+
+/// What a program could do in an organization for one of its members.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reach {
+    pub id: i64,
+    pub name: String,
+    pub role: OrgRole,
+    pub agent_write_enabled: bool,
+    pub project_count: u64,
+}

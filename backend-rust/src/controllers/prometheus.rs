@@ -22,22 +22,25 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    Labels, Registry, Series, TIMED_OUT, TIMEOUT, Window,
-    engine::{
-        self, Histograms, Source, histogram_sample,
-        store::{MAX_METADATA_SERIES, Names, Pick, Reading, Store, escape_metric},
-    },
-    params::{self, Form},
-    promql,
-    protocol::{basic_auth, prometheus_errors, read, reads},
-    sample, seconds,
+    query_params::{self as params, Form},
+    query_protocol::{basic_auth, prometheus_errors, read, reads},
 };
 use crate::{
     app::App,
     error::{Error, Result, err, internal},
-    models::project::Project,
+    models::{
+        metric::{Pick, Registry},
+        project::Project,
+    },
     monitoring,
-    query::TagFilters,
+    query::{
+        Labels, Series, TIMED_OUT, TIMEOUT, TagFilters, Window,
+        engine::{
+            self, Histograms, Source, histogram_sample,
+            store::{MAX_METADATA_SERIES, Names, Reading, Store, escape_metric},
+        },
+        promql, sample, seconds,
+    },
     repositories::transactional::metric_registry,
 };
 
@@ -174,26 +177,18 @@ fn format_query(form: Form) -> Answer {
 
 fn metadata(State(app): State<Arc<App>>, project: Project, form: Form) -> Answer {
     let limit = limit(&form)?;
-    let mut metadata = app
-        .read()?
-        .prepare_cached(
-            "SELECT name,metric_type,COALESCE(unit,'') AS unit,COALESCE(description,'') AS help
-            FROM metric_registry WHERE project_id=?",
-        )?
-        .query_map([&project.id], |row| {
-            let kind: String = row.get("metric_type")?;
-            let kind = match kind.as_str() {
-                "histogram" | "gauge" | "counter" => kind.as_str(),
+    let registered = metric_registry::described(&*app.read()?, &project.id)?;
+    let mut metadata: BTreeMap<String, Value> = registered
+        .into_iter()
+        .map(|metric| {
+            let kind = match metric.kind.as_str() {
+                "histogram" | "gauge" | "counter" => metric.kind.as_str(),
                 _ => "unknown",
             };
-            let help: String = row.get("help")?;
-            let unit: String = row.get("unit")?;
-            Ok((
-                row.get("name")?,
-                json!([{"type": kind, "help": help, "unit": unit}]),
-            ))
-        })?
-        .collect::<rusqlite::Result<BTreeMap<String, Value>>>()?;
+            let described = json!([{"type": kind, "help": metric.help, "unit": metric.unit}]);
+            (metric.name, described)
+        })
+        .collect();
     let asked = form.get("metric");
     if asked.is_empty() {
         metadata = metadata.into_iter().take(limit).collect();

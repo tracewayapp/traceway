@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::{
     Connection,
-    models::organization::{Member, Membership, OrgRole, Organization, Person},
+    models::organization::{Member, Membership, OrgRole, Organization, Person, Reach},
     time::display_date,
 };
 
@@ -160,6 +160,26 @@ pub fn has_address(db: &Connection, id: i64, email: &str) -> Result<bool> {
 pub fn any_of(db: &Connection, user: i64) -> Result<bool> {
     db.prepare("SELECT 1 FROM organization_users WHERE user_id=?")?
         .exists([user])
+}
+
+/// The organizations of a user, with what a program signed in for them could do in each.
+pub fn reach(db: &Connection, user: i64) -> Result<Vec<Reach>> {
+    db.prepare_cached(
+        "SELECT o.id,o.name,m.role,o.agent_write_enabled,COUNT(p.id)
+                 FROM organization_users m JOIN organizations o ON o.id=m.organization_id
+                 LEFT JOIN projects p ON p.organization_id=o.id
+                 WHERE m.user_id=? GROUP BY o.id,m.role ORDER BY o.id",
+    )?
+    .query_map([user], |row| {
+        Ok(Reach {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            role: row.get(2)?,
+            agent_write_enabled: row.get(3)?,
+            project_count: row.get(4)?,
+        })
+    })?
+    .collect()
 }
 
 /// The role of a user in an organization, if they are a member.

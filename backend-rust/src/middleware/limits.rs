@@ -15,7 +15,7 @@ use crate::{
 pub struct Limits(Mutex<HashMap<String, Window>>);
 
 struct Window {
-    end: Instant,
+    pub end: Instant,
     used: u32,
 }
 

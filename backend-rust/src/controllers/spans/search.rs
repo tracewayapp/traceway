@@ -28,7 +28,7 @@ use crate::{
     monitoring,
     repositories::telemetry::{
         charts::{self, Chart, Measure},
-        span_search,
+        span_search::{self, Found},
         spans::SETTINGS,
         suggestions::Source,
     },

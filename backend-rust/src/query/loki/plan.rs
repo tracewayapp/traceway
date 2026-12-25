@@ -6,18 +6,12 @@ use promql_parser::label::{MatchOp, Matcher};
 use super::{
     ast::{LabelFilter, LabelItem, LabelSource, LineTest, LogQuery, Stage},
     limits::MAX_UNSCOPED_SEARCH,
-    line::{LEVELS, is_error},
+    line::is_error,
 };
-use crate::error::{Result, err};
-
-/// A label SQL can read.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Field {
-    Service,
-    Level,
-    /// The first non-empty attribute of the name among those of the resource, the log and the scope.
-    Attribute(String),
-}
+use crate::{
+    error::{Result, err},
+    models::logql::{Condition, Field, Filter, LEVELS},
+};
 
 impl Field {
     /// The field of a label. A name with an underscore can stand for several attributes, so it has
@@ -34,14 +28,6 @@ impl Field {
             _ => None,
         }
     }
-}
-
-/// The field has one of the values, or with `negate` none of them.
-#[derive(Clone, Debug)]
-pub struct Condition {
-    pub field: Field,
-    pub values: Vec<String>,
-    pub negate: bool,
 }
 
 impl Condition {
@@ -102,15 +88,6 @@ fn alternatives(pattern: &str) -> Option<Vec<String>> {
     found.sort();
     found.dedup();
     Some(found)
-}
-
-#[derive(Clone, Default)]
-pub struct Filter {
-    pub conditions: Vec<Condition>,
-    /// Sets of conditions, one of which must hold as a whole.
-    pub any: Vec<Vec<Condition>>,
-    pub contains: Vec<String>,
-    pub excludes: Vec<String>,
 }
 
 pub struct Plan {

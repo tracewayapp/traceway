@@ -246,3 +246,10 @@ pub fn cooldowns(db: &Connection) -> Result<Vec<(i64, i64)>> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect()
 }
+
+/// The rules that alert about the monitors of a project.
+pub fn about_checks(db: &Connection, project: &str) -> Result<Vec<i64>> {
+    db.prepare("SELECT id FROM notification_rules WHERE project_id=? AND rule_type='check_down'")?
+        .query_map([project], |row| row.get(0))?
+        .collect()
+}

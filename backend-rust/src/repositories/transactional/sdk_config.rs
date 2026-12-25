@@ -1,7 +1,8 @@
 //! What SDKs are told to record: the rules of a project, and its captures.
 
 use chrono::Utc;
-use rusqlite::{Result, params};
+use rusqlite::{OptionalExtension, Result, params};
+use serde_json::Value;
 
 use crate::{
     Connection, Row,
@@ -33,6 +34,16 @@ fn read_rule(row: &Row) -> Result<Rule> {
         created_at: display_date(row.get("created_at")?),
         updated_at: display_date(row.get("updated_at")?),
     })
+}
+
+/// What a rule tells SDKs to record.
+pub fn settings(db: &Connection, project: &str, rule: i64) -> Result<Option<Value>> {
+    db.query_row(
+        "SELECT settings FROM sdk_config_rules WHERE project_id=? AND id=?",
+        params![project, rule],
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 /// Stores a rule and returns its id.

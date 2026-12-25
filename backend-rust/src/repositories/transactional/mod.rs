@@ -2,11 +2,13 @@
 //! statements here, so each is written once.
 
 pub mod agent_write_events;
+pub mod authorization_codes;
 pub mod backlog;
 pub mod check_incidents;
 pub mod check_runs;
 pub mod dashboard_templates;
 pub mod dashboards;
+pub mod device_authorizations;
 pub mod escalation_policies;
 pub mod incident_updates;
 pub mod invitations;
@@ -16,6 +18,7 @@ pub mod notification_channels;
 pub mod notification_rule_firings;
 pub mod notification_rule_states;
 pub mod notification_rules;
+pub mod oauth_clients;
 pub mod oauth_sessions;
 pub mod oncall_overrides;
 pub mod oncall_schedules;

@@ -8,28 +8,21 @@ use axum::{
     extract::{Path, State},
 };
 use chrono::Duration;
-use serde::Serialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Time, attribute, window};
+use super::window;
 use crate::{
     app::App,
-    db::telemetry,
     error::{Result, err, validation},
     middleware::extract::Query,
-    models::project::Project,
-    repositories::telemetry::spans,
+    models::{
+        project::Project,
+        session_timeline::{Action, Attributes, Kind, Line, Record, Timeline},
+    },
+    repositories::telemetry::session_timeline::{self, LIMIT},
     time::stamp,
 };
-
-/// Log records and spans that are read of each.
-const LIMIT: usize = 2000;
-
-/// Events the SDK sends for its own sake or as measurements.
-const SKIPPED: &str = "'session.start','session.end','traceway.session.update','traceway.trigger.fired',\
-'traceway.capture.started','traceway.config.applied','traceway.collection.health','browser.web_vital',\
-'browser.resource_timing','browser.navigation_timing','browser.long_task','browser.route_timing'";
 
 /// Attributes that every event has, which say nothing about this one.
 const COMMON: [&str; 17] = [
@@ -52,90 +45,6 @@ const COMMON: [&str; 17] = [
     "app.screen.duration_ms",
 ];
 
-#[derive(Serialize)]
-pub(super) struct Timeline {
-    logs: Vec<Line>,
-    actions: Vec<Action>,
-    /// There is more in the window than was read.
-    truncated: bool,
-}
-
-/// A line of the console.
-#[derive(Serialize)]
-#[serde(tag = "type", rename = "log")]
-struct Line {
-    timestamp: Time,
-    level: &'static str,
-    message: String,
-}
-
-#[derive(Serialize)]
-struct Action {
-    timestamp: Time,
-    #[serde(flatten)]
-    kind: Kind,
-}
-
-#[derive(Serialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-enum Kind {
-    Network {
-        method: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        url: Option<String>,
-        duration_ms: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        status_code: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-        trace_id: String,
-        span_id: String,
-    },
-    Navigation {
-        action: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        from: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        to: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        route: Option<String>,
-    },
-    Custom {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        category: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        #[serde(skip_serializing_if = "Map::is_empty")]
-        data: Map<String, Value>,
-    },
-}
-
-struct Record {
-    at: Time,
-    attributes: Attributes,
-    severity: i64,
-    body: String,
-}
-
-struct Attributes(Value);
-
-impl Attributes {
-    /// The attribute, or an empty string when there is none.
-    fn text(&self, key: &str) -> &str {
-        self.0[key].as_str().unwrap_or_default()
-    }
-
-    fn get(&self, key: &str) -> Option<String> {
-        Some(self.text(key))
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-    }
-}
-
 pub(super) fn read(
     State(app): State<Arc<App>>,
     project: Project,
@@ -154,8 +63,8 @@ pub(super) fn read(
     let order = if newest_first { "DESC" } else { "ASC" };
     let db = app.view(None)?;
     let args = [&project.id, &stamp(from), &stamp(to), &session.to_string()];
-    let mut records = records(&db, args, order)?;
-    let mut requests = requests(&db, args, order)?;
+    let mut records = session_timeline::records(&db, args, order)?;
+    let mut requests = session_timeline::requests(&db, args, order)?;
 
     // A read that hit the limit says nothing about the rest of the window, so both end there.
     let truncated = records.len() == LIMIT || requests.len() == LIMIT;
@@ -189,68 +98,6 @@ pub(super) fn read(
         actions,
         truncated,
     }))
-}
-
-fn records(db: &telemetry::Connection, args: [&String; 4], order: &str) -> Result<Vec<Record>> {
-    let sql = format!(
-        "SELECT timestamp,log_attributes,severity_number,body FROM log_records
-        WHERE project_id=? AND timestamp BETWEEN ? AND ? AND {}=? AND coalesce({},'') NOT IN ({SKIPPED})
-        ORDER BY timestamp {order} LIMIT {LIMIT}",
-        session_of("log_attributes"),
-        attribute("log_attributes", "event.name")
-    );
-    telemetry::collect(db, &sql, args, |row| {
-        Ok(Record {
-            at: telemetry::time(row.get(0)?)?,
-            attributes: Attributes(row.get(1)?),
-            severity: row.get(2)?,
-            body: row.get(3)?,
-        })
-    })
-}
-
-/// The requests the client sent.
-fn requests(db: &telemetry::Connection, args: [&String; 4], order: &str) -> Result<Vec<Action>> {
-    let sql = format!(
-        "SELECT start_time_unix_nano,span_attributes,trace_id,span_id,name,duration,status_code FROM spans_v2
-        WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND span_kind=3 AND {}=?
-        ORDER BY {} {order} LIMIT {LIMIT}",
-        session_of("span_attributes"),
-        spans::START
-    );
-    telemetry::collect(db, &sql, args, |row| {
-        let attributes = Attributes(row.get(1)?);
-        let status_code = attributes.text("http.response.status_code").parse().ok();
-        let method = match attributes.get("http.request.method") {
-            Some(method) => method,
-            None => row.get(4)?,
-        };
-        let mut error = attributes.get("error.type");
-        if error.is_none() && status_code.is_none() && row.get::<_, i64>(6)? == 2 {
-            error = Some("failed".to_owned());
-        }
-        Ok(Action {
-            timestamp: spans::started(row, "start_time_unix_nano")?,
-            kind: Kind::Network {
-                method,
-                url: attributes.get("url.full"),
-                duration_ms: row.get::<_, i64>(5)? / 1_000_000,
-                status_code,
-                error,
-                trace_id: row.get(2)?,
-                span_id: row.get(3)?,
-            },
-        })
-    })
-}
-
-/// ClickHouse has a column for it, the embedded stores an index of the expression.
-fn session_of(attributes: &str) -> String {
-    if cfg!(feature = "pgch") {
-        "session_id".to_owned()
-    } else {
-        attribute(attributes, "session.id")
-    }
 }
 
 /// The console lines and the actions the log records of a session stand for.

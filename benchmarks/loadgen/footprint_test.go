@@ -326,3 +326,38 @@ func TestLoadLimitsRefusesMistakes(t *testing.T) {
 		}
 	}
 }
+
+// The backend expires rows and files on start: with SQLITE_PATH or STORAGE_PATH of a
+// real instance, the run would delete that instance's data.
+func TestOverridesCannotReachExistingData(t *testing.T) {
+	for _, key := range []string{"SQLITE_PATH", "STORAGE_PATH", "STORAGE_TYPE", "DB_TYPE", "SQLITE_RETENTION_DAYS", "PORTS"} {
+		overrides := map[string]string{}
+		if err := addOverride(overrides, key+"=/var/lib/traceway"); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s: got %v, want an error that names it", key, err)
+		}
+		if len(overrides) != 0 {
+			t.Errorf("%s was refused but kept", key)
+		}
+		run := &footprintRun{dir: "/scratch", overrides: map[string]string{key: "/var/lib/traceway"}}
+		if got := run.settings("1", "secret", 30)[key]; got == "/var/lib/traceway" {
+			t.Errorf("%s of an override reached the backend", key)
+		}
+	}
+	overrides := map[string]string{}
+	for _, s := range []string{"SQLITE_CACHE_SIZE_MB=512", "GOMAXPROCS=1", "EMPTY=", "WITH=a=b"} {
+		if err := addOverride(overrides, s); err != nil {
+			t.Errorf("%s was refused: %v", s, err)
+		}
+	}
+	settings := (&footprintRun{overrides: overrides}).settings("1", "secret", 30)
+	for key, want := range map[string]string{"SQLITE_CACHE_SIZE_MB": "512", "GOMAXPROCS": "1", "EMPTY": "", "WITH": "a=b"} {
+		if got, ok := settings[key]; !ok || got != want {
+			t.Errorf("%s is %q, want %q", key, got, want)
+		}
+	}
+	for _, s := range []string{"NOVALUE", "=x"} {
+		if err := addOverride(overrides, s); err == nil {
+			t.Errorf("%q was accepted", s)
+		}
+	}
+}

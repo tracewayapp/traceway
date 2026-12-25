@@ -107,12 +107,7 @@ func runFootprint(args []string) int {
 	reportOut := fs.String("report-out", "", "Path to write the JSON report")
 	overrides := map[string]string{}
 	fs.Func("env", "KEY=VALUE for the backend, over the fixed settings. Repeatable. The limits were measured without any.", func(s string) error {
-		key, value, ok := strings.Cut(s, "=")
-		if !ok || key == "" {
-			return errors.New("expected KEY=VALUE")
-		}
-		overrides[key] = value
-		return nil
+		return addOverride(overrides, s)
 	})
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -152,6 +147,18 @@ func runFootprint(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func addOverride(overrides map[string]string, s string) error {
+	key, value, ok := strings.Cut(s, "=")
+	if !ok || key == "" {
+		return errors.New("expected KEY=VALUE")
+	}
+	if _, own := (&footprintRun{}).ownSettings("", "", 0)[key]; own {
+		return fmt.Errorf("the run sets %s itself, so that it only ever works on its own scratch data", key)
+	}
+	overrides[key] = value
+	return nil
 }
 
 func measureFootprint(ctx context.Context, binary, build, limitsPath string, overrides map[string]string) (*footprintReport, error) {
@@ -209,11 +216,23 @@ func measureFootprint(ctx context.Context, binary, build, limitsPath string, ove
 
 func (r *footprintRun) settings(port, jwtSecret string, retentionDays int) map[string]string {
 	env := map[string]string{
+		"GIN_MODE":              "release",
+		"GOMAXPROCS":            "2",
+		"INGEST_MAX_CONCURRENT": "4",
+	}
+	maps.Copy(env, footprintMemorySettings)
+	maps.Copy(env, r.overrides)
+	maps.Copy(env, r.ownSettings(port, jwtSecret, retentionDays))
+	return env
+}
+
+// ownSettings are refused as overrides. The backend deletes expired rows and files as
+// soon as it starts, so it must never be pointed at data that existed before the run.
+func (r *footprintRun) ownSettings(port, jwtSecret string, retentionDays int) map[string]string {
+	return map[string]string{
 		"PATH":                  os.Getenv("PATH"),
 		"HOME":                  r.dir,
 		"TMPDIR":                r.dir,
-		"GIN_MODE":              "release",
-		"GOMAXPROCS":            "2",
 		"DB_TYPE":               "sqlite",
 		"SQLITE_PATH":           filepath.Join(r.dir, "traceway.db"),
 		"STORAGE_TYPE":          "local",
@@ -221,12 +240,8 @@ func (r *footprintRun) settings(port, jwtSecret string, retentionDays int) map[s
 		"PORTS":                 port,
 		"JWT_SECRET":            jwtSecret,
 		"HEALTH_DEEP_TOKEN":     r.cfg.healthToken,
-		"INGEST_MAX_CONCURRENT": "4",
 		"SQLITE_RETENTION_DAYS": fmt.Sprint(retentionDays),
 	}
-	maps.Copy(env, footprintMemorySettings)
-	maps.Copy(env, r.overrides)
-	return env
 }
 
 func (r *footprintRun) measure(ctx context.Context, fixed, defaults, expiring map[string]string) error {

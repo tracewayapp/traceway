@@ -439,7 +439,9 @@ For DuckDB, build the backend with the following and pass `--build duckdb`:
 (cd backend && CGO_ENABLED=1 go build -tags telemetry_duckdb -o /tmp/traceway ./cmd/traceway)
 ```
 
-`--env KEY=VALUE` tries out another setting.
+`--env KEY=VALUE` tries out another setting. The run refuses the ones it sets itself,
+such as `SQLITE_PATH` and `STORAGE_PATH`: retention deletes old rows and files as soon as
+the backend starts, so the run only ever works on its own temporary folder.
 
 In `limits.json`, `measured` is the highest of five runs on GitHub runners and `limit`,
 1.5 times that, is where the job fails. Take new values from there and not from a local

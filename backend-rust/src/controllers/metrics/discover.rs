@@ -222,7 +222,7 @@ pub(super) fn organization(
         if !organizations::has_member(&db, organization, user.id)? {
             return Err(err(404, "Organization not found"));
         }
-        projects::oldest_ids(&db, organization, MAX_PROJECTS + 1)?
+        projects::oldest_ids(&db, organization, MAX_PROJECTS)?
     };
     let range = range(&query)?;
     let truncated = projects.len() > MAX_PROJECTS;

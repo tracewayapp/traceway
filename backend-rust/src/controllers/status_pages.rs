@@ -18,13 +18,14 @@ use url::Url;
 use crate::{
     Connection, Row,
     app::App,
+    db::dialect::EDIT_LOCK,
     error::{Result, err, internal, validation},
     middleware::{
         auth::Identity,
         endpoint::{Role, allow},
         extract::{self, Body, Raw},
     },
-    notifications::{EDIT_LOCK, Name},
+    models::name::Name,
     storage,
     time::{date, display_date, stamp},
 };

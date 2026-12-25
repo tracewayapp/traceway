@@ -118,10 +118,11 @@ pub fn ids(db: &Connection, organization: i64) -> Result<Vec<String>> {
         .collect()
 }
 
-/// The `most` oldest projects of an organization.
+/// The `most` oldest projects of an organization, and one more when there are others.
 pub fn oldest_ids(db: &Connection, organization: i64, most: usize) -> Result<Vec<String>> {
     db.prepare(&format!(
-        "SELECT id FROM projects WHERE organization_id=? ORDER BY created_at LIMIT {most}"
+        "SELECT id FROM projects WHERE organization_id=? ORDER BY created_at LIMIT {}",
+        most + 1
     ))?
     .query_map([organization], |row| row.get(0))?
     .collect()

@@ -16,8 +16,11 @@ use lettre::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::notifications::message::{Message, Severity};
-use crate::{middleware::origin, monitoring, unwind};
+use crate::{
+    middleware::origin,
+    models::message::{Message, Severity},
+    monitoring, unwind,
+};
 use template::Page;
 
 const MAX_RECIPIENTS: usize = 10;

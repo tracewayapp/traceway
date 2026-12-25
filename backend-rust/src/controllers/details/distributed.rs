@@ -12,28 +12,25 @@ use axum::{
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{Entity, Occurrence, Run};
 use crate::{
     app::App,
-    db::telemetry::{self, params_from_iter},
     error::{Result, err},
     middleware::{
         auth::Identity,
         extract::{Raw, json as parse},
     },
     models::{
-        run::Kind,
-        span::{Graph, Span, Status, valid_trace},
+        span::{Graph, valid_trace},
+        trace_node::{Entity, Node},
     },
     repositories::{
         telemetry::{
-            ai_traces,
             span_graph::{self, Graphs},
             spans::Lookup,
+            trace_nodes,
         },
         transactional::projects,
     },
-    time::{date, display_date},
 };
 
 /// How many parents up from a span the service that owns it is looked for.
@@ -51,72 +48,6 @@ struct Request {
 pub struct Trace {
     trace_id: String,
     nodes: Vec<Node>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Node {
-    project_id: String,
-    project_name: String,
-    trace_type: &'static str,
-    trace_id: String,
-    span_id: String,
-    #[serde(flatten)]
-    entity: Entity,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent_entity_span_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    exception: Option<Occurrence>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    span_graph_status: Option<Status>,
-    spans: Vec<Span>,
-    #[serde(skip)]
-    at: DateTime<Utc>,
-}
-
-/// The tables whose rows are nodes of a trace.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Source {
-    Endpoints,
-    Tasks,
-    AiTraces,
-    Exceptions,
-}
-
-impl Source {
-    const ALL: [Self; 4] = [
-        Self::Endpoints,
-        Self::Tasks,
-        Self::AiTraces,
-        Self::Exceptions,
-    ];
-
-    fn rows(self) -> &'static str {
-        match self {
-            Self::Endpoints => "endpoints_v2 WHERE",
-            Self::Tasks => "tasks_v2 WHERE",
-            Self::AiTraces => "ai_traces_v2 WHERE",
-            Self::Exceptions => "exceptions_v2 WHERE is_message=0 AND",
-        }
-    }
-
-    fn trace_type(self) -> &'static str {
-        match self {
-            Self::Endpoints => "endpoint",
-            Self::Tasks => "task",
-            Self::AiTraces => "ai_trace",
-            Self::Exceptions => "exception",
-        }
-    }
-
-    fn read(self, row: &telemetry::Row) -> Result<Entity> {
-        Ok(match self {
-            Self::Endpoints => Entity::Endpoint(Run::read(row, Kind::Endpoint)?),
-            Self::Tasks => Entity::Task(Run::read(row, Kind::Task)?),
-            Self::AiTraces => Entity::AiTrace(ai_traces::read(row)?.into()),
-            Self::Exceptions => Entity::Exception(Occurrence::read(row)?),
-        })
-    }
 }
 
 pub fn read(
@@ -138,7 +69,7 @@ pub fn read(
     let projects = projects::names_for_user(&*app.read()?, user.id)?;
     let db = app.view(None)?;
 
-    let (mut nodes, exceptions) = find_nodes(&db, &projects, &trace, at)?;
+    let (mut nodes, exceptions) = trace_nodes::find(&db, &projects, &trace, at)?;
     let owners = Owners::new(&nodes);
     let mut parents = HashMap::new();
     if let Some(first) = nodes.iter().chain(&exceptions).map(|node| node.at).min() {
@@ -185,57 +116,6 @@ pub fn read(
         trace_id: trace,
         nodes,
     }))
-}
-
-/// What the trace is made of, and the exceptions in it, each by kind and time.
-fn find_nodes(
-    db: &telemetry::Connection,
-    projects: &[(String, String)],
-    trace: &str,
-    at: DateTime<Utc>,
-) -> Result<(Vec<Node>, Vec<Node>)> {
-    let mut nodes = vec![];
-    let mut exceptions = vec![];
-    // A retried upload can store a row twice.
-    let mut seen = HashSet::new();
-    for source in Source::ALL {
-        let mut statement = db.prepare(&format!(
-            "SELECT * FROM {} {} ORDER BY recorded_at",
-            source.rows(),
-            Lookup::TEST
-        ))?;
-        let mut found = vec![];
-        for (project, name) in projects {
-            let lookup = Lookup::around(project, trace, at, TimeDelta::hours(48))?;
-            let mut rows = statement.query(params_from_iter(lookup.args()))?;
-            while let Some(row) = rows.next()? {
-                let span: String = row.get("span_id")?;
-                if !seen.insert((project, source, row.get::<_, String>("id")?, span.clone())) {
-                    continue;
-                }
-                found.push(Node {
-                    project_id: project.clone(),
-                    project_name: name.clone(),
-                    trace_type: source.trace_type(),
-                    trace_id: trace.into(),
-                    span_id: span,
-                    entity: source.read(row)?,
-                    parent_entity_span_id: None,
-                    exception: None,
-                    span_graph_status: None,
-                    spans: vec![],
-                    at: date(&display_date(row.get("recorded_at")?))?,
-                });
-            }
-        }
-        found.sort_by_key(|node| node.at);
-        if source == Source::Exceptions {
-            exceptions = found;
-        } else {
-            nodes.extend(found);
-        }
-    }
-    Ok((nodes, exceptions))
 }
 
 /// Which nodes stand for a span. Two services may report the same one.

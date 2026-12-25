@@ -16,7 +16,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{
-    Project, Received,
+    Sender,
     attributes::{attrs, otel_id, otel_time, string_attr, text},
 };
 use crate::{
@@ -27,6 +27,7 @@ use crate::{
     error::Result,
     ext,
     ingest::exceptions::source::Source,
+    models::project::TokenProject,
     monitoring,
     notifications::Events,
     sdk, symbols,
@@ -39,12 +40,12 @@ const COLUMNS: &str = "id,project_id,timestamp,trace_id,span_id,trace_flags,seve
 /// Stores the records that `outcome` left in `batch`.
 pub fn store(
     app: &App,
-    upload: &Received,
+    sender: &Sender,
     batch: ExportLogsServiceRequest,
     outcome: &client_logs::Outcome,
     meter: &ext::Upload,
 ) -> Result<()> {
-    let project = &upload.project;
+    let project = sender.project;
     let events = Events::new(meter);
     #[cfg(feature = "duckdb")]
     let mut db = connection(app, &batch)?;
@@ -69,7 +70,7 @@ pub fn store(
         (import.logs, import.captures, import.sessions)
     };
     logs.finish()?;
-    sessions.write(&transaction, &project.id, upload.ip)?;
+    sessions.write(&transaction, &project.id, sender.ip)?;
     outcome.record(&rows, &project.id, &events)?;
     rows.finish()?;
     #[cfg(feature = "pgch")]
@@ -83,14 +84,14 @@ pub fn store(
     transaction.commit()?;
     drop(db);
     // Only once the upload is stored: a client resends one that failed.
-    client_metrics::observe(app, &project.id, upload.ip, &upload.country, vitals);
+    client_metrics::observe(app, &project.id, sender.ip, sender.country, vitals);
     captures.commit(app, &project.id);
     events.publish(app, &project.id);
     Ok(())
 }
 
 struct Import<'a, 'db> {
-    project: &'a Project,
+    project: &'a TokenProject,
     /// Whether the plan stores telemetry. Errors and sessions are stored without it too.
     kept: bool,
     events: &'a Events<'a>,

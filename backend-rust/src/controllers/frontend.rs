@@ -8,12 +8,13 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use percent_encoding::percent_decode_str;
-use rusqlite::OptionalExtension;
 
 use crate::{
     app::App,
     error::{Error, Result, err, internal},
     middleware::extract::text,
+    models::status_page::Shown,
+    repositories::transactional::status_pages,
     scope::blocking,
 };
 
@@ -81,9 +82,9 @@ pub async fn handle(app: Arc<App>, request: Request) -> Result<Response> {
         return Ok(asset);
     }
     let host = host(request.headers());
-    if let Some(page) = blocking(move || StatusPage::at(&app, &host)).await?? {
+    if let Some(page) = blocking(move || status_page(&app, &host)).await?? {
         return if path == "/" {
-            page.render()
+            render(&page)
         } else {
             Ok((StatusCode::FOUND, [(header::LOCATION, "/")]).into_response())
         };
@@ -112,66 +113,43 @@ fn host(headers: &HeaderMap) -> String {
     host.to_ascii_lowercase()
 }
 
-/// A public status page that has a domain of its own.
-struct StatusPage {
-    name: String,
-    slug: String,
-    description: String,
+/// The public status page that `host` is the domain of.
+fn status_page(app: &App, host: &str) -> Result<Option<Shown>> {
+    let own = url::Url::parse(&app.url);
+    let own = own.is_ok_and(|url| url.host_str() == Some(host));
+    if host.is_empty() || own || host.parse::<IpAddr>().is_ok() {
+        return Ok(None);
+    }
+    Ok(status_pages::at_domain(&*app.read()?, host)?)
 }
 
-impl StatusPage {
-    fn at(app: &App, host: &str) -> Result<Option<Self>> {
-        let own = url::Url::parse(&app.url);
-        let own = own.is_ok_and(|url| url.host_str() == Some(host));
-        if host.is_empty() || own || host.parse::<IpAddr>().is_ok() {
-            return Ok(None);
-        }
-        let page = app
-            .read()?
-            .query_row(
-                "SELECT name,slug,description FROM status_pages
-                 WHERE custom_domain=? AND is_public=true",
-                [host],
-                |row| {
-                    Ok(Self {
-                        name: row.get(0)?,
-                        slug: row.get(1)?,
-                        description: row.get(2)?,
-                    })
-                },
-            )
-            .optional()?;
-        Ok(page)
-    }
-
-    /// The dashboard's shell, told which page to show, with what a link preview needs.
-    fn render(&self) -> Result<Response> {
-        let shell = file("index.html").ok_or_else(missing)?;
-        let shell = std::str::from_utf8(shell).map_err(internal)?;
-        let title = escaped(&self.name) + " status";
-        let slug = escaped(&self.slug);
-        let mut tags = format!(
-            r#"<meta name="traceway-status-slug" content="{slug}"><meta property="og:title" content="{title}">"#
+/// The dashboard's shell, told which page to show, with what a link preview needs.
+fn render(page: &Shown) -> Result<Response> {
+    let shell = file("index.html").ok_or_else(missing)?;
+    let shell = std::str::from_utf8(shell).map_err(internal)?;
+    let title = escaped(&page.name) + " status";
+    let slug = escaped(&page.slug);
+    let mut tags = format!(
+        r#"<meta name="traceway-status-slug" content="{slug}"><meta property="og:title" content="{title}">"#
+    );
+    if !page.description.is_empty() {
+        let description = escaped(&page.description);
+        tags += &format!(
+            r#"<meta name="description" content="{description}"><meta property="og:description" content="{description}">"#
         );
-        if !self.description.is_empty() {
-            let description = escaped(&self.description);
-            tags += &format!(
-                r#"<meta name="description" content="{description}"><meta property="og:description" content="{description}">"#
-            );
-        }
-        let html = shell
-            .replacen(
-                "<title>Traceway</title>",
-                &format!("<title>{title}</title>"),
-                1,
-            )
-            .replacen("</head>", &(tags + "</head>"), 1);
-        let policy = [(
-            header::CONTENT_SECURITY_POLICY,
-            crate::middleware::security_headers::FRAMED_ANYWHERE,
-        )];
-        Ok((policy, Html(html)).into_response())
     }
+    let html = shell
+        .replacen(
+            "<title>Traceway</title>",
+            &format!("<title>{title}</title>"),
+            1,
+        )
+        .replacen("</head>", &(tags + "</head>"), 1);
+    let policy = [(
+        header::CONTENT_SECURITY_POLICY,
+        crate::middleware::security_headers::FRAMED_ANYWHERE,
+    )];
+    Ok((policy, Html(html)).into_response())
 }
 
 fn escaped(text: &str) -> String {

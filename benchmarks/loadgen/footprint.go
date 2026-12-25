@@ -149,13 +149,29 @@ func runFootprint(args []string) int {
 	return 0
 }
 
+// footprintTunable is what --env accepts. The backend deletes expired rows, files and
+// cache entries as soon as it starts, and the report lists the settings, so nothing
+// that names a place or holds a secret belongs here.
+var footprintTunable = []string{
+	"DUCKDB_CHECKPOINT_THRESHOLD",
+	"DUCKDB_MEMORY_LIMIT",
+	"DUCKDB_THREADS",
+	"GOGC",
+	"GOMAXPROCS",
+	"GOMEMLIMIT",
+	"INGEST_ADMISSION_WAIT_SECONDS",
+	"INGEST_MAX_CONCURRENT",
+	"INGEST_PREFETCH_BUDGET_MB",
+	"SQLITE_CACHE_SIZE_MB",
+}
+
 func addOverride(overrides map[string]string, s string) error {
 	key, value, ok := strings.Cut(s, "=")
 	if !ok || key == "" {
 		return errors.New("expected KEY=VALUE")
 	}
-	if _, own := (&footprintRun{}).ownSettings("", "", 0)[key]; own {
-		return fmt.Errorf("the run sets %s itself, so that it only ever works on its own scratch data", key)
+	if !slices.Contains(footprintTunable, key) {
+		return fmt.Errorf("%s is not one of the settings the run can change: %s", key, strings.Join(footprintTunable, ", "))
 	}
 	overrides[key] = value
 	return nil
@@ -222,14 +238,8 @@ func (r *footprintRun) settings(port, jwtSecret string, retentionDays int) map[s
 	}
 	maps.Copy(env, footprintMemorySettings)
 	maps.Copy(env, r.overrides)
-	maps.Copy(env, r.ownSettings(port, jwtSecret, retentionDays))
-	return env
-}
-
-// ownSettings are refused as overrides. The backend deletes expired rows and files as
-// soon as it starts, so it must never be pointed at data that existed before the run.
-func (r *footprintRun) ownSettings(port, jwtSecret string, retentionDays int) map[string]string {
-	return map[string]string{
+	// Last, so that nothing above can point the backend at data from before the run.
+	maps.Copy(env, map[string]string{
 		"PATH":                  os.Getenv("PATH"),
 		"HOME":                  r.dir,
 		"TMPDIR":                r.dir,
@@ -241,7 +251,8 @@ func (r *footprintRun) ownSettings(port, jwtSecret string, retentionDays int) ma
 		"JWT_SECRET":            jwtSecret,
 		"HEALTH_DEEP_TOKEN":     r.cfg.healthToken,
 		"SQLITE_RETENTION_DAYS": fmt.Sprint(retentionDays),
-	}
+	})
+	return env
 }
 
 func (r *footprintRun) measure(ctx context.Context, fixed, defaults, expiring map[string]string) error {

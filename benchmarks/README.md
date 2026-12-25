@@ -394,8 +394,8 @@ they're missing.
 above: does this change make a self-hosted instance need more memory or disk? It
 runs on a normal GitHub runner for the SQLite and the DuckDB build, when the `ci`
 label is put on a pull request (remove and add it again after a push) and on pushes
-to `main`, if backend or loadgen files changed. It fails when a value is over its
-limit in `benchmarks/footprint/limits.json`. The job summary lists every value.
+to `main`, if the backend, loadgen, the limits or the workflow changed. It fails when a
+value is over its limit in `benchmarks/footprint/limits.json`. The job summary lists every value.
 
 `loadgen footprint` starts the backend itself and always does the same work, a
 fixed number of rows and reads rather than a duration:
@@ -439,9 +439,9 @@ For DuckDB, build the backend with the following and pass `--build duckdb`:
 (cd backend && CGO_ENABLED=1 go build -tags telemetry_duckdb -o /tmp/traceway ./cmd/traceway)
 ```
 
-`--env KEY=VALUE` tries out another setting. The run refuses the ones it sets itself,
-such as `SQLITE_PATH` and `STORAGE_PATH`: retention deletes old rows and files as soon as
-the backend starts, so the run only ever works on its own temporary folder.
+`--env KEY=VALUE` tries out another performance setting, such as `SQLITE_CACHE_SIZE_MB`.
+Any other variable is refused: retention deletes old rows and files as soon as the
+backend starts, so the run only ever works on its own temporary folder.
 
 In `limits.json`, `measured` is the highest of five runs on GitHub runners and `limit`,
 1.5 times that, is where the job fails. Take new values from there and not from a local

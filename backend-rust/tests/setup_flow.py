@@ -1,5 +1,7 @@
+from contextlib import closing
+import sqlite3
 import unittest
-from server import fresh
+from server import REGISTRATION, fresh
 
 
 class Setup(unittest.TestCase):
@@ -57,6 +59,41 @@ class Setup(unittest.TestCase):
         self.assertEqual(len(self.c.call("GET","projects")),1)
         self.assertEqual(batch([project])["projects"][0]["status"],"created")
         self.assertEqual(batch([project])["projects"][0]["status"],"existing")
+        # A name given twice is one project, as in Go.
+        web=dict(name=" Web ",framework="react")
+        made=batch([web,web])["projects"]
+        self.assertEqual([p["status"] for p in made],["created","existing"])
+        self.assertEqual(made[0]["id"],made[1]["id"])
+        batch([],422)
+        batch([project]*21,422)
+
+    def test_a_read_only_project_keeps_its_tokens(self):
+        c,hidden=self.c,"read-only-hidden-token"
+        root=f"organizations/{self.org}/"
+        with closing(sqlite3.connect(c.directory/"traceway.db")) as db,db:
+            user=db.execute("""INSERT INTO users(name,email,password,created_at)
+                SELECT 'Other','other@example.com',password,created_at FROM users""").lastrowid
+            db.execute("""INSERT INTO organization_users(organization_id,user_id,role,created_at)
+                SELECT organization_id,?,'user',created_at FROM organization_users""",(user,))
+        login=c.call("POST","login",dict(REGISTRATION,email="other@example.com"))["token"]
+        phone=dict(name="Phone",framework="ios")
+        batch=dict(projects=[phone],organizationId=self.org)
+        made,=c.call("POST","projects/batch",batch,status=201)["projects"]
+        setup=c.call("POST","setup-tokens",dict(organizationId=self.org),status=201,token=login)["token"]
+        def approve():
+            c.call("PUT","setup/plan",dict(projects=[phone]),token=setup)
+            draft=c.call("GET",f"setup/drafts?organizationId={self.org}")["draft"]
+            return "setup/drafts/"+draft["id"]+"/approve"
+        c.call("POST",approve(),token=login)
+        read=lambda: c.call("GET","setup/plan",token=setup)["projects"][0]
+        self.assertEqual(read()["token"],made["token"])
+        c.call("PUT",f"{root}members/{user}/project-roles/{made['id']}",dict(role="readonly"))
+        self.assertEqual((read()["token"],"sourceMapToken" in read()),(hidden,False))
+        draft=c.call("GET",f"setup/drafts?organizationId={self.org}",token=login)["draft"]
+        self.assertEqual(draft["projects"][0]["token"],hidden)
+        refused=dict(error="Your role in project Phone is read-only")
+        self.assertEqual(c.call("POST","projects/batch",batch,token=login,status=403),refused)
+        self.assertEqual(c.call("POST",approve(),token=login,status=403),refused)
 
     def test_fields(self):
         """Setup objects have these fields and no others."""

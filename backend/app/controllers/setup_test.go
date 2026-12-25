@@ -257,6 +257,42 @@ func TestBatchCreateProjectsLimitHookAbortsBatch(t *testing.T) {
 	}
 }
 
+func TestReadonlyProjectKeepsItsTokens(t *testing.T) {
+	setupSetupControllerDB(t)
+
+	tx, err := db.DB.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback()
+
+	userId, orgId := createSetupTestAccount(t, tx, "member@example.com", "user")
+	inputs := []BatchProjectInput{{Name: "Phone", Framework: "ios"}}
+	created, err := batchCreateProjects(tx, orgId, userId, inputs)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	project := created[0].Project
+	if err := transactional.ProjectUserRoleRepository.Upsert(tx, project.Id, userId, "readonly"); err != nil {
+		t.Fatalf("set role: %v", err)
+	}
+
+	var readonlyErr *projectReadonlyError
+	if _, err := batchCreateProjects(tx, orgId, userId, inputs); !errors.As(err, &readonlyErr) {
+		t.Fatalf("expected projectReadonlyError, got %v", err)
+	}
+
+	c, recorder := newControllerTestContext(t, tx, userId, http.MethodGet, "/api/setup/plan", "")
+	plan := &transactional.SetupPlanRow{Result: `[{"id":"` + project.Id.String() + `","status":"created"}]`}
+	items, ok := resolvePlanResultProjects(c, plan)
+	if !ok || len(items) != 1 {
+		t.Fatalf("items = %v, body = %s", items, recorder.Body.String())
+	}
+	if items[0].Token != "read-only-hidden-token" || items[0].SourceMapToken != nil {
+		t.Errorf("a read-only member reads the tokens: %+v", items[0])
+	}
+}
+
 func TestRegisterWithoutProject(t *testing.T) {
 	setupSetupControllerDB(t)
 

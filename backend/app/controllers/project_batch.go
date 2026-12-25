@@ -36,6 +36,10 @@ type batchValidationError struct{ Message string }
 
 func (e *batchValidationError) Error() string { return e.Message }
 
+type projectReadonlyError struct{ Message string }
+
+func (e *projectReadonlyError) Error() string { return e.Message }
+
 func validateProjectName(name string) string {
 	nameLen := utf8.RuneCountInString(name)
 	if nameLen < 1 || nameLen > 100 {
@@ -93,6 +97,13 @@ func batchCreateProjects(tx *sql.Tx, orgId int, createdBy int, inputs []BatchPro
 		if project, ok := byName[input.Name]; ok {
 			if project.Framework != input.Framework {
 				return nil, &batchValidationError{Message: "Project " + input.Name + " already exists with framework " + project.Framework + "; requested " + input.Framework}
+			}
+			role, err := transactional.ProjectRepository.GetEffectiveRole(tx, project.Id, createdBy)
+			if err != nil {
+				return nil, err
+			}
+			if role == "" || role == "readonly" {
+				return nil, &projectReadonlyError{Message: "Your role in project " + input.Name + " is read-only"}
 			}
 			added := false
 			if project.SourceMapToken == nil && models.FrameworkUploadsBuildArtifacts(project.Framework) {
@@ -180,6 +191,11 @@ func respondBatchCreateError(ctx *gin.Context, err error) {
 	var validationErr *batchValidationError
 	if errors.As(err, &validationErr) {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": validationErr.Message})
+		return
+	}
+	var readonlyErr *projectReadonlyError
+	if errors.As(err, &readonlyErr) {
+		ctx.JSON(http.StatusForbidden, gin.H{"error": readonlyErr.Message})
 		return
 	}
 	var limitErr *LimitExceededError

@@ -143,6 +143,12 @@ impl Plan<Planned> {
     }
 }
 
+/// Whether `user` may see a project and not its tokens.
+fn is_readonly(db: &Connection, user: i64, project: &str) -> Result<bool> {
+    let seen = projects::seen_by(db, user, project.to_owned())?;
+    Ok(seen.is_none_or(|project| project.readonly))
+}
+
 /// What became of a project of a plan.
 #[derive(Serialize, Deserialize)]
 struct Outcome {
@@ -174,6 +180,12 @@ impl Planned {
                 self.name, self.framework
             )));
         }
+        if is_readonly(tx, user, &id)? {
+            return Err(err(
+                403,
+                &format!("Your role in project {} is read-only", self.name),
+            ));
+        }
         if framework.uploads_symbols() {
             projects::add_source_map_token(tx, &id, &services::projects::new_token())?;
             changed(tx, "project_cache_changed", &id)?;
@@ -200,17 +212,23 @@ struct Credentials {
 }
 
 impl Credentials {
-    /// Of the projects that were not deleted since.
+    /// Of the projects that were not deleted since, as `user` may see them.
     fn of(
         db: &Connection,
-        organization: i64,
+        (organization, user): (i64, i64),
         outcomes: &[Outcome],
         base: &str,
     ) -> Result<Vec<Self>> {
         let mut found = Vec::with_capacity(outcomes.len());
         for Outcome { id, status } in outcomes {
-            let project = projects::credentials(db, organization, id)?;
-            found.extend(project.map(|project| Self {
+            let Some(mut project) = projects::credentials(db, organization, id)? else {
+                continue;
+            };
+            if is_readonly(db, user, id)? {
+                project.token = projects::HIDDEN_TOKEN.into();
+                project.source_map_token = None;
+            }
+            found.push(Self {
                 id: id.clone(),
                 name: project.name,
                 framework: project.framework,
@@ -218,20 +236,20 @@ impl Credentials {
                 source_map_token: project.source_map_token,
                 backend_url: origin::instance(base),
                 status: *status,
-            }));
+            });
         }
         Ok(found)
     }
 
     fn of_stored(
         db: &Connection,
-        organization: i64,
+        reader: (i64, i64),
         outcomes: Option<&str>,
         base: &str,
     ) -> Result<Vec<Self>> {
         let outcomes: Vec<Outcome> =
             serde_json::from_str(outcomes.unwrap_or("[]")).map_err(internal)?;
-        Self::of(db, organization, &outcomes, base)
+        Self::of(db, reader, &outcomes, base)
     }
 }
 
@@ -293,7 +311,7 @@ fn plan_status(
     Ok(Json(match status.as_str() {
         "approved" => json!({
             "status": status,
-            "projects": Credentials::of_stored(&db, session.organization, result.as_deref(), &base)?,
+            "projects": Credentials::of_stored(&db, (session.organization, session.user), result.as_deref(), &base)?,
         }),
         "rejected" => json!({"status": status, "reason": reject_reason}),
         _ => json!({"status": status}),
@@ -367,6 +385,25 @@ struct Batch {
     projects: Vec<Planned>,
 }
 
+impl Batch {
+    /// Unlike the plan of the setup program it may name a project twice, which is there the second time.
+    fn plan(self) -> Result<Plan<Planned>> {
+        let mut projects = self.projects;
+        if projects.is_empty() {
+            return Err(validation("At least one project is required"));
+        }
+        if projects.len() > 20 {
+            return Err(validation("At most 20 projects per request"));
+        }
+        for project in &mut projects {
+            project.name = project.name.trim().to_owned();
+            services::projects::check_name(&project.name)?;
+            Framework::parse(&project.framework)?;
+        }
+        Ok(Plan { projects })
+    }
+}
+
 fn create_all(
     State(app): State<Arc<App>>,
     user: Identity,
@@ -377,11 +414,8 @@ fn create_all(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     check_writer(&tx, organization, user.id)?;
-    let plan = Plan {
-        projects: input.projects,
-    };
-    let outcomes = Plan::stored(plan.checked()?)?.carry_out(&tx, organization, user.id)?;
-    let projects = Credentials::of(&tx, organization, &outcomes, &base)?;
+    let outcomes = input.plan()?.carry_out(&tx, organization, user.id)?;
+    let projects = Credentials::of(&tx, (organization, user.id), &outcomes, &base)?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(json!({"projects": projects}))))
 }
@@ -430,7 +464,7 @@ fn draft(
     if let Some(outcomes) = plan.result.filter(|outcomes| !outcomes.is_empty()) {
         draft.projects = Some(Credentials::of_stored(
             &db,
-            organization,
+            (organization, user.id),
             Some(&outcomes),
             &base,
         )?);
@@ -464,7 +498,7 @@ fn approve(
     let (organization, payload) = undecided(&tx, &id, user.id)?;
     let outcomes = Plan::stored(payload)?.carry_out(&tx, organization, user.id)?;
     decide(&tx, &id, user.id, "approved", "", Some(&outcomes))?;
-    let projects = Credentials::of(&tx, organization, &outcomes, &base)?;
+    let projects = Credentials::of(&tx, (organization, user.id), &outcomes, &base)?;
     tx.commit()?;
     Ok(Json(json!({"projects": projects})))
 }

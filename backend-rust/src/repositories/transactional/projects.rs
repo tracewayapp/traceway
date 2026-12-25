@@ -131,6 +131,9 @@ pub fn delete(db: &Connection, id: &str, at: &str) -> Result<()> {
     Ok(())
 }
 
+/// What stands in for a token that the user may not see.
+pub const HIDDEN_TOKEN: &str = "read-only-hidden-token";
+
 /// The project as `user` may use it, if they see it.
 pub fn seen_by(db: &Connection, user: i64, id: String) -> Result<Option<Project>> {
     db.prepare_cached(&format!(
@@ -197,7 +200,7 @@ fn read(row: &Row, backend_url: &str) -> Result<Details> {
     };
     let role = effective(row.get("membership")?, row.get("override_role")?);
     let (token, source_map_token) = if role == OrgRole::Readonly {
-        ("read-only-hidden-token".into(), None)
+        (HIDDEN_TOKEN.into(), None)
     } else {
         (row.get("token")?, row.get("source_map_token")?)
     };

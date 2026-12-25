@@ -13,6 +13,6 @@ import org.jspecify.annotations.Nullable;
  * @param relatedEntity what it happened in
  * @param sessionId the session it happened in, whose whole recording the page links to
  */
-public record IssueDetailResponse(IssueResponse group, @Nullable List<ExceptionResponse> occurrences, PageInfo pagination,
+public record IssueDetailResponse(IssueResponse group, List<ExceptionResponse> occurrences, PageInfo pagination,
         @OmitEmpty @Nullable RecordingResponse sessionRecording, @OmitEmpty @Nullable ExceptionOwner relatedEntity,
         @OmitEmpty @Nullable UUID sessionId) {}

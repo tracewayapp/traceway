@@ -56,12 +56,8 @@ public class HomeService {
         try (var _ = Monitoring.startSpan("loading worst endpoints")) {
             worst = endpointReads.worst(day, LISTED);
         }
-        boolean quiet = isEmpty(issues) && isEmpty(worst);
+        boolean quiet = issues.isEmpty() && worst.isEmpty();
         return new HomeOverviewResponse(issues, worst, !quiet || hasData(projectId, now));
-    }
-
-    private static boolean isEmpty(@Nullable List<?> rows) {
-        return rows == null || rows.isEmpty();
     }
 
     private boolean hasData(UUID projectId, Instant now) {

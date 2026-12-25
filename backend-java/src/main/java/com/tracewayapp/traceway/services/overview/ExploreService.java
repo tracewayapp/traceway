@@ -204,9 +204,8 @@ public class ExploreService {
     }
 
     private static <T> PageResponse<T> response(Page<T> found, PageRequest page) {
-        List<T> rows = found.rows() == null ? List.of() : found.rows();
-        PageResponse.PageInfo info = PageResponse.of(rows, page, found.total()).pagination();
-        return new PageResponse<>(rows, new PageResponse.PageInfo(info.page(), info.pageSize(), info.total(),
+        PageResponse.PageInfo info = PageResponse.of(found, page).pagination();
+        return new PageResponse<>(found.rows(), new PageResponse.PageInfo(info.page(), info.pageSize(), info.total(),
                 Math.min(info.totalPages(), MAX_ROWS / page.pageSize())));
     }
 

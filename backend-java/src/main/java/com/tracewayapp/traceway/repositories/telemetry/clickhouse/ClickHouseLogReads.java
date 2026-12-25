@@ -136,11 +136,11 @@ public class ClickHouseLogReads implements LogReads {
             total = clickHouseSql.number(Sql.of("SELECT count() FROM log_records WHERE ").add(where));
         }
         if (total == 0) {
-            return new Page<>(null, 0);
+            return new Page<>(List.of(), 0);
         }
         String direction = order.direction().equalsIgnoreCase("asc") ? "ASC" : "DESC";
         try (TracedSpan _ = Monitoring.startSpan("logs.fetch")) {
-            return new Page<>(clickHouseSql.listOrNull(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
+            return new Page<>(clickHouseSql.list(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
                     .add(" ORDER BY " + order.column(SORTABLE, "timestamp") + " " + direction + ", id LIMIT ? OFFSET ?", page.size(),
                             page.offset()), row -> ListedLog.of(record(row))), total);
         }

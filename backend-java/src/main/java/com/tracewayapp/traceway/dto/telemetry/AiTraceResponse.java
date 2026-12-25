@@ -40,9 +40,9 @@ public record AiTraceResponse(
         boolean isRoot,
         String conversationId,
         long toolCallCount,
-        @Nullable List<String> toolNames,
+        List<String> toolNames,
         boolean flagged,
-        @Nullable List<String> flaggedTerms) {
+        List<String> flaggedTerms) {
 
     public static AiTraceResponse of(AiTrace call) {
         return new AiTraceResponse(call.id(), call.projectId(), call.recordedAt(), call.duration(), call.statusCode(),

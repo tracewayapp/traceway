@@ -90,7 +90,7 @@ public class EmbeddedAiReads implements AiReads {
         };
         // Ascending is "not larger" on the Go server, which also decides how ties are ordered.
         UnstableSort.sort(stats, (a, b) -> order.ascending() ? comparator.compare(a, b) <= 0 : comparator.compare(a, b) > 0);
-        return new Page<>(stats.isEmpty() ? null : Ordering.page(stats, page), total);
+        return new Page<>(Page.cut(stats, page), total);
     }
 
     @Override

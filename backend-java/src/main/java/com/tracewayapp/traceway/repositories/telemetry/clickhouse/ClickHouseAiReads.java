@@ -66,7 +66,7 @@ public class ClickHouseAiReads implements AiReads {
     public Page<AiTraceStats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
         Sql where = Sql.within(window).add(ClickHouseConditions.named(filter, "", "trace_name"));
         long total = clickHouseSql.number(select("uniq(trace_name)", where));
-        return new Page<>(clickHouseSql.listOrNull(select("""
+        return new Page<>(clickHouseSql.list(select("""
                 trace_name, count() AS count, quantile(0.5)(duration) AS p50_duration, quantile(0.95)(duration) AS p95_duration,
                 avg(duration) AS avg_duration, sum(total_tokens) AS total_tokens, sum(total_cost) AS total_cost,
                 avg(input_tokens) AS avg_input_tokens, avg(output_tokens) AS avg_output_tokens, max(recorded_at) AS last_seen,
@@ -83,7 +83,7 @@ public class ClickHouseAiReads implements AiReads {
     public Page<AiTrace> ofTraceName(Window window, String traceName, Page.Request page, SortOrder order) {
         Sql where = Sql.within(window).add(" AND trace_name = ?", traceName);
         long total = clickHouseSql.number(select("count()", where));
-        return new Page<>(clickHouseSql.listOrNull(select(COLUMNS, where)
+        return new Page<>(clickHouseSql.list(select(COLUMNS, where)
                 .add(" ORDER BY " + order.column(SORTABLE, "recorded_at") + " " + order.keyword() + " LIMIT ? OFFSET ?",
                         page.size(), page.offset()), ClickHouseAiReads::trace), total);
     }
@@ -161,7 +161,7 @@ public class ClickHouseAiReads implements AiReads {
         AiConversationThresholds thresholds = clickHouseSql.first(Sql.of("SELECT if(count() > 0, quantile(0.95)(total_cost), 0)"
                 + " AS cost, if(count() > 0, quantile(0.95)(turns), 0) AS turns_p95 FROM (").add(grouped).add(")"),
                 row -> new AiConversationThresholds(row.decimal("cost"), row.decimal("turns_p95")));
-        List<AiConversationStats> stats = clickHouseSql.listOrNull(grouped.add(" ORDER BY "
+        List<AiConversationStats> stats = clickHouseSql.list(grouped.add(" ORDER BY "
                 + order.column(CONVERSATIONS_SORTABLE, "last_seen") + " " + order.keyword() + " LIMIT ? OFFSET ?",
                 page.size(), page.offset()), row ->
                 new AiConversationStats(row.text("conversation_id"), row.text("user_id"), row.number("turns"),
@@ -192,7 +192,7 @@ public class ClickHouseAiReads implements AiReads {
         Sql where = Sql.within(window).add(" AND user_id != '' AND conversation_id != ''")
                 .addIf(!search.isEmpty(), " AND positionCaseInsensitive(user_id, ?) > 0", search);
         long total = clickHouseSql.number(select("uniq(user_id)", where));
-        return new Page<>(clickHouseSql.listOrNull(Sql.of("""
+        return new Page<>(clickHouseSql.list(Sql.of("""
                 SELECT user_id, count() AS conversation_count, sum(turns) AS total_calls, avg(turns) AS avg_turns,
                     min(turns) AS min_turns, quantile(0.5)(turns) AS median_turns, avg(conv_cost) AS avg_conversation_cost,
                     sum(conv_cost) AS total_cost, sum(conv_flagged) AS flagged_conversation_count,
@@ -207,10 +207,9 @@ public class ClickHouseAiReads implements AiReads {
                         row.number("total_tokens"), row.time("last_seen"))), total);
     }
 
-    /** Null without any. */
     @Override
     public List<String> models(Window window) {
-        return clickHouseSql.listOrNull(select("DISTINCT model", Sql.within(window).add(" AND model != ''"))
+        return clickHouseSql.list(select("DISTINCT model", Sql.within(window).add(" AND model != ''"))
                 .add(" ORDER BY model LIMIT 200"), row -> row.text("model"));
     }
 

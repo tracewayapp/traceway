@@ -110,7 +110,7 @@ public class ClickHouseSessionReads implements SessionReads {
         Sql where = matching(window, search, filters);
         long total = clickHouseSql.number(Sql.of("SELECT count() FROM sessions FINAL WHERE ").add(where));
         Instant now = Instant.now();
-        return new Page<>(clickHouseSql.listOrNull(Sql.of("""
+        return new Page<>(clickHouseSql.list(Sql.of("""
                 SELECT s.id AS id, s.project_id AS project_id, s.started_at AS started_at, s.ended_at AS ended_at,
                     s.duration AS duration, s.client_ip AS client_ip, s.attributes AS attributes, s.app_version AS app_version,
                     s.server_name AS server_name, s.trace_id AS trace_id, a.last_activity AS last_activity,

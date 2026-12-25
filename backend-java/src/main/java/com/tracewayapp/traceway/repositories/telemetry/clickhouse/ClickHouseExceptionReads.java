@@ -92,7 +92,7 @@ public class ClickHouseExceptionReads implements ExceptionReads {
                 .add(" GROUP BY e.exception_hash")
                 .addIf(!search.includeArchived(), " HAVING any(a.archived_at) IS NULL OR max(e.recorded_at) > any(a.archived_at)");
         long total = clickHouseSql.number(Sql.of("SELECT count() FROM (SELECT e.exception_hash").add(groups).add(")"));
-        return new Page<>(clickHouseSql.listOrNull(Sql.of("SELECT e.exception_hash AS exception_hash, any(e.stack_trace) AS trace,"
+        return new Page<>(clickHouseSql.list(Sql.of("SELECT e.exception_hash AS exception_hash, any(e.stack_trace) AS trace,"
                 + " max(e.recorded_at) AS last_seen, min(e.recorded_at) AS first_seen, count() AS count").add(groups)
                 .add(" ORDER BY " + (SORTABLE.contains(by) ? by : "count") + (ascending ? " ASC" : " DESC")
                         + ", e.exception_hash LIMIT ? OFFSET ?", page.size(), page.offset()), ClickHouseExceptionReads::group), total);
@@ -107,7 +107,7 @@ public class ClickHouseExceptionReads implements ExceptionReads {
         if (group == null) {
             return Optional.empty();
         }
-        return Optional.of(new Occurrences(group, clickHouseSql.listOrNull(select(COLUMNS, where)
+        return Optional.of(new Occurrences(group, clickHouseSql.list(select(COLUMNS, where)
                 .add(" ORDER BY recorded_at DESC LIMIT ? OFFSET ?", page.size(), page.offset()),
                 ClickHouseExceptionReads::exception)));
     }

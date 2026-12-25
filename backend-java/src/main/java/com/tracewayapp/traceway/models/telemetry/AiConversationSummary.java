@@ -5,7 +5,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
-import org.jspecify.annotations.Nullable;
 
 /**
  * The turns of one conversation added up.
@@ -14,7 +13,7 @@ import org.jspecify.annotations.Nullable;
  * @param userId the last one named
  */
 public record AiConversationSummary(long turns, long totalTokens, double totalCost, long toolCallCount, double avgDuration,
-        @Nullable List<String> models, boolean flagged, @Nullable List<String> flaggedTerms, String userId, Instant firstSeen,
+        List<String> models, boolean flagged, List<String> flaggedTerms, String userId, Instant firstSeen,
         Instant lastSeen) {
 
     /** @param turns at least one, in time order */
@@ -34,8 +33,7 @@ public record AiConversationSummary(long turns, long totalTokens, double totalCo
                 user, turns.getFirst().recordedAt(), turns.getLast().recordedAt());
     }
 
-    private static @Nullable List<String> distinct(Stream<String> values) {
-        List<String> result = values.distinct().sorted().toList();
-        return result.isEmpty() ? null : result;
+    private static List<String> distinct(Stream<String> values) {
+        return values.distinct().sorted().toList();
     }
 }

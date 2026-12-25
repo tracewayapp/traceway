@@ -6,5 +6,5 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /** @param stats all requests of the range added up, null when that failed */
-public record EndpointRequestsResponse(@Nullable List<EndpointResponse> data, @Nullable EndpointSummary stats,
+public record EndpointRequestsResponse(List<EndpointResponse> data, @Nullable EndpointSummary stats,
         PageInfo pagination) {}

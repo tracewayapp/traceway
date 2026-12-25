@@ -143,7 +143,7 @@ public class ClickHouseEndpointReads implements EndpointReads {
 
     private Page<Endpoint> page(Sql where, Page.Request page, String orderBy) {
         long total = clickHouseSql.number(select("count()", where));
-        return new Page<>(clickHouseSql.listOrNull(select(COLUMNS, where)
+        return new Page<>(clickHouseSql.list(select(COLUMNS, where)
                 .add(" ORDER BY " + orderBy + " LIMIT ? OFFSET ?", page.size(), page.offset()), row -> endpoint(row, false)), total);
     }
 
@@ -178,7 +178,7 @@ public class ClickHouseEndpointReads implements EndpointReads {
     public Page<EndpointStats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
         long total = clickHouseSql.number(select("uniq(endpoint)",
                 Sql.within(window).add(ClickHouseConditions.named(filter, "", "endpoint"))));
-        return new Page<>(clickHouseSql.listOrNull(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
+        return new Page<>(clickHouseSql.list(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
                 .add(ClickHouseConditions.named(filter, "e.", "endpoint"))
                 .add(") GROUP BY endpoint, offset_ms, is_stream) ORDER BY " + order.column(GROUPS_SORTABLE, "impact") + " "
                         + order.keyword() + " LIMIT ? OFFSET ?", page.size(), page.offset()), ClickHouseEndpointReads::stats), total);
@@ -186,7 +186,7 @@ public class ClickHouseEndpointReads implements EndpointReads {
 
     @Override
     public List<EndpointStats> worst(Window window, int limit) {
-        return clickHouseSql.listOrNull(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
+        return clickHouseSql.list(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
                 .add(" AND e.is_stream = 0) GROUP BY endpoint, offset_ms, is_stream) ORDER BY impact DESC LIMIT ?", limit), row -> {
                     EndpointStats s = stats(row);
                     // The dashboard's list does not say which spans are roots.
@@ -237,11 +237,11 @@ public class ClickHouseEndpointReads implements EndpointReads {
         }
         Sql query = Sql.of("SELECT " + ClickHouseConditions.bucket(intervalMinutes) + ", multiIf(");
         top.forEach(endpoint -> query.add("endpoint = ?, ?, ", endpoint, endpoint));
-        List<EndpointChart.Point> series = clickHouseSql.listOrNull(query.add("'" + OTHER + "') AS category, " + value
+        List<EndpointChart.Point> series = clickHouseSql.list(query.add("'" + OTHER + "') AS category, " + value
                 + " FROM endpoints_v2 WHERE ").add(where).add(" GROUP BY bucket, category ORDER BY bucket ASC, category ASC"),
                 row -> new EndpointChart.Point(row.time("bucket"), row.text("category"), row.decimal("value")));
         List<String> endpoints = new ArrayList<>(top);
-        if (series != null && series.stream().anyMatch(point -> point.endpoint().equals(OTHER))) {
+        if (series.stream().anyMatch(point -> point.endpoint().equals(OTHER))) {
             endpoints.add(OTHER);
         }
         return new EndpointChart(endpoints, series);

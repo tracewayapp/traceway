@@ -22,11 +22,10 @@ public final class AiConversations {
     /** One conversation of one user. */
     public record UserConversation(String userId, long turns, double cost, long tokens, boolean flagged, Instant lastSeen) {}
 
-    /** The distinct values of comma-separated lists, sorted; null without any. */
+    /** The distinct values of comma-separated lists, sorted. */
     public static List<String> union(Stream<String> lists) {
-        List<String> values = lists.filter(Objects::nonNull).flatMap(list -> Arrays.stream(list.split(",")))
+        return lists.filter(Objects::nonNull).flatMap(list -> Arrays.stream(list.split(",")))
                 .filter(value -> !value.isEmpty()).distinct().sorted().toList();
-        return values.isEmpty() ? null : values;
     }
 
     public static AiConversationThresholds thresholds(List<AiConversationStats> stats) {
@@ -45,7 +44,7 @@ public final class AiConversations {
             case "first_seen" -> Comparator.comparing(AiConversationStats::firstSeen);
             default -> Comparator.comparing(AiConversationStats::lastSeen);
         };
-        return Ordering.page(Ordering.largestFirst(stats, comparator, order.ascending()), page);
+        return Page.cut(Ordering.largestFirst(stats, comparator, order.ascending()), page);
     }
 
     public static List<AiUserStats> perUser(List<UserConversation> conversations) {
@@ -91,6 +90,6 @@ public final class AiConversations {
             case "last_seen" -> Comparator.comparing(AiUserStats::lastSeen);
             default -> Comparator.comparingDouble(AiUserStats::totalCost);
         };
-        return Ordering.page(Ordering.largestFirst(stats, comparator, order.ascending()), page);
+        return Page.cut(Ordering.largestFirst(stats, comparator, order.ascending()), page);
     }
 }

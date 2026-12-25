@@ -45,7 +45,7 @@ public class ClickHouseTaskReads implements TaskReads {
 
     private Page<Task> page(Sql where, Page.Request page, String orderBy) {
         long total = clickHouseSql.number(select("count()", where));
-        return new Page<>(clickHouseSql.listOrNull(select(COLUMNS, where)
+        return new Page<>(clickHouseSql.list(select(COLUMNS, where)
                 .add(" ORDER BY " + orderBy + " LIMIT ? OFFSET ?", page.size(), page.offset()), row -> task(row, false)), total);
     }
 
@@ -64,7 +64,7 @@ public class ClickHouseTaskReads implements TaskReads {
     public Page<TaskStats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
         Sql where = Sql.within(window).add(ClickHouseConditions.named(filter, "", "task_name"));
         long total = clickHouseSql.number(select("uniq(task_name)", where));
-        return new Page<>(clickHouseSql.listOrNull(select("task_name, count() AS count, quantile(0.5)(duration) AS p50_duration,"
+        return new Page<>(clickHouseSql.list(select("task_name, count() AS count, quantile(0.5)(duration) AS p50_duration,"
                 + " quantile(0.95)(duration) AS p95_duration, avg(duration) AS avg_duration, max(recorded_at) AS last_seen,"
                 + " max(is_root) AS has_root, max(if(is_root = 0, 1, 0)) AS has_non_root", where)
                 .add(" GROUP BY task_name ORDER BY " + order.column(GROUPS_SORTABLE, IMPACT) + " " + order.keyword()

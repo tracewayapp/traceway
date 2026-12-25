@@ -127,10 +127,9 @@ public final class ResultRows implements StoredRow, AutoCloseable {
         }
     }
 
-    /** A comma-separated list without its empty entries; null when nothing is left. */
+    /** A comma-separated list without its empty entries. */
     public List<String> csv(String column) {
-        List<String> values = Arrays.stream(text(column).split(",")).filter(entry -> !entry.isEmpty()).toList();
-        return values.isEmpty() ? null : values;
+        return Arrays.stream(text(column).split(",")).filter(entry -> !entry.isEmpty()).toList();
     }
 
     /** An array of text. */

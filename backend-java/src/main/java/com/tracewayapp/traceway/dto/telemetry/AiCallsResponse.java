@@ -6,4 +6,4 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /** @param stats all calls of the range added up, null when that failed */
-public record AiCallsResponse(@Nullable List<AiTraceResponse> data, @Nullable AiTraceSummary stats, PageInfo pagination) {}
+public record AiCallsResponse(List<AiTraceResponse> data, @Nullable AiTraceSummary stats, PageInfo pagination) {}

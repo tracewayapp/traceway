@@ -85,7 +85,7 @@ public class EmbeddedTaskReads implements TaskReads {
                 .decimal("avg_duration"),
                 row.time("last_seen"), row.flag("has_root"), row.flag("has_non_root")));
         if (groups.isEmpty()) {
-            return new Page<>(null, total);
+            return new Page<>(List.of(), total);
         }
         Sql ofGroups = select("task_name AS name, duration", where);
         if (!sortHere) {
@@ -107,7 +107,7 @@ public class EmbeddedTaskReads implements TaskReads {
         };
         Comparator<TaskStats> sorted = order.ascending() ? comparator : comparator.reversed();
         UnstableSort.sort(stats, (a, b) -> sorted.compare(a, b) < 0);
-        return new Page<>(Ordering.page(stats, page), total);
+        return new Page<>(Page.cut(stats, page), total);
     }
 
     @Override

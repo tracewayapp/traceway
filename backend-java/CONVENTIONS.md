@@ -85,7 +85,8 @@ may be part of a response. No `Map` for an object whose fields are known.
   `gin.H`. Some tools compare text.
 - `@Nullable` (JSpecify) marks what may be null. In a request, numbers that are absent or null are 0, boxed types and lists are
   null, and a `String` is `""`. `@KeepNull` leaves a `String` null, for a request that tells "not mentioned" from "emptied".
-  In a response null is written as `null`; `@OmitEmpty` leaves out null, `""`, 0, false and empty. Keep null and `[]` apart as Go does.
+  In a response null is written as `null`; `@OmitEmpty` leaves out null, `""`, 0, false and empty. A list of telemetry without rows
+  is `[]` on every storage; elsewhere keep null and `[]` apart as Go does.
 - Times are `Instant`; `@JsonProperty("snake_name")` only where the API has such names. Unknown fields are ignored.
 - What several requests share is a record they hold `@JsonUnwrapped`, with `@Valid` when it has constraints: `Period` for
   `fromDate` and `toDate`, `ListRequest` for a list of telemetry with its search, order and page.

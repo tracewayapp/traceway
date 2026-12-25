@@ -185,7 +185,7 @@ public class EmbeddedEndpointReads implements EndpointReads {
         List<EndpointStats> stats = stats(window, Sql.of(" AND e.is_stream = 0"), NameFilter.NONE);
         UnstableSort.sort(stats, (a, b) -> a.impact() > b.impact());
         // The dashboard's list does not say which spans are roots.
-        return stats.isEmpty() ? null : stats.stream().limit(limit)
+        return stats.stream().limit(limit)
                 .map(s -> new EndpointStats(s.endpoint(), s.count(), s.p50Duration(), s.p95Duration(), s.p99Duration(),
                         s.avgDuration(), s.lastSeen(), s.impact(), s.impactReason(), false, false, false)).toList();
     }

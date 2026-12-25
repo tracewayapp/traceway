@@ -35,6 +35,6 @@ public record ListedLog(
     }
 
     private static RawJson json(Map<String, String> attributes) {
-        return attributes == null ? null : RawJson.of(attributes);
+        return attributes == null ? RawJson.EMPTY_OBJECT : RawJson.of(attributes);
     }
 }

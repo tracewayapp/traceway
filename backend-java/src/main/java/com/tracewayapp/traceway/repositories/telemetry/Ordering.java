@@ -22,10 +22,4 @@ public final class Ordering {
         }
         return rows;
     }
-
-    /** Like {@link Page#cut}, but past the end there is nothing at all rather than an empty page. */
-    public static <T> List<T> page(List<T> rows, Page.Request page) {
-        return page.offset() > rows.size() ? null
-                : rows.subList((int) page.offset(), (int) Math.min(page.offset() + page.size(), rows.size()));
-    }
 }

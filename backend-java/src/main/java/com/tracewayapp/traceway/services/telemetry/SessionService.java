@@ -124,8 +124,8 @@ public class SessionService {
         }
     }
 
-    private @Nullable List<Session> withReasons(UUID projectId, @Nullable List<Session> sessions) {
-        if (sessions == null || sessions.isEmpty()) {
+    private List<Session> withReasons(UUID projectId, List<Session> sessions) {
+        if (sessions.isEmpty()) {
             return sessions;
         }
         Map<UUID, List<RecordingReason>> reasons = sessionReads.reasons(projectId, sessions.stream().map(Session::id).toList());

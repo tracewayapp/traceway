@@ -32,9 +32,9 @@ public class ClickHouseConditions {
         return "toInt64(toUnixTimestamp(toStartOfInterval(" + column + ", INTERVAL " + seconds + " second)))";
     }
 
-    /** The rows of a query with the columns {@code bucket} and {@code value}, null for none. */
+    /** The rows of a query with the columns {@code bucket} and {@code value}. */
     List<TimePoint> series(Sql query) {
-        return clickHouseSql.listOrNull(query, row -> new TimePoint(row.time("bucket"), row.decimal("value")));
+        return clickHouseSql.list(query, row -> new TimePoint(row.time("bucket"), row.decimal("value")));
     }
 
     /** Conditions to add to a {@code WHERE}, with {@code prefix} in front of the columns. */

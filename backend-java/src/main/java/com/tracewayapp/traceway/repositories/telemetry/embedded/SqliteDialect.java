@@ -212,12 +212,11 @@ final class SqliteDialect extends EmbeddedDialect {
                 });
     }
 
-    /** Without any rows at all they are null, as the log list answers on this store. */
     @Override
     public <T> Page<T> page(String spans, String columns, Sql counted, Sql source, String order, Page.Request page,
             Sql.Mapper<T> mapper) {
         long total = EmbeddedDialect.step(spans, "count", () -> sql.number(Sql.of("SELECT COUNT(*)").add(counted)));
-        return new Page<>(total == 0 ? null : EmbeddedDialect.step(spans, "fetch", () -> sql
+        return new Page<>(total == 0 ? List.of() : EmbeddedDialect.step(spans, "fetch", () -> sql
                 .list(Sql.of("SELECT " + columns).add(source)
                 .add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset()), mapper)), total);
     }

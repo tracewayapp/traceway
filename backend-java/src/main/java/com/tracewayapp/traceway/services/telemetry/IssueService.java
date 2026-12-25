@@ -57,7 +57,7 @@ public class IssueService {
         try (var _ = Monitoring.startSpan("loading grouped exceptions")) {
             issues = exceptionReads.grouped(list.window(projectId), request.filter(), list.page(), list.orderBy());
         }
-        if (issues.rows() == null || issues.rows().isEmpty()) {
+        if (issues.rows().isEmpty()) {
             return issues;
         }
         Map<String, List<TrendPoint>> trends = trends(projectId, issues.rows());
@@ -80,7 +80,7 @@ public class IssueService {
         IssueResponse issue = IssueResponse.of(found.group());
         PageResponse<ExceptionResponse> occurrences = PageResponse.of(
                 new Page<>(found.rows(), found.group().count()).map(ExceptionResponse::of), page);
-        if (found.rows() == null || found.rows().isEmpty()) {
+        if (found.rows().isEmpty()) {
             return new IssueDetailResponse(issue, occurrences.data(), occurrences.pagination(), null, null, null);
         }
         ExceptionStackTrace newest = found.rows().getFirst();

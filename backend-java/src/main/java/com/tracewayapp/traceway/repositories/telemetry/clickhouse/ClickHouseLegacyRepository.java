@@ -147,12 +147,7 @@ public class ClickHouseLegacyRepository implements LegacyRepository {
                 row.decimal("total_cost"), row.text("trace_name"), row.text("user_id"), row.text("finish_reason"),
                 row.text("server_name"), row.text("app_version"), row.text("storage_key"), attributes(row),
                 row.text("distributed_trace_id"), "", "", row.flag("is_root"), row.text("conversation_id"),
-                row.number("tool_call_count"), names(row, "tool_names"), row.flag("flagged"), names(row, "flagged_terms"));
-    }
-
-    private static List<String> names(ResultRows row, String column) {
-        List<String> names = row.csv(column);
-        return names == null ? List.of() : names;
+                row.number("tool_call_count"), row.csv("tool_names"), row.flag("flagged"), row.csv("flagged_terms"));
     }
 
     private static LegacyException exception(ResultRows row) {

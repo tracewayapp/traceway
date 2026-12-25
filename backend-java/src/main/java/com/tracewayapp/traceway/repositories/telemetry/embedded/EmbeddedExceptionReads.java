@@ -86,11 +86,10 @@ public class EmbeddedExceptionReads implements ExceptionReads {
                 .add(" GROUP BY e.exception_hash")
                 .addIf(!search.includeArchived(), " HAVING max_archived_at IS NULL OR MAX(e.recorded_at) > max_archived_at");
         Sql counted = Sql.of(" FROM (SELECT e.exception_hash, MAX(a.archived_at) AS max_archived_at").add(groups).add(") AS matched");
-        Page<IssueGroup> found = dialect.page("e.exception_hash, " + dialect.any("e.stack_trace") + " AS stack_trace, MAX(e.recorded_at) AS last_seen,"
+        return dialect.page("e.exception_hash, " + dialect.any("e.stack_trace") + " AS stack_trace, MAX(e.recorded_at) AS last_seen,"
                 + " MIN(e.recorded_at) AS first_seen, COUNT(*) AS count, MAX(a.archived_at) AS max_archived_at", counted, groups,
                 (SORTABLE.contains(by) ? by : "count") + (ascending ? " ASC" : " DESC")
                         + ", e.exception_hash", page, EmbeddedExceptionReads::group);
-        return found.rows() == null ? new Page<>(List.of(), 0) : found;
     }
 
     @Override

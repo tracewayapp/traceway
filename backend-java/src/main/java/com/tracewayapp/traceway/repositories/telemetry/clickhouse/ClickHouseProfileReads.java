@@ -45,7 +45,7 @@ public class ClickHouseProfileReads implements ProfileReads {
         long total = clickHouseSql.number(Sql.of("SELECT count() FROM (SELECT service_name, profile_type FROM profiles WHERE ")
                 .add(where).add(" GROUP BY service_name, profile_type)"));
         ProfileSparklines sparklines = new ProfileSparklines(window);
-        List<ProfileGroup> groups = clickHouseSql.listOrNull(Sql.of("""
+        List<ProfileGroup> groups = clickHouseSql.list(Sql.of("""
                 SELECT service_name, profile_type, any(unit) AS unit, max(is_gauge) AS is_gauge, count() AS profile_count,
                     sum(sample_count) AS sample_count, sum(total_value) AS total_value, max(recorded_at) AS last_seen
                 FROM profiles WHERE\s""").add(where).add(" GROUP BY service_name, profile_type ORDER BY "
@@ -53,7 +53,7 @@ public class ClickHouseProfileReads implements ProfileReads {
                         page.offset()), row -> new ProfileGroup(row.text("service_name"), row.text("profile_type"),
                         row.text("unit"), row.flag("is_gauge"), row.number("profile_count"), row.number("sample_count"),
                         row.number("total_value"), row.time("last_seen"), sparklines.of(row.text("service_name"), row.text("profile_type"))));
-        if (groups != null) {
+        if (!groups.isEmpty()) {
             clickHouseSql.list(Sql.of("SELECT service_name, profile_type, "
                     + ClickHouseConditions.epochBucket("recorded_at", sparklines.bucketSeconds())
                     + " AS bucket, toFloat64(sum(total_value)) AS measured FROM profiles WHERE ").add(Sql.within(window))

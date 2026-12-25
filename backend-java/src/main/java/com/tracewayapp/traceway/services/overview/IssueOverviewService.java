@@ -62,9 +62,7 @@ public class IssueOverviewService {
             Page<IssueGroup> found = partial.read("org overview issues: project " + project.id(),
                     "issues of project " + project.id(), new Page<>(List.of(), 0), () -> firstIssues(project, request, orderBy));
             total += found.total();
-            if (found.rows() != null) {
-                found.rows().forEach(issue -> candidates.add(OverviewIssueResponse.of(issue, project.id(), project.name())));
-            }
+            found.rows().forEach(issue -> candidates.add(OverviewIssueResponse.of(issue, project.id(), project.name())));
         }
         List<OverviewIssueResponse> issues = withTrends(candidates.stream().sorted(order(orderBy)).skip(page.offset())
                 .limit(page.pageSize()).toList(), partial);

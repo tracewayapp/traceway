@@ -73,19 +73,15 @@ public record Row(ResultSet columns) implements StoredRow {
         return attributes(columns.getString(column));
     }
 
-    /** An attribute map as its stored JSON; null without entries, like {@link #map}. */
+    /** An attribute map as its stored JSON. */
     public RawJson json(String column) throws SQLException {
         String value = columns.getString(column);
-        return value == null || value.isEmpty() || value.equals("{}") || value.equals("null") ? null : new RawJson(value);
+        return new RawJson(value == null || value.isEmpty() || value.equals("null") ? "{}" : value);
     }
 
-    /** A comma-separated list ({@code tool_names}) without its empty entries; null when nothing is left. */
+    /** A comma-separated list ({@code tool_names}) without its empty entries. */
     public List<String> csv(String column) throws SQLException {
         String value = columns.getString(column);
-        if (value == null) {
-            return null;
-        }
-        List<String> values = Arrays.stream(value.split(",")).filter(entry -> !entry.isEmpty()).toList();
-        return values.isEmpty() ? null : values;
+        return value == null ? List.of() : Arrays.stream(value.split(",")).filter(entry -> !entry.isEmpty()).toList();
     }
 }

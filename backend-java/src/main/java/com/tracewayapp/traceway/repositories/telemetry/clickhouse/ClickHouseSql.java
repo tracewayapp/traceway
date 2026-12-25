@@ -45,12 +45,6 @@ public class ClickHouseSql {
         });
     }
 
-    /** The rows, or null when there are none, which the API answers as {@code null}. */
-    public <T> List<T> listOrNull(Sql sql, Mapper<T> mapper) {
-        List<T> result = list(sql, mapper);
-        return result.isEmpty() ? null : result;
-    }
-
     /** The first row, or null when there is none. */
     public <T> T first(Sql sql, Mapper<T> mapper) {
         return read(sql, rows -> rows.next() ? mapper.map(rows) : null);

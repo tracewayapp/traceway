@@ -29,10 +29,10 @@ public final class SymbolFlattener {
         SymbolFlattener flattener = new SymbolFlattener(dwarf, shortenPath);
         DwarfReader reader = DwarfReader.fromStart(dwarf);
         for (DwarfEntry unit = reader.next(); unit != null; unit = reader.next()) {
-            if (unit.tag() == DwarfEntry.COMPILE_UNIT) {
-                flattener.addUnit(unit, reader);
-            } else {
+            if (unit.tag() != DwarfEntry.COMPILE_UNIT) {
                 reader.skipChildren();
+            } else if (unit.hasChildren()) {
+                flattener.addUnit(unit, reader);
             }
         }
         return flattener.artifact;

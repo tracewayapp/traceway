@@ -10,7 +10,11 @@ import java.util.Set;
 public final class Dwarf {
     /** The sections that are read before anything is parsed, as far as the file has them. */
     private static final Set<String> FIRST = Set.of("abbrev", "info", "str", "line", "ranges");
-    private static final int MAX_REFERENCES = 1000;
+    /**
+     * How many entries are read for one name. A damaged file can have them refer to each other in a circle, and servers that
+     * stop elsewhere would write another index.
+     */
+    private static final int MAX_NAME_HOPS = 64;
     private static final long MAX_LOADED_BYTES = 4L << 30;
     /** More work than any real file needs. A small file can refer to the same data over and over. */
     private static final long MAX_STEPS = 1L << 31;
@@ -23,7 +27,6 @@ public final class Dwarf {
     private final Map<String, Bytes> sections;
     private final int lastString;
     private final Map<Long, DwarfAbbreviations> abbreviations = new HashMap<>();
-    private final Map<Long, String> names = new HashMap<>();
     private long abbreviationBytes;
     private final List<DwarfUnit> units = new ArrayList<>();
     private int lastLineString = -1;
@@ -276,29 +279,26 @@ public final class Dwarf {
 
     /** The name of a function, which an inlined copy or a definition takes from elsewhere. */
     String name(DwarfEntry entry) throws BinaryException {
-        return name(entry, 0);
-    }
-
-    private String name(DwarfEntry entry, int depth) throws BinaryException {
-        String own = entry.text(DwarfAttribute.NAME);
-        if (!own.isEmpty()) {
-            return own;
-        }
-        for (DwarfAttribute origin : List.of(DwarfAttribute.ABSTRACT_ORIGIN, DwarfAttribute.SPECIFICATION)) {
-            if (entry.isReference(origin) && depth < MAX_REFERENCES) {
-                long offset = entry.value(origin);
-                String name = names.get(offset);
-                if (name == null) {
-                    DwarfEntry found = DwarfReader.at(this, offset).next();
-                    name = found == null ? null : name(found, depth + 1);
-                }
-                if (name != null) {
-                    names.put(offset, name);
-                    return name;
-                }
+        DwarfEntry named = entry;
+        for (int read = 0; named != null && read < MAX_NAME_HOPS; read++) {
+            String own = named.text(DwarfAttribute.NAME);
+            if (!own.isEmpty()) {
+                return own;
             }
+            named = origin(named);
         }
         return "<unknown>";
+    }
+
+    /** The entry another one takes its name from, null when there is none that can be read. */
+    private DwarfEntry origin(DwarfEntry entry) throws BinaryException {
+        for (DwarfAttribute reference : List.of(DwarfAttribute.ABSTRACT_ORIGIN, DwarfAttribute.SPECIFICATION)) {
+            DwarfEntry origin = entry.isReference(reference) ? DwarfReader.at(this, entry.value(reference)).next() : null;
+            if (origin != null) {
+                return origin;
+            }
+        }
+        return null;
     }
 
     // ---- address ranges -------------------------------------------------------------------------------------

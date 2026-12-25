@@ -33,10 +33,11 @@ use crate::{
     controllers::device,
     error::{Error, Result, err},
     middleware::{
-        auth::{ACCESS_SECONDS, Scope, hash, opaque, sign_token},
+        auth::{ACCESS_SECONDS, hash, opaque, sign_token},
         endpoint::public,
         extract::{BaseUrl, ClientIp, Raw, json as parse, text},
     },
+    models::credential::Scope,
     time::{date, display_date, now, stamp},
     unwind::Lock,
 };

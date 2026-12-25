@@ -14,7 +14,8 @@ use crate::{
         security_headers::Bare,
     },
     monitoring,
-    services::mail,
+    repositories::transactional::{organizations, projects},
+    services::{captcha, mail},
     time::{display_date, now, stamp},
 };
 use axum::{
@@ -23,7 +24,6 @@ use axum::{
     response::Response,
 };
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::{
     env,
@@ -237,7 +237,7 @@ impl Context {
     /// Verifies a Cloudflare Turnstile token if `TURNSTILE_SECRET_KEY` is configured.
     pub fn verify_turnstile(&self, token: &str, ip: IpAddr) -> Result<()> {
         match env::var("TURNSTILE_SECRET_KEY") {
-            Ok(secret) if !secret.is_empty() => auth::verify_captcha(&secret, token, ip),
+            Ok(secret) if !secret.is_empty() => captcha::verify(&secret, token, ip),
             _ => Ok(()),
         }
     }
@@ -264,13 +264,8 @@ impl Context {
         org_id: i64,
         user_id: i64,
     ) -> Result<Option<String>> {
-        Ok(db
-            .query_row(
-                "SELECT role FROM organization_users WHERE organization_id=? AND user_id=?",
-                params![org_id, user_id],
-                |r| r.get(0),
-            )
-            .optional()?)
+        let role = organizations::role(db, org_id, user_id)?;
+        Ok(role.map(|role| role.as_str().to_owned()))
     }
 
     /// Looks up a user's effective access to a project.
@@ -280,23 +275,7 @@ impl Context {
         project_id: &str,
         user_id: i64,
     ) -> Result<Option<ProjectAccess>> {
-        let row = db
-            .query_row(
-                "SELECT p.organization_id, m.role, r.role \
-                 FROM projects p \
-                 JOIN organization_users m ON m.organization_id = p.organization_id AND m.user_id = ? \
-                 LEFT JOIN project_user_roles r ON r.project_id = p.id AND r.user_id = m.user_id \
-                 WHERE p.id = ?",
-                params![user_id, project_id],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
+        let row = projects::roles(db, project_id, user_id)?;
         Ok(row.map(|(org_id, org_role, override_role)| {
             let role = if matches!(org_role.as_str(), "owner" | "admin") {
                 org_role

@@ -31,9 +31,9 @@ use crate::{
     config::dotenv,
     controllers::{self, runners, sso},
     ext, ingest,
-    middleware::{admission::Admission, auth, origin, proxies::Proxies},
+    middleware::{admission::Admission, origin, proxies::Proxies},
     monitoring, moveover, notifications, recordings, retention, sdk,
-    services::mcp,
+    services::{mcp, token_usage},
     slo, storage, symbols, unwind,
 };
 #[cfg(not(feature = "pgch"))]
@@ -167,7 +167,7 @@ async fn serve(
         registered: Default::default(),
         known: Default::default(),
     });
-    auth::start_touches(&app);
+    token_usage::start_touches(&app);
     let prepared = app.clone();
     monitoring::blocking(move || prepare(&prepared)).await??;
     drop(heartbeat);

@@ -1,6 +1,8 @@
 //! The records the server keeps and answers with. They know neither HTTP nor SQL.
 
+pub mod agent_write;
 pub mod attribute_filter;
+pub mod credential;
 pub mod dashboard;
 pub mod filter;
 pub mod issue;

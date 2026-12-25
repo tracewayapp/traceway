@@ -192,6 +192,12 @@ func transitionRuleState(ctx context.Context, rule *models.NotificationRule, met
 		return false, false, nil
 	}
 	changed, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
+		// An edit of the condition deletes the state, which an evaluation of
+		// the old condition must not write again.
+		current, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id)
+		if err != nil || current == nil || conditionEdited(rule.RuleType, rule.ChannelId, rule.Config, current) {
+			return false, err
+		}
 		return transactional.NotificationRuleStateRepository.Transition(tx, rule.Id, fire, now)
 	})
 	if err != nil || !changed {

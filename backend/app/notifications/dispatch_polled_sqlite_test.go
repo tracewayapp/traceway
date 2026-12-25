@@ -194,6 +194,53 @@ func TestPolledRuleRenamedDuringEvaluationIsStillSent(t *testing.T) {
 	}
 }
 
+// Saving the same config with its keys in another order is not an edit: the
+// rule keeps its state, so its alert must still go out.
+func TestPolledRuleSavedWithReorderedConfigIsStillSent(t *testing.T) {
+	fixture := setupSLORuleDB(t, "error_rate_threshold", `{"thresholdPercent":5,"lookbackMinutes":10}`, 60)
+	stubPolledEvaluator(t, "error_rate_threshold", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {
+		if _, err := db.DB.Exec("UPDATE notification_rules SET config = ? WHERE id = ?", []byte(`{"lookbackMinutes": 10, "thresholdPercent": 5}`), fixture.Rule.Id); err != nil {
+			t.Fatal(err)
+		}
+		return &EvalResult{Fired: true, Message: Message{Subject: "same condition"}}, nil
+	})
+
+	evaluatePolledRules(context.Background())
+	if got := queuedSubjects(t); !slices.Equal(got, []string{"same condition"}) {
+		t.Fatalf("queued %v, want the alert of the unchanged condition", got)
+	}
+}
+
+// An evaluation that began before the edit must not mark the edited rule as
+// firing, which would silence the new condition.
+func TestEvaluationOfAnEditedConditionLeavesNoState(t *testing.T) {
+	fixture := setupSLORuleDB(t, "slo_burn_rate", `{"sloId":1}`, 60)
+	evaluated := *fixture.Rule
+	if _, err := db.DB.Exec("UPDATE notification_rules SET config = ? WHERE id = ?", []byte(`{"sloId":2}`), fixture.Rule.Id); err != nil {
+		t.Fatal(err)
+	}
+
+	fire, _, err := transitionRuleState(context.Background(), &evaluated, true, false, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fire || ruleState(t, fixture.Rule.Id) {
+		t.Fatal("an evaluation of the old condition must not fire the edited rule")
+	}
+}
+
+func TestSameRuleConfigIgnoresKeyOrder(t *testing.T) {
+	a := json.RawMessage(`{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":14.4}`)
+	b := json.RawMessage(`{"burnRateThreshold":14.4,"shortWindowMinutes":5,"longWindowMinutes":60,"sloId":1}`)
+	if !SameRuleConfig(a, b) {
+		t.Fatal("reordered keys should compare equal")
+	}
+	c := json.RawMessage(`{"sloId":1,"longWindowMinutes":60,"shortWindowMinutes":5,"burnRateThreshold":6}`)
+	if SameRuleConfig(a, c) {
+		t.Fatal("a changed threshold should compare different")
+	}
+}
+
 func TestPolledRuleChannelDisabledDuringEvaluation(t *testing.T) {
 	fixture := setupSLORuleDB(t, "error_rate_threshold", `{}`, 60)
 	stubPolledEvaluator(t, "error_rate_threshold", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {

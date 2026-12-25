@@ -1,11 +1,11 @@
 package notifications
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -105,7 +105,7 @@ func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChanne
 		}
 		// An edit of the condition resets the cooldown, which an alert for the
 		// old condition must not claim.
-		if current == nil || conditionEdited(rule, current) {
+		if current == nil || conditionEdited(rule.RuleType, rule.ChannelId, rule.Config, current) {
 			outdated = true
 			return false, nil
 		}
@@ -154,9 +154,17 @@ func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChanne
 
 // conditionEdited compares the parts of a rule whose edit resets its state and
 // cooldown. A new name or severity does not make an evaluation wrong.
-func conditionEdited(evaluated *models.NotificationRuleWithChannel, current *models.NotificationRule) bool {
-	return current.RuleType != evaluated.RuleType || current.ChannelId != evaluated.ChannelId ||
-		!bytes.Equal(current.Config, evaluated.Config)
+func conditionEdited(ruleType string, channelId int, config json.RawMessage, current *models.NotificationRule) bool {
+	return current.RuleType != ruleType || current.ChannelId != channelId || !SameRuleConfig(current.Config, config)
+}
+
+// SameRuleConfig ignores the order of the keys and the spacing.
+func SameRuleConfig(a, b json.RawMessage) bool {
+	var left, right any
+	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
+		return false
+	}
+	return reflect.DeepEqual(left, right)
 }
 
 func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) Message {

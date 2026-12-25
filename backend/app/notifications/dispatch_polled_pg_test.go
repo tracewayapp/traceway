@@ -5,6 +5,7 @@ package notifications
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -27,11 +28,17 @@ func TestPolledRuleConcurrentInstancesPostgres(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		ruleId, err := transactional.NotificationRuleRepository.Create(tx, &models.NotificationRule{ProjectId: project.Id, ChannelId: channelId, Name: "errors", RuleType: "error_rate_threshold", Config: []byte(`{}`), Enabled: true, CooldownMinutes: 60, CreatedAt: now, UpdatedAt: now})
+		if _, err := transactional.NotificationRuleRepository.Create(tx, &models.NotificationRule{ProjectId: project.Id, ChannelId: channelId, Name: "errors", RuleType: "error_rate_threshold", Config: []byte(`{}`), Enabled: true, CooldownMinutes: 60, CreatedAt: now, UpdatedAt: now}); err != nil {
+			return nil, err
+		}
+		rules, err := transactional.NotificationRuleRepository.FindEnabledPolledRules(tx)
 		if err != nil {
 			return nil, err
 		}
-		return &models.NotificationRuleWithChannel{Id: ruleId, ProjectId: project.Id, ChannelId: channelId, Name: "errors", RuleType: "error_rate_threshold", CooldownMinutes: 60, ChannelType: "slack", ChannelName: "Ops"}, nil
+		if len(rules) != 1 {
+			return nil, fmt.Errorf("%d polled rules, want 1", len(rules))
+		}
+		return rules[0], nil
 	})
 	if err != nil {
 		t.Fatal(err)

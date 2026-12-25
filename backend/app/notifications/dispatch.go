@@ -93,13 +93,18 @@ func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, msg
 // two instances can name different subjects for the same alert.
 func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChannel, msg Message, token string) bool {
 	msg = prepareRuleMessage(rule, msg)
-	delivery := transactionalRuleDelivery{rule: rule}
+	var delivery transactionalRuleDelivery
 	var sentElsewhere *models.NotificationCooldown
 
 	claimed, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (bool, error) {
 		current, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id)
-		if err != nil || current == nil {
+		if err != nil {
 			return false, err
+		}
+		// An edit made since the evaluation resets the cooldown, which an alert
+		// for the old condition must not claim.
+		if current == nil || !current.UpdatedAt.Equal(rule.UpdatedAt) {
+			return false, nil
 		}
 		channel, err := transactional.NotificationChannelRepository.FindById(tx, rule.ChannelId)
 		if err != nil {
@@ -117,6 +122,10 @@ func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChanne
 			sentElsewhere, err = transactional.NotificationCooldownRepository.FindLatest(tx, rule.Id)
 			return false, err
 		}
+		// The channel may have been edited since the rules were read.
+		withChannel := *rule
+		withChannel.ChannelName, withChannel.ChannelType = channel.Name, channel.ChannelType
+		delivery.rule = &withChannel
 		return true, delivery.persist(tx, channel, msg)
 	})
 	if err != nil {

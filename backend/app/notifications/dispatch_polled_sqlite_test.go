@@ -4,6 +4,8 @@ package notifications
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 )
 
 const plainFreshnessRuleConfig = `{"metricName":"radius.freshness","operator":"gt","thresholdValue":600,"aggregation":"last","lookbackMinutes":5}`
@@ -110,6 +113,63 @@ func TestPolledRuleFailedDispatchLeavesNoCooldown(t *testing.T) {
 	evaluatePolledRules(context.Background())
 	if got := queuedSubjects(t); len(got) != 1 {
 		t.Fatalf("queued %v, want the retry to go through", got)
+	}
+}
+
+// A rule edited while it is evaluated has its cooldown reset for the new
+// condition. An alert for the old one must neither go out nor use that up.
+func TestPolledRuleEditedDuringEvaluationKeepsItsCooldown(t *testing.T) {
+	fixture := setupSLORuleDB(t, "error_rate_threshold", `{}`, 60)
+	evaluations := 0
+	stubPolledEvaluator(t, "error_rate_threshold", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {
+		evaluations++
+		if evaluations == 1 {
+			if _, err := db.DB.Exec("UPDATE notification_rules SET updated_at = ? WHERE id = ?", time.Now().UTC().Add(time.Second), fixture.Rule.Id); err != nil {
+				t.Fatal(err)
+			}
+			return &EvalResult{Fired: true, Message: Message{Subject: "old condition"}}, nil
+		}
+		return &EvalResult{Fired: true, Message: Message{Subject: "new condition"}}, nil
+	})
+
+	evaluatePolledRules(context.Background())
+	if got := queuedSubjects(t); len(got) != 0 {
+		t.Fatalf("queued %v for a condition that was edited away, want nothing", got)
+	}
+	evaluatePolledRules(context.Background())
+	if got := queuedSubjects(t); !slices.Equal(got, []string{"new condition"}) {
+		t.Fatalf("queued %v, want the alert for the new condition", got)
+	}
+}
+
+// A channel can become an escalation channel after the rules were read. The
+// page it opens must still wake the pager and appear in the history.
+func TestPolledRuleUsesTheChannelAsItIsWhenSending(t *testing.T) {
+	fixture := setupSLORuleDB(t, "error_rate_threshold", `{}`, 60)
+	stubPolledEvaluator(t, "error_rate_threshold", func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error) {
+		if _, err := db.DB.Exec("UPDATE notification_channels SET channel_type = 'escalation', name = 'On-call' WHERE id = ?", fixture.Rule.ChannelId); err != nil {
+			t.Fatal(err)
+		}
+		return &EvalResult{Fired: true, Message: Message{Subject: "errors"}}, nil
+	})
+	previousPager, previousWake := rulePager, wakeRulePager
+	t.Cleanup(func() { rulePager, wakeRulePager = previousPager, previousWake })
+	woken := 0
+	rulePager = func(*sql.Tx, json.RawMessage, *models.NotificationRuleWithChannel, Message) (bool, error) {
+		return true, nil
+	}
+	wakeRulePager = func() { woken++ }
+
+	evaluatePolledRules(context.Background())
+	if woken != 1 {
+		t.Fatalf("the pager was woken %d times, want 1", woken)
+	}
+	rows, _, err := telemetry.FiredNotificationRepository.FindByProject(context.Background(), fixture.ProjectId, 1, 10, "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Status != "sent" || rows[0].ChannelType != "escalation" || rows[0].ChannelName != "On-call" {
+		t.Fatalf("history = %+v, want the page on the escalation channel", rows)
 	}
 }
 

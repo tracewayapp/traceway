@@ -9,17 +9,15 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
-use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{account::Bundle, projects};
+use super::account::Bundle;
 use crate::models::project::Framework;
 use crate::{
     Connection,
     app::App,
     config::cloud_mode,
-    controllers::sso,
     error::{Result, err, invalid, validation},
     ext,
     middleware::{
@@ -27,8 +25,8 @@ use crate::{
         endpoint::{Role, allow, public},
         extract::{BaseUrl, Body},
     },
-    repositories::transactional::organizations,
-    services::registration,
+    repositories::transactional::{organizations, users},
+    services::{projects, registration, sso::cookies::other_cookies},
 };
 
 pub fn routes() -> Router<Arc<App>> {
@@ -74,15 +72,8 @@ impl FirstProject {
 }
 
 fn account(tx: &Connection, id: i64) -> Result<ext::CreatedUser> {
-    tx.query_row("SELECT email,name FROM users WHERE id=?", [id], |row| {
-        Ok(ext::CreatedUser {
-            id,
-            email: row.get(0)?,
-            name: row.get(1)?,
-        })
-    })
-    .optional()?
-    .ok_or_else(|| err(401, ""))
+    let (email, name) = users::contact(tx, id)?.ok_or_else(|| err(401, ""))?;
+    Ok(ext::CreatedUser { id, email, name })
 }
 
 #[derive(Default, Deserialize)]
@@ -123,7 +114,7 @@ fn create(
         ));
     }
     let owner = account(&tx, user.id)?;
-    let id = registration::found(&tx, owner, name, timezone, &sso::other_cookies(&headers))?;
+    let id = registration::found(&tx, owner, name, timezone, &other_cookies(&headers))?;
     tx.commit()?;
     let created = json!({"id": id, "name": name, "role": "owner", "timezone": timezone});
     Ok((StatusCode::CREATED, Json(created)))
@@ -153,10 +144,7 @@ fn finish_setup(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let owner = account(&tx, user.id)?;
-    if tx
-        .prepare("SELECT 1 FROM organization_users WHERE user_id=?")?
-        .exists([user.id])?
-    {
+    if organizations::any_of(&tx, user.id)? {
         return Err(err(409, "Setup already complete"));
     }
     if !registration::may_found(&tx)? {
@@ -166,10 +154,9 @@ fn finish_setup(
         ));
     }
     let email = owner.email.clone();
-    let organization =
-        registration::found(&tx, owner, name, timezone, &sso::other_cookies(&headers))?;
+    let organization = registration::found(&tx, owner, name, timezone, &other_cookies(&headers))?;
     if let Some((name, framework)) = project {
-        projects::insert(&tx, organization, name, framework, user.id)?;
+        projects::create(&tx, organization, name, framework, user.id)?;
     }
     let mut bundle = Bundle::read(&tx, user.id, &base)?.with_first_project();
     bundle.token = auth::session_token(&app, user.id, &email)?;

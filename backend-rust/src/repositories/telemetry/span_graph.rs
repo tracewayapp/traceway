@@ -10,7 +10,7 @@ use serde_json::value::RawValue;
 
 pub use super::store::span_graph::{Clock, SETTINGS, clock};
 use super::{
-    spans::{self, Lookup, START, winning},
+    spans::{self, Lookup, PREVIEW, START, winning},
     store::span_graph::{BYTES, ENCODED},
 };
 use crate::{
@@ -168,6 +168,29 @@ impl<'a> Graphs<'a> {
         spans.retain(|_| below.next().unwrap_or_default());
         Ok((spans, truncated))
     }
+}
+
+/// The spans of a trace, failed ones first, then those at the edges of services and the longest.
+pub fn most_important(
+    db: &telemetry::Connection,
+    projects: &[&str],
+    lookup: &Lookup,
+) -> telemetry::Result<Vec<Span>> {
+    let marks = vec!["?"; projects.len()].join(",");
+    let scope = winning(&format!(
+        "project_id IN ({marks}) AND trace_id=? AND recorded_at BETWEEN ? AND ?"
+    ));
+    let [_, trace, from, to] = lookup.args();
+    db.prepare(&format!(
+        "SELECT {},{PREVIEW} FROM {scope}
+        ORDER BY (status_code=2) DESC,(parent_span_id='' OR span_kind IN (2,5)) DESC,duration DESC,span_id LIMIT {LIMIT}{SETTINGS}",
+        spans::COLUMNS
+    ))?
+    .query_map(
+        params_from_iter(projects.iter().copied().chain([trace, from, to])),
+        spans::read_with_preview,
+    )?
+    .collect()
 }
 
 /// Which of `spans` are below `root`.

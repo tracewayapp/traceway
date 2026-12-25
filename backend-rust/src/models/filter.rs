@@ -1,13 +1,7 @@
-//! Conditions on the fields every record has, as opposed to its attributes.
+//! What lists are filtered by: conditions on the fields every record has, as opposed to its
+//! attributes, and suggestions of what to filter by.
 
-use serde::Deserialize;
-
-use crate::{
-    db::telemetry::contains,
-    error::{Result, validation},
-};
-
-const MAX_FILTERS: usize = 20;
+use serde::{Deserialize, Serialize};
 
 /// How a condition compares a field with its value.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Deserialize)]
@@ -51,23 +45,27 @@ impl Operator {
     pub fn is_exact(self) -> bool {
         matches!(self, Self::Unset | Self::Is)
     }
-
-    /// The test of `column` with the value it binds.
-    pub fn test(self, column: &str) -> String {
-        match self {
-            Self::Unset | Self::Is => format!("{column}=?"),
-            Self::IsNot => format!("{column}<>?"),
-            Self::Contains => contains(column),
-            Self::Lacks => format!("NOT ({})", contains(column)),
-        }
-    }
 }
 
-pub fn check_count(filters: &[FieldFilter]) -> Result<()> {
-    if filters.len() > MAX_FILTERS {
-        return Err(validation(&format!(
-            "A search takes at most {MAX_FILTERS} filters on built-in fields."
-        )));
-    }
-    Ok(())
+/// Sent with the filters of a list to get suggestions instead of its rows: values of a `field` or
+/// of the attribute `key`, or the attributes there are when both are empty.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Suggest {
+    pub key: String,
+    pub field: String,
+    pub search: String,
+}
+
+#[derive(Default, Serialize)]
+pub struct Suggestions {
+    pub suggestions: Vec<String>,
+}
+
+/// What a list answers.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Listing<T> {
+    Rows(T),
+    Suggestions(Suggestions),
 }

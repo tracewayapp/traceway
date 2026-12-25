@@ -4,6 +4,7 @@ pub mod agent_write;
 pub mod attribute_filter;
 pub mod credential;
 pub mod dashboard;
+pub mod filter;
 pub mod issue;
 pub mod message;
 pub mod name;

@@ -64,6 +64,16 @@ class ProjectCacheTest {
         assertNull(cache.getByToken("other"));
     }
 
+    /** No language pack is a choice, null means the default one. */
+    @Test
+    void noLanguagePackStaysAChoice() {
+        Project project = created();
+        cache.updateProject(new Project(project.id(), "Web", "", "react", null, project.createdAt(), null, false, null,
+                List.of(), List.of(), List.of()));
+        assertEquals(List.of(), cache.getByToken(project.token()).aiFlaggedLanguages());
+        assertEquals(List.of(), cache.getById(project.id()).aiFlaggedLanguages());
+    }
+
     @Test
     void whatAnotherServerDidIsReadAgain() {
         Project project = created();

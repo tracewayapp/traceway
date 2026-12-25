@@ -75,7 +75,7 @@ public class ClickHouseTaskReads implements TaskReads {
 
     @Override
     public TaskSummary stats(Window window, String task) {
-        // Without runs the average and the quantiles are NaN, which JSON cannot hold: Go answers an empty body.
+        // Without runs the average and the quantiles are NaN, which JSON cannot hold.
         return clickHouseSql.first(select("""
                 count() AS total, ifNotFinite(avg(duration) / 1000000, 0) AS avg_ms,
                 ifNotFinite(quantile(0.5)(duration) / 1000000, 0) AS p50_ms,

@@ -104,8 +104,6 @@ class Billing implements PlanLimits, ReportListener {
 
 `Traceway.embedded()` is Go's `Run` with options: a server with SQLite or DuckDB for the telemetry of an application that has a purpose of its own ([`HostApplication`](src/test/java/example/HostApplication.java)). It never reads `JWT_SECRET` or a database address from the environment, which belongs to that application, and leaves its signals alone. A process can start one server.
 
-Not offered: Go's `KeepPostgresRollback`, which holds one migration back for a pair of Go releases.
-
 ## Known differences
 
 Found by comparing answers with Go's, and left on purpose.
@@ -115,7 +113,7 @@ Found by comparing answers with Go's, and left on purpose.
 - Issues the server reports about itself carry Java's error types, messages and frames. Go puts what it was doing in front of the message, as in `failed to list saved filters: ...`; here the frames say it (`self_monitoring.test_errors_carry_frames` and `StoreErrors.test_messages`).
 - On SQLite and DuckDB the trace of a log list has no `logs.decode_rows` span: attributes go from the database to the answer as text, so there is no such step (`self_monitoring.ChildSpans.test_handlers`).
 - Lists answer an empty page for a page number near 2^62, where Go's offset overflows and it answers 500.
-- `POST /api/stats` on ClickHouse answers 0 for a metric without points, where Go answers an empty body; a post-mortem created on PostgreSQL has a time rounded to microseconds, like the row. Both are Go bugs.
+- A post-mortem created on PostgreSQL has a time rounded to microseconds, like the row, where Go answers the time before it was stored.
 
 **Refused requests.** The status is the same unless the list says otherwise; the message can differ.
 

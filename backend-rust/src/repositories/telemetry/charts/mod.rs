@@ -1,20 +1,26 @@
 //! Charts of a number that logs or spans carry: over time, and how its values are spread.
 
-mod bins;
+pub mod bins;
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
 use serde_json::json;
 
+use super::store::charts::{WHOLE, add_quantiles, bounded, counts, number};
 use crate::{
     db::telemetry::{self, params_from_iter},
     error::{Error, Result},
+    models::chart::{Bin, Bucket, Distribution, Scale, Series, Summary},
 };
 use bins::Bins;
 
-const QUANTILES: [f64; 3] = [0.5, 0.95, 0.99];
+pub const QUANTILES: [f64; 3] = [0.5, 0.95, 0.99];
 const DEFAULT_BINS: usize = 40;
 const DEFAULT_BUCKETS: i64 = 80;
+
+/// The grammar of a JSON number, spelled without a ?, which would be a parameter.
+const NUMBER: &str = "^-{0,1}(0|[1-9][0-9]*)([.][0-9]+){0,1}([eE][-+]{0,1}[0-9]+){0,1}$";
+/// The highest a float can hold.
+const LIMIT: &str = "1.7976931348623157e308";
 
 /// The number a chart is about.
 pub enum Measure {
@@ -40,69 +46,14 @@ pub struct Chart<'a> {
     pub failed: &'a dyn Fn(telemetry::Error) -> Error,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Series {
-    buckets: Vec<Bucket>,
-    interval_seconds: i64,
-    present: i64,
-    numeric: i64,
-}
-
-#[derive(Serialize)]
-struct Bucket {
-    start: Option<DateTime<Utc>>,
-    count: i64,
-    #[serde(flatten)]
-    summary: Summary,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Distribution {
-    #[serde(flatten)]
-    summary: Summary,
-    scale: Scale,
-    integral: bool,
-    bin_width: f64,
-    bins: Vec<Bin>,
-    present: i64,
-    numeric: i64,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Scale {
-    Linear,
-    Log,
-}
-
-#[derive(Serialize)]
-struct Bin {
-    start: f64,
-    end: f64,
-    count: i64,
-}
-
-#[derive(Clone, Copy, Default, Serialize)]
-struct Summary {
-    sum: f64,
-    min: f64,
-    max: f64,
-    avg: f64,
-    p50: f64,
-    p95: f64,
-    p99: f64,
-}
-
 /// The numbers of one bucket, or of the whole range.
-struct Stats {
-    bucket: i64,
+pub struct Stats {
+    pub bucket: i64,
     /// How many rows have a value, and how many of those values are numbers and whole numbers.
-    present: i64,
-    numeric: i64,
-    integral: i64,
-    summary: Summary,
+    pub present: i64,
+    pub numeric: i64,
+    pub integral: i64,
+    pub summary: Summary,
 }
 
 impl Chart<'_> {
@@ -160,9 +111,8 @@ impl Chart<'_> {
         if answer.scale == Scale::Linear {
             answer.bin_width = split.width();
         }
-        let counts = split
-            .counts(self.db, &values, &self.args, self.settings)
-            .map_err(self.failed)?;
+        let counts =
+            counts(&split, self.db, &values, &self.args, self.settings).map_err(self.failed)?;
         answer.bins = counts
             .into_iter()
             .enumerate()
@@ -186,7 +136,7 @@ impl Chart<'_> {
                 self.args.insert(0, format!("$.{}", json!(key)));
                 format!(
                     "SELECT k,{} AS v FROM (SELECT {group} AS k,{} AS raw FROM {source}) AS y WHERE raw IS NOT NULL",
-                    number(),
+                    number(NUMBER, LIMIT),
                     telemetry::json_string(column)
                 )
             }
@@ -195,21 +145,6 @@ impl Chart<'_> {
 
     /// Summarises the rows of `values` by k.
     fn stats(&self, values: &str) -> telemetry::Result<Vec<Stats>> {
-        // An infinite sum or percentile is not a JSON number, and reads NULL from ClickHouse.
-        let bounded = |number: String| {
-            if cfg!(feature = "pgch") {
-                format!(
-                    "if(isNaN({number}),0,greatest(-1.7976931348623157e308,least(1.7976931348623157e308,{number})))"
-                )
-            } else {
-                number
-            }
-        };
-        let whole = if telemetry::QUANTILES {
-            "floor(v)"
-        } else {
-            "CAST(v AS INTEGER)"
-        };
         let mut columns = vec![bounded("sum(v)".into()), "min(v)".into(), "max(v)".into()];
         columns.extend(QUANTILES.map(|q| bounded(telemetry::quantile("v", q))));
         let columns: Vec<_> = columns
@@ -217,7 +152,7 @@ impl Chart<'_> {
             .map(|column| format!("coalesce({column},0)"))
             .collect();
         let sql = format!(
-            "SELECT k,CAST(count(*) AS BIGINT),CAST(count(v) AS BIGINT),CAST(count(CASE WHEN v={whole} THEN 1 END) AS BIGINT),{} FROM ({values}) AS x GROUP BY k ORDER BY k{}",
+            "SELECT k,CAST(count(*) AS BIGINT),CAST(count(v) AS BIGINT),CAST(count(CASE WHEN v={WHOLE} THEN 1 END) AS BIGINT),{} FROM ({values}) AS x GROUP BY k ORDER BY k{}",
             columns.join(","),
             self.settings
         );
@@ -245,17 +180,7 @@ impl Chart<'_> {
                 })
             })?
             .collect::<telemetry::Result<Vec<_>>>()?;
-        #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-        {
-            let mut quantiles =
-                telemetry::quantiles::<i64>(self.db, values, &self.args, &QUANTILES)?;
-            for stats in &mut stats {
-                if let Some(&[p50, p95, p99]) = quantiles.remove(&stats.bucket).as_deref() {
-                    let summary = &mut stats.summary;
-                    [summary.p50, summary.p95, summary.p99] = [p50, p95, p99].map(finite);
-                }
-            }
-        }
+        add_quantiles(self.db, values, &self.args, &mut stats)?;
         stats.retain(|stats| stats.present > 0);
         Ok(stats)
     }
@@ -282,31 +207,11 @@ pub fn interval(from: DateTime<Utc>, to: DateTime<Utc>, max: i64) -> i64 {
         .unwrap_or(DAY)
 }
 
-fn finite(number: f64) -> f64 {
+pub fn finite(number: f64) -> f64 {
     if number.is_nan() {
         0.
     } else {
         number.clamp(-f64::MAX, f64::MAX)
-    }
-}
-
-/// The text `raw` as a number, or NULL when it is not a JSON number a float can hold.
-fn number() -> String {
-    // The grammar is spelled without a ?, which would be a parameter.
-    let pattern = "^-{0,1}(0|[1-9][0-9]*)([.][0-9]+){0,1}([eE][-+]{0,1}[0-9]+){0,1}$";
-    let limit = "1.7976931348623157e308";
-    if cfg!(feature = "pgch") {
-        format!(
-            "if(match(raw,'{pattern}') AND isFinite(toFloat64OrZero(raw)),toFloat64OrZero(raw),NULL)"
-        )
-    } else if cfg!(feature = "duckdb") {
-        format!(
-            "CASE WHEN regexp_full_match(raw,'{pattern}') AND abs(TRY_CAST(raw AS DOUBLE))<={limit} THEN TRY_CAST(raw AS DOUBLE) END"
-        )
-    } else {
-        format!(
-            "CASE WHEN raw NOT GLOB '*[^0-9eE.+-]*' AND json_valid(raw) AND json_type(raw) IN ('integer','real') AND abs(CAST(raw AS REAL))<={limit} THEN CAST(raw AS REAL) END"
-        )
     }
 }
 

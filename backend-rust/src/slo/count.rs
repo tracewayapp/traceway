@@ -12,11 +12,15 @@ use serde_json::{Value, json};
 use super::sli::{Aggregation, Language, Metric, Monitor, Sli};
 use crate::{
     app::App,
-    controllers::metrics,
     db::telemetry::{self, params_from_iter},
     error::{Error, Result, err, internal, invalid, validation},
-    histograms, query,
-    repositories::telemetry::spans,
+    models::histogram,
+    query,
+    repositories::{
+        telemetry::{metric_histograms, spans},
+        transactional::metric_registry,
+    },
+    services::metric_query,
     time::{date, stamp},
 };
 
@@ -311,7 +315,7 @@ impl Window<'_> {
                 "to": instant(to) - Duration::nanoseconds(1),
             });
             let query = serde_json::to_vec(&query).map_err(internal)?;
-            let answer = metrics::execute(app, self.project, &query, false)?;
+            let answer = metric_query::execute(app, self.project, &query, false)?;
             let points = answer["results"]
                 .as_array()
                 .into_iter()
@@ -336,7 +340,7 @@ impl Window<'_> {
         let registry = if logs {
             BTreeMap::new()
         } else {
-            metrics::registry(app, self.project)?
+            metric_registry::list(&*app.read()?, self.project)?
         };
         let mut values = BTreeMap::new();
         for (from, to) in self.parts() {
@@ -376,7 +380,7 @@ impl Window<'_> {
             threshold = threshold.next_down();
         }
         let above = matches!(metric.operator, Gt | Gte);
-        let (groups, _) = histograms::groups(
+        let (groups, _) = metric_histograms::groups(
             &*app.view(self.until)?,
             self.project,
             &metric.metric_name,
@@ -387,7 +391,7 @@ impl Window<'_> {
                 let matches = metric
                     .tags
                     .iter()
-                    .all(|(key, value)| histograms::matches(dims, key, value));
+                    .all(|(key, value)| histogram::matches(dims, key, value));
                 Ok(matches.then(String::new))
             },
         )?;

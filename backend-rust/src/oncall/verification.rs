@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
-use rusqlite::params;
 use subtle::ConstantTimeEq;
 
 use crate::{
@@ -16,7 +15,8 @@ use crate::{
         delivery::{self, Purpose},
         message::{Message, Severity},
     },
-    time::{now, stamp},
+    repositories::transactional::user_contact_methods,
+    time::stamp,
 };
 
 const LIFETIME: TimeDelta = TimeDelta::minutes(10);
@@ -41,10 +41,11 @@ pub fn begin(app: &App, db: &Connection, method: i64, phone: &Sms) -> Result<()>
         })?;
     let code = code()?;
     delivery::cancel(db, Purpose::Verification { method })?;
-    db.execute(
-        "UPDATE user_contact_methods SET verified=false,verification_code_hash=?,verification_attempts=0,
-        verification_expires_at=? WHERE id=?",
-        params![auth::hash(&code), stamp(Utc::now() + LIFETIME), method],
+    user_contact_methods::set_code(
+        db,
+        method,
+        &auth::hash(&code),
+        &stamp(Utc::now() + LIFETIME),
     )?;
     let message = Message {
         subject: format!("Your Traceway verification code is {code}"),
@@ -81,35 +82,22 @@ pub enum Outcome {
 }
 
 pub fn check(db: &Connection, method: i64, code: &str) -> Result<Outcome> {
-    let (verified, valid, attempts, hash): (bool, bool, i64, String) = db.query_row(
-        "SELECT verified,coalesce(verification_expires_at>=?,false),verification_attempts,
-        verification_code_hash FROM user_contact_methods WHERE id=?",
-        params![now(), method],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-    )?;
-    if verified {
+    let sent = user_contact_methods::verification(db, method)?;
+    if sent.verified {
         return Ok(Outcome::Verified);
     }
-    if !valid {
+    if !sent.valid {
         return Ok(Outcome::Refused("The code has expired. Request a new one."));
     }
-    let counted = attempts < MAX_ATTEMPTS
-        && db.execute(
-            "UPDATE user_contact_methods SET verification_attempts=verification_attempts+1
-            WHERE id=? AND verification_code_hash=? AND verification_attempts<?",
-            params![method, hash, MAX_ATTEMPTS],
-        )? == 1;
+    let counted = sent.attempts < MAX_ATTEMPTS
+        && user_contact_methods::count_attempt(db, method, &sent.code_hash, MAX_ATTEMPTS)?;
     if !counted {
         return Ok(Outcome::Refused("Too many attempts. Request a new code."));
     }
-    if !bool::from(auth::hash(code).as_bytes().ct_eq(hash.as_bytes())) {
+    if !bool::from(auth::hash(code).as_bytes().ct_eq(sent.code_hash.as_bytes())) {
         return Ok(Outcome::Refused("The code is not correct."));
     }
-    db.execute(
-        "UPDATE user_contact_methods SET verified=true,verification_code_hash='',
-        verification_expires_at=NULL,verification_attempts=0 WHERE id=?",
-        [method],
-    )?;
+    user_contact_methods::set_verified(db, method)?;
     delivery::cancel(db, Purpose::Verification { method })?;
     Ok(Outcome::Verified)
 }

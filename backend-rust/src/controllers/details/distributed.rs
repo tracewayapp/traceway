@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use super::{Entity, Occurrence, Run};
 use crate::{
     app::App,
-    controllers::ai,
     db::telemetry::{self, params_from_iter},
     error::{Result, err},
     middleware::{
@@ -28,6 +27,7 @@ use crate::{
     },
     repositories::{
         telemetry::{
+            ai_traces,
             span_graph::{self, Graphs},
             spans::Lookup,
         },
@@ -113,7 +113,7 @@ impl Source {
         Ok(match self {
             Self::Endpoints => Entity::Endpoint(Run::read(row, Kind::Endpoint)?),
             Self::Tasks => Entity::Task(Run::read(row, Kind::Task)?),
-            Self::AiTraces => Entity::AiTrace(ai::Call::read(row)?.into()),
+            Self::AiTraces => Entity::AiTrace(ai_traces::read(row)?.into()),
             Self::Exceptions => Entity::Exception(Occurrence::read(row)?),
         })
     }

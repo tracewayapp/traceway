@@ -10,6 +10,14 @@ pub struct Session {
     pub email: String,
 }
 
+/// What was decided on a plan.
+pub struct PlanOutcome {
+    pub status: String,
+    pub reject_reason: Option<String>,
+    /// What became of its projects, as JSON.
+    pub result: Option<String>,
+}
+
 /// What a setup program wants to create.
 pub struct SetupPlan {
     pub id: String,

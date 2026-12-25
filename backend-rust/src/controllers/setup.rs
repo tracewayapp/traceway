@@ -26,7 +26,11 @@ use crate::{
         extract::{BaseUrl, Body, Query, bearer},
         origin,
     },
-    models::{organization::OrgRole, project::Framework, setup::Session},
+    models::{
+        organization::OrgRole,
+        project::Framework,
+        setup::{PlanOutcome, Session},
+    },
     repositories::transactional::{
         organizations, projects,
         setup_plans::{self, Decision},
@@ -278,7 +282,12 @@ fn plan_status(
 ) -> Result<Json<Value>> {
     let db = app.read()?;
     let plan = setup_plans::outcome(&db, session.user, session.organization)?;
-    let Some((status, reason, result)) = plan else {
+    let Some(PlanOutcome {
+        status,
+        reject_reason,
+        result,
+    }) = plan
+    else {
         return Ok(Json(json!({"status": "none"})));
     };
     Ok(Json(match status.as_str() {
@@ -286,7 +295,7 @@ fn plan_status(
             "status": status,
             "projects": Credentials::of_stored(&db, session.organization, result.as_deref(), &base)?,
         }),
-        "rejected" => json!({"status": status, "reason": reason}),
+        "rejected" => json!({"status": status, "reason": reject_reason}),
         _ => json!({"status": status}),
     }))
 }

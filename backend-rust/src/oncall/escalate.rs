@@ -433,10 +433,12 @@ mod tests {
 
     #[test]
     fn page_messages_follow_the_escalation_level() {
-        let mut page = Page::default();
-        page.subject = "[Orders] New error: E".into();
-        page.body = "A new error".into();
-        page.event_count = 2;
+        let page = Page {
+            subject: "[Orders] New error: E".into(),
+            body: "A new error".into(),
+            event_count: 2,
+            ..Page::default()
+        };
         let first = page_message(&page, 0, "https://x/ack/twk_a".into());
         assert_eq!(first.subject, "[Page] [Orders] New error: E");
         assert_eq!(

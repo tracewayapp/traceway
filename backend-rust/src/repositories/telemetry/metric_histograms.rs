@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 
-use super::store::metric_histograms::{ANY_GRAIN, FIELDS, SERIES, row, source};
-pub use super::store::metric_histograms::{DIMENSIONS, discovery};
+use super::store::metric_histograms::{ANY_GRAIN, fields, row, series_key, source};
+pub use super::store::metric_histograms::{dimensions, discovery};
 use crate::{
     db::telemetry,
     error::{Result, internal, invalid},
@@ -22,7 +22,7 @@ pub fn busy(
     limit: usize,
 ) -> Result<Vec<(String, String, Vec<Dims>)>> {
     let (table, from) = discovery(from);
-    let (series, grain) = (&*SERIES, ANY_GRAIN);
+    let (series, grain) = (series_key(), ANY_GRAIN);
     let sql = format!(
         "SELECT CAST(project_id AS TEXT),name FROM {table} WHERE {grain}recorded_at>=?
         GROUP BY project_id,name HAVING COUNT(DISTINCT {series})>={least} LIMIT 200"
@@ -69,7 +69,7 @@ fn rows(
             CASE WHEN weight_squares>0 THEN weight_squares ELSE cnt*1000 END,{buckets}
         FROM {table} WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?",
         telemetry::epoch("recorded_at"),
-        &DIMENSIONS[..]
+        dimensions()
     );
     let args = [id.to_owned(), name.to_owned(), stamp(from), stamp(to)];
     telemetry::collect(db, &sql, args, |row| {
@@ -111,7 +111,7 @@ pub fn series(
     args.extend([stamp(from), timestamp(to)?]);
     let mut statement = db.prepare(&format!(
         "SELECT DISTINCT name,{} FROM {table} WHERE project_id=? AND name IN ({}) AND recorded_at BETWEEN ? AND ? LIMIT {}",
-        &DIMENSIONS[..],
+        dimensions(),
         vec!["?"; metrics.len()].join(","),
         limit
     ))?;
@@ -168,11 +168,7 @@ pub struct Writer<'a>(telemetry::Inserter<'a>);
 
 impl<'a> Writer<'a> {
     pub fn new(db: &'a telemetry::Connection) -> Self {
-        Self(telemetry::Inserter::new(
-            db,
-            "metric_histograms",
-            &FIELDS[..],
-        ))
+        Self(telemetry::Inserter::new(db, "metric_histograms", fields()))
     }
 
     pub fn add(

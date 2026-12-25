@@ -23,16 +23,21 @@ const COLUMNS: [(&str, &str); 11] = [
 ];
 
 /// The dimensions of a row as one map.
-pub static DIMENSIONS: LazyLock<String> = LazyLock::new(|| {
-    let columns = COLUMNS.map(|(key, column)| format!("'{key}',{column}"));
-    format!(
-        "mapUpdate(tags,CAST(mapFilter((k,v)->v!='',map({})) AS Map(LowCardinality(String),String)))",
-        columns.join(",")
-    )
-});
+pub fn dimensions() -> &'static str {
+    static MAP: LazyLock<String> = LazyLock::new(|| {
+        let columns = COLUMNS.map(|(key, column)| format!("'{key}',{column}"));
+        format!(
+            "mapUpdate(tags,CAST(mapFilter((k,v)->v!='',map({})) AS Map(LowCardinality(String),String)))",
+            columns.join(",")
+        )
+    });
+    &MAP
+}
 
 /// The dimensions in one order, which tells series apart.
-pub static SERIES: LazyLock<String> = LazyLock::new(|| format!("mapSort({})", *DIMENSIONS));
+pub fn series_key() -> String {
+    format!("mapSort({})", dimensions())
+}
 
 /// Finds the rows of every grain.
 pub const ANY_GRAIN: &str = "";
@@ -65,12 +70,15 @@ pub fn discovery(from: DateTime<Utc>) -> (&'static str, DateTime<Utc>) {
 }
 
 /// The columns a row is inserted with.
-pub static FIELDS: LazyLock<String> = LazyLock::new(|| {
-    let dims = format!("{},tags", COLUMNS.map(|(_, column)| column).join(","));
-    format!(
-        "project_id,name,recorded_at,{dims},buckets,cnt,total,min_val,max_val,zero_cnt,weight_squares"
-    )
-});
+pub fn fields() -> &'static str {
+    static LIST: LazyLock<String> = LazyLock::new(|| {
+        let dims = format!("{},tags", COLUMNS.map(|(_, column)| column).join(","));
+        format!(
+            "project_id,name,recorded_at,{dims},buckets,cnt,total,min_val,max_val,zero_cnt,weight_squares"
+        )
+    });
+    &LIST
+}
 
 /// The values of a new row from its time to its buckets.
 pub fn row(at: DateTime<Utc>, tags: &Dims, h: &Histogram) -> Vec<String> {

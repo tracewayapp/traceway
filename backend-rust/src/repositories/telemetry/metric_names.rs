@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::{
-    metric_histograms::{self, DIMENSIONS},
+    metric_histograms::{self, dimensions},
     store::metric_names::{point_names, tag_keys},
 };
 use crate::{
@@ -50,7 +50,7 @@ pub fn points(db: &Connection, project: &str, range: Range) -> Result<Tags> {
 /// The metrics that are stored as distributions.
 pub fn distributions(db: &Connection, project: &str, (from, to): Range) -> Result<Tags> {
     let (table, from) = metric_histograms::discovery(from);
-    stored(db, project, table, &DIMENSIONS, (from, to))
+    stored(db, project, table, dimensions(), (from, to))
 }
 
 /// The values of a tag, in one metric or in all.
@@ -65,7 +65,7 @@ pub fn values(
     let mut values = BTreeSet::new();
     for (table, tags, from) in [
         ("metric_points", "tags", from),
-        (table, &DIMENSIONS[..], start),
+        (table, dimensions(), start),
     ] {
         let mut args = vec![
             format!("$.{}", json!(tag)),

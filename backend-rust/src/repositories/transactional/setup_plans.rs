@@ -3,20 +3,25 @@
 use rusqlite::{OptionalExtension, Result, params};
 use serde_json::Value;
 
-use crate::{Connection, models::setup::SetupPlan, time::display_date};
+use crate::{
+    Connection,
+    models::setup::{PlanOutcome, SetupPlan},
+    time::display_date,
+};
 
-/// The status of the last plan of a user, the reason it was rejected for, and what became of its
-/// projects.
-pub fn outcome(
-    db: &Connection,
-    user: i64,
-    organization: i64,
-) -> Result<Option<(String, Option<String>, Option<String>)>> {
+/// What was decided on the last plan of a user.
+pub fn outcome(db: &Connection, user: i64, organization: i64) -> Result<Option<PlanOutcome>> {
     db.query_row(
         "SELECT status,reject_reason,result FROM setup_plans
              WHERE user_id=? AND organization_id=? ORDER BY created_at DESC LIMIT 1",
         [user, organization],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| {
+            Ok(PlanOutcome {
+                status: row.get(0)?,
+                reject_reason: row.get(1)?,
+                result: row.get(2)?,
+            })
+        },
     )
     .optional()
 }
@@ -48,7 +53,13 @@ pub fn find(db: &Connection, id: &str) -> Result<Option<(i64, String, Value)>> {
     db.query_row(
         "SELECT organization_id,status,payload FROM setup_plans WHERE id=?",
         [id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| {
+            Ok(PlanOutcome {
+                status: row.get(0)?,
+                reject_reason: row.get(1)?,
+                result: row.get(2)?,
+            })
+        },
     )
     .optional()
 }

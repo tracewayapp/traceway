@@ -5,7 +5,8 @@ workloads  one row per result file, storage, server and workload: medians of the
 servers    their start and memory
 pairs      the runs of pair.py: how a variant did against the one that ran beside it, in the same minute
 versions   which commit a server name stands for (versions.json)
-experiments  what was tried (experiments.json) with its numbers looked up in the rows above"""
+experiments  what was tried (experiments.json) with its numbers looked up in the rows above
+profiles   what the CPU time of the Java server went to, from profile.py"""
 import json
 import statistics
 from collections import defaultdict
@@ -93,7 +94,8 @@ def main():
     experiments = [{key: e.get(key) for key in ('id', 'language', 'area', 'title', 'why', 'commit', 'patch', 'outcome', 'unmeasured')}
                    | rounded(looked_up(e, workloads, servers, compared)) for e in json.loads(Path(HERE, 'experiments.json').read_text())]
     print(json.dumps({'versions': json.loads(Path(HERE, 'versions.json').read_text()), 'workloads': workloads, 'servers': servers,
-                      'pairs': compared, 'experiments': experiments}))
+                      'pairs': compared, 'experiments': experiments,
+                      'profiles': json.loads(Path(HERE, 'results/2026-12-25-java-profiles.json').read_text())}))
 
 
 if __name__ == '__main__':

@@ -15,9 +15,10 @@ def number(value):
 
 
 def summary(rows):
-    """The numbers of one workload of one server over its undisturbed rounds, or None. A round without any answer is one
-    whose server had been killed for memory: footprint() counts those."""
+    """The numbers of one workload of one server over its undisturbed rounds, or None. Failed requests are of all rounds.
+    A round without any answer is one whose server had been killed for memory: footprint() counts those."""
     good = [r for r in rows if not disturbed(r) and r['ok']]
+    errors = sum(sum(r['errors'].values()) for r in rows if r['ok'])
     if not good:
         return None
     def middle(key):
@@ -26,7 +27,7 @@ def summary(rows):
     return dict(reqPerSec=middle('reqPerSec'), lowest=rates[0], highest=rates[-1], p50=middle('p50'), p95=middle('p95'), p99=middle('p99'),
                 p100=max(r['p100'] for r in good), cores=middle('cores'),
                 cpuMs=statistics.median(1000 * (r.get('cores') or 0) / r['reqPerSec'] for r in good),
-                errors=sum(sum(r['errors'].values()) for r in good), requests=sum(r['ok'] for r in good), rounds=len(good), of=len(rows))
+                errors=errors, requests=sum(r['ok'] for r in rows), rounds=len(good), of=len(rows))
 
 
 def footprint(rows):

@@ -92,4 +92,5 @@ Before them comes a steady load of 60 requests a second (30 in runs before 25 De
 | `2026-12-25-rust-prepared` | Rust with prepared statements, Java | |
 | `2026-12-25-tuned` | latest Rust, Java, tuned Java | |
 | `2026-12-25-sqlite-heap` | Java with five heap settings | Uploads only |
+| `2026-12-25-java-profiles.json` | Java | Shares of the CPU time in seven profiles by `profile.py` |
 | `2026-12-25-jvm-pairs` | Java drafts and JVM settings | `pair.py`. The drafts are steps on the way to `java-tuned.patch`: 1 has the statement, log list and upload changes, 2 is the finished code on the image's JVM options |

@@ -13,11 +13,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 /**
  * A ClickHouse column type: how its values are read from the RowBinary format, one after another, and written in the Native
@@ -547,10 +545,10 @@ public abstract class ColumnType {
      * were written, so where a map is part of a sorting key or a GROUP BY, the same entries in another order are another row.
      */
     private static final class Entries extends ColumnType {
-        private record Entry(byte[] key, Object value) {
-            static Stream<Entry> sorted(Object map) {
-                return ((Map<?, ?>) map).entrySet().stream().map(entry -> new Entry(utf8(entry.getKey()), entry.getValue()))
-                        .sorted((a, b) -> Arrays.compareUnsigned(a.key(), b.key()));
+        private record Entry(byte[] key, byte[] value) {
+            static List<Entry> sorted(Map<?, ?> map) {
+                return map.entrySet().stream().map(entry -> new Entry(utf8(entry.getKey()), utf8(entry.getValue())))
+                        .sorted((a, b) -> Arrays.compareUnsigned(a.key(), b.key())).toList();
             }
         }
 
@@ -580,12 +578,24 @@ public abstract class ColumnType {
             values.writePrefix(out);
         }
 
+        /** The rows of a resource share one map of its attributes, which is sorted and encoded only once. */
         @Override
         void write(NativeOutput out, Object[] maps) {
-            writeEnds(out, Arrays.stream(maps).mapToInt(map -> map == null ? 0 : ((Map<?, ?>) map).size()));
-            Entry[] entries = Arrays.stream(maps).filter(Objects::nonNull).flatMap(Entry::sorted).toArray(Entry[]::new);
-            keys.write(out, Arrays.stream(entries).map(Entry::key).toArray());
-            values.write(out, Arrays.stream(entries).map(Entry::value).toArray());
+            List<Entry> entries = new ArrayList<>();
+            int[] sizes = new int[maps.length];
+            Object last = null;
+            List<Entry> sorted = List.of();
+            for (int i = 0; i < maps.length; i++) {
+                if (maps[i] != last) {
+                    last = maps[i];
+                    sorted = last == null ? List.of() : Entry.sorted((Map<?, ?>) last);
+                }
+                entries.addAll(sorted);
+                sizes[i] = sorted.size();
+            }
+            writeEnds(out, Arrays.stream(sizes));
+            keys.write(out, entries.stream().map(Entry::key).toArray());
+            values.write(out, entries.stream().map(Entry::value).toArray());
         }
     }
 }

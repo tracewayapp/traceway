@@ -125,6 +125,8 @@ class ColumnTypeTest {
         Map<String, String> tags = new TreeMap<>(Map.of("b", "2", "a", "1")).descendingMap();
         assertWritten(hex(1L, 2L, 2L, 3L, DICTIONARY, 2L, "a", "b", 3L, new byte[] {0, 1, 0}, "1", "2", "3"),
                 "Map(LowCardinality(String), String)", tags, null, Map.of("a", "3"));
+        assertArrayEquals(written("Map(LowCardinality(String), String)", tags, new TreeMap<>(tags), null, tags),
+                written("Map(LowCardinality(String), String)", tags, tags, null, tags));
         assertWritten(hex(1L, 0L), "Map(LowCardinality(String), String)", Map.of());
     }
 

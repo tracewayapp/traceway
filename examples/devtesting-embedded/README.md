@@ -82,7 +82,7 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # ATLARA_API_KEY=...
 # ATLARA_MODEL=DeepSeek-V4.1-Flash
 
-# Atlas Cloud (https://www.atlascloud.ai)
+# Atlas Cloud (https://www.atlascloud.ai?utm_source=github&utm_medium=link&utm_campaign=traceway)
 # ATLASCLOUD_API_KEY=...
 # ATLASCLOUD_MODEL=deepseek-ai/deepseek-v4-flash
 

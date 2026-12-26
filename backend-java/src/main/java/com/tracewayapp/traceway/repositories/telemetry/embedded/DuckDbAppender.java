@@ -55,19 +55,23 @@ class DuckDbAppender implements RowWriter {
         List<Connections.DuckDb.Column> columns = database.columns(table.table());
         int[] sources = columns.stream().mapToInt(column -> table.columnNames().indexOf(column.name())).toArray();
         List<T> dropped = new ArrayList<>();
-        try (DuckDBConnection connection = database.connect();
-                DuckDBAppender appender = connection.createAppender(DuckDBConnection.DEFAULT_SCHEMA, table.table())) {
-            for (T row : rows) {
-                Object[] cells;
-                try {
-                    cells = cells(columns, sources, table.values().apply(row));
-                } catch (RuntimeException e) {
-                    DroppedRows.report(table.table(), e);
-                    dropped.add(row);
-                    continue;
+        try (DuckDBConnection connection = database.connect()) {
+            // The Appender hands its rows over 2,048 at a time, and each time would be a transaction of its own.
+            connection.setAutoCommit(false);
+            try (DuckDBAppender appender = connection.createAppender(DuckDBConnection.DEFAULT_SCHEMA, table.table())) {
+                for (T row : rows) {
+                    Object[] cells;
+                    try {
+                        cells = cells(columns, sources, table.values().apply(row));
+                    } catch (RuntimeException e) {
+                        DroppedRows.report(table.table(), e);
+                        dropped.add(row);
+                        continue;
+                    }
+                    append(appender, columns, sources, cells);
                 }
-                append(appender, columns, sources, cells);
             }
+            connection.commit();
         }
         return dropped;
     }

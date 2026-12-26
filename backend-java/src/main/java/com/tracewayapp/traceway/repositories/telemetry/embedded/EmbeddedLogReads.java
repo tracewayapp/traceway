@@ -111,8 +111,8 @@ public class EmbeddedLogReads implements LogReads {
     public Page<ListedLog> search(LogSearch search, Page.Request page, SortOrder order) {
         Sql source = Sql.of(" FROM log_records WHERE ").add(matching(search));
         String direction = order.direction().equalsIgnoreCase("asc") ? "ASC" : "DESC";
-        return dialect.page("logs", COLUMNS, source, source, order.column(SORTABLE, "timestamp") + " " + direction + ", id", page,
-                EmbeddedLogReads::listed);
+        return dialect.countAndFetch("logs", COLUMNS, source, source,
+                order.column(SORTABLE, "timestamp") + " " + direction + ", id", page, EmbeddedLogReads::listed);
     }
 
     @Override

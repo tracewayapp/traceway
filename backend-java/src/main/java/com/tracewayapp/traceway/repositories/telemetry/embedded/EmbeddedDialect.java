@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /** What the two embedded telemetry stores spell differently; everything else is one SQL for both. */
 public abstract sealed class EmbeddedDialect implements SuggestionSql permits SqliteDialect, DuckDbDialect {
@@ -144,16 +145,23 @@ public abstract sealed class EmbeddedDialect implements SuggestionSql permits Sq
      * @param counted what is counted when that takes a query of its own: the source, or the part of it that decides
      * @param source  the query from its FROM on
      */
-    public <T> Page<T> page(String columns, Sql counted, Sql source, String order, Page.Request page, Sql.Mapper<T> mapper) {
-        return page(null, columns, counted, source, order, page, mapper);
-    }
-
-    /** @param spans what the names of the spans of the queries start with; null for queries without spans of their own */
-    public abstract <T> Page<T> page(String spans, String columns, Sql counted, Sql source, String order, Page.Request page,
+    public abstract <T> Page<T> page(String columns, Sql counted, Sql source, String order, Page.Request page,
             Sql.Mapper<T> mapper);
 
-    /** Runs one of the queries of a page. */
-    static <T> T step(String spans, String name, Supplier<T> query) {
+    /**
+     * {@link #page} with a count of its own on both stores. For the rows of a wide table: counting reads only the columns of the
+     * condition, where a count next to the rows makes DuckDB read all columns of every match.
+     *
+     * @param spans what the names of the spans of the two queries start with; null for queries without spans of their own
+     */
+    public <T> Page<T> countAndFetch(@Nullable String spans, String columns, Sql counted, Sql source, String order,
+            Page.Request page, Sql.Mapper<T> mapper) {
+        long total = step(spans, "count", () -> sql.number(Sql.of("SELECT COUNT(*)").add(counted)));
+        return new Page<>(total == 0 ? List.of() : step(spans, "fetch", () -> sql.list(Sql.of("SELECT " + columns).add(source)
+                .add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset()), mapper)), total);
+    }
+
+    private static <T> T step(@Nullable String spans, String name, Supplier<T> query) {
         if (spans == null) {
             return query.get();
         }

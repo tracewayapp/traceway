@@ -21,6 +21,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import org.duckdb.DuckDBConnection;
+import org.jspecify.annotations.Nullable;
 import org.sqlite.SQLiteConnection;
 
 /**
@@ -35,8 +37,9 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
     private final HikariDataSource pool;
     private final StatementSpans.Target target;
     private final Dialect dialect;
-    /** By the driver's connection; null except on SQLite. */
-    private final Map<Connection, StatementCache> statements;
+    /** The driver's connection, for a driver whose statements are kept here; null for PostgreSQL, whose driver keeps them. */
+    private final @Nullable Class<? extends Connection> keptBy;
+    private final Map<Connection, StatementCache> statements = new ConcurrentHashMap<>();
     private final AtomicLong waits = new AtomicLong();
     private final AtomicLong waitedNanos = new AtomicLong();
 
@@ -44,7 +47,11 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         super(pool);
         this.pool = pool;
         this.dialect = dialect;
-        this.statements = dialect == Dialect.SQLITE ? new ConcurrentHashMap<>() : null;
+        this.keptBy = switch (dialect) {
+            case SQLITE -> SQLiteConnection.class;
+            case DUCKDB -> DuckDBConnection.class;
+            case POSTGRES, CLICKHOUSE -> null;
+        };
         this.target = new StatementSpans.Target(switch (dialect) {
             case SQLITE -> "sqlite";
             case POSTGRES -> "postgresql";
@@ -109,13 +116,11 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
 
     @Override
     public void close() {
-        if (statements != null) {
-            for (StatementCache cache : statements.values()) {
-                try {
-                    cache.close();
-                } catch (SQLException e) {
-                    Log.error("cannot close the prepared statements of a connection", e);
-                }
+        for (StatementCache cache : statements.values()) {
+            try {
+                cache.close();
+            } catch (SQLException e) {
+                Log.error("cannot close the prepared statements of a connection", e);
             }
         }
         pool.close();
@@ -141,8 +146,7 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
 
         ConnectionHandler(Connection connection) throws SQLException {
             this.connection = connection;
-            this.cache = statements == null ? null
-                    : statements.computeIfAbsent(connection.unwrap(SQLiteConnection.class), StatementCache::new);
+            this.cache = keptBy == null ? null : statements.computeIfAbsent(connection.unwrap(keptBy), StatementCache::new);
         }
 
         @Override

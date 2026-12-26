@@ -40,34 +40,39 @@ public class ClickHouseEndpointReads implements EndpointReads {
     private static final InsertStatement SLOW_ENDPOINT =
             InsertStatement.of("slow_endpoints", "project_id, endpoint, offset_ms, reason", null);
 
-    private static final String CLIENT_ERROR_SCORE = "if(endpoint != 'UNMATCHED' AND total > 10,"
-            + " multiIf(client_errors / total > 0.50, 0.75, client_errors / total > 0.25, 0.50, 0.0), 0.0)";
-    /** Durations say nothing about a stream, so its score counts server errors where the others count bad requests. */
-    private static final String STREAM_IMPACT =
-            "greatest(" + rateScore("server_errors") + ", " + CLIENT_ERROR_SCORE + ", " + volumeScore("server_errors") + ")";
-    /** The score of {@link Impact#score}, in SQL so a page can be cut there. */
-    private static final String IMPACT = "greatest(if(total > 0, 1.0 - ((satisfied + tolerating * 0.5) / total), 0.0), "
-            + rateScore("bad") + ", multiIf(" + slower(8) + ", 0.75, " + slower(6) + ", 0.50, " + slower(3) + ", 0.25, 0.0), "
-            + CLIENT_ERROR_SCORE + ", " + volumeScore("bad") + ")";
-
+    private static final String STATS = """
+            *, total AS count, percentiles[1] AS p50_duration, percentiles[2] AS p95_duration, percentiles[3] AS p99_duration""";
+    /**
+     * The order of {@link Impact#score} and {@link Impact#streamScore}, in SQL so a page can be cut there. ClickHouse takes
+     * longer to analyze it than to read an hour of requests, so only a list in this order has it.
+     */
+    private static final String IMPACT = """
+            , if(is_stream = 1, server_errors, bad) AS failed, failed / total AS rate, client_errors / total AS client_rate,
+            p99_duration - offset_ms * 1e6 AS slowness, greatest(
+                if(is_stream = 1, 0, 1 - (satisfied + tolerating * 0.5) / total),
+                multiIf(rate > 0.33, 0.75, rate > 0.2, 0.5, rate > 0.1, 0.25, 0),
+                if(is_stream = 1, 0, multiIf(slowness > 8e9, 0.75, slowness > 6e9, 0.5, slowness > 3e9, 0.25, 0)),
+                if(endpoint != 'UNMATCHED' AND total > 10, multiIf(client_rate > 0.5, 0.75, client_rate > 0.25, 0.5, 0), 0),
+                multiIf(
+                    (rate > 0.1 AND failed >= 500) OR (rate > 0.05 AND failed >= 2000) OR (rate > 0.01 AND failed >= 10000), 0.75,
+                    (rate > 0.1 AND failed >= 50) OR (rate > 0.05 AND failed >= 500) OR (rate > 0.01 AND failed >= 2000), 0.5,
+                    (rate > 0.05 AND failed >= 50) OR (rate > 0.01 AND failed >= 500), 0.25, 0)) AS impact""";
     /** Requests are satisfied within 750 ms and tolerated within 1.5 s, both moved by the endpoint's slow threshold. */
-    private static final String GROUPS = "SELECT *, if(is_stream = 1, " + STREAM_IMPACT + ", " + IMPACT + """
-            ) AS impact, total AS count FROM (
-                SELECT endpoint, offset_ms, is_stream, count() AS total,
-                    quantile(0.5)(duration) AS p50_duration, quantile(0.95)(duration) AS p95_duration,
-                    quantile(0.99)(duration) AS p99_duration, avg(duration) AS avg_duration, max(recorded_at) AS last_seen,
-                    countIf(duration <= (750000000 + toInt64(offset_ms) * 1000000) AND status_code < 500) AS satisfied,
-                    countIf(duration > (750000000 + toInt64(offset_ms) * 1000000)
-                        AND duration <= (1500000000 + toInt64(offset_ms) * 1000000) AND status_code < 500) AS tolerating,
-                    countIf(duration > (1500000000 + toInt64(offset_ms) * 1000000) OR status_code >= 500) AS bad,
-                    countIf(status_code >= 400 AND status_code < 500) AS client_errors,
-                    countIf(status_code >= 500) AS server_errors,
-                    max(is_root) AS has_root, max(if(is_root = 0, 1, 0)) AS has_non_root
-                FROM (
-                    SELECT e.endpoint, e.duration, e.status_code, e.recorded_at, e.is_stream, e.is_root, s.offset_ms AS offset_ms
-                    FROM endpoints_v2 e
-                    LEFT JOIN (SELECT * FROM slow_endpoints FINAL) AS s ON e.endpoint = s.endpoint AND e.project_id = s.project_id
-                    WHERE e.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?""";
+    private static final String GROUPS = """
+            SELECT endpoint, offset_ms, is_stream, count() AS total, quantiles(0.5, 0.95, 0.99)(duration) AS percentiles,
+                avg(duration) AS avg_duration, max(recorded_at) AS last_seen,
+                countIf(duration <= (750000000 + toInt64(offset_ms) * 1000000) AND status_code < 500) AS satisfied,
+                countIf(duration > (750000000 + toInt64(offset_ms) * 1000000)
+                    AND duration <= (1500000000 + toInt64(offset_ms) * 1000000) AND status_code < 500) AS tolerating,
+                countIf(duration > (1500000000 + toInt64(offset_ms) * 1000000) OR status_code >= 500) AS bad,
+                countIf(status_code >= 400 AND status_code < 500) AS client_errors,
+                countIf(status_code >= 500) AS server_errors,
+                max(is_root) AS has_root, max(if(is_root = 0, 1, 0)) AS has_non_root
+            FROM (
+                SELECT e.endpoint, e.duration, e.status_code, e.recorded_at, e.is_stream, e.is_root, s.offset_ms AS offset_ms
+                FROM endpoints_v2 e
+                LEFT JOIN (SELECT * FROM slow_endpoints FINAL) AS s ON e.endpoint = s.endpoint AND e.project_id = s.project_id
+                WHERE e.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?""";
 
     private final ClickHouseSql clickHouseSql;
     private final ClickHouseConditions clickHouseConditions;
@@ -80,24 +85,9 @@ public class ClickHouseEndpointReads implements EndpointReads {
         this.clickHouseSuggestions = clickHouseSuggestions;
     }
 
-    private static String rateScore(String errors) {
-        return "multiIf(" + errors + " / total > 0.33, 0.75, " + errors + " / total > 0.20, 0.50, "
-                + errors + " / total > 0.10, 0.25, 0.0)";
-    }
-
-    private static String volumeScore(String errors) {
-        return "multiIf(" + volume(errors, "0.10", 500, "0.75") + volume(errors, "0.10", 50, "0.50")
-                + volume(errors, "0.05", 2000, "0.75") + volume(errors, "0.05", 500, "0.50") + volume(errors, "0.05", 50, "0.25")
-                + volume(errors, "0.01", 10000, "0.75") + volume(errors, "0.01", 2000, "0.50") + volume(errors, "0.01", 500, "0.25")
-                + "0.0)";
-    }
-
-    private static String volume(String errors, String rate, int count, String score) {
-        return errors + " / total > " + rate + " AND " + errors + " >= " + count + ", " + score + ", ";
-    }
-
-    private static String slower(int seconds) {
-        return "toFloat64(p99_duration) - toFloat64(offset_ms) * 1000000 > " + seconds + "000000000";
+    private static Sql groups(String order, Window window) {
+        return Sql.of("SELECT " + STATS + (order.equals("impact") ? IMPACT : "") + " FROM (" + GROUPS, window.projectId(),
+                window.from(), window.to());
     }
 
     private static EndpointStats stats(ResultRows row) {
@@ -105,18 +95,18 @@ public class ClickHouseEndpointReads implements EndpointReads {
         long total = row.number("total");
         long clientErrors = row.number("client_errors");
         Instant lastSeen = row.time("last_seen");
-        double impact = row.decimal("impact");
         boolean hasRoot = row.flag("has_root");
         boolean hasNonRoot = row.flag("has_non_root");
         if (row.flag("is_stream")) {
-            return new EndpointStats(endpoint, total, 0, 0, 0, 0, lastSeen, impact,
+            return new EndpointStats(endpoint, total, 0, 0, 0, 0, lastSeen,
+                    Impact.streamScore(endpoint, total, row.number("server_errors"), clientErrors),
                     Impact.streamReason(endpoint, total, row.number("server_errors"), clientErrors), true, hasRoot, hasNonRoot);
         }
         double p99 = row.decimal("p99_duration");
-        String reason = Impact.reason(new Impact.Input(endpoint, total, row.number("satisfied"), row.number("tolerating"),
-                row.number("bad"), clientErrors, p99, row.number("offset_ms")));
+        Impact.Input input = new Impact.Input(endpoint, total, row.number("satisfied"), row.number("tolerating"),
+                row.number("bad"), clientErrors, p99, row.number("offset_ms"));
         return new EndpointStats(endpoint, total, row.number("p50_duration"), row.number("p95_duration"), (long) p99,
-                row.number("avg_duration"), lastSeen, impact, reason, false, hasRoot, hasNonRoot);
+                row.number("avg_duration"), lastSeen, Impact.score(input), Impact.reason(input), false, hasRoot, hasNonRoot);
     }
 
     private static Endpoint endpoint(ResultRows row, boolean isRoot) {
@@ -178,15 +168,16 @@ public class ClickHouseEndpointReads implements EndpointReads {
     public Page<EndpointStats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
         long total = clickHouseSql.number(select("uniq(endpoint)",
                 Sql.within(window).add(ClickHouseConditions.named(filter, "", "endpoint"))));
-        return new Page<>(clickHouseSql.list(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
+        String column = order.column(GROUPS_SORTABLE, "impact");
+        return new Page<>(clickHouseSql.list(groups(column, window)
                 .add(ClickHouseConditions.named(filter, "e.", "endpoint"))
-                .add(") GROUP BY endpoint, offset_ms, is_stream) ORDER BY " + order.column(GROUPS_SORTABLE, "impact") + " "
+                .add(") GROUP BY endpoint, offset_ms, is_stream) ORDER BY " + column + " "
                         + order.keyword() + " LIMIT ? OFFSET ?", page.size(), page.offset()), ClickHouseEndpointReads::stats), total);
     }
 
     @Override
     public List<EndpointStats> worst(Window window, int limit) {
-        return clickHouseSql.list(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
+        return clickHouseSql.list(groups("impact", window)
                 .add(" AND e.is_stream = 0) GROUP BY endpoint, offset_ms, is_stream) ORDER BY impact DESC LIMIT ?", limit), row -> {
                     EndpointStats s = stats(row);
                     // The dashboard's list does not say which spans are roots.

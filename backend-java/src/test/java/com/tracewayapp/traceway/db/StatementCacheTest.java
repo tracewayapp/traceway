@@ -71,7 +71,7 @@ class StatementCacheTest {
         }
     }
 
-    /** Fails on DuckDB when its statements are cached. */
+    /** DuckDB 1.5 fails here: it runs a kept statement with the statistics the table had when it was planned. */
     @ParameterizedTest
     @EnumSource(names = {"SQLITE", "DUCKDB"})
     void aReusedStatementSeesLaterRows(Dialect dialect) throws Exception {
@@ -79,13 +79,23 @@ class StatementCacheTest {
             String above = "SELECT COUNT(*) FROM items WHERE id > ?";
             String constant = "SELECT COUNT(*) FROM items WHERE id > 5000";
             String largest = "SELECT MAX(id) FROM items WHERE name LIKE ?";
+            String unnamed = "SELECT COUNT(*) FROM items WHERE name IS NULL";
+            String groups = "SELECT COUNT(*) FROM (SELECT id FROM items GROUP BY id)";
+            String joined = "SELECT COUNT(*) FROM items a JOIN items b ON a.id = b.id AND a.name = b.name";
             assertEquals(0, count(connection, constant));
+            assertEquals(0, count(connection, unnamed));
             for (int round = 0; round < 6; round++) {
                 insert(connection, round * 3000, (round + 1) * 3000);
                 int rows = (round + 1) * 3000;
                 assertEquals(rows - 101, count(connection, above, 100));
                 assertEquals(Math.max(0, rows - 5001), count(connection, constant));
                 assertEquals(rows - 1, count(connection, largest, "n%"));
+                assertEquals(rows, count(connection, groups));
+                assertEquals(rows, count(connection, joined));
+            }
+            for (int round = 1; round < 4; round++) {
+                database.execute("INSERT INTO items (id) VALUES (-1)");
+                assertEquals(round, count(connection, unnamed));
             }
             try (Connection other = dialect == Dialect.DUCKDB ? database.dataSource().getConnection() : null) {
                 if (other != null) {
@@ -116,7 +126,7 @@ class StatementCacheTest {
         }
     }
 
-    /** Rows nobody closed would keep a read transaction open, and a value nobody set must not be the last one's. */
+    /** Rows nobody closed would keep a read transaction open, and a null must replace the last value. */
     @ParameterizedTest
     @EnumSource(names = {"SQLITE", "DUCKDB"})
     void aStatementComesBackClean(Dialect dialect) throws Exception {

@@ -32,6 +32,8 @@ public final class Connections {
     private static final int BUSY_TIMEOUT_MILLIS = 5000;
     static final int TELEMETRY_MAX_OPEN_CONNS = 4;
     static final int DUCKDB_MAX_READ_CONNS = 4;
+    /** The newest format that the DuckDB of the Go server reads. */
+    private static final String DUCKDB_FILE_FORMAT = "v1.5.0";
 
     /** The main SQLite database: one connection, WAL, foreign keys, 5 s busy timeout. */
     public static Database openSqliteMain(DatabaseSettings.Sqlite settings) {
@@ -161,6 +163,7 @@ public final class Connections {
         String telemetry = path.equals(":memory:") ? "" : trimDb(path) + "_telemetry.duckdb";
         Properties props = new Properties();
         props.setProperty("preserve_insertion_order", "false");
+        props.setProperty("storage_compatibility_version", DUCKDB_FILE_FORMAT);
         limit(props, "memory_limit", settings.duckDb().memoryLimit());
         limit(props, "threads", settings.duckDb().threads());
         limit(props, "checkpoint_threshold", settings.duckDb().checkpointThreshold());

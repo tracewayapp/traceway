@@ -29,7 +29,7 @@ Open http://localhost:8082. Keep the secret: a new one signs everybody out. All 
 | `bin/traceway-java-pgch` | PostgreSQL | ClickHouse, over its HTTP port |
 | `bin/traceway-java-runner` | | runs browser monitors for another server |
 
-All start the same jar. Without a launcher, name the storage with `-Dtraceway.storage=sqlite|duckdb|pgch` or `TRACEWAY_STORAGE`. ClickHouse's HTTP address is derived from `CLICKHOUSE_SERVER` and `CLICKHOUSE_TLS`; `CLICKHOUSE_HTTP_URL` overrides it. `TRACEWAY_JAVA_OPTS` replaces the JVM options, `-Xmx512m -XX:+UseSerialGC`. The heap limit does not cover DuckDB, which `DUCKDB_MEMORY_LIMIT` does.
+All start the same jar. Without a launcher, name the storage with `-Dtraceway.storage=sqlite|duckdb|pgch` or `TRACEWAY_STORAGE`. ClickHouse's HTTP address is derived from `CLICKHOUSE_SERVER` and `CLICKHOUSE_TLS`; `CLICKHOUSE_HTTP_URL` overrides it. `TRACEWAY_JAVA_OPTS` replaces the JVM options, `-Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC`: half of the heap is for new objects, which is what large uploads are made of. The heap limit does not cover DuckDB, which `DUCKDB_MEMORY_LIMIT` does.
 
 Requests run on virtual threads, carried by 16 platform threads more than there are CPUs: SQLite, DuckDB and long computations hold on to theirs, and with the JVM's default of one per CPU a few of them would keep every other request waiting, also on `/health`. `-Djdk.virtualThreadScheduler.parallelism` in `TRACEWAY_JAVA_OPTS` sets another number.
 
@@ -112,6 +112,7 @@ Found by comparing answers with Go's, and left on purpose.
 
 - Issues the server reports about itself carry Java's error types, messages and frames. Go puts what it was doing in front of the message, as in `failed to list saved filters: ...`; here the frames say it (`self_monitoring.test_errors_carry_frames` and `StoreErrors.test_messages`).
 - On SQLite and DuckDB the trace of a log list has no `logs.decode_rows` span: attributes go from the database to the answer as text, so there is no such step (`self_monitoring.ChildSpans.test_handlers`).
+- On DuckDB a log list has the spans `logs.count` and `logs.fetch`, as on SQLite, where Go has `logs.fetch_and_count`: counting next to the rows reads every column of every match.
 - Lists answer an empty page for a page number near 2^62, where Go's offset overflows and it answers 500.
 - A post-mortem created on PostgreSQL has a time rounded to microseconds, like the row, where Go answers the time before it was stored.
 

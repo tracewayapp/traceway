@@ -72,7 +72,7 @@ RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin traceway \
 WORKDIR /app
 USER traceway
 
-ENV STORAGE_TYPE=local STORAGE_PATH=/data/storage TRACEWAY_JAVA_OPTS="-Xmx512m -XX:+UseSerialGC"
+ENV STORAGE_TYPE=local STORAGE_PATH=/data/storage TRACEWAY_JAVA_OPTS="-Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC"
 
 EXPOSE 80 8082
 

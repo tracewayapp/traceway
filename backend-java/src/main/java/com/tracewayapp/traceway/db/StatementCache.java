@@ -6,9 +6,9 @@ import java.sql.SQLException;
 import java.util.LinkedHashMap;
 
 /**
- * The statements one SQLite connection compiled and nobody is using: compiling takes longer than running a small query, and
- * the driver keeps none. The PostgreSQL driver has its own cache. DuckDB must not have one: it plans with the statistics the
- * table has at that moment, and a plan used again after more rows arrived can leave them out.
+ * The statements one SQLite or DuckDB connection compiled and nobody is using: compiling takes longer than running a small
+ * query, and their drivers keep none. The PostgreSQL driver has its own cache. This needs DuckDB 2: version 1.5 runs a kept
+ * statement with the statistics the table had when it was planned, and leaves out rows that arrived since.
  */
 final class StatementCache implements AutoCloseable {
     private static final int LIMIT = 64;
@@ -31,9 +31,11 @@ final class StatementCache implements AutoCloseable {
         return statement != null ? statement : connection.prepareStatement(sql);
     }
 
-    /** Takes back a statement whose rows are closed. */
+    /**
+     * Takes back a statement whose rows are closed. Its values stay until the next user sets others: SQLite would compile the
+     * query again after they were cleared.
+     */
     void giveBack(String sql, PreparedStatement statement) throws SQLException {
-        statement.clearParameters();
         PreparedStatement surplus;
         synchronized (this) {
             if (closed) {

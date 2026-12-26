@@ -1,6 +1,9 @@
 package com.tracewayapp.traceway.json;
 
 import com.tracewayapp.traceway.util.FloatText;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Map;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.SerializableString;
@@ -31,6 +34,49 @@ public final class ComparedJson {
         } catch (JacksonException e) {
             throw new IllegalArgumentException(e.getOriginalMessage(), e);
         }
+    }
+
+    /** The same text for a map of strings, without the setup a mapper needs for each value: every stored row has such maps. */
+    public static String text(Map<String, String> fields) {
+        String[] names = fields.keySet().toArray(String[]::new);
+        Arrays.sort(names);
+        StringBuilder out = new StringBuilder(48 * names.length + 2);
+        char separator = '{';
+        for (String name : names) {
+            quote(out.append(separator), name);
+            String value = fields.get(name);
+            out.append(':');
+            if (value == null) {
+                out.append("null");
+            } else {
+                quote(out, value);
+            }
+            separator = ',';
+        }
+        return separator == '{' ? "{}" : out.append('}').toString();
+    }
+
+    private static void quote(StringBuilder out, String text) {
+        out.append('"');
+        int start = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= ' ' && c != '"' && c != '\\' && c != '<' && c != '>' && c != '&' && c != 0x2028 && c != 0x2029) {
+                continue;
+            }
+            out.append(text, start, i);
+            start = i + 1;
+            switch (c) {
+                case '"', '\\' -> out.append('\\').append(c);
+                case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                case '\b' -> out.append("\\b");
+                case '\f' -> out.append("\\f");
+                default -> out.append("\\u").append(HexFormat.of().toHexDigits(c));
+            }
+        }
+        out.append(text, start, text.length()).append('"');
     }
 
     private static final class DoubleSerializer extends ValueSerializer<Double> {

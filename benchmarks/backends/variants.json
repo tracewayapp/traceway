@@ -1,7 +1,11 @@
 {
-  "//": "Servers that are an image with other settings. java_opts replaces the JVM options of the image (-Xmx512m -XX:+UseSerialGC); jre is a JDK in the folder jvm/, which is not in the repository.",
+  "//": "Servers that are an image with other settings. java_opts replaces the JVM options of the image, which are -Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC since d9284cc14 and were -Xmx512m -XX:+UseSerialGC before; jre is a JDK in the folder jvm/, which is not in the repository.",
+  "java-fixed-heap": {"image": "java", "java_opts": "-Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC"},
+  "java-serial": {"image": "java", "java_opts": "-Xmx512m -XX:NewRatio=1 -XX:+UseSerialGC"},
+  "java-heap-1g": {"image": "java", "java_opts": "-Xmx1g -XX:NewRatio=1 -XX:+UseParallelGC"},
+  "java-heap-2g": {"image": "java", "java_opts": "-Xmx2g -XX:NewRatio=1 -XX:+UseParallelGC"},
   "java-tuned": {"image": "java-tuned", "java_opts": "-Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC"},
-  "java-tuned-code-only": {"image": "java-tuned"},
+  "java-tuned-code-only": {"image": "java-tuned", "java_opts": "-Xmx512m -XX:+UseSerialGC"},
   "java-tuned-heap-grows": {"image": "java-tuned", "java_opts": "-Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC"},
   "java-tuned-heap-256": {"image": "java-tuned", "java_opts": "-Xms256m -Xmx256m -XX:NewRatio=1 -XX:+UseParallelGC"},
   "half-young-serial": {"image": "java-tuned", "java_opts": "-Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseSerialGC"},

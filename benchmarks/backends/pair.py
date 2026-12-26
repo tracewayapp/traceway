@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compares variants with the first one, two at a time on half of the machine each, so both have the same disturbances.
 
-    ./pair.py --storage duckdb --phases "ingest logs, 4096" --servers java-tuned,java-tuned-serial --out results/today.jsonl
+    ./pair.py --storage duckdb --phases "ingest logs, 4096" --servers java,java-serial --out results/today.jsonl
 
 Sides are swapped every round. A variant's gain is the median of its ratio to the first one over the rounds."""
 import argparse

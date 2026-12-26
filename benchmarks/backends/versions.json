@@ -9,5 +9,5 @@
   {"id": "java-threads", "language": "Java", "commit": "67f4d08d4", "date": "2026-12-25", "title": "16 more carrier threads", "change": "Database calls in native code no longer hold up every other request."},
   {"id": "java-queue", "language": "Java", "commit": "0c46b0f48", "date": "2026-12-25", "title": "SQLite uploads wait in line", "change": "Uploads take turns at SQLite's one writer instead of retrying in no order."},
   {"id": "java-current", "language": "Java", "commit": "3ca7850e3", "date": "2026-12-25", "title": "As in pull request #600", "change": "Has the features main and the Rust branch had by then; requests to ClickHouse need no thread of the system (6ebcec526)."},
-  {"id": "java-tuned", "language": "Java", "commit": "e8697fc95", "patch": "java-tuned.patch", "date": "2026-12-25", "title": "Tuned prototype", "change": "The patch (9 files) plus -Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC. A prototype: not in backend-java, unit tests only."}
+  {"id": "java-tuned", "language": "Java", "commit": "e8697fc95", "patch": "java-tuned.patch", "date": "2026-12-25", "title": "Tuned prototype", "change": "The patch (9 files) plus -Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC. d9284cc14 brought it into backend-java, with a heap that grows; that commit itself is not measured yet."}
 ]

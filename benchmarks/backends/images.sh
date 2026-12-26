@@ -3,7 +3,7 @@
 #   ./images.sh NAME go|rust|java REF [STORAGES] [PATCH]
 # for example:
 #   ./images.sh go go main
-#   ./images.sh java-tuned java e8697fc95 "sqlite duckdb pgch" java-tuned.patch
+#   ./images.sh java-tuned java e8697fc95 "sqlite duckdb" java-tuned.patch
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 name=$1 language=$2 ref=$3 storages=${4:-sqlite duckdb pgch} patch=${5:-}

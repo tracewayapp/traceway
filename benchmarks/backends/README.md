@@ -14,31 +14,40 @@ Measures the three Traceway backends (`backend`, `backend-rust`, `backend-java`)
 | `summary.py` | All results as one JSON document, with the commit of each server (`versions.json`) and what was tried (`experiments.json`) |
 | `profile.py` | What a Java server's CPU time goes to, with async-profiler |
 | `queries/` | Single queries outside the server: the endpoint list on ClickHouse, the log list on DuckDB |
-| `java-tuned.patch` | The Java server called `java-tuned` in the results, against `e8697fc95`. A prototype to see what is possible, not part of `backend-java` |
+| `java-tuned.patch` | The prototype called `java-tuned` in the results, against `e8697fc95`. `d9284cc14` brought it into `backend-java`, with cleaner code and a heap that grows |
 
 ## Running it
 
-It needs Linux with cgroup v2, Docker, Go, Python 3 and eight CPUs.
+It needs Linux with cgroup v2, Docker, Go, Python 3, eight CPUs, 16 GB of memory and 30 GB of disk. A rented machine should have dedicated CPUs, and nothing else running on it.
 
 ```sh
 (cd loadgen && go build -o loadgen .)
-./images.sh go go main
-./images.sh rust rust rewrite/rust
-./images.sh java java rewrite/java
-./images.sh java-tuned java e8697fc95 "sqlite duckdb pgch" java-tuned.patch
+./images.sh go go origin/main
+./images.sh rust rust origin/rewrite/rust
+./images.sh java java origin/rewrite/java
+./images.sh java-before java d9284cc14~1
 
-./run.py --servers go,rust,java --storages sqlite --env SQLITE_CACHE_SIZE_MB=32 --out results/today.jsonl
-./run.py --servers go,rust,java --storages duckdb --mem 2g --env DUCKDB_MEMORY_LIMIT=1GB --out results/today.jsonl
-./run.py --servers go,rust,java --storages pgch --out results/today.jsonl
+./run.py --servers go,rust,java,java-before --storages sqlite --env SQLITE_CACHE_SIZE_MB=32 --out results/today.jsonl
+./run.py --servers go,rust,java,java-before --storages duckdb --mem 2g --env DUCKDB_MEMORY_LIMIT=1GB --out results/today.jsonl
+./run.py --servers go,rust,java,java-before --storages pgch --out results/today.jsonl
 ./report.py results/today.jsonl
 ```
 
+`java-before` is the server without the tuning. `java-fixed-heap`, `java-serial`, `java-heap-1g` and `java-heap-2g` are `java` with other JVM options and need no image. The prototype of the results so far is `./images.sh java-tuned java e8697fc95 "sqlite duckdb pgch" java-tuned.patch`.
+
 A round takes about two and a half minutes per server and storage. A run that was stopped continues where it was when it is started again with the same `--out`.
+
+Servers of another size are a matter of `--cpus` and `--mem`. Java uses more memory only with a larger heap, and with one CPU its compiler and garbage collector share it with the requests:
+
+```sh
+./run.py --servers go,rust,java,java-heap-1g,java-serial --storages sqlite --cpus 1 --mem 2g --env SQLITE_CACHE_SIZE_MB=32 --out results/1-cpu-2g.jsonl
+./run.py --servers go,rust,java,java-heap-2g --storages sqlite --cpus 1 --mem 4g --env SQLITE_CACHE_SIZE_MB=32 --out results/1-cpu-4g.jsonl
+```
 
 JVM options are compared in pairs, since they change less than two runs differ:
 
 ```sh
-./pair.py --storage duckdb --phases "ingest logs, 4096" --servers java-tuned-code-only,parallel-gc,young-320
+./pair.py --storage duckdb --phases "ingest logs, 4096" --servers java,java-fixed-heap,java-serial
 ```
 
 Another JDK goes into `jvm/<name>`, async-profiler into `jvm/async-profiler`.
@@ -94,3 +103,4 @@ Before them comes a steady load of 60 requests a second (30 in runs before 25 De
 | `2026-12-25-sqlite-heap` | Java with five heap settings | Uploads only |
 | `2026-12-25-java-profiles.json` | Java | Shares of the CPU time in seven profiles by `profile.py` |
 | `2026-12-25-jvm-pairs` | Java drafts and JVM settings | `pair.py`. The drafts are steps on the way to `java-tuned.patch`: 1 has the statement, log list and upload changes, 2 is the finished code on the image's JVM options |
+| `2026-12-26-sqlite-one-session` | Go, Rust (`rust2`), Java before the tuning, the tuned prototype | All four in one session. 44 of 108 measurements were disturbed. The prototype, whose heap has 512 MB from the start, took half as many small uploads as Java before it and answered 388 requests of the steady load with 503; Go did so with 114 |

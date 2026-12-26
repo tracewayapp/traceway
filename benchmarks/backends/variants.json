@@ -1,0 +1,18 @@
+{
+  "//": "Servers that are an image with other settings. java_opts replaces the JVM options of the image (-Xmx512m -XX:+UseSerialGC); jre is a JDK in the folder jvm/, which is not in the repository.",
+  "java-tuned": {"image": "java-tuned", "java_opts": "-Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC"},
+  "java-tuned-code-only": {"image": "java-tuned"},
+  "java-tuned-heap-grows": {"image": "java-tuned", "java_opts": "-Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC"},
+  "java-tuned-heap-256": {"image": "java-tuned", "java_opts": "-Xms256m -Xmx256m -XX:NewRatio=1 -XX:+UseParallelGC"},
+  "half-young-serial": {"image": "java-tuned", "java_opts": "-Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseSerialGC"},
+  "half-young-compact-headers": {"image": "java-tuned", "java_opts": "-Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseSerialGC -XX:+UseCompactObjectHeaders"},
+  "half-young-jdk27": {"image": "java-tuned", "jre": "temurin-27", "java_opts": "-Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseSerialGC"},
+  "half-young-graalvm": {"image": "java-tuned", "jre": "graalvm-25", "java_opts": "-Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC"},
+  "compact-headers": {"image": "java-tuned", "java_opts": "-Xmx512m -XX:+UseSerialGC -XX:+UseCompactObjectHeaders"},
+  "parallel-gc": {"image": "java-tuned", "java_opts": "-Xmx512m -XX:+UseParallelGC"},
+  "young-320": {"image": "java-tuned", "java_opts": "-Xms512m -Xmx512m -Xmn320m -XX:+UseSerialGC"},
+  "fewer-carriers": {"image": "java-tuned", "java_opts": "-Xmx512m -XX:+UseSerialGC -Djdk.virtualThreadScheduler.parallelism=4 -Djdk.virtualThreadScheduler.maxPoolSize=34"},
+  "jdk27": {"image": "java-tuned", "jre": "temurin-27", "java_opts": "-Xmx512m -XX:+UseSerialGC"},
+  "jdk27-g1": {"image": "java-tuned", "jre": "temurin-27", "java_opts": "-Xmx512m -XX:+UseG1GC"},
+  "jdk27-parallel": {"image": "java-tuned", "jre": "temurin-27", "java_opts": "-Xmx512m -XX:+UseParallelGC"}
+}

@@ -1,0 +1,13 @@
+[
+  {"id": "go", "language": "Go", "commit": "9cad39f52", "date": "2026-12-25", "title": "Go backend", "change": "The Go code did not change between 24 December and this commit, so all Go rows are the same server."},
+  {"id": "rust-first", "language": "Rust", "commit": "4a6680078", "date": "2026-12-23", "title": "First measured version", "change": "Already had DuckDB's appender for metrics, separate read connections and freed memory going back to the system."},
+  {"id": "rust-prepared", "language": "Rust", "commit": "3ca7850e3", "date": "2026-12-25", "title": "Prepared statements", "change": "ab37d6afd prepares PostgreSQL statements a session runs again; 416c09829 keeps the access checks parsed on SQLite. Built from the Java branch, which had both merged."},
+  {"id": "rust-side-by-side", "language": "Rust", "commit": "eb1926691", "date": "2026-12-25", "title": "Faster chart, parallel DuckDB uploads", "change": "Chart queries convert each time once and drop a constant label; DuckDB stores plain metrics and spans through several connections."},
+  {"id": "java-first", "language": "Java", "commit": "d341c501d", "date": "2026-12-24", "title": "First complete port", "change": "Jetty, JDBI and a copy of Go's JSON rules, without a framework."},
+  {"id": "java-idiomatic", "language": "Java", "commit": "469031279", "date": "2026-12-24", "title": "Idiomatic Java", "change": "Dagger, plain Jackson, hand-mapped rows, SQLite statements kept, log attributes passed through (1e98965f3)."},
+  {"id": "java-spring", "language": "Java", "commit": "9cad39f52", "date": "2026-12-25", "title": "Spring Boot", "change": "Controllers, services, repositories and DTOs on Spring Boot, JdbcClient and virtual threads."},
+  {"id": "java-threads", "language": "Java", "commit": "67f4d08d4", "date": "2026-12-25", "title": "16 more carrier threads", "change": "Database calls in native code no longer hold up every other request."},
+  {"id": "java-queue", "language": "Java", "commit": "0c46b0f48", "date": "2026-12-25", "title": "SQLite uploads wait in line", "change": "Uploads take turns at SQLite's one writer instead of retrying in no order."},
+  {"id": "java-current", "language": "Java", "commit": "3ca7850e3", "date": "2026-12-25", "title": "Java in PR #600", "change": "Has the features main and the Rust branch had by then; requests to ClickHouse need no thread of the system (6ebcec526)."},
+  {"id": "java-tuned", "language": "Java", "commit": "e8697fc95", "patch": "java-tuned.patch", "date": "2026-12-25", "title": "Tuned Java", "change": "The patch (9 files) plus -Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC. A prototype: not in backend-java, unit tests only."}
+]

@@ -1,0 +1,336 @@
+diff --git a/backend-java/pom.xml b/backend-java/pom.xml
+index e5ee99386..1a39b082e 100644
+--- a/backend-java/pom.xml
++++ b/backend-java/pom.xml
+@@ -76,7 +76,7 @@
+     <dependency>
+       <groupId>org.duckdb</groupId>
+       <artifactId>duckdb_jdbc</artifactId>
+-      <version>1.5.4.0</version>
++      <version>2.0.1.0</version>
+     </dependency>
+     <dependency>
+       <groupId>org.postgresql</groupId>
+diff --git a/backend-java/src/main/java/com/tracewayapp/traceway/db/ClickHouse.java b/backend-java/src/main/java/com/tracewayapp/traceway/db/ClickHouse.java
+index 26f786a65..a9fad6873 100644
+--- a/backend-java/src/main/java/com/tracewayapp/traceway/db/ClickHouse.java
++++ b/backend-java/src/main/java/com/tracewayapp/traceway/db/ClickHouse.java
+@@ -70,10 +70,11 @@ public final class ClickHouse {
+ 
+     /**
+      * A read may change its other settings (2) and is stopped when the connection closes, so a request that hits its deadline
+-     * or whose thread is interrupted does not leave a scan behind.
++     * or whose thread is interrupted does not leave a scan behind. Percentiles of one column are read in one pass.
+      */
+     private static final Map<String, String> READ_SETTINGS =
+-            Map.of("readonly", "2", "cancel_http_readonly_queries_on_client_close", "1");
++            Map.of("readonly", "2", "cancel_http_readonly_queries_on_client_close", "1",
++                    "optimize_syntax_fuse_functions", "1");
+ 
+     private final HttpClient client;
+     private final int maxRequests;
+diff --git a/backend-java/src/main/java/com/tracewayapp/traceway/db/InstrumentedDataSource.java b/backend-java/src/main/java/com/tracewayapp/traceway/db/InstrumentedDataSource.java
+index 7ac7446f4..220d3d4e2 100644
+--- a/backend-java/src/main/java/com/tracewayapp/traceway/db/InstrumentedDataSource.java
++++ b/backend-java/src/main/java/com/tracewayapp/traceway/db/InstrumentedDataSource.java
+@@ -44,7 +44,7 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
+         super(pool);
+         this.pool = pool;
+         this.dialect = dialect;
+-        this.statements = dialect == Dialect.SQLITE ? new ConcurrentHashMap<>() : null;
++        this.statements = dialect == Dialect.SQLITE || dialect == Dialect.DUCKDB ? new ConcurrentHashMap<>() : null;
+         this.target = new StatementSpans.Target(switch (dialect) {
+             case SQLITE -> "sqlite";
+             case POSTGRES -> "postgresql";
+@@ -142,7 +142,7 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
+         ConnectionHandler(Connection connection) throws SQLException {
+             this.connection = connection;
+             this.cache = statements == null ? null
+-                    : statements.computeIfAbsent(connection.unwrap(SQLiteConnection.class), StatementCache::new);
++                    : statements.computeIfAbsent((Connection) (dialect == Dialect.SQLITE ? connection.unwrap(SQLiteConnection.class) : connection.unwrap(org.duckdb.DuckDBConnection.class)), StatementCache::new);
+         }
+ 
+         @Override
+diff --git a/backend-java/src/main/java/com/tracewayapp/traceway/db/StatementCache.java b/backend-java/src/main/java/com/tracewayapp/traceway/db/StatementCache.java
+index fd0708e16..5f6156aaf 100644
+--- a/backend-java/src/main/java/com/tracewayapp/traceway/db/StatementCache.java
++++ b/backend-java/src/main/java/com/tracewayapp/traceway/db/StatementCache.java
+@@ -33,7 +33,6 @@ final class StatementCache implements AutoCloseable {
+ 
+     /** Takes back a statement whose rows are closed. */
+     void giveBack(String sql, PreparedStatement statement) throws SQLException {
+-        statement.clearParameters();
+         PreparedStatement surplus;
+         synchronized (this) {
+             if (closed) {
+diff --git a/backend-java/src/main/java/com/tracewayapp/traceway/json/ComparedJson.java b/backend-java/src/main/java/com/tracewayapp/traceway/json/ComparedJson.java
+index 6a42cdbb5..563265a4e 100644
+--- a/backend-java/src/main/java/com/tracewayapp/traceway/json/ComparedJson.java
++++ b/backend-java/src/main/java/com/tracewayapp/traceway/json/ComparedJson.java
+@@ -1,5 +1,8 @@
+ package com.tracewayapp.traceway.json;
+ 
++import java.util.Arrays;
++import java.util.HexFormat;
++import java.util.Map;
+ import com.tracewayapp.traceway.util.FloatText;
+ import tools.jackson.core.JacksonException;
+ import tools.jackson.core.JsonGenerator;
+@@ -33,6 +36,49 @@ public final class ComparedJson {
+         }
+     }
+ 
++    /** The same text for a map of strings, written without the setup of a mapper: an upload has one for every row. */
++    public static String text(Map<String, String> fields) {
++        String[] names = fields.keySet().toArray(String[]::new);
++        Arrays.sort(names);
++        StringBuilder out = new StringBuilder(48 * names.length + 2);
++        char separator = '{';
++        for (String name : names) {
++            quote(out.append(separator), name);
++            String value = fields.get(name);
++            out.append(':');
++            if (value == null) {
++                out.append("null");
++            } else {
++                quote(out, value);
++            }
++            separator = ',';
++        }
++        return separator == '{' ? "{}" : out.append('}').toString();
++    }
++
++    private static void quote(StringBuilder out, String text) {
++        out.append('"');
++        int start = 0;
++        for (int i = 0; i < text.length(); i++) {
++            char c = text.charAt(i);
++            if (c >= ' ' && c != '"' && c != '\\' && c != '<' && c != '>' && c != '&' && c != 0x2028 && c != 0x2029) {
++                continue;
++            }
++            out.append(text, start, i);
++            start = i + 1;
++            switch (c) {
++                case '"', '\\' -> out.append('\\').append(c);
++                case '\n' -> out.append("\\n");
++                case '\r' -> out.append("\\r");
++                case '\t' -> out.append("\\t");
++                case '\b' -> out.append("\\b");
++                case '\f' -> out.append("\\f");
++                default -> out.append("\\u").append(HexFormat.of().toHexDigits(c));
++            }
++        }
++        out.append(text, start, text.length()).append('"');
++    }
++
+     private static final class DoubleSerializer extends ValueSerializer<Double> {
+         @Override
+         public void serialize(Double value, JsonGenerator out, SerializationContext serializers) {
+diff --git a/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/clickhouse/ClickHouseEndpointReads.java b/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/clickhouse/ClickHouseEndpointReads.java
+index ffefe0708..1bb360c0b 100644
+--- a/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/clickhouse/ClickHouseEndpointReads.java
++++ b/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/clickhouse/ClickHouseEndpointReads.java
+@@ -40,19 +40,25 @@ public class ClickHouseEndpointReads implements EndpointReads {
+     private static final InsertStatement SLOW_ENDPOINT =
+             InsertStatement.of("slow_endpoints", "project_id, endpoint, offset_ms, reason", null);
+ 
+-    private static final String CLIENT_ERROR_SCORE = "if(endpoint != 'UNMATCHED' AND total > 10,"
+-            + " multiIf(client_errors / total > 0.50, 0.75, client_errors / total > 0.25, 0.50, 0.0), 0.0)";
+-    /** Durations say nothing about a stream, so its score counts server errors where the others count bad requests. */
+-    private static final String STREAM_IMPACT =
+-            "greatest(" + rateScore("server_errors") + ", " + CLIENT_ERROR_SCORE + ", " + volumeScore("server_errors") + ")";
+-    /** The score of {@link Impact#score}, in SQL so a page can be cut there. */
+-    private static final String IMPACT = "greatest(if(total > 0, 1.0 - ((satisfied + tolerating * 0.5) / total), 0.0), "
+-            + rateScore("bad") + ", multiIf(" + slower(8) + ", 0.75, " + slower(6) + ", 0.50, " + slower(3) + ", 0.25, 0.0), "
+-            + CLIENT_ERROR_SCORE + ", " + volumeScore("bad") + ")";
++    /**
++     * The score of {@link Impact}, in SQL so a page can be cut there. ClickHouse takes longer to analyze it than to read an hour of
++     * requests, so only a list in its order has it. Durations say nothing about a stream, which counts server errors where the
++     * others count bad requests.
++     */
++    private static final String IMPACT = """
++            , if(is_stream = 1, server_errors, bad) AS failed, failed / total AS rate, client_errors / total AS client_rate,
++            p99_duration - offset_ms * 1e6 AS slowness, greatest(
++                if(is_stream = 1, 0, 1 - (satisfied + tolerating * 0.5) / total),
++                multiIf(rate > 0.33, 0.75, rate > 0.2, 0.5, rate > 0.1, 0.25, 0),
++                if(is_stream = 1, 0, multiIf(slowness > 8e9, 0.75, slowness > 6e9, 0.5, slowness > 3e9, 0.25, 0)),
++                if(endpoint != 'UNMATCHED' AND total > 10, multiIf(client_rate > 0.5, 0.75, client_rate > 0.25, 0.5, 0), 0),
++                multiIf((rate > 0.1 AND failed >= 500) OR (rate > 0.05 AND failed >= 2000) OR (rate > 0.01 AND failed >= 10000), 0.75,
++                    (rate > 0.1 AND failed >= 50) OR (rate > 0.05 AND failed >= 500) OR (rate > 0.01 AND failed >= 2000), 0.5,
++                    (rate > 0.05 AND failed >= 50) OR (rate > 0.01 AND failed >= 500), 0.25, 0)) AS impact""";
+ 
+     /** Requests are satisfied within 750 ms and tolerated within 1.5 s, both moved by the endpoint's slow threshold. */
+-    private static final String GROUPS = "SELECT *, if(is_stream = 1, " + STREAM_IMPACT + ", " + IMPACT + """
+-            ) AS impact, total AS count FROM (
++    private static final String GROUPS = """
++            , total AS count FROM (
+                 SELECT endpoint, offset_ms, is_stream, count() AS total,
+                     quantile(0.5)(duration) AS p50_duration, quantile(0.95)(duration) AS p95_duration,
+                     quantile(0.99)(duration) AS p99_duration, avg(duration) AS avg_duration, max(recorded_at) AS last_seen,
+@@ -80,24 +86,8 @@ public class ClickHouseEndpointReads implements EndpointReads {
+         this.clickHouseSuggestions = clickHouseSuggestions;
+     }
+ 
+-    private static String rateScore(String errors) {
+-        return "multiIf(" + errors + " / total > 0.33, 0.75, " + errors + " / total > 0.20, 0.50, "
+-                + errors + " / total > 0.10, 0.25, 0.0)";
+-    }
+-
+-    private static String volumeScore(String errors) {
+-        return "multiIf(" + volume(errors, "0.10", 500, "0.75") + volume(errors, "0.10", 50, "0.50")
+-                + volume(errors, "0.05", 2000, "0.75") + volume(errors, "0.05", 500, "0.50") + volume(errors, "0.05", 50, "0.25")
+-                + volume(errors, "0.01", 10000, "0.75") + volume(errors, "0.01", 2000, "0.50") + volume(errors, "0.01", 500, "0.25")
+-                + "0.0)";
+-    }
+-
+-    private static String volume(String errors, String rate, int count, String score) {
+-        return errors + " / total > " + rate + " AND " + errors + " >= " + count + ", " + score + ", ";
+-    }
+-
+-    private static String slower(int seconds) {
+-        return "toFloat64(p99_duration) - toFloat64(offset_ms) * 1000000 > " + seconds + "000000000";
++    private static Sql groups(String order, Window window) {
++        return Sql.of("SELECT *" + (order.equals("impact") ? IMPACT : "") + GROUPS, window.projectId(), window.from(), window.to());
+     }
+ 
+     private static EndpointStats stats(ResultRows row) {
+@@ -105,18 +95,18 @@ public class ClickHouseEndpointReads implements EndpointReads {
+         long total = row.number("total");
+         long clientErrors = row.number("client_errors");
+         Instant lastSeen = row.time("last_seen");
+-        double impact = row.decimal("impact");
+         boolean hasRoot = row.flag("has_root");
+         boolean hasNonRoot = row.flag("has_non_root");
+         if (row.flag("is_stream")) {
+-            return new EndpointStats(endpoint, total, 0, 0, 0, 0, lastSeen, impact,
++            return new EndpointStats(endpoint, total, 0, 0, 0, 0, lastSeen,
++                    Impact.streamScore(endpoint, total, row.number("server_errors"), clientErrors),
+                     Impact.streamReason(endpoint, total, row.number("server_errors"), clientErrors), true, hasRoot, hasNonRoot);
+         }
+         double p99 = row.decimal("p99_duration");
+-        String reason = Impact.reason(new Impact.Input(endpoint, total, row.number("satisfied"), row.number("tolerating"),
+-                row.number("bad"), clientErrors, p99, row.number("offset_ms")));
++        Impact.Input input = new Impact.Input(endpoint, total, row.number("satisfied"), row.number("tolerating"),
++                row.number("bad"), clientErrors, p99, row.number("offset_ms"));
+         return new EndpointStats(endpoint, total, row.number("p50_duration"), row.number("p95_duration"), (long) p99,
+-                row.number("avg_duration"), lastSeen, impact, reason, false, hasRoot, hasNonRoot);
++                row.number("avg_duration"), lastSeen, Impact.score(input), Impact.reason(input), false, hasRoot, hasNonRoot);
+     }
+ 
+     private static Endpoint endpoint(ResultRows row, boolean isRoot) {
+@@ -178,15 +168,16 @@ public class ClickHouseEndpointReads implements EndpointReads {
+     public Page<EndpointStats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
+         long total = clickHouseSql.number(select("uniq(endpoint)",
+                 Sql.within(window).add(ClickHouseConditions.named(filter, "", "endpoint"))));
+-        return new Page<>(clickHouseSql.list(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
++        String column = order.column(GROUPS_SORTABLE, "impact");
++        return new Page<>(clickHouseSql.list(groups(column, window)
+                 .add(ClickHouseConditions.named(filter, "e.", "endpoint"))
+-                .add(") GROUP BY endpoint, offset_ms, is_stream) ORDER BY " + order.column(GROUPS_SORTABLE, "impact") + " "
++                .add(") GROUP BY endpoint, offset_ms, is_stream) ORDER BY " + column + " "
+                         + order.keyword() + " LIMIT ? OFFSET ?", page.size(), page.offset()), ClickHouseEndpointReads::stats), total);
+     }
+ 
+     @Override
+     public List<EndpointStats> worst(Window window, int limit) {
+-        return clickHouseSql.list(Sql.of(GROUPS, window.projectId(), window.from(), window.to())
++        return clickHouseSql.list(groups("impact", window)
+                 .add(" AND e.is_stream = 0) GROUP BY endpoint, offset_ms, is_stream) ORDER BY impact DESC LIMIT ?", limit), row -> {
+                     EndpointStats s = stats(row);
+                     // The dashboard's list does not say which spans are roots.
+diff --git a/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/DuckDbAppender.java b/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/DuckDbAppender.java
+index 949553ce7..aa1f018a5 100644
+--- a/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/DuckDbAppender.java
++++ b/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/DuckDbAppender.java
+@@ -55,19 +55,23 @@ class DuckDbAppender implements RowWriter {
+         List<Connections.DuckDb.Column> columns = database.columns(table.table());
+         int[] sources = columns.stream().mapToInt(column -> table.columnNames().indexOf(column.name())).toArray();
+         List<T> dropped = new ArrayList<>();
+-        try (DuckDBConnection connection = database.connect();
+-                DuckDBAppender appender = connection.createAppender(DuckDBConnection.DEFAULT_SCHEMA, table.table())) {
+-            for (T row : rows) {
+-                Object[] cells;
+-                try {
+-                    cells = cells(columns, sources, table.values().apply(row));
+-                } catch (RuntimeException e) {
+-                    DroppedRows.report(table.table(), e);
+-                    dropped.add(row);
+-                    continue;
++        try (DuckDBConnection connection = database.connect()) {
++            // The Appender hands over 2,048 rows at a time, which would each be a transaction.
++            connection.setAutoCommit(false);
++            try (DuckDBAppender appender = connection.createAppender(DuckDBConnection.DEFAULT_SCHEMA, table.table())) {
++                for (T row : rows) {
++                    Object[] cells;
++                    try {
++                        cells = cells(columns, sources, table.values().apply(row));
++                    } catch (RuntimeException e) {
++                        DroppedRows.report(table.table(), e);
++                        dropped.add(row);
++                        continue;
++                    }
++                    append(appender, columns, sources, cells);
+                 }
+-                append(appender, columns, sources, cells);
+             }
++            connection.commit();
+         }
+         return dropped;
+     }
+diff --git a/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/DuckDbDialect.java b/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/DuckDbDialect.java
+index 8b0e55480..a83c4811d 100644
+--- a/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/DuckDbDialect.java
++++ b/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/DuckDbDialect.java
+@@ -162,6 +162,11 @@ final class DuckDbDialect extends EmbeddedDialect {
+     @Override
+     public <T> Page<T> page(String spans, String columns, Sql counted, Sql source, String order, Page.Request page,
+             Sql.Mapper<T> mapper) {
++        if (counted == source) {
++            long count = EmbeddedDialect.step(spans, "count", () -> sql.number(Sql.of("SELECT COUNT(*)").add(counted)));
++            return new Page<>(count == 0 ? List.of() : EmbeddedDialect.step(spans, "fetch", () -> sql.list(Sql.of("SELECT " + columns)
++                    .add(source).add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page.offset()), mapper)), count);
++        }
+         long[] total = {0};
+         List<T> rows = EmbeddedDialect.step(spans, "fetch_and_count", () -> sql.list(Sql.of("SELECT " + columns
+                 + ", COUNT(*) OVER () AS total").add(source).add(" ORDER BY " + order + " LIMIT ? OFFSET ?", page.size(), page
+diff --git a/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/EmbeddedLogRecordRepository.java b/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/EmbeddedLogRecordRepository.java
+index 40fd80b08..00948e267 100644
+--- a/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/EmbeddedLogRecordRepository.java
++++ b/backend-java/src/main/java/com/tracewayapp/traceway/repositories/telemetry/embedded/EmbeddedLogRecordRepository.java
+@@ -4,20 +4,25 @@ import com.tracewayapp.traceway.config.EmbeddedStorage;
+ import com.tracewayapp.traceway.models.telemetry.LogRecord;
+ import com.tracewayapp.traceway.repositories.telemetry.AttributeText;
+ import com.tracewayapp.traceway.repositories.telemetry.LogRecordRepository;
++import java.util.IdentityHashMap;
+ import java.util.List;
++import java.util.Map;
+ import org.springframework.stereotype.Repository;
+ 
+ @Repository
+ @EmbeddedStorage
+ class EmbeddedLogRecordRepository implements LogRecordRepository {
+-    private static final TableRows<LogRecord> LOG_RECORDS = new TableRows<>("log_records", """
++    /** Records of one upload share the attributes of their resource and scope, which are written once. */
++    private static TableRows<LogRecord> rows(Map<Map<String, String>, String> shared) {
++        return new TableRows<>("log_records", """
+             id, project_id, timestamp, trace_id, span_id, trace_flags, severity_text, severity_number, service_name, body, \
+             resource_schema_url, resource_attributes, scope_schema_url, scope_name, scope_version, scope_attributes, \
+             log_attributes""", r -> new Object[] {
+                 r.id(), r.projectId(), r.timestamp(), r.traceId(), r.spanId(), r.traceFlags(), r.severityText(),
+                 r.severityNumber(), r.serviceName(), r.body(), r.resourceSchemaUrl(),
+-                AttributeText.json(r.resourceAttributes()), r.scopeSchemaUrl(), r.scopeName(), r.scopeVersion(),
+-                AttributeText.json(r.scopeAttributes()), AttributeText.json(r.logAttributes())});
++                shared.computeIfAbsent(r.resourceAttributes(), AttributeText::json), r.scopeSchemaUrl(), r.scopeName(), r.scopeVersion(),
++                shared.computeIfAbsent(r.scopeAttributes(), AttributeText::json), AttributeText.json(r.logAttributes())});
++    }
+ 
+     private final RowWriter writer;
+ 
+@@ -27,6 +32,6 @@ class EmbeddedLogRecordRepository implements LogRecordRepository {
+ 
+     @Override
+     public void insert(List<LogRecord> records) {
+-        writer.write(LOG_RECORDS, records);
++        writer.write(rows(new IdentityHashMap<>()), records);
+     }
+ }

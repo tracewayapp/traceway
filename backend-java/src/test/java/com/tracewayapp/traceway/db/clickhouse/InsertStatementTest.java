@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
 import com.tracewayapp.traceway.db.clickhouse.Partition.TooManyPartitionsException;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -35,6 +36,14 @@ class InsertStatementTest {
         assertDoesNotThrow(() -> encode(partition, times), "more rows of a partition never count again");
         times.add((monthly ? FIRST.plusMonths(Partition.MAX_PER_INSERT) : FIRST.plusDays(Partition.MAX_PER_INSERT)).toInstant());
         assertThrows(TooManyPartitionsException.class, () -> encode(partition, times));
+    }
+
+    @Test
+    void aBlockNamesItsColumnsAndTheirTypes() {
+        byte[] block = InsertStatement.of("t", "name, count", null).encode(
+                Map.of("name", ColumnType.of("String"), "count", ColumnType.of("SimpleAggregateFunction(sum, UInt8)")),
+                List.of("a", "bc"), text -> new Object[] {text, text.length()});
+        assertEquals("\2\2" + "\4name\6String\1a\2bc" + "\5count\5UInt8\1\2", new String(block, StandardCharsets.US_ASCII));
     }
 
     @Test

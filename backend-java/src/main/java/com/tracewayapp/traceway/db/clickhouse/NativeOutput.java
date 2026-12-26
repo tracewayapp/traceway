@@ -2,8 +2,8 @@ package com.tracewayapp.traceway.db.clickhouse;
 
 import java.util.Arrays;
 
-/** Collects an insert's rows in the RowBinary format. */
-final class RowBinaryOutput {
+/** Collects an insert's rows in the Native format. */
+final class NativeOutput {
     private byte[] buffer = new byte[4 << 10];
     private int size;
 
@@ -34,6 +34,11 @@ final class RowBinaryOutput {
         reserve(value.length);
         System.arraycopy(value, 0, buffer, size, value.length);
         size += value.length;
+    }
+
+    void text(byte[] value) {
+        length(value.length);
+        bytes(value);
     }
 
     int size() {

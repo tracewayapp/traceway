@@ -2,20 +2,26 @@ package com.tracewayapp.traceway.db.clickhouse;
 
 import java.io.IOException;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
- * A ClickHouse column type and how its values look in the RowBinary format.
+ * A ClickHouse column type: how its values are read from the RowBinary format, one after another, and written in the Native
+ * format, a whole column at a time.
  *
  * <p>In Java a value is a {@code Long} ({@code BigInteger} above {@code Long.MAX_VALUE}), {@code Double}, {@code byte[]} for a
  * string, {@code UUID}, {@code Instant}, {@code List} for an array or a tuple, or a {@code Map} with text keys and values in
@@ -27,9 +33,23 @@ public abstract class ColumnType {
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
     private static final long[] TICK_NANOS = {NANOS_PER_SECOND, 100_000_000, 10_000_000, 1_000_000, 100_000, 10_000, 1_000, 100, 10, 1};
 
+    private final String name;
+
+    ColumnType(String name) {
+        this.name = name;
+    }
+
+    /** As ClickHouse writes it, such as {@code Map(String, UInt8)}. */
+    final String name() {
+        return name;
+    }
+
     abstract Object read(RowBinaryInput in) throws IOException;
 
-    abstract void write(RowBinaryOutput out, Object value);
+    /** Writes what goes before {@link #write}, and before all other values of the column when this type is nested in another. */
+    void writePrefix(NativeOutput out) {}
+
+    abstract void write(NativeOutput out, Object[] values);
 
     static boolean isSupported(String name) {
         try {
@@ -54,33 +74,33 @@ public abstract class ColumnType {
         String base = open < 0 ? name : name.substring(0, open);
         List<String> args = open < 0 ? List.of() : arguments(name.substring(open + 1, name.length() - 1));
         return switch (base) {
-            case "String" -> new Text();
-            case "FixedString" -> new FixedText(Integer.parseInt(args.getFirst()));
-            case "LowCardinality" -> of(args.getFirst());
+            case "String" -> new Text(name);
+            case "FixedString" -> new FixedText(name, Integer.parseInt(args.getFirst()));
+            case "LowCardinality" -> args.getFirst().equals("String") ? new RepeatedText(name) : of(args.getFirst());
             case "SimpleAggregateFunction" -> of(args.getLast());
-            case "Nullable" -> new Nullable(of(args.getFirst()));
-            case "UInt8", "Bool" -> new Whole(1, false);
-            case "UInt16" -> new Whole(2, false);
-            case "UInt32" -> new Whole(4, false);
-            case "UInt64" -> new Whole(8, false);
-            case "Int8" -> new Whole(1, true);
-            case "Int16" -> new Whole(2, true);
-            case "Int32" -> new Whole(4, true);
-            case "Int64" -> new Whole(8, true);
-            case "Float32" -> new Single();
-            case "Float64" -> new Decimal();
-            case "UUID" -> new Id();
-            case "Date" -> new Day(new Whole(2, false));
-            case "Date32" -> new Day(new Whole(4, true));
-            case "DateTime" -> new Time();
-            case "DateTime64" -> new FineTime(TICK_NANOS[Integer.parseInt(args.getFirst())]);
+            case "Nullable" -> new Nullable(name, (Plain) of(args.getFirst()));
+            case "UInt8", "Bool" -> new Whole(name, 1, false);
+            case "UInt16" -> new Whole(name, 2, false);
+            case "UInt32" -> new Whole(name, 4, false);
+            case "UInt64" -> new Whole(name, 8, false);
+            case "Int8" -> new Whole(name, 1, true);
+            case "Int16" -> new Whole(name, 2, true);
+            case "Int32" -> new Whole(name, 4, true);
+            case "Int64" -> new Whole(name, 8, true);
+            case "Float32" -> new Single(name);
+            case "Float64" -> new Decimal(name);
+            case "UUID" -> new Id(name);
+            case "Date" -> new Day(name, new Whole(name, 2, false));
+            case "Date32" -> new Day(name, new Whole(name, 4, true));
+            case "DateTime" -> new Time(name);
+            case "DateTime64" -> new FineTime(name, TICK_NANOS[Integer.parseInt(args.getFirst())]);
             case "Array" -> switch (args.getFirst()) {
-                case "Int64" -> new Wholes();
-                case "Float64" -> new Decimals();
-                default -> new Items(of(args.getFirst()));
+                case "Int64" -> new Wholes(name);
+                case "Float64" -> new Decimals(name);
+                default -> new Items(name, of(args.getFirst()));
             };
-            case "Tuple" -> new Record(args.stream().map(ColumnType::elementType).map(ColumnType::of).toList());
-            case "Map" -> new Entries(of(args.getFirst()), of(args.getLast()));
+            case "Tuple" -> new Record(name, args.stream().map(ColumnType::elementType).map(ColumnType::of).toList());
+            case "Map" -> new Entries(name, of(args.getFirst()), of(args.getLast()));
             default -> throw new IllegalArgumentException("ClickHouse type " + name + " is not supported");
         };
     }
@@ -129,42 +149,123 @@ public abstract class ColumnType {
         return value instanceof byte[] bytes ? new String(bytes, StandardCharsets.UTF_8) : String.valueOf(value);
     }
 
-    private static final class Text extends ColumnType {
+    /** Writes where each list ends among the items of all of them. */
+    private static void writeEnds(NativeOutput out, IntStream sizes) {
+        long end = 0;
+        for (int size : sizes.toArray()) {
+            end += size;
+            out.littleEndian(end, 8);
+        }
+    }
+
+    /** A type whose values stand on their own. The empty one is all zeros. */
+    private abstract static class Plain extends ColumnType {
+        private final int size;
+
+        /** @param size the bytes of the empty value */
+        Plain(String name, int size) {
+            super(name);
+            this.size = size;
+        }
+
+        final int size() {
+            return size;
+        }
+
+        abstract void write(NativeOutput out, Object value);
+
+        @Override
+        final void write(NativeOutput out, Object[] values) {
+            for (Object value : values) {
+                write(out, value);
+            }
+        }
+    }
+
+    private static final class Text extends Plain {
+        Text(String name) {
+            super(name, 1);
+        }
+
         @Override
         Object read(RowBinaryInput in) throws IOException {
             return in.bytes(in.length());
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
-            byte[] bytes = utf8(value);
-            out.length(bytes.length);
-            out.bytes(bytes);
+        void write(NativeOutput out, Object value) {
+            out.text(utf8(value));
         }
     }
 
-    private static final class FixedText extends ColumnType {
-        private final int size;
+    /** A text of which a column holds few different ones: it is sent once, and each value as its place among them. */
+    private static final class RepeatedText extends ColumnType {
+        /** Of the format, as are the flags: the block brings its own texts, and has no others. */
+        private static final long VERSION = 1;
+        private static final long FLAGS = 1 << 9 | 1 << 10;
 
-        FixedText(int size) {
-            this.size = size;
+        RepeatedText(String name) {
+            super(name);
         }
 
         @Override
         Object read(RowBinaryInput in) throws IOException {
-            return in.bytes(size);
+            return in.bytes(in.length());
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
-            out.bytes(Arrays.copyOf(utf8(value), size));
+        void writePrefix(NativeOutput out) {
+            out.littleEndian(VERSION, 8);
+        }
+
+        @Override
+        void write(NativeOutput out, Object[] values) {
+            if (values.length == 0) {
+                return;
+            }
+            Map<ByteBuffer, Integer> places = new HashMap<>();
+            NativeOutput texts = new NativeOutput();
+            int[] place = new int[values.length];
+            for (int i = 0; i < values.length; i++) {
+                byte[] text = utf8(values[i]);
+                Integer known = places.putIfAbsent(ByteBuffer.wrap(text), places.size());
+                if (known == null) {
+                    texts.text(text);
+                }
+                place[i] = known == null ? places.size() - 1 : known;
+            }
+            int width = places.size() <= 1 << 8 ? 0 : places.size() <= 1 << 16 ? 1 : 2;
+            out.littleEndian(FLAGS | width, 8);
+            out.littleEndian(places.size(), 8);
+            out.bytes(texts.toByteArray());
+            out.littleEndian(values.length, 8);
+            for (int each : place) {
+                out.littleEndian(each, 1 << width);
+            }
+        }
+    }
+
+    private static final class FixedText extends Plain {
+        FixedText(String name, int size) {
+            super(name, size);
+        }
+
+        @Override
+        Object read(RowBinaryInput in) throws IOException {
+            return in.bytes(size());
+        }
+
+        @Override
+        void write(NativeOutput out, Object value) {
+            out.bytes(Arrays.copyOf(utf8(value), size()));
         }
     }
 
     private static final class Nullable extends ColumnType {
-        private final ColumnType type;
+        private final Plain type;
 
-        Nullable(ColumnType type) {
+        Nullable(String name, Plain type) {
+            super(name);
             this.type = type;
         }
 
@@ -174,82 +275,101 @@ public abstract class ColumnType {
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
-            out.littleEndian(value == null ? 1 : 0, 1);
-            if (value != null) {
-                type.write(out, value);
+        void write(NativeOutput out, Object[] values) {
+            for (Object value : values) {
+                out.littleEndian(value == null ? 1 : 0, 1);
+            }
+            byte[] empty = new byte[type.size()];
+            for (Object value : values) {
+                if (value == null) {
+                    out.bytes(empty);
+                } else {
+                    type.write(out, value);
+                }
             }
         }
     }
 
     /** Like the Go driver, a number that is too large for its column keeps its low bytes. */
-    private static final class Whole extends ColumnType {
-        private final int size;
+    private static final class Whole extends Plain {
         private final boolean signed;
 
-        Whole(int size, boolean signed) {
-            this.size = size;
+        Whole(String name, int size, boolean signed) {
+            super(name, size);
             this.signed = signed;
         }
 
         @Override
         Object read(RowBinaryInput in) throws IOException {
-            long value = in.littleEndian(size);
+            long value = in.littleEndian(size());
             if (signed) {
-                int unused = 64 - size * 8;
+                int unused = 64 - size() * 8;
                 return value << unused >> unused;
             }
             return value >= 0 ? (Object) value : new BigInteger(Long.toUnsignedString(value));
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
-            out.littleEndian(value instanceof Boolean flag ? (flag ? 1 : 0) : ((Number) value).longValue(), size);
+        void write(NativeOutput out, Object value) {
+            out.littleEndian(value instanceof Boolean flag ? (flag ? 1 : 0) : ((Number) value).longValue(), size());
         }
     }
 
-    private static final class Single extends ColumnType {
+    private static final class Single extends Plain {
+        Single(String name) {
+            super(name, 4);
+        }
+
         @Override
         Object read(RowBinaryInput in) throws IOException {
             return (double) Float.intBitsToFloat((int) in.littleEndian(4));
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
+        void write(NativeOutput out, Object value) {
             out.littleEndian(Float.floatToRawIntBits(((Number) value).floatValue()), 4);
         }
     }
 
-    private static final class Decimal extends ColumnType {
+    private static final class Decimal extends Plain {
+        Decimal(String name) {
+            super(name, 8);
+        }
+
         @Override
         Object read(RowBinaryInput in) throws IOException {
             return Double.longBitsToDouble(in.littleEndian(8));
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
+        void write(NativeOutput out, Object value) {
             out.littleEndian(Double.doubleToRawLongBits(((Number) value).doubleValue()), 8);
         }
     }
 
-    private static final class Id extends ColumnType {
+    private static final class Id extends Plain {
+        Id(String name) {
+            super(name, 16);
+        }
+
         @Override
         Object read(RowBinaryInput in) throws IOException {
             return new UUID(in.littleEndian(8), in.littleEndian(8));
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
+        void write(NativeOutput out, Object value) {
             UUID id = (UUID) value;
             out.littleEndian(id.getMostSignificantBits(), 8);
             out.littleEndian(id.getLeastSignificantBits(), 8);
         }
     }
 
-    private static final class Day extends ColumnType {
+    private static final class Day extends Plain {
         private final Whole days;
 
-        Day(Whole days) {
+        Day(String name, Whole days) {
+            super(name, days.size());
             this.days = days;
         }
 
@@ -259,28 +379,33 @@ public abstract class ColumnType {
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
+        void write(NativeOutput out, Object value) {
             days.write(out, ((Instant) value).atOffset(ZoneOffset.UTC).toLocalDate().toEpochDay());
         }
     }
 
-    private static final class Time extends ColumnType {
+    private static final class Time extends Plain {
+        Time(String name) {
+            super(name, 4);
+        }
+
         @Override
         Object read(RowBinaryInput in) throws IOException {
             return Instant.ofEpochSecond(in.littleEndian(4));
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
+        void write(NativeOutput out, Object value) {
             Instant time = (Instant) value;
             out.littleEndian(isUnset(time) ? 0 : time.getEpochSecond(), 4);
         }
     }
 
-    private static final class FineTime extends ColumnType {
+    private static final class FineTime extends Plain {
         private final long tick;
 
-        FineTime(long tick) {
+        FineTime(String name, long tick) {
+            super(name, 8);
             this.tick = tick;
         }
 
@@ -293,7 +418,7 @@ public abstract class ColumnType {
 
         /** Through {@code int64} nanoseconds, as ch-go does, so a time outside of them wraps to the same one. */
         @Override
-        void write(RowBinaryOutput out, Object value) {
+        void write(NativeOutput out, Object value) {
             Instant time = (Instant) value;
             out.littleEndian(isUnset(time) ? 0 : (time.getEpochSecond() * NANOS_PER_SECOND + time.getNano()) / tick, 8);
         }
@@ -309,7 +434,8 @@ public abstract class ColumnType {
     private static final class Items extends ColumnType {
         private final ColumnType type;
 
-        Items(ColumnType type) {
+        Items(String name, ColumnType type) {
+            super(name);
             this.type = type;
         }
 
@@ -324,14 +450,22 @@ public abstract class ColumnType {
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
-            List<?> items = (List<?>) value;
-            out.length(items.size());
-            items.forEach(item -> type.write(out, item));
+        void writePrefix(NativeOutput out) {
+            type.writePrefix(out);
+        }
+
+        @Override
+        void write(NativeOutput out, Object[] values) {
+            writeEnds(out, Arrays.stream(values).mapToInt(value -> ((List<?>) value).size()));
+            type.write(out, Arrays.stream(values).flatMap(value -> ((List<?>) value).stream()).toArray());
         }
     }
 
     private static final class Wholes extends ColumnType {
+        Wholes(String name) {
+            super(name);
+        }
+
         @Override
         Object read(RowBinaryInput in) throws IOException {
             long[] values = new long[in.length()];
@@ -342,16 +476,21 @@ public abstract class ColumnType {
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
-            long[] values = (long[]) value;
-            out.length(values.length);
-            for (long item : values) {
-                out.littleEndian(item, 8);
+        void write(NativeOutput out, Object[] values) {
+            writeEnds(out, Arrays.stream(values).mapToInt(value -> ((long[]) value).length));
+            for (Object value : values) {
+                for (long item : (long[]) value) {
+                    out.littleEndian(item, 8);
+                }
             }
         }
     }
 
     private static final class Decimals extends ColumnType {
+        Decimals(String name) {
+            super(name);
+        }
+
         @Override
         Object read(RowBinaryInput in) throws IOException {
             double[] values = new double[in.length()];
@@ -362,11 +501,12 @@ public abstract class ColumnType {
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
-            double[] values = (double[]) value;
-            out.length(values.length);
-            for (double item : values) {
-                out.littleEndian(Double.doubleToRawLongBits(item), 8);
+        void write(NativeOutput out, Object[] values) {
+            writeEnds(out, Arrays.stream(values).mapToInt(value -> ((double[]) value).length));
+            for (Object value : values) {
+                for (double item : (double[]) value) {
+                    out.littleEndian(Double.doubleToRawLongBits(item), 8);
+                }
             }
         }
     }
@@ -374,7 +514,8 @@ public abstract class ColumnType {
     private static final class Record extends ColumnType {
         private final List<ColumnType> types;
 
-        Record(List<ColumnType> types) {
+        Record(String name, List<ColumnType> types) {
+            super(name);
             this.types = types;
         }
 
@@ -388,10 +529,15 @@ public abstract class ColumnType {
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
-            List<?> values = (List<?>) value;
+        void writePrefix(NativeOutput out) {
+            types.forEach(type -> type.writePrefix(out));
+        }
+
+        @Override
+        void write(NativeOutput out, Object[] values) {
             for (int i = 0; i < types.size(); i++) {
-                types.get(i).write(out, values.get(i));
+                int element = i;
+                types.get(i).write(out, Arrays.stream(values).map(value -> ((List<?>) value).get(element)).toArray());
             }
         }
     }
@@ -401,12 +547,18 @@ public abstract class ColumnType {
      * were written, so where a map is part of a sorting key or a GROUP BY, the same entries in another order are another row.
      */
     private static final class Entries extends ColumnType {
-        private record Entry(byte[] key, Object value) {}
+        private record Entry(byte[] key, Object value) {
+            static Stream<Entry> sorted(Object map) {
+                return ((Map<?, ?>) map).entrySet().stream().map(entry -> new Entry(utf8(entry.getKey()), entry.getValue()))
+                        .sorted((a, b) -> Arrays.compareUnsigned(a.key(), b.key()));
+            }
+        }
 
         private final ColumnType keys;
         private final ColumnType values;
 
-        Entries(ColumnType keys, ColumnType values) {
+        Entries(String name, ColumnType keys, ColumnType values) {
+            super(name);
             this.keys = keys;
             this.values = values;
         }
@@ -423,15 +575,17 @@ public abstract class ColumnType {
         }
 
         @Override
-        void write(RowBinaryOutput out, Object value) {
-            Map<?, ?> map = value == null ? Map.of() : (Map<?, ?>) value;
-            Entry[] entries = map.entrySet().stream().map(entry -> new Entry(utf8(entry.getKey()), entry.getValue()))
-                    .sorted((a, b) -> Arrays.compareUnsigned(a.key(), b.key())).toArray(Entry[]::new);
-            out.length(entries.length);
-            for (Entry entry : entries) {
-                keys.write(out, entry.key());
-                values.write(out, entry.value());
-            }
+        void writePrefix(NativeOutput out) {
+            keys.writePrefix(out);
+            values.writePrefix(out);
+        }
+
+        @Override
+        void write(NativeOutput out, Object[] maps) {
+            writeEnds(out, Arrays.stream(maps).mapToInt(map -> map == null ? 0 : ((Map<?, ?>) map).size()));
+            Entry[] entries = Arrays.stream(maps).filter(Objects::nonNull).flatMap(Entry::sorted).toArray(Entry[]::new);
+            keys.write(out, Arrays.stream(entries).map(Entry::key).toArray());
+            values.write(out, Arrays.stream(entries).map(Entry::value).toArray());
         }
     }
 }

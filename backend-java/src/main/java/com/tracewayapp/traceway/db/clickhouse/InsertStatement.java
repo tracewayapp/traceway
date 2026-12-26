@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
 import com.tracewayapp.traceway.util.Strings;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -39,20 +40,35 @@ public record InsertStatement(String table, List<String> columns, Partition part
         return "INSERT INTO " + table + " (" + String.join(", ", columns) + ")";
     }
 
-    /** The rows in the RowBinary format; {@code values} returns a row's values in column order. */
+    /**
+     * The rows as one block of the Native format, which has the values of each column behind each other, as ClickHouse keeps
+     * them. Rows it would first have to take apart, value by value.
+     *
+     * @param values returns a row's values in column order
+     */
     public <T> byte[] encode(Map<String, ColumnType> types, List<T> rows, Function<T, Object[]> values) {
-        ColumnType[] ordered = columns.stream().map(column -> type(types, column)).toArray(ColumnType[]::new);
         Partition.Guard guard = partition == null ? null : partition.new Guard();
         int timeColumn = partition == null ? -1 : columns.indexOf(partition.column());
-        RowBinaryOutput out = new RowBinaryOutput();
-        for (T row : rows) {
-            Object[] cells = values.apply(row);
+        Object[][] cells = new Object[columns.size()][rows.size()];
+        for (int row = 0; row < rows.size(); row++) {
+            Object[] each = values.apply(rows.get(row));
             if (guard != null) {
-                guard.add((Instant) cells[timeColumn]);
+                guard.add((Instant) each[timeColumn]);
             }
-            for (int i = 0; i < ordered.length; i++) {
-                ordered[i].write(out, cells[i]);
+            for (int column = 0; column < cells.length; column++) {
+                cells[column][row] = each[column];
             }
+        }
+        NativeOutput out = new NativeOutput();
+        out.length(cells.length);
+        out.length(rows.size());
+        for (int column = 0; column < cells.length; column++) {
+            String name = columns.get(column);
+            ColumnType type = type(types, name);
+            out.text(name.getBytes(StandardCharsets.UTF_8));
+            out.text(type.name().getBytes(StandardCharsets.UTF_8));
+            type.writePrefix(out);
+            type.write(out, cells[column]);
         }
         return out.toByteArray();
     }

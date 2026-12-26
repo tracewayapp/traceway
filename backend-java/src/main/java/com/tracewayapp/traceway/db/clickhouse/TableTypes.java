@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * The column types of the tables that are written to, read from the server the first time each is. The binary insert format
+ * The column types of the tables that are written to, read from the server the first time each is. The Native format
  * needs them, and the migrations are the only other place that has them.
  */
 public final class TableTypes {

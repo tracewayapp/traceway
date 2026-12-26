@@ -185,7 +185,7 @@ public final class ClickHouse {
         }
         byte[] data = insert.encode(tables.of(insert.table()), rows, values);
         traced(insert.text(), () -> {
-            run(new Statement(insert.text() + " FORMAT RowBinary", data, insertSettings, limit));
+            run(new Statement(insert.text() + " FORMAT Native", data, insertSettings, limit));
             return null;
         });
     }

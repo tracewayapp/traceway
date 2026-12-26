@@ -11,7 +11,9 @@
   {"id": "java-current", "language": "Java", "commit": "3ca7850e3", "date": "2026-12-25", "title": "As in pull request #600", "change": "Has the features main and the Rust branch had by then; requests to ClickHouse need no thread of the system (6ebcec526)."},
   {"id": "java-tuned", "language": "Java", "commit": "e8697fc95", "patch": "java-tuned.patch", "date": "2026-12-25", "title": "Tuned prototype", "change": "The patch (9 files) plus -Xms512m -Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC. d9284cc14 brought it into backend-java, with a heap that grows."},
   {"id": "rust-session", "language": "Rust", "commit": "29256508f", "date": "2026-12-26", "title": "Cloud session", "change": "Fixes of the PostgreSQL, ClickHouse and DuckDB code since eb1926691."},
-  {"id": "rust-native", "language": "Rust", "commit": "79ae243b2", "date": "2026-12-26", "title": "Native inserts, current", "change": "Rows go to ClickHouse as blocks of columns instead of text."},
+  {"id": "rust-native", "language": "Rust", "commit": "79ae243b2", "date": "2026-12-26", "title": "Native inserts", "change": "Rows go to ClickHouse as blocks of columns instead of text."},
+  {"id": "rust-uploads", "language": "Rust", "commit": "fc85715e9", "date": "2026-12-26", "title": "Cheaper uploads, current", "change": "Each time and each resource's attributes are read once, values reach the block without a copy, and ids share one read of random bytes."},
   {"id": "java-session", "language": "Java", "commit": "d9284cc14", "date": "2026-12-26", "title": "Tuned", "change": "The tuned prototype as a commit, with cleaner code and a heap that grows."},
-  {"id": "java-native", "language": "Java", "commit": "45bf0df9f", "date": "2026-12-26", "title": "Native inserts, current", "change": "Rows go to ClickHouse as blocks of columns instead of binary rows."}
+  {"id": "java-native", "language": "Java", "commit": "45bf0df9f", "date": "2026-12-26", "title": "Native inserts", "change": "Rows go to ClickHouse as blocks of columns instead of binary rows."},
+  {"id": "java-uploads", "language": "Java", "commit": "c106cf6e1", "date": "2026-12-26", "title": "Cheaper uploads, current", "change": "The attributes of a resource are sorted and encoded once per insert, not for every row."}
 ]

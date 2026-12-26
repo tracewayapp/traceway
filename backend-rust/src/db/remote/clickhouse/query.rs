@@ -18,7 +18,7 @@ use serde::{
     },
 };
 
-use super::{Answer, Store, bind::bind, decoded, exception::unavailable, slots::Slot};
+use super::{Answer, Rows, Store, bind::bind, decoded, exception::unavailable, slots::Slot};
 use crate::db::remote::{failure, statement::Row};
 use crate::scope;
 
@@ -57,7 +57,7 @@ impl Store {
             params.push(("max_execution_time".into(), seconds.to_string()));
         }
         let sql = format!("{sql} FORMAT JSONCompactEachRowWithNames");
-        let Answer { response, _slot } = self.request(&sql, vec![], &params)?;
+        let Answer { response, _slot } = self.request(&sql, Rows::default(), &params)?;
         let mut stream = Stream {
             _slot,
             source: BufReader::with_capacity(BUFFER, decoded(response)),

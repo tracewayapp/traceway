@@ -86,10 +86,9 @@ pub fn row(at: DateTime<Utc>, tags: &Dims, h: &Histogram) -> Vec<String> {
     let mut tags = tags.clone();
     values.extend(COLUMNS.map(|(key, _)| tags.remove(key).unwrap_or_default()));
     values.push(json!(tags).to_string());
-    values.push(format!(
-        "({:?},{:?})",
-        h.buckets.keys().collect::<Vec<_>>(),
-        h.buckets.values().collect::<Vec<_>>()
-    ));
+    let places: Vec<_> = h.buckets.keys().collect();
+    // As texts, because a number may lose its last digit when it is read from JSON.
+    let counts: Vec<_> = h.buckets.values().map(f64::to_string).collect();
+    values.push(json!([places, counts]).to_string());
     values
 }

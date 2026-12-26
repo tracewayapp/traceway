@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, sync::LazyLock};
 use regex::{Captures, Regex};
 use rusqlite::{Result, types::Value};
 
-use super::row::escape;
 use crate::db::remote::{failure, placeholders};
 
 /// What `DateTime` holds, as whole days: anything earlier or later is taken for its end.
@@ -101,10 +100,18 @@ fn storable(time: &str) -> &str {
 }
 
 fn escaped(text: &str) -> String {
-    let mut bytes = Vec::with_capacity(text.len());
-    escape(&mut bytes, text.as_bytes());
-    // Escaping replaces and adds ASCII only.
-    String::from_utf8_lossy(&bytes).into_owned()
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\0' => escaped.push_str("\\0"),
+            '\t' => escaped.push_str("\\t"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\\' | '\'' => escaped.extend(['\\', c]),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 #[cfg(test)]

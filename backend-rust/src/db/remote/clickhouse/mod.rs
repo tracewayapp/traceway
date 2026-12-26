@@ -3,13 +3,16 @@
 mod bind;
 mod exception;
 mod insert;
+mod native;
 mod query;
 mod row;
 mod slots;
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     io::{Read, Write},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -26,6 +29,7 @@ use super::{failure, setting};
 use crate::monitoring::sql;
 use exception::{exception, unavailable};
 use insert::Pending;
+use native::Types;
 pub use query::Stream;
 use slots::{Slot, Slots};
 
@@ -70,6 +74,23 @@ struct Server {
     password: String,
     /// Empty for the default database of the user.
     database: String,
+    /// The tables written to so far.
+    tables: Arc<Mutex<HashMap<String, Arc<Types>>>>,
+}
+
+/// Rows to insert, in the `Native` format.
+#[derive(Default)]
+struct Rows {
+    count: usize,
+    data: Vec<u8>,
+}
+
+/// When a statement is sent again.
+#[derive(Clone, Copy, PartialEq)]
+enum Retry {
+    Never,
+    /// Nobody was listening, so it has not run.
+    Refused,
 }
 
 /// A client of the server, with the rows it holds back until they are committed.
@@ -106,6 +127,7 @@ impl Store {
             user: setting("CLICKHOUSE_USERNAME", "default"),
             password: setting("CLICKHOUSE_PASSWORD", ""),
             database: setting("CLICKHOUSE_DATABASE", ""),
+            tables: Arc::default(),
         }))
     }
 
@@ -128,41 +150,52 @@ impl Store {
 
     /// Runs a statement without a result.
     pub fn command(&self, sql: &str) -> Result<()> {
-        self.request(sql, vec![], &[]).and_then(Answer::finish)
+        self.request(sql, Rows::default(), &[])
+            .and_then(Answer::finish)
     }
 
     /// Runs a statement without a result, with arguments.
     pub fn command_with(&self, sql: &str, args: &[Value]) -> Result<()> {
         let (sql, params) = bind::bind(sql, args)?;
-        self.request(&sql, vec![], &params).and_then(Answer::finish)
+        self.request(&sql, Rows::default(), &params)
+            .and_then(Answer::finish)
     }
 
-    /// Sends a statement, with the rows it inserts, once there is a connection to spare.
-    fn request(&self, sql: &str, rows: Vec<u8>, params: &[(String, String)]) -> Result<Answer> {
-        let count = if rows.is_empty() {
-            0
-        } else {
-            rows.iter().filter(|byte| **byte == b'\n').count().max(1)
-        };
+    /// Runs a statement, with the rows it inserts, and reports it.
+    fn request(&self, sql: &str, rows: Rows, params: &[(String, String)]) -> Result<Answer> {
         let database = sql::Database {
             system: "clickhouse",
             name: self.server.database.clone().into(),
         };
-        sql::traced(&database, sql, count, || {
-            let sent = || {
-                let slot = Slots::shared()
-                    .acquire(self.at_most(Slots::PATIENCE))
-                    .ok_or_else(|| unavailable("every connection stayed in use"))?;
-                let response = self
-                    .server
-                    .send(sql, rows, params, self.at_most(ANSWER_TIMEOUT))?;
-                Ok(Answer {
-                    response,
-                    _slot: slot,
-                })
-            };
-            sent().map_err(|e| self.out_of_time().unwrap_or(e))
+        let retry = match rows.count {
+            0 => Retry::Never,
+            _ => Retry::Refused,
+        };
+        sql::traced(&database, sql, rows.count, || {
+            self.exchange(sql, rows, params, retry)
         })
+    }
+
+    /// Sends a statement once there is a connection to spare.
+    fn exchange(
+        &self,
+        sql: &str,
+        rows: Rows,
+        params: &[(String, String)],
+        retry: Retry,
+    ) -> Result<Answer> {
+        let sent = || {
+            let slot = Slots::shared()
+                .acquire(self.at_most(Slots::PATIENCE))
+                .ok_or_else(|| unavailable("every connection stayed in use"))?;
+            let timeout = self.at_most(ANSWER_TIMEOUT);
+            let response = self.server.send(sql, rows.data, params, retry, timeout)?;
+            Ok(Answer {
+                response,
+                _slot: slot,
+            })
+        };
+        sent().map_err(|e| self.out_of_time().unwrap_or(e))
     }
 
     /// `duration`, or what is left of the time for this client's reads.
@@ -194,6 +227,7 @@ impl Server {
         sql: &str,
         rows: Vec<u8>,
         params: &[(String, String)],
+        retry: Retry,
         timeout: Duration,
     ) -> Result<Response> {
         let mut request = self
@@ -207,12 +241,12 @@ impl Server {
         if !self.database.is_empty() {
             request = request.query(&[("database", &self.database)]);
         }
-        let sent = if rows.is_empty() {
-            request.body(sql.to_owned()).send()
+        let request = if rows.is_empty() {
+            request.body(sql.to_owned())
         } else {
-            send_insert(with_rows(request.query(&[("query", sql)]), rows)?)
+            with_rows(request.query(&[("query", sql)]), rows)?
         };
-        let response = sent.map_err(unavailable)?;
+        let response = send(request, retry).map_err(unavailable)?;
         let status = response.status();
         let code = exception_header(response.headers());
         if status.is_success() && code.is_none() {
@@ -243,14 +277,18 @@ fn with_rows(mut request: RequestBuilder, rows: Vec<u8>) -> Result<RequestBuilde
 
 /// An insert that found nobody listening is tried again: a restart or a failover is over in a moment.
 /// Once connected, the rows may have arrived and are not sent twice.
-fn send_insert(request: RequestBuilder) -> reqwest::Result<Response> {
-    for pause in [50, 100] {
+fn send(request: RequestBuilder, retry: Retry) -> reqwest::Result<Response> {
+    let pauses: &[u64] = match retry {
+        Retry::Never => &[],
+        Retry::Refused => &[50, 100],
+    };
+    for pause in pauses {
         let Some(attempt) = request.try_clone() else {
             break;
         };
         match attempt.send() {
             Err(e) if e.is_connect() && !e.is_timeout() => {
-                thread::sleep(Duration::from_millis(pause));
+                thread::sleep(Duration::from_millis(*pause));
             }
             answer => return answer,
         }
@@ -268,11 +306,16 @@ impl Answer {
     /// Ends a statement without a result, whose answer is empty. An exception the server met after it had
     /// sent its status is in the body.
     fn finish(self) -> Result<()> {
+        self.text().map(drop)
+    }
+
+    /// All of a short answer.
+    fn text(self) -> Result<String> {
         let message = message(self.response)?;
         if message.contains("DB::Exception") {
             return Err(exception(None, 200, &message));
         }
-        Ok(())
+        Ok(message)
     }
 }
 
@@ -324,6 +367,7 @@ mod tests {
                 user: String::new(),
                 password: String::new(),
                 database: String::new(),
+                tables: Arc::default(),
             })
         }
     }

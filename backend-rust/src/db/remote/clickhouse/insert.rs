@@ -3,16 +3,17 @@
 use std::{
     collections::{BTreeMap, HashSet},
     mem, panic,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     thread::{self, ScopedJoinHandle},
 };
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{Datelike, NaiveDate};
 use rusqlite::{Result, types::Value};
 
 use super::{
-    Answer, Store,
-    row::{self, Insert},
+    Answer, Retry, Rows, Store,
+    native::{self, Types},
+    row::Insert,
 };
 use crate::db::remote::failure;
 use crate::unwind::Lock;
@@ -24,13 +25,16 @@ const WRITER_STACK: usize = 2 << 20;
 #[derive(Default)]
 pub struct Pending {
     is_open: bool,
+    /// By the statement that adds a row to them.
     batches: BTreeMap<String, Batch>,
 }
 
-/// The rows for one statement.
-#[derive(Default)]
+/// The rows for one table.
 struct Batch {
-    rows: Vec<u8>,
+    insert: Insert,
+    /// The column that tells the partition of a row, for the tables whose times come from clients.
+    time: Option<usize>,
+    rows: Vec<Vec<Value>>,
     partitions: HashSet<Partition>,
 }
 
@@ -38,24 +42,68 @@ struct Batch {
 type Partition = NaiveDate;
 
 impl Pending {
-    fn add(&mut self, insert: &Insert) -> Result<()> {
-        let batch = self.batches.entry(insert.sql()).or_default();
-        if let Some(partition) = partition(insert) {
-            let is_full = batch.partitions.len() >= MAX_PARTITIONS;
-            if is_full && !batch.partitions.contains(&partition) {
+    fn add(&mut self, sql: &str, args: Vec<Value>) -> Result<()> {
+        if let Some(batch) = self.batches.get_mut(sql) {
+            return batch.add(args);
+        }
+        let mut batch = Batch::new(sql)?;
+        batch.add(args)?;
+        self.batches.insert(sql.into(), batch);
+        Ok(())
+    }
+}
+
+impl Batch {
+    fn new(sql: &str) -> Result<Self> {
+        let insert = Insert::parse(sql)?;
+        let time = partition_column(&insert.table);
+        Ok(Self {
+            time: insert.columns.iter().position(|c| Some(&**c) == time),
+            insert,
+            rows: vec![],
+            partitions: HashSet::new(),
+        })
+    }
+
+    fn add(&mut self, args: Vec<Value>) -> Result<()> {
+        let row = self.insert.row(args)?;
+        if let Some(partition) = self.partition(&row) {
+            let is_full = self.partitions.len() >= MAX_PARTITIONS;
+            if is_full && !self.partitions.contains(&partition) {
                 return Err(failure(format!(
                     "one insert would write rows into more than {MAX_PARTITIONS} partitions"
                 )));
             }
-            batch.partitions.insert(partition);
+            self.partitions.insert(partition);
         }
-        insert.write(&mut batch.rows)
+        self.rows.push(row);
+        Ok(())
+    }
+
+    fn partition(&self, row: &[Value]) -> Option<Partition> {
+        let Value::Text(time) = &row[self.time?] else {
+            return None;
+        };
+        let day = native::time(time.as_bytes()).ok()?.date_naive();
+        if self.insert.table == "metric_exemplars" {
+            day.with_day(1)
+        } else {
+            Some(day)
+        }
+    }
+
+    fn encode(self, types: &Types) -> Result<Block> {
+        let data = types.block(&self.insert.columns, &self.rows)?;
+        let count = self.rows.len();
+        Ok((self.insert.sql(), Rows { count, data }))
     }
 }
 
-/// The partition a row lands in, for the tables whose times come from clients.
-fn partition(insert: &Insert) -> Option<Partition> {
-    let column = match insert.table {
+/// A statement with the rows it inserts.
+type Block = (String, Rows);
+
+fn partition_column(table: &str) -> Option<&'static str> {
+    Some(match table {
         "ai_traces_v2" | "endpoints_v2" | "exceptions_v2" | "spans_v2" | "tasks_v2"
         | "metric_histograms" | "metric_points" | "profiles" | "session_recordings"
         | "metric_exemplars" => "recorded_at",
@@ -63,17 +111,7 @@ fn partition(insert: &Insert) -> Option<Partition> {
         "profiling_samples" => "start_time",
         "sessions" => "started_at",
         _ => return None,
-    };
-    let time = insert.text(column)?;
-    let day = match DateTime::parse_from_rfc3339(time) {
-        Ok(time) => time.with_timezone(&Utc).date_naive(),
-        Err(_) => NaiveDate::parse_from_str(time.get(..10)?, "%Y-%m-%d").ok()?,
-    };
-    if insert.table == "metric_exemplars" {
-        day.with_day(1)
-    } else {
-        Some(day)
-    }
+    })
 }
 
 impl Store {
@@ -83,15 +121,14 @@ impl Store {
             self.command_with(sql, &args)?;
             return Ok(0);
         }
-        let insert = Insert::parse(sql, args)?;
         let mut pending = self.pending.borrow_mut();
         if pending.is_open {
-            pending.add(&insert)?;
+            pending.add(sql, args)?;
         } else {
             drop(pending);
-            let mut rows = Vec::new();
-            insert.write(&mut rows)?;
-            self.insert(&insert.sql(), rows)?;
+            let mut batch = Batch::new(sql)?;
+            batch.add(args)?;
+            self.insert(self.encode(batch)?)?;
         }
         Ok(1)
     }
@@ -109,26 +146,25 @@ impl Store {
 
     /// Writes the rows of one table ahead of the others, which a failure then leaves unwritten.
     pub fn flush_table(&self, table: &str) -> Result<()> {
-        let start = row::start(table);
         let mut pending = self.pending.borrow_mut();
         let batches: Vec<_> = pending
             .batches
-            .extract_if(.., |sql, _| sql.starts_with(&start))
+            .extract_if(.., |_, batch| batch.insert.table == table)
             .collect();
         drop(pending);
         batches
             .into_iter()
-            .try_for_each(|(sql, batch)| self.insert(&sql, batch.rows))
+            .try_for_each(|(_, batch)| self.insert(self.encode(batch)?))
     }
 
-    /// Writes what was held back. Each table waits for the server's own flush, so they are written at
-    /// the same time.
+    /// Writes what was held back, or nothing when a row does not fit its table. Each table waits for the
+    /// server's own flush, so they are written at the same time.
     pub fn flush(&self) -> Result<()> {
         let batches = self.pending.take().batches;
         let mut tables = batches
-            .into_iter()
-            .map(|(sql, batch)| Mutex::new((sql, batch.rows)))
-            .collect::<Vec<_>>();
+            .into_values()
+            .map(|batch| self.encode(batch).map(Mutex::new))
+            .collect::<Result<Vec<_>>>()?;
         let Some(own) = tables.pop() else {
             return Ok(());
         };
@@ -156,13 +192,37 @@ impl Store {
         })
     }
 
-    fn insert_table(&self, table: &Mutex<(String, Vec<u8>)>) -> Result<()> {
-        let (sql, rows) = mem::take(&mut *table.guard());
-        self.insert(&sql, rows)
+    fn insert_table(&self, table: &Mutex<Block>) -> Result<()> {
+        self.insert(mem::take(&mut *table.guard()))
     }
 
-    fn insert(&self, sql: &str, rows: Vec<u8>) -> Result<()> {
-        self.request(sql, rows, &[]).and_then(Answer::finish)
+    fn insert(&self, (sql, rows): Block) -> Result<()> {
+        self.request(&sql, rows, &[]).and_then(Answer::finish)
+    }
+
+    fn encode(&self, batch: Batch) -> Result<Block> {
+        let types = self.types(&batch.insert.table)?;
+        batch.encode(&types)
+    }
+
+    /// The columns of a table, which are asked for once.
+    fn types(&self, table: &str) -> Result<Arc<Types>> {
+        if let Some(known) = self.server.tables.guard().get(table) {
+            return Ok(known.clone());
+        }
+        let sql = format!(
+            "SELECT name,type FROM system.columns WHERE database=currentDatabase() AND table='{table}' FORMAT TSVRaw"
+        );
+        let answer = self.exchange(&sql, Rows::default(), &[], Retry::Refused)?;
+        let answer = answer.text()?;
+        let columns = answer.lines().filter_map(|line| line.split_once('\t'));
+        let types = Arc::new(Types::new(columns));
+        if answer.is_empty() {
+            return Err(failure(format!("ClickHouse has no table {table}")));
+        }
+        let mut tables = self.server.tables.guard();
+        tables.insert(table.into(), types.clone());
+        Ok(types)
     }
 }
 
@@ -194,8 +254,9 @@ mod tests {
             ("metric_points", "2026-03-04 01:00:00", Some("2026-03-04")),
         ] {
             let sql = format!("INSERT INTO {table}(project_id,recorded_at) VALUES(?,?)");
-            let insert = Insert::parse(&sql, vec![text("p"), text(at)]).unwrap();
-            let day = partition(&insert).map(|day| day.to_string());
+            let batch = Batch::new(&sql).unwrap();
+            let day = batch.partition(&[text("p"), text(at)]);
+            let day = day.map(|day| day.to_string());
             assert_eq!(day.as_deref(), expected, "{table}");
         }
     }
@@ -204,7 +265,7 @@ mod tests {
     fn one_insert_spans_few_partitions() {
         let store = Store::at("http://127.0.0.1:9");
         let insert = |day: i64| {
-            let at = DateTime::from_timestamp(1_700_000_000 + day * 86_400, 0).unwrap();
+            let at = chrono::DateTime::from_timestamp(1_700_000_000 + day * 86_400, 0).unwrap();
             let values = vec![
                 text("p"),
                 text("m"),

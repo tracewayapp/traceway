@@ -117,10 +117,11 @@ impl Command {
                 if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(usage(format!("invalid exception hash {hash:?}")));
                 }
+                let hash = hash.to_ascii_lowercase();
                 let body = json!({"pagination": pagination.body()?});
                 let mut answer = match project.post(&format!("{PATH}/{hash}"), body.clone()) {
                     Err(e) if e.kind == Kind::NotFound && (4..16).contains(&hash.len()) => {
-                        let hash = find(context, &mut project, hash, e)?;
+                        let hash = find(context, &mut project, &hash, e)?;
                         project.post(&format!("{PATH}/{hash}"), body)?
                     }
                     answer => answer?,

@@ -93,18 +93,26 @@ pub struct Files {
 }
 
 impl Files {
-    pub fn of(edition: Edition) -> Self {
-        let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
-        let path = |variable: &str, default: &str, file: &str| {
+    pub fn of(edition: Edition) -> io::Result<Self> {
+        let home = env::var_os("HOME").filter(|value| !value.is_empty());
+        let path = |variable: &str, default: &str, file: &str| -> io::Result<PathBuf> {
             let base = env::var_os(variable).filter(|value| !value.is_empty());
-            base.map_or_else(|| home.join(default), PathBuf::from)
-                .join(edition.binary())
-                .join(file)
+            let dir = match (base, &home) {
+                (Some(dir), _) => PathBuf::from(dir),
+                (None, Some(home)) => PathBuf::from(home).join(default),
+                (None, None) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("neither {variable} nor HOME is set"),
+                    ));
+                }
+            };
+            Ok(dir.join(edition.binary()).join(file))
         };
-        Self {
-            config: path("XDG_CONFIG_HOME", ".config", "config.json"),
-            state: path("XDG_STATE_HOME", ".local/state", "state.json"),
-        }
+        Ok(Self {
+            config: path("XDG_CONFIG_HOME", ".config", "config.json")?,
+            state: path("XDG_STATE_HOME", ".local/state", "state.json")?,
+        })
     }
 
     /// Reads the config. One of the shape before there was a state file is split into the two.

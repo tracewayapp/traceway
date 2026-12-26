@@ -49,7 +49,7 @@ impl Tokens {
 
 impl Session {
     pub fn open(edition: Edition, profile: Option<&str>) -> Result<Self> {
-        let files = Files::of(edition);
+        let files = Files::of(edition).map_err(io_error)?;
         let (mut config, mut state) = (files.config()?, files.state()?);
         let name = state.choose(profile);
         let missing = |what| Failure::new(Kind::NotAuthenticated, format!("{what}: {name:?}"));
@@ -120,10 +120,14 @@ impl Session {
         if saved.jwt.is_empty() || saved.jwt == self.login.jwt {
             return false;
         }
-        self.login.jwt = saved.jwt;
         if !saved.refresh_token.is_empty() {
             self.login.refresh_token = saved.refresh_token;
         }
+        if saved.token_expires_at > 0 && saved.token_expires_at <= Utc::now().timestamp() {
+            return false;
+        }
+        self.login.jwt = saved.jwt;
+        self.login.token_expires_at = saved.token_expires_at;
         true
     }
 

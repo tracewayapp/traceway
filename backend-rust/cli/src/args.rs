@@ -344,15 +344,23 @@ pub fn one_of<'a>(flag: &str, value: &'a str, choices: &[&str]) -> Result<&'a st
     Err(usage(format!("{flag} must be one of: {choices}")))
 }
 
+const MAX_FILE_BYTES: u64 = 10 << 20;
+
 /// The text of a file, or of stdin when the path is `-`.
 pub fn read_file(path: &str) -> Result<String> {
-    let text = if path == "-" {
-        let mut text = String::new();
-        io::stdin().read_to_string(&mut text).map(|_| text)
+    let mut buf = Vec::new();
+    let read = if path == "-" {
+        io::stdin().take(MAX_FILE_BYTES + 1).read_to_end(&mut buf)
     } else {
-        fs::read_to_string(path)
+        fs::File::open(path).and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut buf))
     };
-    text.map_err(|e| usage(format!("reading {path}: {e}")))
+    read.map_err(|e| usage(format!("reading {path}: {e}")))?;
+    if buf.len() as u64 > MAX_FILE_BYTES {
+        return Err(usage(format!(
+            "reading {path}: file exceeds {MAX_FILE_BYTES} bytes"
+        )));
+    }
+    String::from_utf8(buf).map_err(|e| usage(format!("reading {path}: {e}")))
 }
 
 pub fn read_json(path: &str) -> Result<Value> {

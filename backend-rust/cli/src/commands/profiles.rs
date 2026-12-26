@@ -55,7 +55,7 @@ pub struct Store {
 
 impl Store {
     pub fn open(edition: Edition) -> Result<Self> {
-        let files = Files::of(edition);
+        let files = Files::of(edition).map_err(|e| Failure::silent(crate::error::io_error(e)))?;
         Ok(Self {
             config: files.config().map_err(Failure::silent)?,
             state: files.state().map_err(Failure::silent)?,
@@ -127,7 +127,8 @@ impl Projects {
                 Ok(projects)
             }
             Self::Use { id } => {
-                let files = Files::of(context.edition);
+                let files = Files::of(context.edition)
+                    .map_err(|e| Failure::silent(crate::error::io_error(e)))?;
                 let mut state = files.state().map_err(Failure::silent)?;
                 let name = state.choose(context.args.profile.as_deref());
                 let login = state.profiles.entry(name.clone()).or_default();

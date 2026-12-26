@@ -30,7 +30,9 @@ pub fn is_cloud(instance: &str) -> bool {
 
 /// Whether the current profile is one of Traceway Cloud, so that `--help` lists the commands.
 pub fn is_offered(edition: Edition) -> bool {
-    let files = Files::of(edition);
+    let Ok(files) = Files::of(edition) else {
+        return false;
+    };
     let (Ok(config), Ok(state)) = (files.config(), files.state()) else {
         return false;
     };

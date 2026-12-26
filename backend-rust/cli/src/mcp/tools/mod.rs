@@ -59,6 +59,9 @@ impl Server {
         if let Some(answer) = reads::run(name, &arguments, &mut scoped)? {
             return Ok(answer);
         }
+        if !self.edition.can_write() {
+            return Err(usage(format!("unknown tool {name:?}")));
+        }
         let answer = changes::run(name, &arguments, &mut scoped, &self.base)?;
         answer.ok_or_else(|| usage(format!("unknown tool {name:?}")))
     }

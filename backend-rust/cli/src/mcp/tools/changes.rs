@@ -29,10 +29,16 @@ pub fn run(name: &str, arguments: &Arguments, project: &mut Scoped, instance: &s
             json!({"status": "resolved", "id": id, "archivedIssue": archive})
         }
         "archive_exceptions" => {
+            if given["hashes"].as_array().is_none_or(Vec::is_empty) {
+                return Err(usage("hashes must not be empty"));
+            }
             project.post("exception-stack-traces/archive", arguments.body().into())?;
             json!({"status": "archived", "hashes": given["hashes"]})
         }
         "unarchive_exceptions" => {
+            if given["hashes"].as_array().is_none_or(Vec::is_empty) {
+                return Err(usage("hashes must not be empty"));
+            }
             project.post("exception-stack-traces/unarchive", arguments.body().into())?;
             json!({"status": "unarchived", "hashes": given["hashes"]})
         }

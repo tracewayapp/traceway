@@ -35,6 +35,7 @@ fn main() {
                 .unwrap()
                 .strip_suffix(".up.sql")
             {
+                println!("cargo:rerun-if-changed={}", file.display());
                 source += &format!("({name:?},include_str!({file:?})),\n");
             }
         }
@@ -48,13 +49,16 @@ fn main() {
 }
 
 fn collect_assets(dir: &std::path::Path, files: &mut Vec<PathBuf>) {
+    println!("cargo:rerun-if-changed={}", dir.display());
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
         let kind = entry.file_type().unwrap();
         if kind.is_dir() {
             collect_assets(&entry.path(), files)
         } else if kind.is_file() {
-            files.push(entry.path())
+            let path = entry.path();
+            println!("cargo:rerun-if-changed={}", path.display());
+            files.push(path)
         }
     }
 }

@@ -58,7 +58,13 @@ pub fn run(name: &str, arguments: &Arguments, project: &mut Scoped) -> Answer {
         "get_session" => session(arguments, project)?,
         "list_exceptions" => {
             let mut body = arguments.listing()?;
-            body["orderBy"] = json!(column(arguments.text("order_by")).unwrap_or("last_seen"));
+            let order = match arguments.text("order_by") {
+                "" => "last_seen",
+                asked => {
+                    column(asked).ok_or_else(|| usage(format!("invalid order_by {asked:?}")))?
+                }
+            };
+            body["orderBy"] = json!(order);
             project.post("exception-stack-traces", body)?
         }
         "get_exception" => exception(arguments, project)?,
@@ -104,7 +110,10 @@ fn session(arguments: &Arguments, project: &mut Scoped) -> Result {
                 "no session {id} started in the last 30 days: pass started_at for an older session, or check project_id"
             ))
         })?,
-        start => json!(start),
+        start => {
+            arguments.time("started_at")?;
+            json!(start)
+        }
     };
     project.post(&format!("sessions/{id}"), json!({"startedAt": start}))
 }
@@ -132,13 +141,25 @@ fn post_mortems(arguments: &Arguments, project: &mut Scoped) -> Result {
 
 fn metrics(arguments: &Arguments) -> Result {
     let (from, to) = arguments.range()?;
+    if arguments.number("interval_minutes").is_some_and(|n| n < 0) {
+        return Err(usage("interval_minutes must be 0 or greater"));
+    }
     let queries = arguments.all()["queries"].as_array();
     let queries = queries.ok_or_else(|| usage("queries is required"))?;
-    let queries = queries.iter().map(|query| match query["promql"].as_str() {
-        Some(promql) => {
-            json!({"type": "promql", "query": promql, "tagFilters": query["tag_filters"]})
+    if queries.is_empty() {
+        return Err(usage("queries must not be empty"));
+    }
+    let queries = queries.iter().map(|query| {
+        match query["promql"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(promql) => {
+                json!({"type": "promql", "query": promql, "tagFilters": query["tag_filters"]})
+            }
+            None => camel_case(query).into(),
         }
-        None => camel_case(query).into(),
     });
     let queries = queries.collect::<Vec<Value>>();
     let mut body = arguments.body();

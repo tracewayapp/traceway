@@ -108,6 +108,7 @@ python3 tests/checks_monitors.py
 python3 tests/checks_oncall.py
 python3 tests/checks_alerting.py
 python3 tests/checks_query_apis.py
+CLI="$release/traceway" WRITE_CLI="$release/traceway-write" python3 tests/security_regressions.py
 for client in "$reference" "$release"; do
     echo "Testing both CLI editions in $client"
     CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli_positive.py

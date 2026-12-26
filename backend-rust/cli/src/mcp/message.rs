@@ -47,10 +47,20 @@ pub enum Payload {
     Batch(Vec<Message>),
 }
 
+const MAX_BATCH: usize = 64;
+
 impl Payload {
     pub fn read(json: &[u8]) -> Result<Self, Error> {
         let value: Value =
             serde_json::from_slice(json).map_err(|e| Error::new(Error::PARSE, e.to_string()))?;
+        if let Some(items) = value.as_array()
+            && items.len() > MAX_BATCH
+        {
+            return Err(Error::new(
+                Error::INVALID_REQUEST,
+                format!("batch exceeds maximum of {MAX_BATCH} requests"),
+            ));
+        }
         let read = if value.is_array() {
             serde_json::from_value(value).map(Self::Batch)
         } else {

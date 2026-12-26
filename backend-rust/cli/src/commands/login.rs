@@ -85,6 +85,9 @@ impl Login {
             let answer = by_browser(&instance, edition, !self.no_browser)?;
             profile.username = answer["email"].as_str().unwrap_or_default().to_owned();
             let tokens = Tokens::deserialize(answer).map_err(|_| malformed())?;
+            if tokens.access_token.is_empty() {
+                return Err(malformed());
+            }
             (DEVICE, tokens)
         };
 
@@ -252,7 +255,12 @@ fn open_browser(page: &Url) {
         true => "open",
         false => "xdg-open",
     };
-    let _ = process::Command::new(opener).arg(page.as_str()).status();
+    let _ = process::Command::new(opener)
+        .arg(page.as_str())
+        .stdin(process::Stdio::null())
+        .stdout(process::Stdio::null())
+        .stderr(process::Stdio::null())
+        .spawn();
 }
 
 fn wait(instance: &Instance, device: &Device) -> Result {

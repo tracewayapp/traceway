@@ -170,6 +170,13 @@ fn check_variables(project: &Value) -> Result<()> {
     if file.chars().count() > 300 || upload.chars().count() > 300 {
         return Err("envFile must be 300 characters or fewer".into());
     }
+    for (label, candidate) in [("envFile", file), ("uploadTokenEnvFile", upload)] {
+        if !candidate.is_empty() && !is_relative_workspace_path(candidate) {
+            return Err(format!(
+                "{label} must be a relative path inside the plan directory"
+            ));
+        }
+    }
     if !file.is_empty() && key.is_empty() {
         return Err("envFile requires envVar".into());
     }
@@ -235,6 +242,20 @@ impl Slots<'_> {
             _ => Ok(()),
         }
     }
+}
+
+fn is_relative_workspace_path(path: &str) -> bool {
+    if path.contains('\0') {
+        return false;
+    }
+    let parsed = Path::new(path);
+    !parsed.is_absolute()
+        && !parsed.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
 }
 
 fn check_deployment(project: &Value) -> Result<Option<Value>> {

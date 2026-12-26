@@ -25,7 +25,10 @@ use error::{Failure, Hint, Kind};
 use output::Mode;
 use std::{io::Write, process::exit};
 
-const VERSION: &str = "dev";
+const VERSION: &str = match option_env!("TRACEWAY_VERSION") {
+    Some(version) => version,
+    None => "dev",
+};
 
 pub fn run(edition: Edition) {
     let typed: Vec<_> = std::env::args_os().collect();

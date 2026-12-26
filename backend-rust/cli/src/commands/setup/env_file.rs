@@ -36,6 +36,9 @@ pub fn write(path: &Path, assignments: &[Assignment]) -> io::Result<Vec<Option<O
     let xcconfig = path
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("xcconfig"));
+    let properties = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("properties"));
     let mut text = old.clone().unwrap_or_default();
     let mut exists = old.is_some();
     let mut outcomes = vec![];
@@ -49,7 +52,7 @@ pub fn write(path: &Path, assignments: &[Assignment]) -> io::Result<Vec<Option<O
             true => assignment.value.replace("//", "/$()/"),
             false => assignment.value.clone(),
         };
-        let edited = match assign(&text, &assignment.key, &value) {
+        let edited = match assign(&text, &assignment.key, &value, properties) {
             Some(edited) if edited == text => {
                 outcomes.push(Some(Outcome::Unchanged));
                 continue;
@@ -82,11 +85,11 @@ pub fn write(path: &Path, assignments: &[Assignment]) -> io::Result<Vec<Option<O
 }
 
 /// Replaces the value in every line that sets the key, if there is one.
-fn assign(text: &str, key: &str, value: &str) -> Option<String> {
+fn assign(text: &str, key: &str, value: &str, properties: bool) -> Option<String> {
     let mut found = false;
     let lines = text
         .split_inclusive('\n')
-        .map(|line| match prefix(line, key) {
+        .map(|line| match prefix(line, key, properties) {
             Some(prefix) => {
                 found = true;
                 let end = &line[line.trim_end_matches(['\n', '\r']).len()..];
@@ -99,14 +102,26 @@ fn assign(text: &str, key: &str, value: &str) -> Option<String> {
 }
 
 /// What is in front of the key in a line that sets it, such as `export `.
-fn prefix<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+fn prefix<'a>(line: &'a str, key: &str, properties: bool) -> Option<&'a str> {
     let mut rest = line.trim_start();
-    if let Some(tail) = rest.strip_prefix("export")
+    if !properties
+        && let Some(tail) = rest.strip_prefix("export")
         && tail.starts_with(char::is_whitespace)
     {
         rest = tail.trim_start();
     }
-    let sets = rest.strip_prefix(key)?.trim_start().starts_with('=');
+    let after = rest.strip_prefix(key)?;
+    let sets = if properties {
+        after.starts_with(['=', ':'])
+            || after.starts_with([' ', '\t'])
+                && after
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with(['=', ':'])
+            || after.starts_with([' ', '\t'])
+                && !after.trim_start_matches([' ', '\t', '\r', '\n']).is_empty()
+    } else {
+        after.trim_start().starts_with('=')
+    };
     sets.then(|| &line[..line.len() - rest.len()])
 }
 
@@ -142,10 +157,18 @@ mod tests {
     fn edits_in_place() {
         let text = "# A=1\nexport A = old\r\nAB=2\n  A=x";
         assert_eq!(
-            assign(text, "A", "new").unwrap(),
+            assign(text, "A", "new", false).unwrap(),
             "# A=1\nexport A=new\r\nAB=2\n  A=new"
         );
-        assert_eq!(assign(text, "B", "new"), None);
+        assert_eq!(assign(text, "B", "new", false), None);
+        assert_eq!(
+            assign("a.b: old\nc.d value\n", "a.b", "new", true).unwrap(),
+            "a.b=new\nc.d value\n"
+        );
+        assert_eq!(
+            assign("a.b: old\nc.d value\n", "c.d", "new", true).unwrap(),
+            "a.b: old\nc.d=new\n"
+        );
         assert_eq!(append("A=1", "B", "2"), "A=1\nB=2\n");
         assert_eq!(append("A=1\r\n", "B", "2"), "A=1\r\nB=2\r\n");
     }

@@ -2,6 +2,7 @@
 use super::Server;
 use crate::{
     VERSION,
+    api::address,
     args::Args,
     commands::Context,
     edition::Edition,
@@ -10,21 +11,41 @@ use crate::{
 };
 use std::{
     env,
-    io::{self, BufRead, Write},
+    io::{self, BufRead, Read, Write},
 };
+
+const MAX_LINE_BYTES: usize = 4 << 20;
 
 pub fn run(edition: Edition, args: &Args) -> Result<()> {
     let mut server = match from_environment(edition, args)? {
         Some(server) => server,
         None => from_profile(edition, args)?,
     };
+    let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
-        let line = line.map_err(io_error)?;
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let n = (&mut input)
+            .take((MAX_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut buf)
+            .map_err(io_error)?;
+        if n == 0 {
+            break;
+        }
+        if buf.len() > MAX_LINE_BYTES {
+            return Err(Failure::new(
+                Kind::Usage,
+                format!("MCP message exceeds {MAX_LINE_BYTES} bytes"),
+            ));
+        }
+        let line = String::from_utf8(buf.clone())
+            .map_err(|e| Failure::new(Kind::Usage, format!("invalid UTF-8 on stdin: {e}")))?;
+        let line = line.trim_end_matches(['\r', '\n']);
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(answer) = server.line(&line) {
+        if let Some(answer) = server.line(line) {
             out.write_all(format!("{answer}\n").as_bytes())
                 .and_then(|()| out.flush())
                 .map_err(io_error)?;
@@ -62,7 +83,7 @@ fn from_environment(edition: Edition, args: &Args) -> Result<Option<Server>> {
             "TRACEWAY_TOKEN is a write token (tww_): run 'traceway-write mcp' for write access, or use a Read only token (twp_) here",
         ));
     }
-    let url = url.trim_end_matches('/').to_owned();
+    let url = address(&url).ok_or_else(|| refusal(edition, "TRACEWAY_URL is not a valid URL"))?;
     let project = match args.project.as_deref().unwrap_or_default() {
         "" => variable("TRACEWAY_PROJECT"),
         id => id.to_owned(),

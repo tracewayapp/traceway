@@ -194,6 +194,7 @@ pub fn print(context: &Context, answer: &Value) {
                 answer["expiresAt"].as_str().unwrap_or("never")
             );
         }
+        Command::Setup(_) => return setup_summary(answer),
         Command::Dashboards(dashboards::Command::Import { .. }) => {
             return println!("Imported dashboards.");
         }
@@ -222,8 +223,11 @@ fn other(answer: &Value) {
     }
 }
 
-/// The lines of a LogQL query, in the order that was asked for.
+/// The lines or metric series of a LogQL query, in the order that was asked for.
 pub fn log_lines(command: &Command, answer: &Value) {
+    if answer["data"]["resultType"] == "matrix" {
+        return loki_matrix(answer);
+    }
     let mut lines = vec![];
     for stream in rows(&answer["data"]["result"]) {
         let service = stream["stream"]["service_name"]
@@ -248,6 +252,62 @@ pub fn log_lines(command: &Command, answer: &Value) {
     for (time, level, service, line) in lines {
         let time = DateTime::from_timestamp_nanos(time).format("%Y-%m-%d %H:%M:%S%.3f");
         println!("{time}\t{level}\t{service}\t{line}");
+    }
+}
+
+fn loki_matrix(answer: &Value) {
+    let mut table = Table::new("LABELS|POINTS|LATEST");
+    for series in rows(&answer["data"]["result"]) {
+        let labels = series["metric"]
+            .as_object()
+            .map(|map| {
+                let mut pairs: Vec<_> = map
+                    .iter()
+                    .map(|(k, v)| format!("{k}={}", text(v)))
+                    .collect();
+                pairs.sort();
+                if pairs.is_empty() {
+                    "{}".to_owned()
+                } else {
+                    format!("{{{}}}", pairs.join(", "))
+                }
+            })
+            .unwrap_or_else(|| "{}".into());
+        let values = rows(&series["values"]);
+        let latest = values
+            .last()
+            .and_then(|pair| pair.as_array())
+            .and_then(|pair| pair.get(1))
+            .map_or("-".into(), text);
+        table.push(vec![labels, values.len().to_string(), latest]);
+    }
+    table.print();
+}
+
+fn setup_summary(answer: &Value) {
+    let mut table = Table::new("PROJECT|FRAMEWORK|STATUS|ENV FILE|OUTCOME");
+    let mut deployments = vec![];
+    for project in rows(&answer["projects"]) {
+        let name = text(&project["name"]);
+        let env_file = project["envFile"].as_str().unwrap_or("-");
+        let outcome = project["envOutcome"].as_str().unwrap_or("-");
+        table.push(vec![
+            name.clone(),
+            text(&project["framework"]),
+            text(&project["status"]),
+            env_file.into(),
+            outcome.into(),
+        ]);
+        if let Some(platform) = project["deploymentPlatform"].as_str() {
+            deployments.push((name, platform.to_owned(), text(&project["connectionUrl"])));
+        }
+    }
+    table.print();
+    if !deployments.is_empty() {
+        println!("\nNext steps (deployment credentials):");
+        for (name, platform, url) in deployments {
+            println!("  {name} ({platform}): {url}");
+        }
     }
 }
 

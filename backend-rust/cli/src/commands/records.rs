@@ -96,11 +96,11 @@ fn recorded_time(text: Option<&str>) -> Result<&str> {
 }
 
 /// An id that is safe to put in a path.
-fn path_id(id: &str) -> Result<&str> {
-    if id.is_empty() || id.contains(['/', '?', '#']) || matches!(id, "." | "..") {
+fn path_id(id: &str) -> Result<String> {
+    if id.is_empty() || id.contains(['/', '?', '#', '%']) || matches!(id, "." | "..") {
         return Err(usage(format!("invalid id {id:?}")));
     }
-    Ok(id)
+    Ok(crate::api::segment(id))
 }
 
 pub fn show<A: Api>(
@@ -204,7 +204,7 @@ impl Sessions {
                         time::parse(text).map_err(|e| usage(format!("--started-at: {e}")))?;
                         json!(text)
                     }
-                    None => session_start(&mut project, id)?.ok_or_else(|| {
+                    None => session_start(&mut project, &id)?.ok_or_else(|| {
                         let message = "no session with this id started in the last 30 days";
                         Failure::new(Kind::NotFound, message).hint(format!(
                             "pass --started-at for an older session, or check the project ({} sessions list --since 7d)",

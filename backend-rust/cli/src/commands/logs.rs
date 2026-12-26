@@ -56,9 +56,12 @@ pub struct Query {
     step: String,
 }
 
-/// Whether an answer holds the lines of a LogQL query.
+/// Whether an answer holds the lines or metric series of a LogQL query.
 pub fn is_loki(answer: &Value) -> bool {
-    answer["data"]["resultType"] == "streams"
+    matches!(
+        answer["data"]["resultType"].as_str(),
+        Some("streams" | "matrix")
+    )
 }
 
 impl Command {

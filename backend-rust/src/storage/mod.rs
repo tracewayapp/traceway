@@ -9,18 +9,28 @@ use std::{
     io::{self, ErrorKind, Write},
     os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
-    sync::OnceLock,
+    sync::{Mutex, OnceLock, mpsc},
+    thread,
     time::Duration,
 };
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::config;
+use crate::{config, monitoring, unwind};
 
 static REMOTE: OnceLock<s3::Store> = OnceLock::new();
+static BACKGROUND: OnceLock<mpsc::SyncSender<Upload>> = OnceLock::new();
 
 /// For a whole transfer with its repetitions: a debug file may be 250 MB.
 const TIMEOUT: Duration = Duration::from_secs(300);
+const BACKGROUND_WORKERS: usize = 16;
+const BACKGROUND_QUEUE: usize = 256;
+
+struct Upload {
+    key: String,
+    data: Vec<u8>,
+    context: &'static str,
+}
 
 pub fn init() -> Result<()> {
     match config::text("STORAGE_TYPE").as_deref() {
@@ -69,6 +79,45 @@ pub fn write(key: impl AsRef<Path>, data: &[u8]) -> Result<()> {
     match REMOTE.get() {
         Some(remote) => remote.write(key, data.to_vec(), TIMEOUT),
         None => write_file(&root().join(key), data),
+    }
+}
+
+/// Queues a non-blocking archive write on a bounded worker pool so slow object storage cannot spawn
+/// unbounded OS threads or stall ingest workers.
+pub fn write_background(key: String, data: Vec<u8>, context: &'static str) {
+    let sender = BACKGROUND.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<Upload>(BACKGROUND_QUEUE);
+        let rx = std::sync::Arc::new(Mutex::new(rx));
+        for _ in 0..BACKGROUND_WORKERS {
+            let rx = rx.clone();
+            let _ = thread::Builder::new().spawn(move || {
+                loop {
+                    let job = {
+                        let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.recv()
+                    };
+                    let Ok(job) = job else { break };
+                    unwind::tick(|| {
+                        if let Err(e) = write(&job.key, &job.data) {
+                            monitoring::capture(format!(
+                                "failed to write {} (key={}): {e:#}",
+                                job.context, job.key
+                            ));
+                        }
+                    });
+                }
+            });
+        }
+        tx
+    });
+    if let Err(error) = sender.try_send(Upload { key, data, context }) {
+        let dropped = match error {
+            mpsc::TrySendError::Full(u) | mpsc::TrySendError::Disconnected(u) => u,
+        };
+        monitoring::capture(format!(
+            "dropped {} upload (key={}): background upload queue is full",
+            dropped.context, dropped.key
+        ));
     }
 }
 

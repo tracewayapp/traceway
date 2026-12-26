@@ -51,8 +51,8 @@ pub fn hosts(
         };
         let host = hosts.entry(server.clone()).or_default();
         let at: i64 = row.get(0)?;
-        // ClickHouse has no other way to say that it is no number.
-        let Some(value) = row.get::<_, Option<f64>>(3)? else {
+        // ClickHouse has no other way to say that it is no number; DuckDB and SQLite can return non-finite floats.
+        let Some(value) = row.get::<_, Option<f64>>(3)?.filter(|v| v.is_finite()) else {
             return Ok(());
         };
         let name: String = row.get(1)?;

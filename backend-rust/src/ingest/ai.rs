@@ -15,7 +15,6 @@ use crate::{
     db::telemetry,
     error::Result,
     ingest::string_attr,
-    monitoring,
     repositories::{
         telemetry::ai_traces::{self, NewCall},
         transactional::projects,
@@ -405,18 +404,9 @@ const STANDARD: &[&str] = &[
 pub type Payload = (String, String);
 /// The rows are stored already, so a slow or failing store costs nobody else.
 pub fn upload(payloads: Vec<Payload>) {
-    if payloads.is_empty() {
-        return;
+    for (key, content) in payloads {
+        storage::write_background(key, content.into_bytes(), "AI trace conversation");
     }
-    crate::unwind::detached(move || {
-        for (key, content) in payloads {
-            if let Err(e) = storage::write(&key, content.as_bytes()) {
-                monitoring::capture(format!(
-                    "failed to write AI trace conversation (key={key}): {e:#}"
-                ))
-            }
-        }
-    });
 }
 impl CallData<'_> {
     pub fn store(

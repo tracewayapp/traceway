@@ -71,6 +71,8 @@ pub struct Store {
     /// Inside a transaction, which a new session knows nothing of.
     in_transaction: Cell<bool>,
     statements: RefCell<Statements>,
+    /// Evicted or outdated prepared statements waiting to be deallocated outside a transaction.
+    pending_deallocates: RefCell<Vec<String>>,
 }
 
 impl Store {
@@ -83,6 +85,7 @@ impl Store {
                 is_stuck: Cell::default(),
                 in_transaction: Cell::default(),
                 statements: RefCell::default(),
+                pending_deallocates: RefCell::default(),
             };
             store.set_up()?;
             Ok(store)
@@ -119,8 +122,13 @@ impl Store {
         let renewed = dial::reach(|| {
             self.session.reset();
             self.statements.borrow_mut().clear();
+            self.pending_deallocates.borrow_mut().clear();
             self.set_up()
         });
+        if renewed.is_err() {
+            // A reset connection whose SET statements failed must not return to the pool unconfigured.
+            self.is_stuck.set(true);
+        }
         renewed.is_ok()
     }
 
@@ -153,7 +161,11 @@ impl Store {
         }
         sql::end_transaction(&DATABASE);
         self.in_transaction.set(false);
-        self.set("COMMIT")
+        let result = self.set("COMMIT");
+        if result.is_ok() {
+            self.flush_deallocates();
+        }
+        result
     }
 
     /// Undoes an open transaction, if there is one. When that fails, the session is lost and the
@@ -164,6 +176,7 @@ impl Store {
         if !self.is_stuck.get() && self.session.transaction_status() != transaction::Status::Idle {
             drop(self.set("ROLLBACK"));
         }
+        self.flush_deallocates();
     }
 
     /// Runs a statement without arguments or a result.
@@ -239,8 +252,8 @@ impl Store {
             self.ask(|session| session.send_query_prepared(Some(&name), args, &[], Format::Text))?;
         if is_outdated(&result) {
             self.statements.borrow_mut().forget(sql);
+            self.deallocate(&name);
             if !self.in_transaction.get() {
-                self.deallocate(&name);
                 return self.send_text(&statement.text, args);
             }
         }
@@ -259,8 +272,30 @@ impl Store {
     }
 
     /// Without it, the server keeps the statement until the session ends, and that is all.
+    /// Running DEALLOCATE inside an active transaction risks aborting it on any error, so defer
+    /// until the session is idle outside a transaction.
     fn deallocate(&self, name: &str) {
+        if self.in_transaction.get() {
+            self.pending_deallocates.borrow_mut().push(name.to_owned());
+            return;
+        }
         drop(self.set(&format!("DEALLOCATE {name}")));
+    }
+
+    fn flush_deallocates(&self) {
+        if self.is_stuck.get() || self.in_transaction.get() {
+            return;
+        }
+        if self.session.transaction_status() != transaction::Status::Idle {
+            return;
+        }
+        let pending = std::mem::take(&mut *self.pending_deallocates.borrow_mut());
+        for name in pending {
+            if self.is_stuck.get() || !self.is_connected() {
+                break;
+            }
+            drop(self.set(&format!("DEALLOCATE {name}")));
+        }
     }
 
     /// Sends a request and waits for its answer. A lookup gives up on a server that does not answer.

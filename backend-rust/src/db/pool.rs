@@ -72,8 +72,34 @@ impl<T: Session> DerefMut for Leased<'_, T> {
 impl<T: Session> Drop for Leased<'_, T> {
     fn drop(&mut self) {
         if let Some(mut session) = self.held.take() {
+            let slot = SlotGuard::new(self.pool);
             let keep = session.settle();
+            slot.disarm();
             self.pool.put(keep.then_some(session));
+        }
+    }
+}
+
+/// Ensures a reserved pool slot is released even if `usable()`, `connect()`, or `settle()` panics.
+struct SlotGuard<'a, T: Session> {
+    pool: &'a Pool<T>,
+    armed: bool,
+}
+
+impl<'a, T: Session> SlotGuard<'a, T> {
+    fn new(pool: &'a Pool<T>) -> Self {
+        Self { pool, armed: true }
+    }
+
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl<T: Session> Drop for SlotGuard<'_, T> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.pool.put(None);
         }
     }
 }
@@ -101,16 +127,26 @@ impl<T: Session> Pool<T> {
 
     fn put(&self, session: Option<T>) {
         let mut state = self.state.guard();
-        match session {
-            Some(session) => state.idle.push(session),
+        let (dropped, freed_many) = match session {
+            Some(session) => {
+                state.idle.push(session);
+                (Vec::new(), false)
+            }
             // One dead session usually means a restarted or stuck server, so its neighbours are dead too.
             None => {
-                state.open -= 1 + state.idle.len();
-                state.idle.clear();
+                let dropped = std::mem::take(&mut state.idle);
+                state.open -= 1 + dropped.len();
+                let many = !dropped.is_empty();
+                (dropped, many)
             }
-        }
+        };
         drop(state);
-        self.freed.notify_one();
+        if freed_many {
+            self.freed.notify_all();
+        } else {
+            self.freed.notify_one();
+        }
+        drop(dropped);
     }
 
     pub fn get(&self) -> Result<Leased<'_, T>> {
@@ -125,12 +161,13 @@ impl<T: Session> Pool<T> {
                 if waited {
                     self.waited(started);
                 }
-                return match idle.filter(Session::usable) {
-                    Some(session) => Ok(self.lease(session)),
-                    None => (self.connect)()
-                        .map(|session| self.lease(session))
-                        .inspect_err(|_| self.put(None)),
-                };
+                let slot = SlotGuard::new(self);
+                let session = match idle.filter(Session::usable) {
+                    Some(session) => Ok(session),
+                    None => (self.connect)(),
+                }?;
+                slot.disarm();
+                return Ok(self.lease(session));
             }
             let left = self.patience.saturating_sub(started.elapsed());
             if left.is_zero() {
@@ -221,6 +258,13 @@ mod tests {
         for _ in 0..3 {
             assert!(pool.get().is_err());
         }
+        assert_eq!(pool.stats().open, 0);
+    }
+
+    #[test]
+    fn a_panicking_connect_frees_its_slot() {
+        let pool = Pool::<Fake>::new(1, || panic!("boom"));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool.get())).is_err());
         assert_eq!(pool.stats().open, 0);
     }
 }

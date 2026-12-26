@@ -5,7 +5,7 @@ use chrono::{SubsecRound, TimeDelta};
 use super::store::otel_span_traceql::{DIALECT, span_row};
 use crate::{
     db::telemetry::{Connection, ToSql, params_from_iter},
-    error::{Result, internal},
+    error::Result,
     models::traceql::{MARGIN, Operand, Predicate, Scan, SpanRow, nanoseconds},
     time::stamp,
 };
@@ -16,6 +16,8 @@ pub struct Dialect {
     pub attribute: &'static str,
     /// Whether that text is an array, which is stored as JSON.
     pub is_array: &'static str,
+    /// Formats a span attribute key as the argument expected by `attribute` and `is_array`.
+    pub attribute_key: fn(&str) -> String,
     pub start: &'static str,
     pub columns: &'static str,
     /// `columns` as the outer statement reads them.
@@ -62,13 +64,11 @@ pub fn spans(
     mut each: impl FnMut(SpanRow) -> Result<()>,
 ) -> Result<()> {
     let (sql, args) = statement(scan);
-    let mut statement = db.prepare(&sql).map_err(internal)?;
-    let mut rows = statement
-        .query(params_from_iter(args.into_iter().map(Arg::boxed)))
-        .map_err(internal)?;
-    while let Some(row) = rows.next().map_err(internal)? {
+    let mut statement = db.prepare(&sql)?;
+    let mut rows = statement.query(params_from_iter(args.into_iter().map(Arg::boxed)))?;
+    while let Some(row) = rows.next()? {
         check_time()?;
-        each(span_row(row).map_err(internal)?)?;
+        each(span_row(row)?)?;
     }
     Ok(())
 }
@@ -109,9 +109,10 @@ impl Writer {
                 let Dialect {
                     attribute,
                     is_array,
+                    attribute_key,
                     ..
                 } = DIALECT;
-                let key = Arg::Text(key.clone());
+                let key = Arg::Text(attribute_key(key));
                 self.args.push(key.clone());
                 let equal = if *value == Operand::Integer(0) {
                     // The float -0.0, which equals it, is stored with its sign.

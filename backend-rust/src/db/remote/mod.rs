@@ -31,11 +31,9 @@ pub fn open() -> anyhow::Result<(Connection, Connection)> {
 }
 
 /// Opens both databases as they are, without migrating them or starting workers: a release check runs
-/// while the previous process is still up. Reads `.env`, so call it before starting a thread.
-#[expect(unsafe_code)]
+/// while the previous process is still up. Reads `.env` if the process is still single-threaded.
 pub fn preflight_connections() -> anyhow::Result<(Connection, Connection)> {
-    // SAFETY: the caller has started no thread yet.
-    unsafe { dotenv::load() };
+    dotenv::load_if_single_threaded();
     let clickhouse = ClickHouse::connect()?;
     anyhow::ensure!(
         migrations::telemetry_version(&clickhouse, false)? > 0,

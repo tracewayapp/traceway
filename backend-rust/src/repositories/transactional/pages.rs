@@ -227,13 +227,15 @@ pub fn resolve_for_issue(
     user: i64,
     at: &str,
 ) -> Result<usize> {
+    let pattern = telemetry::like_pattern(&format!("|{hash}"));
+    let pattern = pattern.strip_suffix('%').unwrap_or(&pattern);
     let pages = db
         .prepare_cached(
             "UPDATE pages SET status='resolved',resolved_by=?1,resolved_at=?2,next_escalation_at=NULL,updated_at=?2
             WHERE project_id=?3 AND status<>'resolved' AND rule_type IN ('new_error','error_regression')
-            AND substr(dedup_key,-length(?4)-1)='|'||?4 RETURNING id",
+            AND dedup_key LIKE ?4 ESCAPE '\\' RETURNING id",
         )?
-        .query_map(params![user, time_column(at), project, hash], |row| row.get(0))?
+        .query_map(params![user, time_column(at), project, pattern], |row| row.get(0))?
         .collect::<Result<Vec<i64>>>()?;
     for page in &pages {
         let notifications = db

@@ -116,7 +116,12 @@ impl Histogram {
             "max" => self.max,
             "good_ratio" => self.ratio(threshold),
             "" | "avg" => self.total / self.count,
-            _ => self.percentile(agg[1..].parse::<f64>().unwrap_or_default() / 100.),
+            _ => self.percentile(
+                agg.strip_prefix('p')
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .unwrap_or_default()
+                    / 100.,
+            ),
         }
     }
 

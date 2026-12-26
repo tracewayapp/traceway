@@ -7,6 +7,36 @@ use std::{borrow::Cow, env, ffi::OsStr, os::unix::ffi::OsStrExt, sync::LazyLock}
 type Vars = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// Sets what `.env` holds and the environment does not. A file with an error sets nothing.
+/// Refuses to mutate the process environment if more than one OS thread is running.
+#[expect(unsafe_code)]
+pub fn load_if_single_threaded() {
+    if !is_single_threaded() {
+        return;
+    }
+    // SAFETY: verified above that this process currently has only one OS thread.
+    unsafe { load() };
+}
+
+fn is_single_threaded() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|status| {
+                status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Threads:"))
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+            })
+            == Some(1)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Sets what `.env` holds and the environment does not. A file with an error sets nothing.
 ///
 /// # Safety
 /// No other thread may exist yet.

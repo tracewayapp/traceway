@@ -45,7 +45,7 @@ pub fn store(
     let events = Events::new(meter);
     let resolved = Resolved::default();
     look_up_stacks(&resolved, project, &batch);
-    let mut db = app.upload_store(|| !has_events(&batch))?;
+    let mut db = app.upload_store(|| !outcome.has_review() && !has_events(&batch))?;
     let transaction = db.transaction()?;
     let rows = Inserts::new(&transaction);
     let mut vitals = vec![];

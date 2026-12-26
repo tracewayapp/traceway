@@ -72,7 +72,7 @@ fn move_project(app: &App, project: &str) -> anyhow::Result<()> {
         }
     }
     app.db()?.execute(
-        "INSERT INTO source_map_flatten_migrations(project_id,migrated_at) VALUES(?,?)",
+        "INSERT INTO source_map_flatten_migrations(project_id,migrated_at) VALUES(?,?) ON CONFLICT (project_id) DO NOTHING",
         params![project, time_column(&now())],
     )?;
     Ok(())

@@ -155,12 +155,13 @@ impl Rule {
         };
         let cooldown = || rules.hold(self.id, &token, self.cooldown_minutes);
         if !recovered {
-            if self.looks_while_cooling() && rules.cooling(self.id, &token) {
-                return Ok(());
-            }
-            // Nobody looks at an AI call twice, so one that cannot be reported waits like any other.
             if self.kind.about_ai() {
-                cooldown();
+                // Atomic claim prevents concurrent OTLP ingest threads from firing duplicate AI alerts.
+                if !rules.claim(self.id, &token, self.cooldown_minutes) {
+                    return Ok(());
+                }
+            } else if self.looks_while_cooling() && rules.cooling(self.id, &token) {
+                return Ok(());
             }
         }
         let mut db = app.db()?;

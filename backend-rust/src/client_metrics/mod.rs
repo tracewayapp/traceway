@@ -353,12 +353,16 @@ impl Pipeline {
 
     /// Takes observations off what an address can send in this minute.
     fn charge(&mut self, source: &Source<'_>, cost: f64) -> Result<(), &'static str> {
+        const MAX_ADDRESSES: usize = 65_536;
         let minute = source.now / MINUTE;
         if self.minute != minute {
             self.minute = minute;
             self.limits.clear();
         }
-        let address = (source.project.into(), source.ip);
+        let address = (source.project.into(), source.ip.to_canonical());
+        if !self.limits.contains_key(&address) && self.limits.len() >= MAX_ADDRESSES {
+            return Err("rate_limit");
+        }
         let used = self.limits.entry(address).or_default();
         // A balancer spreads one address over every replica.
         if *used + cost > MAX_OBSERVATIONS / slo::instances() as f64 {

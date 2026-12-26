@@ -18,7 +18,7 @@ use crate::{
     db::telemetry,
     error::{Result, err},
     models::profile::Labels,
-    monitoring, storage, unwind,
+    monitoring, storage,
 };
 
 /// Stores `data`: in OpenTelemetry's format, or in pprof's own if there is a `query` that tells whose
@@ -60,12 +60,7 @@ pub fn ingest(
     }
     telemetry::commit_in_order(tx, &["profiling_stacks", "profiling_samples", "profiles"])?;
     if !key.is_empty() {
-        let raw = data.to_vec();
-        unwind::detached(move || {
-            if let Err(e) = storage::write(&key, &raw) {
-                monitoring::capture(format!("failed to write profile archive (key={key}): {e}"));
-            }
-        });
+        storage::write_background(key, data.to_vec(), "profile archive");
     }
     let (signal, table) = if native {
         ("native", "profiles")

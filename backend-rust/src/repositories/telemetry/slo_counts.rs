@@ -91,7 +91,9 @@ fn events(window: Window, sli: &Sli) -> Option<Events> {
             }
             for attribute in &sli.attributes {
                 events.and(&format!("{}=?", telemetry::json_value("span_attributes")));
-                events.args.push(format!("$.\"{}\"", attribute.key));
+                events
+                    .args
+                    .push(format!("$.{}", serde_json::json!(attribute.key)));
                 events.args.push(attribute.value.clone());
             }
             if let Some(slowest) = sli.good.slowest() {

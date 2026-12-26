@@ -159,19 +159,21 @@ pub fn list(
     filter: &SessionFilter,
     mut sessions: Sessions,
 ) -> Result<Vec<Session>> {
-    if filter.order_by == "duration" {
+    let tie = if filter.order_by == "duration" {
         sessions = sessions.by_duration(filter, project)?;
+        "s.id"
     } else {
         sessions.sql = format!("SELECT * {} ORDER BY started_at", sessions.sql);
-    }
+        "id"
+    };
+    let dir = if filter.sort_direction == "asc" {
+        "ASC"
+    } else {
+        "DESC"
+    };
     let sql = format!(
-        "{} {} LIMIT {} OFFSET {}{}",
+        "{} {dir}, {tie} {dir} LIMIT {} OFFSET {}{}",
         sessions.sql,
-        if filter.sort_direction == "asc" {
-            "ASC"
-        } else {
-            "DESC"
-        },
         filter.pagination.size(),
         filter.pagination.offset(),
         SETTINGS,

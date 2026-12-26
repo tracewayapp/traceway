@@ -6,6 +6,7 @@ use crate::{
 pub const DIALECT: Dialect = Dialect {
     attribute: "span_attributes[?]",
     is_array: "startsWith(span_attributes[?], '[')",
+    attribute_key: |key| key.to_owned(),
     start: "start_time_unix_nano",
     columns: "trace_id, span_id, parent_span_id, duration, span_version, resource_pb, scope_pb, span_pb",
     output: "trace_id, span_id, parent_span_id, duration, base64Encode(span_version), base64Encode(resource_pb), base64Encode(scope_pb), base64Encode(span_pb)",

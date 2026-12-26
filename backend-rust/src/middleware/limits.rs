@@ -13,6 +13,7 @@ use crate::{
 
 /// How often the windows that are over are dropped.
 const SWEEP: Duration = Duration::from_secs(10);
+const MAX_KEYS: usize = 65_536;
 
 #[derive(Default)]
 pub struct Limits(Mutex<Windows>);
@@ -35,7 +36,17 @@ impl Limits {
         let mut windows = self.0.guard();
         if windows.next_sweep.is_none_or(|due| due <= now) {
             windows.by_key.retain(|_, window| window.end > now);
+            let target = (windows.by_key.len() * 2).max(256);
+            if windows.by_key.capacity() > target * 2 {
+                windows.by_key.shrink_to(target);
+            }
             windows.next_sweep = Some(now + SWEEP);
+        }
+        if !windows.by_key.contains_key(&key) && windows.by_key.len() >= MAX_KEYS {
+            windows.by_key.retain(|_, window| window.end > now);
+            if windows.by_key.len() >= MAX_KEYS {
+                return Err(err(429, "Too many requests, try again shortly").retry_after(1));
+            }
         }
         let opened = Window {
             end: now + window.max(Duration::from_secs(1)),

@@ -57,8 +57,8 @@ pub fn read(
         let Some(metric) = METRICS.iter().position(named) else {
             return Ok(());
         };
-        // ClickHouse has no other way to say that it is no number.
-        let Some(mut value) = row.get::<_, Option<f64>>(3)? else {
+        // ClickHouse has no other way to say that it is no number; DuckDB and SQLite can return non-finite floats.
+        let Some(mut value) = row.get::<_, Option<f64>>(3)?.filter(|v| v.is_finite()) else {
             return Ok(());
         };
         if metric == GC_PAUSE {

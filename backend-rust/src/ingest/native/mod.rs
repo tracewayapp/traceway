@@ -152,11 +152,12 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
     let storing = monitoring::span("storing the report");
     let events = notifications::Events::new(&upload);
     let only_appends = || {
-        report.collection_frames.iter().all(|frame| {
-            frame.stack_traces.is_empty()
-                && frame.sessions.is_empty()
-                && frame.session_recordings.is_empty()
-        })
+        !quota.has_review()
+            && report.collection_frames.iter().all(|frame| {
+                frame.stack_traces.is_empty()
+                    && frame.sessions.is_empty()
+                    && frame.session_recordings.is_empty()
+            })
     };
     let mut db = app.upload_store(only_appends)?;
     let transaction = db.transaction()?;

@@ -63,10 +63,8 @@ const MAX_BLOCKING_THREADS: usize = 4096;
 const DEFAULT_REPORT_MB: usize = 64;
 
 /// Runs the server until it is told to stop.
-#[expect(unsafe_code)]
 pub fn run(extensions: Extensions) -> anyhow::Result<()> {
-    // SAFETY: no other thread exists yet.
-    unsafe { dotenv::load() };
+    dotenv::load_if_single_threaded();
     let startup = ext::install(extensions);
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -217,7 +215,10 @@ async fn serve(
     // The listeners stay open meanwhile: this instance may be its own OTLP collector.
     monitoring::blocking(move || shutdown::finish_work(&app, deadline, recordings)).await?;
     let _ = stop.send(true);
-    let _ = time::timeout(Duration::from_secs(1), servers.join_all()).await;
+    let drain = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_secs(1));
+    let _ = time::timeout(drain, servers.join_all()).await;
     if let Some(signal) = signal {
         end_by(signal);
     }

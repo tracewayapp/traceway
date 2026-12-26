@@ -207,6 +207,10 @@ impl Messages {
         }
         false
     }
+
+    pub fn has_review(&self) -> bool {
+        self.outcome.has_review()
+    }
 }
 
 /// What became of the records of an upload.
@@ -217,6 +221,12 @@ pub struct Outcome {
     /// The attributes of the issue to make, and the session it is linked to.
     review: Option<Attributes>,
     session: Option<String>,
+}
+
+impl Outcome {
+    pub fn has_review(&self) -> bool {
+        self.review.is_some()
+    }
 }
 
 pub fn records(batch: &ExportLogsServiceRequest) -> impl Iterator<Item = &LogRecord> {

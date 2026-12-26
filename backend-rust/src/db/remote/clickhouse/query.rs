@@ -94,7 +94,31 @@ impl Stream {
         if !self.next_line()? {
             return Ok(None);
         }
-        let cells: Vec<Cell> = serde_json::from_slice(&self.line).map_err(failure)?;
+        let cells: Vec<Cell> = match serde_json::from_slice(&self.line) {
+            Ok(cells) => cells,
+            Err(error) => {
+                // ClickHouse >= 25 writes raw exception text mid-stream after the response buffer flushes.
+                let mut text = String::from_utf8_lossy(&self.line).into_owned();
+                let mut rest = Vec::new();
+                let _ = (&mut self.source).take(4096).read_to_end(&mut rest);
+                if !rest.is_empty() {
+                    text.push_str(&String::from_utf8_lossy(&rest));
+                }
+                if text.contains("Code: ") && text.contains("Exception") {
+                    return Err(super::exception::exception(None, 500, &text));
+                }
+                return Err(failure(error));
+            }
+        };
+        // ClickHouse < 25 appends a mid-stream exception as a single-element JSON array.
+        if cells.len() == 1
+            && let Value::Text(text) = &cells[0].0
+            && text.starts_with("Code: ")
+            && text.contains(". DB::")
+            && (self.names.len() != 1 || text.contains("(version "))
+        {
+            return Err(super::exception::exception(None, 500, text));
+        }
         let mut values: Vec<_> = cells.into_iter().map(|cell| cell.0).collect();
         if self.is_otlp {
             values = vec![Value::Blob(otlp(&values)?)];

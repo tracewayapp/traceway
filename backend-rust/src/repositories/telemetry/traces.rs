@@ -114,23 +114,31 @@ fn ids(
     } else {
         "started"
     };
-    let sql = format!(
+    let having = tests.join(" AND ");
+    let query = format!(
         "SELECT trace_id,count(*) OVER () FROM (
             SELECT trace_id,{start} AS started,{end} AS ended FROM spans_v2
-            WHERE {sql} AND trace_id<>'' GROUP BY trace_id HAVING {}) traces
+            WHERE {sql} AND trace_id<>'' GROUP BY trace_id HAVING {having}) traces
         ORDER BY {order} DESC,trace_id LIMIT {} OFFSET {}{SETTINGS}",
-        tests.join(" AND "),
         page.size(),
         page.offset()
     );
     let mut total = 0;
-    let ids = db
-        .prepare(&sql)?
+    let ids: Vec<String> = db
+        .prepare(&query)?
         .query_map(params_from_iter(&args), |row| {
             total = row.get(1)?;
             row.get(0)
         })?
         .collect::<telemetry::Result<_>>()?;
+    if ids.is_empty() && page.offset() > 0 {
+        let count_sql = format!(
+            "SELECT count(*) FROM (SELECT trace_id FROM spans_v2 WHERE {sql} AND trace_id<>'' GROUP BY trace_id HAVING {having}) traces{SETTINGS}"
+        );
+        total = db
+            .prepare(&count_sql)?
+            .query_row(params_from_iter(&args), |row| row.get(0))?;
+    }
     Ok((ids, total))
 }
 

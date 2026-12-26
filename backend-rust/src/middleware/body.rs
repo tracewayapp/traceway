@@ -100,20 +100,29 @@ impl Parts {
     }
 }
 
+const INITIAL_CAPACITY_CAP: usize = 64 << 10;
+
 /// The whole body, refused with a 413 past `limit`.
 pub async fn read(body: Body, limit: usize, pace: Pace) -> Result<Bytes> {
-    let declared = body.size_hint().lower();
-    if declared > limit as u64 {
+    let hint = body.size_hint();
+    if hint.lower() > limit as u64 {
         return Err(too_large());
     }
+    let exact = hint.exact();
     let mut parts = Parts::new(body, pace);
     let Some(first) = parts.next().await? else {
         return Ok(Bytes::new());
     };
-    if first.len() as u64 == declared {
+    if first.len() > limit {
+        return Err(too_large());
+    }
+    if exact == Some(first.len() as u64) {
         return Ok(first);
     }
-    let mut whole = Vec::with_capacity((declared as usize).max(first.len()));
+    let capacity = (hint.lower() as usize)
+        .min(INITIAL_CAPACITY_CAP)
+        .max(first.len());
+    let mut whole = Vec::with_capacity(capacity);
     let mut next = Some(first);
     while let Some(part) = next {
         if part.len() > limit - whole.len() {

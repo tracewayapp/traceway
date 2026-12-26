@@ -2,8 +2,9 @@ pub use crate::repositories::telemetry::embedded::otel_span_traceql::*;
 use crate::repositories::telemetry::otel_span_traceql::Dialect;
 
 pub const DIALECT: Dialect = Dialect {
-    attribute: r#"json_extract(span_attributes, '$."' || ? || '"')"#,
-    is_array: r#"substr(json_extract(span_attributes, '$."' || ? || '"'), 1, 1) = '['"#,
+    attribute: "json_extract(span_attributes, ?)",
+    is_array: "substr(json_extract(span_attributes, ?), 1, 1) = '['",
+    attribute_key: |key| format!("$.{}", serde_json::json!(key)),
     start: "CAST(start_time_unix_nano AS INTEGER)",
     columns: "trace_id, span_id, parent_span_id, duration, otlp",
     output: "trace_id, span_id, parent_span_id, duration, otlp",

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{
     charts::{Chart, Measure},
@@ -278,7 +278,7 @@ pub struct NewRecord<'a> {
     pub scope_name: &'a str,
     pub scope_version: &'a str,
     pub scope: &'a str,
-    pub attributes: Value,
+    pub attributes: String,
 }
 
 /// Stores records.

@@ -107,10 +107,9 @@ impl Connection {
     }
 
     pub fn execute(&self, sql: &str, args: impl Bind) -> Result<usize> {
-        let args = args.values()?;
         match self {
-            Self::Pg(db) => db.execute(sql, args),
-            Self::Ch(db) => db.execute(sql, args),
+            Self::Pg(db) => db.execute(sql, args.values()?),
+            Self::Ch(db) => args.with(|args| db.execute(sql, args)),
         }
     }
 }

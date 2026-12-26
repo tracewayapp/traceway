@@ -4,18 +4,19 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
+    mem,
 };
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use rusqlite::{
     Result,
-    types::{Value, ValueRef},
+    types::{ToSqlOutput, ValueRef},
 };
 use serde::Deserialize;
 use serde_json::Value as Json;
 use uuid::Uuid;
 
-use crate::db::remote::failure;
+use crate::db::remote::{failure, statement::borrowed};
 
 const NANOS: i128 = 1_000_000_000;
 /// Go's zero time, which its driver stores as the epoch.
@@ -37,23 +38,60 @@ impl Types {
         Self(known.collect())
     }
 
-    /// The rows as one block. A value that is missing where the table takes none gets the column's default.
-    pub fn block(&self, columns: &[String], rows: &[Vec<Value>]) -> Result<Vec<u8>> {
-        let mut out = vec![];
-        write_length(&mut out, columns.len());
-        write_length(&mut out, rows.len());
-        for (index, name) in columns.iter().enumerate() {
-            let known = self.0.get(name);
-            let mut kind = known.cloned().ok_or_else(|| {
+    /// A block of rows with these columns, which has none yet.
+    pub fn block(&self, columns: &[String]) -> Result<Block> {
+        let columns = columns.iter().map(|name| {
+            let known = self.0.get(name).cloned();
+            let kind = known.ok_or_else(|| {
                 failure(format!("ClickHouse has no column {name} to insert into"))
             })?;
-            if rows.iter().any(|row| row[index] == Value::Null) {
-                kind = kind.nullable();
+            Ok((name.clone(), kind))
+        });
+        Ok(Block {
+            columns: columns.collect::<Result<_>>()?,
+            count: 0,
+            is_broken: false,
+        })
+    }
+}
+
+/// Rows for one insert, whose values go to their columns at once.
+pub struct Block {
+    columns: Vec<(String, Type)>,
+    pub count: usize,
+    /// Whether a row did not fit, which leaves some columns with one value more than the others.
+    is_broken: bool,
+}
+
+impl Block {
+    /// Adds a row. A value that is missing where the table takes none gets the column's default.
+    pub fn add(&mut self, row: &[ToSqlOutput]) -> Result<()> {
+        let pushed = self.push(row);
+        self.is_broken |= pushed.is_err();
+        pushed
+    }
+
+    fn push(&mut self, row: &[ToSqlOutput]) -> Result<()> {
+        for ((name, kind), value) in self.columns.iter_mut().zip(row) {
+            let value = borrowed(value)?;
+            if value == ValueRef::Null {
+                kind.allow_nulls(self.count);
             }
-            for row in rows {
-                let pushed = kind.column.push(ValueRef::from(&row[index]));
-                pushed.map_err(|e| failure(format!("column {name}: {e}")))?;
-            }
+            let pushed = kind.column.push(value);
+            pushed.map_err(|e| failure(format!("column {name}: {e}")))?;
+        }
+        self.count += 1;
+        Ok(())
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        if self.is_broken {
+            return Err(failure("a row did not fit its table"));
+        }
+        let mut out = vec![];
+        write_length(&mut out, self.columns.len());
+        write_length(&mut out, self.count);
+        for (name, kind) in &self.columns {
             write_text(&mut out, name.as_bytes());
             write_text(&mut out, kind.name.as_bytes());
             kind.column.write_prefix(&mut out);
@@ -92,7 +130,9 @@ impl Type {
                 _ => return None,
             },
             "Array" => Column::Array(vec![], inner(0)?.into()),
-            "Map" => Column::Map(vec![], [inner(0)?, inner(1)?].into()),
+            "Map" if arguments == ["LowCardinality(String)", "String"] => {
+                Column::Map(Maps::default())
+            }
             "Tuple" => Column::Tuple((0..arguments.len()).map(inner).collect::<Option<_>>()?),
             "SimpleAggregateFunction" => return Self::parse(arguments.get(1)?),
             _ => return None,
@@ -103,17 +143,16 @@ impl Type {
         })
     }
 
-    /// The server takes a null for a value that is missing, and puts the column's default there.
-    fn nullable(self) -> Self {
-        let (name, kind) = match self.column {
-            Column::Plain(kind, _) => (self.name, kind),
-            Column::Dictionary(_) => ("String".into(), Plain::Text),
-            _ => return self,
+    /// The server takes a null for a value that is missing, and puts the column's default there. The
+    /// column has `count` values already.
+    fn allow_nulls(&mut self, count: usize) {
+        let (name, kind, data) = match &mut self.column {
+            Column::Plain(kind, data) => (mem::take(&mut self.name), *kind, mem::take(data)),
+            Column::Dictionary(dictionary) => ("String".into(), Plain::Text, dictionary.plain()),
+            _ => return,
         };
-        Self {
-            name: format!("Nullable({name})"),
-            column: Column::Nullable(vec![], kind, vec![]),
-        }
+        self.name = format!("Nullable({name})");
+        self.column = Column::Nullable(vec![0; count], kind, data);
     }
 }
 
@@ -134,7 +173,7 @@ enum Column {
     Dictionary(Dictionary),
     Nullable(Vec<u8>, Plain, Vec<u8>),
     Array(Vec<u64>, Box<Column>),
-    Map(Vec<u64>, Box<[Column; 2]>),
+    Map(Maps),
     Tuple(Vec<Column>),
 }
 
@@ -157,20 +196,7 @@ impl Column {
                     kind.write(data, value)?;
                 }
             }
-            Self::Map(ends, columns) => {
-                let [keys, values] = &mut **columns;
-                let json = text(value);
-                // Sorted, because a map in a sorting key is compared in the order it was written in.
-                let map: BTreeMap<Text, Text> = match value {
-                    ValueRef::Null => BTreeMap::new(),
-                    _ => serde_json::from_slice(&json).map_err(failure)?,
-                };
-                add_end(ends, map.len());
-                for (key, value) in &map {
-                    keys.push(ValueRef::Text(key.0.as_bytes()))?;
-                    values.push(ValueRef::Text(value.0.as_bytes()))?;
-                }
-            }
+            Self::Map(maps) => maps.push(&text(value))?,
             Self::Array(..) | Self::Tuple(_) => {
                 let json = match value {
                     ValueRef::Null => Json::Array(vec![]),
@@ -205,9 +231,8 @@ impl Column {
     fn write_prefix(&self, out: &mut Vec<u8>) {
         match self {
             Self::Plain(..) | Self::Nullable(..) => {}
-            Self::Dictionary(_) => out.extend(Dictionary::VERSION.to_le_bytes()),
+            Self::Dictionary(_) | Self::Map(_) => out.extend(Dictionary::VERSION.to_le_bytes()),
             Self::Array(_, items) => items.write_prefix(out),
-            Self::Map(_, columns) => columns.iter().for_each(|c| c.write_prefix(out)),
             Self::Tuple(columns) => columns.iter().for_each(|c| c.write_prefix(out)),
         }
     }
@@ -224,10 +249,7 @@ impl Column {
                 out.extend(ends.iter().flat_map(|end| end.to_le_bytes()));
                 items.write(out);
             }
-            Self::Map(ends, columns) => {
-                out.extend(ends.iter().flat_map(|end| end.to_le_bytes()));
-                columns.iter().for_each(|column| column.write(out));
-            }
+            Self::Map(maps) => maps.write(out),
             Self::Tuple(columns) => columns.iter().for_each(|column| column.write(out)),
         }
     }
@@ -235,6 +257,48 @@ impl Column {
 
 fn add_end(ends: &mut Vec<u64>, items: usize) {
     ends.push(ends.last().unwrap_or(&0) + items as u64);
+}
+
+/// Maps from text to text. The attributes of a resource come with every one of its rows, so a map that
+/// is the same as the one before is copied.
+#[derive(Clone, Default)]
+struct Maps {
+    ends: Vec<u64>,
+    keys: Dictionary,
+    values: Vec<u8>,
+    /// The last map as JSON, and where its keys and values start.
+    last: Vec<u8>,
+    last_starts: (usize, usize),
+}
+
+impl Maps {
+    fn push(&mut self, json: &[u8]) -> Result<()> {
+        let json = if json.is_empty() { b"{}" } else { json };
+        let starts = (self.keys.values.len(), self.values.len());
+        if self.last == json {
+            let (keys, values) = self.last_starts;
+            self.keys.values.extend_from_within(keys..);
+            self.values.extend_from_within(values..);
+        } else {
+            // Sorted, because a map in a sorting key is compared in the order it was written in.
+            let map: BTreeMap<Text, Text> = serde_json::from_slice(json).map_err(failure)?;
+            for (key, value) in &map {
+                self.keys.push(key.0.as_bytes());
+                write_text(&mut self.values, value.0.as_bytes());
+            }
+            self.last.clear();
+            self.last.extend(json);
+        }
+        self.last_starts = starts;
+        self.ends.push(self.keys.values.len() as u64);
+        Ok(())
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        out.extend(self.ends.iter().flat_map(|end| end.to_le_bytes()));
+        self.keys.write(out);
+        out.extend(&self.values);
+    }
 }
 
 /// Texts of which many are the same: each different one once, and the place of every value among them.
@@ -258,6 +322,19 @@ impl Dictionary {
             next
         });
         self.values.push(place);
+    }
+
+    /// All values as a column of plain texts.
+    fn plain(&self) -> Vec<u8> {
+        let mut texts = vec![&[][..]; self.places.len()];
+        for (text, place) in &self.places {
+            texts[*place as usize] = text;
+        }
+        let mut data = vec![];
+        for place in &self.values {
+            write_text(&mut data, texts[*place as usize]);
+        }
+        data
     }
 
     fn write(&self, out: &mut Vec<u8>) {
@@ -373,7 +450,7 @@ fn float(value: ValueRef) -> Result<f64> {
 }
 
 /// A time as the repositories write it, in UTC unless it says otherwise.
-pub fn time(text: &[u8]) -> Result<DateTime<Utc>> {
+fn time(text: &[u8]) -> Result<DateTime<Utc>> {
     let text = String::from_utf8_lossy(text);
     DateTime::parse_from_rfc3339(&text)
         .map(|time| time.to_utc())
@@ -399,6 +476,8 @@ fn write_text(out: &mut Vec<u8>, text: &[u8]) {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::types::Value;
+
     use super::*;
 
     fn text(text: &str) -> Value {
@@ -408,9 +487,13 @@ mod tests {
     /// The bytes of a column after its name and type, and the type it was sent as.
     fn column(kind: &str, values: Vec<Value>) -> (String, Vec<u8>) {
         let types = Types::new([("c", kind)].into_iter());
-        let rows: Vec<_> = values.into_iter().map(|value| vec![value]).collect();
-        let block = types.block(&["c".into()], &rows).unwrap();
-        assert_eq!(block[..4], [1, rows.len() as u8, 1, b'c']);
+        let mut block = types.block(&["c".into()]).unwrap();
+        let count = values.len() as u8;
+        for value in &values {
+            block.add(&[value.into()]).unwrap();
+        }
+        let block = block.encode().unwrap();
+        assert_eq!(block[..4], [1, count, 1, b'c']);
         let end = 5 + usize::from(block[4]);
         let sent = String::from_utf8(block[5..end].into()).unwrap();
         (sent, block[end..].into())
@@ -502,6 +585,28 @@ mod tests {
     }
 
     #[test]
+    fn a_map_can_come_again() {
+        let kind = "Map(LowCardinality(String), String)";
+        let (once, again) = (r#"{"a":"1","b":"2"}"#, r#"{"b":"2","a":"1"}"#);
+        let (_, copied) = column(
+            kind,
+            vec![text(once), text(once), text("{}"), Value::Null, text(once)],
+        );
+        let (_, read) = column(
+            kind,
+            vec![
+                text(once),
+                text(again),
+                Value::Null,
+                text("{}"),
+                text(again),
+            ],
+        );
+        assert_eq!(copied, read);
+        assert_eq!(copied[8..48], words(&[2, 4, 4, 4, 6]));
+    }
+
+    #[test]
     fn lists_say_where_they_end() {
         let (_, bytes) = column(
             "SimpleAggregateFunction(sumMap, Tuple(Array(Int32), Array(Float64)))",
@@ -525,8 +630,11 @@ mod tests {
             (sent.as_str(), &bytes[..]),
             ("Nullable(String)", &[0, 1, 1, b'a', 0][..])
         );
-        let (sent, _) = column("Int32", vec![Value::Null]);
-        assert_eq!(sent, "Nullable(Int32)");
+        let (sent, bytes) = column("Int16", vec![Value::Integer(7), Value::Null]);
+        assert_eq!(
+            (sent.as_str(), &bytes[..]),
+            ("Nullable(Int16)", &[0, 1, 7, 0, 0, 0][..])
+        );
     }
 
     #[test]
@@ -539,9 +647,19 @@ mod tests {
             ]
             .into_iter(),
         );
-        for (name, value) in [("id", "x"), ("at", "soon"), ("state", ""), ("other", "")] {
-            let refused = types.block(&[name.into()], &[vec![text(value)]]);
-            assert!(refused.unwrap_err().to_string().contains(name), "{name}");
+        for name in ["state", "other"] {
+            let refused = types.block(&[name.into()]).err().unwrap();
+            assert!(refused.to_string().contains(name), "{name}");
+        }
+        for (name, value, valid) in [
+            ("id", "x", "5b8e1a2f-3c4d-4e5f-8a9b-0c1d2e3f4a5b"),
+            ("at", "soon", "2026-03-01T19:00:01Z"),
+        ] {
+            let mut block = types.block(&[name.into()]).unwrap();
+            let refused = block.add(&[value.into()]).unwrap_err();
+            assert!(refused.to_string().contains(name), "{name}");
+            block.add(&[valid.into()]).unwrap();
+            assert!(block.encode().is_err(), "{name}: other rows are not sent");
         }
     }
 }

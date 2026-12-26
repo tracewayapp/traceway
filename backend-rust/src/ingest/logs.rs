@@ -18,7 +18,7 @@ use crate::{
     app::App,
     client_logs, client_metrics,
     db::telemetry::{self, Inserts},
-    error::Result,
+    error::{Result, internal},
     ext,
     ingest::exceptions::{
         source::Source,
@@ -261,7 +261,7 @@ impl Import<'_, '_> {
             scope_name: &scope.name,
             scope_version: &scope.version,
             scope: &scope.attributes,
-            attributes: json!(fields),
+            attributes: serde_json::to_string(&fields).map_err(internal)?,
         })?;
         Ok(vitals)
     }

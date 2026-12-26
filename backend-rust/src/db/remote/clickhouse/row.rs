@@ -2,9 +2,12 @@
 
 use opentelemetry_proto::tonic::trace::v1::ResourceSpans;
 use prost::Message;
-use rusqlite::{Result, types::Value};
+use rusqlite::{
+    Result,
+    types::{ToSqlOutput, Value, ValueRef},
+};
 
-use crate::db::remote::failure;
+use crate::db::remote::{failure, statement::borrowed};
 
 /// The column of a span as it arrived, which the other stores keep whole and this one in three parts.
 const OTLP: &str = "otlp";
@@ -44,12 +47,14 @@ impl Insert {
     }
 
     /// A value for each column, from the arguments of the statement.
-    pub fn row(&self, mut values: Vec<Value>) -> Result<Vec<Value>> {
+    pub fn row<'a>(&self, mut values: Vec<ToSqlOutput<'a>>) -> Result<Vec<ToSqlOutput<'a>>> {
         if self.has_otlp {
-            let Some(Value::Blob(otlp)) = values.pop() else {
+            let otlp = values.pop();
+            let Some(ValueRef::Blob(otlp)) = otlp.as_ref().map(borrowed).transpose()? else {
                 return Err(failure("missing OTLP bytes"));
             };
-            values.extend(otlp_parts(&otlp)?.map(Value::Blob));
+            let parts = otlp_parts(otlp)?.map(Value::Blob);
+            values.extend(parts.map(ToSqlOutput::Owned));
         }
         if self.columns.len() != values.len() {
             return Err(failure(format!("bad column count for {}", self.table)));
@@ -75,6 +80,8 @@ fn otlp_parts(otlp: &[u8]) -> Result<[Vec<u8>; 3]> {
 mod tests {
     use super::*;
 
+    const NULL: ToSqlOutput = ToSqlOutput::Owned(Value::Null);
+
     #[test]
     fn a_statement_names_its_columns() {
         let insert =
@@ -90,8 +97,8 @@ mod tests {
     #[test]
     fn a_row_needs_a_value_for_each_column() {
         let insert = Insert::parse("INSERT INTO spans_v2(a,b) VALUES(?,?)").unwrap();
-        assert!(insert.row(vec![Value::Null]).is_err());
-        assert!(insert.row(vec![Value::Null, Value::Null]).is_ok());
+        assert!(insert.row(vec![NULL]).is_err());
+        assert!(insert.row(vec![NULL, NULL]).is_ok());
     }
 
     #[test]
@@ -101,7 +108,7 @@ mod tests {
             insert.columns,
             ["name", "resource_pb", "scope_pb", "span_pb"]
         );
-        assert!(insert.row(vec![Value::Null, Value::Null]).is_err());
+        assert!(insert.row(vec![NULL, NULL]).is_err());
         let otlp = ResourceSpans {
             scope_spans: vec![opentelemetry_proto::tonic::trace::v1::ScopeSpans {
                 spans: vec![Default::default()],
@@ -109,7 +116,10 @@ mod tests {
             }],
             ..Default::default()
         };
-        let row = insert.row(vec![Value::Null, Value::Blob(otlp.encode_to_vec())]);
+        let row = insert.row(vec![
+            NULL,
+            ToSqlOutput::Owned(Value::Blob(otlp.encode_to_vec())),
+        ]);
         assert_eq!(row.unwrap().len(), 4);
     }
 }

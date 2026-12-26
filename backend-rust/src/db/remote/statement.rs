@@ -138,34 +138,39 @@ impl Index for &str {
 }
 
 /// The arguments of a statement.
-pub trait Bind {
-    fn values(self) -> Result<Vec<Value>>;
+pub trait Bind: Sized {
+    /// Hands them to `run` without a copy of what is borrowed.
+    fn with<T>(self, run: impl FnOnce(Vec<ToSqlOutput>) -> Result<T>) -> Result<T>;
+
+    fn values(self) -> Result<Vec<Value>> {
+        self.with(|args| args.into_iter().map(owned).collect())
+    }
 }
 
 impl Bind for &[&dyn ToSql] {
-    fn values(self) -> Result<Vec<Value>> {
-        self.iter().map(value).collect()
+    fn with<T>(self, run: impl FnOnce(Vec<ToSqlOutput>) -> Result<T>) -> Result<T> {
+        run(self.iter().map(|arg| arg.to_sql()).collect::<Result<_>>()?)
     }
 }
 
 impl Bind for Result<Vec<Value>> {
-    fn values(self) -> Self {
-        self
+    fn with<T>(self, run: impl FnOnce(Vec<ToSqlOutput>) -> Result<T>) -> Result<T> {
+        run(self?.into_iter().map(ToSqlOutput::Owned).collect())
     }
 }
 
 // Written out because `[]` has to mean one type: no single implementation covers every length.
 impl Bind for [&dyn ToSql; 0] {
-    fn values(self) -> Result<Vec<Value>> {
-        Ok(Vec::new())
+    fn with<T>(self, run: impl FnOnce(Vec<ToSqlOutput>) -> Result<T>) -> Result<T> {
+        run(vec![])
     }
 }
 
 macro_rules! bind_arrays {
     ($($length:literal),*) => {
         $(impl<T: ToSql> Bind for [T; $length] {
-            fn values(self) -> Result<Vec<Value>> {
-                params_from_iter(self)
+            fn with<R>(self, run: impl FnOnce(Vec<ToSqlOutput>) -> Result<R>) -> Result<R> {
+                run(self.iter().map(ToSql::to_sql).collect::<Result<_>>()?)
             }
         })*
     };
@@ -176,13 +181,22 @@ pub fn params_from_iter<I: IntoIterator>(values: I) -> Result<Vec<Value>>
 where
     I::Item: ToSql,
 {
-    values.into_iter().map(value).collect()
+    let values = values.into_iter();
+    values.map(|value| owned(value.to_sql()?)).collect()
 }
 
-fn value(value: impl ToSql) -> Result<Value> {
-    match value.to_sql()? {
+pub fn owned(arg: ToSqlOutput) -> Result<Value> {
+    match arg {
         ToSqlOutput::Owned(value) => Ok(value),
         ToSqlOutput::Borrowed(value) => Ok(value.into()),
+        _ => Err(failure("unsupported parameter")),
+    }
+}
+
+pub fn borrowed<'a>(arg: &'a ToSqlOutput) -> Result<ValueRef<'a>> {
+    match arg {
+        ToSqlOutput::Owned(value) => Ok(value.into()),
+        ToSqlOutput::Borrowed(value) => Ok(*value),
         _ => Err(failure("unsupported parameter")),
     }
 }

@@ -24,6 +24,11 @@ pub fn public() -> String {
 
 /// The configured address, else the one this request came in on.
 pub fn issuer(configured: &str, headers: &HeaderMap) -> String {
+    issuer_for(configured, headers, true)
+}
+
+/// Like [`issuer`], ignoring `X-Forwarded-*` headers when the peer is not a trusted proxy.
+pub fn issuer_for(configured: &str, headers: &HeaderMap, trusted: bool) -> String {
     if !configured.is_empty() {
         return configured.to_owned();
     }
@@ -32,6 +37,9 @@ pub fn issuer(configured: &str, headers: &HeaderMap) -> String {
         value.unwrap_or_default()
     };
     let forwarded = |name| {
+        if !trusted {
+            return "";
+        }
         let first = text(HeaderName::from_static(name)).split(',').next();
         first.unwrap_or_default().trim()
     };
@@ -39,7 +47,10 @@ pub fn issuer(configured: &str, headers: &HeaderMap) -> String {
     if host.is_empty() {
         return String::new();
     }
-    let scheme = or_default(forwarded("x-forwarded-proto"), "http");
+    let scheme = match forwarded("x-forwarded-proto").to_ascii_lowercase().as_str() {
+        "https" => "https",
+        _ => "http",
+    };
     format!("{scheme}://{host}")
 }
 

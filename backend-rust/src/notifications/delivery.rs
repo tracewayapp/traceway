@@ -138,11 +138,21 @@ pub fn queue(tx: &Connection, rule: &Rule, message: &Message) -> Result<()> {
 
 /// Sends what the test buttons send, at once.
 pub fn test(kind: &str, config: &Value) -> Result<Json<Value>> {
+    test_with(kind, config, false)
+}
+
+/// Sends a test notification for a self-scoped personal contact method, enforcing outbound network
+/// restrictions against redirects and DNS rebinding.
+pub fn test_contact_method(kind: &str, config: &Value) -> Result<Json<Value>> {
+    test_with(kind, config, true)
+}
+
+fn test_with(kind: &str, config: &Value, public_only: bool) -> Result<Json<Value>> {
     let message = Message::test(
         "notification channel",
         "This is a test notification from Traceway. If you received this, your notification channel is configured correctly.",
     );
-    send(kind, config, &message)
+    send(kind, config, &message, public_only)
         .map_err(|failure| validation(&format!("Test notification failed: {}", failure.reason)))?;
     Ok(Json(json!({"success": true})))
 }
@@ -154,12 +164,15 @@ fn unusable(reason: String) -> Failure {
     }
 }
 
-fn send(kind: &str, config: &Value, message: &Message) -> Result<(), Failure> {
+fn send(kind: &str, config: &Value, message: &Message, public_only: bool) -> Result<(), Failure> {
     let adapter = Adapter::read(kind, config)
         .ok_or_else(|| unusable(format!("unknown channel type {kind:?}")))?;
-    adapter
-        .map_err(|error| unusable(error.reason().into()))?
-        .send(message)
+    let adapter = adapter.map_err(|error| unusable(error.reason().into()))?;
+    if public_only {
+        adapter.send_public(message)
+    } else {
+        adapter.send(message)
+    }
 }
 
 /// Adds a line to the notification history.
@@ -257,7 +270,8 @@ pub fn drain(app: &App) -> Result<bool> {
     OUTBOX.notify();
     let (message, failure) = match serde_json::from_value(entry.message.clone()) {
         Ok(message) => {
-            let failure = send(&entry.adapter, &entry.config, &message).err();
+            let public_only = entry.page_notification.is_some();
+            let failure = send(&entry.adapter, &entry.config, &message, public_only).err();
             (message, failure)
         }
         Err(error) => (Message::default(), Some(unusable(error.to_string()))),

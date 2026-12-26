@@ -151,7 +151,14 @@ impl FromRequestParts<Arc<App>> for QueryPairs {
 impl FromRequestParts<Arc<App>> for BaseUrl {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
-        Ok(Self(origin::issuer(&app.url, &parts.headers)))
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map_or(std::net::IpAddr::from([127, 0, 0, 1]), |peer| {
+                peer.0.ip().to_canonical()
+            });
+        let trusted = app.proxies.trusts(peer);
+        Ok(Self(origin::issuer_for(&app.url, &parts.headers, trusted)))
     }
 }
 

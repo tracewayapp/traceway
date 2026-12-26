@@ -61,6 +61,7 @@ func TestNewErrorIsReportedOnceHoweverUploadsArrive(t *testing.T) {
 	if err := telemetry.ExceptionStackTraceRepository.ArchiveByHashes(context.Background(), projectId, []string{"old"}); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
+	expect("an archived issue with a late pre-archive occurrence", 0, storeUpload(t, projectId, "old", now.Add(-3*time.Hour)))
 	later := time.Now().UTC().Add(time.Second)
 	first = storeUpload(t, projectId, "old", later)
 	second = storeUpload(t, projectId, "old", later.Add(time.Second))

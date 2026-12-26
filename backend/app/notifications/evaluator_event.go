@@ -97,8 +97,8 @@ func beganWith(ctx context.Context, event hooks.ReportEvent, hash string) (bool,
 	var first uuid.UUID
 	err := chdb.Conn.QueryRow(ctx, "SELECT id "+issue+" ORDER BY recorded_at, id LIMIT 1", args...).Scan(&first)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Everything was recorded before the issue was archived.
-		return archived > 0, nil
+		// Everything was recorded before the issue was archived, so it has not recurred since.
+		return false, nil
 	}
 	if err != nil {
 		return false, err

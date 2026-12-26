@@ -74,10 +74,14 @@ pub fn validate(url: &Url) -> Result<()> {
     Ok(())
 }
 
+pub fn private_notifications_allowed() -> bool {
+    env::var("ALLOW_PRIVATE_NOTIFICATION_TARGETS").is_ok_and(|allow| allow == "true")
+}
+
 /// Refuses a personal contact method that points at the server's own network, unless the operator
 /// allows it.
 pub fn outbound(raw: &str) -> Result<()> {
-    if env::var("ALLOW_PRIVATE_NOTIFICATION_TARGETS").is_ok_and(|allow| allow == "true") {
+    if private_notifications_allowed() {
         return Ok(());
     }
     let url = Url::parse(raw.trim()).map_err(|_| validation("The URL is not valid."))?;

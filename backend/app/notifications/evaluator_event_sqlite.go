@@ -15,6 +15,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/hooks"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/sqlitetypes"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
@@ -87,7 +88,7 @@ func beganWith(ctx context.Context, event hooks.ReportEvent, hash string) (bool,
 	var others int64
 	if err := db.TelemetryDB.QueryRowContext(ctx,
 		"SELECT COUNT(*) "+issue+" AND (recorded_at < ? OR recorded_at > ?)",
-		append(slices.Clone(args), from.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano))...).Scan(&others); err != nil {
+		append(slices.Clone(args), sqlitetypes.NewSQLiteTime(from), sqlitetypes.NewSQLiteTime(to))...).Scan(&others); err != nil {
 		return false, err
 	}
 	if others > 0 {
@@ -97,8 +98,8 @@ func beganWith(ctx context.Context, event hooks.ReportEvent, hash string) (bool,
 	var first string
 	err := db.TelemetryDB.QueryRowContext(ctx, "SELECT id "+issue+" ORDER BY recorded_at, id LIMIT 1", args...).Scan(&first)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Everything was recorded before the issue was archived.
-		return archived > 0, nil
+		// Everything was recorded before the issue was archived, so it has not recurred since.
+		return false, nil
 	}
 	if err != nil {
 		return false, err

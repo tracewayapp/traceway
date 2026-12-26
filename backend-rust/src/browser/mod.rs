@@ -5,13 +5,15 @@ mod report;
 mod sandbox;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     env, fs,
-    fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::{Path, PathBuf},
-    process::{Child, Command},
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    process::{Child, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -23,7 +25,7 @@ use serde_json::json;
 pub use report::{Report, Status};
 use sandbox::Sandbox;
 
-const MAX_OUTPUT: u64 = 16 << 10;
+const MAX_OUTPUT: usize = 16 << 10;
 const DEFAULT_TIMEOUT: u64 = 60;
 
 /// Whether this process ends, and how many scripts it runs.
@@ -110,6 +112,10 @@ impl Harness {
         Ok(Self { root, sandbox })
     }
 
+    pub fn is_isolated(&self) -> bool {
+        self.sandbox.is_isolated()
+    }
+
     /// Runs a script to its end, or to its timeout. It fails when the script could not be started,
     /// and there is no report when `stop` ended it.
     pub fn run(&self, job: &Job) -> Result<Option<Report>> {
@@ -119,15 +125,33 @@ impl Harness {
         let started = Instant::now();
         let directory = tempfile::tempdir_in(self.root.join(".runs"))?;
         let directory = directory.path();
-        let mut log = tempfile::tempfile()?;
-        let mut child = self.spawn(directory, job, &log)?;
-        let killed = !finishes(&mut child, started + job.timeout())?;
+        let mut child = self.spawn(directory, job)?;
+        let buffer = Arc::new(Mutex::new(VecDeque::with_capacity(MAX_OUTPUT)));
+        let out_reader = child.stdout.take().map(|r| drain_tail(r, buffer.clone()));
+        let err_reader = child.stderr.take().map(|r| drain_tail(r, buffer.clone()));
+        let killed = !finishes(
+            &mut child,
+            started + job.timeout(),
+            !self.sandbox.is_isolated(),
+        )?;
+        if let Some(handle) = out_reader {
+            let _ = handle.join();
+        }
+        if let Some(handle) = err_reader {
+            let _ = handle.join();
+        }
         if stopping() {
             return Ok(None);
         }
-        let output = tail(&mut log)?;
+        let output = finish_tail(&buffer);
         let mut report = match sandbox::read(directory, &directory.join("report.json"), 16 << 20) {
-            Ok(written) => playwright::Report::parse(&written)?.summary(directory, output),
+            Ok(written) => match playwright::Report::parse(&written) {
+                Ok(parsed) => parsed.summary(directory, output),
+                Err(error) => Report::down(
+                    format!("failed to parse the playwright report: {error}"),
+                    output,
+                ),
+            },
             Err(_) if killed => Report::down(
                 "the test run exceeded its timeout and was killed".into(),
                 output,
@@ -144,21 +168,20 @@ impl Harness {
         Ok(Some(report))
     }
 
-    fn spawn(&self, directory: &Path, job: &Job, log: &File) -> Result<Child> {
+    fn spawn(&self, directory: &Path, job: &Job) -> Result<Child> {
         let tests = directory.join("spec");
         fs::create_dir(&tests)?;
         fs::create_dir(directory.join("home"))?;
         fs::write(tests.join("check.spec.ts"), &job.script)?;
         let config = directory.join("traceway.config.cjs");
         fs::write(&config, configuration(directory, &tests, job.timeout()))?;
-        let mut command = self.sandbox.command(directory);
+        let mut command = self.sandbox.command(directory, &job.env);
         command
             .arg(cli(&self.root))
             .args(["test", "--config"])
             .arg(&config)
-            .stdout(log.try_clone()?)
-            .stderr(log.try_clone()?);
-        set_environment(&mut command, &job.env);
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         Ok(command.spawn()?)
     }
 }
@@ -190,37 +213,60 @@ fn configuration(directory: &Path, tests: &Path, timeout: Duration) -> String {
     format!("module.exports = {options};")
 }
 
-fn set_environment(command: &mut Command, variables: &HashMap<String, String>) {
-    for (name, value) in variables {
-        let name = name.trim();
-        if !name.is_empty() && !name.contains(['=', '\0']) && !value.contains('\0') {
-            command.env(name, value);
-        }
-    }
-}
-
 /// Whether the child ends in time, and before this process does. If not it is killed, with the
-/// browsers it started.
+/// browsers it started. When unconfined, any grandchildren left in its process group are killed on
+/// normal exit as well.
 #[expect(unsafe_code)]
-fn finishes(child: &mut Child, deadline: Instant) -> Result<bool> {
+fn finishes(child: &mut Child, deadline: Instant, reap_group: bool) -> Result<bool> {
+    let pgid = -(child.id() as i32);
     while child.try_wait()?.is_none() {
         if stopping() || Instant::now() >= deadline {
             // SAFETY: the child leads a process group of its own and was not waited for yet.
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            unsafe { libc::kill(pgid, libc::SIGKILL) };
             child.wait()?;
             return Ok(false);
         }
         thread::sleep(Duration::from_millis(40));
     }
+    if reap_group {
+        // SAFETY: the child led a dedicated process group; killing it cleans up any detached grandchildren.
+        unsafe { libc::kill(pgid, libc::SIGKILL) };
+    }
     Ok(true)
 }
 
-fn tail(log: &mut File) -> Result<String> {
-    let start = log.metadata()?.len().saturating_sub(MAX_OUTPUT);
-    log.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::new();
-    log.take(MAX_OUTPUT).read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+fn drain_tail(
+    mut reader: impl Read + Send + 'static,
+    buffer: Arc<Mutex<VecDeque<u8>>>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let mut guard = buffer.lock().unwrap_or_else(|e| e.into_inner());
+                    let slice = if n >= MAX_OUTPUT {
+                        guard.clear();
+                        &chunk[n - MAX_OUTPUT..n]
+                    } else {
+                        let excess = guard.len().saturating_add(n).saturating_sub(MAX_OUTPUT);
+                        if excess > 0 {
+                            guard.drain(..excess);
+                        }
+                        &chunk[..n]
+                    };
+                    guard.extend(slice);
+                }
+            }
+        }
+    })
+}
+
+fn finish_tail(buffer: &Mutex<VecDeque<u8>>) -> String {
+    let guard = buffer.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes: Vec<u8> = guard.iter().copied().collect();
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 #[cfg(test)]

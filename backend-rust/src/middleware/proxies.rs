@@ -33,7 +33,7 @@ impl Proxies {
         let header = env::var("TRUSTED_PROXY_HEADER").unwrap_or_default();
         Ok(Self {
             trusted: trusted.collect::<anyhow::Result<_>>()?,
-            header: match header.as_str() {
+            header: match header.trim() {
                 "" => None,
                 name => Some(name.parse().context("invalid TRUSTED_PROXY_HEADER")?),
             },
@@ -41,19 +41,21 @@ impl Proxies {
         })
     }
 
-    fn trusts(&self, ip: IpAddr) -> bool {
+    pub fn trusts(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
         self.trusted.iter().any(|net| net.contains(&ip))
     }
 
     /// Who sent a request that came from `peer`.
     pub fn client(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+        let peer = peer.to_canonical();
         if let Some(header) = &self.header
             && let Some(ip) = headers
                 .get(header)
                 .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse().ok())
+                .and_then(|v| v.trim().parse::<IpAddr>().ok())
         {
-            return ip;
+            return ip.to_canonical();
         }
         for key in ["x-forwarded-for", "x-real-ip"] {
             // A proxy may add a line of its own instead of extending the client's: all of them count.
@@ -74,6 +76,7 @@ impl Proxies {
                 let Ok(ip) = hop.trim().parse::<IpAddr>() else {
                     break;
                 };
+                let ip = ip.to_canonical();
                 if hops.peek().is_none() || !self.trusts(ip) {
                     return ip;
                 }

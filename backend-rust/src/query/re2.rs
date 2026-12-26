@@ -1,10 +1,20 @@
 //! Regular expressions in RE2 syntax, which is what the query languages and Grafana document. The
 //! regex crate reads a few of its constructs differently or not at all.
 
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
+
+const MAX_REGEX_SIZE: usize = 1 << 20;
+
+fn build(source: &str, original: &str) -> Result<Regex, String> {
+    RegexBuilder::new(source)
+        .size_limit(MAX_REGEX_SIZE)
+        .dfa_size_limit(MAX_REGEX_SIZE)
+        .build()
+        .map_err(|e| refusal(original, &e))
+}
 
 pub(crate) fn compile(pattern: &str) -> Result<Regex, String> {
-    Regex::new(&translate(pattern)).map_err(|e| refusal(pattern, &e))
+    build(&translate(pattern), pattern)
 }
 
 /// As a label matcher: anchored at both ends, and a dot matches a newline too.
@@ -12,7 +22,7 @@ pub(crate) fn matcher(pattern: &str) -> Result<Regex, String> {
     // On its own first, so that a pattern cannot close the group around it.
     compile(pattern)?;
     let anchored = format!("^(?s:{})$", translate(pattern));
-    Regex::new(&anchored).map_err(|e| refusal(pattern, &e))
+    build(&anchored, pattern)
 }
 
 fn refusal(pattern: &str, error: &regex::Error) -> String {

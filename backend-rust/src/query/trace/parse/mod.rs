@@ -21,6 +21,7 @@ use crate::{
 };
 
 const RANKS: [&str; 2] = ["topk", "bottomk"];
+const MAX_DEPTH: usize = 250;
 
 /// Reads a query, and refuses what cannot be evaluated.
 pub fn parse(query: &str) -> Result<Query> {
@@ -29,12 +30,18 @@ pub fn parse(query: &str) -> Result<Query> {
     if tokens.len() == 1 {
         return Err(err(400, "the query is empty"));
     }
-    Parser { tokens, at: 0 }.query()
+    Parser {
+        tokens,
+        at: 0,
+        depth: 0,
+    }
+    .query()
 }
 
 struct Parser<'a> {
     tokens: Vec<Token<'a>>,
     at: usize,
+    depth: usize,
 }
 
 fn unexpected(token: &Token<'_>, wanted: &str) -> Error {
@@ -42,6 +49,29 @@ fn unexpected(token: &Token<'_>, wanted: &str) -> Error {
 }
 
 impl<'a> Parser<'a> {
+    pub(super) fn deeper<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.depth >= MAX_DEPTH {
+            return Err(err(
+                400,
+                &format!("the query nests more than {MAX_DEPTH} operators and brackets"),
+            ));
+        }
+        self.depth += 1;
+        let result = f(self);
+        self.depth -= 1;
+        result
+    }
+
+    pub(super) fn check_chain(&self, count: usize) -> Result<()> {
+        if self.depth + count > MAX_DEPTH {
+            return Err(err(
+                400,
+                &format!("the query nests more than {MAX_DEPTH} operators and brackets"),
+            ));
+        }
+        Ok(())
+    }
+
     fn peek(&self) -> &Token<'a> {
         &self.tokens[self.at]
     }
@@ -201,6 +231,7 @@ impl<'a> Parser<'a> {
     /// Spansets joined with `&&` and `||`, which bind alike, as they do in Tempo.
     fn spanset(&mut self) -> Result<Spanset> {
         let mut left = self.related_spansets()?;
+        let mut count = 0;
         loop {
             let join = if self.take("&&") {
                 Spanset::And
@@ -209,13 +240,18 @@ impl<'a> Parser<'a> {
             } else {
                 return Ok(left);
             };
+            count += 1;
+            self.check_chain(count)?;
             left = join(left.into(), self.related_spansets()?.into());
         }
     }
 
     fn related_spansets(&mut self) -> Result<Spanset> {
         let mut from = self.single_spanset()?;
+        let mut count = 0;
         while let Some((keep, relation)) = self.take_as(relation) {
+            count += 1;
+            self.check_chain(count)?;
             from = Spanset::Related {
                 relation,
                 keep,
@@ -233,7 +269,7 @@ impl<'a> Parser<'a> {
         if !self.take("(") {
             return Err(unexpected(self.peek(), "a spanset filter { ... }"));
         }
-        let mut pipeline = self.pipeline()?;
+        let mut pipeline = self.deeper(Self::pipeline)?;
         self.expect(")")?;
         // Parentheses around a spanset alone only group it.
         Ok(match pipeline.stages.pop() {

@@ -63,9 +63,12 @@ fn parse_as(query: &str, dashboard: bool) -> Result<Parsed> {
     }
 }
 
+const MAX_DEPTH: usize = 250;
+
 struct Parser<'a> {
     tokens: &'a [Token<'a>],
     at: usize,
+    depth: usize,
     /// Whether a value that still names a variable is a mistake.
     dashboard: bool,
 }
@@ -75,8 +78,22 @@ impl<'a> Parser<'a> {
         Self {
             tokens,
             at: 0,
+            depth: 0,
             dashboard,
         }
+    }
+
+    pub(super) fn deeper<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.depth >= MAX_DEPTH {
+            return Err(err(
+                400,
+                &format!("the query nests more than {MAX_DEPTH} operators and brackets"),
+            ));
+        }
+        self.depth += 1;
+        let result = f(self);
+        self.depth -= 1;
+        result
     }
 
     /// The word `ahead` of the next one. The end follows itself.

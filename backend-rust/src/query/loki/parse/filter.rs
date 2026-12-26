@@ -44,7 +44,7 @@ impl Parser<'_> {
 
     fn one_filter(&mut self) -> Result<LabelFilter> {
         if self.eat("(") {
-            let filter = self.label_filter()?;
+            let filter = self.deeper(Self::label_filter)?;
             self.expect(")")?;
             return Ok(filter);
         }

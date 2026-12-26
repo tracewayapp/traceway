@@ -19,6 +19,7 @@ impl Parser<'_> {
     /// Comparisons joined with `&&` and `||`, which bind alike, as they do in Tempo.
     pub(super) fn expr(&mut self) -> Result<Expr> {
         let mut left = self.comparison()?;
+        let mut count = 0;
         loop {
             let join = if self.take("&&") {
                 Expr::And
@@ -27,6 +28,8 @@ impl Parser<'_> {
             } else {
                 return Ok(left);
             };
+            count += 1;
+            self.check_chain(count)?;
             left = join(left.into(), self.comparison()?.into());
         }
     }
@@ -70,7 +73,10 @@ impl Parser<'_> {
 
     fn additive(&mut self) -> Result<Expr> {
         let mut left = self.multiplicative()?;
+        let mut count = 0;
         while let Some(sign) = self.take_as(sum) {
+            count += 1;
+            self.check_chain(count)?;
             left = Expr::Compute(sign, left.into(), self.multiplicative()?.into());
         }
         Ok(left)
@@ -78,7 +84,10 @@ impl Parser<'_> {
 
     fn multiplicative(&mut self) -> Result<Expr> {
         let mut left = self.power()?;
+        let mut count = 0;
         while let Some(sign) = self.take_as(product) {
+            count += 1;
+            self.check_chain(count)?;
             left = Expr::Compute(sign, left.into(), self.power()?.into());
         }
         Ok(left)
@@ -89,7 +98,7 @@ impl Parser<'_> {
         if !self.take("^") {
             return Ok(base);
         }
-        let exponent = self.power()?;
+        let exponent = self.deeper(Self::power)?;
         Ok(Expr::Compute(
             Arithmetic::Power,
             base.into(),
@@ -99,7 +108,7 @@ impl Parser<'_> {
 
     fn unary(&mut self) -> Result<Expr> {
         if self.take("!") {
-            return Ok(Expr::Not(self.unary()?.into()));
+            return Ok(Expr::Not(self.deeper(Self::unary)?.into()));
         }
         let start = self.peek().start;
         if !self.take("-") {
@@ -111,7 +120,7 @@ impl Parser<'_> {
         }
         let out_of_range = || refused(start, "integer out of range");
         // SQL can only compare with a literal, so a negative number has to be one.
-        Ok(match self.unary()? {
+        Ok(match self.deeper(Self::unary)? {
             Expr::Literal(Value::Integer(number)) => {
                 let number = number.checked_neg().ok_or_else(out_of_range)?;
                 Expr::Literal(Value::Integer(number))
@@ -127,7 +136,7 @@ impl Parser<'_> {
 
     fn operand(&mut self) -> Result<Expr> {
         if self.take("(") {
-            let inner = self.expr()?;
+            let inner = self.deeper(Self::expr)?;
             self.expect(")")?;
             return Ok(inner);
         }

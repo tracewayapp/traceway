@@ -1,7 +1,14 @@
 //! Browser checks: whether this instance can run them, the ones this process runs itself, and what
 //! becomes of a report.
 
-use std::{env, sync::Arc, thread};
+use std::{
+    env,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+};
 
 use tokio::time::Instant;
 
@@ -33,8 +40,13 @@ pub fn active() -> bool {
     mode() != "off"
 }
 
+static SANDBOX_ACTIVE: AtomicBool = AtomicBool::new(false);
+
 /// How the browser of this process is confined: `bwrap` or `off`.
 pub fn sandbox() -> &'static str {
+    if SANDBOX_ACTIVE.load(Ordering::Relaxed) {
+        return "bwrap";
+    }
     match env::var("SYNTHETICS_BROWSER_SANDBOX").as_deref() {
         Ok("bwrap") if mode() == "embedded" => "bwrap",
         _ => "off",
@@ -65,6 +77,7 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
         "embedded browser checks are disabled in cloud mode"
     );
     let harness = Arc::new(Harness::load(HARNESS)?);
+    SANDBOX_ACTIVE.store(harness.is_isolated(), Ordering::Relaxed);
     let threads = env::var("SYNTHETICS_BROWSER_CONCURRENCY")
         .ok()
         .and_then(|threads| threads.parse().ok())

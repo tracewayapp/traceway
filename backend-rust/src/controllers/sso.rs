@@ -119,7 +119,8 @@ fn callback(
     headers: HeaderMap,
     query: Query,
 ) -> Result<Response> {
-    let failed = || Refusal::Failed.redirect(&base);
+    let target = app.url.as_str();
+    let failed = || Refusal::Failed.redirect(target);
     let code = query.text("code");
     let Some(provider) = find(&app, &name).filter(|_| !code.is_empty()) else {
         return Ok(failed().into_response());
@@ -127,26 +128,32 @@ fn callback(
     let redirect = match pending::take(&app, &headers, provider.kind, query.text("state"))? {
         Pending::Missing => return Ok(failed().into_response()),
         Pending::Foreign => failed(),
-        Pending::Started => complete(&app, provider, &base, code)?,
+        Pending::Started => complete(&app, provider, &base, target, code)?,
     };
     with_cookie(redirect, &pending::cleared(&base))
 }
 
-fn complete(app: &App, provider: &Provider, base: &str, code: &str) -> Result<Redirect> {
+fn complete(
+    app: &App,
+    provider: &Provider,
+    base: &str,
+    target: &str,
+    code: &str,
+) -> Result<Redirect> {
     let profile = match provider.profile(base, code) {
-        Ok(profile) if profile.email.is_empty() => return Ok(Refusal::NoEmail.redirect(base)),
+        Ok(profile) if profile.email.is_empty() => return Ok(Refusal::NoEmail.redirect(target)),
         Ok(profile) => profile,
         Err(error) => {
             let name = provider.kind.name();
             monitoring::log(&format!("Signing in through {name} failed: {error:#}"));
-            return Ok(Refusal::Failed.redirect(base));
+            return Ok(Refusal::Failed.redirect(target));
         }
     };
     let mut db = app.db()?;
     let tx = db.transaction()?;
     registration::take_turn(&tx)?;
     let Some(user) = account(&tx, provider.kind, &profile)? else {
-        return Ok(Refusal::InviteRequired.redirect(base));
+        return Ok(Refusal::InviteRequired.redirect(target));
     };
     let is_member = join(&tx, provider.kind, &profile, user)?;
     let email = users::email(&tx, user)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
@@ -154,7 +161,7 @@ fn complete(app: &App, provider: &Provider, base: &str, code: &str) -> Result<Re
     tx.commit()?;
     // The fragment stays in the browser, out of the logs of whatever is in between.
     Ok(Redirect::to(&format!(
-        "{base}/auth/callback#token={token}&needsSetup={}",
+        "{target}/auth/callback#token={token}&needsSetup={}",
         !is_member
     )))
 }
@@ -164,8 +171,12 @@ fn account(tx: &Connection, kind: Kind, profile: &Profile) -> Result<Option<i64>
     let known = users::by_external(tx, kind.name(), &profile.subject)?;
     let user = match known {
         Some(user) => user,
-        None => match link(tx, kind, profile)? {
-            Some(user) => user,
+        None => match users::by_address(tx, &profile.email)? {
+            Some(_) if !profile.email_verified => return Ok(None),
+            Some(user) => {
+                users::link(tx, user, &external(kind, profile))?;
+                user
+            }
             None if may_register(tx, kind, profile)? => create(tx, kind, profile)?,
             None => return Ok(None),
         },
@@ -174,15 +185,6 @@ fn account(tx: &Connection, kind: Kind, profile: &Profile) -> Result<Option<i64>
         users::verify_address(tx, user, &profile.email, &now())?;
     }
     Ok(Some(user))
-}
-
-/// Finds the account with the address of a profile, which signs in through the provider from now on.
-fn link(tx: &Connection, kind: Kind, profile: &Profile) -> Result<Option<i64>> {
-    let user = users::by_address(tx, &profile.email)?;
-    if let Some(user) = user {
-        users::link(tx, user, &external(kind, profile))?;
-    }
-    Ok(user)
 }
 
 fn external<'a>(kind: Kind, profile: &'a Profile) -> External<'a> {

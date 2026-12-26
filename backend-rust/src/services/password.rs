@@ -26,6 +26,13 @@ pub fn matches(password: &str, hash: &str) -> bool {
     password.len() <= MAX_BYTES && bcrypt::verify(password, hash).unwrap_or(false)
 }
 
+/// Runs a dummy cost-12 verification when an email is unknown so login latency does not reveal
+/// whether an account exists.
+pub fn dummy_verify(password: &str) {
+    const DUMMY: &str = "$2b$12$C6UzMDM.H6dfI/f/IKxGhu3p/qJ9J4z2P2Q8uC9R5E7B2fJ4z2P2O";
+    let _ = matches(password, DUMMY);
+}
+
 /// Whether mail can be sent to `text`, as far as its form tells.
 pub fn is_email(text: &str) -> bool {
     text.parse::<lettre::Address>()
@@ -48,6 +55,14 @@ mod tests {
         assert!(matches(&long, &hash));
         assert!(!matches(&format!("{long}y"), &hash));
         assert!(!matches("", ""));
+        // Verify the dummy hash is valid bcrypt so it runs full work on unknown emails.
+        assert!(
+            !bcrypt::verify(
+                "anything",
+                "$2b$12$C6UzMDM.H6dfI/f/IKxGhu3p/qJ9J4z2P2Q8uC9R5E7B2fJ4z2P2O"
+            )
+            .unwrap()
+        );
     }
 
     #[test]

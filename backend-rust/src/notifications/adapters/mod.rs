@@ -8,10 +8,13 @@ pub mod sms;
 mod telegram;
 mod webhook;
 
-use std::{io::Read, time::Duration};
+use std::{io::Read, sync::Arc, time::Duration};
 
 use chrono::Utc;
-use reqwest::blocking::{Client, Request};
+use reqwest::{
+    blocking::{Client, Request},
+    redirect::Policy,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -21,7 +24,7 @@ use crate::{
     json,
     models::message::Message,
     services::mail,
-    synthetics::failure,
+    synthetics::{failure, network},
 };
 use github::GitHub;
 use pushover::Pushover;
@@ -95,6 +98,14 @@ impl Adapter {
     }
 
     pub fn send(&self, message: &Message) -> Result<(), Failure> {
+        self.send_with(message, false)
+    }
+
+    pub fn send_public(&self, message: &Message) -> Result<(), Failure> {
+        self.send_with(message, true)
+    }
+
+    fn send_with(&self, message: &Message, public_only: bool) -> Result<(), Failure> {
         match self {
             Self::Email(email) => {
                 return email
@@ -106,7 +117,16 @@ impl Adapter {
             Self::GitHub(_) if message.recovered => return Ok(()),
             _ => (),
         }
-        let client = egress::builder()
+        let restricted = public_only && !network::private_notifications_allowed();
+        let builder = if restricted {
+            Client::builder()
+                .no_proxy()
+                .redirect(Policy::none())
+                .dns_resolver(Arc::new(network::PublicDns))
+        } else {
+            egress::builder()
+        };
+        let client = builder
             .timeout(TIMEOUT)
             .build()
             .map_err(|error| error.to_string())?;
@@ -114,6 +134,12 @@ impl Adapter {
             reason: format!("invalid {} request", self.name().to_lowercase()),
             permanent: true,
         })?;
+        if restricted && let Err(error) = network::outbound(request.url().as_str()) {
+            return Err(Failure {
+                reason: error.reason().into(),
+                permanent: true,
+            });
+        }
         let answer = self.exchange(&client, request)?;
         match self {
             Self::Slack(_) => Slack::accept(&answer),

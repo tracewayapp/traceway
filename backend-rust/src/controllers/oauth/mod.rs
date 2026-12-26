@@ -177,6 +177,7 @@ fn is_registered(registered: &[String], raw: &str, presented: &Url) -> bool {
                     known.scheme() == "http"
                         && known.host() == presented.host()
                         && known.path() == presented.path()
+                        && known.query() == presented.query()
                 })
     })
 }

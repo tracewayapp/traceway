@@ -74,10 +74,18 @@ fn login(
 ) -> Result<Json<Bundle>> {
     let refused = || err(401, "Invalid email or password");
     let input: Login = parse(&body).map_err(|_| refused())?;
+    if input.email.is_empty() || input.password.is_empty() {
+        return Err(refused());
+    }
     let account = users::credentials(&*app.read()?, &input.email)?;
-    let (user, _) = account
-        .filter(|(_, hash)| password::matches(&input.password, hash))
-        .ok_or_else(refused)?;
+    let (user, _) = match account {
+        Some((user, hash)) if password::matches(&input.password, &hash) => (user, hash),
+        Some(_) => return Err(refused()),
+        None => {
+            password::dummy_verify(&input.password);
+            return Err(refused());
+        }
+    };
     let mut bundle = Bundle::read(&*app.read()?, user, &base)?;
     if input.scope.is_empty() {
         bundle.token = session_token(&app, user, &input.email)?;

@@ -112,18 +112,37 @@ pub fn endian(file: &File) -> RunTimeEndian {
 }
 
 /// The debug sections. A damaged one fails them all: they point into each other, so frames resolved
+const MAX_SECTION_BYTES: u64 = 256 << 20;
+const MAX_TOTAL_BYTES: u64 = 512 << 20;
+
 /// with a part of them could carry the names of other functions.
 pub fn dwarf<'a>(file: &File<'a>) -> Result<DwarfSections<Section<'a>>> {
+    let mut total: u64 = 0;
     DwarfSections::load(|id: SectionId| match file.section_by_name(id.name()) {
-        Some(section) => {
-            contents(&section).map_err(|e| format!("reading DWARF: section {}: {e}", id.name()))
-        }
+        Some(section) => contents(&section, &mut total)
+            .map_err(|e| format!("reading DWARF: section {}: {e}", id.name())),
         None => Ok(Cow::default()),
     })
 }
 
-fn contents<'a>(section: &object::Section<'a, '_>) -> Result<Section<'a>> {
+fn contents<'a>(section: &object::Section<'a, '_>, total: &mut u64) -> Result<Section<'a>> {
     let stored = section.compressed_data().map_err(|e| e.to_string())?;
+    let size = match stored.format {
+        CompressionFormat::None => stored.data.len() as u64,
+        CompressionFormat::Zlib | CompressionFormat::Zstandard => stored.uncompressed_size,
+        _ => return Err("unknown compression".into()),
+    };
+    if size > MAX_SECTION_BYTES {
+        return Err(format!(
+            "section exceeds maximum uncompressed size ({MAX_SECTION_BYTES} bytes)"
+        ));
+    }
+    *total = total.saturating_add(size);
+    if *total > MAX_TOTAL_BYTES {
+        return Err(format!(
+            "DWARF data exceeds maximum uncompressed size ({MAX_TOTAL_BYTES} bytes)"
+        ));
+    }
     match stored.format {
         CompressionFormat::None => Ok(stored.data.into()),
         CompressionFormat::Zlib => inflate(stored.data, stored.uncompressed_size),

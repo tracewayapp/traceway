@@ -197,6 +197,10 @@ func (a oauthController) findOrCreateUser(c *gin.Context, provider string, gothU
 	}
 
 	if existing != nil {
+		if !services.OAuthEmailVerified(provider, gothUser.RawData) {
+			a.redirectError(c, "invite_required")
+			return nil, errors.New("email not verified")
+		}
 		if err := transactional.UserRepository.LinkOAuth(tracewayTx, existing.Id, provider, gothUser.UserID, gothUser.AvatarURL); err != nil {
 			c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("OAuth callback: link provider: %w", err))
 			return nil, err

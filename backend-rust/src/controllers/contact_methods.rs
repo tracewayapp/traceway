@@ -228,7 +228,7 @@ fn test(State(app): State<Arc<App>>, user: Identity, Path(id): Path<i64>) -> Res
     if !method.verified {
         return Err(validation("Verify this phone number before testing it."));
     }
-    delivery::test(&method.method_type, &method.delivery_config(&user.email))
+    delivery::test_contact_method(&method.method_type, &method.delivery_config(&user.email))
 }
 
 #[derive(Deserialize)]

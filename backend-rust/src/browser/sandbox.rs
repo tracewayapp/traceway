@@ -1,6 +1,7 @@
 //! Keeps a check script away from the files and processes of its host.
 
 use std::{
+    collections::HashMap,
     env, fs, io,
     io::Read,
     mem,
@@ -8,7 +9,7 @@ use std::{
         fd::AsRawFd,
         unix::{fs::OpenOptionsExt, process::CommandExt},
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     ptr,
 };
@@ -43,6 +44,7 @@ pub struct Sandbox {
     /// Where each run has a directory of its own.
     runs: PathBuf,
     node: PathBuf,
+    bwrap: Option<PathBuf>,
     browsers: PathBuf,
     /// Whether bubblewrap confines the scripts.
     isolated: bool,
@@ -58,13 +60,18 @@ impl Sandbox {
             matches!(mode.as_str(), "" | "auto" | "off" | "bwrap"),
             "invalid browser sandbox"
         );
+        let bwrap = binary("bwrap").ok();
         let mut sandbox = Self {
             harness: harness.to_owned(),
             runs: runs.to_owned(),
-            node: node()?,
+            node: binary("node")?,
+            isolated: mode != "off" && bwrap.is_some(),
+            bwrap,
             browsers: browsers(),
-            isolated: mode != "off",
         };
+        if mode == "bwrap" {
+            ensure!(sandbox.bwrap.is_some(), "bwrap not on PATH");
+        }
         if sandbox.isolated && !sandbox.works()? {
             ensure!(mode != "bwrap", "browser sandbox probe failed");
             sandbox.isolated = false;
@@ -75,20 +82,38 @@ impl Sandbox {
         Ok(sandbox)
     }
 
+    pub fn is_isolated(&self) -> bool {
+        self.isolated
+    }
+
     fn works(&self) -> Result<bool> {
         let probe = tempfile::tempdir_in(&self.runs)?;
-        let version = self.command(probe.path()).arg("--version").output();
+        let version = self
+            .command(probe.path(), &HashMap::new())
+            .arg("--version")
+            .output();
         Ok(version.is_ok_and(|output| output.status.success()))
     }
 
     /// Node, to be run in `directory` and in a process group of its own, with an environment that
     /// tells nothing of this process.
     #[expect(unsafe_code)]
-    pub fn command(&self, directory: &Path) -> Command {
+    pub fn command(&self, directory: &Path, user_env: &HashMap<String, String>) -> Command {
         let mut command = if self.isolated {
-            self.confined(directory)
+            self.confined(directory, user_env)
         } else {
-            Command::new(&self.node)
+            let mut command = Command::new(&self.node);
+            command
+                .env_clear()
+                .env("PATH", env::var_os("PATH").unwrap_or_default())
+                .env("HOME", directory.join("home"))
+                .env("TMPDIR", directory)
+                .env("PLAYWRIGHT_BROWSERS_PATH", &self.browsers)
+                .env("PLAYWRIGHT_JSON_OUTPUT_NAME", directory.join("report.json"));
+            for (name, value) in filtered_env(user_env) {
+                command.env(name, value);
+            }
+            command
         };
         // A runner that reports to self-monitoring waits for SIGTERM on a thread of its own; the
         // check script must not inherit that mask.
@@ -105,22 +130,19 @@ impl Sandbox {
         }
         command
             .process_group(0)
-            .env_clear()
-            .env("PATH", env::var_os("PATH").unwrap_or_default())
-            .env("HOME", directory.join("home"))
-            .env("TMPDIR", directory)
-            .env("PLAYWRIGHT_BROWSERS_PATH", &self.browsers)
-            .env("PLAYWRIGHT_JSON_OUTPUT_NAME", directory.join("report.json"))
             .current_dir(directory)
             .stdin(Stdio::null());
         command
     }
 
     /// Node under bubblewrap, which sees the system read-only and of the runs only its own.
-    fn confined(&self, directory: &Path) -> Command {
-        let mut command = Command::new("bwrap");
+    fn confined(&self, directory: &Path, user_env: &HashMap<String, String>) -> Command {
+        let mut command = Command::new(self.bwrap.as_deref().unwrap_or(Path::new("bwrap")));
+        // Keep the host bwrap process clean; pass sandboxed env vars via --clearenv --setenv.
         command
-            .args(["--die-with-parent", "--new-session"])
+            .env_clear()
+            .env("PATH", env::var_os("PATH").unwrap_or_default())
+            .args(["--die-with-parent", "--new-session", "--clearenv"])
             .args(["--unshare-user", "--unshare-pid", "--unshare-ipc"])
             .args(["--unshare-uts", "--unshare-cgroup-try"])
             .args(["--proc", "/proc", "--dev", "/dev"])
@@ -146,18 +168,69 @@ impl Sandbox {
             .arg(directory)
             .arg("--chdir")
             .arg(directory)
-            .arg(&self.node);
+            .arg("--setenv")
+            .arg("PATH")
+            .arg(env::var_os("PATH").unwrap_or_default())
+            .arg("--setenv")
+            .arg("HOME")
+            .arg(directory.join("home"))
+            .arg("--setenv")
+            .arg("TMPDIR")
+            .arg(directory)
+            .arg("--setenv")
+            .arg("PLAYWRIGHT_BROWSERS_PATH")
+            .arg(&self.browsers)
+            .arg("--setenv")
+            .arg("PLAYWRIGHT_JSON_OUTPUT_NAME")
+            .arg(directory.join("report.json"));
+        for (name, value) in filtered_env(user_env) {
+            command.arg("--setenv").arg(name).arg(value);
+        }
+        command.arg(&self.node);
         command
     }
 }
 
-fn node() -> Result<PathBuf> {
+fn allowed_env_name(name: &str) -> bool {
+    if name.is_empty() || name.contains(['=', '\0']) {
+        return false;
+    }
+    let upper = name.to_ascii_uppercase();
+    if upper.starts_with("LD_") || upper.starts_with("DYLD_") {
+        return false;
+    }
+    !matches!(
+        upper.as_str(),
+        "PATH"
+            | "HOME"
+            | "TMPDIR"
+            | "PLAYWRIGHT_BROWSERS_PATH"
+            | "PLAYWRIGHT_JSON_OUTPUT_NAME"
+            | "GCONV_PATH"
+            | "HOSTALIASES"
+            | "LOCALDOMAIN"
+            | "RES_OPTIONS"
+            | "NODE_OPTIONS"
+    )
+}
+
+fn filtered_env(variables: &HashMap<String, String>) -> Vec<(&str, &str)> {
+    variables
+        .iter()
+        .filter_map(|(name, value)| {
+            let name = name.trim();
+            (allowed_env_name(name) && !value.contains('\0')).then_some((name, value.as_str()))
+        })
+        .collect()
+}
+
+fn binary(name: &str) -> Result<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
-    let node = env::split_paths(&path)
-        .map(|directory| directory.join("node"))
-        .find(|node| node.is_file())
-        .context("node not on PATH")?;
-    Ok(node.canonicalize()?)
+    let found = env::split_paths(&path)
+        .map(|directory| directory.join(name))
+        .find(|candidate| candidate.is_file())
+        .with_context(|| format!("{name} not on PATH"))?;
+    Ok(found.canonicalize()?)
 }
 
 fn browsers() -> PathBuf {
@@ -169,6 +242,11 @@ fn browsers() -> PathBuf {
 
 /// A file a script left in `directory`: no link out of it, no device and no more than `limit`.
 pub fn read(directory: &Path, path: &Path, limit: usize) -> Result<Vec<u8>> {
+    ensure!(
+        path.starts_with(directory)
+            && !path.components().any(|c| matches!(c, Component::ParentDir)),
+        "invalid artifact location"
+    );
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

@@ -2350,7 +2350,7 @@
   }
 }
 
-/* Winter holiday decorations: hidden unless the head script marked the season. */
+/* Winter holiday decorations stay hidden outside the season. */
 html:not(.holiday-season) .holiday {
   display: none;
 }

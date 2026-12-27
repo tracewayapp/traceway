@@ -42,6 +42,26 @@ func TestChatProviderPrecedence(t *testing.T) {
 	}
 }
 
+func TestTrustedRouterGateway(t *testing.T) {
+	clearChatEnv(t)
+	t.Setenv("OPENROUTER_API_KEY", "openrouter-key")
+	t.Setenv("TRUSTEDROUTER_API_KEY", "trustedrouter-key")
+	want := chatGateway{
+		system:   "trustedrouter",
+		endpoint: "https://api.trustedrouter.com/v1/chat/completions",
+		apiKey:   "trustedrouter-key",
+		model:    "deepseek/deepseek-v4-flash",
+	}
+	if g := loadChatGateway(); g != want {
+		t.Fatalf("gateway for %s = %s %s, want TrustedRouter with its default model", g.system, g.endpoint, g.model)
+	}
+
+	t.Setenv("TRUSTEDROUTER_MODEL", "z-ai/glm-5.3")
+	if g := loadChatGateway(); g.model != "z-ai/glm-5.3" {
+		t.Fatalf("model = %q, want TRUSTEDROUTER_MODEL", g.model)
+	}
+}
+
 func TestMartLLMKeepsOldUberLLMKey(t *testing.T) {
 	clearChatEnv(t)
 	t.Setenv("UBERLLM_API_KEY", "old-key")

@@ -13,6 +13,7 @@ type jsStackFrame struct {
 var jsLocRe = regexp.MustCompile(`^.+:\d+:\d+$`)
 var jsEvalLocRe = regexp.MustCompile(`\(([^()]+:\d+:\d+)\)`)
 var geckoEvalLocRe = regexp.MustCompile(`^(.*?) line (\d+) > (?:eval|Function)(?: line \d+ > (?:eval|Function))*:\d+:\d+$`)
+var geckoURLSepRe = regexp.MustCompile(`@(?:blob:)?[A-Za-z][A-Za-z0-9+.-]*://`)
 
 func Canonicalize(trace string) (string, bool) {
 	lines := strings.Split(trace, "\n")
@@ -118,14 +119,17 @@ func parseV8Frame(line string) (jsStackFrame, bool) {
 
 func parseGeckoFrame(line string) (jsStackFrame, bool) {
 	s := strings.TrimSpace(line)
-	i := strings.LastIndex(s, "@")
+	if name, ok := strings.CutSuffix(s, "@[native code]"); ok {
+		return jsStackFrame{fn: name}, true
+	}
+	i := strings.IndexByte(s, '@')
 	if i == -1 {
 		return jsStackFrame{}, false
 	}
-	name, loc := s[:i], s[i+1:]
-	if loc == "[native code]" {
-		return jsStackFrame{fn: name}, true
+	if m := geckoURLSepRe.FindStringIndex(s); m != nil {
+		i = m[0]
 	}
+	name, loc := s[:i], s[i+1:]
 	if !jsLocRe.MatchString(loc) {
 		return jsStackFrame{}, false
 	}

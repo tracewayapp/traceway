@@ -192,3 +192,51 @@ func TestCanonicalizeFirefoxDropsSyntheticFrames(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestCanonicalizeAndParseFramesGeckoAtInURL(t *testing.T) {
+	input := strings.Join([]string{
+		"TypeError: boom",
+		"render@https://cdn.jsdelivr.net/npm/@tanstack/react-query@5.0.0/build/modern/index.js:42:10",
+		"@http://localhost:5173/@vite/client:10:5",
+		"outer@https://cdn.example.com/@scope/app.js line 2 > eval:1:1",
+		"a@b@https://cdn.example.com/@scope/pkg@1.0.0/index.js:7:3",
+		"load@/srv/app/node_modules/@scope/pkg/index.js:12:4",
+	}, "\n")
+
+	got, ok := Canonicalize(input)
+	if !ok {
+		t.Fatal("expected gecko trace to be detected")
+	}
+	want := strings.Join([]string{
+		"TypeError: boom",
+		"render()",
+		"    https://cdn.jsdelivr.net/npm/@tanstack/react-query@5.0.0/build/modern/index.js:42:10",
+		"    http://localhost:5173/@vite/client:10:5",
+		"outer()",
+		"    https://cdn.example.com/@scope/app.js:2:1",
+		"a@b()",
+		"    https://cdn.example.com/@scope/pkg@1.0.0/index.js:7:3",
+		"load()",
+		"    /srv/app/node_modules/@scope/pkg/index.js:12:4",
+	}, "\n")
+	if got != want {
+		t.Errorf("Canonicalize got:\n%s\nwant:\n%s", got, want)
+	}
+
+	frames := ParseFrames(input)
+	wantFrames := []Frame{
+		{Function: "render", URL: "https://cdn.jsdelivr.net/npm/@tanstack/react-query@5.0.0/build/modern/index.js", Line: 42, Col: 10},
+		{Function: "", URL: "http://localhost:5173/@vite/client", Line: 10, Col: 5},
+		{Function: "outer", URL: "https://cdn.example.com/@scope/app.js", Line: 2, Col: 1},
+		{Function: "a@b", URL: "https://cdn.example.com/@scope/pkg@1.0.0/index.js", Line: 7, Col: 3},
+		{Function: "load", URL: "/srv/app/node_modules/@scope/pkg/index.js", Line: 12, Col: 4},
+	}
+	if len(frames) != len(wantFrames) {
+		t.Fatalf("ParseFrames returned %d frames, want %d: %+v", len(frames), len(wantFrames), frames)
+	}
+	for i := range wantFrames {
+		if frames[i] != wantFrames[i] {
+			t.Errorf("frame[%d] = %+v, want %+v", i, frames[i], wantFrames[i])
+		}
+	}
+}

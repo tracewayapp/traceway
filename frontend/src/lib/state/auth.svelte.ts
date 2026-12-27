@@ -33,12 +33,19 @@ function readStoredToken(): string | null {
 	}
 }
 
+function readStoredOrganizations(): UserOrganizationResponse[] {
+	try {
+		const parsed = JSON.parse(dashboardStorage()?.getItem('USER_ORGANIZATIONS') || '[]');
+		return Array.isArray(parsed) ? parsed : [];
+	} catch {
+		return [];
+	}
+}
+
 class AuthState {
 	explicitlyLoggedOut = false;
 	token = $state<string | null>(readStoredToken());
-	organizations = $state<UserOrganizationResponse[]>(
-		JSON.parse(dashboardStorage()?.getItem('USER_ORGANIZATIONS') || '[]')
-	);
+	organizations = $state<UserOrganizationResponse[]>(readStoredOrganizations());
 
 	user = $state<CurrentUser | null>(readStoredUser());
 

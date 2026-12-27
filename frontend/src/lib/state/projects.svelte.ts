@@ -235,8 +235,20 @@ export interface ProjectWithToken extends Project {
 
 const PROJECTS_CACHE_KEY = 'PROJECTS_CACHE_V2';
 
+function parseCachedProjects(raw: string | null | undefined): Project[] {
+	if (!raw) return [];
+	try {
+		const parsed = JSON.parse(raw);
+		return Array.isArray(parsed) ? parsed : [];
+	} catch {
+		return [];
+	}
+}
+
 class ProjectsState {
-	projects = $state<Project[]>(JSON.parse(dashboardStorage()?.getItem(PROJECTS_CACHE_KEY) || '[]'));
+	projects = $state<Project[]>(
+		parseCachedProjects(dashboardStorage()?.getItem(PROJECTS_CACHE_KEY))
+	);
 	currentProjectId = $state<string | null>(
 		dashboardStorage()?.getItem('CURRENT_PROJECT_ID') ?? null
 	);
@@ -294,7 +306,7 @@ class ProjectsState {
 			// Try to load from cache
 			const cached = dashboardStorage()?.getItem(PROJECTS_CACHE_KEY);
 			if (cached) {
-				this.projects = JSON.parse(cached);
+				this.projects = parseCachedProjects(cached);
 			}
 		} finally {
 			this.loading = false;
@@ -388,7 +400,7 @@ class ProjectsState {
 	initFromCache() {
 		const cached = dashboardStorage()?.getItem(PROJECTS_CACHE_KEY);
 		if (cached) {
-			this.projects = JSON.parse(cached);
+			this.projects = parseCachedProjects(cached);
 		}
 	}
 }

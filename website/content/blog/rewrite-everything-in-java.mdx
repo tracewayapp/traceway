@@ -1,0 +1,264 @@
+---
+title: "Rewrite everything in Java?"
+date: "2026-12-27"
+category: "engineering"
+author: "dusan"
+cover: "/blog/rewrite-everything-in-java/og.jpg"
+image: "/blog/rewrite-everything-in-java/og.jpg"
+description: "I had a Go backend, a bunch of tokens and a Reddit comment to defend."
+---
+
+> Rust is impossible to beat when it comes to efficiency.
+
+I wrote that on [r/java](https://www.reddit.com/r/java/comments/1yrepol/comment/19uj7qf5nzi1u/). Excellent choice of subreddit.
+
+We were discussing [Amazon rewriting some Java services in Rust](https://www.theinformation.com/newsletters/applied-ai/aws-dave-treadwell-memory-cpu-crunch) to save RAM.
+
+Java was my first language and I love Java. I have used it since before 7 came out and have written more of it than any other language, an order of magnitude more. I figured I was paying for the convenience in CPU cycles.
+
+[Ron Pressler](https://inside.java/u/RonPressler/), who works on HotSpot at Oracle and leads OpenJDK’s Project Loom, [replied](https://www.reddit.com/r/java/comments/1yrepol/comment/19uj849jxw5k0/).
+
+> I don’t know how you come to that conclusion.
+
+Ron [suggested Amazon use AI to rewrite its Java code](https://www.reddit.com/r/java/comments/1yrepol/comment/19uj6ljuqk6qr/).
+
+In Java.
+
+His point was that modern Java uses RAM to save CPU time. This means that if your CPU is at 100% but your RAM with Rust is at 20% you have idle resources you could be using. The short version is that modern Java can match or beat Rust on large, concurrent applications.
+
+[Traceway](https://github.com/tracewayapp/traceway), the open source observability platform I maintain, runs on Go. I’ve been toying with the idea of a Rust version. I quite like Rust.
+
+I also had a bunch of tokens.
+
+By the time Ron replied, I had [a Rust prototype](https://github.com/tracewayapp/traceway/pull/558). So I asked Opus 5.6 for [a Java one](https://github.com/tracewayapp/traceway/pull/600) too.
+
+## How we tested it
+
+We used frontier models for both rewrites. GPT, Claude and Gemini all worked on Rust. By the time Claude (Opus 5.6) got to Java it could read both the Go and Rust versions.
+
+We used automated tests to check the ports against Go. My entire contribution to manual testing was clicking around the dashboard. As a user I couldn’t spot a difference in behavior.
+
+The two ports average about 120,000 lines each. No human has read either one end to end yet, but we did spot check a few endpoints.
+
+We ran every benchmark below on Hetzner. We started with one dedicated vCPU and 2 GiB of RAM per backend and fed each one the same 100,000 logs, 50,000 spans and 50,000 metric points.
+
+How long do you let Java warm up?
+
+After 60 seconds in our warm-up test, Java could list my projects **6,517 times a second**.
+
+Twenty seconds later, **11,102**.
+
+<JavaWarmup />
+
+HotSpot compiles code as you go. Our one CPU had to handle both the compiler and the requests.
+
+We settled on ten warm-up rounds per backend, each with nine seconds of traffic and four seconds of rest. Then we timed four dashboard queries and four OpenTelemetry uploads.
+
+<details className="rewrite-notes">
+  <summary>Machines, settings and numbers</summary>
+
+  One Hetzner CCX33 per storage setup. PostgreSQL and ClickHouse shared two extra vCPUs. The DuckDB setup stores projects in SQLite.
+
+  We measured successful requests per second in three 10-second rounds per workload. The score is the geometric mean of the median rates relative to Go. Java 25 used Parallel GC and a 512 MiB heap limit unless indicated. The heap chart includes 4 GiB runs.
+
+  [Chart data and commit IDs](/blog/rewrite-everything-in-java/measurements.json)
+</details>
+
+## So who won?
+
+**Rust.** But it was way closer than I expected.
+
+<BackendThroughput />
+
+Rust beat Java by 1.8% with DuckDB and 6.1% with PostgreSQL and ClickHouse. I wouldn’t bet on that 1.8%. We saw bigger swings running the same code.
+
+SQLite was the exception at 21%. I'll write a post about that one, sign up for the newsletter so you don't miss it.
+
+Select **Uploads** and Java wins on DuckDB. Rust made up the difference on reads, listing projects 14,116 times a second to Java’s 9,707.
+
+We can always make a benchmark to have our favorite language win (as Ron has pointed out). The goal here was not to compare programming languages, or which one humans perform better with, but to see how well modern LLMs can do it. One of my next goals will be to see if I can get Java to beat Rust by hand tuning the codebase (subscribe to the newsletter below).
+
+<BenchmarkHeadline />
+
+Go won four of those eight benchmarks, but it came last overall.
+
+## Give it more RAM
+
+My favorite bit of [Ron’s talk](https://inside.java/2026/09/04/memory-management-principles-java/) is that **garbage collection can be a performance optimization**.
+
+You send us 4,096 logs. We create temporary objects to parse and store them.
+
+Collect halfway through and the JVM may have to [copy thousands of objects](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-collector-implementation.html) we’re still using. Give it enough RAM to wait until we’re done and there’s very little left to copy.
+
+You’ve traded RAM for CPU time. If my CPU is at 100%, what am I saving by leaving half my RAM unused?
+
+So I gave Java more RAM.
+
+<JavaHeap />
+
+On the 4 GiB PostgreSQL and ClickHouse run, quadrupling Java’s heap limit took peak memory from 667 MiB to 1,389 MiB. Rust peaked at 173 MiB.
+
+What did the extra 722 MiB buy us? About **1% more throughput**. Six of our eight tests mostly benchmarked ClickHouse.
+
+Ah, I can see Amazon’s point.
+
+## What did the AI write?
+
+Here’s that project list, `GET /api/projects`, trimmed to fit.
+
+In Java we got a Spring Boot controller, a record for the project and a repository using `JdbcClient`.
+
+I’ve left out [the service method](https://github.com/tracewayapp/traceway/blob/c106cf6e1e96a5903d60844c1354cc1d36f1b009/backend-java/src/main/java/com/tracewayapp/traceway/services/projects/ProjectService.java#L47-L49). All one line of it.
+
+<ProjectCode language="Java">
+  ```java
+  @RestController
+  @RequestMapping("/api/projects")
+  class ProjectController {
+      private final ProjectService projectService;
+
+      ProjectController(ProjectService projectService) {
+          this.projectService = projectService;
+      }
+
+      @GetMapping
+      @AgentAccess
+      @SignedIn
+      List<ProjectResponse> list(
+              @CurrentUser int userId,
+              @InstanceAddress String backendUrl) {
+          return ProjectResponse.listOf(
+                  projectService.list(userId), backendUrl);
+      }
+  }
+  ```
+
+  ```java
+  public record Project(
+          UUID id,
+          String name,
+          String token,
+          String framework,
+          @Nullable Integer organizationId,
+          Instant createdAt,
+          @Nullable String sourceMapToken,
+          boolean dropHealthyHealthchecks,
+          @Nullable List<String> healthcheckPaths,
+          @Nullable List<String> profileLabelAllowlist,
+          @Nullable List<String> aiFlaggedTerms,
+          @Nullable List<String> aiFlaggedLanguages
+  ) {}
+  ```
+
+  ```java
+  public List<UserProject> findByUserIdWithRoles(int userId) {
+      return jdbc.sql("""
+              SELECT p.id, p.name, p.token, p.framework,
+                     p.organization_id, p.created_at, p.source_map_token,
+                     p.drop_healthy_healthchecks, p.healthcheck_paths,
+                     p.profile_label_allowlist, p.ai_flagged_terms,
+                     p.ai_flagged_languages, ou.role AS organization_role,
+                     pur.role AS override_role
+              FROM projects p
+              INNER JOIN organization_users ou
+                  ON p.organization_id = ou.organization_id
+              LEFT JOIN project_user_roles pur
+                  ON pur.project_id = p.id AND pur.user_id = :user_id
+              WHERE ou.user_id = :user_id
+              ORDER BY p.created_at ASC""")
+              .param("user_id", userId)
+              .query(UserProjectRow.class)
+              .list().stream()
+              .map(UserProjectRow::toUserProject)
+              .toList();
+  }
+  ```
+</ProjectCode>
+
+In Rust the Axum handler calls the repository directly. Open **Model** in both examples. Java’s `@Nullable String sourceMapToken` becomes `source_map_token: Option<String>` in Rust.
+
+<ProjectCode language="Rust">
+  ```rust
+  fn list(
+      State(app): State<Arc<App>>,
+      user: Identity,
+      BaseUrl(base): BaseUrl,
+  ) -> Result<Json<Vec<Details>>> {
+      Ok(Json(projects::list(
+          &*app.read()?,
+          user.id,
+          &origin::instance(&base),
+      )?))
+  }
+  ```
+
+  ```rust
+  #[derive(Clone, Serialize)]
+  #[serde(rename_all = "camelCase")]
+  pub struct Details {
+      pub id: String,
+      pub name: String,
+      pub token: String,
+      pub framework: String,
+      pub organization_id: i64,
+      pub created_at: String,
+      #[serde(skip_serializing_if = "Option::is_none")]
+      pub source_map_token: Option<String>,
+      pub drop_healthy_healthchecks: bool,
+      pub healthcheck_paths: Vec<String>,
+      pub profile_label_allowlist: Vec<String>,
+      pub ai_flagged_terms: Vec<String>,
+      pub ai_flagged_languages: Vec<String>,
+      pub backend_url: String,
+      pub role: OrgRole,
+  }
+  ```
+
+  ```rust
+  pub fn list(
+      db: &Connection,
+      user: i64,
+      backend_url: &str,
+  ) -> Result<Vec<Details>> {
+      db.prepare_cached(&format!("{} ORDER BY p.created_at", select()))?
+          .query_map([user], |row| read(row, backend_url))?
+          .collect()
+  }
+
+  fn select() -> String {
+      format!("SELECT p.*,m.role AS membership,r.role AS override_role {MEMBERSHIP}")
+  }
+  ```
+</ProjectCode>
+
+## Rewrite everything in Java?
+
+Traceway still runs on Go.
+
+On performance alone I’d pick Rust today, as long as I wasn't the one reading/writing each line of code. On two of our three setups it’s close enough that one day we might upgrade the JVM, rerun the same Java code and watch it win.
+
+There’s one variable I couldn’t control: how the AI was feeling that day?
+
+The experiment is stochastic. You can benchmark the same commits. Ask the models to write Traceway again and I wouldn’t count on reproducing the code or the results. And this is a single run, so take it with a grain of salt, make sure you do measurements on your own problems (if you can afford to).
+
+Still, a fun way to spend the better part of **$4,000 on compute**.
+
+Remember that bunch of tokens? The models _wrote_ nearly 28 million of them. At API list prices the model calls came to $3,401.
+
+Hetzner charged us €8.40.
+
+One small edit to my Reddit comment.
+
+> Rust is ~~impossible~~ hard to beat when it comes to efficiency.
+
+I’ll dig into both codebases in upcoming posts, including what the AI got wrong, why SQLite stood out and how we ended up benchmarking ClickHouse.
+
+[Subscribe to our newsletter](#newsletter) and I’ll send you the next one.
+
+Amazon, if you’re betting that AI will be the only one reading and writing your code, Rust looks like the better choice today.
+
+But if you want to hedge that bet, I think Ron’s onto something. It’d be a lot less disruptive to rewrite your Java codebase in Java.
+
+**Modern Java.**
+
+If you'd like to leave feedback, reach out with ideas or suggestions for future blog posts feel free to email me at [dusan@tracewayapp.com](mailto:dusan@tracewayapp.com).

@@ -4,7 +4,7 @@ name: CLI Contract
 # endpoint the CLI calls (cli/test/contract). Runs on backend changes too,
 # since the point is to catch backend drift the CLI's mock-based unit tests
 # cannot, and on setup skill changes, since the module also runs the shell
-# credential writer of skills/traceway-setup/SKILL.md.
+# credential writer of skills/traceway-setup/create-projects.md.
 # Equivalent local command: cd cli && just contract-test
 on:
   push:

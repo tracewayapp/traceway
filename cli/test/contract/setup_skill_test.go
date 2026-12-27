@@ -17,7 +17,7 @@ func setupSkillWorkspace(t *testing.T, approved, plan string) string {
 			t.Skipf("%s unavailable", tool)
 		}
 	}
-	doc, err := os.ReadFile("../../../skills/traceway-setup/SKILL.md")
+	doc, err := os.ReadFile("../../../skills/traceway-setup/create-projects.md")
 	if err != nil {
 		t.Fatal(err)
 	}

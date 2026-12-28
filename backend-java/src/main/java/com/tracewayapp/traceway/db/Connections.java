@@ -43,7 +43,7 @@ public final class Connections {
         return new Database("main", Dialect.SQLITE, ds, Database.TimeText.GO_STRING);
     }
 
-    /** {@code traceway_telemetry.db} next to the main database: four connections, telemetry pragmas. */
+    /** {@code traceway_telemetry.db} next to the main database: four connections and one for uploads, telemetry pragmas. */
     public static Database openSqliteTelemetry(DatabaseSettings.Sqlite settings) {
         String path = settings.path();
         String telemetry = path.equals(":memory:") ? ":memory:" : trimDb(path) + "_telemetry.db";
@@ -54,7 +54,9 @@ public final class Connections {
         DataSource ds = sqlite(telemetry, true, settings, file ? TELEMETRY_MAX_OPEN_CONNS : 1, "telemetry");
         Log.info("SQLite telemetry database opened at %s (page cache: %d MB per connection, up to %d connections)",
                 telemetry, settings.cacheMegabytes(), TELEMETRY_MAX_OPEN_CONNS);
-        Database database = new Database("telemetry", Dialect.SQLITE, ds, Database.TimeText.FIXED_NANO);
+        Database writer = !file ? null : new Database("telemetry-writer", Dialect.SQLITE,
+                sqlite(telemetry, true, settings, 1, "telemetry-writer"), Database.TimeText.FIXED_NANO);
+        Database database = new Database("telemetry", Dialect.SQLITE, ds, Database.TimeText.FIXED_NANO, writer);
         if (file) {
             warnWithoutAutoVacuum(database, telemetry);
         }

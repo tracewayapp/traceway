@@ -12,11 +12,12 @@ public final class Dns {
     private Dns() {}
 
     /**
-     * Resolves like Go: every lookup asks the resolver again, and addresses keep the system's order instead of IPv4
-     * first. The JVM reads both settings once, on the first lookup, so this runs before anything else in main.
+     * Resolves like Go: a lookup asks the resolver again, and addresses keep the system's order instead of IPv4 first. An address
+     * is kept for a second, because the JDK's HTTP client looks its host up for every request, not for every connection. The JVM
+     * reads the settings once, on the first lookup, so this runs before anything else in main.
      */
     public static void configure() {
-        Security.setProperty("networkaddress.cache.ttl", "0");
+        Security.setProperty("networkaddress.cache.ttl", "1");
         Security.setProperty("networkaddress.cache.negative.ttl", "0");
         System.setProperty("java.net.preferIPv6Addresses", "system");
     }

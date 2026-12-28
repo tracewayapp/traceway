@@ -35,9 +35,9 @@ final class AdmissionGate {
         this.rejected = rejected;
     }
 
-    /** Takes a place, which {@link #leave} gives back. False when the client left before it got one. */
-    boolean enter(ApiRequest request) {
-        return switch (acquire(request)) {
+    /** Takes places, which {@link #leave} gives back. False when the client left before it got them. */
+    boolean enter(ApiRequest request, int places) {
+        return switch (acquire(request, places)) {
             case TAKEN -> {
                 // Time spent parked here is not held against the client's upload rate.
                 request.body().restart();
@@ -51,20 +51,20 @@ final class AdmissionGate {
         };
     }
 
-    void leave() {
-        slots.release();
+    void leave(int places) {
+        slots.release(places);
     }
 
     /**
      * Reports, per export interval, the largest share of the slots in use and the longest wait for one. Both rise before the
      * first rejection, which is all the reject counter can show.
      */
-    private Slots.Outcome acquire(ApiRequest request) {
+    private Slots.Outcome acquire(ApiRequest request, int places) {
         try (TracedSpan span = Monitoring.startSpan("admission.wait")) {
             span.set("admission.capacity", capacity);
             long start = System.nanoTime();
             // Only a body that was read tells an end of the connection from more of the body.
-            Slots.Outcome outcome = slots.take(wait, () -> request.body().ended() && request.clientGone());
+            Slots.Outcome outcome = slots.take(places, wait, () -> request.body().ended() && request.clientGone());
             if (outcome == Slots.Outcome.TAKEN) {
                 Monitoring.metricMax("traceway.admission.in_use_pcnt", 100.0 * slots.used() / capacity, tags);
                 Monitoring.metricMax("traceway.admission.wait_ms", (System.nanoTime() - start) / 1000 / 1000.0, tags);

@@ -5,14 +5,16 @@ import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.Dialect;
 import com.tracewayapp.traceway.db.SqlTimes;
+import com.tracewayapp.traceway.repositories.telemetry.SharedWrites;
 import com.tracewayapp.traceway.repositories.telemetry.TelemetryWriteException;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.List;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -30,9 +32,10 @@ class EmbeddedInserts {
     private final Db db;
     /**
      * SQLite has one writer at a time. Those that find it taken sleep and try again in no order, so the disk is idle in between
-     * and an upload can lose until its busy timeout ends. Here they wait in line.
+     * and an upload can lose until its busy timeout ends. Here they wait in line, and what waited is one transaction.
      */
-    private final ReentrantLock sqliteWriter = new ReentrantLock(true);
+    private final SharedWrites<Work<?>> sqlite =
+            new SharedWrites<>(1, Work::rows, failure -> !TelemetryWriteException.isTransient(failure), this::writeTogether);
 
     EmbeddedInserts(Db db) {
         this.db = db;
@@ -43,11 +46,13 @@ class EmbeddedInserts {
         if (rows.isEmpty()) {
             return;
         }
-        write(connection -> {
+        // Before the turn of this write, so that others do not wait for it.
+        List<Object[]> cells = rows.stream().map(values).toList();
+        write(cells.size(), connection -> {
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 int pending = 0;
-                for (T row : rows) {
-                    bind(statement, values.apply(row));
+                for (Object[] row : cells) {
+                    bind(statement, row);
                     statement.addBatch();
                     if (++pending == BATCH_ROWS) {
                         statement.executeBatch();
@@ -64,27 +69,60 @@ class EmbeddedInserts {
         });
     }
 
-    /** One transaction that writes. On SQLite it starts when the ones before it are done. */
-    <T> T write(ConnectionCallback<T> work) {
-        Database telemetry = db.telemetry();
-        return inTurn(() -> telemetry.inTransaction(() -> telemetry.onConnection(work)));
+    /** What is written in one transaction, on SQLite together with others that wait: {@code work} may run twice. */
+    <T> T write(int rows, ConnectionCallback<T> work) {
+        if (!isSqlite()) {
+            return inTransaction(work);
+        }
+        Work<T> own = new Work<>(rows, work);
+        sqlite.add(own);
+        return own.result;
     }
 
     /** For a statement that is a transaction by itself. */
     <T> T inTurn(Supplier<T> work) {
-        if (db.telemetry().dialect() != Dialect.SQLITE) {
-            return work.get();
+        return isSqlite() ? sqlite.inTurn(work) : work.get();
+    }
+
+    private boolean isSqlite() {
+        return db.telemetry().dialect() == Dialect.SQLITE;
+    }
+
+    private static final class Work<T> {
+        private final int rows;
+        private final ConnectionCallback<T> work;
+        private T result;
+
+        Work(int rows, ConnectionCallback<T> work) {
+            this.rows = rows;
+            this.work = work;
         }
-        sqliteWriter.lock();
-        try {
-            return work.get();
-        } finally {
-            sqliteWriter.unlock();
+
+        int rows() {
+            return rows;
+        }
+
+        void run(Connection connection) throws SQLException {
+            result = work.doInConnection(connection);
         }
     }
 
+    private void writeTogether(List<Work<?>> group) {
+        inTransaction(connection -> {
+            for (Work<?> work : group) {
+                work.run(connection);
+            }
+            return null;
+        });
+    }
+
+    private <T> T inTransaction(ConnectionCallback<T> work) {
+        Database telemetry = db.telemetry().writer();
+        return telemetry.inTransaction(() -> telemetry.onConnection(work));
+    }
+
     void bind(PreparedStatement statement, Object[] values) throws SQLException {
-        boolean sqlite = db.telemetry().dialect() == Dialect.SQLITE;
+        boolean sqlite = isSqlite();
         for (int i = 0; i < values.length; i++) {
             int column = i + 1;
             switch (values[i]) {

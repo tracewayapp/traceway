@@ -28,6 +28,8 @@ public class AdmissionInterceptor extends AnswerListener {
     private final BodyPrefetch prefetch = new BodyPrefetch();
     private final long reportMaxBytes;
     private final AdmissionGate telemetry;
+    /** Whether an operator set how many uploads there may be, whatever their size. */
+    private final boolean countsUploads;
     private final AdmissionGate clientMetrics;
     private final AdmissionGate remoteConfig;
     private final AdmissionGate symbols;
@@ -36,8 +38,9 @@ public class AdmissionInterceptor extends AnswerListener {
         this.drain = drain;
         this.ingestMetrics = ingestMetrics;
         this.reportMaxBytes = config.server().maxReportBytes();
-        this.telemetry = new AdmissionGate("ingest",
-                EnvNumber.positive("INGEST_MAX_CONCURRENT", Math.max(CPUS * slots.perCpu(), 4)),
+        int uploads = EnvNumber.positive("INGEST_MAX_CONCURRENT", 0);
+        this.countsUploads = uploads > 0;
+        this.telemetry = new AdmissionGate("ingest", countsUploads ? uploads : Math.max(CPUS * slots.perCpu(), IngestSlots.LARGEST),
                 Duration.ofSeconds(EnvNumber.notNegative("INGEST_ADMISSION_WAIT_SECONDS", 5)),
                 "ingest saturated, retry later", 2, IngestCounters::ingestRejected);
         // A place costs 64 KB at most and only touches memory, so there are many and none is waited for.
@@ -57,13 +60,13 @@ public class AdmissionInterceptor extends AnswerListener {
         private long prefetched;
         private boolean draining;
         private AdmissionGate gate;
-
+        private int places;
         void giveBack() {
             if (gate != null) {
                 if (isIngest(gate)) {
                     ingestMetrics.finished();
                 }
-                gate.leave();
+                gate.leave(places);
             }
             if (draining) {
                 drain.leave();
@@ -113,10 +116,12 @@ public class AdmissionInterceptor extends AnswerListener {
         if (isIngest(gate)) {
             place.draining = drain.enter(RoutePattern.of(request), request.header(HttpHeaders.AUTHORIZATION));
         }
-        if (!gate.enter(request)) {
+        int places = gate != telemetry || countsUploads ? 1 : IngestSlots.placesOf(request.body().declaredLength());
+        if (!gate.enter(request, places)) {
             return false;
         }
         place.gate = gate;
+        place.places = places;
         if (isIngest(gate)) {
             ingestMetrics.started();
         }

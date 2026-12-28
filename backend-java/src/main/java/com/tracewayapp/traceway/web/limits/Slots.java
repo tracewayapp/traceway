@@ -6,7 +6,10 @@ import java.util.Deque;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
-/** A fixed number of slots with a bounded queue, in which a waiter keeps its place while it looks whether it is still wanted. */
+/**
+ * A fixed number of slots with a bounded queue, in which a waiter keeps its place while it looks whether it is still wanted.
+ * Whoever takes several gets them at once, and nobody who came later gets one before.
+ */
 final class Slots {
     enum Outcome { TAKEN, BUSY, GIVEN_UP }
 
@@ -14,7 +17,12 @@ final class Slots {
 
     private static final class Waiter {
         private final Thread thread = Thread.currentThread();
+        private final int slots;
         private volatile boolean served;
+
+        Waiter(int slots) {
+            this.slots = slots;
+        }
     }
 
     private final int capacity;
@@ -32,16 +40,17 @@ final class Slots {
     }
 
     /**
-     * Takes a slot, waiting for one at most this long.
+     * Takes slots, waiting for them at most this long.
      *
+     * @param slots   at most the capacity
      * @param givenUp asked now and then while waiting; true ends the wait
      */
-    Outcome take(Duration wait, BooleanSupplier givenUp) {
+    Outcome take(int slots, Duration wait, BooleanSupplier givenUp) {
         long deadline = System.nanoTime() + wait.toNanos();
-        Waiter waiter = new Waiter();
+        Waiter waiter = new Waiter(slots);
         synchronized (this) {
-            if (used < capacity) {
-                used++;
+            if (waiters.isEmpty() && used + slots <= capacity) {
+                used += slots;
                 return Outcome.TAKEN;
             }
             if (waiters.size() >= maxWaiters) {
@@ -64,19 +73,25 @@ final class Slots {
         }
     }
 
-    /** False when a slot was handed over in the meantime. */
+    /** False when the slots were handed over in the meantime. */
     private synchronized boolean leave(Waiter waiter) {
-        return waiters.remove(waiter);
+        boolean left = waiters.remove(waiter);
+        serve();
+        return left;
     }
 
-    /** Hands the slot to the one who has waited longest. */
-    synchronized void release() {
-        Waiter next = waiters.poll();
-        if (next == null) {
-            used--;
-            return;
+    synchronized void release(int slots) {
+        used -= slots;
+        serve();
+    }
+
+    /** Hands the free slots to those who have waited longest. */
+    private void serve() {
+        for (Waiter next = waiters.peek(); next != null && used + next.slots <= capacity; next = waiters.peek()) {
+            waiters.remove();
+            used += next.slots;
+            next.served = true;
+            LockSupport.unpark(next.thread);
         }
-        next.served = true;
-        LockSupport.unpark(next.thread);
     }
 }

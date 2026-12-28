@@ -166,7 +166,7 @@ public class EmbeddedMetricHistogramRepository implements MetricHistogramReposit
         if (projectId == null) {
             return 0;
         }
-        return embeddedInserts.write(connection -> {
+        return embeddedInserts.write(1, connection -> {
             Map<String, Histogram> merged = new TreeMap<>();
             int count = 0;
             Instant to = from.plus(Duration.ofHours(1));

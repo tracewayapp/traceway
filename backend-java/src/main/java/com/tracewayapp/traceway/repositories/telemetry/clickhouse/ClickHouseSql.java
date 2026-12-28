@@ -67,8 +67,12 @@ public class ClickHouseSql {
 
     /** For rows the server itself makes up; what clients send goes through the stores. */
     public <T> void insert(InsertStatement insert, List<T> rows, Function<T, Object[]> values) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        ClickHouse clickHouse = db.clickhouse();
         try {
-            db.clickhouse().insert(insert, rows, values, ReadDeadline.left());
+            clickHouse.insert(insert, List.of(clickHouse.encode(insert, rows, values)), ReadDeadline.left());
         } catch (IOException e) {
             throw new TelemetryReadException(e);
         }

@@ -53,8 +53,15 @@ public final class Database implements Closeable {
     private final DataSource dataSource;
     private final String name;
     private final TimeText timeText;
+    private final Database writer;
 
     public Database(String name, Dialect dialect, DataSource dataSource, TimeText timeText) {
+        this(name, dialect, dataSource, timeText, null);
+    }
+
+    /** @param writer the same database for {@link #writer()}, null for one that writes on any of its connections */
+    Database(String name, Dialect dialect, DataSource dataSource, TimeText timeText, Database writer) {
+        this.writer = writer;
         this.name = name;
         this.dialect = dialect;
         this.dataSource = dataSource;
@@ -66,6 +73,14 @@ public final class Database implements Closeable {
         named.setCacheLimit(PARSED_STATEMENTS);
         this.jdbc = new RecordJdbcClient(JdbcClient.create(named), new ColumnValues(dialect, timeText));
         this.transactionManager = new TransactionManager(dataSource);
+    }
+
+    /**
+     * The database on the connection for frequent writes. SQLite forgets the pages a connection has read as soon as another one
+     * writes, so writes that take turns on the connections of a pool read the ends of all indexes again each time.
+     */
+    public Database writer() {
+        return writer == null ? this : writer;
     }
 
     /** Takes part in the transaction of the thread, if there is one. */
@@ -134,6 +149,9 @@ public final class Database implements Closeable {
 
     @Override
     public void close() throws IOException {
+        if (writer != null) {
+            writer.close();
+        }
         if (dataSource instanceof Closeable c) {
             c.close();
         }

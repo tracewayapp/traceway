@@ -28,7 +28,7 @@ class EmbeddedInsertsTest {
             CountDownLatch first = new CountDownLatch(1);
             CountDownLatch done = new CountDownLatch(1);
             List<Thread> writers = new ArrayList<>();
-            writers.add(Thread.startVirtualThread(() -> inserts.write(connection -> {
+            writers.add(Thread.startVirtualThread(() -> inserts.write(1, connection -> {
                 insert(connection.createStatement(), 0);
                 first.countDown();
                 await(done);

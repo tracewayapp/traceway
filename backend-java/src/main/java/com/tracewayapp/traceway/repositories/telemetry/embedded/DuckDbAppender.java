@@ -6,11 +6,14 @@ import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.monitoring.StatementSpans;
 import com.tracewayapp.traceway.repositories.telemetry.DroppedRows;
 import com.tracewayapp.traceway.repositories.telemetry.IngestCounters;
+import com.tracewayapp.traceway.repositories.telemetry.SharedWrites;
 import com.tracewayapp.traceway.repositories.telemetry.TelemetryWriteException;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.duckdb.DuckDBAppender;
 import org.duckdb.DuckDBConnection;
 import org.springframework.stereotype.Repository;
@@ -27,9 +30,18 @@ class DuckDbAppender implements RowWriter {
     private static final StatementSpans.Target TARGET = new StatementSpans.Target("duckdb", "telemetry");
 
     private final Db db;
+    private final SharedWrites<NewRows> writes =
+            new SharedWrites<>(1, NewRows::size, failure -> !TelemetryWriteException.isTransient(failure), this::appendTogether);
 
     DuckDbAppender(Db db) {
         this.db = db;
+    }
+
+    /** @param rows their values in the order of {@code columns}, null in a column that takes its default */
+    private record NewRows(String table, List<Connections.DuckDb.Column> columns, int[] sources, List<Object[]> rows) {
+        int size() {
+            return rows.size();
+        }
     }
 
     /** The rows become visible together. */
@@ -38,42 +50,49 @@ class DuckDbAppender implements RowWriter {
         if (rows.isEmpty()) {
             return List.of();
         }
+        List<Connections.DuckDb.Column> columns = db.duckDb().columns(table.table());
+        List<String> names = table.columnNames();
+        int[] sources = columns.stream().mapToInt(column -> names.indexOf(column.name())).toArray();
+        List<T> dropped = new ArrayList<>();
+        List<Object[]> cells = new ArrayList<>(rows.size());
+        for (T row : rows) {
+            try {
+                cells.add(cells(columns, sources, table.values().apply(row)));
+            } catch (RuntimeException e) {
+                DroppedRows.report(table.table(), e);
+                dropped.add(row);
+            }
+        }
         StatementSpans.Execution execution = TARGET.start("INSERT INTO " + table.table());
         try {
-            List<T> dropped = appendAll(table, rows);
+            writes.add(new NewRows(table.table(), columns, sources, cells));
             execution.executed(null);
             return dropped;
-        } catch (SQLException e) {
+        } catch (TelemetryWriteException e) {
             IngestCounters.insertFailed();
-            execution.executed(e);
-            throw new TelemetryWriteException(e);
+            execution.executed(e.getCause());
+            throw e;
         }
     }
 
-    private <T> List<T> appendAll(TableRows<T> table, List<T> rows) throws SQLException {
-        Connections.DuckDb database = db.duckDb();
-        List<Connections.DuckDb.Column> columns = database.columns(table.table());
-        int[] sources = columns.stream().mapToInt(column -> table.columnNames().indexOf(column.name())).toArray();
-        List<T> dropped = new ArrayList<>();
-        try (DuckDBConnection connection = database.connect()) {
+    private void appendTogether(List<NewRows> group) {
+        Map<String, List<NewRows>> tables = group.stream().collect(Collectors.groupingBy(NewRows::table));
+        try (DuckDBConnection connection = db.duckDb().connect()) {
             // The Appender hands its rows over 2,048 at a time, and each time would be a transaction of its own.
             connection.setAutoCommit(false);
-            try (DuckDBAppender appender = connection.createAppender(DuckDBConnection.DEFAULT_SCHEMA, table.table())) {
-                for (T row : rows) {
-                    Object[] cells;
-                    try {
-                        cells = cells(columns, sources, table.values().apply(row));
-                    } catch (RuntimeException e) {
-                        DroppedRows.report(table.table(), e);
-                        dropped.add(row);
-                        continue;
+            for (Map.Entry<String, List<NewRows>> table : tables.entrySet()) {
+                try (DuckDBAppender appender = connection.createAppender(DuckDBConnection.DEFAULT_SCHEMA, table.getKey())) {
+                    for (NewRows rows : table.getValue()) {
+                        for (Object[] row : rows.rows()) {
+                            append(appender, rows.columns(), rows.sources(), row);
+                        }
                     }
-                    append(appender, columns, sources, cells);
                 }
             }
             connection.commit();
+        } catch (SQLException e) {
+            throw new TelemetryWriteException(e);
         }
-        return dropped;
     }
 
     /** Converts a whole row first: a row the Appender has begun cannot be taken back. */

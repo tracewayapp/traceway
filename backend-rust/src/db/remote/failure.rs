@@ -12,6 +12,8 @@ pub struct Failure {
     pub is_transient: bool,
     /// Whether the read was ended for what it cost.
     pub is_over_limit: bool,
+    /// Whether it was found before anything was sent.
+    pub is_unsent: bool,
 }
 
 impl Failure {

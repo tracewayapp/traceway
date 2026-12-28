@@ -83,13 +83,7 @@ fn store(app: &App, cells: HashMap<Key, Cell>, examples: Vec<Example>) -> Result
     let mut points = metric_points::Writer::new(&tx);
     for (key, cell) in cells.iter().filter(|(_, cell)| cell.count > 0.) {
         let at = DateTime::from_timestamp(key.minute * 60, 0).ok_or_else(invalid)?;
-        points.add(
-            &key.project,
-            &key.name,
-            cell.count,
-            json!(key.dims),
-            stamp(at),
-        )?;
+        points.add(&key.project, &key.name, cell.count, &key.dims, stamp(at))?;
     }
     points.finish()?;
 

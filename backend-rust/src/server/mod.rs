@@ -43,7 +43,9 @@ use crate::{
     SQLITE,
     db::{
         embedded::{connect, migrate},
-        telemetry, views,
+        telemetry,
+        together::Together,
+        views,
     },
 };
 
@@ -166,6 +168,8 @@ async fn serve(
         lookups: crate::db::remote::lookups(),
         #[cfg(not(feature = "pgch"))]
         views: views::open(&telemetry_db, &path)?,
+        #[cfg(not(feature = "pgch"))]
+        appends: Together::new(telemetry::writers()),
         #[cfg(feature = "duckdb")]
         appenders: telemetry::Writers::new(&telemetry_db)?,
         telemetry: Mutex::new(telemetry_db),

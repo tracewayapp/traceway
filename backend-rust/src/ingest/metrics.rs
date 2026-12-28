@@ -1,6 +1,6 @@
 //! The metrics of servers: points as they come, and distributions summed up by the minute.
 
-use std::collections::BTreeMap;
+use std::{cell::Cell, collections::BTreeMap};
 
 use opentelemetry_proto::tonic::{
     collector::metrics::v1::ExportMetricsServiceRequest,
@@ -10,7 +10,6 @@ use opentelemetry_proto::tonic::{
         NumberDataPoint, ResourceMetrics, metric::Data, number_data_point::Value,
     },
 };
-use serde_json::json;
 
 use super::{
     attributes::{attrs, otel_time, string_attr},
@@ -18,7 +17,7 @@ use super::{
 };
 use crate::{
     app::App,
-    db::telemetry,
+    db::telemetry::{Target, Transaction},
     error::Result,
     histograms::{Batch, Cache, Sample},
     models::histogram::Histogram,
@@ -73,37 +72,43 @@ pub fn points(batch: &ExportMetricsServiceRequest) -> usize {
 }
 
 pub fn store(app: &App, project: &str, batch: ExportMetricsServiceRequest) -> Result<()> {
+    const TABLES: [&str; 2] = ["metric_points", "metric_histograms"];
     let in_order = has_cumulative_distributions(&batch);
-    let mut db = app.upload_store(|| !in_order)?;
-    let mut cache = in_order.then(|| app.histograms.guard());
-    let transaction = db.transaction()?;
-    let (points, mut histograms, names) = {
+    let import = |target: Target, cache: Option<&Cache>| -> Result<_> {
         let mut rows = Rows {
             project,
-            cache: cache.as_deref(),
-            points: metric_points::Writer::new(&transaction),
+            cache,
+            points: metric_points::Writer::new(target),
             histograms: Batch::default(),
             names: Names::default(),
         };
         for resource in batch.resource_metrics {
             rows.resource(resource)?;
         }
-        (rows.points, rows.histograms, rows.names)
+        rows.points.finish()?;
+        rows.histograms.store(target, project)?;
+        Ok((rows.histograms, rows.names))
     };
-    points.finish()?;
-    histograms.store(&transaction, project)?;
-    // The next upload of a cumulative series is differenced against this one, so it is remembered
-    // before the write, which may take a while, and forgotten again if the write fails.
-    let undo = cache.as_deref_mut().map(|cache| histograms.commit(cache));
-    drop(cache);
-    let written = telemetry::commit_in_order(transaction, &["metric_points", "metric_histograms"]);
-    if let Err(error) = written {
-        if let Some(undo) = undo {
+    if !in_order {
+        let (_, names) = app.append(&TABLES, |target| import(target, None))?;
+        names.register(app, project);
+        return Ok(());
+    }
+    // The next upload of a cumulative series is differenced against this one, so it is remembered before
+    // the write, which may take a while, and forgotten again if the write fails.
+    let remembered = Cell::new(None);
+    let remember = |transaction: &Transaction| {
+        let mut cache = app.histograms.guard();
+        let (histograms, names) = import(transaction.into(), Some(&cache))?;
+        remembered.set(Some(histograms.commit(&mut cache)));
+        Ok(names)
+    };
+    let forget = || {
+        if let Some(undo) = remembered.take() {
             undo.revert(&mut app.histograms.guard());
         }
-        return Err(error.into());
-    }
-    drop(db);
+    };
+    let names = app.write_or(&TABLES, remember, forget)?;
     names.register(app, project);
     Ok(())
 }
@@ -209,7 +214,7 @@ impl Rows<'_, '_> {
 
     fn point(&mut self, name: &str, value: f64, tags: &Tags, at: u64) -> Result<()> {
         self.points
-            .add(self.project, name, value, json!(tags), otel_time(at))
+            .add(self.project, name, value, tags, otel_time(at))
     }
 
     /// Its average and its count are metrics of their own besides.

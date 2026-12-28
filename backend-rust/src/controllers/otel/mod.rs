@@ -23,6 +23,7 @@ use tokio::sync::Semaphore;
 use crate::{
     app::App,
     client_metrics,
+    db::together::Upcoming,
     error::{Error, Result, err, internal},
     middleware::{
         admission::Admission,
@@ -68,6 +69,14 @@ impl Signal {
         matches!(
             self,
             Self::Traces | Self::Logs | Self::Metrics | Self::Profiles
+        )
+    }
+
+    /// Whether most of what such an upload brings are rows of telemetry.
+    fn has_rows(self) -> bool {
+        matches!(
+            self,
+            Self::Traces | Self::Logs | Self::Metrics | Self::Report
         )
     }
 
@@ -130,7 +139,7 @@ async fn receive(app: Arc<App>, signal: Signal, ip: IpAddr, request: Request) ->
     };
     let mut slot = match prefetched {
         Some(_) => None,
-        None => Some(gate.acquire().await?),
+        None => Some(gate.acquire_for(length.parse().ok()).await?),
     };
     let body = match read(body, signal, limit, prefetched.is_some()).await {
         Ok(Some(body)) => body,
@@ -141,7 +150,7 @@ async fn receive(app: Arc<App>, signal: Signal, ip: IpAddr, request: Request) ->
         }
     };
     if slot.is_none() {
-        slot = Some(gate.acquire().await?);
+        slot = Some(gate.acquire_for(Some(body.len())).await?);
     }
     let serving = accept(&app, headers)?;
     let encoding = text(headers, header::CONTENT_ENCODING);
@@ -157,9 +166,11 @@ async fn receive(app: Arc<App>, signal: Signal, ip: IpAddr, request: Request) ->
         project,
         body,
     };
+    let upcoming = signal.has_rows().then(Upcoming::announce);
     // The slot goes with the work, which goes on when the client hangs up.
     blocking(move || {
         let _held = (slot, prefetched, serving);
+        let _reading = upcoming.map(Upcoming::read_here);
         let result = signals::import(&app, &upload);
         if result.as_ref().is_err_and(|error| error.status() == 500) {
             app.health.failures.fetch_add(1, Ordering::Relaxed);
@@ -173,19 +184,24 @@ async fn receive(app: Arc<App>, signal: Signal, ip: IpAddr, request: Request) ->
 /// sessions, so a flood of uploads queues here instead of holding a thread each.
 pub async fn authorized(app: &Arc<App>, token: &str) -> Result<TokenProject> {
     static TURNS: Semaphore = Semaphore::const_new(12);
+    let key = credentials::hash(token);
+    if let Some(project) = app.known.tokens.recent(&key) {
+        describe(&project);
+        return Ok(project);
+    }
     let asked = Instant::now();
     let turn = TURNS.acquire().await.map_err(internal)?;
     let app = app.clone();
     let token = token.to_owned();
     blocking(move || {
         let _turn = turn;
-        authorize(&app, &token, asked)
+        authorize(&app, &token, &key, asked)
     })
     .await?
 }
 
 /// `asked` is when the upload began to wait for its turn here.
-fn authorize(app: &App, token: &str, asked: Instant) -> Result<TokenProject> {
+fn authorize(app: &App, token: &str, key: &str, asked: Instant) -> Result<TokenProject> {
     if token.is_empty() {
         return Err(err(401, ""));
     }
@@ -193,13 +209,16 @@ fn authorize(app: &App, token: &str, asked: Instant) -> Result<TokenProject> {
         let db = app.lookup_asked(asked)?;
         projects::by_token(&db, token)?.ok_or_else(|| err(401, ""))
     };
-    let project = app.known.tokens.or_last(&credentials::hash(token), find);
-    let project = project.map_err(retryable)?;
+    let project = app.known.tokens.or_last(key, find).map_err(retryable)?;
+    describe(&project);
+    Ok(project)
+}
+
+fn describe(project: &TokenProject) {
     monitoring::request_attr("project_id", &project.id);
     if let Some(org) = project.org {
         monitoring::request_attr("organization_id", &org.to_string());
     }
-    Ok(project)
 }
 
 /// Holds off the end of the server until the upload is stored. The server's own telemetry is

@@ -21,7 +21,13 @@ use crate::{
     ext, monitoring,
 };
 
-const DEFAULT_SLOTS_PER_CPU: usize = 4;
+/// Uploads that wait for the same commit, or for the same answer of ClickHouse, cost little memory while
+/// they are small, so there may be many of them.
+const DEFAULT_SLOTS_PER_CPU: usize = 16;
+/// The most slots of one upload.
+const LARGEST: usize = 4;
+/// An upload takes another slot for each of these it has, as it was sent.
+const BYTES_PER_SLOT: usize = 128 << 10;
 const DEFAULT_WAIT: u32 = 5;
 const DEFAULT_BUDGET: usize = 64 << 20;
 
@@ -29,6 +35,8 @@ pub struct Admission {
     pub rejected: AtomicU64,
     name: &'static str,
     capacity: usize,
+    /// Whether one that is larger takes several slots.
+    weighs: bool,
     slots: Arc<Semaphore>,
     waiters: Semaphore,
     wait: Duration,
@@ -47,6 +55,7 @@ impl Admission {
             rejected: AtomicU64::default(),
             name,
             capacity,
+            weighs: false,
             slots: Arc::new(Semaphore::new(capacity)),
             waiters: Semaphore::new((16 * capacity).max(64)),
             wait: Duration::ZERO,
@@ -59,6 +68,15 @@ impl Admission {
 
     fn waiting(self, wait: Duration) -> Self {
         Self { wait, ..self }
+    }
+
+    /// Counts large ones several times. As many of them can wait as when each had a slot.
+    fn weighing(self) -> Self {
+        Self {
+            weighs: true,
+            waiters: Semaphore::new((16 * self.capacity / LARGEST).max(64)),
+            ..self
+        }
     }
 
     fn prefetching(self, budget: usize) -> Self {
@@ -74,14 +92,20 @@ impl Admission {
         let per_cpu = per_cpu
             .or_else(ext::ingest_slots_per_cpu)
             .unwrap_or(DEFAULT_SLOTS_PER_CPU);
-        let capacity = capacity("INGEST_MAX_CONCURRENT", per_cpu, 4);
+        // Whoever says how many there may be means uploads, whatever their size.
+        let counted = configured("INGEST_MAX_CONCURRENT");
+        let capacity = counted.unwrap_or_else(|| for_each_cpu(per_cpu, LARGEST));
         let wait = setting("INGEST_ADMISSION_WAIT_SECONDS").unwrap_or(DEFAULT_WAIT);
         let budget = setting::<usize>("INGEST_PREFETCH_BUDGET_MB")
             .and_then(|megabytes| megabytes.checked_mul(1 << 20))
             .filter(|budget| *budget <= Semaphore::MAX_PERMITS);
-        Self::new("ingest", capacity, "ingest saturated, retry later", 2)
+        let gate = Self::new("ingest", capacity, "ingest saturated, retry later", 2)
             .waiting(Duration::from_secs(wait.into()))
-            .prefetching(budget.unwrap_or(DEFAULT_BUDGET))
+            .prefetching(budget.unwrap_or(DEFAULT_BUDGET));
+        match counted {
+            Some(_) => gate,
+            None => gate.weighing(),
+        }
     }
 
     /// Source maps and debug files.
@@ -131,15 +155,30 @@ impl Admission {
         Some(permit)
     }
 
+    /// How many slots an upload of `bytes` takes. Without its length it may be a large one.
+    fn weight(&self, bytes: Option<usize>) -> u32 {
+        let slots = match bytes {
+            _ if !self.weighs => 1,
+            Some(bytes) => bytes.div_ceil(BYTES_PER_SLOT).clamp(1, LARGEST),
+            None => LARGEST,
+        };
+        slots as u32
+    }
+
     /// Waits for a slot. Self-monitoring keeps the longest wait and the most slots in use.
     pub async fn acquire(&self) -> Result<OwnedSemaphorePermit> {
+        self.acquire_for(Some(0)).await
+    }
+
+    /// Waits for the slots of an upload of `bytes`, if it says how many it has.
+    pub async fn acquire_for(&self, bytes: Option<usize>) -> Result<OwnedSemaphorePermit> {
         let span = monitoring::start_span("admission.wait");
         if let Some(span) = &span {
             let capacity = self.capacity.to_string();
             span.set(monitoring::string("admission.capacity", capacity));
         }
         let started = Instant::now();
-        let slot = self.admit().await;
+        let slot = self.admit(self.weight(bytes)).await;
         if let Some(span) = span {
             span.end();
         }
@@ -156,15 +195,15 @@ impl Admission {
         Ok(slot)
     }
 
-    async fn admit(&self) -> Result<OwnedSemaphorePermit> {
-        if let Ok(slot) = self.slots.clone().try_acquire_owned() {
+    async fn admit(&self, weight: u32) -> Result<OwnedSemaphorePermit> {
+        if let Ok(slot) = self.slots.clone().try_acquire_many_owned(weight) {
             return Ok(slot);
         }
         if self.wait.is_zero() {
             return Err(self.refuse());
         }
         let _waiting = self.waiters.try_acquire().map_err(|_| self.refuse())?;
-        match time::timeout(self.wait, self.slots.clone().acquire_owned()).await {
+        match time::timeout(self.wait, self.slots.clone().acquire_many_owned(weight)).await {
             Ok(Ok(slot)) => Ok(slot),
             Ok(Err(_)) | Err(_) => Err(self.refuse()),
         }
@@ -182,12 +221,17 @@ fn setting<T: std::str::FromStr>(name: &str) -> Option<T> {
 
 /// What `name` says, or `per_cpu` slots for each processor and `minimum` in all.
 fn capacity(name: &str, per_cpu: usize, minimum: usize) -> usize {
+    configured(name).unwrap_or_else(|| for_each_cpu(per_cpu, minimum))
+}
+
+fn configured(name: &str) -> Option<usize> {
     let most = Semaphore::MAX_PERMITS / 16;
-    let configured = setting(name).filter(|slots| (1..=most).contains(slots));
-    configured.unwrap_or_else(|| {
-        let cpus = thread::available_parallelism().map_or(1, usize::from);
-        (per_cpu * cpus).max(minimum)
-    })
+    setting(name).filter(|slots| (1..=most).contains(slots))
+}
+
+fn for_each_cpu(slots: usize, minimum: usize) -> usize {
+    let cpus = thread::available_parallelism().map_or(1, usize::from);
+    (slots * cpus).max(minimum)
 }
 
 fn percent(used: usize, total: usize) -> f64 {
@@ -219,5 +263,29 @@ mod tests {
         assert_eq!(gate.acquire().await.unwrap_err().status(), 503);
         drop(slot);
         assert!(gate.acquire().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn large_uploads_take_several_slots() {
+        const KB: usize = 1 << 10;
+        let gate = Admission::new("test", 8, "busy", 2).weighing();
+        for (bytes, slots) in [
+            (Some(0), 1),
+            (Some(128 * KB), 1),
+            (Some(128 * KB + 1), 2),
+            (Some(300 * KB), 3),
+            (Some(10 << 20), 4),
+            (None, 4),
+        ] {
+            let held = gate.acquire_for(bytes).await.unwrap();
+            assert_eq!(held.num_permits(), slots, "{bytes:?}");
+        }
+        let large = gate.acquire_for(None).await.unwrap();
+        let small = gate.acquire_for(Some(KB)).await.unwrap();
+        assert!(gate.acquire_for(None).await.is_err());
+        drop((large, small));
+        assert!(gate.acquire_for(None).await.is_ok());
+        let counting = Admission::new("test", 8, "busy", 2);
+        assert_eq!(counting.weight(None), 1);
     }
 }

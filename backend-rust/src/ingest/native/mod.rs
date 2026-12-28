@@ -20,11 +20,11 @@ use uuid::Uuid;
 use crate::{
     app::App,
     client_logs,
-    db::telemetry,
+    db::telemetry::{Inserts, Target},
     error::{Result, err},
     ext, ingest, json,
     models::project::TokenProject,
-    monitoring, notifications,
+    monitoring, notifications, recordings,
     repositories::transactional::projects,
     sdk,
 };
@@ -151,95 +151,99 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
 
     let storing = monitoring::span("storing the report");
     let events = notifications::Events::new(&upload);
-    let only_appends = || {
-        !quota.has_review()
-            && report.collection_frames.iter().all(|frame| {
-                frame.stack_traces.is_empty()
-                    && frame.sessions.is_empty()
-                    && frame.session_recordings.is_empty()
-            })
-    };
-    let mut db = app.upload_store(only_appends)?;
-    let transaction = db.transaction()?;
-    let inserts = telemetry::Inserts::new(&transaction);
-    let rows = Rows {
-        inserts: &inserts,
-        events: &events,
-        project: &project.id,
-        server: &report.server_name,
-        version: &report.app_version,
-        ip,
-    };
-    let mut stored = 0;
-    let mut metrics = BTreeSet::new();
-    let mut clips = HashMap::new();
-    let mut recordings = vec![];
-    let mut recorded_bytes = 0;
-    for frame in report.collection_frames {
-        for run in frame.traces {
-            let trace = id(&run.id).unwrap_or_else(Uuid::new_v4);
-            if healthchecks
-                .as_ref()
-                .is_some_and(|checks| checks.contain(&run, &trace))
-            {
-                let signal = [("signal", "native")];
-                monitoring::count("traceway.ingest.healthchecks_dropped", 1, &signal);
-                continue;
+    let only_appends = !quota.has_review()
+        && report.collection_frames.iter().all(|frame| {
+            frame.stack_traces.is_empty()
+                && frame.sessions.is_empty()
+                && frame.session_recordings.is_empty()
+        });
+    let outcome = quota.outcome;
+    let import = |target: Target| -> Result<_> {
+        let inserts = Inserts::new(target);
+        let rows = Rows {
+            inserts: &inserts,
+            events: &events,
+            project: &project.id,
+            server: &report.server_name,
+            version: &report.app_version,
+            ip,
+        };
+        let mut imported = Imported::default();
+        let mut clips = HashMap::new();
+        for frame in report.collection_frames {
+            for run in frame.traces {
+                let trace = id(&run.id).unwrap_or_else(Uuid::new_v4);
+                if healthchecks
+                    .as_ref()
+                    .is_some_and(|checks| checks.contain(&run, &trace))
+                {
+                    let signal = [("signal", "native")];
+                    monitoring::count("traceway.ingest.healthchecks_dropped", 1, &signal);
+                    continue;
+                }
+                if !allowed.data {
+                    continue;
+                }
+                if run.is_task {
+                    upload.task();
+                } else {
+                    upload.endpoint();
+                }
+                imported.stored += 2 + run.spans.len();
+                rows.run(run, trace)?;
             }
-            if !allowed.data {
-                continue;
+            if !frame.sessions.is_empty() {
+                rows.sessions(frame.sessions, client)?;
             }
-            if run.is_task {
-                upload.task();
-            } else {
-                upload.endpoint();
+            for exception in frame.stack_traces {
+                imported.stored += 1;
+                let clip = exception.session_recording_id.clone();
+                let key = rows.exception(exception)?;
+                clips.extend(clip.map(|clip| (clip, key)));
             }
-            stored += 2 + run.spans.len();
-            rows.run(run, trace)?;
-        }
-        if !frame.sessions.is_empty() {
-            rows.sessions(frame.sessions, client)?;
-        }
-        for exception in frame.stack_traces {
-            stored += 1;
-            let clip = exception.session_recording_id.clone();
-            let key = rows.exception(exception)?;
-            clips.extend(clip.map(|clip| (clip, key)));
-        }
-        if allowed.data {
-            for metric in frame.metrics {
-                stored += 1;
-                rows.metric(&metric)?;
-                metrics.insert(metric.name);
+            if allowed.data {
+                for metric in frame.metrics {
+                    imported.stored += 1;
+                    rows.metric(&metric)?;
+                    imported.metrics.insert(metric.name);
+                }
             }
-        }
-        for segment in frame.session_recordings {
-            let exception = clips.get(&segment.exception_id).copied();
-            if let Some(job) = segment.into_job(&project.id, exception)? {
-                recorded_bytes += job.body.len();
-                if allowed.replay {
-                    upload.recording(job.body.len());
-                    recordings.push(job);
+            for segment in frame.session_recordings {
+                let exception = clips.get(&segment.exception_id).copied();
+                if let Some(job) = segment.into_job(&project.id, exception)? {
+                    imported.recorded_bytes += job.body.len();
+                    if allowed.replay {
+                        upload.recording(job.body.len());
+                        imported.recordings.push(job);
+                    }
                 }
             }
         }
-    }
-    let outcome = quota.outcome;
-    outcome.record(&inserts, &project.id, &events)?;
-    inserts.finish()?;
-    events.before_commit(&transaction, &project.id);
-    telemetry::commit_in_order(
-        transaction,
-        &[
-            "spans_v2",
-            "endpoints_v2",
-            "tasks_v2",
-            "sessions",
-            "exceptions_v2",
-            "metric_points",
-        ],
-    )?;
-    drop(db);
+        outcome.record(&inserts, &project.id, &events)?;
+        inserts.finish()?;
+        Ok(imported)
+    };
+    const TABLES: [&str; 6] = [
+        "spans_v2",
+        "endpoints_v2",
+        "tasks_v2",
+        "sessions",
+        "exceptions_v2",
+        "metric_points",
+    ];
+    let Imported {
+        stored,
+        metrics,
+        recordings,
+        recorded_bytes,
+    } = match only_appends {
+        true => app.append(&TABLES, import),
+        false => app.write(&TABLES, |transaction| {
+            let imported = import(transaction.into())?;
+            events.before_commit(transaction, &project.id);
+            Ok(imported)
+        }),
+    }?;
     drop(storing);
 
     if client {
@@ -258,6 +262,16 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
     // Recordings are metered on their own.
     upload.stored(data.len().saturating_sub(recorded_bytes));
     Ok(outcome.dropped)
+}
+
+/// What an upload had in it.
+#[derive(Default)]
+struct Imported {
+    /// How many rows it became.
+    stored: usize,
+    metrics: BTreeSet<String>,
+    recordings: Vec<recordings::Job>,
+    recorded_bytes: usize,
 }
 
 /// Hands the segments of an upload to the workers that write them.

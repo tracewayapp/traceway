@@ -12,8 +12,6 @@ use axum::body::Bytes;
 use serde_json::Value;
 use tokio::sync::RwLock;
 
-#[cfg(not(feature = "pgch"))]
-use crate::db::views::{self, View, Views};
 use crate::{
     Connection, client_logs, client_metrics,
     controllers::mcp::Sessions,
@@ -36,6 +34,14 @@ use crate::{
     },
     error::internal,
     unwind::Lock,
+};
+#[cfg(not(feature = "pgch"))]
+use crate::{
+    db::{
+        together::{self, Together},
+        views::{self, View, Views},
+    },
+    error::Error,
 };
 
 /// The main database for as long as it is held.
@@ -87,6 +93,9 @@ pub struct App {
     pub telemetry: Mutex<telemetry::Connection>,
     #[cfg(feature = "duckdb")]
     pub appenders: telemetry::Writers,
+    /// Uploads that only add rows, on their way into the store.
+    #[cfg(not(feature = "pgch"))]
+    pub appends: Together<telemetry::Rows, Error>,
     pub secret: String,
     /// The address people open the dashboard at, if it is configured.
     pub url: String,
@@ -187,30 +196,69 @@ impl App {
         monitoring::TELEMETRY_POOL.lock(&self.telemetry)
     }
 
-    /// Telemetry for an upload. DuckDB stores those side by side that only append rows. One that
-    /// updates rows, or that depends on the upload before, has to follow it.
-    #[cfg(feature = "duckdb")]
-    pub fn upload_store(
+    /// Stores the rows that `write` makes of an upload, together with those of others that wait for the
+    /// store. An upload that updates rows, or that depends on one before it, needs `write` instead.
+    #[cfg(not(feature = "pgch"))]
+    pub fn append<T>(
         &self,
-        only_appends: impl FnOnce() -> bool,
-    ) -> Result<MutexGuard<'_, telemetry::Connection>> {
-        match only_appends() {
-            true => Ok(self.appenders.acquire()),
-            false => self.store(),
+        _: &[&str],
+        write: impl FnOnce(telemetry::Target) -> Result<T>,
+    ) -> Result<T> {
+        let rows = telemetry::Rows::default();
+        let written = write(telemetry::Target::Memory(&rows))?;
+        let count = rows.count();
+        if count > 0 {
+            self.appends.add(rows, count, |uploads| {
+                #[cfg(feature = "duckdb")]
+                let mut db = self.appenders.acquire();
+                #[cfg(not(feature = "duckdb"))]
+                let mut db = self.store()?;
+                let transaction = db.transaction()?;
+                telemetry::Rows::store(uploads, &transaction)?;
+                Ok(transaction.commit()?)
+            })?;
         }
+        Ok(written)
     }
 
+    /// ClickHouse puts the rows of uploads together for each table, which is done when they are committed.
     #[cfg(feature = "pgch")]
-    pub fn upload_store(&self, _: impl FnOnce() -> bool) -> Result<remote::Lease> {
-        self.store()
+    pub fn append<T>(
+        &self,
+        tables: &[&str],
+        write: impl FnOnce(telemetry::Target) -> Result<T>,
+    ) -> Result<T> {
+        self.write(tables, |transaction| write(transaction.into()))
     }
 
-    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-    pub fn upload_store(
+    /// Runs `write` in a transaction. ClickHouse has none, and stores `tables` one after another before
+    /// the others: whatever a retry of the request must not find stored goes last.
+    pub fn write<T>(
         &self,
-        _: impl FnOnce() -> bool,
-    ) -> Result<MutexGuard<'_, telemetry::Connection>> {
-        self.store()
+        tables: &[&str],
+        write: impl FnOnce(&telemetry::Transaction) -> Result<T>,
+    ) -> Result<T> {
+        self.write_or(tables, write, || ())
+    }
+
+    /// As `write`. When that fails, `undo` runs before another upload gets the store.
+    pub fn write_or<T>(
+        &self,
+        tables: &[&str],
+        write: impl FnOnce(&telemetry::Transaction) -> Result<T>,
+        undo: impl FnOnce(),
+    ) -> Result<T> {
+        // In the embedded builds this may wait for a group of others, which must not wait for it.
+        #[cfg(not(feature = "pgch"))]
+        together::arrived();
+        let mut db = self.store()?;
+        let store = || {
+            let transaction = db.transaction()?;
+            let written = write(&transaction)?;
+            telemetry::commit_in_order(transaction, tables)?;
+            Ok(written)
+        };
+        store().inspect_err(|_| undo())
     }
 
     /// Telemetry for a read. In the embedded builds it cannot write and waits for no writer; past

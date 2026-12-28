@@ -3,6 +3,8 @@
 #[cfg(feature = "duckdb")]
 mod duckdb;
 mod insert;
+#[cfg(not(feature = "pgch"))]
+mod rows;
 mod sql;
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 mod sqlite;
@@ -11,9 +13,13 @@ pub mod value;
 use chrono::{DateTime, Utc};
 
 #[cfg(feature = "duckdb")]
-pub use self::duckdb::{Writers, migrate, open_store, reader};
+use self::duckdb::sorted_by;
+#[cfg(feature = "duckdb")]
+pub use self::duckdb::{Writers, migrate, open_store, reader, writers};
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-pub use self::sqlite::{migrate, open_store, quantiles, reader};
+use self::sqlite::sorted_by;
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+pub use self::sqlite::{migrate, open_store, quantiles, reader, writers};
 #[cfg(feature = "pgch")]
 pub use crate::db::remote::{Connection, Row, params_from_iter};
 pub use crate::db::telemetry::sql::*;
@@ -21,7 +27,9 @@ pub use crate::db::telemetry::sql::*;
 pub use crate::monitoring::duck::Connection;
 #[cfg(feature = "duckdb")]
 pub use ::duckdb::{Error, Result, Row, ToSql, params, params_from_iter};
-pub use insert::{Inserter, Inserts};
+pub use insert::{Inserter, Inserts, Target};
+#[cfg(not(feature = "pgch"))]
+pub use rows::Rows;
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub use rusqlite::{Connection, Error, Result, Row, ToSql, params, params_from_iter};
 #[cfg(feature = "pgch")]
@@ -36,11 +44,11 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
 }
 
 #[cfg(feature = "pgch")]
-type Transaction<'a> = crate::db::remote::Transaction<'a>;
+pub type Transaction<'a> = crate::db::remote::Transaction<'a>;
 #[cfg(feature = "duckdb")]
-type Transaction<'a> = crate::monitoring::duck::Transaction<'a>;
+pub type Transaction<'a> = crate::monitoring::duck::Transaction<'a>;
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-type Transaction<'a> = rusqlite::Transaction<'a>;
+pub type Transaction<'a> = rusqlite::Transaction<'a>;
 
 /// Commits, and on ClickHouse writes these tables one after another before the others: whatever a
 /// retry of the request must not find stored goes last.

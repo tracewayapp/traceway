@@ -1,7 +1,6 @@
 //! An `INSERT` of one row, as the repositories write it for every store.
 
-use opentelemetry_proto::tonic::trace::v1::ResourceSpans;
-use prost::Message;
+use prost::encoding::{DecodeContext, WireType, decode_key, decode_varint, skip_field};
 use rusqlite::{
     Result,
     types::{ToSqlOutput, Value, ValueRef},
@@ -65,19 +64,45 @@ impl Insert {
 
 /// The resource, the scope and the span of a stored span.
 fn otlp_parts(otlp: &[u8]) -> Result<[Vec<u8>; 3]> {
-    let mut resource = ResourceSpans::decode(otlp).map_err(failure)?;
-    let scope = resource.scope_spans.pop();
-    let mut scope = scope.ok_or_else(|| failure("missing scope"))?;
-    let span = scope.spans.pop().ok_or_else(|| failure("missing span"))?;
-    Ok([
-        resource.encode_to_vec(),
-        scope.encode_to_vec(),
-        span.encode_to_vec(),
-    ])
+    let (resource, scope) = without_child(otlp)?;
+    let scope = scope.ok_or_else(|| failure("missing scope"))?;
+    let (scope, span) = without_child(scope)?;
+    let span = span.ok_or_else(|| failure("missing span"))?;
+    Ok([resource, scope, span.to_vec()])
+}
+
+/// A resource without its scope or a scope without its span, and what it is without. Both are in the
+/// field 2 of the message around them.
+fn without_child(message: &[u8]) -> Result<(Vec<u8>, Option<&[u8]>)> {
+    let (mut kept, mut child) = (Vec::with_capacity(message.len()), None);
+    let mut rest = message;
+    while !rest.is_empty() {
+        let field = rest;
+        let (number, wire_type) = decode_key(&mut rest).map_err(failure)?;
+        if (number, wire_type) == (2, WireType::LengthDelimited) {
+            let length = decode_varint(&mut rest).map_err(failure)?;
+            let (value, after) = usize::try_from(length)
+                .ok()
+                .and_then(|length| rest.split_at_checked(length))
+                .ok_or_else(|| failure("a span that ends early"))?;
+            (child, rest) = (Some(value), after);
+        } else {
+            skip_field(wire_type, number, &mut rest, DecodeContext::default()).map_err(failure)?;
+            kept.extend_from_slice(&field[..field.len() - rest.len()]);
+        }
+    }
+    Ok((kept, child))
 }
 
 #[cfg(test)]
 mod tests {
+    use opentelemetry_proto::tonic::{
+        common::v1::InstrumentationScope,
+        resource::v1::Resource,
+        trace::v1::{ResourceSpans, ScopeSpans, Span},
+    };
+    use prost::Message;
+
     use super::*;
 
     const NULL: ToSqlOutput = ToSqlOutput::Owned(Value::Null);
@@ -109,17 +134,43 @@ mod tests {
             ["name", "resource_pb", "scope_pb", "span_pb"]
         );
         assert!(insert.row(vec![NULL, NULL]).is_err());
-        let otlp = ResourceSpans {
-            scope_spans: vec![opentelemetry_proto::tonic::trace::v1::ScopeSpans {
-                spans: vec![Default::default()],
-                ..Default::default()
-            }],
+        let span = Span {
+            trace_id: vec![7; 16],
+            name: "GET /".into(),
+            start_time_unix_nano: u64::MAX,
             ..Default::default()
         };
-        let row = insert.row(vec![
-            NULL,
-            ToSqlOutput::Owned(Value::Blob(otlp.encode_to_vec())),
-        ]);
-        assert_eq!(row.unwrap().len(), 4);
+        let mut scope = ScopeSpans {
+            scope: Some(InstrumentationScope {
+                name: "library".into(),
+                ..Default::default()
+            }),
+            schema_url: "https://scope".into(),
+            spans: vec![],
+        };
+        let mut resource = ResourceSpans {
+            resource: Some(Resource {
+                dropped_attributes_count: 3,
+                ..Default::default()
+            }),
+            schema_url: "https://resource".into(),
+            scope_spans: vec![],
+        };
+        let parts = [
+            resource.encode_to_vec(),
+            scope.encode_to_vec(),
+            span.encode_to_vec(),
+        ];
+        scope.spans.push(span);
+        resource.scope_spans.push(scope);
+        let otlp = resource.encode_to_vec();
+        let whole = ToSqlOutput::Owned(Value::Blob(otlp.clone()));
+        let row = insert.row(vec![NULL, whole]).unwrap();
+        assert_eq!(row.len(), 4);
+        for (value, part) in row[1..].iter().zip(parts) {
+            assert_eq!(borrowed(value).unwrap(), ValueRef::Blob(&part));
+        }
+        let cut = ToSqlOutput::Owned(Value::Blob(otlp[..otlp.len() - 30].into()));
+        assert!(insert.row(vec![NULL, cut]).is_err());
     }
 }

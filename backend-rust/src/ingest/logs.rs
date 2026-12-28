@@ -17,7 +17,7 @@ use super::{
 use crate::{
     app::App,
     client_logs, client_metrics,
-    db::telemetry::{self, Inserts},
+    db::telemetry::{Inserts, Target},
     error::{Result, internal},
     ext,
     ingest::exceptions::{
@@ -45,41 +45,47 @@ pub fn store(
     let events = Events::new(meter);
     let resolved = Resolved::default();
     look_up_stacks(&resolved, project, &batch);
-    let mut db = app.upload_store(|| !outcome.has_review() && !has_events(&batch))?;
-    let transaction = db.transaction()?;
-    let rows = Inserts::new(&transaction);
-    let mut vitals = vec![];
-    let (logs, captures, sessions) = {
+    let only_appends = !outcome.has_review() && !has_events(&batch);
+    let import = |target: Target| -> Result<_> {
+        let rows = Inserts::new(target);
+        let mut vitals = vec![];
         let mut import = Import {
             project,
             resolved: &resolved,
             kept: meter.allowed.data,
             events: &events,
             rows: &rows,
-            logs: Writer::new(&transaction),
+            logs: Writer::new(target),
             captures: Default::default(),
             sessions: Default::default(),
         };
         for resource in batch.resource_logs {
             vitals.extend(import.resource(resource)?);
         }
-        (import.logs, import.captures, import.sessions)
+        let (captures, sessions) = (import.captures, import.sessions);
+        import.logs.finish()?;
+        outcome.record(&rows, &project.id, &events)?;
+        rows.finish()?;
+        Ok((vitals, captures, sessions))
     };
-    logs.finish()?;
-    sessions.write(&transaction, &project.id, sender.ip)?;
-    outcome.record(&rows, &project.id, &events)?;
-    rows.finish()?;
-    events.before_commit(&transaction, &project.id);
-    telemetry::commit_in_order(
-        transaction,
-        &[
-            "session_recording_reasons",
-            "log_records",
-            "sessions",
-            "exceptions_v2",
-        ],
-    )?;
-    drop(db);
+    const TABLES: [&str; 4] = [
+        "session_recording_reasons",
+        "log_records",
+        "sessions",
+        "exceptions_v2",
+    ];
+    let (vitals, captures) = match only_appends {
+        true => app.append(&TABLES, |target| {
+            let (vitals, captures, _) = import(target)?;
+            Ok((vitals, captures))
+        }),
+        false => app.write(&TABLES, |transaction| {
+            let (vitals, captures, sessions) = import(transaction.into())?;
+            sessions.write(transaction, &project.id, sender.ip)?;
+            events.before_commit(transaction, &project.id);
+            Ok((vitals, captures))
+        }),
+    }?;
     // Only once the upload is stored: a client resends one that failed.
     client_metrics::observe(app, &project.id, sender.ip, sender.country, vitals);
     captures.commit(app, &project.id);
@@ -214,9 +220,10 @@ impl Import<'_, '_> {
                 vitals.extend(client_metrics::vitals(&event, at, &origin.fields, &fields));
             }
             self.captures.observe(&fields);
-            if event == "traceway.trigger.fired" {
-                let saved =
-                    sdk::reasons::record(self.rows.db, &project.id, at, &fields, &origin.fields);
+            if event == "traceway.trigger.fired"
+                && let Some(store) = self.rows.store()
+            {
+                let saved = sdk::reasons::record(store, &project.id, at, &fields, &origin.fields);
                 if let Err(error) = saved {
                     let context = "replay trigger could not be saved";
                     monitoring::capture_error(context, &error);
@@ -290,8 +297,7 @@ fn severity_text(text: &str, number: u8) -> String {
     }
 }
 
-/// Whether any of the records is an event.
-/// Events can write sessions and issues.
+/// Whether any of the records is an event, which can write sessions and issues.
 fn has_events(batch: &ExportLogsServiceRequest) -> bool {
     let scopes = batch.resource_logs.iter().flat_map(|r| &r.scope_logs);
     let mut records = scopes.flat_map(|scope| &scope.log_records);

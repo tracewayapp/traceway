@@ -26,6 +26,7 @@ fn transient(error: impl fmt::Display, is_over_limit: bool) -> Error {
         message: format!("clickhouse unavailable: {error}"),
         is_transient: true,
         is_over_limit,
+        ..Failure::default()
     }
     .into()
 }
@@ -45,8 +46,8 @@ pub fn exception(code: Option<&str>, status: u16, answer: &str) -> Error {
     }
     Failure {
         message: text,
-        is_transient: false,
         is_over_limit,
+        ..Failure::default()
     }
     .into()
 }

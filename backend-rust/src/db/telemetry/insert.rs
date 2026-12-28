@@ -2,7 +2,9 @@
 
 use std::{borrow::Cow, cell::RefCell};
 
-use super::{Connection, Result, ToSql};
+#[cfg(not(feature = "pgch"))]
+use super::Rows;
+use super::{Connection, Result, ToSql, Transaction};
 
 #[cfg(feature = "duckdb")]
 type Writer<'a> = crate::monitoring::duck::Appender<'a>;
@@ -11,53 +13,92 @@ type Writer<'a> = crate::db::remote::Statement<'a>;
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 type Writer<'a> = rusqlite::CachedStatement<'a>;
 
+/// Where rows go.
+#[derive(Clone, Copy)]
+pub enum Target<'a> {
+    /// Into the store, in the transaction that is open on the connection.
+    Store(&'a Connection),
+    /// Into memory, see `App::append`.
+    #[cfg(not(feature = "pgch"))]
+    Memory(&'a Rows),
+}
+impl<'a> From<&'a Connection> for Target<'a> {
+    fn from(db: &'a Connection) -> Self {
+        Self::Store(db)
+    }
+}
+impl<'a> From<&'a Transaction<'_>> for Target<'a> {
+    fn from(db: &'a Transaction<'_>) -> Self {
+        Self::Store(db)
+    }
+}
+
 /// Inserts many rows into one table. DuckDB appends them: a statement a row takes it a hundred times
 /// as long.
 pub struct Inserter<'a> {
-    db: &'a Connection,
+    target: Target<'a>,
     table: &'static str,
     columns: Cow<'static, str>,
-    writer: Option<Writer<'a>>,
+    writer: Option<Open<'a>>,
+}
+enum Open<'a> {
+    Store(Writer<'a>),
+    #[cfg(not(feature = "pgch"))]
+    Memory(&'a Rows, usize),
 }
 impl<'a> Inserter<'a> {
     pub fn new(
-        db: &'a Connection,
+        target: impl Into<Target<'a>>,
         table: &'static str,
         columns: impl Into<Cow<'static, str>>,
     ) -> Self {
         Self {
-            db,
+            target: target.into(),
             table,
             columns: columns.into(),
             writer: None,
         }
     }
-    fn open(&self) -> Result<Writer<'a>> {
+    fn open(&self) -> Result<Open<'a>> {
+        #[cfg(feature = "pgch")]
+        let Target::Store(db) = self.target;
+        #[cfg(not(feature = "pgch"))]
+        let db = match self.target {
+            Target::Store(db) => db,
+            Target::Memory(rows) => {
+                let table = rows.table(self.table, self.columns.clone());
+                return Ok(Open::Memory(rows, table));
+            }
+        };
         let columns = self.columns.split(',').collect::<Vec<_>>();
         #[cfg(feature = "duckdb")]
-        return self.db.appender_with_columns(self.table, &columns);
+        let writer = db.appender_with_columns(self.table, &columns);
         #[cfg(not(feature = "duckdb"))]
-        self.db.prepare_cached(&format!(
+        let writer = db.prepare_cached(&format!(
             "INSERT INTO {}({}) VALUES({})",
             self.table,
             self.columns,
             vec!["?"; columns.len()].join(",")
-        ))
+        ));
+        writer.map(Open::Store)
     }
     pub fn add(&mut self, row: &[&dyn ToSql]) -> Result<()> {
         if self.writer.is_none() {
             self.writer = Some(self.open()?);
         }
-        let writer = self.writer.as_mut().expect("it was just opened");
-        #[cfg(feature = "duckdb")]
-        return writer.append_row(row);
-        #[cfg(not(feature = "duckdb"))]
-        writer.execute(row).map(drop)
+        match self.writer.as_mut().expect("it was just opened") {
+            #[cfg(feature = "duckdb")]
+            Open::Store(writer) => writer.append_row(row),
+            #[cfg(not(feature = "duckdb"))]
+            Open::Store(writer) => writer.execute(row).map(drop),
+            #[cfg(not(feature = "pgch"))]
+            Open::Memory(rows, table) => rows.add(*table, row),
+        }
     }
     /// Before the transaction commits: what is dropped instead may fail unseen.
     pub fn finish(self) -> Result<()> {
         #[cfg(feature = "duckdb")]
-        if let Some(mut writer) = self.writer {
+        if let Some(Open::Store(mut writer)) = self.writer {
             writer.flush()?;
         }
         Ok(())
@@ -66,14 +107,22 @@ impl<'a> Inserter<'a> {
 
 /// The rows one transaction inserts, by table.
 pub struct Inserts<'a> {
-    pub db: &'a Connection,
+    target: Target<'a>,
     tables: RefCell<Vec<Inserter<'a>>>,
 }
 impl<'a> Inserts<'a> {
-    pub fn new(db: &'a Connection) -> Self {
+    pub fn new(target: impl Into<Target<'a>>) -> Self {
         Self {
-            db,
+            target: target.into(),
             tables: RefCell::default(),
+        }
+    }
+    /// The store, unless the rows are only kept for it.
+    pub fn store(&self) -> Option<&'a Connection> {
+        match self.target {
+            Target::Store(db) => Some(db),
+            #[cfg(not(feature = "pgch"))]
+            Target::Memory(_) => None,
         }
     }
     pub fn add(&self, table: &'static str, columns: &str, row: &[&dyn ToSql]) -> Result<()> {
@@ -83,7 +132,7 @@ impl<'a> Inserts<'a> {
             .position(|t| t.table == table && t.columns == columns);
         let at = known.unwrap_or(tables.len());
         if known.is_none() {
-            tables.push(Inserter::new(self.db, table, columns.to_owned()));
+            tables.push(Inserter::new(self.target, table, columns.to_owned()));
         }
         tables[at].add(row)
     }

@@ -4,7 +4,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
-    mem,
+    fmt, mem,
 };
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -12,7 +12,10 @@ use rusqlite::{
     Result,
     types::{ToSqlOutput, ValueRef},
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize, Deserializer,
+    de::{MapAccess, Visitor},
+};
 use serde_json::Value as Json;
 use uuid::Uuid;
 
@@ -280,12 +283,7 @@ impl Maps {
             self.keys.values.extend_from_within(keys..);
             self.values.extend_from_within(values..);
         } else {
-            // Sorted, because a map in a sorting key is compared in the order it was written in.
-            let map: BTreeMap<Text, Text> = serde_json::from_slice(json).map_err(failure)?;
-            for (key, value) in &map {
-                self.keys.push(key.0.as_bytes());
-                write_text(&mut self.values, value.0.as_bytes());
-            }
+            self.read(json).map_err(failure)?;
             self.last.clear();
             self.last.extend(json);
         }
@@ -294,10 +292,56 @@ impl Maps {
         Ok(())
     }
 
+    /// Its keys have to be sorted, because a map in a sorting key is compared in the order it was written
+    /// in. Ingest writes them so; other maps are sorted first.
+    fn read(&mut self, json: &[u8]) -> serde_json::Result<()> {
+        let mut reader = serde_json::Deserializer::from_slice(json);
+        let (keys, values) = (self.keys.values.len(), self.values.len());
+        if reader.deserialize_map(SortedMap(self))? {
+            return reader.end();
+        }
+        self.keys.values.truncate(keys);
+        self.values.truncate(values);
+        let map: BTreeMap<Text, Text> = serde_json::from_slice(json)?;
+        for (key, value) in &map {
+            self.add(key, value);
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, key: &Text, value: &Text) {
+        self.keys.push(key.0.as_bytes());
+        write_text(&mut self.values, value.0.as_bytes());
+    }
+
     fn write(&self, out: &mut Vec<u8>) {
         out.extend(self.ends.iter().flat_map(|end| end.to_le_bytes()));
         self.keys.write(out);
         out.extend(&self.values);
+    }
+}
+
+/// Adds the entries of a map as they are read, and tells whether each key was behind the one before.
+struct SortedMap<'a>(&'a mut Maps);
+
+impl<'de> Visitor<'de> for SortedMap<'_> {
+    type Value = bool;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a map of texts")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+        let mut last: Option<Text> = None;
+        let mut is_sorted = true;
+        while let Some((key, value)) = map.next_entry::<Text, Text>()? {
+            is_sorted &= last.as_ref().is_none_or(|last| *last < key);
+            if is_sorted {
+                self.0.add(&key, &value);
+            }
+            last = Some(key);
+        }
+        Ok(is_sorted)
     }
 }
 
@@ -571,9 +615,10 @@ mod tests {
             vec![text(r#"{"z":"it's\n","a":""}"#), text("{}")],
         );
         let mut expected = words(&[1, 2, 2, 1 << 9 | 1 << 10, 2]);
-        expected.extend([1, b'a', 1, b'z']);
+        // The dictionary has the keys as they were met, the map has them sorted.
+        expected.extend([1, b'z', 1, b'a']);
         expected.extend(words(&[2]));
-        expected.extend([0, 1]);
+        expected.extend([1, 0]);
         expected.extend(b"\0\x05it's\n");
         assert_eq!(bytes, expected);
         let (_, bytes) = column("Map(LowCardinality(String), String)", vec![text("{}")]);
@@ -604,6 +649,14 @@ mod tests {
         );
         assert_eq!(copied, read);
         assert_eq!(copied[8..48], words(&[2, 4, 4, 4, 6]));
+    }
+
+    #[test]
+    fn a_key_that_comes_twice_has_its_last_value() {
+        let kind = "Map(LowCardinality(String), String)";
+        let (_, twice) = column(kind, vec![text(r#"{"a":"1","a":"2"}"#)]);
+        let (_, once) = column(kind, vec![text(r#"{"a":"2"}"#)]);
+        assert_eq!(twice, once);
     }
 
     #[test]

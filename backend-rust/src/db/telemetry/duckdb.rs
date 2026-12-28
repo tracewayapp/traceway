@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::Context;
 
-use super::{Connection, over_limit, params};
+use super::{Connection, over_limit, params, rows::KEYS};
 use crate::{DUCKDB_TELEMETRY, Error, db::reset, monitoring};
 
 impl From<duckdb::Error> for Error {
@@ -23,6 +23,10 @@ impl From<duckdb::Error> for Error {
         Self::storage(&error, is_transient, over_limit(&error))
     }
 }
+
+/// How large the log may get before its rows move into the file, which every upload waits for. DuckDB's
+/// own 16 MB are a few seconds of uploads.
+const CHECKPOINT_THRESHOLD: &str = "128MB";
 
 /// A statement that is kept prepared also keeps its last result, which should not have more rows.
 pub const KEPT_ROWS: usize = 10_000;
@@ -36,11 +40,12 @@ pub fn open_store(path: &str) -> anyhow::Result<Connection> {
         path.strip_suffix(".db").unwrap_or(path)
     );
     let db = Connection::from(duckdb::Connection::open_with_flags(&file, config)?);
-    db.execute_batch(
+    db.execute_batch(&format!(
         "SET preserve_insertion_order=false;
+         SET checkpoint_threshold='{CHECKPOINT_THRESHOLD}';
          CREATE TABLE IF NOT EXISTS schema_migrations(
-            version VARCHAR PRIMARY KEY, applied_at TIMESTAMP DEFAULT now())",
-    )?;
+            version VARCHAR PRIMARY KEY, applied_at TIMESTAMP DEFAULT now())"
+    ))?;
     for setting in ["threads", "memory_limit", "checkpoint_threshold"] {
         let variable = format!("DUCKDB_{}", setting.to_ascii_uppercase());
         if let Ok(value) = env::var(variable)
@@ -89,7 +94,17 @@ pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Connections for uploads that only append rows, which DuckDB stores side by side.
+/// DuckDB has no index that would want the rows of a table in an order.
+pub fn sorted_by(_: &str) -> Option<[&'static str; KEYS]> {
+    None
+}
+
+/// How many uploads that only append rows are stored side by side.
+pub fn writers() -> usize {
+    std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4))
+}
+
+/// The connections for those.
 pub struct Writers {
     next: AtomicUsize,
     connections: Vec<Mutex<Connection>>,
@@ -97,8 +112,7 @@ pub struct Writers {
 
 impl Writers {
     pub fn new(db: &Connection) -> anyhow::Result<Self> {
-        let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        let connections = (0..cores.min(4)).map(|_| Ok(Mutex::new(db.try_clone()?)));
+        let connections = (0..writers()).map(|_| Ok(Mutex::new(db.try_clone()?)));
         Ok(Self {
             connections: connections.collect::<anyhow::Result<_>>()?,
             next: AtomicUsize::default(),

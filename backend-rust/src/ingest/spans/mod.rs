@@ -16,7 +16,10 @@ use opentelemetry_proto::tonic::{
     common::v1::{InstrumentationScope, KeyValue},
     trace::v1::{ResourceSpans, ScopeSpans, Span},
 };
-use prost::Message;
+use prost::{
+    Message,
+    encoding::{self, WireType},
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -29,7 +32,7 @@ use super::spans::{
 };
 use crate::{
     app::App,
-    db::telemetry::Inserts,
+    db::telemetry::{Inserts, Target},
     error::{Result, internal},
     ext::Upload,
     ingest::{
@@ -108,33 +111,17 @@ pub fn export(
     };
     export.look_up_stacks(&batch);
     // Whether an issue is new shows only once the uploads before are stored.
-    let mut db = app.upload_store(|| !spans(&batch).any(carries_exception))?;
+    let only_appends = !spans(&batch).any(carries_exception);
     for insert in 0..days.inserts() {
-        let transaction = db.transaction()?;
-        let rows = Inserts::new(&transaction);
-        for resource in &batch.resource_spans {
-            let origin = Origin::of(resource)?;
-            for group in &resource.scope_spans {
-                let scope = Scope::of(group)?;
-                for span in &group.spans {
-                    if !valid_ids(span) {
-                        export.rejected += i64::from(insert == 0);
-                    } else if days.insert_of(span) == insert && !export.removed.contains(&key(span))
-                    {
-                        if insert < INSERTS {
-                            export.store(&rows, &origin, &scope, span)?;
-                        } else {
-                            export.refused += 1;
-                        }
-                    }
-                }
-            }
-        }
-        rows.finish()?;
-        export.events.before_commit(&transaction, id);
-        transaction.commit()?;
+        match only_appends {
+            true => app.append(&[], |target| export.insert(target, &batch, &days, insert)),
+            false => app.write(&[], |transaction| {
+                export.insert(transaction.into(), &batch, &days, insert)?;
+                export.events.before_commit(transaction, id);
+                Ok(())
+            }),
+        }?;
     }
-    drop(db);
     store_payloads(export.payloads);
     // One transaction stores the tables together, so each took as long as all.
     let stored = format!("{:.1}", started.elapsed().as_secs_f64() * 1000.);
@@ -232,6 +219,40 @@ fn day(span: &Span) -> u64 {
     seconds / SECONDS_PER_DAY
 }
 
+/// The encoded fields before and after the scope of a `ResourceSpans`, or the span of a `ScopeSpans`,
+/// which are the same for all spans that came with them.
+struct Around {
+    before: Vec<u8>,
+    after: Vec<u8>,
+}
+
+impl Around {
+    fn of(about: &Option<impl Message>, schema_url: &String) -> Self {
+        let (mut before, mut after) = (vec![], vec![]);
+        if let Some(about) = about {
+            encoding::message::encode(1, about, &mut before);
+        }
+        if !schema_url.is_empty() {
+            encoding::string::encode(3, schema_url, &mut after);
+        }
+        Self { before, after }
+    }
+}
+
+/// A `ResourceSpans` of one span.
+fn envelope(resource: &Around, scope: &Around, span: &Span) -> Vec<u8> {
+    let size = scope.before.len() + encoding::message::encoded_len(2, span) + scope.after.len();
+    let mut otlp = Vec::with_capacity(resource.before.len() + size + 16 + resource.after.len());
+    otlp.extend_from_slice(&resource.before);
+    encoding::encode_key(2, WireType::LengthDelimited, &mut otlp);
+    encoding::encode_varint(size as u64, &mut otlp);
+    otlp.extend_from_slice(&scope.before);
+    encoding::message::encode(2, span, &mut otlp);
+    otlp.extend_from_slice(&scope.after);
+    otlp.extend_from_slice(&resource.after);
+    otlp
+}
+
 /// What sent spans, and how it is stored with them.
 struct Origin<'a> {
     resource: &'a ResourceSpans,
@@ -242,6 +263,7 @@ struct Origin<'a> {
     from_browser: bool,
     index: Index<'a>,
     json: String,
+    otlp: Around,
 }
 
 impl<'a> Origin<'a> {
@@ -264,6 +286,7 @@ impl<'a> Origin<'a> {
             from_browser: from_browser_sdk(raw),
             index: index(resource),
             json: column(&metadata(raw, dropped))?,
+            otlp: Around::of(&resource.resource, &resource.schema_url),
         })
     }
 }
@@ -273,6 +296,7 @@ struct Scope<'a> {
     group: &'a ScopeSpans,
     about: InstrumentationScope,
     json: String,
+    otlp: Around,
 }
 
 impl<'a> Scope<'a> {
@@ -288,6 +312,7 @@ impl<'a> Scope<'a> {
             group,
             json: column(&json)?,
             about,
+            otlp: Around::of(&group.scope, &group.schema_url),
         })
     }
 }
@@ -346,6 +371,35 @@ impl Export<'_> {
         }
     }
 
+    /// The spans of `batch` that belong into one of its inserts.
+    fn insert(
+        &mut self,
+        target: Target,
+        batch: &ExportTraceServiceRequest,
+        days: &Days,
+        insert: usize,
+    ) -> Result<()> {
+        let rows = Inserts::new(target);
+        for resource in &batch.resource_spans {
+            let origin = Origin::of(resource)?;
+            for group in &resource.scope_spans {
+                let scope = Scope::of(group)?;
+                for span in &group.spans {
+                    if !valid_ids(span) {
+                        self.rejected += i64::from(insert == 0);
+                    } else if days.insert_of(span) == insert && !self.removed.contains(&key(span)) {
+                        if insert < INSERTS {
+                            self.store(&rows, &origin, &scope, span)?;
+                        } else {
+                            self.refused += 1;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(rows.finish()?)
+    }
+
     fn store(&mut self, rows: &Inserts, origin: &Origin, scope: &Scope, span: &Span) -> Result<()> {
         let trace_id = otel_id(&span.trace_id, 16);
         let span_id = otel_id(&span.span_id, 8);
@@ -367,15 +421,6 @@ impl Export<'_> {
                 resource, service, ..
             } = origin;
             let Scope { group, about, .. } = scope;
-            let otlp = ResourceSpans {
-                resource: resource.resource.clone(),
-                schema_url: resource.schema_url.clone(),
-                scope_spans: vec![ScopeSpans {
-                    scope: group.scope.clone(),
-                    schema_url: group.schema_url.clone(),
-                    spans: vec![span.clone()],
-                }],
-            };
             spans::insert(
                 rows,
                 NewSpan {
@@ -406,7 +451,7 @@ impl Export<'_> {
                     scope: &scope.json,
                     events: events(&span.events)?,
                     links: links(&span.links)?,
-                    otlp: otlp.encode_to_vec(),
+                    otlp: envelope(&origin.otlp, &scope.otlp, span),
                 },
             )?;
         }
@@ -515,5 +560,41 @@ impl Export<'_> {
             kind.map(Promoted::trace_type).unwrap_or_default(),
             &attributes,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opentelemetry_proto::tonic::resource::v1::Resource;
+
+    use super::*;
+
+    #[test]
+    fn an_envelope_is_the_message_of_one_span() {
+        let resources = [None, Some(Resource::default())];
+        for (resource, schema_url) in resources.into_iter().zip(["", "https://schema"]) {
+            let span = Span {
+                trace_id: vec![1; 16],
+                name: "x".repeat(300),
+                ..Default::default()
+            };
+            let scope = resource.is_some().then(|| InstrumentationScope {
+                name: "library".into(),
+                ..Default::default()
+            });
+            let whole = ResourceSpans {
+                resource,
+                schema_url: schema_url.into(),
+                scope_spans: vec![ScopeSpans {
+                    scope,
+                    schema_url: schema_url.into(),
+                    spans: vec![span.clone()],
+                }],
+            };
+            let around = Around::of(&whole.resource, &whole.schema_url);
+            let group = &whole.scope_spans[0];
+            let inner = Around::of(&group.scope, &group.schema_url);
+            assert_eq!(envelope(&around, &inner, &span), whole.encode_to_vec());
+        }
     }
 }

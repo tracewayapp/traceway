@@ -9,7 +9,7 @@ use std::{
 use serde_json::json;
 
 use crate::{
-    db::telemetry,
+    db::telemetry::Target,
     error::Result,
     models::histogram::{Dims, Histogram},
     repositories::telemetry::metric_histograms::Writer,
@@ -60,8 +60,8 @@ impl Batch {
         self.rows.push((s.name.into(), s.tags.clone(), s.time, h));
     }
 
-    pub fn store(&mut self, db: &telemetry::Connection, project: &str) -> Result<()> {
-        let mut rows = Writer::new(db);
+    pub fn store<'a>(&mut self, target: impl Into<Target<'a>>, project: &str) -> Result<()> {
+        let mut rows = Writer::new(target);
         for (name, tags, time, h) in self.rows.drain(..) {
             rows.add(project, &name, &tags, time, h)?;
         }

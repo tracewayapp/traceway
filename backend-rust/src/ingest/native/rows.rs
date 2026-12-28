@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     db::telemetry::Inserts,
-    error::Result,
+    error::{Result, internal},
     notifications,
     repositories::telemetry::{
         endpoints::{self, NewRequest},
@@ -175,7 +175,9 @@ impl Rows<'_, '_> {
                 server: self.server.into(),
             }
         });
-        sessions::save(self.inserts.db, self.project, sessions.collect(), &ip)
+        let store = self.inserts.store();
+        let store = store.ok_or_else(|| internal("sessions replace stored ones"))?;
+        sessions::save(store, self.project, sessions.collect(), &ip)
     }
 
     /// Answers the id of the occurrence.
@@ -225,10 +227,9 @@ impl Rows<'_, '_> {
             self.project,
             &metric.name,
             metric.value,
-            json!(tags),
+            &tags,
             recorded(metric.recorded_at),
-        )?;
-        Ok(())
+        )
     }
 }
 

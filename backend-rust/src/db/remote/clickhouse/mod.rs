@@ -12,7 +12,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     io::{Read, Write},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -28,7 +28,7 @@ use rusqlite::{Result, types::Value};
 use super::{failure, setting};
 use crate::monitoring::sql;
 use exception::{exception, unavailable};
-use insert::Pending;
+use insert::{Lines, Pending};
 use native::Types;
 pub use query::Stream;
 use slots::{Slot, Slots};
@@ -76,13 +76,17 @@ struct Server {
     database: String,
     /// The tables written to so far.
     tables: Arc<Mutex<HashMap<String, Arc<Types>>>>,
+    /// Where inserts wait for others, by their statement.
+    lines: Arc<Lines>,
+    /// What each insert is sent with, once the server was asked what it knows.
+    insert_settings: Arc<OnceLock<Vec<(String, String)>>>,
 }
 
-/// Rows to insert, in the `Native` format.
+/// Rows to insert, in the `Native` format, which takes one block behind another.
 #[derive(Default)]
-struct Rows {
+struct Rows<'a> {
     count: usize,
-    data: Vec<u8>,
+    blocks: Vec<&'a [u8]>,
 }
 
 /// When a statement is sent again.
@@ -128,6 +132,8 @@ impl Store {
             password: setting("CLICKHOUSE_PASSWORD", ""),
             database: setting("CLICKHOUSE_DATABASE", ""),
             tables: Arc::default(),
+            lines: Arc::default(),
+            insert_settings: Arc::default(),
         }))
     }
 
@@ -189,7 +195,9 @@ impl Store {
                 .acquire(self.at_most(Slots::PATIENCE))
                 .ok_or_else(|| unavailable("every connection stayed in use"))?;
             let timeout = self.at_most(ANSWER_TIMEOUT);
-            let response = self.server.send(sql, rows.data, params, retry, timeout)?;
+            let response = self
+                .server
+                .send(sql, &rows.blocks, params, retry, timeout)?;
             Ok(Answer {
                 response,
                 _slot: slot,
@@ -225,7 +233,7 @@ impl Server {
     fn send(
         &self,
         sql: &str,
-        rows: Vec<u8>,
+        rows: &[&[u8]],
         params: &[(String, String)],
         retry: Retry,
         timeout: Duration,
@@ -262,15 +270,18 @@ fn exception_header(headers: &HeaderMap) -> Option<String> {
     code.to_str().ok().map(String::from)
 }
 
-fn with_rows(mut request: RequestBuilder, rows: Vec<u8>) -> Result<RequestBuilder> {
+fn with_rows(mut request: RequestBuilder, blocks: &[&[u8]]) -> Result<RequestBuilder> {
     if slots::async_insert() {
         request = request.query(ASYNC_INSERT);
     }
-    if rows.len() <= COMPRESSED_FROM {
-        return Ok(request.body(rows));
+    let size: usize = blocks.iter().map(|block| block.len()).sum();
+    if size <= COMPRESSED_FROM {
+        return Ok(request.body(blocks.concat()));
     }
-    let mut packed = FrameEncoder::new(Vec::with_capacity(rows.len() / 4));
-    packed.write_all(&rows).map_err(failure)?;
+    let mut packed = FrameEncoder::new(Vec::with_capacity(size / 4));
+    for block in blocks {
+        packed.write_all(block).map_err(failure)?;
+    }
     let packed = packed.finish().map_err(failure)?;
     Ok(request.header(CONTENT_ENCODING, "lz4").body(packed))
 }
@@ -368,6 +379,8 @@ mod tests {
                 password: String::new(),
                 database: String::new(),
                 tables: Arc::default(),
+                lines: Arc::default(),
+                insert_settings: Arc::default(),
             })
         }
     }

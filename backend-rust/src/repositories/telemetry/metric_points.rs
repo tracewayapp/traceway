@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::store::metric_points::{LAST, Table, by_bucket, label};
 use crate::{
     db::telemetry,
-    error::{Result, invalid},
+    error::{Result, internal, invalid},
     models::metric::{Aggregation, Point},
     time::stamp,
 };
@@ -167,21 +167,19 @@ pub fn insert(
     project: &str,
     name: &str,
     value: f64,
-    tags: Value,
+    tags: &BTreeMap<String, String>,
     at: String,
-) -> telemetry::Result<()> {
-    rows.add(
-        "metric_points",
-        COLUMNS,
-        telemetry::params![project, name, value, tags, at],
-    )
+) -> Result<()> {
+    let tags = serde_json::to_string(tags).map_err(internal)?;
+    let row = telemetry::params![project, name, value, tags, at];
+    Ok(rows.add("metric_points", COLUMNS, row)?)
 }
 
 pub struct Writer<'a>(telemetry::Inserter<'a>);
 
 impl<'a> Writer<'a> {
-    pub fn new(db: &'a telemetry::Connection) -> Self {
-        Self(telemetry::Inserter::new(db, "metric_points", COLUMNS))
+    pub fn new(target: impl Into<telemetry::Target<'a>>) -> Self {
+        Self(telemetry::Inserter::new(target, "metric_points", COLUMNS))
     }
 
     pub fn add(
@@ -189,9 +187,10 @@ impl<'a> Writer<'a> {
         project: &str,
         name: &str,
         value: f64,
-        tags: Value,
+        tags: &BTreeMap<String, String>,
         at: String,
     ) -> Result<()> {
+        let tags = serde_json::to_string(tags).map_err(internal)?;
         Ok(self
             .0
             .add(telemetry::params![project, name, value, tags, at])?)

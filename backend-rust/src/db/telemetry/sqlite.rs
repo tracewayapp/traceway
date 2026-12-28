@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::{functions::FunctionFlags, types::FromSql};
 
-use super::{Connection, DURATION_BUCKETS, Result, params_from_iter};
+use super::{Connection, DURATION_BUCKETS, Result, params_from_iter, rows::KEYS};
 use crate::{SQLITE_TELEMETRY, db::embedded, monitoring::sql};
 
 fn file(path: &str) -> String {
@@ -14,6 +14,22 @@ fn file(path: &str) -> String {
 /// Opens the telemetry of the main database at `path`.
 pub fn open_store(path: &str) -> anyhow::Result<Connection> {
     embedded::connect(&file(path), true)
+}
+
+/// How many uploads that only append rows are stored side by side.
+pub fn writers() -> usize {
+    1
+}
+
+/// What the rows of a table are sorted by before they are stored. Each index then gets them in its own
+/// order, or nearly, and writes a page of it once instead of for every row.
+pub fn sorted_by(table: &str) -> Option<[&'static str; KEYS]> {
+    Some(match table {
+        "log_records" => ["project_id", "timestamp", "service_name"],
+        "spans_v2" | "endpoints_v2" | "tasks_v2" => ["project_id", "recorded_at", "trace_id"],
+        "metric_points" => ["project_id", "name", "recorded_at"],
+        _ => return None,
+    })
 }
 
 pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {

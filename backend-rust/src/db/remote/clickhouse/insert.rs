@@ -1,10 +1,10 @@
-//! Inserts, held back until the commit and sent as one statement per table.
+//! Inserts, held back until the commit and sent as one statement per table, with the rows of other
+//! uploads that wait for the same table.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    mem, panic,
-    sync::{Arc, Mutex},
-    thread::{self, ScopedJoinHandle},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    mem, slice,
+    sync::{Arc, Condvar, Mutex, PoisonError},
 };
 
 use rusqlite::{
@@ -17,15 +17,25 @@ use super::{
     native::{Block, Types},
     row::Insert,
 };
-use crate::db::remote::{
-    failure,
-    statement::{borrowed, owned},
+use crate::{
+    db::{
+        remote::{
+            Failure, failure,
+            statement::{borrowed, owned},
+        },
+        together::{self, Together},
+    },
+    monitoring,
+    unwind::Lock,
 };
-use crate::unwind::Lock;
 
 /// ClickHouse's own default for one insert, see `ASYNC_INSERT`.
 const MAX_PARTITIONS: usize = 100;
-const WRITER_STACK: usize = 2 << 20;
+/// An insert of so many rows is worth a part of its own and does not wait for others.
+const LARGE: usize = 1000;
+/// ClickHouse builds the skip indexes of a part when it writes it, and again whenever it merges it with
+/// others. That of an insert is small and soon merged, so its own indexes are left out.
+const INDEX_ON_INSERT: &str = "materialize_skip_indexes_on_insert";
 const DAY: usize = "2026-03-04".len();
 const MONTH: usize = "2026-03".len();
 
@@ -92,26 +102,116 @@ impl Batch {
         let partition = self.partition.as_ref().and_then(|key| key.of(&row));
         if let Some(partition) = partition.filter(|p| !self.partitions.contains(*p)) {
             if self.partitions.len() >= MAX_PARTITIONS {
-                return Err(failure(format!(
-                    "one insert would write rows into more than {MAX_PARTITIONS} partitions"
-                )));
+                return Err(too_many_partitions());
             }
             self.partitions.insert(partition.into());
         }
         self.block.add(&row)
     }
 
-    fn encode(&self) -> Result<Encoded> {
-        let rows = Rows {
+    fn encode(self) -> Result<Encoded> {
+        Ok(Encoded {
+            sql: self.insert.sql(),
             count: self.block.count,
-            data: self.block.encode()?,
-        };
-        Ok((self.insert.sql(), rows))
+            block: self.block.encode()?,
+            partitions: self.partitions,
+        })
     }
 }
 
+fn too_many_partitions() -> rusqlite::Error {
+    Failure {
+        message: format!("one insert would write rows into more than {MAX_PARTITIONS} partitions"),
+        is_unsent: true,
+        ..Failure::default()
+    }
+    .into()
+}
+
 /// A statement with the rows it inserts.
-type Encoded = (String, Rows);
+pub struct Encoded {
+    sql: String,
+    count: usize,
+    block: Vec<u8>,
+    partitions: BTreeSet<Vec<u8>>,
+}
+
+/// Where the inserts of several uploads into the same columns of a table become one: ClickHouse makes a
+/// part of the table out of every insert, whatever its size.
+pub type Lines = Mutex<HashMap<String, Arc<Together<Encoded, rusqlite::Error>>>>;
+
+impl together::Failure for rusqlite::Error {
+    fn again(&self) -> Self {
+        let known = Failure::of(self);
+        Failure {
+            message: self.to_string(),
+            is_transient: known.is_some_and(|failure| failure.is_transient),
+            is_over_limit: known.is_some_and(|failure| failure.is_over_limit),
+            is_unsent: known.is_some_and(|failure| failure.is_unsent),
+        }
+        .into()
+    }
+
+    /// Once an insert was sent, some of it may be stored, whatever the answer: ClickHouse writes each
+    /// partition and each materialized view on its own.
+    fn is_refusal(&self) -> bool {
+        Failure::of(self).is_some_and(|failure| failure.is_unsent)
+    }
+
+    fn panicked() -> Self {
+        failure("storing the rows of several uploads panicked")
+    }
+}
+
+/// The inserts of one upload into several tables. Each waits for its table, so they are sent at the same
+/// time, by the thread of the upload and by as many others as start before it is done.
+struct Tables {
+    waiting: Mutex<Waiting>,
+    done: Condvar,
+}
+
+struct Waiting {
+    inserts: Vec<Encoded>,
+    running: usize,
+    result: Result<()>,
+}
+
+impl Tables {
+    fn send(&self, store: &Store) {
+        struct Running<'a>(&'a Tables, Option<Result<()>>);
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                let sent = self.1.take();
+                let sent = sent.unwrap_or_else(|| Err(failure("an insert panicked")));
+                let mut waiting = self.0.waiting.guard();
+                waiting.running -= 1;
+                if waiting.result.is_ok() {
+                    waiting.result = sent;
+                }
+                drop(waiting);
+                self.0.done.notify_all();
+            }
+        }
+        loop {
+            let mut waiting = self.waiting.guard();
+            let Some(insert) = waiting.inserts.pop() else {
+                return;
+            };
+            waiting.running += 1;
+            drop(waiting);
+            let mut running = Running(self, None);
+            running.1 = Some(store.insert(insert));
+        }
+    }
+
+    fn wait(&self) -> Result<()> {
+        let waiting = self
+            .done
+            .wait_while(self.waiting.guard(), |waiting| waiting.running > 0);
+        let mut waiting = waiting.unwrap_or_else(PoisonError::into_inner);
+        mem::replace(&mut waiting.result, Ok(()))
+    }
+}
 
 impl Store {
     /// Inserts one row, or holds it back within a transaction. A deletion is sent at once.
@@ -165,47 +265,84 @@ impl Store {
             .try_for_each(|(_, batch)| self.insert(batch.encode()?))
     }
 
-    /// Writes what was held back, or nothing when a row does not fit its table. Each table waits for the
-    /// server's own flush, so they are written at the same time.
+    /// Writes what was held back, or nothing when a row does not fit its table.
     pub fn flush(&self) -> Result<()> {
-        let batches = self.pending.take().batches;
-        let mut tables = batches
-            .into_values()
-            .map(|batch| batch.encode().map(Mutex::new))
-            .collect::<Result<Vec<_>>>()?;
-        let Some(own) = tables.pop() else {
+        let batches = self.pending.take().batches.into_values();
+        let mut inserts = batches.map(Batch::encode).collect::<Result<Vec<_>>>()?;
+        let runtime = tokio::runtime::Handle::try_current();
+        let (Ok(_), 2..) = (runtime, inserts.len()) else {
+            return inserts.drain(..).try_for_each(|insert| self.insert(insert));
+        };
+        let others = inserts.len() - 1;
+        let tables = Arc::new(Tables {
+            waiting: Mutex::new(Waiting {
+                inserts,
+                running: 0,
+                result: Ok(()),
+            }),
+            done: Condvar::new(),
+        });
+        for _ in 0..others {
+            let (tables, store) = (tables.clone(), self.writer());
+            drop(monitoring::blocking(move || tables.send(&store)));
+        }
+        tables.send(self);
+        tables.wait()
+    }
+
+    fn insert(&self, insert: Encoded) -> Result<()> {
+        if insert.count >= LARGE {
+            together::arrived();
+            return self.send(slice::from_ref(&insert));
+        }
+        let line = {
+            let mut lines = self.server.lines.guard();
+            match lines.get(&insert.sql) {
+                Some(line) => line.clone(),
+                None => {
+                    let line = Arc::new(Together::new(1));
+                    lines.insert(insert.sql.clone(), line.clone());
+                    line
+                }
+            }
+        };
+        let count = insert.count;
+        line.add(insert, count, |inserts| self.send(inserts))
+    }
+
+    /// Sends inserts with the same statement as one.
+    fn send(&self, inserts: &[Encoded]) -> Result<()> {
+        let Some(first) = inserts.first() else {
             return Ok(());
         };
-        thread::scope(|scope| {
-            let writers: Vec<_> = tables
-                .iter()
-                .map(|table| {
-                    let store = self.writer();
-                    thread::Builder::new()
-                        .stack_size(WRITER_STACK)
-                        .spawn_scoped(scope, move || store.insert_table(table))
-                })
-                .collect();
-            let mut result = self.insert_table(&own);
-            for (writer, table) in writers.into_iter().zip(&tables) {
-                let written = match writer.map(ScopedJoinHandle::join) {
-                    Ok(Ok(written)) => written,
-                    Ok(Err(payload)) => panic::resume_unwind(payload),
-                    // The system gives no more threads.
-                    Err(_) => self.insert_table(table),
-                };
-                result = result.and(written);
-            }
-            result
-        })
+        let partitions: BTreeSet<_> = inserts.iter().flat_map(|i| &i.partitions).collect();
+        if partitions.len() > MAX_PARTITIONS {
+            return Err(too_many_partitions());
+        }
+        let rows = Rows {
+            count: inserts.iter().map(|insert| insert.count).sum(),
+            blocks: inserts.iter().map(|insert| &*insert.block).collect(),
+        };
+        let settings = self.insert_settings()?;
+        let sent = self.request(&first.sql, rows, settings);
+        sent.and_then(Answer::finish)
     }
 
-    fn insert_table(&self, table: &Mutex<Encoded>) -> Result<()> {
-        self.insert(mem::take(&mut *table.guard()))
-    }
-
-    fn insert(&self, (sql, rows): Encoded) -> Result<()> {
-        self.request(&sql, rows, &[]).and_then(Answer::finish)
+    /// An older server refuses a setting that it does not have.
+    fn insert_settings(&self) -> Result<&[(String, String)]> {
+        let settings = &self.server.insert_settings;
+        if let Some(known) = settings.get() {
+            return Ok(known);
+        }
+        let sql = format!(
+            "SELECT name,0 FROM system.settings WHERE name='{INDEX_ON_INSERT}' FORMAT TSVRaw"
+        );
+        let answer = self.exchange(&sql, Rows::default(), &[], Retry::Refused)?;
+        let answer = answer.text()?;
+        let found = answer.lines().filter_map(|line| line.split_once('\t'));
+        let found = found.map(|(name, value)| (name.into(), value.into()));
+        let found = found.collect();
+        Ok(settings.get_or_init(|| found))
     }
 
     /// The columns of a table, which are asked for once.

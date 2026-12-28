@@ -1,7 +1,8 @@
-//! What ingest last read about a project, kept for when the main database cannot be read, so that
-//! uploads outlive a restart of it. The database is asked every time and the last answer only stands
-//! in for a failed read. After one, a single caller a second asks and the others go by the last answer
-//! at once, so a database that is stuck and not gone costs one upload a second its wait.
+//! What ingest last read about a project. For a second it goes by that, unless a project was changed on
+//! this server: another one next to it on the same PostgreSQL takes as long to notice. After that the
+//! last answer only stands in for a failed read, so that uploads outlive a restart of the main database.
+//! After a failure a single caller a second asks and the others go by the last answer at once, so a
+//! database that is stuck and not gone costs one upload a second its wait.
 
 use std::{
     collections::HashMap,
@@ -9,13 +10,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{error::Result, unwind::Lock};
+use crate::{db::peers, error::Result, unwind::Lock};
 
 const PROJECTS: usize = 20_000;
 const RETRY: Duration = Duration::from_secs(1);
 
+const HOLDS: Duration = Duration::from_secs(1);
+/// The news of a change comes before its commit, which may take a while.
+const SETTLES: Duration = Duration::from_secs(10);
+
 pub struct Memory<T> {
-    known: Mutex<HashMap<String, T>>,
+    /// With when they were read.
+    known: Mutex<HashMap<String, (Instant, T)>>,
     failing: Mutex<Option<Instant>>,
 }
 
@@ -29,13 +35,28 @@ impl<T> Default for Memory<T> {
 }
 
 impl<T: Clone> Memory<T> {
-    /// A read that says no (a revoked token, a deleted project) also forgets the last answer.
+    /// The answer of the last second.
+    pub fn recent(&self, key: &str) -> Option<T> {
+        if peers::changed_within(SETTLES) {
+            return None;
+        }
+        let known = self.known.guard();
+        let recent = known.get(key).filter(|(at, _)| at.elapsed() < HOLDS);
+        recent.map(|(_, value)| value.clone())
+    }
+
+    /// The answer of the last second, or what `read` says. A read that says no (a revoked token, a
+    /// deleted project) also forgets the last answer.
     pub fn or_last(&self, key: &str, read: impl FnOnce() -> Result<T>) -> Result<T> {
+        if let Some(value) = self.recent(key) {
+            return Ok(value);
+        }
         if self.waiting()
-            && let Some(value) = self.known.guard().get(key)
+            && let Some((_, value)) = self.known.guard().get(key)
         {
             return Ok(value.clone());
         }
+        let asked = Instant::now();
         let result = read();
         *self.failing.guard() =
             matches!(&result, Err(error) if error.is_transient()).then(Instant::now);
@@ -45,10 +66,13 @@ impl<T: Clone> Memory<T> {
                 if known.len() >= PROJECTS && !known.contains_key(key) {
                     known.clear();
                 }
-                known.insert(key.to_owned(), value.clone());
+                known.insert(key.to_owned(), (asked, value.clone()));
                 Ok(value)
             }
-            Err(error) if error.is_transient() => known.get(key).cloned().ok_or(error),
+            Err(error) if error.is_transient() => {
+                let last = known.get(key).map(|(_, value)| value.clone());
+                last.ok_or(error)
+            }
             Err(error) => {
                 known.remove(key);
                 Err(error)
@@ -181,16 +205,28 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_holds_for_a_second_or_until_a_project_changes() {
+        let memory = Memory::default();
+        assert_eq!(memory.or_last("a", || Ok(1)).unwrap(), 1);
+        assert_eq!(memory.or_last("a", || unreachable!()).unwrap(), 1);
+        assert_eq!(memory.recent("b"), None);
+        thread::sleep(HOLDS);
+        assert_eq!(memory.recent("a"), None);
+        assert_eq!(memory.or_last("a", || Ok(2)).unwrap(), 2);
+    }
+
+    #[test]
     fn the_last_answer_stands_in_for_a_failed_read_only() {
         let memory = Memory::default();
         let down = || Err(err(500, "").retry_after(2));
         assert_eq!(memory.or_last("a", down).unwrap_err().status(), 500);
         assert_eq!(memory.or_last("a", || Ok(1)).unwrap(), 1);
+        thread::sleep(HOLDS);
         assert_eq!(memory.or_last("a", down).unwrap(), 1);
         assert_eq!(memory.or_last("b", down).unwrap_err().status(), 500);
         // Nobody asks a database that has just failed about what is known.
         assert_eq!(memory.or_last("a", || unreachable!()).unwrap(), 1);
-        std::thread::sleep(RETRY);
+        thread::sleep(RETRY);
         assert_eq!(
             memory
                 .or_last("a", || Err(err(401, "")))

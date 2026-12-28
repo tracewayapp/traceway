@@ -167,8 +167,12 @@ pub fn groups<K: Ord>(
 pub struct Writer<'a>(telemetry::Inserter<'a>);
 
 impl<'a> Writer<'a> {
-    pub fn new(db: &'a telemetry::Connection) -> Self {
-        Self(telemetry::Inserter::new(db, "metric_histograms", fields()))
+    pub fn new(target: impl Into<telemetry::Target<'a>>) -> Self {
+        Self(telemetry::Inserter::new(
+            target,
+            "metric_histograms",
+            fields(),
+        ))
     }
 
     pub fn add(

@@ -372,6 +372,7 @@ fn checked(result: PQResult) -> Result<PQResult> {
         message: message.unwrap_or_else(|| "the statement failed".into()),
         is_transient: has_state(&result, MAY_PASS),
         is_over_limit: has_state(&result, &[QUERY_CANCELED]),
+        ..Failure::default()
     }
     .into())
 }

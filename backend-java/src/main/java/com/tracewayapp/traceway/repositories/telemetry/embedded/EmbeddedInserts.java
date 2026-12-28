@@ -13,7 +13,9 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -64,6 +66,34 @@ class EmbeddedInserts {
                 }
             } catch (SQLException e) {
                 throw new TelemetryWriteException(e);
+            }
+            return null;
+        });
+    }
+
+    /**
+     * Stores rows with many of them in each statement: DuckDB takes milliseconds for every statement that replaces rows.
+     *
+     * @param insert     up to the values
+     * @param onConflict what follows them
+     * @param rows       no two with the same key
+     */
+    public <T> void runJoined(String insert, String onConflict, Collection<T> rows, Function<T, Object[]> values) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        List<Object[]> cells = rows.stream().map(values).toList();
+        String row = "(" + String.join(", ", Collections.nCopies(cells.getFirst().length, "?")) + ")";
+        write(cells.size(), connection -> {
+            for (int start = 0; start < cells.size(); start += BATCH_ROWS) {
+                List<Object[]> batch = cells.subList(start, Math.min(start + BATCH_ROWS, cells.size()));
+                String sql = insert + " VALUES " + String.join(", ", Collections.nCopies(batch.size(), row)) + " " + onConflict;
+                try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                    bind(statement, batch.stream().flatMap(Arrays::stream).toArray());
+                    statement.executeUpdate();
+                } catch (SQLException e) {
+                    throw new TelemetryWriteException(e);
+                }
             }
             return null;
         });

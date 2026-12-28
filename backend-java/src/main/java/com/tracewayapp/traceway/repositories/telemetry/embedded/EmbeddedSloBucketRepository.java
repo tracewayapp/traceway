@@ -9,7 +9,9 @@ import com.tracewayapp.traceway.repositories.telemetry.SloBucketRepository;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
@@ -18,6 +20,8 @@ import org.springframework.stereotype.Repository;
 public class EmbeddedSloBucketRepository implements SloBucketRepository {
     private static final String IN_RANGE = " FROM slo_buckets WHERE project_id = ? AND slo_id = ? AND bucket_start >= ?"
             + " AND bucket_start < ?";
+
+    private record Key(UUID projectId, int sloId, Instant bucket) {}
 
     private final EmbeddedInserts embeddedInserts;
     private final EmbeddedSql embeddedSql;
@@ -34,10 +38,12 @@ public class EmbeddedSloBucketRepository implements SloBucketRepository {
 
     @Override
     public void upsert(List<Slice> slices, Instant computedAt) {
-        embeddedInserts.run("""
-                INSERT INTO slo_buckets (project_id, slo_id, bucket_start, good, total, computed_at) VALUES (?, ?, ?, ?, ?, ?)
+        // A slice is there twice when a gap and the history that is still missing overlap.
+        Map<Key, Slice> latest = new LinkedHashMap<>();
+        slices.forEach(slice -> latest.put(new Key(slice.projectId(), slice.sloId(), slice.events().bucket()), slice));
+        embeddedInserts.runJoined("INSERT INTO slo_buckets (project_id, slo_id, bucket_start, good, total, computed_at)", """
                 ON CONFLICT(project_id, slo_id, bucket_start) DO UPDATE SET
-                    good = excluded.good, total = excluded.total, computed_at = excluded.computed_at""", slices,
+                    good = excluded.good, total = excluded.total, computed_at = excluded.computed_at""", latest.values(),
                 slice -> new Object[] {slice.projectId(), slice.sloId(), slice.events().bucket(), slice.events().good(),
                     slice.events().total(), computedAt});
     }

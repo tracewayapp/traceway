@@ -1,12 +1,12 @@
 package com.tracewayapp.traceway.web.server;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.management.ManagementFactory;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.IntPredicate;
 import jdk.management.VirtualThreadSchedulerMXBean;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.Request;
@@ -48,6 +48,18 @@ class CarriersTest {
         }
     }
 
+    /** Waits for the number, because the servers of other tests in this JVM set it, too. */
+    private boolean comesTo(IntPredicate number) throws InterruptedException {
+        long end = System.nanoTime() + LIMIT.toNanos();
+        while (!number.test(scheduler.getParallelism())) {
+            if (System.nanoTime() > end) {
+                return false;
+            }
+            Thread.sleep(1);
+        }
+        return true;
+    }
+
     @AfterEach
     void stop() throws Exception {
         done.set(true);
@@ -64,20 +76,16 @@ class CarriersTest {
         });
         Thread.sleep(200);
         assertTrue(Thread.startVirtualThread(() -> {}).join(LIMIT));
-        assertTrue(scheduler.getParallelism() > fewest);
+        assertTrue(comesTo(threads -> threads > fewest));
 
         done.set(true);
-        long end = System.nanoTime() + LIMIT.toNanos();
-        while (scheduler.getParallelism() > fewest && System.nanoTime() < end) {
-            Thread.sleep(10);
-        }
-        assertEquals(fewest, scheduler.getParallelism());
+        assertTrue(comesTo(threads -> threads == fewest));
     }
 
     @Test
     void requestsThatWaitNeedNoCarrier() throws Exception {
         start(released::await);
         Thread.sleep(200);
-        assertEquals(fewest, scheduler.getParallelism());
+        assertTrue(comesTo(threads -> threads == fewest));
     }
 }

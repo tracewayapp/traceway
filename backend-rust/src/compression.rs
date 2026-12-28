@@ -6,7 +6,10 @@ use flate2::read::MultiGzDecoder;
 
 /// The content of the gzip file `data`, or nothing when it is larger than `limit`.
 pub fn gunzip(data: &[u8], limit: usize) -> io::Result<Option<Vec<u8>>> {
-    let mut content = vec![];
+    // A gzip file ends with the length of its content. It may lie, so only so much is believed of it.
+    let length = data.last_chunk().map_or(0, |end| u32::from_le_bytes(*end));
+    let likely = (length as usize).min(limit).min(16 * data.len());
+    let mut content = Vec::with_capacity(likely + 1);
     MultiGzDecoder::new(data)
         .take(limit as u64 + 1)
         .read_to_end(&mut content)?;

@@ -57,6 +57,8 @@ COPY backend/app/symbolicator/sourcemap/scopes/oxc-shim/src/ /app/backend/app/sy
 COPY --from=frontend-builder /app/frontend/build /app/backend/static/frontend/
 
 ENV DUCKDB_LIB_DIR=/opt/duckdb DUCKDB_INCLUDE_DIR=/opt/duckdb
+# Optimized as one program, which takes minutes and is only worth it for what is shipped.
+ENV CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 RUN --mount=type=cache,id=traceway-rust-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=traceway-rust-target-${STORAGE},target=/target \
     if [ "$STORAGE" = sqlite ]; then features=""; else features="--features $STORAGE"; fi \

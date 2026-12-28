@@ -9,6 +9,8 @@ temp=$(mktemp -d "$dest/.build.XXXXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
 revision=$(git rev-parse --short=12 HEAD)
 suffix="$(uname -s)-$(uname -m)"
+# Optimized as one program, which takes minutes and is only worth it for what is shipped.
+export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 for feature in pgch duckdb sqlite; do
     flags=(--features "$feature" -p traceway-rust)
     if [[ $feature == sqlite ]]; then

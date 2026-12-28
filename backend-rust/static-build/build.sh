@@ -135,6 +135,8 @@ feature_args=()
 if [ -n "$features" ]; then
     feature_args=(--features "$features")
 fi
+# Optimized as one program, which takes minutes and is only worth it for what is shipped.
+export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 # The dashes keep cargo-zigbuild from setting its own, which bindgen would read first.
 env "BINDGEN_EXTRA_CLANG_ARGS_$target=$headers" cargo zigbuild --release --locked \
     --manifest-path "$manifest" -p "$package" --bin "$bin" "${feature_args[@]}" --target "$target"

@@ -1,0 +1,4 @@
+# How the bundled SQLite is compiled. By default it counts its memory and lets all connections share one
+# page cache, both under locks that every page read and every allocation takes.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS=0"

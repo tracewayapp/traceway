@@ -44,7 +44,7 @@ class JettyConfiguration {
             connectors.add(inProcess.connect(server, configuration));
             server.setErrorHandler(new RefusedRequestHandler());
             server.setConnectors(connectors.toArray(Connector[]::new));
-            server.setHandler(new HeaderCountLimit(compressed(server.getHandler())));
+            server.setHandler(Carriers.around(new HeaderCountLimit(compressed(server.getHandler()))));
         });
     }
 

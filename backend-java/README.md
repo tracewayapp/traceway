@@ -1,6 +1,6 @@
 # Traceway in Java (experimental)
 
-An implementation of the Traceway backend and the Playwright runner in Java 25. It serves the same HTTP API and dashboard as the Go backend, reads the same environment variables and works on the same databases, so a deployment can be moved to it and back.
+An implementation of the Traceway backend and the Playwright runner in Java 27. It serves the same HTTP API and dashboard as the Go backend, reads the same environment variables and works on the same databases, so a deployment can be moved to it and back.
 
 **It is experimental.** The Go backend in [`../backend`](../backend) is the product and the reference: features and fixes go there first, and where the two differ, Go is right. Keep a backup of the databases, and read [the known differences](#known-differences) first.
 
@@ -8,7 +8,7 @@ It is a Spring Boot application (Spring MVC on Jetty, `JdbcClient` on HikariCP, 
 
 ## Build and run
 
-You need JDK 25 and Maven, or [mise](https://mise.jdx.dev), which installs both. The jar packages the migrations, the email templates and the prebuilt dashboard from the Go tree next to this directory.
+You need JDK 27 and Maven, or [mise](https://mise.jdx.dev), which installs both. The jar packages the migrations, the email templates and the prebuilt dashboard from the Go tree next to this directory.
 
 ```sh
 cd backend-java
@@ -31,7 +31,7 @@ Open http://localhost:8082. Keep the secret: a new one signs everybody out. All 
 
 All start the same jar. Without a launcher, name the storage with `-Dtraceway.storage=sqlite|duckdb|pgch` or `TRACEWAY_STORAGE`. ClickHouse's HTTP address is derived from `CLICKHOUSE_SERVER` and `CLICKHOUSE_TLS`; `CLICKHOUSE_HTTP_URL` overrides it. Rows are inserted as blocks of columns (`Native`), the format that costs ClickHouse least, and read as `RowBinary`. `TRACEWAY_JAVA_OPTS` replaces the JVM options, `-Xmx512m -XX:NewRatio=1 -XX:+UseParallelGC`: half of the heap is for new objects, which is what large uploads are made of. The heap limit does not cover DuckDB, which `DUCKDB_MEMORY_LIMIT` does.
 
-Requests run on virtual threads, carried by 16 platform threads more than there are CPUs: SQLite, DuckDB and long computations hold on to theirs, and with the JVM's default of one per CPU a few of them would keep every other request waiting, also on `/health`. `-Djdk.virtualThreadScheduler.parallelism` in `TRACEWAY_JAVA_OPTS` sets another number.
+Requests run on virtual threads, carried by one platform thread more than there are CPUs. SQLite, DuckDB and long computations hold on to theirs, so for each request that does for more than 20 ms the server adds another, up to 16, and takes it back afterwards. `-Djdk.virtualThreadScheduler.parallelism` in `TRACEWAY_JAVA_OPTS` sets a fixed number.
 
 ## Docker image
 
@@ -48,7 +48,19 @@ The second command starts the image as a user would and checks sign-up, ingest, 
 
 Give the `duckdb` image at least 2 GB of memory and set `DUCKDB_MEMORY_LIMIT` to about half of it. The Java heap (512 MB by default, `TRACEWAY_JAVA_OPTS`) comes on top of DuckDB's own memory: in a 1 GB container with a 500 MB limit, uploads of 4,096 log records got the server killed for memory.
 
-The `sqlite` image runs in 1 GB, with `SQLITE_CACHE_SIZE_MB=32`. The default is 512 for each of four connections, as in Go, and suits a large machine: in a 1 GB container it got the server killed for memory during the same uploads in one of four runs. With 32 it stayed near 600 MB.
+The `sqlite` image runs in 1 GB, with `SQLITE_CACHE_SIZE_MB=32`. The default is 512 for each of four connections, as in Go, and for a fifth that only writes uploads, and suits a large machine: in a 1 GB container it got the server killed for memory during the same uploads in one of four runs. With 32 it stayed near 600 MB.
+
+## Recording what the server does
+
+JDK Flight Recorder shows where a running server spends its CPU time, what it allocates and what it waits for. The image has `jcmd` to start a recording:
+
+```sh
+docker exec NAME /opt/jre/bin/jcmd 1 JFR.start duration=30s filename=/tmp/load.jfr settings=profile jdk.CPUTimeSample#enabled=true
+docker cp NAME:/tmp/load.jfr .          # after the 30 seconds
+jfr view cpu-time-hot-methods load.jfr  # or open it in JDK Mission Control
+```
+
+SQLite and DuckDB are native code, which a recording shows as one method, such as `NativeDB.step`. `perf` looks into them.
 
 ## Tests
 
@@ -117,6 +129,12 @@ Found by comparing answers with Go's, and left on purpose.
 - A post-mortem created on PostgreSQL has a time rounded to microseconds, like the row, where Go answers the time before it was stored.
 
 **Empty answers.** As on the Rust server, a list of telemetry without rows is `[]` on every storage, and a log without attributes has `{}`. Go answers `null` for some of them, depending on the storage. The time of a distribution over a whole range is the start of the range, where Go sometimes answers the start of the slice it was stored in.
+
+**Uploads.** What is stored and answered is the same, but more uploads are processed and written at once.
+
+- Without `INGEST_MAX_CONCURRENT` there are 16 places per CPU. An upload takes one for every 128 KB, four at most, so there are up to 16 small ones or 4 large ones, where Go always takes 4. With the variable set, it counts uploads as in Go.
+- DuckDB moves its log into the database file when it has 128 MB, not 16: every time it compresses the last rows of a table again. After a crash there is that much more to read at the start. `DUCKDB_CHECKPOINT_THRESHOLD` sets another size.
+- Uploads that wait for the same store are written together: in one transaction on SQLite and DuckDB, in one insert per table on ClickHouse. If the store refuses the rows of one, each is written again on its own, so only that one fails.
 
 **Refused requests.** The status is the same unless the list says otherwise; the message can differ.
 

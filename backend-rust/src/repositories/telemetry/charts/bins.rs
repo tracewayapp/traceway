@@ -96,7 +96,7 @@ pub fn count_by_place(
     let at = format!("floor(({value}-({:e}))/{:e})", bins.start, bins.width);
     let at = whole(&at, bins.count - 1);
     let mut counts = vec![0; bins.count];
-    let mut statement = db.prepare(&format!(
+    let mut statement = db.prepare_cached(&format!(
         "SELECT {at} AS bin,CAST(count(*) AS BIGINT) FROM ({values}) AS x WHERE v IS NOT NULL GROUP BY bin{settings}"
     ))?;
     let mut rows = statement.query(params_from_iter(args))?;

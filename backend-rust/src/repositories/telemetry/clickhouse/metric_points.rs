@@ -6,6 +6,11 @@ use crate::{db::telemetry, models::metric::Aggregation};
 /// The last value of a group.
 pub const LAST: &str = "argMax(value,recorded_at)";
 
+/// The buckets of a metric that is not grouped are read as those of others.
+pub fn by_bucket(_: &str, _: &str, _: i64) -> Option<String> {
+    None
+}
+
 /// The label of a series, whose tag is bound.
 pub fn label() -> String {
     telemetry::json_value("tags")

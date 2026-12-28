@@ -145,7 +145,7 @@ pub fn source(sessions: Sessions) -> Source<'static> {
 
 pub fn count(db: &telemetry::Connection, sessions: &Sessions) -> Result<usize> {
     let count = db
-        .prepare(&format!("SELECT count(*) {}", sessions.sql))?
+        .prepare_cached(&format!("SELECT count(*) {}", sessions.sql))?
         .query_row(telemetry::params_from_iter(&sessions.args), |row| {
             row.get(0)
         })?;

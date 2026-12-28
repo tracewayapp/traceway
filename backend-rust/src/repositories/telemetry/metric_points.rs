@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 
-use super::store::metric_points::{LAST, Table, label};
+use super::store::metric_points::{LAST, Table, by_bucket, label};
 use crate::{
     db::telemetry,
     error::{Result, invalid},
@@ -80,15 +80,24 @@ pub fn series(
     } else {
         args.extend([stamp(selection.from), stamp(selection.to)]);
     }
+    let mut filters = String::new();
     for (key, value) in selection.tag_filters {
-        from += &format!(" AND {}=?", telemetry::json_value("tags"));
+        filters += &format!(" AND {}=?", telemetry::json_value("tags"));
         args.extend([path(key), value.clone()]);
     }
     let value = aggregate(table, aggregation);
-    let sql = format!(
-        "SELECT {bucket} AS bucket,{label}{value} FROM {from}
-        GROUP BY {keys} ORDER BY {keys} LIMIT 402000"
-    );
+    let adds_up =
+        !grouped && !selection.whole_range && !is_rate && aggregation != Aggregation::Last;
+    let by_bucket = adds_up
+        .then(|| by_bucket(value, &filters, step))
+        .flatten()
+        .filter(|_| selection.from >= DateTime::UNIX_EPOCH);
+    let sql = by_bucket.unwrap_or_else(|| {
+        format!(
+            "SELECT {bucket} AS bucket,{label}{value} FROM {from}{filters}
+            GROUP BY {keys} ORDER BY {keys} LIMIT 402000"
+        )
+    });
 
     let per_second = match aggregation {
         Aggregation::Rate if selection.whole_range => seconds.max(1) as f64,

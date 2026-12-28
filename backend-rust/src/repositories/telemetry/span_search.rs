@@ -107,7 +107,7 @@ pub fn list(
         "start_time asc" => format!("{START},span_id"),
         _ => format!("{START} DESC,span_id DESC"),
     };
-    db.prepare(&format!(
+    db.prepare_cached(&format!(
         "SELECT * FROM {sql} ORDER BY {order},trace_id,span_id LIMIT {} OFFSET {}{SETTINGS}",
         page.size(),
         page.offset()
@@ -118,7 +118,7 @@ pub fn list(
 
 /// The services with the most spans, whatever the spans are filtered by.
 pub fn services(db: &telemetry::Connection, found: &Found) -> telemetry::Result<Vec<String>> {
-    db.prepare(&format!(
+    db.prepare_cached(&format!(
         "SELECT service_name FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?
         AND service_name<>'' GROUP BY service_name ORDER BY count(*) DESC LIMIT {MAX_SERVICES}"
     ))?

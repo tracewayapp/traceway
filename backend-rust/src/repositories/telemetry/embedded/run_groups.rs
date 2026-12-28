@@ -8,14 +8,9 @@ use crate::{
         run::Kind,
         run_group::{Group, Order, Sort},
     },
-    repositories::telemetry::{quantiles::percentile, run_groups::read, scope::Scope},
+    repositories::telemetry::{quantiles::percentile, scope::Scope, store::run_groups::read},
     time::date,
 };
-
-/// The offsets of the endpoints that are expected to be slow.
-pub const SLOW: &str = "slow_endpoints";
-/// What the requests of an endpoint are grouped by, and whether it streams.
-pub const ENDPOINTS: (&str, &str) = ("e.endpoint,s.offset_ms", "max(e.is_stream)");
 
 /// One page of the groups of `scope`, and how many there are.
 pub fn page(
@@ -25,7 +20,7 @@ pub fn page(
     sort: Sort,
     page: Page,
 ) -> Result<(Vec<Group>, usize)> {
-    let mut ranked: Vec<_> = read(db, kind, scope, "", "", percentile)?
+    let mut ranked: Vec<_> = read(db, kind, scope, percentile)?
         .into_iter()
         .map(|group| (key(&group, sort.order, kind), group))
         .collect();

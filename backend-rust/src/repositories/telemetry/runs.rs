@@ -10,7 +10,7 @@ use super::{
     scope::Scope,
 };
 use crate::{
-    db::telemetry::{self, QUANTILES, params_from_iter, quantile, tally},
+    db::telemetry::{self, QUANTILES, params_from_iter, quantiles_of, tally},
     error::Result,
     models::{
         attribute_filter::AttributeFilter,
@@ -65,7 +65,7 @@ pub fn list(
     let direction = if ascending { "ASC" } else { "DESC" };
     let total = scope.count(db, "count(*)")?;
     let data = db
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT e.* {} ORDER BY e.{order} {direction},e.recorded_at DESC,e.id LIMIT {} OFFSET {}",
             scope.from,
             page.size(),
@@ -88,7 +88,7 @@ pub fn stats(
         Kind::Endpoint => ("e.status_code", "max(e.is_stream)"),
     };
     let quantiles = [0.5, 0.95, 0.99];
-    let [p50, p95, p99] = quantiles.map(|q| quantile("e.duration", q));
+    let [p50, p95, p99] = quantiles_of("e.duration", quantiles);
     let sql = format!(
         "SELECT count(*),avg(e.duration),{p50},{p95},{p99},{stream},{},{},{} {}",
         tally(&format!("{status}>=500")),
@@ -109,7 +109,7 @@ pub fn stats(
         errors,
         satisfied,
         tolerating,
-    ] = db.prepare(&sql)?.query_row(args, |row| {
+    ] = db.prepare_cached(&sql)?.query_row(args, |row| {
         let mut numbers = [0.; 9];
         for (column, number) in numbers.iter_mut().enumerate() {
             *number = row.get::<_, Option<f64>>(column)?.unwrap_or_default();

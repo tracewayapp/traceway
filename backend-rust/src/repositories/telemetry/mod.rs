@@ -46,6 +46,8 @@ pub mod profiles;
 pub mod project_snapshots;
 pub mod quantiles;
 pub mod run_groups;
+#[cfg(any(feature = "duckdb", feature = "pgch"))]
+mod run_groups_query;
 pub mod runs;
 pub mod scope;
 pub mod servers;

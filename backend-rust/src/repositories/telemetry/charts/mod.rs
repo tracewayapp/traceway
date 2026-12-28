@@ -146,7 +146,7 @@ impl Chart<'_> {
     /// Summarises the rows of `values` by k.
     fn stats(&self, values: &str) -> telemetry::Result<Vec<Stats>> {
         let mut columns = vec![bounded("sum(v)".into()), "min(v)".into(), "max(v)".into()];
-        columns.extend(QUANTILES.map(|q| bounded(telemetry::quantile("v", q))));
+        columns.extend(telemetry::quantiles_of("v", QUANTILES).map(bounded));
         let columns: Vec<_> = columns
             .iter()
             .map(|column| format!("coalesce({column},0)"))
@@ -158,7 +158,7 @@ impl Chart<'_> {
         );
         let mut stats = self
             .db
-            .prepare(&sql)?
+            .prepare_cached(&sql)?
             .query_map(params_from_iter(&self.args), |row| {
                 let number = |column| row.get(column).map(finite);
                 let numeric: i64 = row.get(2)?;

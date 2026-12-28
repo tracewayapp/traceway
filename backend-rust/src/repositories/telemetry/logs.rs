@@ -9,7 +9,7 @@ use super::{
     charts::{Chart, Measure},
     fields,
     log_level::LEVEL_SQL,
-    store::logs::contains,
+    store::logs::{contains, ordered},
     suggestions::Source,
 };
 use crate::{
@@ -151,17 +151,10 @@ pub fn list(
     } else {
         "DESC"
     };
+    let (sql, args) = ordered(&sql, args, &format!("{order} {direction},id"), page);
     let records = db
-        .prepare_cached(&format!(
-            "SELECT * FROM log_records WHERE {sql} ORDER BY {order} {direction},id LIMIT ? OFFSET ?"
-        ))?
-        .query_map(
-            params_from_iter(
-                args.into_iter()
-                    .chain([page.size().to_string(), page.offset().to_string()]),
-            ),
-            read,
-        )?
+        .prepare_cached(&sql)?
+        .query_map(params_from_iter(args), read)?
         .collect::<telemetry::Result<_>>()?;
     Ok(records)
 }
@@ -203,7 +196,7 @@ pub fn histogram(
         })
         .collect();
     let slot = telemetry::bucket_of("timestamp", step);
-    let mut statement = db.prepare(&format!(
+    let mut statement = db.prepare_cached(&format!(
         "SELECT {slot} AS slot,{LEVEL_SQL} AS level,count(*) FROM log_records WHERE {sql} GROUP BY slot,level"
     ))?;
     let mut rows = statement.query(params_from_iter(args))?;
@@ -233,7 +226,7 @@ pub fn count_by_project(
 ) -> Result<BTreeMap<String, i64>> {
     let Records { sql, args } = records;
     let counts = db
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT project_id,count(*) FROM log_records WHERE {sql} GROUP BY project_id"
         ))?
         .query_map(params_from_iter(args), |row| Ok((row.get(0)?, row.get(1)?)))?

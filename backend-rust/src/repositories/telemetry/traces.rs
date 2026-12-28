@@ -125,7 +125,7 @@ fn ids(
     );
     let mut total = 0;
     let ids: Vec<String> = db
-        .prepare(&query)?
+        .prepare_cached(&query)?
         .query_map(params_from_iter(&args), |row| {
             total = row.get(1)?;
             row.get(0)
@@ -136,7 +136,7 @@ fn ids(
             "SELECT count(*) FROM (SELECT trace_id FROM spans_v2 WHERE {sql} AND trace_id<>'' GROUP BY trace_id HAVING {having}) traces{SETTINGS}"
         );
         total = db
-            .prepare(&count_sql)?
+            .prepare_cached(&count_sql)?
             .query_row(params_from_iter(&args), |row| row.get(0))?;
     }
     Ok((ids, total))

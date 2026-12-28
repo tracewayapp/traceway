@@ -112,6 +112,22 @@ pub fn quantile(column: &str, q: f64) -> String {
     }
 }
 
+/// `quantile` for several of them, which the store then sorts the values for only once.
+pub fn quantiles_of<const N: usize>(column: &str, qs: [f64; N]) -> [String; N] {
+    let list = qs.map(|q| q.to_string()).join(",");
+    let mut place = 0;
+    qs.map(|q| {
+        place += 1;
+        if cfg!(feature = "pgch") {
+            format!("quantiles({list})({column})[{place}]")
+        } else if cfg!(feature = "duckdb") {
+            format!("quantile_cont({column},[{list}])[{place}]")
+        } else {
+            quantile(column, q)
+        }
+    })
+}
+
 /// A UUID or a time as the text every store writes for it.
 pub fn as_text(expression: &str) -> String {
     if cfg!(feature = "pgch") {

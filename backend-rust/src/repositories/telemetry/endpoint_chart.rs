@@ -93,7 +93,7 @@ impl Measure<'_> {
         );
         Ok(self
             .db
-            .prepare(&sql)?
+            .prepare_cached(&sql)?
             .query_map(params_from_iter(args.iter()), |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?

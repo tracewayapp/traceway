@@ -24,6 +24,9 @@ impl From<duckdb::Error> for Error {
     }
 }
 
+/// A statement that is kept prepared also keeps its last result, which should not have more rows.
+pub const KEPT_ROWS: usize = 10_000;
+
 /// Opens the telemetry of the main database at `path`.
 pub fn open_store(path: &str) -> anyhow::Result<Connection> {
     // The format every DuckDB from 1.5 reads: the Go server opens the same file.

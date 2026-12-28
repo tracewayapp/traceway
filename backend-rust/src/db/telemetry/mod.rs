@@ -62,11 +62,16 @@ pub fn collect<T, A: IntoIterator>(
 where
     A::Item: ToSql,
 {
-    let mut statement = db.prepare(sql)?;
+    let mut statement = db.prepare_cached(sql)?;
     let mut rows = statement.query(params_from_iter(args))?;
     let mut found = Vec::new();
     while let Some(row) = rows.next()? {
         found.push(read(row)?);
+    }
+    #[cfg(feature = "duckdb")]
+    if found.len() > duckdb::KEPT_ROWS {
+        drop(rows);
+        statement.discard();
     }
     Ok(found)
 }

@@ -71,6 +71,11 @@ fn timed<T>(sql: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
     result
 }
 
+/// DuckDB plans a statement when it is prepared, and again with the values of its parameters whenever it
+/// runs, to skip what they rule out. Both are the same work, most of a short read, so the first is done
+/// once.
+const PREPARED: usize = 64;
+
 pub struct Connection(duckdb::Connection);
 impl Deref for Connection {
     type Target = duckdb::Connection;
@@ -90,6 +95,7 @@ impl Reset for Connection {
 }
 impl From<duckdb::Connection> for Connection {
     fn from(c: duckdb::Connection) -> Self {
+        c.set_prepared_statement_cache_capacity(PREPARED);
         Self(c)
     }
 }
@@ -118,6 +124,12 @@ impl<'a> Deref for Statement<'a, CachedStatement<'a>> {
 impl<'a> DerefMut for Statement<'a, CachedStatement<'a>> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.inner
+    }
+}
+impl<'a> Statement<'a, CachedStatement<'a>> {
+    /// Forgets the statement and its result.
+    pub fn discard(self) {
+        self.inner.discard();
     }
 }
 pub struct Appender<'a> {
@@ -154,6 +166,7 @@ impl Connection {
         })
     }
 
+    /// For a statement with a short result, which is kept with it.
     pub fn prepare_cached(&self, sql: &str) -> Result<Statement<'_, CachedStatement<'_>>> {
         let timed = Timed::new(sql);
         let inner = self.0.prepare_cached(sql).inspect_err(failed)?;
@@ -165,7 +178,7 @@ impl Connection {
     }
 
     pub fn execute<P: Params>(&self, sql: &str, params: P) -> Result<usize> {
-        timed(sql, || self.0.execute(sql, params))
+        timed(sql, || self.0.prepare_cached(sql)?.execute(params))
     }
 
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
@@ -177,7 +190,7 @@ impl Connection {
         P: Params,
         F: FnOnce(&Row<'_>) -> Result<T>,
     {
-        timed(sql, || self.0.query_row(sql, params, f))
+        timed(sql, || self.0.prepare_cached(sql)?.query_row(params, f))
     }
 
     /// Its span is an INSERT that is open while rows are appended and flushed.
@@ -213,7 +226,7 @@ impl Connection {
     }
 
     pub fn try_clone(&self) -> Result<Self> {
-        self.0.try_clone().map(Self)
+        self.0.try_clone().map(Self::from)
     }
 }
 

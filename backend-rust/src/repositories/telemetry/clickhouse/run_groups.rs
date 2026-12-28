@@ -8,7 +8,7 @@ use crate::{
         run::Kind,
         run_group::{Group, Order, Sort},
     },
-    repositories::telemetry::{quantiles::percentile, run_groups::read, scope::Scope},
+    repositories::telemetry::{run_groups_query::grouped, scope::Scope},
 };
 
 /// The offsets of the endpoints that are expected to be slow.
@@ -37,6 +37,16 @@ fn column(order: Order, kind: Kind) -> &'static str {
     }
 }
 
+/// Every group of `scope`.
+pub fn read(
+    db: &telemetry::Connection,
+    kind: Kind,
+    scope: &Scope,
+    _: fn(&[i64], f64) -> f64,
+) -> Result<Vec<Group>> {
+    grouped(db, kind, scope, "", "")
+}
+
 /// One page of the groups of `scope`, and how many there are.
 pub fn page(
     db: &telemetry::Connection,
@@ -59,7 +69,7 @@ pub fn page(
         page.size(),
         page.offset()
     );
-    let rows = read(db, kind, scope, &impact, &tail, percentile)?;
+    let rows = grouped(db, kind, scope, &impact, &tail)?;
     let count = scope.count(db, &format!("uniq({})", kind.column()))?;
     Ok((rows, count))
 }

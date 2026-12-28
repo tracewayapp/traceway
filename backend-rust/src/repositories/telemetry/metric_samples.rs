@@ -77,7 +77,7 @@ pub fn samples(db: &telemetry::Connection, selection: &Selection) -> Result<Samp
 
 impl Points {
     pub fn read(&self, db: &telemetry::Connection, sql: &str) -> telemetry::Result<Samples> {
-        db.prepare(sql)?
+        db.prepare_cached(sql)?
             .query_map(params_from_iter(&self.values), |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?

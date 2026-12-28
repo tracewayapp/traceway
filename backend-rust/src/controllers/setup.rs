@@ -12,6 +12,7 @@ use axum::{
 use chrono::{TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::task::block_in_place;
 use uuid::Uuid;
 
 use crate::{
@@ -35,7 +36,6 @@ use crate::{
         setup_plans::{self, Decision},
         setup_tokens::{self, NewSetupToken},
     },
-    scope::blocking,
     services,
     services::{credentials, origin},
     time::{now, stamp},
@@ -260,17 +260,16 @@ struct Holder(Session);
 impl FromRequestParts<Arc<App>> for Holder {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
-        let token = bearer(&parts.headers).to_owned();
+        let token = bearer(&parts.headers);
         if !token.starts_with("tws_") {
             return Err(err(401, ""));
         }
-        let app = app.clone();
-        blocking(move || {
-            setup_tokens::session(&*app.read()?, &credentials::hash(&token), &now())?
+        // Extractors may run on a thread of `blocking`, which must not wait for another one.
+        block_in_place(|| {
+            setup_tokens::session(&*app.read()?, &credentials::hash(token), &now())?
                 .map(Self)
                 .ok_or_else(|| err(401, ""))
         })
-        .await?
     }
 }
 

@@ -12,19 +12,28 @@
 use std::{marker::PhantomData, sync::Arc, time::Duration};
 
 use axum::{
+    body::{Bytes, HttpBody},
     extract::{FromRequest, FromRequestParts, MatchedPath, RawPathParams, Request},
     handler::Handler,
     http::{header, request::Parts},
     response::{IntoResponse, Response},
 };
 
-use super::extract::{BodyLimit, ClientIp, Query, bearer};
+use tokio::runtime::Handle;
+
+use super::{
+    body::{self, Pace},
+    extract::{BodyLimit, ClientIp, Query, bearer},
+};
 use crate::scope::blocking;
 use crate::{
     app::App,
-    error::{Result, err},
+    error::{Error, Result, err},
     middleware::auth,
 };
+
+/// The most bytes of a body that is read before its sender is known.
+const SMALL: u64 = 64 << 10;
 
 /// What a credential other than a dashboard session may do with an endpoint: a personal access
 /// token, the CLI or an MCP client.
@@ -181,6 +190,7 @@ impl<H, Args, M> Endpoint<H, Args, M>
 where
     H: Blocking<Args>,
     Args: FromRequest<Arc<App>, M> + Send + 'static,
+    M: 'static,
 {
     async fn answer(self, request: Request, app: Arc<App>) -> Result<Response> {
         let (mut parts, body) = request.into_parts();
@@ -192,56 +202,86 @@ where
                 Duration::from_secs(60),
             )?;
         }
-        let admitted = match self.access {
-            Some(access) => Some(self.admit(access, &mut parts, &app).await?),
+        let asked = match self.access {
+            Some(access) => Some((access, Target::read(&mut parts, &app).await?)),
             None => None,
         };
         parts.extensions.insert(self.body_limit);
+        let size = body.size_hint().exact();
+        if size.is_some_and(|size| size <= SMALL.min(self.body_limit.0 as u64)) {
+            // Everything is there, so one thread does all of it: handing a request over costs as much as
+            // a quick answer.
+            let body = match size {
+                Some(0) => Ok(Bytes::new()),
+                _ => body::read(body, self.body_limit.0, Pace::DASHBOARD).await,
+            };
+            return blocking(move || {
+                let admitted = self.admit(asked, &mut parts, &app)?;
+                let args = body.map_err(IntoResponse::into_response).and_then(|body| {
+                    let request = Request::from_parts(parts, body.into());
+                    let args = Handle::current().block_on(Args::from_request(request, &app));
+                    args.map_err(IntoResponse::into_response)
+                });
+                Ok(self.call(args, admitted, &app))
+            })
+            .await?;
+        }
+        // Someone who is not admitted does not get to send much.
+        let (this, state) = (self.clone(), app.clone());
+        let (admitted, parts) = blocking(move || {
+            let admitted = this.admit(asked, &mut parts, &state)?;
+            Ok::<_, Error>((admitted, parts))
+        })
+        .await??;
         let args = Args::from_request(Request::from_parts(parts, body), &app)
             .await
-            .map_err(|rejection| refusal(rejection.into_response()));
-        // One piece of work, which goes on when the client hangs up: a change is never left unrecorded.
-        blocking(move || {
-            let response = args.map_or_else(|rejection| rejection, |args| self.handler.call(args));
-            if let Some((session, target)) = admitted.filter(|(session, _)| session.agent_write) {
-                let status = response.status().as_u16();
-                auth::record_agent_write(&app, &session, &target, status);
-            }
-            response
-        })
-        .await
+            .map_err(IntoResponse::into_response);
+        blocking(move || self.call(args, admitted, &app)).await
     }
 
     /// Admits the caller and leaves who it is, and the project it means, to the extractors.
-    async fn admit(
+    fn admit(
         &self,
-        access: Access,
+        asked: Option<(Access, Target)>,
         parts: &mut Parts,
-        app: &Arc<App>,
-    ) -> Result<(auth::Session, Target)> {
-        let token = bearer(&parts.headers).to_owned();
-        let target = Target::read(parts, app).await?;
-        let per_user = self.per_user;
-        let app = app.clone();
-        let (session, target) = blocking(move || {
-            let session = auth::admit(&app, &token, &target, access)?;
-            if let Some((requests, window)) = per_user {
-                let key = format!("{} {} {}", session.user.id, target.method, target.route);
-                if let Err(refused) = app.limits.check(key, requests, window) {
-                    if session.agent_write {
-                        auth::record_agent_write(&app, &session, &target, refused.status());
-                    }
-                    return Err(refused);
+        app: &App,
+    ) -> Result<Option<(auth::Session, Target)>> {
+        let Some((access, target)) = asked else {
+            return Ok(None);
+        };
+        let session = auth::admit(app, bearer(&parts.headers), &target, access)?;
+        if let Some((requests, window)) = self.per_user {
+            let key = format!("{} {} {}", session.user.id, target.method, target.route);
+            if let Err(refused) = app.limits.check(key, requests, window) {
+                if session.agent_write {
+                    auth::record_agent_write(app, &session, &target, refused.status());
                 }
+                return Err(refused);
             }
-            Ok((session, target))
-        })
-        .await??;
+        }
         parts.extensions.insert(session.user.clone());
         if let Some(project) = session.project.clone() {
             parts.extensions.insert(project);
         }
-        Ok((session, target))
+        Ok(Some((session, target)))
+    }
+
+    /// Answers, which goes on when the client hangs up: a change is never left unrecorded.
+    fn call(
+        self,
+        args: Result<Args, Response>,
+        admitted: Option<(auth::Session, Target)>,
+        app: &App,
+    ) -> Response {
+        let response = match args {
+            Ok(args) => self.handler.call(args),
+            Err(rejection) => refusal(rejection),
+        };
+        if let Some((session, target)) = admitted.filter(|(session, _)| session.agent_write) {
+            let status = response.status().as_u16();
+            auth::record_agent_write(app, &session, &target, status);
+        }
+        response
     }
 }
 

@@ -3,11 +3,13 @@ package com.tracewayapp.traceway.repositories.telemetry.embedded;
 import com.tracewayapp.traceway.config.SqliteStorage;
 import com.tracewayapp.traceway.models.telemetry.ChartStats;
 import com.tracewayapp.traceway.models.telemetry.Page;
+import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.repositories.telemetry.Percentiles;
 import com.tracewayapp.traceway.repositories.telemetry.Row;
 import com.tracewayapp.traceway.repositories.telemetry.SpanLookup;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
 import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -37,6 +39,32 @@ final class SqliteDialect extends EmbeddedDialect {
     @Override
     public String bucket(String timeColumn, long seconds) {
         return seconds <= 0 ? "0" : "(CAST(strftime('%s', " + timeColumn + ") AS INTEGER) / " + seconds + ") * " + seconds;
+    }
+
+    /**
+     * SQLite would read the time out of the text of every row and sort all of them to group them. The index has them in that order:
+     * it finds the first row of each bucket and those up to the next one, and no text but the bounds is a time.
+     */
+    @Override
+    public Sql perBucket(String aggregate, Sql rows, Sql filter, Window window, long seconds) {
+        if (seconds <= 0 || window.from().isBefore(Instant.EPOCH)) {
+            return super.perBucket(aggregate, rows, filter, window, seconds);
+        }
+        String next = startOf("bucket + " + seconds);
+        Sql first = Sql.of("SELECT " + bucket("min(recorded_at)", seconds) + " FROM ").add(rows);
+        return Sql.of("WITH RECURSIVE slices (bucket) AS (").add(first)
+                .add(" AND recorded_at >= ? AND recorded_at <= ?", window.from(), window.to())
+                .add(" UNION ALL SELECT (").add(first).add(" AND recorded_at >= " + next + " AND recorded_at <= ?", window.to())
+                .add(") FROM slices WHERE bucket IS NOT NULL) SELECT bucket, (SELECT " + aggregate + " FROM ").add(rows)
+                // The plus keeps the end of the range from being taken for the end of the slice in the index.
+                .add(" AND recorded_at >= max(?, " + startOf("bucket") + ") AND recorded_at < " + next + " AND +recorded_at <= ?",
+                        window.from(), window.to()).add(filter)
+                .add(") AS agg_value FROM slices WHERE bucket IS NOT NULL ORDER BY bucket ASC");
+    }
+
+    /** Unix seconds as the text a time is stored as. */
+    private static String startOf(String seconds) {
+        return "strftime('%Y-%m-%dT%H:%M:%S.000000000Z', " + seconds + ", 'unixepoch')";
     }
 
     @Override

@@ -1,13 +1,12 @@
 package com.tracewayapp.traceway.repositories.telemetry;
 
+import com.tracewayapp.traceway.db.Utf8Order;
 import com.tracewayapp.traceway.json.Json;
 import com.tracewayapp.traceway.models.telemetry.VisitorPaths;
 import com.tracewayapp.traceway.models.telemetry.search.AttributeFilter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -29,8 +28,6 @@ public final class VisitorPathReader {
     private static final int TEXT_LIMIT = 16 << 20;
     private static final int ROUTES_PER_STEP = 6;
     private static final int MAX_SUGGESTIONS = 100;
-    private static final Comparator<String> BYTE_ORDER = (a, b) -> Arrays.compareUnsigned(
-            a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
 
     private static final class Path {
         private final List<String> routes = new ArrayList<>();
@@ -133,7 +130,7 @@ public final class VisitorPathReader {
             }
         }
         List<String> values = new ArrayList<>(cohort.stream().map(path -> path.suggestions).flatMap(Collection::stream)
-                .filter(value -> !chosen.contains(value)).distinct().sorted(BYTE_ORDER).toList());
+                .filter(value -> !chosen.contains(value)).distinct().sorted(Utf8Order::compare).toList());
         if (key.isEmpty()) {
             for (String preferred : List.of("user.id", VisitorPathQuery.EVENT_NAME)) {
                 if (values.remove(preferred)) {
@@ -178,7 +175,7 @@ public final class VisitorPathReader {
     private static void addNodes(List<VisitorPaths.Node> nodes, int number, Step step) {
         List<Map.Entry<String, Integer>> ranked = step.routes.entrySet().stream()
                 .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
-                        .thenComparing(Map.Entry.comparingByKey(BYTE_ORDER))).toList();
+                        .thenComparing(Map.Entry.comparingByKey(Utf8Order::compare))).toList();
         for (Map.Entry<String, Integer> route : ranked.subList(0, Math.min(ranked.size(), ROUTES_PER_STEP))) {
             step.nodes.put(route.getKey(), nodes.size());
             nodes.add(new VisitorPaths.Node(number, "route", route.getKey(), route.getValue()));

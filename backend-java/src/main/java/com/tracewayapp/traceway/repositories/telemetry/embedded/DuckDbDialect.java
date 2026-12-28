@@ -7,6 +7,7 @@ import com.tracewayapp.traceway.repositories.telemetry.Row;
 import com.tracewayapp.traceway.repositories.telemetry.SpanLookup;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
 import com.tracewayapp.traceway.repositories.telemetry.SuggestionSource;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -173,23 +174,15 @@ final class DuckDbDialect extends EmbeddedDialect {
 
     @Override
     public <K> Map<K, double[]> percentiles(Sql rows, String keys, Sql.Mapper<K> key, double... quantiles) {
-        Sql query = Sql.of("SELECT " + (keys.isEmpty() ? "" : keys + ", "));
-        for (int i = 0; i < quantiles.length; i++) {
-            query.add((i == 0 ? "" : ", ") + "quantile_cont(duration, " + quantiles[i] + ") AS q" + i);
-        }
-        return sql.read(query.add(" FROM (").add(rows).add(") AS durations" + (keys.isEmpty() ? "" : " GROUP BY " + keys)),
-                result -> {
-            Row row = new Row(result);
-            Map<K, double[]> percentiles = new HashMap<>();
-            while (result.next()) {
-                double[] values = new double[quantiles.length];
-                for (int i = 0; i < values.length; i++) {
-                    values[i] = row.decimal("q" + i);
-                }
-                percentiles.put(key.map(row), values);
-            }
-            return percentiles;
-        });
+        return sql.read(Sql.of("SELECT " + (keys.isEmpty() ? "" : keys + ", ") + "quantile_cont(duration, " + Arrays.toString(quantiles)
+                + ") AS percentiles FROM (").add(rows).add(") AS durations" + (keys.isEmpty() ? "" : " GROUP BY " + keys)), result -> {
+                    Row row = new Row(result);
+                    Map<K, double[]> percentiles = new HashMap<>();
+                    while (result.next()) {
+                        percentiles.put(key.map(row), row.isNull("percentiles") ? new double[quantiles.length] : row.decimals("percentiles"));
+                    }
+                    return percentiles;
+                });
     }
 
     /** The one indexed column of spans_v2, so it covers project and trace together. */

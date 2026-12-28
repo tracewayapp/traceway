@@ -15,6 +15,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
@@ -24,6 +25,8 @@ import org.springframework.stereotype.Repository;
 public class EmbeddedMetricReads implements MetricReads {
     /** How far before the range a rate looks for the sample its first increase is counted from. */
     private static final Duration RATE_LOOKBACK = Duration.ofMinutes(10);
+    /** What depends on the order of the samples and not only on their values. */
+    private static final Set<String> NEEDS_NEIGHBOURS = Set.of("rate", "last");
 
     private final EmbeddedSql embeddedSql;
     private final EmbeddedDialect dialect;
@@ -121,21 +124,20 @@ public class EmbeddedMetricReads implements MetricReads {
     @Override
     public Groups query(Query q) {
         boolean grouped = !q.groupBy().isEmpty();
-        Sql sql = Sql.of("SELECT " + bucket(q.intervalMinutes()) + ", ");
-        for (int i = 0; i < q.groupBy().size(); i++) {
-            sql.addIf(i > 0, " || ? || ", MetricGroups.SEPARATOR).add(tag, q.groupBy().get(i));
+        Sql filter = Sql.of("");
+        for (Map.Entry<String, String> tags : new TreeMap<>(q.tagFilters()).entrySet()) {
+            filter.add(" AND " + tag + " = ?", tags.getKey(), tags.getValue());
         }
-        sql.addIf(grouped, " AS group_key, ").add(aggregate(q)).add(" FROM ").add(rows(q));
-        for (Map.Entry<String, String> filter : new TreeMap<>(q.tagFilters()).entrySet()) {
-            sql.add(" AND " + tag + " = ?", filter.getKey(), filter.getValue());
-        }
-        sql.add(" GROUP BY bucket").add(grouped ? ", group_key ORDER BY group_key ASC, bucket ASC" : " ORDER BY bucket ASC");
-        // One group more than asked for, so that a cut is noticed.
-        sql.addIf(grouped && q.maxGroups() > 0, " LIMIT ?", (q.maxGroups() + 1) * MAX_BUCKETS);
+        Sql sql = grouped || NEEDS_NEIGHBOURS.contains(q.aggregation()) ? groups(q, filter)
+                : dialect.perBucket(aggregate(q.aggregation()), Sql.of("metric_points WHERE project_id = ? AND name = ?",
+                        q.window().projectId(), q.name()), filter, q.window(), q.intervalMinutes() * 60L);
         return embeddedSql.read(sql, rows -> {
             Row row = new Row(rows);
             Map<String, List<TimePoint>> groups = new TreeMap<>();
             while (rows.next()) {
+                if (row.isNull("agg_value")) {
+                    continue;
+                }
                 String key = grouped ? groupKey(row.textOrNull("group_key")) : MetricGroups.ALL;
                 List<TimePoint> points = groups.get(key);
                 if (points == null) {
@@ -155,15 +157,31 @@ public class EmbeddedMetricReads implements MetricReads {
         return stored == null ? MetricGroups.ALL : stored.isEmpty() ? MetricGroups.EMPTY : stored;
     }
 
-    private Sql aggregate(Query q) {
-        return switch (q.aggregation()) {
-            case "rate" -> Sql.of("sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) / ? AS agg_value", q.intervalMinutes() * 60.0);
-            case "min" -> Sql.of("min(value) AS agg_value");
-            case "max" -> Sql.of("max(value) AS agg_value");
-            case "sum" -> Sql.of("sum(value) AS agg_value");
-            case "count" -> Sql.of("CAST(COUNT(*) AS DOUBLE) AS agg_value");
-            case "last" -> Sql.of(dialect.latest("value", "recorded_at", "agg_value"));
-            default -> Sql.of("avg(value) AS agg_value");
+    private Sql groups(Query q, Sql filter) {
+        boolean grouped = !q.groupBy().isEmpty();
+        Sql sql = Sql.of("SELECT " + bucket(q.intervalMinutes()) + ", ");
+        for (int i = 0; i < q.groupBy().size(); i++) {
+            sql.addIf(i > 0, " || ? || ", MetricGroups.SEPARATOR).add(tag, q.groupBy().get(i));
+        }
+        sql.addIf(grouped, " AS group_key, ");
+        switch (q.aggregation()) {
+            case "rate" -> sql.add("sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) / ? AS agg_value", q.intervalMinutes() * 60.0);
+            case "last" -> sql.add(dialect.latest("value", "recorded_at", "agg_value"));
+            default -> sql.add(aggregate(q.aggregation()) + " AS agg_value");
+        }
+        sql.add(" FROM ").add(rows(q)).add(filter).add(" GROUP BY bucket")
+                .add(grouped ? ", group_key ORDER BY group_key ASC, bucket ASC" : " ORDER BY bucket ASC");
+        // One group more than asked for, so that a cut is noticed.
+        return sql.addIf(grouped && q.maxGroups() > 0, " LIMIT ?", (q.maxGroups() + 1) * MAX_BUCKETS);
+    }
+
+    private static String aggregate(String aggregation) {
+        return switch (aggregation) {
+            case "min" -> "min(value)";
+            case "max" -> "max(value)";
+            case "sum" -> "sum(value)";
+            case "count" -> "CAST(NULLIF(COUNT(*), 0) AS DOUBLE)";
+            default -> "avg(value)";
         };
     }
 

@@ -138,11 +138,15 @@ public class ClickHouseLogReads implements LogReads {
         if (total == 0) {
             return new Page<>(List.of(), 0);
         }
-        String direction = order.direction().equalsIgnoreCase("asc") ? "ASC" : "DESC";
+        String sorted = " ORDER BY " + order.column(SORTABLE, "timestamp")
+                + (order.direction().equalsIgnoreCase("asc") ? " ASC" : " DESC") + ", id";
+        // ClickHouse would read the bodies and attributes of every match to keep one page of them.
+        Sql onPage = Sql.of("SELECT timestamp, id FROM log_records WHERE ").add(where)
+                .add(sorted + " LIMIT ? OFFSET ?", page.size(), page.offset());
         try (TracedSpan _ = Monitoring.startSpan("logs.fetch")) {
-            return new Page<>(clickHouseSql.list(Sql.of("SELECT " + COLUMNS + " FROM log_records WHERE ").add(where)
-                    .add(" ORDER BY " + order.column(SORTABLE, "timestamp") + " " + direction + ", id LIMIT ? OFFSET ?", page.size(),
-                            page.offset()), row -> ListedLog.of(record(row))), total);
+            return new Page<>(clickHouseSql.list(Sql.of("SELECT " + COLUMNS + " FROM log_records PREWHERE (timestamp, id) IN (")
+                    .add(onPage).add(") WHERE ").add(where).add(sorted + " LIMIT ?", page.size()),
+                    row -> ListedLog.of(record(row))), total);
         }
     }
 

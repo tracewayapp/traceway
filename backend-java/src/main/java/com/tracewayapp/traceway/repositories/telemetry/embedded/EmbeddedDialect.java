@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.repositories.telemetry.embedded;
 
 import com.tracewayapp.traceway.models.telemetry.ChartStats;
 import com.tracewayapp.traceway.models.telemetry.Page;
+import com.tracewayapp.traceway.models.telemetry.search.Window;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.monitoring.TracedSpan;
 import com.tracewayapp.traceway.repositories.telemetry.ChartBinning;
@@ -29,6 +30,19 @@ public abstract sealed class EmbeddedDialect implements SuggestionSql permits Sq
 
     /** The start of the slice of {@code seconds} a time falls in, in Unix seconds and counted from the epoch. */
     public abstract String bucket(String timeColumn, long seconds);
+
+    /**
+     * One value for each bucket of {@code recorded_at} that has rows, as {@code (bucket, agg_value)} in the order of time.
+     *
+     * @param aggregate over the rows of a bucket, NULL when it has none
+     * @param rows      a table and the conditions its rows are found by; it has an index on them that goes on with {@code recorded_at}
+     * @param filter    further conditions that start with AND, or nothing
+     */
+    public Sql perBucket(String aggregate, Sql rows, Sql filter, Window window, long seconds) {
+        return Sql.of("SELECT " + bucket("recorded_at", seconds) + " AS bucket, " + aggregate + " AS agg_value FROM ").add(rows)
+                .add(" AND recorded_at >= ? AND recorded_at <= ?", window.from(), window.to()).add(filter)
+                .add(" GROUP BY bucket ORDER BY bucket ASC");
+    }
 
     /** The function that reads the text at a path of a JSON column. */
     public abstract String jsonText();

@@ -5,7 +5,6 @@ import com.tracewayapp.traceway.models.telemetry.Endpoint;
 import com.tracewayapp.traceway.models.telemetry.EndpointChart;
 import com.tracewayapp.traceway.models.telemetry.EndpointStats;
 import com.tracewayapp.traceway.models.telemetry.EndpointSummary;
-import com.tracewayapp.traceway.models.telemetry.Impact;
 import com.tracewayapp.traceway.models.telemetry.Page;
 import com.tracewayapp.traceway.models.telemetry.SlowThreshold;
 import com.tracewayapp.traceway.models.telemetry.TimePoint;
@@ -28,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -39,54 +39,14 @@ public class EmbeddedEndpointReads implements EndpointReads {
     private static final String OTHER = "Other";
     private static final int CHARTED_ENDPOINTS = 5;
 
-    /** Requests are satisfied within 750 ms and tolerated within 1.5 s, both moved by the endpoint's slow threshold. */
-    private static final String GROUPS = """
-            SELECT e.endpoint, COUNT(*) AS total, AVG(e.duration) AS avg_duration, MAX(e.recorded_at) AS last_seen,
-                COALESCE(s.offset_ms, 0) AS offset_ms,
-                SUM(CASE WHEN e.status_code >= 500 THEN 1 ELSE 0 END) AS server_errors,
-                SUM(CASE WHEN e.status_code >= 400 AND e.status_code < 500 THEN 1 ELSE 0 END) AS client_errors,
-                SUM(CASE WHEN e.duration <= (750000000 + COALESCE(s.offset_ms, 0) * 1000000) AND e.status_code < 500
-                    THEN 1 ELSE 0 END) AS satisfied,
-                SUM(CASE WHEN e.duration > (750000000 + COALESCE(s.offset_ms, 0) * 1000000)
-                    AND e.duration <= (1500000000 + COALESCE(s.offset_ms, 0) * 1000000) AND e.status_code < 500
-                    THEN 1 ELSE 0 END) AS tolerating,
-                SUM(CASE WHEN e.duration > (1500000000 + COALESCE(s.offset_ms, 0) * 1000000) OR e.status_code >= 500
-                    THEN 1 ELSE 0 END) AS bad,
-                MAX(e.is_stream) AS is_stream, MAX(e.is_root) AS has_root,
-                MAX(CASE WHEN e.is_root = 0 THEN 1 ELSE 0 END) AS has_non_root
-            FROM endpoints_v2 e
-            LEFT JOIN slow_endpoints s ON e.endpoint = s.endpoint AND e.project_id = s.project_id
-            WHERE e.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?""";
-
     private final EmbeddedSql embeddedSql;
     private final EmbeddedDialect dialect;
+    private final EndpointGroups groups;
 
-    public EmbeddedEndpointReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect) {
+    EmbeddedEndpointReads(EmbeddedSql embeddedSql, EmbeddedDialect dialect, EndpointGroups groups) {
         this.embeddedSql = embeddedSql;
         this.dialect = dialect;
-    }
-
-    private record Group(String endpoint, long total, double avgDuration, Instant lastSeen, long offsetMs, long serverErrors,
-                         long clientErrors, long satisfied, long tolerating, long bad, boolean isStream, boolean hasRoot,
-                         boolean hasNonRoot) {
-        static Group of(Row row) throws SQLException {
-            return new Group(row.text("endpoint"), row.number("total"), row.decimal("avg_duration"), row.time("last_seen"),
-                    row.number("offset_ms"), row.number("server_errors"), row.number("client_errors"), row.number("satisfied"),
-                    row.number("tolerating"), row.number("bad"), row.flag("is_stream"), row.flag("has_root"),
-                    row.flag("has_non_root"));
-        }
-
-        EndpointStats stats(double[] percentiles) {
-            if (isStream) {
-                return new EndpointStats(endpoint, total, 0, 0, 0, 0, lastSeen,
-                        Impact.streamScore(endpoint, total, serverErrors, clientErrors),
-                        Impact.streamReason(endpoint, total, serverErrors, clientErrors), true, hasRoot, hasNonRoot);
-            }
-            double p99 = percentiles[2];
-            Impact.Input input = new Impact.Input(endpoint, total, satisfied, tolerating, bad, clientErrors, p99, offsetMs);
-            return new EndpointStats(endpoint, total, (long) percentiles[0], (long) percentiles[1],
-                    (long) p99, (long) avgDuration, lastSeen, Impact.score(input), Impact.reason(input), false, hasRoot, hasNonRoot);
-        }
+        this.groups = groups;
     }
 
     /** Whether a request streamed and was a root span is only read where the API shows it. */
@@ -147,24 +107,13 @@ public class EmbeddedEndpointReads implements EndpointReads {
         return where;
     }
 
-    private List<EndpointStats> stats(Window window, Sql grouped, NameFilter filter) {
-        List<Group> groups = embeddedSql.list(Sql.of(GROUPS, window.projectId(), window.from(), window.to()).add(grouped)
-                .add(" GROUP BY e.endpoint, s.offset_ms"), Group::of);
-        if (groups.isEmpty()) {
-            return new ArrayList<>();
-        }
-        Map<String, double[]> percentiles = dialect.percentilesByName(select("endpoint AS name, duration", Sql.within(window))
-                .add(" AND is_stream = 0").add(Conditions.name(filter, "", "endpoint")), 0.5, 0.95, 0.99);
-        List<EndpointStats> stats = new ArrayList<>(groups.size());
-        for (Group group : groups) {
-            stats.add(group.stats(percentiles.getOrDefault(group.endpoint(), new double[3])));
-        }
-        return stats;
+    private List<EndpointStats> stats(Window window, NameFilter filter, boolean streams) {
+        return groups.read(window, filter, streams).stream().map(EndpointGroup::stats).collect(Collectors.toCollection(ArrayList::new));
     }
 
     @Override
     public Page<EndpointStats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
-        List<EndpointStats> stats = stats(window, Conditions.name(filter, "e.", "endpoint"), filter);
+        List<EndpointStats> stats = stats(window, filter, true);
         long total = stats.size();
         Comparator<EndpointStats> comparator = switch (order.by()) {
             case "count" -> Comparator.comparingLong(EndpointStats::count);
@@ -182,7 +131,7 @@ public class EmbeddedEndpointReads implements EndpointReads {
 
     @Override
     public List<EndpointStats> worst(Window window, int limit) {
-        List<EndpointStats> stats = stats(window, Sql.of(" AND e.is_stream = 0"), NameFilter.NONE);
+        List<EndpointStats> stats = stats(window, NameFilter.NONE, false);
         UnstableSort.sort(stats, (a, b) -> a.impact() > b.impact());
         // The dashboard's list does not say which spans are roots.
         return stats.stream().limit(limit)

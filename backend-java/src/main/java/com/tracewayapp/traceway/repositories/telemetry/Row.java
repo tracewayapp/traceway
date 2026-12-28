@@ -41,6 +41,12 @@ public record Row(ResultSet columns) implements StoredRow {
         return columns.wasNull() ? 0 : value;
     }
 
+    /** A list of numbers, which only DuckDB has. */
+    public double[] decimals(String column) throws SQLException {
+        return Arrays.stream((Object[]) columns.getArray(column).getArray()).mapToDouble(value -> ((Number) value).doubleValue())
+                .toArray();
+    }
+
     public boolean flag(String column) throws SQLException {
         return columns.getObject(column) instanceof Boolean flag ? flag : columns.getLong(column) != 0;
     }

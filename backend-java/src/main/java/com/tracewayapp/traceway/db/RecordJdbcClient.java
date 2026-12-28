@@ -31,22 +31,24 @@ final class RecordJdbcClient implements JdbcClient {
 
     @Override
     public StatementSpec sql(String sql) {
-        return new Statement(client.sql(sql));
+        return new Statement(sql, client.sql(sql));
     }
 
     @SuppressWarnings("unchecked")
-    private <T> RowMapper<T> rowMapper(Class<T> type) {
+    private <T> RowMapper<T> rowMapper(String sql, Class<T> type) {
         if (type.isRecord()) {
-            return (RowMapper<T>) records.computeIfAbsent(type, it -> new RecordMapper<>(it, values)).forQuery();
+            return (RowMapper<T>) records.computeIfAbsent(type, it -> new RecordMapper<>(it, values)).forQuery(sql);
         }
         ColumnValues.Reader column = values.reader(type);
         return (row, _) -> (T) column.read(row, 1);
     }
 
     private final class Statement implements StatementSpec {
+        private final String sql;
         private final StatementSpec statement;
 
-        Statement(StatementSpec statement) {
+        Statement(String sql, StatementSpec statement) {
+            this.sql = sql;
             this.statement = statement;
         }
 
@@ -136,7 +138,7 @@ final class RecordJdbcClient implements JdbcClient {
 
         @Override
         public <T> MappedQuerySpec<T> query(Class<T> type) {
-            return new Results<>(statement.query(rowMapper(type)));
+            return new Results<>(statement.query(rowMapper(sql, type)));
         }
 
         @Override

@@ -19,14 +19,17 @@ import org.springframework.jdbc.core.RowMapper;
 
 /**
  * Maps rows to a record through its canonical constructor: {@code createdAt} reads the column {@code created_at}. Which
- * column goes where is worked out once for each list of columns a query returns; Spring's SimplePropertyRowMapper looks it
- * up again for every row, which costs more than reading the rows.
+ * column goes where is worked out once for each query; Spring's SimplePropertyRowMapper looks it up again for every row, which
+ * costs more than reading the rows.
  */
 final class RecordMapper<T> {
+    /** Queries with values in their text would add up. */
+    private static final int MAX_PLANS = 1000;
+
     private final Class<T> type;
     private final MethodHandle constructor;
     private final ColumnValues values;
-    private final Map<List<String>, Plan> plans = new ConcurrentHashMap<>();
+    private final Map<String, Plan> plans = new ConcurrentHashMap<>();
 
     RecordMapper(Class<T> type, ColumnValues values) {
         this.type = type;
@@ -47,15 +50,15 @@ final class RecordMapper<T> {
     /** The column of each component, 0 for one that the query leaves out, and how it is read. */
     private record Plan(int[] columns, ColumnValues.Reader[] readers) {}
 
-    /** A mapper for the rows of one query. */
-    RowMapper<T> forQuery() {
+    /** A mapper for the rows of one run of a query. */
+    RowMapper<T> forQuery(String sql) {
         return new RowMapper<>() {
             private Plan plan;
 
             @Override
             public T mapRow(ResultSet row, int number) throws SQLException {
                 if (plan == null) {
-                    plan = plan(row.getMetaData());
+                    plan = plan(sql, row);
                 }
                 return map(row, plan);
             }
@@ -70,12 +73,21 @@ final class RecordMapper<T> {
         return construct(components);
     }
 
-    private Plan plan(ResultSetMetaData columns) throws SQLException {
+    private Plan plan(String sql, ResultSet row) throws SQLException {
+        Plan known = plans.get(sql);
+        if (known != null) {
+            return known;
+        }
+        ResultSetMetaData columns = row.getMetaData();
         List<String> labels = new ArrayList<>(columns.getColumnCount());
         for (int i = 1; i <= columns.getColumnCount(); i++) {
             labels.add(columns.getColumnLabel(i));
         }
-        return plans.computeIfAbsent(labels, this::plan);
+        Plan plan = plan(labels);
+        if (plans.size() < MAX_PLANS) {
+            plans.put(sql, plan);
+        }
+        return plan;
     }
 
     private Plan plan(List<String> labels) {

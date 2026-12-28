@@ -1,10 +1,17 @@
 package com.tracewayapp.traceway.util;
 
 import java.nio.ByteBuffer;
+import java.security.SecureRandom;
 import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.random.RandomGenerator;
+import java.util.random.RandomGeneratorFactory;
 
 /** github.com/google/uuid: {@code Parse} and {@code String}. */
 public final class Uuids {
+    private static final SecureRandom SECURE = new SecureRandom();
+    private static final RandomGeneratorFactory<RandomGenerator> FAST = RandomGeneratorFactory.of("L128X128MixRandom");
+
     private Uuids() {}
 
     public static final UUID NIL = new UUID(0, 0);
@@ -55,6 +62,17 @@ public final class Uuids {
     /** A random (version 4) UUID, as uuid.New(). */
     public static UUID random() {
         return UUID.randomUUID();
+    }
+
+    /**
+     * Random UUIDs for the rows of one upload, a tenth of the work of {@link #random()} for each. Only the start is drawn from
+     * the secure generator, so one id gives away the others: not for an id that has to stay secret.
+     */
+    public static Supplier<UUID> forRows() {
+        byte[] seed = new byte[32];
+        SECURE.nextBytes(seed);
+        RandomGenerator random = FAST.create(seed);
+        return () -> new UUID(random.nextLong() & ~0xf000L | 0x4000, random.nextLong() >>> 2 | Long.MIN_VALUE);
     }
 
     /** {@code uuid.NewV7()}: sorts by the time it was made, in milliseconds. */

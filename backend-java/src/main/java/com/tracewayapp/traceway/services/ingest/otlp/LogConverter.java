@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Stores every record and additionally turns the events browser and mobile SDKs emit into the rows the dashboard reads:
@@ -45,6 +46,7 @@ final class LogConverter {
     private final String clientIp;
     private final boolean clientSide;
     private final Instant ingestedAt = Instant.now();
+    private final Supplier<UUID> ids = Uuids.forRows();
 
     private final List<LogRecord> records = new ArrayList<>();
     private final List<ExceptionStackTrace> exceptions = new ArrayList<>();
@@ -139,7 +141,7 @@ final class LogConverter {
     private LogRecord record(Batch batch, LogRecordOrBuilder sent, Map<String, String> attributes) {
         int severity = sent.getSeverityNumberValue() & 0xff;
         String severityText = sent.getSeverityText().toUpperCase(Locale.ROOT);
-        return new LogRecord(Uuids.random(), project.id(), SpanTimes.toInstant(timeOf(sent)), hexId(sent.getTraceId(), 16),
+        return new LogRecord(ids.get(), project.id(), SpanTimes.toInstant(timeOf(sent)), hexId(sent.getTraceId(), 16),
                 hexId(sent.getSpanId(), 8), sent.getFlags() & 0xff,
                 severityText.isEmpty() ? severityName(severity) : severityText, severity, batch.source().serviceName(),
                 Attributes.text(sent.getBody()), batch.resourceSchemaUrl(), batch.resource(), batch.scope().getSchemaUrl(),

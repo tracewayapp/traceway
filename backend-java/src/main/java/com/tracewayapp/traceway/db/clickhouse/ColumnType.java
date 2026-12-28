@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
+import com.tracewayapp.traceway.db.Utf8Order;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
@@ -221,14 +222,17 @@ public abstract class ColumnType {
             if (values.length == 0) {
                 return;
             }
-            Map<ByteBuffer, Integer> places = new HashMap<>();
+            Map<Object, Integer> places = new HashMap<>();
             NativeOutput texts = new NativeOutput();
             int[] place = new int[values.length];
             for (int i = 0; i < values.length; i++) {
-                byte[] text = utf8(values[i]);
-                Integer known = places.putIfAbsent(ByteBuffer.wrap(text), places.size());
+                if (i > 0 && values[i] == values[i - 1]) {
+                    place[i] = place[i - 1];
+                    continue;
+                }
+                Integer known = places.putIfAbsent(key(values[i]), places.size());
                 if (known == null) {
-                    texts.text(text);
+                    texts.text(utf8(values[i]));
                 }
                 place[i] = known == null ? places.size() - 1 : known;
             }
@@ -240,6 +244,15 @@ public abstract class ColumnType {
             for (int each : place) {
                 out.littleEndian(each, 1 << width);
             }
+        }
+
+        /** Equal for equal texts, without encoding each of them. */
+        private static Object key(Object value) {
+            return switch (value) {
+                case null -> "";
+                case byte[] bytes -> ByteBuffer.wrap(bytes);
+                default -> value.toString();
+            };
         }
     }
 
@@ -545,13 +558,6 @@ public abstract class ColumnType {
      * were written, so where a map is part of a sorting key or a GROUP BY, the same entries in another order are another row.
      */
     private static final class Entries extends ColumnType {
-        private record Entry(byte[] key, byte[] value) {
-            static List<Entry> sorted(Map<?, ?> map) {
-                return map.entrySet().stream().map(entry -> new Entry(utf8(entry.getKey()), utf8(entry.getValue())))
-                        .sorted((a, b) -> Arrays.compareUnsigned(a.key(), b.key())).toList();
-            }
-        }
-
         private final ColumnType keys;
         private final ColumnType values;
 
@@ -578,24 +584,32 @@ public abstract class ColumnType {
             values.writePrefix(out);
         }
 
-        /** The rows of a resource share one map of its attributes, which is sorted and encoded only once. */
+        /** The rows of a resource share one map of its attributes, and most records of a program have the same keys. */
         @Override
         void write(NativeOutput out, Object[] maps) {
-            List<Entry> entries = new ArrayList<>();
-            int[] sizes = new int[maps.length];
-            Object last = null;
-            List<Entry> sorted = List.of();
+            int[] sizes = Arrays.stream(maps).mapToInt(map -> map == null ? 0 : ((Map<?, ?>) map).size()).toArray();
+            Object[] allKeys = new Object[Arrays.stream(sizes).sum()];
+            Object[] allValues = new Object[allKeys.length];
+            Map<?, ?> last = Map.of();
+            Object[] sorted = {};
+            Object[] texts = {};
+            int end = 0;
             for (int i = 0; i < maps.length; i++) {
-                if (maps[i] != last) {
-                    last = maps[i];
-                    sorted = last == null ? List.of() : Entry.sorted((Map<?, ?>) last);
+                Map<?, ?> map = maps[i] == null ? Map.of() : (Map<?, ?>) maps[i];
+                if (map != last) {
+                    last = map;
+                    if (map.size() != sorted.length || !map.keySet().containsAll(Arrays.asList(sorted))) {
+                        sorted = map.keySet().stream().map(String.class::cast).sorted(Utf8Order::compare).toArray();
+                    }
+                    texts = Arrays.stream(sorted).map(map::get).toArray();
                 }
-                entries.addAll(sorted);
-                sizes[i] = sorted.size();
+                System.arraycopy(sorted, 0, allKeys, end, sizes[i]);
+                System.arraycopy(texts, 0, allValues, end, sizes[i]);
+                end += sizes[i];
             }
             writeEnds(out, Arrays.stream(sizes));
-            keys.write(out, entries.stream().map(Entry::key).toArray());
-            values.write(out, entries.stream().map(Entry::value).toArray());
+            keys.write(out, allKeys);
+            values.write(out, allValues);
         }
     }
 }

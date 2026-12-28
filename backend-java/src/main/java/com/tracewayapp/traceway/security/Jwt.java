@@ -135,8 +135,7 @@ public class Jwt {
             return null;
         }
         try {
-            JsonNode header = Json.MAPPER.readTree(b64d(parts[0]));
-            String alg = header.path("alg").asString("");
+            String alg = parts[0].equals(HEADER) ? "HS256" : Json.MAPPER.readTree(b64d(parts[0])).path("alg").asString("");
             String mac = switch (alg) {
                 case "HS256" -> "HmacSHA256";
                 case "HS384" -> "HmacSHA384";

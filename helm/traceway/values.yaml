@@ -123,8 +123,8 @@ sqlite:
   path: "/data/traceway.db"
   retentionDays: "30"
   # Telemetry page cache in MB, per connection. The caches can take up to 8x
-  # this value, so with a memory limit set it to the limit in MB divided by 32
-  # (32 for 1Gi). Empty keeps the backend default of 512.
+  # this value. Empty derives it from resources.limits.memory, or from the node's
+  # memory without a limit: the memory in MB divided by 32, at most 64.
   cacheSizeMB: ""
 
 # DuckDB configuration — only used when variant=duckdb. The main SQLite DB lives
@@ -132,9 +132,10 @@ sqlite:
 duckdb:
   path: "/data/traceway.db"
   retentionDays: "30"
-  # Memory budget for the telemetry engine, e.g. "2GB". Empty lets DuckDB take
-  # about 80% of the node's RAM, so with a memory limit set it to roughly half
-  # the limit.
+  # Memory budget for the telemetry engine, e.g. "2GB". Empty takes half of
+  # resources.limits.memory, or half of the node's memory without a limit, so set
+  # a limit on a shared node. The default grows up to 80% when the stored spans
+  # need it (70 MB per million at most); a value set here is never raised.
   memoryLimit: ""
   # Caps the engine's threads, e.g. "4". Empty uses every core of the node.
   threads: ""

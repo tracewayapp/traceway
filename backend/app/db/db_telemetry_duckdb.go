@@ -13,6 +13,7 @@ import (
 	"github.com/duckdb/duckdb-go/v2"
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db/dbtrace"
+	"github.com/tracewayapp/traceway/backend/v2/app/memlimit"
 )
 
 // DuckDBConnector is retained so repositories can open a dedicated driver.Conn
@@ -22,6 +23,36 @@ var DuckDBConnector *duckdb.Connector
 var duckDBPath string
 
 const duckDBMaxReadConns = 4
+
+// What the index of spans_v2 needs for each span: up to 70 bytes with one span per
+// trace, plus room for the write that changes it.
+const duckDBSpanIndexBytes = 90
+
+// duckDBMemoryLimit returns the limit to set, empty for DuckDB's own, and a
+// description for the startup log.
+//
+// The default is half of the memory. DuckDB takes 80%, which leaves too little for
+// what it allocates outside the limit: about 1 GB for each query that computes
+// percentiles over 20 million rows. The limit also has to hold the index of
+// spans_v2. DuckDB cannot evict what a write changed in it, and when a retention
+// delete runs out of memory it aborts the process, on every start. So a file with
+// more spans than half can hold gets more, up to DuckDB's 80%.
+func duckDBMemoryLimit(memory memlimit.Memory, spans int64) (limit, description string) {
+	if set := strings.TrimSpace(config.Config.DuckDBMemoryLimit); set != "" {
+		return set, set + ", set by DUCKDB_MEMORY_LIMIT"
+	}
+	if memory.Bytes == 0 {
+		return "", "DuckDB's default"
+	}
+	half := max(memory.MB()/2, 1)
+	index := spans * duckDBSpanIndexBytes / (1024 * 1024)
+	if raised := min(index, memory.MB()*8/10); raised > half {
+		limit = fmt.Sprintf("%dMiB", raised)
+		return limit, fmt.Sprintf("%s, sized from %s and raised from %dMiB for the index of %d spans", limit, memory, half, spans)
+	}
+	limit = fmt.Sprintf("%dMiB", half)
+	return limit, limit + ", sized from " + memory.String()
+}
 
 func initTelemetryDB() error {
 	if config.Config.DBType != "sqlite" {
@@ -37,20 +68,28 @@ func initTelemetryDB() error {
 	if path == ":memory:" {
 		telemetryPath = ""
 	}
-	if err := openDuckDB(telemetryPath); err != nil {
+	limit, err := openDuckDB(telemetryPath)
+	if err != nil {
 		return err
 	}
-	config.Logf("DuckDB telemetry database opened at %s", telemetryPath)
+	place := "at " + telemetryPath
+	if telemetryPath == "" {
+		place = "in memory"
+	}
+	config.Logf("DuckDB telemetry database opened %s (memory limit: %s)", place, limit)
 
 	return nil
 }
 
-func openDuckDB(path string) error {
+// openDuckDB returns the description of the memory limit it set.
+func openDuckDB(path string) (string, error) {
 	q := url.Values{}
 	// Safe to drop: every telemetry read query has an explicit ORDER BY.
 	q.Set("preserve_insertion_order", "false")
-	if v := strings.TrimSpace(config.Config.DuckDBMemoryLimit); v != "" {
-		q.Set("memory_limit", v)
+	memory := memlimit.Detect()
+	limit, description := duckDBMemoryLimit(memory, 0)
+	if limit != "" {
+		q.Set("memory_limit", limit)
 	}
 	if v := strings.TrimSpace(config.Config.DuckDBThreads); v != "" {
 		q.Set("threads", v)
@@ -62,14 +101,27 @@ func openDuckDB(path string) error {
 
 	connector, err := duckdb.NewConnector(dsn, nil)
 	if err != nil {
-		return fmt.Errorf("failed to open duckdb at %s: %w", path, err)
+		return "", fmt.Errorf("failed to open duckdb at %s: %w", path, err)
 	}
 
 	d := sql.OpenDB(dbtrace.WrapConnector(connector, dbtrace.Options{System: "duckdb", Namespace: "telemetry"}))
 	d.SetMaxOpenConns(duckDBMaxReadConns)
 	d.SetMaxIdleConns(duckDBMaxReadConns)
 	if err := d.Ping(); err != nil {
-		return fmt.Errorf("failed to ping duckdb at %s: %w", path, err)
+		return "", fmt.Errorf("failed to ping duckdb at %s: %w", path, err)
+	}
+
+	// Opening does not load the index, not even to replay the WAL, so half is enough
+	// until the first write.
+	spans, err := duckDBStoredSpans(d)
+	if err != nil {
+		return "", fmt.Errorf("failed to count the spans in duckdb at %s: %w", path, err)
+	}
+	if raised, why := duckDBMemoryLimit(memory, spans); raised != limit {
+		if _, err := d.Exec("SET GLOBAL memory_limit = '" + raised + "'"); err != nil {
+			return "", fmt.Errorf("failed to raise the memory limit of duckdb at %s: %w", path, err)
+		}
+		description = why
 	}
 
 	DuckDBConnector = connector
@@ -77,7 +129,18 @@ func openDuckDB(path string) error {
 	telemetryIsDuckDB = true
 	duckDBPath = path
 	telemetryEngineStatsFn = duckDBEngineStats
-	return nil
+	return description, nil
+}
+
+// duckDBStoredSpans counts the rows, because DuckDB's own estimate keeps counting
+// the ones retention deleted. The table is missing before the first migration.
+func duckDBStoredSpans(d *sql.DB) (int64, error) {
+	var tables, spans int64
+	if err := d.QueryRow("SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = 'spans_v2'").Scan(&tables); err != nil || tables == 0 {
+		return 0, err
+	}
+	err := d.QueryRow("SELECT COUNT(*) FROM spans_v2").Scan(&spans)
+	return spans, err
 }
 
 func duckDBEngineStats(ctx context.Context) TelemetryEngineStats {

@@ -18,11 +18,12 @@ services:
       # TRUSTED_PROXIES: "172.18.0.0/16"
       # TRUSTED_PROXY_HEADER: "X-Real-IP"
 
-      # DuckDB sizes its memory budget from host RAM, not the container limit.
-      # On any memory-capped deployment set this to roughly half the
-      # container's RAM or the backend gets OOM-killed under ingest. Leave
-      # extra headroom here: each concurrent browser check runs a Chromium.
-      DUCKDB_MEMORY_LIMIT: "2GB"
+      # DuckDB takes up to half of the container's memory limit, or of the host's
+      # memory when there is no limit, and up to 80% when the stored spans need it
+      # (70 MB per million at most). A value set here is never raised, so do not
+      # set it too low. Each concurrent browser check runs a
+      # Chromium in what is left.
+      # DUCKDB_MEMORY_LIMIT: "4GB"
       # DUCKDB_THREADS: "4"
       # DUCKDB_CHECKPOINT_THRESHOLD: "256MB"
 

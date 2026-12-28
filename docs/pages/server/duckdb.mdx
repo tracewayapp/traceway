@@ -17,7 +17,7 @@ This is the single-container deployment we recommend. On the same box, DuckDB ke
 Two operational differences from the SQLite image:
 
 - **The image is Debian, not Alpine.** The DuckDB engine links glibc static libraries, so this build cannot run on musl-based images.
-- **Set `DUCKDB_MEMORY_LIMIT` on memory-capped hosts.** DuckDB sizes its memory budget to roughly 80% of what it thinks is host RAM, and inside a container it sees the host, not the container limit. An uncapped DuckDB in a capped container is the one configuration that reliably gets the backend OOM-killed under ingest.
+- **DuckDB takes up to half of the memory.** That is half of the container's memory limit, or of the host's memory when there is no limit, and more when the stored spans need it. See [Memory sizing](#memory-sizing).
 
 ## Quick Start
 
@@ -27,15 +27,15 @@ Pull the pre-built image and run it with a persistent data volume:
 docker pull ghcr.io/tracewayapp/traceway:duckdb
 
 docker run -d --name traceway \
+  --restart unless-stopped \
   -p 80:80 \
   -v "$(pwd)/traceway-data:/data" \
   -e JWT_SECRET="your-jwt-secret-min-32-characters-long" \
   -e APP_BASE_URL="https://traceway.example.com" \
-  -e DUCKDB_MEMORY_LIMIT="2GB" \
   ghcr.io/tracewayapp/traceway:duckdb
 ```
 
-Set `DUCKDB_MEMORY_LIMIT` to roughly half the memory you give the container. On an uncapped dedicated host you can omit it and let DuckDB tune itself.
+When other services share the host, give the container a memory limit, for example `--memory=4g`.
 
 After starting, open `http://localhost/register` to create your first account. To have that account, the organization and the projects created from a file instead, see [Pre-configure an Instance](/server/preconfigure).
 
@@ -62,9 +62,38 @@ On top of those, the DuckDB build has these knobs:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DUCKDB_RETENTION_DAYS` | `30` | Days to keep telemetry rows in the DuckDB store. Not a hard cutoff: a cleanup task runs once an hour and deletes rows older than the window, so expired rows can linger until the next run. Set to `0` to disable pruning. Falls back to `SQLITE_RETENTION_DAYS` when unset. |
-| `DUCKDB_MEMORY_LIMIT` | *(unset, DuckDB auto-tunes to ~80% of host RAM)* | Memory budget for the telemetry engine, e.g. `2GB`. Set it explicitly in any memory-capped container, to roughly half the container's RAM. |
+| `DUCKDB_MEMORY_LIMIT` | *(half of the memory)* | Memory budget for the telemetry engine, e.g. `2GB`. The default is half of the container's memory limit, or of the host's memory when there is no limit. It is raised, up to 80%, when the stored spans need more. See [Memory sizing](#memory-sizing) before you set it lower. |
 | `DUCKDB_THREADS` | *(unset, DuckDB uses all cores)* | Caps the engine's thread count, e.g. `4`. Useful on shared hosts. |
 | `DUCKDB_CHECKPOINT_THRESHOLD` | *(unset, DuckDB default 16MB)* | WAL size that triggers a checkpoint, e.g. `256MB`. Raise it under sustained ingest to reduce checkpoint stalls; the cost is a larger WAL on disk and a longer replay after a restart. |
+
+## Memory sizing
+
+The memory limit is a ceiling. DuckDB takes memory as queries and ingest need it, not at startup. The server logs the limit when it starts, and where it comes from:
+
+```
+DuckDB telemetry database opened at /data/traceway_telemetry.duckdb (memory limit: 2048MiB, sized from a cgroup memory limit of 4096 MB)
+```
+
+Leave the other half to the process. Some queries allocate outside the limit: percentiles over 20 million requests take about 1 GB on top of it, per query.
+
+The limit also has to hold the index of the stored spans, up to 70 MB per million, less when traces have many spans. When half of the memory may be too little for it, which starts at about 12 million spans in a 2 GB container, the server raises the limit at startup, up to 80% of the memory:
+
+```
+DuckDB telemetry database opened at /data/traceway_telemetry.duckdb (memory limit: 1638MiB, sized from a cgroup memory limit of 2048 MB and raised from 1024MiB for the index of 20000000 spans)
+```
+
+When a retention pass cannot fit the index, DuckDB aborts the server:
+
+```
+Out of Memory Error: could not allocate block of size 256.0 KiB (1023.8 MiB/1.0 GiB used)
+```
+
+- **With the default**, the index outgrew the limit while the server ran. The next start raises the limit, so run the container with a restart policy, as the compose files and the example above do. If it aborts again, give the container more memory.
+- **With `DUCKDB_MEMORY_LIMIT` set**, the server never raises it, and since a retention pass runs at every start, it does not come up again. Remove the setting, or raise it and the container's memory with it. 1 GB is too little for 20 million stored spans.
+
+### Upgrading from v2.2.1 or earlier
+
+The default was 80% of the memory, and the compose files and the example above set `2GB`. The new default is half, and a database with many spans keeps up to 80%. If you still set `DUCKDB_MEMORY_LIMIT` to `2GB` from the old example, remove it: the server never raises a value that you set. To keep the old default instead, set it as a size, for example `1600MB` for a 2 GB container. DuckDB does not accept a percentage.
 
 ## Persistence
 

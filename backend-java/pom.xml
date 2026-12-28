@@ -18,7 +18,7 @@
   <name>Traceway backend (Java)</name>
 
   <properties>
-    <java.version>25</java.version>
+    <java.version>27</java.version>
     <opentelemetry.version>1.69.1</opentelemetry.version>
     <start-class>com.tracewayapp.traceway.TracewayApplication</start-class>
   </properties>

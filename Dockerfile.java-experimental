@@ -23,7 +23,7 @@ ENV CLOUD_MODE=false
 RUN npm run build
 
 # ==============================================================================
-FROM maven:3.9-eclipse-temurin-25 AS backend-builder
+FROM maven:3.10-eclipse-temurin-27 AS backend-builder
 
 WORKDIR /app/backend-java
 
@@ -53,8 +53,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends zip binutils \
          arm64) zip -q -d duckdb_jdbc-*.jar 'libduckdb_java.so_linux_amd64' ;; \
        esac
 
-# "jdeps --print-module-deps" on the jar and its libraries, and jdk.zipfs, which lists the resources in it.
-RUN jlink --add-modules java.base,java.compiler,java.desktop,java.instrument,java.net.http,java.prefs,java.scripting,java.security.jgss,java.sql.rowset,jdk.jfr,jdk.management,jdk.unsupported,jdk.zipfs \
+# "jdeps --print-module-deps" on the jar and its libraries, and jdk.zipfs, which lists the resources in it. The last three let
+# jcmd and JDK Mission Control start a flight recording of a running server.
+RUN jlink --add-modules java.base,java.compiler,java.desktop,java.instrument,java.net.http,java.prefs,java.scripting,java.security.jgss,java.sql.rowset,jdk.jfr,jdk.management,jdk.unsupported,jdk.zipfs,jdk.jcmd,jdk.management.agent,jdk.management.jfr \
     --strip-debug --no-header-files --no-man-pages --compress zip-6 --output /jre
 
 # ==============================================================================

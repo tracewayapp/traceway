@@ -190,6 +190,14 @@ mod kinds {
         wire: WireType,
         input: Input<'_, 'a>,
     ) -> Result<()> {
+        if to.is_empty() {
+            // The others are mostly about as long as the first, and each has at least two bytes.
+            const MOST: usize = 4096;
+            let mut ahead = input.rest;
+            let first = decode_varint(&mut ahead).unwrap_or_default() as usize;
+            let others = ahead.len() / first.saturating_add(2);
+            to.reserve(1 + others.min(MOST));
+        }
         to.push(M::default());
         input.message(wire, to.last_mut().ok_or(Invalid)?)
     }

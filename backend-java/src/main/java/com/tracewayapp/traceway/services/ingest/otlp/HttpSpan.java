@@ -11,6 +11,9 @@ import java.util.OptionalLong;
 
 /** Reads one HTTP request from a server span, in the current and the older semantic conventions. */
 final class HttpSpan {
+    static final String IS_STREAM = "traceway.is_stream";
+    static final String CONTENT_TYPE = "http.response.header.content-type";
+
     private HttpSpan() {}
 
     static Endpoint read(SpanFacts facts, Span span, Map<String, String> scalars) {
@@ -52,8 +55,8 @@ final class HttpSpan {
 
     /** A WebSocket upgrade, server-sent events, or a response the sender marked as a stream. */
     private static boolean isStream(List<KeyValue> attributes, int status) {
-        return status == 101 || Attributes.isTrue(attributes, "traceway.is_stream")
-                || Attributes.strings(attributes, "http.response.header.content-type").stream()
+        return status == 101 || Attributes.isTrue(attributes, IS_STREAM)
+                || Attributes.strings(attributes, CONTENT_TYPE).stream()
                         .anyMatch(type -> Strings.trimSpace(type).toLowerCase(Locale.ROOT).startsWith("text/event-stream"));
     }
 }

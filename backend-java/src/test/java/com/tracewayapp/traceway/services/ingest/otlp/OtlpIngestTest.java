@@ -63,13 +63,17 @@ class OtlpIngestTest {
                 .addAttributes(KeyValue.newBuilder().setKey("http.route").setValue(AnyValue.newBuilder().setStringValue("/users")));
     }
 
+    private int sentBytes;
+
     private ExportTraceServiceResponse store(Span.Builder... spans) throws InterruptedException {
         ScopeSpans.Builder scope = ScopeSpans.newBuilder();
         for (Span.Builder span : spans) {
             scope.addSpans(span);
         }
-        return parts.get(TraceIngestService.class).store(project, ExportTraceServiceRequest.newBuilder()
-                .addResourceSpans(ResourceSpans.newBuilder().addScopeSpans(scope)).build(), 100);
+        var export = new SentExport<>(ExportTraceServiceRequest.newBuilder()
+                .addResourceSpans(ResourceSpans.newBuilder().addScopeSpans(scope)).build());
+        sentBytes = export.bytes();
+        return parts.get(TraceIngestService.class).store(project, export);
     }
 
     private static Export<ExportLogsServiceRequest> failure() {
@@ -94,7 +98,7 @@ class OtlpIngestTest {
         assertEquals("1 spans need valid non-zero trace and span IDs", answer.getPartialSuccess().getErrorMessage());
         assertEquals(1, count("spans_v2"));
         assertEquals(1, told.getFirst().endpointCount());
-        assertEquals(100, told.getFirst().telemetryBytes());
+        assertEquals(sentBytes, told.getFirst().telemetryBytes());
     }
 
     @Test

@@ -25,6 +25,9 @@ final class SpanClassifier {
         }
     }
 
+    static final String CONSOLE_COMMAND = "console.command";
+    static final String OPENINFERENCE_KIND = "openinference.span.kind";
+    static final String GEN_AI = "gen_ai.";
     private static final Set<String> HTTP_ATTRIBUTES = Set.of("http.request.method", "http.method", "http.route", "url.path");
     private static final int REMOTE_KNOWN = SpanFlags.SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK_VALUE;
     private static final int REMOTE = SpanFlags.SPAN_FLAGS_CONTEXT_IS_REMOTE_MASK_VALUE;
@@ -48,7 +51,7 @@ final class SpanClassifier {
         }
         // Console instrumentations emit a root INTERNAL span with console.command; only a root is a run of its own.
         if (span.getKind() == SpanKind.SPAN_KIND_CONSUMER
-                || (internalRoot && !Attributes.string(attributes, "console.command").isEmpty())) {
+                || (internalRoot && !Attributes.string(attributes, CONSOLE_COMMAND).isEmpty())) {
             return Entity.TASK;
         }
         return isModelCall(attributes) ? Entity.AI_TRACE : Entity.NONE;
@@ -63,8 +66,7 @@ final class SpanClassifier {
     private static boolean isEntryPoint(Span span, UnaryOperator<Span> parentOf) {
         Span current = span;
         for (int depth = 0; depth < MAX_DEPTH; depth++) {
-            int flags = current.getFlags();
-            if (current.getParentSpanId().isEmpty() || ((flags & REMOTE_KNOWN) != 0 && (flags & REMOTE) != 0)) {
+            if (current.getParentSpanId().isEmpty() || hasRemoteParent(current.getFlags())) {
                 return true;
             }
             Span parent = parentOf.apply(current);
@@ -80,6 +82,11 @@ final class SpanClassifier {
         return true;
     }
 
+    /** Whether the flags of a span say that its parent is one of another process. */
+    static boolean hasRemoteParent(int flags) {
+        return (flags & REMOTE_KNOWN) != 0 && (flags & REMOTE) != 0;
+    }
+
     private static boolean isHttpServer(Span span) {
         return span.getKind() == SpanKind.SPAN_KIND_SERVER && isHttp(span.getAttributesList());
     }
@@ -91,18 +98,18 @@ final class SpanClassifier {
     private static boolean isModelCall(List<KeyValue> attributes) {
         boolean genAi = false;
         for (KeyValue attribute : attributes) {
-            if (attribute.getKey().equals("openinference.span.kind") && !attribute.getValue().getStringValue().isEmpty()) {
+            if (attribute.getKey().equals(OPENINFERENCE_KIND) && !attribute.getValue().getStringValue().isEmpty()) {
                 // Emitters of both conventions put gen_ai.* on agent and tool spans too.
                 return attribute.getValue().getStringValue().equals("LLM");
             }
-            genAi |= attribute.getKey().startsWith("gen_ai.");
+            genAi |= attribute.getKey().startsWith(GEN_AI);
         }
         return genAi;
     }
 
     static boolean hasException(List<KeyValue> attributes) {
-        return !Attributes.string(attributes, "exception.type").isEmpty()
-                || !Attributes.string(attributes, "exception.message").isEmpty()
+        return !Attributes.string(attributes, ExceptionAttributes.TYPE).isEmpty()
+                || !Attributes.string(attributes, ExceptionAttributes.MESSAGE).isEmpty()
                 || !Attributes.string(attributes, ExceptionAttributes.STACK_TRACE).isEmpty();
     }
 

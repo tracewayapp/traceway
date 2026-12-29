@@ -54,6 +54,10 @@ public final class SpanContext {
         return resource;
     }
 
+    public String scopeName() {
+        return scope.getName();
+    }
+
     public String scopeVersion() {
         return scope.getVersion();
     }

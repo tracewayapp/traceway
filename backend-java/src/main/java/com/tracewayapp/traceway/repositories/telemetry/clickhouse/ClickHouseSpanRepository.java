@@ -8,19 +8,22 @@ import com.tracewayapp.traceway.repositories.telemetry.SpanInsert;
 import com.tracewayapp.traceway.repositories.telemetry.SpanOwner;
 import com.tracewayapp.traceway.repositories.telemetry.SpanRepository;
 import com.tracewayapp.traceway.repositories.telemetry.SpanRow;
+import com.tracewayapp.traceway.repositories.telemetry.SpanRows;
 import com.tracewayapp.traceway.repositories.telemetry.SpanTimes;
 import com.tracewayapp.traceway.repositories.telemetry.SpanWrite;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Repository;
 
 /** spans_v2. The OTLP payload is kept in three parts, because all spans of a group share two of them. */
 @Repository
 @ClickHouseStorage
 public class ClickHouseSpanRepository implements SpanRepository {
-    private static final InsertStatement INSERT = InsertStatement.of("spans_v2", """
+    static final InsertStatement INSERT = InsertStatement.of("spans_v2", """
             project_id, trace_id, span_id, parent_span_id, name, span_kind, status_code, status_message, service_name, \
             scope_name, scope_version, start_time_unix_nano, end_time_unix_nano, duration, recorded_at, trace_state, flags, \
             dropped_attributes_count, dropped_events_count, dropped_links_count, resource_schema_url, scope_schema_url, \
@@ -30,9 +33,17 @@ public class ClickHouseSpanRepository implements SpanRepository {
     static final int MAX_INSERTS = 8;
 
     private final ClickHouseInserts clickHouseInserts;
+    private final BlockPool<NativeSpanRows.Columns> blocks;
 
     ClickHouseSpanRepository(ClickHouseInserts clickHouseInserts) {
         this.clickHouseInserts = clickHouseInserts;
+        this.blocks = new BlockPool<>(INSERT, clickHouseInserts, NativeSpanRows.Columns::new);
+    }
+
+    @Override
+    public @Nullable SpanRows newRows(UUID projectId) {
+        NativeSpanRows.Columns columns = blocks.take();
+        return columns == null ? null : new NativeSpanRows(blocks, columns, projectId);
     }
 
     /** The spans of a request in inserts that each stay within the partition limit, and the ones that are too many. */
@@ -103,7 +114,7 @@ public class ClickHouseSpanRepository implements SpanRepository {
         rejected.add(new SpanOwner(span.projectId(), span.traceId(), span.spanId()));
     }
 
-    private static Object[] values(SpanRow row) {
+    static Object[] values(SpanRow row) {
         var span = row.span();
         var source = row.source();
         var context = row.context();

@@ -30,6 +30,9 @@ import java.util.function.UnaryOperator;
 
 /** Turns a trace export into the stored spans and the requests, tasks, AI calls and exceptions read from them. */
 final class TraceConverter {
+    /** Spans that the SDK records about itself are no requests. */
+    static final String COLLECTION_SOURCE = "traceway.collection.source";
+
     private record Entry(Span span, SpanContext context, String scopeName) {}
 
     private record SpanId(ByteString traceId, ByteString spanId) {}
@@ -65,7 +68,7 @@ final class TraceConverter {
     }
 
     private void add(ResourceSpans batch) {
-        Source source = sourceOf(batch.getResource().getAttributesList());
+        Source source = sourceOf(project, batch.getResource().getAttributesList());
         List<Entry> entries = new ArrayList<>();
         for (ScopeSpans scopeSpans : batch.getScopeSpansList()) {
             SpanContext context = null;
@@ -78,15 +81,18 @@ final class TraceConverter {
                 entries.add(new Entry(span, context, scopeSpans.getScope().getName()));
             }
         }
-        boolean promotes = !clientSide
-                && !Attributes.string(source.resource(), "traceway.sdk.name").equals("@tracewayapp/frontend");
+        boolean promotes = !clientSide && !isBrowserSdk(source);
         UnaryOperator<Span> parentOf = parentIn(entries);
         for (Entry entry : entries) {
             add(source, entry, promotes, parentOf);
         }
     }
 
-    private Source sourceOf(List<KeyValue> resource) {
+    static boolean isBrowserSdk(Source source) {
+        return Attributes.string(source.resource(), "traceway.sdk.name").equals("@tracewayapp/frontend");
+    }
+
+    static Source sourceOf(Project project, List<KeyValue> resource) {
         Source source = Source.of(project, resource);
         String scriptVersion = Attributes.string(resource, "cloudflare.script_version.id");
         int dash = scriptVersion.lastIndexOf('-');
@@ -130,7 +136,7 @@ final class TraceConverter {
                 span.getStatus().getCodeValue(), source.serviceName(), entry.scopeName(), null, span, entry.context()));
 
         Entity entity = promotes
-                && !Attributes.string(span.getAttributesList(), "traceway.collection.source").equals("diagnostic")
+                && !Attributes.string(span.getAttributesList(), COLLECTION_SOURCE).equals("diagnostic")
                 ? SpanClassifier.classify(span, parentOf) : Entity.NONE;
         if (entity == Entity.NONE && !SpanClassifier.carriesException(span)) {
             return;

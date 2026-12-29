@@ -48,7 +48,7 @@ public final class Healthchecks {
         return new Filtered(kept, dropped);
     }
 
-    static boolean isHealthy(Project project, String endpoint, int statusCode) {
+    public static boolean isHealthy(Project project, String endpoint, int statusCode) {
         int space = endpoint.indexOf(' ');
         if (statusCode >= 400 || space < 0) {
             return false;

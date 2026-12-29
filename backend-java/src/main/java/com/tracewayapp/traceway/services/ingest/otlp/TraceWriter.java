@@ -2,13 +2,16 @@ package com.tracewayapp.traceway.services.ingest.otlp;
 
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.models.projects.Project;
+import com.tracewayapp.traceway.models.telemetry.Task;
 import com.tracewayapp.traceway.monitoring.Monitoring;
 import com.tracewayapp.traceway.repositories.telemetry.AiTraceRepository;
 import com.tracewayapp.traceway.repositories.telemetry.EndpointRepository;
+import com.tracewayapp.traceway.repositories.telemetry.EndpointRows;
 import com.tracewayapp.traceway.repositories.telemetry.ExceptionRepository;
 import com.tracewayapp.traceway.repositories.telemetry.SpanInsert;
 import com.tracewayapp.traceway.repositories.telemetry.SpanOwner;
 import com.tracewayapp.traceway.repositories.telemetry.SpanRepository;
+import com.tracewayapp.traceway.repositories.telemetry.SpanRows;
 import com.tracewayapp.traceway.repositories.telemetry.SpanWrite;
 import com.tracewayapp.traceway.repositories.telemetry.TaskRepository;
 import com.tracewayapp.traceway.services.ingest.CaptureProgress;
@@ -23,7 +26,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
 /** Stores the rows of a trace export. */
@@ -49,6 +54,16 @@ class TraceWriter {
         this.objectStore = objectStore;
     }
 
+    /** Null when the store takes spans only as objects. */
+    @Nullable SpanRows newSpans(Project project) {
+        return spanRepository.newRows(project.id());
+    }
+
+    /** Null when the store takes requests only as objects. */
+    @Nullable EndpointRows newEndpoints(Project project) {
+        return endpointRepository.newRows(project.id());
+    }
+
     /**
      * @param rows      what was stored, without the rows of the spans the store refused before writing
      * @param notStored how many spans were refused, before or while writing
@@ -56,13 +71,25 @@ class TraceWriter {
     record Stored(ConvertedTraces rows, int notStored) {}
 
     private record Write(String rows, Future<?> result) {
-        /** Runs {@code insert} on its own thread and notes on the request span when it was done. */
+        /** Runs {@code insert} on its own thread. */
         static Write start(ExecutorService tables, long begun, String rows, Runnable insert) {
-            return new Write(rows, tables.submit(Monitoring.inherit(() -> {
+            return new Write(rows, tables.submit(Monitoring.inherit(timed(begun, rows, insert))));
+        }
+
+        /** Runs {@code insert} on the thread of the request. */
+        static Write run(long begun, String rows, Runnable insert) {
+            FutureTask<?> task = new FutureTask<>(timed(begun, rows, insert), null);
+            task.run();
+            return new Write(rows, task);
+        }
+
+        /** Notes on the request span when the rows were stored. */
+        private static Runnable timed(long begun, String rows, Runnable insert) {
+            return () -> {
                 insert.run();
                 Monitoring.setAttribute("ingest.traces." + rows.replace(' ', '_') + ".store_ms",
                         String.format(Locale.ROOT, "%.1f", (System.nanoTime() - begun) / 1e6));
-            })));
+            };
         }
 
         /** Null when it went through. */
@@ -103,12 +130,32 @@ class TraceWriter {
         if (!rows.conversations().isEmpty() && writes.getLast().failure() == null) {
             Thread.ofVirtual().name("ai-conversations").start(() -> rows.conversations().forEach(this::store));
         }
+        throwFirst(writes);
+        return new Stored(rows, notStored.size());
+    }
+
+    /** Stores the same tables for spans that came to nothing else. */
+    void store(SpanRows spans, EndpointRows endpoints, List<Task> tasks) throws InterruptedException {
+        List<Write> writes = new ArrayList<>();
+        long begun = System.nanoTime();
+        try (ExecutorService tables = Executors.newVirtualThreadPerTaskExecutor()) {
+            if (endpoints.count() > 0) {
+                writes.add(Write.start(tables, begun, "endpoints", endpoints::insert));
+            }
+            if (!tasks.isEmpty()) {
+                writes.add(Write.start(tables, begun, "tasks", () -> taskRepository.insert(tasks)));
+            }
+            writes.addFirst(Write.run(begun, "spans", spans::insert));
+        }
+        throwFirst(writes);
+    }
+
+    private static void throwFirst(List<Write> writes) throws InterruptedException {
         for (Write write : writes) {
             if (write.failure() != null) {
                 throw StoreFailures.of(write.rows(), write.failure());
             }
         }
-        return new Stored(rows, notStored.size());
     }
 
     private static Set<SpanKey> keys(List<SpanOwner> spans) {

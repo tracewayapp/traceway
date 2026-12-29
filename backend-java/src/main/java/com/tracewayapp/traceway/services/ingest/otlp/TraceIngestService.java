@@ -1,7 +1,12 @@
 package com.tracewayapp.traceway.services.ingest.otlp;
 
 import com.tracewayapp.traceway.models.projects.Project;
+import com.tracewayapp.traceway.models.telemetry.AiTrace;
+import com.tracewayapp.traceway.models.telemetry.ExceptionStackTrace;
+import com.tracewayapp.traceway.repositories.telemetry.EndpointRows;
+import com.tracewayapp.traceway.repositories.telemetry.SpanRows;
 import com.tracewayapp.traceway.repositories.telemetry.SpanWrite;
+import com.tracewayapp.traceway.services.ingest.ClientSide;
 import com.tracewayapp.traceway.services.ingest.Healthchecks;
 import com.tracewayapp.traceway.services.ingest.Healthchecks.SpanKey;
 import com.tracewayapp.traceway.services.ingest.IngestMetrics;
@@ -38,10 +43,40 @@ public class TraceIngestService {
         this.symbolicator = symbolicator;
     }
 
-    /** @param bytes the size of the upload */
-    public ExportTraceServiceResponse store(Project project, ExportTraceServiceRequest export, int bytes)
+    public ExportTraceServiceResponse store(Project project, Export<ExportTraceServiceRequest> export)
             throws InterruptedException {
         IngestPermission permission = ingestPermissions.of(project);
+        if (!ClientSide.is(project) && permission.data() && export.protobuf() != null
+                && storePlain(project, permission, export.protobuf())) {
+            return ExportTraceServiceResponse.getDefaultInstance();
+        }
+        return store(project, permission, export.batch(), export.bytes());
+    }
+
+    /** False, with nothing stored, when the spans are more than rows or the store takes rows only as objects. */
+    private boolean storePlain(Project project, IngestPermission permission, byte[] export) throws InterruptedException {
+        Stopwatch stopwatch = new Stopwatch();
+        try (SpanRows spans = traceWriter.newSpans(project); EndpointRows endpoints = traceWriter.newEndpoints(project)) {
+            PlainSpans.Result plain =
+                    spans == null || endpoints == null ? null : PlainSpans.read(project, export, spans, endpoints);
+            if (plain == null) {
+                return false;
+            }
+            if (plain.healthchecks() > 0) {
+                ingestMetrics.healthchecksDropped(IngestMetrics.Signal.TRACES, plain.healthchecks());
+            }
+            ingestMetrics.reportPlan(project, permission);
+            double convertMillis = stopwatch.lapMillis();
+            traceWriter.store(spans, endpoints, plain.tasks());
+            ingestMetrics.stored(new IngestMetrics.Batch(IngestMetrics.Signal.TRACES, "traces", convertMillis,
+                    stopwatch.lapMillis(), spans.count() + endpoints.count() + plain.tasks().size(), export.length));
+            tellListeners(project, permission, List.of(), List.of(), endpoints.count(), plain.tasks().size(), export.length);
+            return true;
+        }
+    }
+
+    private ExportTraceServiceResponse store(Project project, IngestPermission permission, ExportTraceServiceRequest export,
+            int bytes) throws InterruptedException {
         Stopwatch stopwatch = new Stopwatch();
         ConvertedTraces converted =
                 withoutHealthchecks(project, TraceConverter.convert(symbolicator, project, export)).permitted(permission);
@@ -50,7 +85,9 @@ public class TraceIngestService {
         TraceWriter.Stored stored = traceWriter.store(project, converted);
         ingestMetrics.stored(new IngestMetrics.Batch(IngestMetrics.Signal.TRACES, "traces", convertMillis,
                 stopwatch.lapMillis(), stored.rows().count(), bytes));
-        tellListeners(project, permission, stored.rows(), bytes);
+        ConvertedTraces rows = stored.rows();
+        tellListeners(project, permission, rows.aiTraces(), rows.exceptions(), rows.endpoints().size(), rows.tasks().size(),
+                bytes);
         return response(converted.invalidSpans(), stored.notStored());
     }
 
@@ -68,13 +105,14 @@ public class TraceIngestService {
         return converted.withRequests(spans, filtered.endpoints());
     }
 
-    private void tellListeners(Project project, IngestPermission permission, ConvertedTraces rows, int bytes) {
+    private void tellListeners(Project project, IngestPermission permission, List<AiTrace> aiTraces,
+            List<ExceptionStackTrace> exceptions, int endpoints, int tasks, int bytes) {
         if (project.organizationId() == null) {
             return;
         }
         ReportEvent event = ReportEvent.of(project.organizationId(), project.id())
-                .withAiTraces(rows.aiTraces()).withExceptions(rows.exceptions());
-        reportListeners.stored(permission.data() ? event.withData(rows.endpoints().size(), rows.tasks().size(), bytes) : event);
+                .withAiTraces(aiTraces).withExceptions(exceptions);
+        reportListeners.stored(permission.data() ? event.withData(endpoints, tasks, bytes) : event);
     }
 
     private static ExportTraceServiceResponse response(long invalid, int notStored) {

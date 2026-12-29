@@ -45,7 +45,7 @@ class OtlpController {
     @Admission(value = Queue.TELEMETRY, prefetch = Prefetch.OTLP)
     ResponseEntity<byte[]> traces(@CurrentProject Project project, OtlpUpload<ExportTraceServiceRequest> upload)
             throws InterruptedException {
-        return upload.answer(traceIngestService.store(project, upload.batch(), upload.bytes()));
+        return upload.answer(traceIngestService.store(project, upload));
     }
 
     @PostMapping("/v1/metrics")

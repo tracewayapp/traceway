@@ -179,13 +179,28 @@ pub struct Series {
     pub truncated_groups: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Answer {
+    results: Vec<Found>,
+    interval_minutes: i64,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Found {
+    Metric(Series),
+    /// What a query expression evaluates to.
+    Expression(Value),
+}
+
 /// Answers a request for the server itself. A shared dashboard is `hidden`: whoever looks at it is
 /// not told why a stored query was refused, except for a metric that is not a distribution.
 pub fn execute(app: &App, project: &str, request: &Value, hidden: bool) -> Result<Value> {
     let request = json::object::<Request>(request)
         .map_err(|error| err(400, &format!("Invalid request body: {error}")));
     let answer = request.and_then(|request| answer(app, project, &request, hidden));
-    answer.map_err(|e| {
+    answer.map(|answer| json!(answer)).map_err(|e| {
         let refused = hidden && e.status() == 422;
         if refused && !e.message().contains(points::NEEDS_DISTRIBUTION) {
             validation("This widget's query could not be evaluated.")
@@ -214,7 +229,7 @@ pub fn check_filters(count: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn answer(app: &App, project: &str, request: &Request, hidden: bool) -> Result<Value> {
+pub fn answer(app: &App, project: &str, request: &Request, hidden: bool) -> Result<Answer> {
     let deadline = Instant::now() + TIMEOUT;
     if request.queries.is_empty() {
         return Err(invalid());
@@ -241,8 +256,10 @@ pub fn answer(app: &App, project: &str, request: &Request, hidden: bool) -> Resu
         },
     };
     let results = request.queries.iter().map(|source| sources.read(source));
-    let results = results.collect::<Result<Vec<_>>>()?;
-    Ok(json!({"results": results, "intervalMinutes": interval}))
+    Ok(Answer {
+        results: results.collect::<Result<_>>()?,
+        interval_minutes: interval,
+    })
 }
 
 /// Whether a client's distributions may be registered as something else. The release before
@@ -272,11 +289,11 @@ struct Sources<'a> {
 }
 
 impl Sources<'_> {
-    fn read(&self, source: &Source) -> Result<Value> {
+    fn read(&self, source: &Source) -> Result<Found> {
         self.reader.check_time()?;
         check_filters(source.tag_filters.len())?;
         if matches!(source.r#type.as_str(), "promql" | "logql" | "traceql") {
-            return self.expression(source);
+            return self.expression(source).map(Found::Expression);
         }
         if source.name.is_empty() {
             return Err(validation("every query needs a metric name"));
@@ -300,7 +317,9 @@ impl Sources<'_> {
         } else {
             points::read(&self.reader, source, aggregation, unit)
         };
-        Ok(json!(series.map_err(|e| self.reader.overdue(e))?))
+        series
+            .map(Found::Metric)
+            .map_err(|e| self.reader.overdue(e))
     }
 
     fn expression(&self, source: &Source) -> Result<Value> {

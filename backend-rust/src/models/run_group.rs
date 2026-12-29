@@ -2,10 +2,8 @@
 //! attention.
 
 use serde::Serialize;
-use serde_json::json;
 
 use super::run::Kind;
-use crate::error::{Result, internal};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Order {
@@ -46,9 +44,30 @@ pub struct Impact {
     pub reason: String,
 }
 
+/// A group as answers have it.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Shown {
+    Task(TaskGroup),
+    Endpoint(EndpointGroup),
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct EndpointGroup {
+pub struct TaskGroup {
+    task_name: String,
+    count: i64,
+    p50_duration: i64,
+    p95_duration: i64,
+    avg_duration: i64,
+    last_seen: String,
+    has_root: bool,
+    has_non_root: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndpointGroup {
     endpoint: String,
     count: i64,
     p50_duration: i64,
@@ -150,22 +169,22 @@ impl Group {
         Impact { score, reason }
     }
 
-    pub fn into_json(self, kind: Kind) -> Result {
+    pub fn shown(self, kind: Kind) -> Shown {
         let [p50, p95, p99, avg] = [self.p50, self.p95, self.p99, self.avg].map(|v| v as i64);
         if kind == Kind::Task {
-            return Ok(json!({
-                "taskName": self.name,
-                "count": self.count,
-                "p50Duration": p50,
-                "p95Duration": p95,
-                "avgDuration": avg,
-                "lastSeen": self.last,
-                "hasRoot": self.root,
-                "hasNonRoot": self.child,
-            }));
+            return Shown::Task(TaskGroup {
+                task_name: self.name,
+                count: self.count,
+                p50_duration: p50,
+                p95_duration: p95,
+                avg_duration: avg,
+                last_seen: self.last,
+                has_root: self.root,
+                has_non_root: self.child,
+            });
         }
         let Impact { score, reason } = self.impact();
-        serde_json::to_value(EndpointGroup {
+        Shown::Endpoint(EndpointGroup {
             endpoint: self.name,
             count: self.count,
             p50_duration: p50,
@@ -179,7 +198,6 @@ impl Group {
             has_root: self.root,
             has_non_root: self.child,
         })
-        .map_err(internal)
     }
 }
 

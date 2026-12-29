@@ -5,7 +5,6 @@ use std::sync::Arc;
 use axum::{Json, Router, extract::State, routing::post};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::{
     app::App,
@@ -19,7 +18,7 @@ use crate::{
         page::{Page as PageRequest, Paginated},
         project::Project,
         run::Kind,
-        run_group::{Order, Sort},
+        run_group::{Order, Shown, Sort},
     },
     monitoring,
     repositories::telemetry::{run_groups, scope::Scope},
@@ -62,7 +61,7 @@ fn endpoints(
     State(app): State<Arc<App>>,
     project: Project,
     Body(mut list): Body<List>,
-) -> Result<Json<Paginated<Value>>> {
+) -> Result<Json<Paginated<Shown>>> {
     list.method_filter = method(&list.method_filter)?;
     let _loading = monitoring::span("loading grouped endpoints");
     list.read(&app, &project.id, Kind::Endpoint)
@@ -72,14 +71,14 @@ fn tasks(
     State(app): State<Arc<App>>,
     project: Project,
     Body(mut list): Body<List>,
-) -> Result<Json<Paginated<Value>>> {
+) -> Result<Json<Paginated<Shown>>> {
     list.method_filter.clear();
     let _loading = monitoring::span("loading grouped tasks");
     list.read(&app, &project.id, Kind::Task)
 }
 
 impl List {
-    fn read(self, app: &App, project: &str, kind: Kind) -> Result<Json<Paginated<Value>>> {
+    fn read(self, app: &App, project: &str, kind: Kind) -> Result<Json<Paginated<Shown>>> {
         let page = self.pagination.check()?;
         let mut scope = Scope::new(kind.table(), project, self.from_date, self.to_date);
         scope.filter(
@@ -93,9 +92,9 @@ impl List {
             ascending: self.sort_direction == "asc",
         };
         let (groups, count) = run_groups::page(&*app.view(None)?, kind, &scope, sort, page)?;
-        let groups = groups.into_iter().map(|group| group.into_json(kind));
+        let groups = groups.into_iter().map(|group| group.shown(kind));
         Ok(Json(Paginated {
-            data: groups.collect::<Result<_>>()?,
+            data: groups.collect(),
             pagination: page.of(count),
         }))
     }

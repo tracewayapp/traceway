@@ -11,7 +11,6 @@ use axum::{
     routing::{get, post, put},
 };
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::{
     app::App,
@@ -25,7 +24,7 @@ use crate::{
     },
     models::{metric::Registered, project::Project},
     repositories::transactional::metric_registry::{self, Change},
-    services::metric_query::{self, Request},
+    services::metric_query::{self, Answer, Request},
 };
 
 /// The most bytes a request for metrics may have.
@@ -68,7 +67,7 @@ fn read(
     State(app): State<Arc<App>>,
     project: Project,
     Body(request): Body<Request>,
-) -> Result<Json<Value>> {
+) -> Result<Json<Answer>> {
     metric_query::answer(&app, &project.id, &request, false).map(Json)
 }
 

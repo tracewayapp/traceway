@@ -8,16 +8,16 @@ use std::{
 use axum::{Json, extract::State};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::{
     app::App,
-    error::Result,
+    error::{Error, Result},
     models::{
         issue::{Issue, IssueFilter},
         page::Page,
         project::Project,
         run::Kind,
+        run_group::Shown,
     },
     monitoring,
     repositories::{
@@ -34,7 +34,7 @@ const GUIDED: TimeDelta = TimeDelta::hours(72);
 #[serde(rename_all = "camelCase")]
 pub(super) struct Home {
     recent_issues: Vec<Issue>,
-    worst_endpoints: Vec<Value>,
+    worst_endpoints: Vec<Shown>,
     /// Without data the page is the setup guide.
     has_data: bool,
 }
@@ -46,10 +46,8 @@ pub(super) fn read(State(app): State<Arc<App>>, project: Project) -> Result<Json
     let worst_endpoints = monitoring::spanned("loading worst endpoints", &[], || {
         let from = now - TimeDelta::days(1);
         let worst = run_groups::worst(&*app.view(None)?, &project.id, from, now)?;
-        let worst = worst
-            .into_iter()
-            .map(|group| group.into_json(Kind::Endpoint));
-        worst.collect::<Result<Vec<_>>>()
+        let worst = worst.into_iter().map(|group| group.shown(Kind::Endpoint));
+        Ok::<_, Error>(worst.collect::<Vec<_>>())
     })?;
     let has_data =
         !recent_issues.is_empty() || !worst_endpoints.is_empty() || is_set_up(&app, &project, now)?;

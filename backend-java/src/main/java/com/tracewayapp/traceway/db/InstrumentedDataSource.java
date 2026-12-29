@@ -32,9 +32,10 @@ import org.sqlite.SQLiteConnection;
 public final class InstrumentedDataSource extends DelegatingDataSource implements AutoCloseable, java.io.Closeable {
     private static final Duration LONGEST_WAIT = Duration.ofMinutes(10);
     /** SQL states of a pooled connection that turned out to be dead, which says nothing about connecting again. */
-    private static final Set<String> CONNECTION_DIED = Set.of("08003", "08006", "57P01");
+    static final Set<String> CONNECTION_DIED = Set.of("08003", "08006", "57P01");
 
     private final HikariDataSource pool;
+    private final Runnable connectionDied;
     private final StatementSpans.Target target;
     private final Dialect dialect;
     /** The driver's connection, for a driver whose statements are kept here; null for PostgreSQL, whose driver keeps them. */
@@ -44,8 +45,14 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
     private final AtomicLong waitedNanos = new AtomicLong();
 
     InstrumentedDataSource(HikariDataSource pool, Dialect dialect, String namespace) {
+        this(pool, dialect, namespace, () -> {});
+    }
+
+    /** @param connectionDied is run when a statement finds its connection dead */
+    InstrumentedDataSource(HikariDataSource pool, Dialect dialect, String namespace, Runnable connectionDied) {
         super(pool);
         this.pool = pool;
+        this.connectionDied = connectionDied;
         this.dialect = dialect;
         this.keptBy = switch (dialect) {
             case SQLITE -> SQLiteConnection.class;
@@ -231,7 +238,7 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         return text.toString();
     }
 
-    private static final class StatementHandler implements InvocationHandler {
+    private final class StatementHandler implements InvocationHandler {
         private final Statement statement;
         private final Object connection;
         private final StatementSpans spans;
@@ -322,6 +329,9 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
                 result = call(statement, method, args);
             } catch (Throwable e) {
                 cache = null;
+                if (e instanceof SQLException error && CONNECTION_DIED.contains(String.valueOf(error.getSQLState()))) {
+                    connectionDied.run();
+                }
                 execution.executed(e);
                 throw e;
             }

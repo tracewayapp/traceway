@@ -66,8 +66,7 @@ public final class Database implements Closeable {
         this.dialect = dialect;
         this.dataSource = dataSource;
         this.timeText = timeText;
-        this.statements = new JdbcTemplate();
-        statements.setDataSource(dataSource);
+        this.statements = new RepeatedReads(dataSource);
         statements.setExceptionTranslator((_, _, error) -> DatabaseException.of(error));
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(statements);
         named.setCacheLimit(PARSED_STATEMENTS);

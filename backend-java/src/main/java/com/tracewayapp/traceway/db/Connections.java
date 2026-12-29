@@ -136,27 +136,25 @@ public final class Connections {
 
     /** PostgreSQL, with 25 connections. */
     public static Database openPostgres(DatabaseSettings.Postgres settings) {
-        HikariConfig hc = new HikariConfig();
-        hc.setJdbcUrl("jdbc:postgresql://" + settings.host() + ":" + settings.port() + "/" + settings.database());
-        hc.setUsername(settings.username());
-        hc.setPassword(settings.password());
-        hc.addDataSourceProperty("sslmode", settings.sslMode());
+        Properties driver = new Properties();
+        driver.setProperty("sslmode", settings.sslMode());
         if (settings.sslMode().startsWith("verify-")) {
-            hc.addDataSourceProperty("sslfactory", SystemTrust.class.getName());
+            driver.setProperty("sslfactory", SystemTrust.class.getName());
         }
-        hc.addDataSourceProperty("ApplicationName", "traceway");
-        hc.addDataSourceProperty("stringtype", "unspecified");
+        driver.setProperty("ApplicationName", "traceway");
+        driver.setProperty("stringtype", "unspecified");
+        PostgresConnections connections = new PostgresConnections(settings, driver);
+        HikariConfig hc = new HikariConfig();
+        hc.setDataSource(connections);
         hc.setConnectionInitSql("SET TIME ZONE 'UTC'");
         hc.setPoolName("postgres");
         hc.setMaximumPoolSize(25);
         // How often InstrumentedDataSource looks whether a caller waits for a busy pool or for a server that is gone.
         hc.setConnectionTimeout(250);
-        // Hikari would otherwise derive the driver's limit for one connection attempt from that.
-        hc.addDataSourceProperty("loginTimeout", "60");
         // Hikari trusts a connection used in the last 500 ms, so a server that restarted within them would fail requests.
         System.setProperty("com.zaxxer.hikari.aliveBypassWindowMs", "0");
-        return new Database("main", Dialect.POSTGRES, new InstrumentedDataSource(new HikariDataSource(hc), Dialect.POSTGRES, "main"),
-                Database.TimeText.NATIVE);
+        DataSource pool = new InstrumentedDataSource(new HikariDataSource(hc), Dialect.POSTGRES, "main", connections::doubt);
+        return new Database("main", Dialect.POSTGRES, pool, Database.TimeText.NATIVE);
     }
 
     /** {@code traceway_telemetry.duckdb} next to the SQLite main database, a bounded read pool. */

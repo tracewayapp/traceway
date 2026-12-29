@@ -547,13 +547,23 @@ impl Plain {
                     Field::Id(id) => id,
                     _ => Uuid::try_parse_ascii(&text(value)).map_err(failure)?,
                 };
+                // Two numbers of eight bytes, each the lowest byte first.
                 let (high, low) = id.as_u64_pair();
-                out.extend(high.to_le_bytes());
-                out.extend(low.to_le_bytes());
+                let swapped = u128::from(low) << 64 | u128::from(high);
+                out.extend_from_slice(&swapped.to_le_bytes());
             }
-            (Self::Integer(size), _) => out.extend(&integer(value)?.to_le_bytes()[..size]),
-            (Self::Float32, _) => out.extend((float(value)? as f32).to_le_bytes()),
-            (Self::Float64, _) => out.extend(float(value)?.to_le_bytes()),
+            (Self::Integer(size), _) => {
+                let bytes = (integer(value)? as u64).to_le_bytes();
+                // Each size on its own is one move instead of a call.
+                match size {
+                    1 => out.push(bytes[0]),
+                    2 => out.extend_from_slice(&bytes[..2]),
+                    4 => out.extend_from_slice(&bytes[..4]),
+                    _ => out.extend_from_slice(&bytes),
+                }
+            }
+            (Self::Float32, _) => out.extend_from_slice(&(float(value)? as f32).to_le_bytes()),
+            (Self::Float64, _) => out.extend_from_slice(&float(value)?.to_le_bytes()),
             (Self::DateTime, _) => {
                 let seconds = match value {
                     Field::Time(nanos) => nanos.div_euclid(NANOS),
@@ -562,7 +572,7 @@ impl Plain {
                         at => at.timestamp(),
                     },
                 };
-                out.extend((seconds as u32).to_le_bytes());
+                out.extend_from_slice(&(seconds as u32).to_le_bytes());
             }
             (Self::DateTime64(step), _) => {
                 let nanos = match value {
@@ -572,7 +582,7 @@ impl Plain {
                         at => nanos(at),
                     },
                 };
-                out.extend((nanos / step).to_le_bytes());
+                out.extend_from_slice(&(nanos / step).to_le_bytes());
             }
         }
         Ok(())
@@ -676,7 +686,16 @@ fn write_hex(out: &mut Vec<u8>, bytes: &[u8]) {
     write_length(out, 2 * bytes.len());
     let start = out.len();
     out.resize(start + 2 * bytes.len(), 0);
-    hex::encode_to_slice(bytes, &mut out[start..]).expect("there is just the space for it");
+    let (digits, _) = out[start..].as_chunks_mut();
+    for (digits, byte) in digits.iter_mut().zip(bytes) {
+        *digits = [digit(byte >> 4), digit(byte & 15)];
+    }
+}
+
+/// Without a table, so that the compiler makes it of many at once.
+fn digit(value: u8) -> u8 {
+    let letters = if value > 9 { b'a' - b'0' - 10 } else { 0 };
+    b'0' + value + letters
 }
 
 #[cfg(test)]
@@ -732,6 +751,15 @@ mod tests {
             (sent.as_str(), bytes),
             ("Float64", words(&[1_f64.to_bits()]))
         );
+    }
+
+    #[test]
+    fn every_byte_has_two_digits() {
+        let all: Vec<u8> = (0..=255).collect();
+        let mut out = vec![];
+        write_hex(&mut out, &all);
+        assert_eq!(out[..2], [0x80, 4], "the length");
+        assert_eq!(out[2..], *hex::encode(&all).as_bytes());
     }
 
     #[test]

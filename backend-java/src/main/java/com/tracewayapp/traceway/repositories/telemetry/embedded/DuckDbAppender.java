@@ -31,7 +31,8 @@ class DuckDbAppender implements RowWriter {
 
     private final Db db;
     private final SharedWrites<NewRows> writes =
-            new SharedWrites<>(1, NewRows::size, failure -> !TelemetryWriteException.isTransient(failure), this::appendTogether);
+            new SharedWrites<>(1, SharedWrites.SHORT_PAUSE, NewRows::size,
+                    failure -> !TelemetryWriteException.isTransient(failure), this::appendTogether);
 
     DuckDbAppender(Db db) {
         this.db = db;

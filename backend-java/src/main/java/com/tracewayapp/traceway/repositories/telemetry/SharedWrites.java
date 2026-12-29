@@ -15,9 +15,9 @@ import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
 /**
- * Stores what callers want to write at the same time in one go, since a store works more for every commit than for the rows in it.
+ * Stores what callers want to write at the same time in one go, since a store works more for a commit than for the rows in it.
  * A write waits while others are stored: the first one in line then takes along those behind it. As long as several come at the
- * same time, it also waits a little for those whose uploads are still being read. One on its own starts at once.
+ * same time, it can also wait a little for those whose uploads are still being read. One on its own starts at once.
  *
  * @param <W> a write
  */
@@ -26,11 +26,13 @@ public final class SharedWrites<W> {
     private static final int MAX_ROWS = 20_000;
     /** So many have to wait before another group is written beside those under way; with fewer the store has too many commits. */
     private static final int ROWS_FOR_NEXT = 5_000;
-    /** A group waits for others for this part of the time that the one before it took to store, and not longer than the limit. */
+    /** A group waits for others for this part of the time that the one before it took to store, and not longer than its limit. */
     private static final int PAUSE_SHARE = 4;
-    private static final Duration LONGEST_PAUSE = Duration.ofMillis(2);
+    /** Such a limit. */
+    public static final Duration SHORT_PAUSE = Duration.ofMillis(5);
 
     private final int turns;
+    private final Duration longestPause;
     private final Consumer<List<W>> store;
     private final ToIntFunction<W> rows;
     private final Predicate<Throwable> refused;
@@ -42,15 +44,18 @@ public final class SharedWrites<W> {
     private volatile long pauseNanos;
 
     /**
-     * @param turns   how many groups may be written at the same time; one after the other as long as few rows wait, since the store
-     *                would only have more commits for them
+     * @param turns   how many groups may be written at the same time; one after the other as long as few rows wait, since
+     *                the store would only have more commits for them
+     * @param longestPause how long a group waits for others at most; nothing when the store has time for smaller groups
      * @param rows    how many rows a write has
-     * @param refused whether a failure says that nothing of the group was stored and that it was for its content; each write of the
-     *                group is then stored on its own, so none fails for the rows of another
+     * @param refused whether a failure says that nothing of the group was stored and that it was for its content; each write of
+     *                the group is then stored on its own, so none fails for the rows of another
      * @param store   stores all writes of a group or none
      */
-    public SharedWrites(int turns, ToIntFunction<W> rows, Predicate<Throwable> refused, Consumer<List<W>> store) {
+    public SharedWrites(int turns, Duration longestPause, ToIntFunction<W> rows, Predicate<Throwable> refused,
+            Consumer<List<W>> store) {
         this.turns = turns;
+        this.longestPause = longestPause;
         this.rows = rows;
         this.refused = refused;
         this.store = store;
@@ -173,6 +178,6 @@ public final class SharedWrites<W> {
                 group.forEach(waiting -> waiting.failure = e);
             }
         }
-        pauseNanos = group.size() == 1 ? 0 : Math.min((System.nanoTime() - begun) / PAUSE_SHARE, LONGEST_PAUSE.toNanos());
+        pauseNanos = group.size() == 1 ? 0 : Math.min((System.nanoTime() - begun) / PAUSE_SHARE, longestPause.toNanos());
     }
 }

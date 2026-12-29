@@ -9,6 +9,7 @@ import com.tracewayapp.traceway.db.clickhouse.NativeBlock;
 import com.tracewayapp.traceway.repositories.telemetry.SharedWrites;
 import com.tracewayapp.traceway.repositories.telemetry.TelemetryWriteException;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -56,8 +57,8 @@ class ClickHouseInserts {
             insert(insert, List.of(block));
             return;
         }
-        tables.computeIfAbsent(insert, table -> new SharedWrites<>(TURNS, InsertBlock::rows, ClickHouseInserts::isRefused,
-                blocks -> insert(table, blocks))).add(block);
+        tables.computeIfAbsent(insert, table -> new SharedWrites<>(TURNS, Duration.ZERO, InsertBlock::rows,
+                ClickHouseInserts::isRefused, blocks -> insert(table, blocks))).add(block);
     }
 
     /** Without an answer of the server nobody knows what it stored. */

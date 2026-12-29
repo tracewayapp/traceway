@@ -37,7 +37,8 @@ class EmbeddedInserts {
      * and an upload can lose until its busy timeout ends. Here they wait in line, and what waited is one transaction.
      */
     private final SharedWrites<Work<?>> sqlite =
-            new SharedWrites<>(1, Work::rows, failure -> !TelemetryWriteException.isTransient(failure), this::writeTogether);
+            new SharedWrites<>(1, SharedWrites.SHORT_PAUSE, Work::rows,
+                    failure -> !TelemetryWriteException.isTransient(failure), this::writeTogether);
 
     EmbeddedInserts(Db db) {
         this.db = db;

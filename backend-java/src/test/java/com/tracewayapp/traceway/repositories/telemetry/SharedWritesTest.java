@@ -32,7 +32,8 @@ class SharedWritesTest {
     private List<Throwable> run(int turns, Consumer<List<Integer>> store, Integer... others) {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch waiting = new CountDownLatch(1);
-        SharedWrites<Integer> writes = new SharedWrites<>(turns, write -> write, Refused.class::isInstance, group -> {
+        SharedWrites<Integer> writes = new SharedWrites<>(turns, SharedWrites.SHORT_PAUSE, write -> write,
+                Refused.class::isInstance, group -> {
             if (group.equals(List.of(1))) {
                 started.countDown();
                 assertDoesNotThrow(() -> waiting.await());

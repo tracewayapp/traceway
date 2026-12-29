@@ -98,9 +98,15 @@ class SharedWritesTest {
     }
 
     @Test
-    void aFullGroupDoesNotWaitForTheOneBeforeIt() {
-        assertEquals(Collections.nCopies(4, null), run(2, group -> {}, 20_000, 2, 3, 4));
-        assertEquals(List.of(List.of(20_000), List.of(1), List.of(2, 3, 4)), stored);
+    void manyRowsDoNotWaitForTheGroupBeforeThem() {
+        assertEquals(Collections.nCopies(4, null), run(2, group -> {}, 5_000, 2, 3, 4));
+        assertEquals(List.of(List.of(5_000), List.of(1), List.of(2, 3, 4)), stored);
+    }
+
+    @Test
+    void manyRowsWaitWhenAllTurnsAreTaken() {
+        assertEquals(Collections.nCopies(2, null), run(1, group -> {}, 5_000, 5_000));
+        assertEquals(List.of(List.of(1), List.of(5_000, 5_000)), stored);
     }
 
     @Test

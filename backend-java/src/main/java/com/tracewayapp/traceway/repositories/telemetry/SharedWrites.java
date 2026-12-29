@@ -24,6 +24,8 @@ import java.util.function.ToIntFunction;
 public final class SharedWrites<W> {
     /** Of a group, so that nobody waits long for the rows of others. */
     private static final int MAX_ROWS = 20_000;
+    /** So many have to wait before another group is written beside those under way; with fewer the store has too many commits. */
+    private static final int ROWS_FOR_NEXT = 5_000;
     /** A group waits for others for this part of the time that the one before it took to store, and not longer than the limit. */
     private static final int PAUSE_SHARE = 4;
     private static final Duration LONGEST_PAUSE = Duration.ofMillis(5);
@@ -40,8 +42,8 @@ public final class SharedWrites<W> {
     private volatile long pauseNanos;
 
     /**
-     * @param turns   how many groups may be written at the same time; one after the other as long as the next is not full, since
-     *                the store would only have more commits for the same rows
+     * @param turns   how many groups may be written at the same time; one after the other as long as few rows wait, since the store
+     *                would only have more commits for them
      * @param rows    how many rows a write has
      * @param refused whether a failure says that nothing of the group was stored and that it was for its content; each write of the
      *                group is then stored on its own, so none fails for the rows of another
@@ -123,7 +125,7 @@ public final class SharedWrites<W> {
 
     /** Calls those first in line that may start now. */
     private void giveTurns() {
-        while (!line.isEmpty() && (turnsTaken == 0 || turnsTaken < turns && rowsInLine >= MAX_ROWS)) {
+        while (!line.isEmpty() && (turnsTaken == 0 || turnsTaken < turns && rowsInLine >= ROWS_FOR_NEXT)) {
             turnsTaken++;
             next().call.complete(Call.HAS_TURN);
         }

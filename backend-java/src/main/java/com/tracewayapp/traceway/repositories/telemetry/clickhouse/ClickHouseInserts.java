@@ -21,8 +21,8 @@ import org.springframework.stereotype.Repository;
 class ClickHouseInserts {
     /** An insert of this many rows is worth a part of its own and does not wait for others. */
     private static final int LARGE = 1000;
-    /** How many groups are written into a table at the same time once they are full. */
-    private static final int TURNS = 2;
+    /** How many groups are written into a table at the same time, each by one thread of ClickHouse. */
+    private static final int TURNS = 3;
 
     private final Db db;
     private final Map<InsertStatement, SharedWrites<InsertBlock>> tables = new ConcurrentHashMap<>();

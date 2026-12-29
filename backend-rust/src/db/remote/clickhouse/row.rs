@@ -42,14 +42,14 @@ impl Insert {
         format!("INSERT INTO {}({columns}) FORMAT Native", self.table)
     }
 
-    /// Splits a row into the values of its first columns, and the span that makes three more.
-    pub fn row<'a, 'b>(&self, values: &'a [Field<'b>]) -> Result<Row<'a, 'b>> {
+    /// Splits the values of a row behind the first `common` ones, and the span that makes three more.
+    pub fn row<'a, 'b>(&self, common: usize, values: &'a [Field<'b>]) -> Result<Row<'a, 'b>> {
         let (first, otlp) = match values.split_last() {
             Some((otlp, first)) if self.has_otlp => (first, Some(otlp)),
             _ => (values, None),
         };
         let others = if self.has_otlp { OTLP_PARTS.len() } else { 0 };
-        if self.columns.len() != first.len() + others {
+        if self.columns.len() != common + first.len() + others {
             return Err(failure(format!("bad column count for {}", self.table)));
         }
         Ok(Row { first, otlp })
@@ -119,8 +119,8 @@ mod tests {
     #[test]
     fn a_row_needs_a_value_for_each_column() {
         let insert = Insert::parse("INSERT INTO spans_v2(a,b) VALUES(?,?)").unwrap();
-        assert!(insert.row(&[Field::Null]).is_err());
-        assert!(insert.row(&[Field::Null; 2]).is_ok());
+        assert!(insert.row(0, &[Field::Null]).is_err());
+        assert!(insert.row(0, &[Field::Null; 2]).is_ok());
     }
 
     #[test]
@@ -130,8 +130,8 @@ mod tests {
             insert.columns,
             ["name", "resource_pb", "scope_pb", "span_pb"]
         );
-        assert!(insert.row(&[Field::Null]).is_err());
-        assert_eq!(insert.row(&[Field::Null; 2]).unwrap().first.len(), 1);
+        assert!(insert.row(0, &[Field::Null]).is_err());
+        assert_eq!(insert.row(0, &[Field::Null; 2]).unwrap().first.len(), 1);
         let span = Span {
             trace_id: vec![7; 16],
             name: "GET /".into(),

@@ -3,9 +3,12 @@
 
 #[cfg(not(feature = "pgch"))]
 use std::cell::OnceCell;
-#[cfg(feature = "pgch")]
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::{borrow::Cow, collections::BTreeMap, mem};
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    mem,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+};
 
 use serde::{Serialize, Serializer};
 use uuid::Uuid;
@@ -41,42 +44,78 @@ impl Field<'_> {
     }
 }
 
+/// A number that nothing else is known by.
+pub fn new_id() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Relaxed) + 1
+}
+
+/// Sorts entries by their names. Of several with one name the last counts.
+pub fn sort<T>(entries: &mut Vec<(&str, T)>) {
+    if entries.is_sorted_by(|a, b| a.0 < b.0) {
+        return;
+    }
+    entries.sort_by_key(|(name, _)| *name);
+    entries.dedup_by(|later, earlier| {
+        let is_same = later.0 == earlier.0;
+        if is_same {
+            mem::swap(later, earlier);
+        }
+        is_same
+    });
+}
+
 /// Texts by name, sorted and each name once, as the maps of a store have to be.
 #[derive(Clone, Default, Debug, PartialEq)]
-pub struct Map<'a>(Vec<(&'a str, Cow<'a, str>)>);
+pub struct Map<'a> {
+    entries: Vec<(&'a str, Cow<'a, str>)>,
+    /// Another map with the same number, unless it is zero, has the same names.
+    names: u64,
+}
 
 impl<'a> Map<'a> {
     /// Of several entries with one name the last counts.
     pub fn new(mut entries: Vec<(&'a str, Cow<'a, str>)>) -> Self {
-        if !entries.is_sorted_by(|a, b| a.0 < b.0) {
-            entries.sort_by_key(|(name, _)| *name);
-            entries.dedup_by(|later, earlier| {
-                let is_same = later.0 == earlier.0;
-                if is_same {
-                    mem::swap(later, earlier);
-                }
-                is_same
-            });
-        }
-        Self(entries)
+        sort(&mut entries);
+        Self { entries, names: 0 }
+    }
+
+    /// Has these entries instead, which are sorted, and tells how many they are. `names` is a number
+    /// that only maps with the same names get.
+    pub fn refill(
+        &mut self,
+        sorted: impl Iterator<Item = (&'a str, Cow<'a, str>)>,
+        names: u64,
+    ) -> usize {
+        self.entries.clear();
+        self.entries.extend(sorted);
+        self.names = names;
+        self.entries.len()
+    }
+
+    /// By which the names are known, if they are.
+    #[cfg(feature = "pgch")]
+    pub fn names(&self) -> Option<u64> {
+        (self.names > 0).then_some(self.names)
     }
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&'a str, &str)> {
-        self.0.iter().map(|(name, value)| (*name, &**value))
+        self.entries.iter().map(|(name, value)| (*name, &**value))
     }
 
     pub fn get(&self, name: &str) -> Option<&str> {
-        let place = self.0.binary_search_by_key(&name, |(name, _)| name);
-        place.ok().map(|place| &*self.0[place].1)
+        let place = self.entries.binary_search_by_key(&name, |(name, _)| name);
+        place.ok().map(|place| &*self.entries[place].1)
     }
 
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Cow<'a, str>> {
-        let place = self.0.binary_search_by_key(&name, |(name, _)| name);
-        place.ok().map(|place| &mut self.0[place].1)
+        let place = self.entries.binary_search_by_key(&name, |(name, _)| name);
+        place.ok().map(|place| &mut self.entries[place].1)
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&str, &str) -> bool) {
-        self.0.retain(|(name, value)| keep(name, value));
+        self.entries.retain(|(name, value)| keep(name, value));
+        self.names = 0;
     }
 
     pub fn to_fields(&self) -> BTreeMap<String, String> {
@@ -91,12 +130,12 @@ impl<'a> Map<'a> {
 
 impl<'a> From<&'a BTreeMap<String, String>> for Map<'a> {
     fn from(fields: &'a BTreeMap<String, String>) -> Self {
-        let fields = fields.iter();
-        Self(
-            fields
-                .map(|(name, value)| (&**name, (&**value).into()))
-                .collect(),
-        )
+        let entries = fields.iter();
+        let entries = entries.map(|(name, value)| (&**name, (&**value).into()));
+        Self {
+            entries: entries.collect(),
+            names: 0,
+        }
     }
 }
 
@@ -109,23 +148,36 @@ impl Serialize for Map<'_> {
 /// A map that many rows have, such as the attributes of their resource.
 pub struct Shared<'a> {
     pub map: Map<'a>,
-    /// By which ClickHouse's columns know it again.
-    #[cfg(feature = "pgch")]
-    pub id: u64,
     #[cfg(not(feature = "pgch"))]
     json: OnceCell<String>,
 }
 
 impl<'a> From<Map<'a>> for Shared<'a> {
     fn from(map: Map<'a>) -> Self {
-        #[cfg(feature = "pgch")]
-        static LAST: AtomicU64 = AtomicU64::new(0);
         Self {
             map,
-            #[cfg(feature = "pgch")]
-            id: LAST.fetch_add(1, Relaxed) + 1,
             #[cfg(not(feature = "pgch"))]
             json: OnceCell::new(),
+        }
+    }
+}
+
+/// What many rows behind each other have in their first columns, such as all that is known of the
+/// program that sent them. ClickHouse's columns get it once, and repeat it when the last of the rows
+/// is there.
+pub struct Common<'a> {
+    pub values: Vec<Field<'a>>,
+    /// By which it is known again.
+    #[cfg(feature = "pgch")]
+    pub id: u64,
+}
+
+impl<'a> Common<'a> {
+    pub fn new(values: Vec<Field<'a>>) -> Self {
+        Self {
+            values,
+            #[cfg(feature = "pgch")]
+            id: new_id(),
         }
     }
 }

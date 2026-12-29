@@ -22,7 +22,7 @@ use crate::{
             Failure, failure,
             statement::{borrowed, owned},
         },
-        telemetry::Field,
+        telemetry::{Common, Field},
         together::{self, Together},
     },
     monitoring,
@@ -108,34 +108,41 @@ impl Batch {
         })
     }
 
-    fn add(&mut self, row: &[Field]) -> Result<()> {
-        let row = self.insert.row(row)?;
-        self.see_partition(row.first)?;
+    /// Adds a row that has `common` in its first columns.
+    fn add(&mut self, common: Option<&Common>, own: &[Field]) -> Result<()> {
+        let first = common.map(|common| &common.values[..]).unwrap_or_default();
+        let row = self.insert.row(first.len(), own)?;
+        self.see_partition(first, row.first)?;
         match row.otlp {
-            None => self.block.add(row.first.iter().copied()),
+            None => self.block.add(common, row.first.iter().copied()),
             Some(Field::Otlp(otlp)) => {
                 let parts = [
                     Field::Joined(&otlp.resource),
                     Field::Joined(&otlp.scope),
                     Field::Bytes(otlp.span),
                 ];
-                self.block.add(row.first.iter().copied().chain(parts))
+                self.block
+                    .add(common, row.first.iter().copied().chain(parts))
             }
             Some(Field::Bytes(otlp)) => {
                 let parts = otlp_parts(otlp)?;
                 let parts = parts.iter().map(|part| Field::Bytes(part));
-                self.block.add(row.first.iter().copied().chain(parts))
+                self.block
+                    .add(common, row.first.iter().copied().chain(parts))
             }
             Some(_) => Err(failure("missing OTLP bytes")),
         }
     }
 
-    fn see_partition(&mut self, row: &[Field]) -> Result<()> {
-        let Some((key, time)) = self
-            .partition
-            .as_ref()
-            .and_then(|key| Some((key, row.get(key.column)?)))
-        else {
+    fn see_partition(&mut self, common: &[Field], own: &[Field]) -> Result<()> {
+        let Some(key) = &self.partition else {
+            return Ok(());
+        };
+        let time = match key.column.checked_sub(common.len()) {
+            Some(column) => own.get(column),
+            None => common.get(key.column),
+        };
+        let Some(time) = time else {
             return Ok(());
         };
         // Most rows are of the day of the one before.
@@ -273,22 +280,22 @@ impl Store {
         }
         let row = args.iter().map(|arg| borrowed(arg).map(Field::from));
         let row: Vec<_> = row.collect::<Result<_>>()?;
-        self.add(sql, &row)?;
+        self.add(sql, None, &row)?;
         Ok(1)
     }
 
-    /// Inserts one row, or holds it back within a transaction.
-    pub fn add(&self, sql: &str, row: &[Field]) -> Result<()> {
+    /// Inserts one row that has `common` in its first columns, or holds it back within a transaction.
+    pub fn add(&self, sql: &str, common: Option<&Common>, own: &[Field]) -> Result<()> {
         let mut pending = self.pending.borrow_mut();
         if let Some(batch) = pending.batches.get_mut(sql) {
-            return batch.add(row);
+            return batch.add(common, own);
         }
         if pending.is_open {
             let batch = pending.batches.entry(sql.into());
-            return batch.or_insert(self.batch(sql)?).add(row);
+            return batch.or_insert(self.batch(sql)?).add(common, own);
         }
         let mut batch = self.batch(sql)?;
-        batch.add(row)?;
+        batch.add(common, own)?;
         self.insert(batch.encode()?)
     }
 

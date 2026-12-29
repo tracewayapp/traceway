@@ -13,7 +13,10 @@ use std::{env, ops::Deref, time::Instant};
 
 use rusqlite::Result;
 
-use crate::{config::dotenv, db::telemetry::Field};
+use crate::{
+    config::dotenv,
+    db::telemetry::{Common, Field},
+};
 pub use clickhouse::Store as ClickHouse;
 pub use failure::{Failure, failure};
 pub use pool::{Lease, SESSIONS, lookups, readers, writers};
@@ -113,11 +116,11 @@ impl Connection {
         }
     }
 
-    /// Inserts a row of telemetry.
-    pub fn insert(&self, sql: &str, row: &[Field]) -> Result<()> {
+    /// Inserts a row of telemetry that has `common` in its first columns.
+    pub fn insert(&self, sql: &str, common: Option<&Common>, own: &[Field]) -> Result<()> {
         match self {
             Self::Pg(_) => Err(failure("PostgreSQL holds no telemetry")),
-            Self::Ch(db) => db.add(sql, row),
+            Self::Ch(db) => db.add(sql, common, own),
         }
     }
 }

@@ -29,6 +29,30 @@ pub fn read<'a, M: Message<'a>>(data: &'a [u8]) -> Result<(M, bool)> {
     Ok((message, input.is_canonical))
 }
 
+/// How deep the records of a [`LogsOutline`] are in it.
+const ITEM_DEPTH: usize = 3;
+
+/// Reads one record of a [`LogsOutline`] in the place of another.
+pub fn read_record<'a>(data: &'a [u8], record: &mut LogRecord<'a>) -> Result<()> {
+    let mut attributes = mem::take(&mut record.attributes);
+    attributes.clear();
+    *record = LogRecord {
+        attributes,
+        ..LogRecord::default()
+    };
+    read_item(data, record)
+}
+
+fn read_item<'a>(data: &'a [u8], item: &mut impl Message<'a>) -> Result<()> {
+    let mut input = Reader {
+        rest: data,
+        depth: MAX_DEPTH - ITEM_DEPTH,
+        is_again: false,
+        is_canonical: true,
+    };
+    input.fields(item)
+}
+
 /// What of a `ResourceSpans` or a `ScopeSpans` is before and after the items in it, which is the same for
 /// each of them. For bytes as prost writes them.
 pub fn around_items(message: &[u8]) -> Result<[&[u8]; 2]> {
@@ -190,6 +214,21 @@ mod kinds {
         wire: WireType,
         input: Input<'_, 'a>,
     ) -> Result<()> {
+        make_room(to, input);
+        to.push(M::default());
+        input.message(wire, to.last_mut().ok_or(Invalid)?)
+    }
+
+    /// Messages to be read later, one at a time.
+    pub fn unread<'a>(to: &mut Vec<&'a [u8]>, wire: WireType, input: Input<'_, 'a>) -> Result<()> {
+        expect(wire, WireType::LengthDelimited)?;
+        make_room(to, input);
+        to.push(input.delimited()?);
+        Ok(())
+    }
+
+    /// Before the first of a list of messages.
+    fn make_room<T>(to: &mut Vec<T>, input: &Reader) {
         if to.is_empty() {
             // The others are mostly about as long as the first, and each has at least two bytes.
             const MOST: usize = 4096;
@@ -198,8 +237,6 @@ mod kinds {
             let others = ahead.len() / first.saturating_add(2);
             to.reserve(1 + others.min(MOST));
         }
-        to.push(M::default());
-        input.message(wire, to.last_mut().ok_or(Invalid)?)
     }
 
     pub fn bytes<'a>(to: &mut &'a [u8], wire: WireType, input: Input<'_, 'a>) -> Result<()> {
@@ -302,9 +339,10 @@ mod kinds {
 }
 
 macro_rules! messages {
-    ($($name:ident $(<$life:lifetime>)? $({$raw:ident})? {
+    ($($(#[$about:meta])* $name:ident $(<$life:lifetime>)? $({$raw:ident})? {
         $($number:literal $kind:ident $field:ident: $type:ty,)*
     })*) => {$(
+        $(#[$about])*
         #[derive(Clone, Debug, Default, PartialEq)]
         #[allow(dead_code)]
         pub struct $name $(<$life>)? {
@@ -448,6 +486,21 @@ messages! {
         10 bytes span_id: &'a [u8],
         11 fixed64 observed_time_unix_nano: u64,
         12 string event_name: &'a str,
+    }
+
+    /// A [`LogsRequest`] whose records are still to be read, with [`read_record`].
+    LogsOutline<'a> {
+        1 messages resource_logs: Vec<ResourceLogsOutline<'a>>,
+    }
+    ResourceLogsOutline<'a> {
+        1 message resource: Option<Resource<'a>>,
+        2 messages scope_logs: Vec<ScopeLogsOutline<'a>>,
+        3 string schema_url: &'a str,
+    }
+    ScopeLogsOutline<'a> {
+        1 message scope: Option<InstrumentationScope<'a>>,
+        2 unread log_records: Vec<&'a [u8]>,
+        3 string schema_url: &'a str,
     }
 
     TracesRequest<'a> {

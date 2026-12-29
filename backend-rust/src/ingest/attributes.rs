@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    db::telemetry::Map,
+    db::telemetry::{Map, new_id, sort},
     json::canonical,
     models::otlp::{AnyValue, KeyValue, Value as Field},
     time::stamp,
@@ -32,12 +32,16 @@ fn canonical_spelling(id: &str) -> Option<String> {
 /// Collects attributes, among which a session has its one spelling.
 fn map<'a>(entries: Vec<(&'a str, Cow<'a, str>)>) -> Map<'a> {
     let mut map = Map::new(entries);
+    spell_session(&mut map);
+    map
+}
+
+fn spell_session(map: &mut Map) {
     if let Some(session) = map.get_mut(SESSION)
         && let Some(spelled) = canonical_spelling(session)
     {
         *session = spelled.into();
     }
-    map
 }
 
 pub fn text<'a>(value: &AnyValue<'a>) -> Cow<'a, str> {
@@ -117,6 +121,87 @@ pub fn attrs<'a>(attributes: &[KeyValue<'a>]) -> Map<'a> {
 /// The same, to change them.
 pub fn fields(attributes: &[KeyValue]) -> BTreeMap<String, String> {
     attrs(attributes).to_fields()
+}
+
+/// Sorts the attributes of many records as [`attrs`] does. A program sends the same few lists of names
+/// over and over, so it is remembered how each was sorted.
+pub struct Orders<'a> {
+    /// Names to look out for.
+    wanted: &'static [&'static str],
+    /// Whether the last attributes had one of them.
+    pub has_wanted: bool,
+    known: Vec<Order<'a>>,
+    /// Which of them the next new one replaces.
+    oldest: usize,
+}
+
+struct Order<'a> {
+    /// The names as they were sent.
+    names: Vec<&'a str>,
+    /// Which of them are kept, in the order of the names.
+    places: Vec<usize>,
+    has_wanted: bool,
+    has_session: bool,
+    /// By which the store knows the sorted names again.
+    id: u64,
+}
+
+impl<'a> Orders<'a> {
+    const MOST: usize = 8;
+
+    pub fn new(wanted: &'static [&'static str]) -> Self {
+        Self {
+            wanted,
+            has_wanted: false,
+            known: vec![],
+            oldest: 0,
+        }
+    }
+
+    /// Makes `map` that of `attributes`.
+    pub fn sort(&mut self, attributes: &[KeyValue<'a>], map: &mut Map<'a>) {
+        let is_same = |order: &Order| {
+            order.names.len() == attributes.len()
+                && order.names.iter().zip(attributes).all(|(a, b)| *a == b.key)
+        };
+        let known = self.known.iter().position(is_same);
+        let known = known.unwrap_or_else(|| self.remember(attributes));
+        let order = &self.known[known];
+        self.has_wanted = order.has_wanted;
+        let sorted = order.places.iter().map_while(|place| {
+            let field = &attributes[*place];
+            let value = field.value.as_ref()?.value.as_ref()?;
+            Some((field.key, scalar(value)?))
+        });
+        if map.refill(sorted, order.id) < order.places.len() {
+            // One of them has no value that is a text.
+            *map = attrs(attributes);
+        } else if order.has_session {
+            spell_session(map);
+        }
+    }
+
+    fn remember(&mut self, attributes: &[KeyValue<'a>]) -> usize {
+        let names: Vec<_> = attributes.iter().map(|field| field.key).collect();
+        let places = names.iter().copied().zip(0..);
+        let mut places: Vec<_> = places.filter(|(name, _)| *name != DEBUG_IDS).collect();
+        sort(&mut places);
+        let order = Order {
+            has_wanted: names.iter().any(|name| self.wanted.contains(name)),
+            has_session: names.contains(&SESSION),
+            places: places.into_iter().map(|(_, place)| place).collect(),
+            names,
+            id: new_id(),
+        };
+        if self.known.len() < Self::MOST {
+            self.known.push(order);
+            return self.known.len() - 1;
+        }
+        let place = self.oldest;
+        self.oldest = (place + 1) % Self::MOST;
+        self.known[place] = order;
+        place
+    }
 }
 
 fn push_attrs<'a>(entries: &mut Vec<(&'a str, Cow<'a, str>)>, attributes: &[KeyValue<'a>]) {

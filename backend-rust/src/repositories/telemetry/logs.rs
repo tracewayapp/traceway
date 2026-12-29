@@ -14,7 +14,7 @@ use super::{
     suggestions::Source,
 };
 use crate::{
-    db::telemetry::{self, Field, Map, Shared, Stored, params_from_iter},
+    db::telemetry::{self, Common, Field, Map, Shared, Stored, params_from_iter},
     error::{Error, Result},
     models::{
         log::{AttributeFilter, Bucket, Condition, Histogram, Record, Selection},
@@ -255,10 +255,36 @@ pub fn chart<'a>(
     }
 }
 
+/// Where records come from: a program, and the library in it that logged them.
+pub struct Logger<'a> {
+    pub project: &'a str,
+    pub service: &'a str,
+    pub resource_schema_url: &'a str,
+    pub resource: &'a Shared<'a>,
+    pub scope_schema_url: &'a str,
+    pub scope_name: &'a str,
+    pub scope_version: &'a str,
+    pub scope: &'a Shared<'a>,
+}
+
+impl<'a> From<Logger<'a>> for Common<'a> {
+    fn from(logger: Logger<'a>) -> Self {
+        Self::new(vec![
+            Field::Text(logger.project),
+            Field::Text(logger.service),
+            Field::Text(logger.resource_schema_url),
+            Field::Shared(logger.resource),
+            Field::Text(logger.scope_schema_url),
+            Field::Text(logger.scope_name),
+            Field::Text(logger.scope_version),
+            Field::Shared(logger.scope),
+        ])
+    }
+}
+
 /// A record to store.
 pub struct NewRecord<'a> {
     pub id: Uuid,
-    pub project: &'a str,
     /// In nanoseconds since 1970.
     pub at: i64,
     pub trace: &'a [u8],
@@ -266,14 +292,7 @@ pub struct NewRecord<'a> {
     pub trace_flags: u8,
     pub severity_text: &'a str,
     pub severity: u8,
-    pub service: &'a str,
     pub body: &'a str,
-    pub resource_schema_url: &'a str,
-    pub resource: &'a Shared<'a>,
-    pub scope_schema_url: &'a str,
-    pub scope_name: &'a str,
-    pub scope_version: &'a str,
-    pub scope: &'a Shared<'a>,
     pub attributes: &'a Map<'a>,
 }
 
@@ -282,30 +301,24 @@ pub struct Writer<'a>(telemetry::Inserter<'a>);
 
 impl<'a> Writer<'a> {
     pub fn new(target: impl Into<telemetry::Target<'a>>) -> Self {
-        let columns = "id,project_id,timestamp,trace_id,span_id,trace_flags,severity_text,severity_number,service_name,body,resource_schema_url,resource_attributes,scope_schema_url,scope_name,scope_version,scope_attributes,log_attributes";
+        let columns = "project_id,service_name,resource_schema_url,resource_attributes,scope_schema_url,scope_name,scope_version,scope_attributes,id,timestamp,trace_id,span_id,trace_flags,severity_text,severity_number,body,log_attributes";
         Self(telemetry::Inserter::new(target, "log_records", columns))
     }
 
-    pub fn add(&mut self, record: NewRecord) -> telemetry::Result<()> {
-        self.0.add_fields(&[
+    /// `logger` is made of a [`Logger`].
+    pub fn add(&mut self, logger: &Common, record: NewRecord) -> telemetry::Result<()> {
+        let own = [
             Field::Id(record.id),
-            Field::Text(record.project),
             Field::Time(record.at),
             Field::Hex(record.trace),
             Field::Hex(record.span),
             Field::Integer(record.trace_flags.into()),
             Field::Text(record.severity_text),
             Field::Integer(record.severity.into()),
-            Field::Text(record.service),
             Field::Text(record.body),
-            Field::Text(record.resource_schema_url),
-            Field::Shared(record.resource),
-            Field::Text(record.scope_schema_url),
-            Field::Text(record.scope_name),
-            Field::Text(record.scope_version),
-            Field::Shared(record.scope),
             Field::Map(record.attributes),
-        ])
+        ];
+        self.0.add_among(logger, &own)
     }
 
     pub fn finish(self) -> telemetry::Result<()> {

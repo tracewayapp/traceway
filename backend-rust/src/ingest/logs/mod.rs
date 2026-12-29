@@ -1,6 +1,8 @@
 //! Log records, and what the browser and app SDKs report as events among them: errors, sessions
 //! and page performance.
 
+pub mod plain;
+
 use std::{borrow::Cow, cell::OnceCell};
 
 use uuid::Uuid;
@@ -13,12 +15,11 @@ use super::{
 use crate::{
     app::App,
     client_logs, client_metrics,
-    db::telemetry::{Inserts, Map, Shared, Target},
+    db::telemetry::{Common, Inserts, Map, Shared, Target},
     error::Result,
     ext,
     ingest::exceptions::{
-        STACK,
-        source::Source,
+        self, STACK,
         stacks::{Resolved, Stacks},
     },
     models::{
@@ -27,7 +28,7 @@ use crate::{
     },
     monitoring,
     notifications::Events,
-    repositories::telemetry::logs::{NewRecord, Writer},
+    repositories::telemetry::logs::{Logger, NewRecord, Writer},
     sdk::{self, progress::CAPTURE_IDS},
 };
 
@@ -132,7 +133,6 @@ struct Origin<'a> {
     raw: &'a [KeyValue<'a>],
     attributes: Shared<'a>,
     fields: OnceCell<Fields>,
-    schema_url: &'a str,
     service: &'a str,
 }
 
@@ -144,7 +144,6 @@ impl<'a> Origin<'a> {
             raw,
             attributes: attrs(raw).into(),
             fields: OnceCell::new(),
-            schema_url: resource.schema_url,
             service: string_attr(raw, "service.name"),
         }
     }
@@ -152,13 +151,6 @@ impl<'a> Origin<'a> {
     fn fields(&self) -> &Fields {
         self.fields.get_or_init(|| self.attributes.map.to_fields())
     }
-}
-
-/// The library it logged through.
-struct Scope<'a> {
-    about: &'a InstrumentationScope<'a>,
-    attributes: Shared<'a>,
-    schema_url: &'a str,
 }
 
 impl Import<'_, '_> {
@@ -171,14 +163,21 @@ impl Import<'_, '_> {
         let mut vitals = vec![];
         for group in &resource.scope_logs {
             let unnamed = InstrumentationScope::default();
-            let about = group.scope.as_ref().unwrap_or(&unnamed);
-            let scope = Scope {
-                about,
-                attributes: attrs(&about.attributes).into(),
-                schema_url: group.schema_url,
+            let scope = group.scope.as_ref().unwrap_or(&unnamed);
+            let scope_attributes = attrs(&scope.attributes).into();
+            let logger = Logger {
+                project: &self.project.id,
+                service: origin.service,
+                resource_schema_url: resource.schema_url,
+                resource: &origin.attributes,
+                scope_schema_url: group.schema_url,
+                scope_name: scope.name,
+                scope_version: scope.version,
+                scope: &scope_attributes,
             };
+            let logger = logger.into();
             for record in &group.log_records {
-                vitals.extend(self.record(&origin, &scope, record)?);
+                vitals.extend(self.record(&origin, scope, &logger, record)?);
             }
         }
         Ok((!vitals.is_empty()).then(|| (origin.fields().clone(), vitals)))
@@ -187,13 +186,11 @@ impl Import<'_, '_> {
     fn record(
         &mut self,
         origin: &Origin,
-        scope: &Scope,
+        scope: &InstrumentationScope,
+        logger: &Common,
         record: &LogRecord,
     ) -> Result<Vec<client_metrics::Vital>> {
-        let at = match record.time_unix_nano {
-            0 => record.observed_time_unix_nano,
-            at => at,
-        };
+        let at = time(record);
         let mut attributes = attrs(&record.attributes);
         let body = record.body.as_ref().map(text).unwrap_or_default();
         let mut vitals = vec![];
@@ -206,27 +203,7 @@ impl Import<'_, '_> {
         if !self.kept {
             return Ok(vitals);
         }
-        let severity = u8::try_from(record.severity_number).unwrap_or_default();
-        self.logs.add(NewRecord {
-            id: Uuid::new_v4(),
-            project: &self.project.id,
-            at: otel_nanos(at),
-            trace: otel_id(record.trace_id, 16),
-            span: otel_id(record.span_id, 8),
-            // The low byte holds the W3C trace flags.
-            trace_flags: record.flags as u8,
-            severity_text: &severity_text(record.severity_text, severity),
-            severity,
-            service: origin.service,
-            body: &body,
-            resource_schema_url: origin.schema_url,
-            resource: &origin.attributes,
-            scope_schema_url: scope.schema_url,
-            scope_name: scope.about.name,
-            scope_version: scope.about.version,
-            scope: &scope.attributes,
-            attributes: &attributes,
-        })?;
+        add(&mut self.logs, logger, record, &body, &attributes)?;
         Ok(vitals)
     }
 
@@ -234,7 +211,7 @@ impl Import<'_, '_> {
     fn special(
         &mut self,
         origin: &Origin,
-        scope: &Scope,
+        scope: &InstrumentationScope,
         record: &LogRecord,
         at: u64,
         body: &str,
@@ -242,12 +219,12 @@ impl Import<'_, '_> {
     ) -> Result<Vec<client_metrics::Vital>> {
         let project = self.project;
         let event = event_name(record, fields);
-        let source = Source {
+        let source = exceptions::source::Source {
             stacks: Stacks {
                 resolved: self.resolved,
                 symbols_enabled: project.symbols,
                 project: &project.id,
-                scope: scope.about.name,
+                scope: scope.name,
                 resource: origin.raw,
             },
             client: project.client,
@@ -283,18 +260,50 @@ impl Import<'_, '_> {
             at,
             fields,
             origin.fields(),
-            scope.about.name,
-            scope.about.version,
+            scope.name,
+            scope.version,
         );
         source.log(self.rows, at, &event, body, fields, &record.attributes)?;
         Ok(vitals)
     }
 }
 
-/// Whether a record is an event, has a stack that symbols may make readable, or is part of a capture.
+fn time(record: &LogRecord) -> u64 {
+    match record.time_unix_nano {
+        0 => record.observed_time_unix_nano,
+        at => at,
+    }
+}
+
+fn add(
+    logs: &mut Writer,
+    logger: &Common,
+    record: &LogRecord,
+    body: &str,
+    attributes: &Map,
+) -> Result<()> {
+    let severity = u8::try_from(record.severity_number).unwrap_or_default();
+    let row = NewRecord {
+        id: Uuid::new_v4(),
+        at: otel_nanos(time(record)),
+        trace: otel_id(record.trace_id, 16),
+        span: otel_id(record.span_id, 8),
+        // The low byte holds the W3C trace flags.
+        trace_flags: record.flags as u8,
+        severity_text: &severity_text(record.severity_text, severity),
+        severity,
+        body,
+        attributes,
+    };
+    Ok(logs.add(logger, row)?)
+}
+
+/// The attributes that make more of a record than a line of a log: an event, a stack that symbols may
+/// make readable, or a part of a capture.
+const SPECIAL: [&str; 3] = ["event.name", STACK, CAPTURE_IDS];
+
 fn is_special(record: &LogRecord, attributes: &Map) -> bool {
-    const KEYS: [&str; 3] = ["event.name", STACK, CAPTURE_IDS];
-    !record.event_name.is_empty() || KEYS.iter().any(|key| attributes.get(key).is_some())
+    !record.event_name.is_empty() || SPECIAL.iter().any(|key| attributes.get(key).is_some())
 }
 
 /// What the record is an event of, which older SDKs put in an attribute. It is stored as one, since

@@ -124,12 +124,24 @@ fn traces(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
 fn logs(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     let started = Instant::now();
     let encoded = otlp::encoded(&schema::LOGS_REQUEST, data, upload.protobuf)?;
+    let project = &upload.project;
+    let meter = ext::Upload::new(project.org, &project.id);
+    if !project.client && meter.allowed.data && meter.allowed.exceptions {
+        let _storing = monitoring::span("storing log records");
+        let stored = logs::plain::store(app, project, &encoded).map_err(retryable)?;
+        if let Some(logs::plain::Stored { records, decoded }) = stored {
+            monitoring::logs_received(records);
+            let stored = started.elapsed() - decoded;
+            monitoring::ingest_batch("logs", "log_records", decoded, stored, records, data.len());
+            monitoring::logs_accepted(records);
+            meter.stored(data.len());
+            return Ok(logs_answer(0, upload.protobuf));
+        }
+    }
     let (mut batch, _) = otlp::read::<LogsRequest, ExportLogsServiceRequest>(&encoded)?;
     let decoded = started.elapsed();
     let records = client_logs::records(&batch).count();
     monitoring::logs_received(records);
-    let project = &upload.project;
-    let meter = ext::Upload::new(project.org, &project.id);
     let outcome = if project.client {
         client_logs::throttle(app, &project.id, upload.ip, &mut batch)
     } else {

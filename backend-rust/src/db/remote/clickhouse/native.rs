@@ -23,7 +23,7 @@ use uuid::Uuid;
 use super::packed::{Blocks, Packer};
 use crate::db::{
     remote::failure,
-    telemetry::{Field, Shared},
+    telemetry::{Common, Field, Map},
 };
 use crate::time::stamp;
 
@@ -33,6 +33,8 @@ const NANOS: i64 = 1_000_000_000;
 const GROWTH: usize = 16;
 /// A list never gets more room than this at a time that it might not need.
 const MAX_ROOM: usize = 1 << 20;
+/// Of how many lists of names a column of maps remembers where they are.
+const MOST_NAMES: usize = 16;
 /// Go's zero time, which its driver stores as the epoch.
 const UNSET: DateTime<Utc> =
     NaiveDateTime::new(NaiveDate::from_ymd_opt(1, 1, 1).unwrap(), NaiveTime::MIN).and_utc();
@@ -65,6 +67,7 @@ impl Types {
             columns: columns.collect::<Result<_>>()?,
             count: 0,
             room: 1,
+            group: None,
             is_broken: false,
         })
     }
@@ -76,34 +79,83 @@ pub struct Block {
     pub count: usize,
     /// The rows it has room for.
     room: usize,
+    group: Option<Group>,
     /// Whether a row did not fit, which leaves some columns with one value more than the others.
     is_broken: bool,
 }
 
+/// The last rows, when they have their first values in common: those are in the columns only once.
+struct Group {
+    /// Of the [`Common`] they have.
+    id: u64,
+    /// The rows before it.
+    before: usize,
+    /// Where the values are, column by column.
+    starts: Vec<Start>,
+}
+
 impl Block {
-    /// Adds a row. A value that is missing where the table takes none gets the column's default.
-    pub fn add<'a>(&mut self, row: impl IntoIterator<Item = Field<'a>>) -> Result<()> {
-        let pushed = self.push(row.into_iter());
+    /// Adds a row, whose first values are those of `common`. A value that is missing where the table
+    /// takes none gets the column's default.
+    pub fn add<'a>(
+        &mut self,
+        common: Option<&Common>,
+        own: impl IntoIterator<Item = Field<'a>>,
+    ) -> Result<()> {
+        let pushed = self
+            .group(common)
+            .and_then(|common| self.push(common, own.into_iter()));
         self.is_broken |= pushed.is_err();
         pushed
     }
 
-    fn push<'a>(&mut self, mut row: impl Iterator<Item = Field<'a>>) -> Result<()> {
+    /// Makes `common` that of the last rows, and tells how many columns it fills.
+    fn group(&mut self, common: Option<&Common>) -> Result<usize> {
+        if let (Some(group), Some(common)) = (&self.group, common)
+            && group.id == common.id
+        {
+            return Ok(common.values.len());
+        }
+        self.end_group();
+        let Some(common) = common else {
+            return Ok(0);
+        };
+        let mut starts = Vec::with_capacity(common.values.len());
+        for ((name, kind), value) in self.columns.iter_mut().zip(&common.values) {
+            starts.push(kind.push(name, *value, self.count)?);
+        }
+        self.group = Some(Group {
+            id: common.id,
+            before: self.count,
+            starts,
+        });
+        Ok(common.values.len())
+    }
+
+    /// Repeats what the last rows have in common for each of them.
+    fn end_group(&mut self) {
+        let Some(group) = self.group.take() else {
+            return;
+        };
+        let rows = self.count - group.before;
+        for ((_, kind), start) in self.columns.iter_mut().zip(group.starts) {
+            kind.column.repeat(start, rows);
+        }
+    }
+
+    /// Adds a row to all columns but the first ones.
+    fn push<'a>(&mut self, first: usize, mut row: impl Iterator<Item = Field<'a>>) -> Result<()> {
         if self.count == self.room {
             self.room *= GROWTH;
-            for (_, kind) in &mut self.columns {
+            for (_, kind) in &mut self.columns[first..] {
                 kind.column.reserve(self.count);
             }
         }
-        for (name, kind) in &mut self.columns {
+        for (name, kind) in self.columns.iter_mut().skip(first) {
             let value = row
                 .next()
                 .ok_or_else(|| failure("a row that is too short"))?;
-            if matches!(value, Field::Null) {
-                kind.allow_nulls(self.count);
-            }
-            let pushed = kind.column.push(value);
-            pushed.map_err(|e| failure(format!("column {name}: {e}")))?;
+            kind.push(name, value, self.count)?;
         }
         if row.next().is_some() {
             return Err(failure("a row that is too long"));
@@ -112,7 +164,8 @@ impl Block {
         Ok(())
     }
 
-    pub fn encode(&self) -> Result<Blocks> {
+    pub fn encode(mut self) -> Result<Blocks> {
+        self.end_group();
         if self.is_broken {
             return Err(failure("a row did not fit its table"));
         }
@@ -175,6 +228,17 @@ impl Type {
         })
     }
 
+    /// Adds a value to the column `name`, which has `count` already, and tells where it is.
+    fn push(&mut self, name: &str, value: Field, count: usize) -> Result<Start> {
+        if matches!(value, Field::Null) {
+            self.allow_nulls(count);
+        }
+        let start = self.column.end();
+        let pushed = self.column.push(value);
+        pushed.map_err(|e| failure(format!("column {name}: {e}")))?;
+        Ok(start)
+    }
+
     /// The server takes a null for a value that is missing, and puts the column's default there. The
     /// column has `count` values already.
     fn allow_nulls(&mut self, count: usize) {
@@ -209,6 +273,9 @@ enum Column {
     Tuple(Vec<Column>),
 }
 
+/// Where a value begins in the one or two lists that hold those of its column.
+type Start = (usize, usize);
+
 /// A text of a JSON object, borrowed unless it has escapes.
 #[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 struct Text<'a>(#[serde(borrow)] Cow<'a, str>);
@@ -229,8 +296,8 @@ impl Column {
                 }
             }
             Self::Map(maps) => match value {
-                Field::Map(map) => maps.push(map.iter()),
-                Field::Shared(shared) => maps.push_shared(shared),
+                Field::Map(map) => maps.push(map),
+                Field::Shared(shared) => maps.push(&shared.map),
                 _ => maps.push_json(&text(value))?,
             },
             Self::Array(..) | Self::Tuple(_) => {
@@ -242,6 +309,32 @@ impl Column {
             }
         }
         Ok(())
+    }
+
+    /// Where the next value begins. Lists and tuples do not tell.
+    fn end(&self) -> Start {
+        match self {
+            Self::Plain(_, data) => (data.len(), 0),
+            Self::Dictionary(dictionary) => (dictionary.values.len(), 0),
+            Self::Nullable(nulls, _, data) => (nulls.len(), data.len()),
+            Self::Map(maps) => maps.end(),
+            Self::Array(..) | Self::Tuple(_) => (0, 0),
+        }
+    }
+
+    /// Has the last value, which begins at `start`, `times` times. No column of a list or a tuple is
+    /// among those that rows have in common.
+    fn repeat(&mut self, start: Start, times: usize) {
+        match self {
+            Self::Plain(_, data) => repeat(data, start.0, times),
+            Self::Dictionary(dictionary) => repeat(&mut dictionary.values, start.0, times),
+            Self::Nullable(nulls, _, data) => {
+                repeat(nulls, start.0, times);
+                repeat(data, start.1, times);
+            }
+            Self::Map(maps) => maps.repeat(start, times),
+            Self::Array(..) | Self::Tuple(_) => unreachable!("rows have no list in common"),
+        }
     }
 
     /// Makes room for more values like the `count` there are.
@@ -315,90 +408,103 @@ fn reserve<T>(items: &mut Vec<T>, count: usize) {
     items.reserve(more.min(MAX_ROOM));
 }
 
+/// Has what is from `start` on `times` times behind each other.
+fn repeat<T: Copy>(items: &mut Vec<T>, start: usize, times: usize) {
+    let end = start + times * (items.len() - start);
+    items.reserve(end.saturating_sub(items.len()));
+    while items.len() < end {
+        let there = items.len() - start;
+        items.extend_from_within(start..start + there.min(end - items.len()));
+    }
+}
+
 fn add_end(ends: &mut Vec<u64>, items: usize) {
     ends.push(ends.last().unwrap_or(&0) + items as u64);
 }
 
-/// Maps from text to text. The attributes of a resource come with every one of its rows, so a map that
-/// is the same as the one before is copied.
+/// Maps from text to text. A JSON that is the same as the one before is not read again.
 #[derive(Clone, Default)]
 struct Maps {
     ends: Vec<u64>,
     keys: Dictionary,
     values: Vec<u8>,
-    last: Last,
-    /// Where the keys and values of the last map start.
-    last_starts: (usize, usize),
-}
-
-/// By what the last map is known.
-#[derive(Clone, Default, PartialEq)]
-enum Last {
-    #[default]
-    Nothing,
-    Json(Vec<u8>),
-    Shared(u64),
+    /// Where the names of a map are, by what they are known.
+    names: Vec<(u64, usize)>,
+    /// The last map, if it came as JSON.
+    json: Option<Vec<u8>>,
+    /// Where the last map begins.
+    last: Start,
 }
 
 impl Maps {
-    fn starts(&self) -> (usize, usize) {
+    /// The number of keys, and that of the bytes of the values.
+    fn end(&self) -> Start {
         (self.keys.values.len(), self.values.len())
     }
 
-    /// Adds a map whose keys are sorted.
-    fn push<'a>(&mut self, entries: impl Iterator<Item = (&'a str, &'a str)>) {
-        let starts = self.starts();
-        // Maps in one column mostly have the same keys, in the same order.
-        for (likely, (key, value)) in (self.last_starts.0..).zip(entries) {
-            let known = self.keys.values[..starts.0].get(likely).copied();
-            self.keys.push_likely(key.as_bytes(), known);
-            write_text(&mut self.values, value.as_bytes());
-        }
-        self.end(starts, Last::Nothing);
-    }
-
-    fn end(&mut self, starts: (usize, usize), last: Last) {
-        self.last = last;
-        self.last_starts = starts;
-        self.ends.push(self.keys.values.len() as u64);
-    }
-
-    fn push_shared(&mut self, shared: &Shared) {
-        let last = Last::Shared(shared.id);
-        if self.last == last {
-            self.push_last();
+    fn push(&mut self, map: &Map) {
+        let start = self.end();
+        let entries = map.iter();
+        let known = map.names().and_then(|names| {
+            let known = self.names.iter().find(|(known, _)| *known == names);
+            known.map(|(_, start)| *start)
+        });
+        if let Some(known) = known {
+            self.keys
+                .values
+                .extend_from_within(known..known + entries.len());
+            for (_, value) in entries {
+                write_text(&mut self.values, value.as_bytes());
+            }
         } else {
-            self.push(shared.map.iter());
-            self.last = last;
+            // Maps in one column mostly have the same keys, in the same order.
+            for (likely, (key, value)) in (self.last.0..).zip(entries) {
+                let known = self.keys.values[..start.0].get(likely).copied();
+                self.keys.push_likely(key.as_bytes(), known);
+                write_text(&mut self.values, value.as_bytes());
+            }
+            if self.names.len() < MOST_NAMES {
+                self.names.extend(map.names().map(|names| (names, start.0)));
+            }
         }
+        self.json = None;
+        self.finish(start);
     }
 
-    fn push_last(&mut self) {
-        let starts = self.starts();
-        let (keys, values) = self.last_starts;
-        self.keys.values.extend_from_within(keys..);
-        self.values.extend_from_within(values..);
-        self.last_starts = starts;
+    /// Ends the map that begins at `start`.
+    fn finish(&mut self, start: Start) {
+        self.last = start;
         self.ends.push(self.keys.values.len() as u64);
     }
 
     fn push_json(&mut self, json: &[u8]) -> Result<()> {
         let json = if json.is_empty() { b"{}" } else { json };
-        if matches!(&self.last, Last::Json(last) if last == json) {
-            self.push_last();
-            return Ok(());
+        let start = self.end();
+        if self.json.as_deref() == Some(json) {
+            self.keys.values.extend_from_within(self.last.0..);
+            self.values.extend_from_within(self.last.1..);
+        } else {
+            self.read(json).map_err(failure)?;
+            self.json = Some(json.into());
         }
-        let starts = self.starts();
-        self.read(json).map_err(failure)?;
-        self.end(starts, Last::Json(json.into()));
+        self.finish(start);
         Ok(())
+    }
+
+    /// Has the last map, which begins at `start`, `times` times.
+    fn repeat(&mut self, start: Start, times: usize) {
+        let entries = self.keys.values.len() - start.0;
+        repeat(&mut self.keys.values, start.0, times);
+        repeat(&mut self.values, start.1, times);
+        self.ends
+            .extend((2..=times).map(|time| (start.0 + time * entries) as u64));
     }
 
     /// Its keys have to be sorted, because a map in a sorting key is compared in the order it was written
     /// in. Ingest writes them so; other maps are sorted first.
     fn read(&mut self, json: &[u8]) -> serde_json::Result<()> {
         let mut reader = serde_json::Deserializer::from_slice(json);
-        let (keys, values) = self.starts();
+        let (keys, values) = self.end();
         if reader.deserialize_map(SortedMap(self))? {
             return reader.end();
         }
@@ -741,7 +847,7 @@ mod tests {
     use rusqlite::types::Value;
 
     use super::*;
-    use crate::db::telemetry::Map;
+    use crate::db::telemetry::Shared;
 
     fn text(text: &str) -> Value {
         Value::Text(text.into())
@@ -757,7 +863,7 @@ mod tests {
         let mut block = types.block(&["c".into()]).unwrap();
         let count = values.len() as u8;
         for value in &values {
-            block.add([field(value)]).unwrap();
+            block.add(None, [field(value)]).unwrap();
         }
         let block = block.encode().unwrap().unpacked();
         assert_eq!(block[..4], [1, count, 1, b'c']);
@@ -815,7 +921,7 @@ mod tests {
                 } else {
                     Field::Text(text)
                 };
-                block.add([value]).unwrap();
+                block.add(None, [value]).unwrap();
             }
             assert_eq!(block.count, texts.len());
             let block = block.encode().unwrap().unpacked();
@@ -974,9 +1080,9 @@ mod tests {
             ("at", "soon", "2026-03-01T19:00:01Z"),
         ] {
             let mut block = types.block(&[name.into()]).unwrap();
-            let refused = block.add([Field::Text(value)]).unwrap_err();
+            let refused = block.add(None, [Field::Text(value)]).unwrap_err();
             assert!(refused.to_string().contains(name), "{name}");
-            block.add([Field::Text(valid)]).unwrap();
+            block.add(None, [Field::Text(valid)]).unwrap();
             assert!(block.encode().is_err(), "{name}: other rows are not sent");
         }
     }
@@ -985,7 +1091,7 @@ mod tests {
         let types = Types::new([("c", kind)].into_iter());
         let mut block = types.block(&["c".into()]).unwrap();
         for value in values {
-            block.add([value]).unwrap();
+            block.add(None, [value]).unwrap();
         }
         block.encode().unwrap().unpacked()
     }

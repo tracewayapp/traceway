@@ -29,7 +29,7 @@ pub use crate::db::telemetry::sql::*;
 pub use crate::monitoring::duck::Connection;
 #[cfg(feature = "duckdb")]
 pub use ::duckdb::{Error, Result, Row, ToSql, params, params_from_iter};
-pub use field::{Field, Map, Otlp, Shared};
+pub use field::{Common, Field, Map, Otlp, Shared, new_id, sort};
 pub use insert::{Inserter, Inserts, Target};
 pub use json::Stored;
 #[cfg(not(feature = "pgch"))]

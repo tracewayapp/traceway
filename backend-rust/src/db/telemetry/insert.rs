@@ -4,7 +4,7 @@ use std::{borrow::Cow, cell::RefCell};
 
 #[cfg(not(feature = "pgch"))]
 use super::Rows;
-use super::{Connection, Field, Result, ToSql, Transaction};
+use super::{Common, Connection, Field, Result, ToSql, Transaction};
 
 #[cfg(feature = "duckdb")]
 type Writer<'a> = crate::monitoring::duck::Appender<'a>;
@@ -97,6 +97,13 @@ impl<'a> Inserter<'a> {
     }
     /// The same for values as an upload has them.
     pub fn add_fields(&mut self, row: &[Field]) -> Result<()> {
+        self.add_values(None, row)
+    }
+    /// The same for a row that has `common` in its first columns, and `own` in those behind them.
+    pub fn add_among(&mut self, common: &Common, own: &[Field]) -> Result<()> {
+        self.add_values(Some(common), own)
+    }
+    fn add_values(&mut self, common: Option<&Common>, own: &[Field]) -> Result<()> {
         #[cfg(feature = "pgch")]
         {
             if self.writer.is_none() {
@@ -105,11 +112,13 @@ impl<'a> Inserter<'a> {
             let Some(Open::Store(writer)) = &self.writer else {
                 unreachable!("it was just opened");
             };
-            writer.insert(row)
+            writer.insert(common, own)
         }
         #[cfg(not(feature = "pgch"))]
         {
-            let row: Vec<_> = row.iter().map(|value| value as &dyn ToSql).collect();
+            let common = common.map(|common| &common.values[..]).unwrap_or_default();
+            let row = common.iter().chain(own);
+            let row: Vec<_> = row.map(|value| value as &dyn ToSql).collect();
             self.add(&row)
         }
     }

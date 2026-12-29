@@ -8,7 +8,7 @@ use rusqlite::{
 };
 
 use super::{Connection, clickhouse, failure};
-use crate::db::telemetry::Field;
+use crate::db::telemetry::{Common, Field};
 
 pub struct Statement<'a> {
     db: &'a Connection,
@@ -27,8 +27,9 @@ impl<'a> Statement<'a> {
         self.db.execute(&self.sql, args)
     }
 
-    pub fn insert(&self, row: &[Field]) -> Result<()> {
-        self.db.insert(&self.sql, row)
+    /// Inserts a row that has `common` in its first columns.
+    pub fn insert(&self, common: Option<&Common>, own: &[Field]) -> Result<()> {
+        self.db.insert(&self.sql, common, own)
     }
 
     pub fn query(&mut self, args: impl Bind) -> Result<Rows> {

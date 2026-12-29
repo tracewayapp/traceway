@@ -2,6 +2,7 @@
 
 mod bind;
 mod exception;
+mod http;
 mod insert;
 mod native;
 mod query;
@@ -11,23 +12,19 @@ mod slots;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    io::{Read, Write},
+    io::{self, Read, Write},
     sync::{Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
 
 use lz4_flex::frame::{FrameDecoder, FrameEncoder};
-use reqwest::{
-    blocking::{Client, RequestBuilder, Response},
-    header::{ACCEPT_ENCODING, CONTENT_ENCODING, HeaderMap},
-    redirect::Policy,
-};
 use rusqlite::{Result, types::Value};
 
 use super::{failure, setting};
 use crate::monitoring::sql;
 use exception::{exception, unavailable};
+use http::{Body, Client, Request, Response};
 use insert::{Lines, Pending};
 use native::Types;
 pub use query::Stream;
@@ -37,10 +34,6 @@ use slots::{Slot, Slots};
 const MAX_MESSAGE: u64 = 1 << 20;
 /// An insert of a few rows is not worth compressing.
 const COMPRESSED_FROM: usize = 4 << 10;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Shorter than ClickHouse keeps an idle connection (10 seconds in older versions), so an insert is
-/// never written to one the server has just closed.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a statement may take that nobody set a limit for.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(300);
 /// The seconds a read may take on the server.
@@ -68,10 +61,7 @@ const ASYNC_INSERT: &[(&str, &str)] = &[
 
 #[derive(Clone)]
 struct Server {
-    client: Client,
-    url: String,
-    user: String,
-    password: String,
+    client: Arc<Client>,
     /// Empty for the default database of the user.
     database: String,
     /// The tables written to so far.
@@ -120,21 +110,10 @@ impl Store {
         } else {
             explicit
         };
-        Ok(Self::new(Server {
-            client: Client::builder()
-                .no_proxy()
-                .redirect(Policy::none())
-                .connect_timeout(CONNECT_TIMEOUT)
-                .pool_idle_timeout(IDLE_TIMEOUT)
-                .build()?,
-            url,
-            user: setting("CLICKHOUSE_USERNAME", "default"),
-            password: setting("CLICKHOUSE_PASSWORD", ""),
-            database: setting("CLICKHOUSE_DATABASE", ""),
-            tables: Arc::default(),
-            lines: Arc::default(),
-            insert_settings: Arc::default(),
-        }))
+        let user = setting("CLICKHOUSE_USERNAME", "default");
+        let password = setting("CLICKHOUSE_PASSWORD", "");
+        let database = setting("CLICKHOUSE_DATABASE", "");
+        Ok(Self::new(Server::new(&url, &user, &password, database)?))
     }
 
     fn new(server: Server) -> Self {
@@ -230,6 +209,20 @@ impl Store {
 }
 
 impl Server {
+    fn new(url: &str, user: &str, password: &str, database: String) -> anyhow::Result<Self> {
+        let mut params = SETTINGS.to_vec();
+        if !database.is_empty() {
+            params.push(("database", &database));
+        }
+        Ok(Self {
+            client: Arc::new(Client::new(url, user, password, &params)?),
+            database,
+            tables: Arc::default(),
+            lines: Arc::default(),
+            insert_settings: Arc::default(),
+        })
+    }
+
     fn send(
         &self,
         sql: &str,
@@ -238,73 +231,62 @@ impl Server {
         retry: Retry,
         timeout: Duration,
     ) -> Result<Response> {
-        let mut request = self
-            .client
-            .post(&self.url)
-            .timeout(timeout)
-            .query(params)
-            .basic_auth(&self.user, Some(&self.password))
-            .header(ACCEPT_ENCODING, "lz4")
-            .query(SETTINGS);
-        if !self.database.is_empty() {
-            request = request.query(&[("database", &self.database)]);
-        }
-        let request = if rows.is_empty() {
-            request.body(sql.to_owned())
-        } else {
-            with_rows(request.query(&[("query", sql)]), rows)?
+        let mut request = Request {
+            params,
+            settings: &[],
+            is_packed: false,
+            body: &[sql.as_bytes()],
+            timeout,
         };
-        let response = send(request, retry).map_err(unavailable)?;
-        let status = response.status();
-        let code = exception_header(response.headers());
-        if status.is_success() && code.is_none() {
+        let (mut settings, packed, packed_rows);
+        if !rows.is_empty() {
+            settings = vec![("query", sql)];
+            if slots::async_insert() {
+                settings.extend(ASYNC_INSERT);
+            }
+            request.settings = &settings;
+            request.body = rows;
+            if rows.iter().map(|block| block.len()).sum::<usize>() > COMPRESSED_FROM {
+                packed = pack(rows)?;
+                packed_rows = [&*packed];
+                request.body = &packed_rows;
+                request.is_packed = true;
+            }
+        }
+        let response = send(&self.client, &request, retry).map_err(unavailable)?;
+        let code = response.exception_code.clone();
+        if (200..300).contains(&response.status) && code.is_none() {
             return Ok(response);
         }
+        let status = response.status;
         let message = message(response)?;
-        Err(exception(code.as_deref(), status.as_u16(), &message))
+        Err(exception(code.as_deref(), status, &message))
     }
 }
 
-fn exception_header(headers: &HeaderMap) -> Option<String> {
-    let code = headers.get("x-clickhouse-exception-code")?;
-    code.to_str().ok().map(String::from)
-}
-
-fn with_rows(mut request: RequestBuilder, blocks: &[&[u8]]) -> Result<RequestBuilder> {
-    if slots::async_insert() {
-        request = request.query(ASYNC_INSERT);
-    }
+fn pack(blocks: &[&[u8]]) -> Result<Vec<u8>> {
     let size: usize = blocks.iter().map(|block| block.len()).sum();
-    if size <= COMPRESSED_FROM {
-        return Ok(request.body(blocks.concat()));
-    }
     let mut packed = FrameEncoder::new(Vec::with_capacity(size / 4));
     for block in blocks {
         packed.write_all(block).map_err(failure)?;
     }
-    let packed = packed.finish().map_err(failure)?;
-    Ok(request.header(CONTENT_ENCODING, "lz4").body(packed))
+    packed.finish().map_err(failure)
 }
 
 /// An insert that found nobody listening is tried again: a restart or a failover is over in a moment.
 /// Once connected, the rows may have arrived and are not sent twice.
-fn send(request: RequestBuilder, retry: Retry) -> reqwest::Result<Response> {
+fn send(client: &Arc<Client>, request: &Request, retry: Retry) -> Result<Response, http::Error> {
     let pauses: &[u64] = match retry {
         Retry::Never => &[],
         Retry::Refused => &[50, 100],
     };
     for pause in pauses {
-        let Some(attempt) = request.try_clone() else {
-            break;
-        };
-        match attempt.send() {
-            Err(e) if e.is_connect() && !e.is_timeout() => {
-                thread::sleep(Duration::from_millis(*pause));
-            }
+        match client.send(request) {
+            Err(error) if error.is_refused => thread::sleep(Duration::from_millis(*pause)),
             answer => return answer,
         }
     }
-    request.send()
+    client.send(request)
 }
 
 /// A successful answer, which holds its connection until it is read.
@@ -332,19 +314,41 @@ impl Answer {
 
 fn message(response: Response) -> Result<String> {
     let mut raw = Vec::new();
-    decoded(response)
+    Answered::new(response)
         .take(MAX_MESSAGE)
         .read_to_end(&mut raw)
         .map_err(unavailable)?;
     Ok(String::from_utf8_lossy(&raw).into_owned())
 }
 
-fn decoded(response: Response) -> Box<dyn Read + Send> {
-    let encoding = response.headers().get(CONTENT_ENCODING);
-    if encoding.is_some_and(|encoding| encoding == "lz4") {
-        Box::new(FrameDecoder::new(response))
-    } else {
-        Box::new(response)
+/// The text of an answer.
+enum Answered {
+    Plain(Body),
+    Packed(Box<FrameDecoder<Body>>),
+}
+
+impl Answered {
+    fn new(response: Response) -> Self {
+        match response.is_packed {
+            false => Self::Plain(response.body),
+            true => Self::Packed(FrameDecoder::new(response.body).into()),
+        }
+    }
+}
+
+impl Read for Answered {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(body) => body.read(out),
+            Self::Packed(decoder) => {
+                let count = decoder.read(out)?;
+                // The frame says where it ends, and the body does so once more.
+                if count == 0 && !out.is_empty() {
+                    io::copy(decoder.get_mut(), &mut io::sink())?;
+                }
+                Ok(count)
+            }
+        }
     }
 }
 
@@ -372,16 +376,7 @@ mod tests {
     impl Store {
         /// A client of a server at `url`, which nobody asked yet.
         pub fn at(url: &str) -> Self {
-            Self::new(Server {
-                client: Client::new(),
-                url: url.into(),
-                user: String::new(),
-                password: String::new(),
-                database: String::new(),
-                tables: Arc::default(),
-                lines: Arc::default(),
-                insert_settings: Arc::default(),
-            })
+            Self::new(Server::new(url, "", "", String::new()).unwrap())
         }
     }
 

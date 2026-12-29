@@ -20,7 +20,7 @@ axum = { version = "0.8", default-features = false, features = ["json", "matched
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server-graceful", "tokio"] }
 percent-encoding = "2"
-socket2 = "0.6"
+socket2 = { version = "0.6", features = ["all"] }
 bcrypt = "0.17"
 chrono = { version = "0.4", features = ["serde"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
@@ -43,6 +43,9 @@ promql-parser = "0.11.1"
 duckdb = { version = "1.20001.0", features = ["chrono", "serde_json"], optional = true }
 
 hashlink = { version = "0.10", optional = true }
+httparse = { version = "1", optional = true }
+rustls-native-certs = { version = "0.8", optional = true }
+webpki-roots = { version = "1", optional = true }
 libpq = { version = "5", optional = true }
 lz4_flex = { version = "0.11", default-features = false, features = ["std", "frame", "safe-encode", "safe-decode"], optional = true }
 addr2line = { version = "0.25", default-features = false, features = ["std"] }
@@ -79,7 +82,7 @@ unsafe_code = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [features]
-pgch = ["dep:hashlink", "dep:libpq", "dep:lz4_flex"]
+pgch = ["dep:hashlink", "dep:httparse", "dep:libpq", "dep:lz4_flex", "dep:rustls-native-certs", "dep:webpki-roots", "rustls/ring", "rustls/tls12"]
 duckdb = ["dep:duckdb"]
 
 # Line tables let self-monitoring report the file and line of each frame, as Go's stacks do.

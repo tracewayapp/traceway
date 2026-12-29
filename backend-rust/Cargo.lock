@@ -3291,6 +3291,7 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "http-body",
+ "httparse",
  "hyper",
  "hyper-util",
  "indexmap",
@@ -3316,6 +3317,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rustls",
+ "rustls-native-certs",
  "rusty-s3",
  "ruzstd",
  "serde",
@@ -3331,6 +3333,7 @@ dependencies = [
  "traceway-cli",
  "url",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]

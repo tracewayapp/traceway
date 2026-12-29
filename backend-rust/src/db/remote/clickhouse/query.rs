@@ -18,7 +18,7 @@ use serde::{
     },
 };
 
-use super::{Answer, Rows, Store, bind::bind, decoded, exception::unavailable, slots::Slot};
+use super::{Answer, Answered, Rows, Store, bind::bind, exception::unavailable, slots::Slot};
 use crate::db::remote::{failure, statement::Row};
 use crate::scope;
 
@@ -60,7 +60,7 @@ impl Store {
         let Answer { response, _slot } = self.request(&sql, Rows::default(), &params)?;
         let mut stream = Stream {
             _slot,
-            source: BufReader::with_capacity(BUFFER, decoded(response)),
+            source: BufReader::with_capacity(BUFFER, Answered::new(response)),
             line: vec![],
             names: Arc::default(),
             is_otlp,
@@ -75,7 +75,7 @@ impl Store {
 
 pub struct Stream {
     _slot: Slot,
-    source: BufReader<Box<dyn Read + Send>>,
+    source: BufReader<Answered>,
     line: Vec<u8>,
     names: Arc<Vec<String>>,
     is_otlp: bool,

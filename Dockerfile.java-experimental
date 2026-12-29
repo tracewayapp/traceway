@@ -61,7 +61,7 @@ RUN jlink --add-modules java.base,java.compiler,java.desktop,java.instrument,jav
 # ==============================================================================
 FROM debian:trixie-slim AS base
 
-RUN apt-get update -o Acquire::Retries=3 -o APT::Update::Error-Mode=any && apt-get install -y --no-install-recommends ca-certificates tzdata wget libstdc++6 libdeflate0 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -o Acquire::Retries=3 -o APT::Update::Error-Mode=any && apt-get install -y --no-install-recommends ca-certificates tzdata wget libstdc++6 libdeflate0 liblz4-1 && rm -rf /var/lib/apt/lists/*
 
 COPY --from=backend-builder /jre /opt/jre
 COPY --from=backend-builder /traceway /app

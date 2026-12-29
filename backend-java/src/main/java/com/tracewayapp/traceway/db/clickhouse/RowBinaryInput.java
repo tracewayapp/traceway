@@ -3,11 +3,17 @@ package com.tracewayapp.traceway.db.clickhouse;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 
 /** Reads the primitives of the RowBinary format. */
 final class RowBinaryInput {
+    private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+
     private final InputStream source;
-    private final byte[] buffer = new byte[64 << 10];
+    /** Most answers are smaller. */
+    private final byte[] buffer = new byte[16 << 10];
     private int at;
     private int end;
 
@@ -33,6 +39,11 @@ final class RowBinaryInput {
     }
 
     long littleEndian(int size) throws IOException {
+        if (end - at >= Long.BYTES) {
+            long value = (long) LONG.get(buffer, at);
+            at += size;
+            return size == Long.BYTES ? value : value & (1L << (8 * size)) - 1;
+        }
         long value = 0;
         for (int i = 0; i < size; i++) {
             value |= (long) next() << (8 * i);
@@ -55,6 +66,14 @@ final class RowBinaryInput {
         byte[] value = new byte[size];
         int copied = 0;
         while (copied < size) {
+            if (at == end && size - copied >= buffer.length) {
+                int part = source.read(value, copied, size - copied);
+                if (part < 0) {
+                    throw new EOFException("the ClickHouse answer ended inside a value");
+                }
+                copied += part;
+                continue;
+            }
             if (at == end && !fill()) {
                 throw new EOFException("the ClickHouse answer ended inside a value");
             }

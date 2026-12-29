@@ -9,6 +9,11 @@ pub fn replace(sql: &str, mut marker: impl FnMut(usize, &str) -> String) -> Stri
     while at < bytes.len() {
         if bytes[at] != b'?' {
             at = token_end(sql, at);
+            // Most of a statement is neither a placeholder nor what could hide one.
+            at += bytes[at..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b',' | b'_'))
+                .count();
             continue;
         }
         let digits = bytes[at + 1..].iter().take_while(|b| b.is_ascii_digit());

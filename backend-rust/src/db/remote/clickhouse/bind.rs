@@ -11,21 +11,46 @@ use crate::db::remote::{failure, placeholders};
 const FIRST_TIME: (&str, &str) = ("1970", "1970-01-01T00:00:00Z");
 const LAST_TIME: (&str, &str) = ("2106-02-07", "2106-02-07T06:28:15Z");
 
-/// The end of a statement whose next argument is compared with a time.
-static BEFORE_TIME: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r"(?:recorded_at|bucket_start|fired_at|timestamp|started_at|ended_at|start_time|end_time)(?:[<>]?=|[<>]| BETWEEN (?:\?[0-9]* AND )?)$",
-    )
-});
-/// The end of a statement whose next argument is the key of a map, as a path into JSON.
-static BEFORE_KEY: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"map(?:ValueOrNull|Value|Has)\([\w.]+,$"));
+/// The columns that hold a time.
+const TIMES: [&str; 8] = [
+    "recorded_at",
+    "bucket_start",
+    "fired_at",
+    "timestamp",
+    "started_at",
+    "ended_at",
+    "start_time",
+    "end_time",
+];
 /// The functions `telemetry::json_string` and its like write for a map.
-static MAP_LOOKUP: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"map(ValueOrNull|Value|Has)\(([\w.]+),(\{p[0-9]+:String\})\)"));
+const LOOKUPS: [&str; 3] = ["mapValueOrNull(", "mapValue(", "mapHas("];
+static MAP_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"map(ValueOrNull|Value|Has)\(([\w.]+),(\{p[0-9]+:String\})\)")
+        .expect("a valid pattern")
+});
 
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).expect("a valid pattern")
+/// Whether the next argument of a statement that goes so far is compared with a time.
+fn is_time_next(before: &str) -> bool {
+    let compared = if let Some(range) = before.strip_suffix(" AND ") {
+        let start = range.trim_end_matches(|c: char| c.is_ascii_digit());
+        start.strip_suffix(" BETWEEN ?")
+    } else if let Some(equal) = before.strip_suffix('=') {
+        Some(equal.strip_suffix(['<', '>']).unwrap_or(equal))
+    } else {
+        before
+            .strip_suffix(['<', '>'])
+            .or_else(|| before.strip_suffix(" BETWEEN "))
+    };
+    compared.is_some_and(|column| TIMES.iter().any(|time| column.ends_with(time)))
+}
+
+/// Whether the next argument is the key of a map, as a path into JSON.
+fn is_key_next(before: &str) -> bool {
+    let Some(before) = before.strip_suffix(',') else {
+        return false;
+    };
+    let function = before.trim_end_matches(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.'));
+    function.len() < before.len() && LOOKUPS.iter().any(|name| function.ends_with(name))
 }
 
 /// The statement for the server, and the parameters of its URL.
@@ -52,6 +77,10 @@ pub fn bind(sql: &str, args: &[Value]) -> Result<(String, Vec<(String, String)>)
     if missing {
         return Err(failure("missing SQL argument"));
     }
+    let params = params.into_iter().collect();
+    if !LOOKUPS.iter().any(|name| sql.contains(name)) {
+        return Ok((sql, params));
+    }
     let sql = MAP_LOOKUP.replace_all(&sql, |found: &Captures| {
         let (map, key) = (&found[2], &found[3]);
         match &found[1] {
@@ -60,17 +89,17 @@ pub fn bind(sql: &str, args: &[Value]) -> Result<(String, Vec<(String, String)>)
             _ => format!("if(mapContains({map},{key}),{map}[{key}],NULL)"),
         }
     });
-    Ok((sql.into_owned(), params.into_iter().collect()))
+    Ok((sql.into_owned(), params))
 }
 
 /// The value of a text parameter, and what stands for it in the statement.
 fn parameter(position: usize, text: &str, before: &str) -> (String, String) {
     let string = format!("{{p{position}:String}}");
-    if BEFORE_TIME.is_match(before) {
+    if is_time_next(before) {
         let marker = format!("parseDateTime64BestEffort({string},9,'UTC')");
         return (escaped(storable(text)), marker);
     }
-    if BEFORE_KEY.is_match(before)
+    if is_key_next(before)
         && let Some(key) = json_key(text)
     {
         return (escaped(&key), string);
@@ -162,6 +191,35 @@ mod tests {
         assert_eq!(params.len(), 5);
         assert_eq!(params[0].1, "ü?\\t\\n\\\\");
         assert!(bind("SELECT ?2", &[Value::Null]).is_err());
+    }
+
+    #[test]
+    fn a_time_is_known_by_what_it_is_compared_with() {
+        for before in [
+            "timestamp>=",
+            "s.started_at<",
+            "recorded_at=",
+            "e.end_time>",
+            "recorded_at BETWEEN ",
+            "recorded_at BETWEEN ? AND ",
+            "recorded_at BETWEEN ?12 AND ",
+        ] {
+            assert!(is_time_next(before), "{before}");
+        }
+        for before in [
+            "timestamp",
+            "timestamp ",
+            "timestamp> ",
+            "name=",
+            "timestamp>=? AND ",
+            "count BETWEEN ?1 AND ",
+            "timestamp BETWEEN 1 AND ",
+            "timestamp=>",
+        ] {
+            assert!(!is_time_next(before), "{before}");
+        }
+        assert!(is_key_next("mapHas(x.tags,") && is_key_next("NOT mapValue(tags,"));
+        assert!(!is_key_next("mapHas(,") && !is_key_next("map(tags,") && !is_key_next("tags,"));
     }
 
     #[test]

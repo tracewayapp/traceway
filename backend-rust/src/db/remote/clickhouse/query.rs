@@ -1,6 +1,9 @@
 //! Reads, whose rows are decoded one at a time.
 
-use std::io::{BufRead, BufReader, Read};
+use std::{
+    borrow::Cow,
+    io::{BufRead, BufReader, Read},
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span};
@@ -21,8 +24,16 @@ use crate::scope;
 
 const BUFFER: usize = 64 << 10;
 /// The columns that make up the `otlp` of the other stores, see `row::Insert`.
-const OTLP_COLUMNS: &str =
-    "SELECT base64Encode(resource_pb),base64Encode(scope_pb),base64Encode(span_pb)";
+const OTLP: (&str, &str) = (
+    "SELECT otlp FROM",
+    "SELECT base64Encode(resource_pb),base64Encode(scope_pb),base64Encode(span_pb) FROM",
+);
+/// What statements for all stores say, and what it is here.
+const WANTED: [(&str, &str); 3] = [
+    OTLP,
+    ("otlp DESC", "span_version DESC"),
+    ("instr(", "position("),
+];
 
 impl Store {
     /// All rows of a statement that takes as long as it needs.
@@ -44,16 +55,18 @@ impl Store {
     }
 
     fn stream(&self, sql: &str, args: &[Value], seconds: Option<u64>) -> Result<Stream> {
-        let sql = sql
-            .replace("SELECT otlp FROM", &format!("{OTLP_COLUMNS} FROM"))
-            .replace("otlp DESC", "span_version DESC")
-            .replace("instr(", "position(");
-        let is_otlp = sql.starts_with(OTLP_COLUMNS);
-        let (sql, mut params) = bind(&sql, args)?;
+        let mut sql = Cow::from(sql);
+        for (written, wanted) in WANTED {
+            if sql.contains(written) {
+                sql = sql.replace(written, wanted).into();
+            }
+        }
+        let is_otlp = sql.starts_with(OTLP.1);
+        let (mut sql, mut params) = bind(&sql, args)?;
         if let Some(seconds) = seconds {
             params.push(("max_execution_time".into(), seconds.to_string()));
         }
-        let sql = format!("{sql} FORMAT JSONCompactEachRowWithNames");
+        sql.push_str(" FORMAT JSONCompactEachRowWithNames");
         let Answer { response, _slot } = self.request(&sql, Rows::default(), &params)?;
         let mut stream = Stream {
             _slot,

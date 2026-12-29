@@ -189,6 +189,18 @@ impl<'a> Reader<'a> {
             (*length < 0x80 && usize::from(*length) == inside.len()).then_some(inside)
         }
 
+        /// Is written out for each kind, whose parts then go where they stay. Otherwise they would go
+        /// through the stack, written one by one and read together right away: a CPU has to wait there.
+        #[inline(always)]
+        fn add<'a>(to: &mut Vec<KeyValue<'a>>, key: &'a str, value: Value<'a>) {
+            let value = Some(AnyValue { value: Some(value) });
+            to.push(KeyValue {
+                key,
+                value,
+                key_strindex: 0,
+            });
+        }
+
         let [length @ 0..0x80, rest @ ..] = self.rest else {
             return None;
         };
@@ -201,22 +213,15 @@ impl<'a> Reader<'a> {
         let key = str::from_utf8(key).ok()?;
         // It and its value are messages in this one.
         self.depth.checked_sub(2)?;
-        // Each kind is written where it stays: a value of any kind in between would be written in parts
-        // and read as a whole right away, for which a CPU has to wait.
-        let mut add = |value| {
-            to.push(KeyValue {
-                key,
-                value: Some(AnyValue { value: Some(value) }),
-                key_strindex: 0,
-            });
-        };
         match value {
-            [0x0a, text @ ..] => add(Value::StringValue(str::from_utf8(within(text)?).ok()?)),
-            [0x18, number @ 0..0x80] => add(Value::IntValue((*number).into())),
+            [0x0a, text @ ..] => {
+                let text = str::from_utf8(within(text)?).ok()?;
+                add(to, key, Value::StringValue(text));
+            }
+            [0x18, number @ 0..0x80] => add(to, key, Value::IntValue((*number).into())),
             [0x18, low @ 0x80..=0xff, high @ 1..0x80] => {
-                add(Value::IntValue(
-                    i64::from(low & 0x7f) | i64::from(*high) << 7,
-                ));
+                let number = i64::from(low & 0x7f) | i64::from(*high) << 7;
+                add(to, key, Value::IntValue(number));
             }
             _ => return None,
         }

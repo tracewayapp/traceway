@@ -24,7 +24,7 @@ use tokio::sync::Semaphore;
 use crate::{
     app::App,
     client_metrics,
-    db::together::Upcoming,
+    db::upcoming::Upcoming,
     error::{Error, Result, err, internal},
     middleware::{
         admission::Admission,
@@ -35,11 +35,11 @@ use crate::{
     models::project::TokenProject,
     monitoring,
     repositories::transactional::projects,
-    scope::blocking,
+    scope::{blocking, detached},
     services::credentials,
 };
 
-use signals::retryable;
+use signals::{Imported, retryable};
 
 /// How much room an upload gets at once when it says that it is so large.
 const EXPECTED: usize = 256 << 10;
@@ -172,16 +172,27 @@ async fn receive(app: Arc<App>, signal: Signal, ip: IpAddr, request: Request) ->
     };
     let upcoming = signal.has_rows().then(Upcoming::announce);
     // The slot goes with the work, which goes on when the client hangs up.
-    blocking(move || {
+    detached(async move {
         let _held = (slot, prefetched, serving);
-        let _reading = upcoming.map(Upcoming::read_here);
-        let result = signals::import(&app, &upload);
+        let result = import(app.clone(), upload, upcoming).await;
         if result.as_ref().is_err_and(|error| error.status() == 500) {
             app.health.failures.fetch_add(1, Ordering::Relaxed);
         }
         result
     })
     .await?
+}
+
+/// Stores an upload. While its rows wait for the store, it has no thread.
+async fn import(app: Arc<App>, upload: Received, upcoming: Option<Upcoming>) -> Result<Response> {
+    let imported = blocking(move || {
+        let _reading = upcoming.map(Upcoming::read_here);
+        signals::import(&app, &upload)
+    });
+    match imported.await?? {
+        Imported::Answered(answer) => Ok(answer),
+        Imported::Sent(sent) => sent.answer().await,
+    }
 }
 
 /// The project a token uploads to. Looking it up can wait for the main database, which has few

@@ -36,6 +36,13 @@ impl<'a> Names<'a> {
         self.0.entry(name.into()).or_insert((kind, unit));
     }
 
+    /// Whether [`Self::register`] would have nothing to do.
+    pub fn are_registered(&self, app: &App, project: &str) -> bool {
+        let known = app.registered.known.guard();
+        let mut names = self.0.iter();
+        names.all(|(name, (kind, _))| known.has(project, name, kind))
+    }
+
     /// Called once the points are stored, and never a reason to refuse them: the sender would send
     /// them again. A worker writes the names, so that an upload does not hold its slot for a main
     /// database that is stuck. The next upload tries again what fails.

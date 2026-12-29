@@ -360,6 +360,13 @@ pub fn span(name: &str) -> SpanGuard {
     }
 }
 
+impl SpanGuard {
+    /// Leaves the step, which goes on without this thread. The caller ends it.
+    pub fn leave(mut self) -> Option<Ctx> {
+        self.span.take().map(|(ctx, _entered)| ctx)
+    }
+}
+
 impl Drop for SpanGuard {
     fn drop(&mut self) {
         if let Some((ctx, entered)) = self.span.take() {

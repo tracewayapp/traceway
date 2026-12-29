@@ -17,7 +17,7 @@ use crate::{
     config::dotenv,
     db::telemetry::{Common, Field},
 };
-pub use clickhouse::Store as ClickHouse;
+pub use clickhouse::{Sending, Store as ClickHouse};
 pub use failure::{Failure, failure};
 pub use pool::{Lease, SESSIONS, lookups, readers, writers};
 pub use postgres::gave_up_since;
@@ -142,6 +142,17 @@ impl Transaction<'_> {
             }
         }
         self.commit()
+    }
+
+    /// Commits without waiting for ClickHouse, unless it needs these tables to be written before others.
+    pub fn commit_later(mut self, tables: &[&str]) -> Result<Vec<Sending>> {
+        if let Connection::Ch(db) = self.db
+            && (tables.is_empty() || db.tables() < 2)
+        {
+            self.is_open = false;
+            return db.flush_later();
+        }
+        self.commit_in_order(tables).map(|()| vec![])
     }
 
     pub fn commit(mut self) -> Result<()> {

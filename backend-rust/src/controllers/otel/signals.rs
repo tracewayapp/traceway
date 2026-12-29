@@ -1,6 +1,7 @@
 //! What becomes of an upload by its signal, and how its sender is answered.
 
 use std::{
+    mem,
     ops::Deref,
     time::{Duration, Instant},
 };
@@ -23,10 +24,13 @@ use crate::{
     app::App,
     client_logs,
     compression::{self, Unpacked},
+    db::telemetry::Underway,
     error::{Error, Result, err},
     ext,
     ingest::{
-        Sender, logs, metrics, native, otlp, schema,
+        Sender,
+        logs::{self, plain::Written},
+        metrics, native, otlp, schema,
         spans::{self, Unstored},
     },
     models::{
@@ -48,24 +52,83 @@ pub fn retryable(error: Error) -> Error {
     }
 }
 
-pub fn import(app: &App, upload: &Received) -> Result<Response> {
+/// What became of an upload.
+pub enum Imported {
+    Answered(Response),
+    /// Its rows are on their way into the store.
+    Sent(Sent),
+}
+
+pub struct Sent {
+    stored: Underway,
+    /// What the request does meanwhile.
+    step: &'static str,
+    span: Option<monitoring::Ctx>,
+    /// What is left to do then.
+    finish: Box<dyn FnOnce() -> Response + Send>,
+}
+
+impl Sent {
+    /// Answers the upload once its rows are stored.
+    pub async fn answer(self) -> Result<Response> {
+        let stored = self.stored.done().await;
+        let _step = monitoring::step(self.step);
+        if let Some(span) = self.span {
+            span.end();
+        }
+        stored.map_err(|error| retryable(error.into()))?;
+        Ok((self.finish)())
+    }
+}
+
+/// A step in which rows are stored, which may outlast this thread's part in it.
+struct Storing {
+    step: &'static str,
+    guard: monitoring::SpanGuard,
+}
+
+impl Storing {
+    fn begin(step: &'static str) -> Self {
+        Self {
+            step,
+            guard: monitoring::span(step),
+        }
+    }
+
+    /// Answers with what `finish` returns as soon as the rows are stored.
+    fn then(
+        self,
+        stored: Underway,
+        finish: impl FnOnce() -> Response + Send + 'static,
+    ) -> Imported {
+        Imported::Sent(Sent {
+            stored,
+            step: self.step,
+            span: self.guard.leave(),
+            finish: Box::new(finish),
+        })
+    }
+}
+
+pub fn import(app: &App, upload: &Received) -> Result<Imported> {
     let _ingesting = monitoring::ingesting();
     let project = &upload.project;
     let Some(data) = decompress(app, upload)? else {
         return match upload.signal {
-            Signal::Report => Ok(discarded(project)),
+            Signal::Report => Ok(Imported::Answered(discarded(project))),
             _ => Err(err(413, "request body exceeds the size limit")),
         };
     };
-    match upload.signal {
+    let answer = match upload.signal {
         Signal::Report => report(app, upload, &data),
         Signal::Recordings => recordings(app, project, &data),
         Signal::Pprof | Signal::Profiles => profiles(app, upload, &data),
-        Signal::Traces => traces(app, upload, &data),
-        Signal::Logs => logs(app, upload, &data),
+        Signal::Traces => return traces(app, upload, &data),
+        Signal::Logs => return logs(app, upload, &data),
         Signal::Metrics if project.client => client_metrics(app, upload, &data),
-        Signal::Metrics => metrics(app, upload, &data),
-    }
+        Signal::Metrics => return metrics(app, upload, &data),
+    };
+    answer.map(Imported::Answered)
 }
 
 /// What an upload says.
@@ -111,7 +174,7 @@ fn accepted(protobuf: bool) -> Response {
     }
 }
 
-fn traces(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
+fn traces(app: &App, upload: &Received, data: &[u8]) -> Result<Imported> {
     let started = Instant::now();
     let encoded = otlp::encoded(&schema::TRACES_REQUEST, data, upload.protobuf)?;
     let rewritten;
@@ -126,34 +189,44 @@ fn traces(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     let decoded = started.elapsed();
     let project = &upload.project;
     let meter = ext::Upload::new(project.org, &project.id);
-    let unstored = {
-        let _storing = monitoring::span("storing spans");
-        spans::export(app, project, &batch, &meter).map_err(retryable)?
-    };
-    let stored = started.elapsed() - decoded;
-    monitoring::ingest_batch("traces", "traces", decoded, stored, rows, data.len());
-    if !(meter.allowed.data && meter.allowed.exceptions) {
-        meter.limited();
-    }
-    meter.stored(data.len());
-    Ok(spans_answer(unstored, upload.protobuf))
+    let storing = Storing::begin("storing spans");
+    let mut exported = spans::export(app, project, &batch, &meter).map_err(retryable)?;
+    let (stored, bytes, protobuf) = (mem::take(&mut exported.stored), data.len(), upload.protobuf);
+    Ok(storing.then(stored, move || {
+        exported.note_time();
+        let stored = started.elapsed() - decoded;
+        monitoring::ingest_batch("traces", "traces", decoded, stored, rows, bytes);
+        if !(meter.allowed.data && meter.allowed.exceptions) {
+            meter.limited();
+        }
+        meter.stored(bytes);
+        spans_answer(exported.unstored, protobuf)
+    }))
 }
 
-fn logs(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
+fn logs(app: &App, upload: &Received, data: &[u8]) -> Result<Imported> {
     let started = Instant::now();
     let encoded = otlp::encoded(&schema::LOGS_REQUEST, data, upload.protobuf)?;
     let project = &upload.project;
     let meter = ext::Upload::new(project.org, &project.id);
     if !project.client && meter.allowed.data && meter.allowed.exceptions {
-        let _storing = monitoring::span("storing log records");
-        let stored = logs::plain::store(app, project, &encoded).map_err(retryable)?;
-        if let Some(logs::plain::Stored { records, decoded }) = stored {
+        let storing = Storing::begin("storing log records");
+        let written = logs::plain::store(app, project, &encoded).map_err(retryable)?;
+        if let Some(Written {
+            records,
+            decoded,
+            stored,
+        }) = written
+        {
             monitoring::logs_received(records);
-            let stored = started.elapsed() - decoded;
-            monitoring::ingest_batch("logs", "log_records", decoded, stored, records, data.len());
-            monitoring::logs_accepted(records);
-            meter.stored(data.len());
-            return Ok(logs_answer(0, upload.protobuf));
+            let (bytes, protobuf) = (data.len(), upload.protobuf);
+            return Ok(storing.then(stored, move || {
+                let stored = started.elapsed() - decoded;
+                monitoring::ingest_batch("logs", "log_records", decoded, stored, records, bytes);
+                monitoring::logs_accepted(records);
+                meter.stored(bytes);
+                logs_answer(0, protobuf)
+            }));
         }
     }
     let (mut batch, _) = otlp::read::<LogsRequest, ExportLogsServiceRequest>(&encoded)?;
@@ -188,7 +261,8 @@ fn logs(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
         meter.limited();
     }
     meter.stored(data.len());
-    Ok(logs_answer(outcome.dropped, upload.protobuf))
+    let answer = logs_answer(outcome.dropped, upload.protobuf);
+    Ok(Imported::Answered(answer))
 }
 
 fn profiles(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
@@ -197,31 +271,27 @@ fn profiles(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     Ok(accepted(upload.protobuf && query.is_none()))
 }
 
-fn metrics(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
+fn metrics(app: &App, upload: &Received, data: &[u8]) -> Result<Imported> {
     let started = Instant::now();
     let encoded = otlp::encoded(&schema::METRICS_REQUEST, data, upload.protobuf)?;
     let (batch, _) = otlp::read::<MetricsRequest, ExportMetricsServiceRequest>(&encoded)?;
     let project = &upload.project;
     let meter = ext::Upload::new(project.org, &project.id);
-    if meter.allowed.data {
-        let points = metrics::points(&batch);
-        let decoded = started.elapsed();
-        let _storing = monitoring::span("storing metrics");
-        metrics::store(app, &project.id, &batch).map_err(retryable)?;
-        let stored = started.elapsed() - decoded;
-        monitoring::ingest_batch(
-            "metrics",
-            "metric_points",
-            decoded,
-            stored,
-            points,
-            data.len(),
-        );
-        meter.stored(data.len());
-    } else {
+    if !meter.allowed.data {
         meter.limited();
+        return Ok(Imported::Answered(accepted(upload.protobuf)));
     }
-    Ok(accepted(upload.protobuf))
+    let points = metrics::points(&batch);
+    let decoded = started.elapsed();
+    let storing = Storing::begin("storing metrics");
+    let stored = metrics::store(app, &project.id, &batch).map_err(retryable)?;
+    let (bytes, protobuf) = (data.len(), upload.protobuf);
+    Ok(storing.then(stored, move || {
+        let stored = started.elapsed() - decoded;
+        monitoring::ingest_batch("metrics", "metric_points", decoded, stored, points, bytes);
+        meter.stored(bytes);
+        accepted(protobuf)
+    }))
 }
 
 /// Metrics of browsers and apps are summed up over all of them, and stored later.

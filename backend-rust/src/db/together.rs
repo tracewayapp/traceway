@@ -2,9 +2,7 @@
 //! with the rows in it.
 
 use std::{
-    cell::RefCell,
     collections::VecDeque,
-    marker::PhantomData,
     mem, slice,
     sync::{
         Arc, Condvar, Mutex, PoisonError,
@@ -13,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::upcoming::{arrived, wait_for_upcoming};
 use crate::unwind::Lock;
 
 /// Large uploads are written alone, so that nobody waits long for the rows of others.
@@ -32,73 +31,11 @@ struct Patience {
 }
 
 /// The CPU that stores the groups also reads the uploads, so waiting takes nothing from it.
-#[cfg(not(feature = "pgch"))]
 const PATIENCE: Patience = Patience {
     share: 1,
     longest: Duration::from_millis(10),
     when_idle: true,
 };
-/// The server that stores them has nothing to do meanwhile.
-#[cfg(feature = "pgch")]
-const PATIENCE: Patience = Patience {
-    share: 4,
-    longest: Duration::from_millis(5),
-    when_idle: false,
-};
-
-static UPCOMING: Mutex<usize> = Mutex::new(0);
-static ALL_HERE: Condvar = Condvar::new();
-
-thread_local! {
-    static READING: RefCell<Option<Upcoming>> = const { RefCell::new(None) };
-}
-
-/// An upload that was received and will have rows to store in a moment.
-pub struct Upcoming(());
-
-impl Upcoming {
-    pub fn announce() -> Self {
-        *UPCOMING.guard() += 1;
-        Self(())
-    }
-
-    /// From now on it is this thread that reads it.
-    pub fn read_here(self) -> Reading {
-        READING.set(Some(self));
-        Reading(PhantomData)
-    }
-}
-
-impl Drop for Upcoming {
-    fn drop(&mut self) {
-        let mut upcoming = UPCOMING.guard();
-        *upcoming -= 1;
-        if *upcoming == 0 {
-            ALL_HERE.notify_all();
-        }
-    }
-}
-
-/// Until it is dropped, the thread may read an upload that others wait for.
-pub struct Reading(PhantomData<*const ()>);
-
-impl Drop for Reading {
-    fn drop(&mut self) {
-        arrived();
-    }
-}
-
-/// Nobody has to wait any longer for the upload that this thread reads.
-pub fn arrived() {
-    drop(READING.take());
-}
-
-fn wait_for_upcoming(patience: Duration) {
-    let upcoming = UPCOMING.guard();
-    if *upcoming > 0 && !patience.is_zero() {
-        drop(ALL_HERE.wait_timeout_while(upcoming, patience, |upcoming| *upcoming > 0));
-    }
-}
 
 /// What fails for several at once.
 pub trait Failure {
@@ -333,7 +270,10 @@ mod tests {
     use std::{sync::atomic::AtomicUsize, thread};
 
     use super::*;
-    use crate::error::{Error, err};
+    use crate::{
+        db::upcoming::Upcoming,
+        error::{Error, err},
+    };
 
     /// Adds the writes 0 to `count` while the first is held up, and returns the groups they went in.
     fn groups(

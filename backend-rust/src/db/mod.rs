@@ -10,6 +10,8 @@ pub mod remote;
 #[cfg(not(feature = "pgch"))]
 pub mod reset;
 pub mod telemetry;
+#[cfg(not(feature = "pgch"))]
 pub mod together;
+pub mod upcoming;
 #[cfg(not(feature = "pgch"))]
 pub mod views;

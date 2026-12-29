@@ -64,6 +64,32 @@ pub fn commit_in_order(transaction: Transaction, tables: &[&str]) -> Result<()> 
     transaction.commit()
 }
 
+/// What was written, but may not be stored yet. Only ClickHouse is not waited for.
+#[derive(Default)]
+#[must_use]
+pub struct Underway(#[cfg(feature = "pgch")] pub Vec<crate::db::remote::Sending>);
+
+impl Underway {
+    /// Returns once it is.
+    #[cfg_attr(not(feature = "pgch"), expect(clippy::unused_async))]
+    pub async fn done(self) -> Result<()> {
+        #[cfg(feature = "pgch")]
+        for sending in self.0 {
+            sending.stored().await?;
+        }
+        Ok(())
+    }
+
+    /// The same for a thread that may wait.
+    pub fn wait(self) -> Result<()> {
+        #[cfg(feature = "pgch")]
+        for sending in self.0 {
+            sending.wait()?;
+        }
+        Ok(())
+    }
+}
+
 /// Every row of a query, each read by `read`.
 pub fn collect<T, A: IntoIterator>(
     db: &Connection,

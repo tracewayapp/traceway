@@ -23,7 +23,7 @@ pub mod sql;
 mod task;
 mod wire;
 
-pub use exception::{Exception, capture, capture_error};
+pub use exception::{Exception, capture, capture_error, step};
 pub use export::{enabled, flush, stop};
 pub use gauges::start;
 pub use ingest::{
@@ -41,7 +41,8 @@ pub use pool::Pool;
 pub use pool::{TELEMETRY_POOL, telemetry_reads};
 pub use request::Reporter;
 pub use span::{
-    ClientSpan, attr, blocking, current, request_attr, scoped, span, spanned, start_span,
+    ClientSpan, Ctx, SpanGuard, attr, blocking, current, request_attr, scoped, span, spanned,
+    start_span,
 };
 pub use task::task;
 #[cfg(not(feature = "pgch"))]

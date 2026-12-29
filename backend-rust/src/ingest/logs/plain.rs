@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::{SPECIAL, add};
 use crate::{
     app::App,
-    db::telemetry::{Map, Target},
+    db::telemetry::{Map, Target, Underway},
     error::{Result, err},
     ingest::{Orders, attrs, string_attr, text},
     models::{
@@ -16,29 +16,35 @@ use crate::{
     repositories::telemetry::logs::{Logger, Writer},
 };
 
-pub struct Stored {
+pub struct Written {
     pub records: usize,
     /// How long it took until they were ready to be stored.
     pub decoded: Duration,
+    pub stored: Underway,
 }
 
 /// Stores the records of `data`, or none of them when one is more than a line, or when they cannot be
 /// read. Then it is for [`super::store`] to say what they are.
-pub fn store(app: &App, project: &TokenProject, data: &[u8]) -> Result<Option<Stored>> {
+pub fn store(app: &App, project: &TokenProject, data: &[u8]) -> Result<Option<Written>> {
     let started = Instant::now();
     let Ok((outline, _)) = read::<LogsOutline>(data) else {
         return Ok(None);
     };
     let mut decoded = None;
-    let stored = app.append(&[], |target| {
+    let written = app.append_later(&[], |target| {
         let records = insert(target, project, &outline)?.ok_or_else(|| err(500, "unlike lines"))?;
         decoded = Some(started.elapsed());
         Ok(records)
     });
-    match decoded {
-        Some(decoded) => stored.map(|records| Some(Stored { records, decoded })),
-        None => Ok(None),
-    }
+    let Some(decoded) = decoded else {
+        return Ok(None);
+    };
+    let (records, stored) = written?;
+    Ok(Some(Written {
+        records,
+        decoded,
+        stored,
+    }))
 }
 
 /// How many records there were, unless one was more than a line.

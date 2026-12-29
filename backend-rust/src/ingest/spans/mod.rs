@@ -7,6 +7,7 @@ pub mod columns;
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, BTreeSet, HashMap},
+    mem,
     sync::atomic::Ordering::Relaxed,
     time::Instant,
 };
@@ -25,7 +26,7 @@ use super::spans::{
 };
 use crate::{
     app::App,
-    db::telemetry::{Common, Field, Inserts, Map, Otlp, Target},
+    db::telemetry::{Common, Field, Inserts, Map, Otlp, Target, Underway},
     error::{Result, internal},
     ext::Upload,
     ingest::{
@@ -75,13 +76,34 @@ pub struct Unstored {
     pub refused: i64,
 }
 
+/// Spans that were written.
+pub struct Exported {
+    pub unstored: Unstored,
+    pub stored: Underway,
+    begun: Instant,
+    calls_models: bool,
+}
+
+impl Exported {
+    /// Notes how long it took to store them, once they are.
+    pub fn note_time(&self) {
+        // One transaction stores the tables together, so each took as long as all.
+        let stored = format!("{:.1}", self.begun.elapsed().as_secs_f64() * 1000.);
+        for table in ["spans", "endpoints", "tasks", "exceptions", "ai_traces"] {
+            if table != "ai_traces" || self.calls_models {
+                monitoring::request_attr(&format!("ingest.traces.{table}.store_ms"), &stored);
+            }
+        }
+    }
+}
+
 pub fn export(
     app: &App,
     project: &TokenProject,
     batch: &TracesRequest,
     upload: &Upload,
-) -> Result<Unstored> {
-    let started = Instant::now();
+) -> Result<Exported> {
+    let begun = Instant::now();
     let kept = upload.allowed.data;
     let TokenProject { id, client, .. } = project;
     let client = *client;
@@ -113,24 +135,26 @@ pub fn export(
     export.look_up_stacks(batch);
     // Whether an issue is new shows only once the uploads before are stored.
     let only_appends = !spans(batch).any(carries_exception);
+    let mut stored = Underway::default();
     for insert in 0..days.inserts() {
-        match only_appends {
-            true => app.append(&[], |target| export.insert(target, batch, &days, insert)),
-            false => app.write(&[], |transaction| {
+        mem::take(&mut stored).wait()?;
+        if only_appends {
+            let write = |target: Target| export.insert(target, batch, &days, insert);
+            stored = app.append_later(&[], write)?.1;
+        } else {
+            app.write(&[], |transaction| {
                 export.insert(transaction.into(), batch, &days, insert)?;
                 export.events.before_commit(transaction, id);
                 Ok(())
-            }),
-        }?;
-    }
-    store_payloads(export.payloads);
-    // One transaction stores the tables together, so each took as long as all.
-    let stored = format!("{:.1}", started.elapsed().as_secs_f64() * 1000.);
-    for table in ["spans", "endpoints", "tasks", "exceptions", "ai_traces"] {
-        if table != "ai_traces" || !export.ai_calls.is_empty() {
-            monitoring::request_attr(&format!("ingest.traces.{table}.store_ms"), &stored);
+            })?;
         }
     }
+    let calls_models = !export.ai_calls.is_empty();
+    // The rest is about spans that are stored.
+    if calls_models || !export.payloads.is_empty() || !export.captures.is_empty() {
+        mem::take(&mut stored).wait()?;
+    }
+    store_payloads(export.payloads);
     export.captures.commit(app, id);
     export.events.publish(app, id);
     if let Err(error) = notifications::rules::ai(app, id, export.ai_calls) {
@@ -143,9 +167,14 @@ pub fn export(
             "otel span insert: rejected {refused} spans, one request spans more than {limit} daily partitions"
         ));
     }
-    Ok(Unstored {
-        rejected: export.rejected,
-        refused,
+    Ok(Exported {
+        unstored: Unstored {
+            rejected: export.rejected,
+            refused,
+        },
+        stored,
+        begun,
+        calls_models,
     })
 }
 

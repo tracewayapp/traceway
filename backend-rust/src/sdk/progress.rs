@@ -156,6 +156,10 @@ impl Captures {
             }
         }
     }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn commit(self, app: &App, project: &str) {
         for id in self.0 {
             app.progress.mark(project, &id.to_string(), Stage::Received);

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     app::App,
-    db::telemetry::{Common, Field, Map, Target, Transaction},
+    db::telemetry::{Common, Field, Map, Target, Transaction, Underway},
     error::Result,
     histograms::{Batch, Cache, Sample},
     models::{
@@ -68,7 +68,8 @@ pub fn points(batch: &MetricsRequest) -> usize {
         .sum()
 }
 
-pub fn store(app: &App, project: &str, batch: &MetricsRequest) -> Result<()> {
+/// Writes the points of `batch`, which are stored once what this returns is done.
+pub fn store(app: &App, project: &str, batch: &MetricsRequest) -> Result<Underway> {
     const TABLES: [&str; 2] = ["metric_points", "metric_histograms"];
     let in_order = has_cumulative_distributions(batch);
     let import = |target: Target, cache: Option<&Cache>| -> Result<_> {
@@ -88,9 +89,13 @@ pub fn store(app: &App, project: &str, batch: &MetricsRequest) -> Result<()> {
         Ok((rows.histograms, rows.names))
     };
     if !in_order {
-        let (_, names) = app.append(&TABLES, |target| import(target, None))?;
+        let ((_, names), stored) = app.append_later(&TABLES, |target| import(target, None))?;
+        if names.are_registered(app, project) {
+            return Ok(stored);
+        }
+        stored.wait()?;
         names.register(app, project);
-        return Ok(());
+        return Ok(Underway::default());
     }
     // The next upload of a cumulative series is differenced against this one, so it is remembered before
     // the write, which may take a while, and forgotten again if the write fails.
@@ -108,7 +113,7 @@ pub fn store(app: &App, project: &str, batch: &MetricsRequest) -> Result<()> {
     };
     let names = app.write_or(&TABLES, remember, forget)?;
     names.register(app, project);
-    Ok(())
+    Ok(Underway::default())
 }
 
 /// Whether `batch` has distributions that are stored as what was added since the upload before.

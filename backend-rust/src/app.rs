@@ -38,7 +38,8 @@ use crate::{
 #[cfg(not(feature = "pgch"))]
 use crate::{
     db::{
-        together::{self, Together},
+        together::Together,
+        upcoming,
         views::{self, View, Views},
     },
     error::Error,
@@ -221,6 +222,29 @@ impl App {
         Ok(written)
     }
 
+    /// As `append`, but it may return before the rows are stored. Whatever depends on that waits for it.
+    #[cfg(not(feature = "pgch"))]
+    pub fn append_later<T>(
+        &self,
+        tables: &[&str],
+        write: impl FnOnce(telemetry::Target) -> Result<T>,
+    ) -> Result<(T, telemetry::Underway)> {
+        Ok((self.append(tables, write)?, telemetry::Underway::default()))
+    }
+
+    #[cfg(feature = "pgch")]
+    pub fn append_later<T>(
+        &self,
+        tables: &[&str],
+        write: impl FnOnce(telemetry::Target) -> Result<T>,
+    ) -> Result<(T, telemetry::Underway)> {
+        let mut db = self.store()?;
+        let transaction = db.transaction()?;
+        let written = write((&transaction).into())?;
+        let sending = transaction.commit_later(tables)?;
+        Ok((written, telemetry::Underway(sending)))
+    }
+
     /// ClickHouse puts the rows of uploads together for each table, which is done when they are committed.
     #[cfg(feature = "pgch")]
     pub fn append<T>(
@@ -250,7 +274,7 @@ impl App {
     ) -> Result<T> {
         // In the embedded builds this may wait for a group of others, which must not wait for it.
         #[cfg(not(feature = "pgch"))]
-        together::arrived();
+        upcoming::arrived();
         let mut db = self.store()?;
         let store = || {
             let transaction = db.transaction()?;

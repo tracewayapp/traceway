@@ -3,15 +3,17 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    mem, slice,
-    sync::{Arc, Condvar, Mutex, PoisonError},
+    slice,
+    sync::{Arc, Mutex},
 };
 
 use chrono::DateTime;
 use rusqlite::{Result, types::ToSqlOutput};
+use tokio::runtime::Handle;
 
 use super::{
     Answer, Retry, Rows, Store,
+    line::{Line, Sending},
     native::{Block, Types},
     packed::Blocks,
     row::{Insert, otlp_parts},
@@ -23,9 +25,8 @@ use crate::{
             statement::{borrowed, owned},
         },
         telemetry::{Common, Field},
-        together::{self, Together},
+        upcoming,
     },
-    monitoring,
     time::stamp,
     unwind::Lock,
 };
@@ -57,9 +58,7 @@ pub struct Destination {
     /// As it is sent.
     sql: String,
     partition: Option<PartitionKey>,
-    /// Where the inserts of several uploads become one: ClickHouse makes a part of the table out of every
-    /// insert, whatever its size.
-    line: Together<Encoded, rusqlite::Error>,
+    line: Arc<Line>,
     /// The blocks of inserts before, whose columns have room for the next.
     free: Mutex<Vec<Block>>,
 }
@@ -218,82 +217,9 @@ fn too_many_partitions() -> rusqlite::Error {
 /// Rows, ready to be sent.
 pub struct Encoded {
     to: Arc<Destination>,
-    count: usize,
+    pub count: usize,
     blocks: Blocks,
     partitions: BTreeSet<Vec<u8>>,
-}
-
-impl together::Failure for rusqlite::Error {
-    fn again(&self) -> Self {
-        let known = Failure::of(self);
-        Failure {
-            message: self.to_string(),
-            is_transient: known.is_some_and(|failure| failure.is_transient),
-            is_over_limit: known.is_some_and(|failure| failure.is_over_limit),
-            is_unsent: known.is_some_and(|failure| failure.is_unsent),
-        }
-        .into()
-    }
-
-    /// Once an insert was sent, some of it may be stored, whatever the answer: ClickHouse writes each
-    /// partition and each materialized view on its own.
-    fn is_refusal(&self) -> bool {
-        Failure::of(self).is_some_and(|failure| failure.is_unsent)
-    }
-
-    fn panicked() -> Self {
-        failure("storing the rows of several uploads panicked")
-    }
-}
-
-/// The inserts of one upload into several tables. Each waits for its table, so they are sent at the same
-/// time, by the thread of the upload and by as many others as start before it is done.
-struct Tables {
-    waiting: Mutex<Waiting>,
-    done: Condvar,
-}
-
-struct Waiting {
-    inserts: Vec<Encoded>,
-    running: usize,
-    result: Result<()>,
-}
-
-impl Tables {
-    fn send(&self, store: &Store) {
-        struct Running<'a>(&'a Tables, Option<Result<()>>);
-        impl Drop for Running<'_> {
-            fn drop(&mut self) {
-                let sent = self.1.take();
-                let sent = sent.unwrap_or_else(|| Err(failure("an insert panicked")));
-                let mut waiting = self.0.waiting.guard();
-                waiting.running -= 1;
-                if waiting.result.is_ok() {
-                    waiting.result = sent;
-                }
-                drop(waiting);
-                self.0.done.notify_all();
-            }
-        }
-        loop {
-            let mut waiting = self.waiting.guard();
-            let Some(insert) = waiting.inserts.pop() else {
-                return;
-            };
-            waiting.running += 1;
-            drop(waiting);
-            let mut running = Running(self, None);
-            running.1 = Some(store.insert(insert));
-        }
-    }
-
-    fn wait(&self) -> Result<()> {
-        let waiting = self
-            .done
-            .wait_while(self.waiting.guard(), |waiting| waiting.running > 0);
-        let mut waiting = waiting.unwrap_or_else(PoisonError::into_inner);
-        mem::replace(&mut waiting.result, Ok(()))
-    }
 }
 
 impl Store {
@@ -338,7 +264,7 @@ impl Store {
                     sql: insert.sql(),
                     partition: PartitionKey::new(&insert),
                     insert,
-                    line: Together::new(1),
+                    line: Arc::default(),
                     free: Mutex::default(),
                 });
                 let mut destinations = self.server.destinations.guard();
@@ -379,40 +305,62 @@ impl Store {
 
     /// Writes what was held back, or nothing when a row does not fit its table.
     pub fn flush(&self) -> Result<()> {
-        let batches = self.pending.take().batches.into_iter();
-        let mut inserts = batches.map(Batch::encode).collect::<Result<Vec<_>>>()?;
-        let runtime = tokio::runtime::Handle::try_current();
-        let (Ok(_), 2..) = (runtime, inserts.len()) else {
-            return inserts.drain(..).try_for_each(|insert| self.insert(insert));
-        };
-        let others = inserts.len() - 1;
-        let tables = Arc::new(Tables {
-            waiting: Mutex::new(Waiting {
-                inserts,
-                running: 0,
-                result: Ok(()),
-            }),
-            done: Condvar::new(),
-        });
-        for _ in 0..others {
-            let (tables, store) = (tables.clone(), self.writer());
-            drop(monitoring::blocking(move || tables.send(&store)));
+        let mut inserts = self.encoded()?;
+        if Handle::try_current().is_err() {
+            return inserts.into_iter().try_for_each(|i| self.insert(i));
         }
-        tables.send(self);
-        tables.wait()
+        let Some(last) = inserts.pop() else {
+            return Ok(());
+        };
+        // Each waits for its table, so they are sent at the same time.
+        let others: Vec<_> = inserts.into_iter().map(|i| self.insert_later(i)).collect();
+        let sent = self.insert(last);
+        others
+            .into_iter()
+            .map(Sending::wait)
+            .fold(sent, Result::and)
+    }
+
+    /// The same without waiting for the server. Only what is large is sent at once, when it is all there is.
+    pub fn flush_later(&self) -> Result<Vec<Sending>> {
+        let inserts = self.encoded()?;
+        if let [insert] = &inserts[..]
+            && insert.count >= LARGE
+        {
+            upcoming::arrived();
+            return self.send(&inserts).map(|()| vec![]);
+        }
+        Ok(inserts.into_iter().map(|i| self.insert_later(i)).collect())
+    }
+
+    /// How many tables the rows held back are for.
+    pub fn tables(&self) -> usize {
+        self.pending.borrow().batches.len()
+    }
+
+    fn encoded(&self) -> Result<Vec<Encoded>> {
+        let batches = self.pending.take().batches.into_iter();
+        batches.map(Batch::encode).collect()
     }
 
     fn insert(&self, insert: Encoded) -> Result<()> {
         if insert.count >= LARGE {
-            together::arrived();
+            upcoming::arrived();
             return self.send(slice::from_ref(&insert));
         }
-        let (to, count) = (insert.to.clone(), insert.count);
-        to.line.add(insert, count, |inserts| self.send(inserts))
+        insert.to.line.clone().send(insert, self)
+    }
+
+    fn insert_later(&self, insert: Encoded) -> Sending {
+        if insert.count >= LARGE {
+            let store = self.writer();
+            return Sending::alone(move || store.send(slice::from_ref(&insert)));
+        }
+        insert.to.line.clone().send_later(insert, self)
     }
 
     /// Sends inserts with the same statement as one.
-    fn send(&self, inserts: &[Encoded]) -> Result<()> {
+    pub fn send(&self, inserts: &[Encoded]) -> Result<()> {
         let Some(first) = inserts.first() else {
             return Ok(());
         };

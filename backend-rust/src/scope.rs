@@ -8,6 +8,8 @@ use std::{
     },
 };
 
+use tokio::task::JoinError;
+
 use crate::{
     error::{Result, internal},
     monitoring,
@@ -82,11 +84,29 @@ pub fn abandoned() -> bool {
     Scope::current().is_some_and(|scope| scope.abandoned())
 }
 
+/// Runs `work` as a task of its own, which goes on when the client hangs up, within the caller's span
+/// and request. A panic goes on in the caller.
+pub async fn detached<F>(work: F) -> Result<F::Output>
+where
+    F: Future<Output: Send> + Send + 'static,
+{
+    let work = monitoring::scoped(monitoring::current(), work);
+    let task = match Scope::current() {
+        Some(scope) => tokio::spawn(TASK.scope(scope, work)),
+        None => tokio::spawn(work),
+    };
+    finished(task.await)
+}
+
 /// Runs `work` on the blocking pool, within the caller's span and request. A panic, which the panic
 /// hook has already reported, goes on in the caller.
 pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
     let scope = Scope::current();
-    match monitoring::blocking(move || Scope::enter(scope, work)).await {
+    finished(monitoring::blocking(move || Scope::enter(scope, work)).await)
+}
+
+fn finished<T>(result: Result<T, JoinError>) -> Result<T> {
+    match result {
         Ok(value) => Ok(value),
         Err(error) => match error.try_into_panic() {
             Ok(payload) => std::panic::resume_unwind(payload),

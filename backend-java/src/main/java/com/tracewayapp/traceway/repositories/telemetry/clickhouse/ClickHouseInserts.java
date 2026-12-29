@@ -20,6 +20,8 @@ import org.springframework.stereotype.Repository;
 class ClickHouseInserts {
     /** An insert of this many rows is worth a part of its own and does not wait for others. */
     private static final int LARGE = 1000;
+    /** How many groups are written into a table at the same time once they are full. */
+    private static final int TURNS = 2;
 
     private final Db db;
     private final Map<InsertStatement, SharedWrites<Block>> tables = new ConcurrentHashMap<>();
@@ -61,7 +63,7 @@ class ClickHouseInserts {
             insert(insert, List.of(block));
             return;
         }
-        tables.computeIfAbsent(insert, table -> new SharedWrites<>(1, Block::rows, ClickHouseInserts::isRefused,
+        tables.computeIfAbsent(insert, table -> new SharedWrites<>(TURNS, Block::rows, ClickHouseInserts::isRefused,
                 blocks -> insert(table, blocks))).add(block);
     }
 

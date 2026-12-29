@@ -24,11 +24,15 @@ class SharedWritesTest {
 
     private final List<List<Integer>> stored = Collections.synchronizedList(new ArrayList<>());
 
-    /** Runs the write 1, then all others while it is under way, and returns how each of them ended. */
     private List<Throwable> run(Consumer<List<Integer>> store, Integer... others) {
+        return run(1, store, others);
+    }
+
+    /** Runs the write 1, then all others while it is under way, and returns how each of them ended. */
+    private List<Throwable> run(int turns, Consumer<List<Integer>> store, Integer... others) {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch waiting = new CountDownLatch(1);
-        SharedWrites<Integer> writes = new SharedWrites<>(1, write -> write, Refused.class::isInstance, group -> {
+        SharedWrites<Integer> writes = new SharedWrites<>(turns, write -> write, Refused.class::isInstance, group -> {
             if (group.equals(List.of(1))) {
                 started.countDown();
                 assertDoesNotThrow(() -> waiting.await());
@@ -50,7 +54,7 @@ class SharedWritesTest {
                         writes.add(write);
                     }));
                     running.await();
-                    while (thread[0].getState() != Thread.State.WAITING) {
+                    while (thread[0].getState() != Thread.State.WAITING && thread[0].isAlive()) {
                         Thread.sleep(1);
                     }
                 }
@@ -91,6 +95,12 @@ class SharedWritesTest {
     void othersFollowAGroup() {
         assertEquals(Collections.nCopies(4, null), run(group -> {}, 2, 3, 19_999, 4));
         assertEquals(List.of(List.of(1), List.of(2, 3), List.of(19_999), List.of(4)), stored);
+    }
+
+    @Test
+    void aFullGroupDoesNotWaitForTheOneBeforeIt() {
+        assertEquals(Collections.nCopies(4, null), run(2, group -> {}, 20_000, 2, 3, 4));
+        assertEquals(List.of(List.of(20_000), List.of(1), List.of(2, 3, 4)), stored);
     }
 
     @Test

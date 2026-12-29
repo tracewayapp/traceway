@@ -76,16 +76,26 @@ pub struct Sending {
     done: Receiver<Result<()>>,
     /// Where it is in line, unless it is sent alone.
     place: Option<(Arc<Line>, Server, u64)>,
+    /// What sends it alone, until a thread does.
+    job: Job,
 }
+
+type Job = Arc<Mutex<Option<Box<dyn FnOnce() -> Result<()> + Send>>>>;
 
 impl Sending {
     /// An insert that `send` sends on a thread of its own.
     pub fn alone(send: impl FnOnce() -> Result<()> + Send + 'static) -> Self {
         let (done, result) = oneshot::channel();
-        drop(monitoring::blocking(move || done.send(send())));
+        let job: Job = Arc::new(Mutex::new(Some(Box::new(send))));
+        let same = job.clone();
+        drop(monitoring::blocking(move || {
+            let send = same.guard().take();
+            send.map(|send| done.send(send()))
+        }));
         Self {
             done: result,
             place: None,
+            job,
         }
     }
 
@@ -116,6 +126,11 @@ impl Sending {
             }
         }
         readers::leave();
+        // There may be no other thread to spare, and this one has nothing else to do.
+        let send = self.job.guard().take();
+        if let Some(send) = send {
+            return send();
+        }
         let waker = Waker::from(Arc::new(Waiter(thread::current())));
         let mut stored = Box::pin(self.stored());
         loop {
@@ -186,6 +201,7 @@ impl Line {
         Ok(Sending {
             done: result,
             place: Some((self.clone(), server.clone(), number)),
+            job: Job::default(),
         })
     }
 
@@ -436,6 +452,21 @@ mod tests {
         comes.recv().unwrap();
         say.send("200 OK").unwrap();
         next.stored().await.unwrap();
+    }
+
+    #[test]
+    fn a_thread_sends_what_no_other_can() {
+        let mut runtime = tokio::runtime::Builder::new_current_thread();
+        let runtime = runtime.enable_time().max_blocking_threads(1).build();
+        let sent = async {
+            let wait = || Sending::alone(|| Err(failure("sent"))).wait();
+            let sent = tokio::task::spawn_blocking(wait);
+            timeout(LATE, sent).await.expect("nobody sends it").unwrap()
+        };
+        assert_eq!(
+            runtime.unwrap().block_on(sent).unwrap_err().to_string(),
+            "sent"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

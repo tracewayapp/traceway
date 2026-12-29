@@ -69,7 +69,7 @@ impl Store {
         let Answer { response, _slot } = self.request(&sql, Rows::default(), &params)?;
         let mut stream = Stream {
             _slot,
-            source: Answered::new(response),
+            source: Answered::new(response).map_err(unavailable)?,
             row: Row::default(),
             columns: 0,
             is_otlp,

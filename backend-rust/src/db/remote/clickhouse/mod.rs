@@ -9,6 +9,7 @@ mod packed;
 mod query;
 mod row;
 mod slots;
+mod unpacked;
 
 use std::{
     cell::{Cell, RefCell},
@@ -19,7 +20,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lz4_flex::frame::FrameDecoder;
 use rusqlite::{Result, types::Value};
 
 use super::{failure, setting};
@@ -31,6 +31,7 @@ use native::Types;
 use packed::Blocks;
 pub use query::Stream;
 use slots::{Slot, Slots};
+use unpacked::Unpacked;
 
 /// Longest answer read of a statement that has none to give, or failed.
 const MAX_MESSAGE: u64 = 1 << 20;
@@ -302,8 +303,7 @@ impl Answer {
 fn message(response: Response) -> Result<String> {
     let mut raw = Vec::new();
     Answered::new(response)
-        .take(MAX_MESSAGE)
-        .read_to_end(&mut raw)
+        .and_then(|answer| answer.take(MAX_MESSAGE).read_to_end(&mut raw))
         .map_err(unavailable)?;
     Ok(String::from_utf8_lossy(&raw).into_owned())
 }
@@ -311,15 +311,15 @@ fn message(response: Response) -> Result<String> {
 /// The text of an answer.
 enum Answered {
     Plain(BufReader<Body>),
-    Packed(Box<FrameDecoder<Body>>),
+    Packed(Unpacked<Body>),
 }
 
 impl Answered {
-    fn new(response: Response) -> Self {
-        match response.is_packed {
+    fn new(response: Response) -> io::Result<Self> {
+        Ok(match response.is_packed {
             false => Self::Plain(BufReader::new(response.body)),
-            true => Self::Packed(FrameDecoder::new(response.body).into()),
-        }
+            true => Self::Packed(Unpacked::new(response.body)?),
+        })
     }
 }
 
@@ -327,20 +327,14 @@ impl BufRead for Answered {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         match self {
             Self::Plain(body) => body.fill_buf(),
-            Self::Packed(decoder) => {
-                if decoder.fill_buf()?.is_empty() {
-                    // The frame says where it ends, and the body does so once more.
-                    io::copy(decoder.get_mut(), &mut io::sink())?;
-                }
-                decoder.fill_buf()
-            }
+            Self::Packed(unpacked) => unpacked.fill_buf(),
         }
     }
 
     fn consume(&mut self, count: usize) {
         match self {
             Self::Plain(body) => body.consume(count),
-            Self::Packed(decoder) => decoder.consume(count),
+            Self::Packed(unpacked) => unpacked.consume(count),
         }
     }
 }

@@ -1,5 +1,7 @@
 //! Log records, and what selects them.
 
+use std::borrow::Cow;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::value::RawValue;
@@ -85,24 +87,24 @@ impl Selection {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Record {
-    pub id: String,
-    pub project_id: String,
+pub struct Record<'a> {
+    pub id: &'a str,
+    pub project_id: &'a str,
     pub timestamp: String,
-    pub trace_id: String,
-    pub span_id: String,
+    pub trace_id: &'a str,
+    pub span_id: &'a str,
     pub trace_flags: u8,
-    pub severity_text: String,
+    pub severity_text: &'a str,
     pub severity_number: u8,
-    pub service_name: String,
-    pub body: String,
-    pub resource_schema_url: String,
-    pub resource_attributes: Box<RawValue>,
-    pub scope_schema_url: String,
-    pub scope_name: String,
-    pub scope_version: String,
-    pub scope_attributes: Box<RawValue>,
-    pub log_attributes: Box<RawValue>,
+    pub service_name: &'a str,
+    pub body: &'a str,
+    pub resource_schema_url: &'a str,
+    pub resource_attributes: Cow<'a, RawValue>,
+    pub scope_schema_url: &'a str,
+    pub scope_name: &'a str,
+    pub scope_version: &'a str,
+    pub scope_attributes: Cow<'a, RawValue>,
+    pub log_attributes: Cow<'a, RawValue>,
 }
 
 #[derive(Serialize)]

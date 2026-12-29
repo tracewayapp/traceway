@@ -31,7 +31,7 @@ pub use crate::monitoring::duck::Connection;
 pub use ::duckdb::{Error, Result, Row, ToSql, params, params_from_iter};
 pub use field::{Common, Field, Map, Otlp, Shared, new_id, sort};
 pub use insert::{Inserter, Inserts, Target};
-pub use json::Stored;
+pub use json::{json, text};
 #[cfg(not(feature = "pgch"))]
 pub use rows::Rows;
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]

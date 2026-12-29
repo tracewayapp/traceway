@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Result, err};
+use crate::error::{Result, err, internal};
 
 /// The page a list request asks for.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -79,9 +79,52 @@ pub struct Paginated<T> {
     pub pagination: Pagination,
 }
 
+/// A [`Paginated`] list that is written as JSON while its rows are read, so that nothing of a row has to
+/// be kept.
+pub struct Written(Vec<u8>);
+
+impl Default for Written {
+    fn default() -> Self {
+        Self(Self::START.into())
+    }
+}
+
+impl Written {
+    const START: &[u8] = br#"{"data":["#;
+
+    pub fn add(&mut self, row: &impl Serialize) -> Result<()> {
+        if self.0.len() > Self::START.len() {
+            self.0.push(b',');
+        }
+        serde_json::to_writer(&mut self.0, row).map_err(internal)
+    }
+
+    /// The JSON of the list.
+    pub fn end(mut self, pagination: Pagination) -> Result<Vec<u8>> {
+        self.0.extend_from_slice(br#"],"pagination":"#);
+        serde_json::to_writer(&mut self.0, &pagination).map_err(internal)?;
+        self.0.push(b'}');
+        Ok(self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_written_list_is_the_json_of_its_rows() {
+        for data in [vec![], vec!["a"], vec!["a", "\"b\"", ""]] {
+            let mut written = Written::default();
+            for row in &data {
+                written.add(row).unwrap();
+            }
+            let pagination = Page::new(2, 10).of(13);
+            let written = written.end(pagination).unwrap();
+            let whole = serde_json::to_vec(&Paginated { data, pagination }).unwrap();
+            assert_eq!(written, whole);
+        }
+    }
 
     #[test]
     fn a_query_that_makes_no_sense_reads_the_first_page() {

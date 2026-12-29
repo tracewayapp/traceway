@@ -166,6 +166,11 @@ impl Row {
             .map_err(|e| Error::FromSqlConversionFailure(index, value.data_type(), Box::new(e)))
     }
 
+    pub fn get_ref(&self, column: &str) -> Result<ValueRef<'_>> {
+        let index = column.resolve(self)?;
+        self.value(index).ok_or(Error::InvalidColumnIndex(index))
+    }
+
     pub fn value(&self, index: usize) -> Option<ValueRef<'_>> {
         Some(match self.cells.get(index)? {
             Cell::Null => ValueRef::Null,

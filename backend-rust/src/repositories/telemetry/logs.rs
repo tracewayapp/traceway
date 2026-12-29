@@ -14,7 +14,7 @@ use super::{
     suggestions::Source,
 };
 use crate::{
-    db::telemetry::{self, Common, Field, Map, Shared, Stored, params_from_iter},
+    db::telemetry::{self, Common, Field, Map, Shared, params_from_iter},
     error::{Error, Result},
     models::{
         log::{AttributeFilter, Bucket, Condition, Histogram, Record, Selection},
@@ -101,24 +101,25 @@ fn search(selection: &Selection) -> (String, String) {
     contains(column, search)
 }
 
-fn read(row: &telemetry::Row) -> telemetry::Result<Record> {
-    let json = |column: &str| row.get(column).map(|Stored(json)| json);
+fn read<'a>(row: &'a telemetry::Row) -> telemetry::Result<Record<'a>> {
+    let text = |column| telemetry::text(row, column);
+    let json = |column| telemetry::json(row, column);
     Ok(Record {
-        id: row.get("id")?,
-        project_id: row.get("project_id")?,
+        id: text("id")?,
+        project_id: text("project_id")?,
         timestamp: display_date(row.get("timestamp")?),
-        trace_id: row.get("trace_id")?,
-        span_id: row.get("span_id")?,
+        trace_id: text("trace_id")?,
+        span_id: text("span_id")?,
         trace_flags: row.get("trace_flags")?,
-        severity_text: row.get("severity_text")?,
+        severity_text: text("severity_text")?,
         severity_number: row.get("severity_number")?,
-        service_name: row.get("service_name")?,
-        body: row.get("body")?,
-        resource_schema_url: row.get("resource_schema_url")?,
+        service_name: text("service_name")?,
+        body: text("body")?,
+        resource_schema_url: text("resource_schema_url")?,
         resource_attributes: json("resource_attributes")?,
-        scope_schema_url: row.get("scope_schema_url")?,
-        scope_name: row.get("scope_name")?,
-        scope_version: row.get("scope_version")?,
+        scope_schema_url: text("scope_schema_url")?,
+        scope_name: text("scope_name")?,
+        scope_version: text("scope_version")?,
         scope_attributes: json("scope_attributes")?,
         log_attributes: json("log_attributes")?,
     })
@@ -134,14 +135,15 @@ pub fn count(db: &telemetry::Connection, records: &Records) -> Result<usize> {
     Ok(count)
 }
 
-/// A page of the records in the order a request names, by time unless it does.
+/// Shows a page of the records to `see` in the order a request names, by time unless it does.
 pub fn list(
     db: &telemetry::Connection,
     records: Records,
     order_by: &str,
     direction: &str,
     page: Page,
-) -> Result<Vec<Record>> {
+    mut see: impl FnMut(Record) -> Result<()>,
+) -> Result<()> {
     let Records { sql, args } = records;
     let order = match order_by {
         "severity_number" => "severity_number",
@@ -154,11 +156,12 @@ pub fn list(
         "DESC"
     };
     let (sql, args) = ordered(&sql, args, &format!("{order} {direction},id"), page);
-    let records = db
-        .prepare_cached(&sql)?
-        .query_map(params_from_iter(args), read)?
-        .collect::<telemetry::Result<_>>()?;
-    Ok(records)
+    let mut statement = db.prepare_cached(&sql)?;
+    let mut rows = statement.query(params_from_iter(args))?;
+    while let Some(row) = rows.next()? {
+        see(read(row)?)?;
+    }
+    Ok(())
 }
 
 /// What the records have to filter by.

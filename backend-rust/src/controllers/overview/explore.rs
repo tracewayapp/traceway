@@ -10,6 +10,7 @@ use std::{
 use axum::{
     Json,
     extract::{Path, State},
+    response::{IntoResponse, Response},
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -24,9 +25,9 @@ use crate::{
     json::or_default,
     middleware::extract::Body,
     models::{
-        filter::{Listing, Suggestions},
-        log::{self, Record},
-        page::{Page, Paginated},
+        filter::Suggestions,
+        log,
+        page::{Page, Paginated, Pagination, Written},
         service_map::{ServiceMap, Source},
         span::valid_trace,
         trace::{Trace, TraceFilter},
@@ -103,10 +104,17 @@ fn check_page(page: Page) -> Result<Page> {
 }
 
 fn paginated<T>(data: Vec<T>, page: Page, total: usize) -> Paginated<T> {
+    Paginated {
+        data,
+        pagination: pagination(page, total),
+    }
+}
+
+fn pagination(page: Page, total: usize) -> Pagination {
     let mut pagination = page.of(total);
     // The last page that can be asked for is the last one there is.
     pagination.total_pages = pagination.total_pages.min(MAX_LISTED / page.size());
-    Paginated { data, pagination }
+    pagination
 }
 
 #[derive(Deserialize)]
@@ -121,26 +129,26 @@ pub(super) fn logs(
     State(app): State<Arc<App>>,
     Path(organization): Path<i64>,
     Body(request): Body<LogsRequest>,
-) -> Result<Json<Listing<Paginated<Record>>>> {
+) -> Result<Response> {
     let page = check_page(request.list.pagination)?;
     let selection = &request.list.selection;
     check_log_range(selection.from_date, selection.to_date)?;
     let projects = request.projects.read(&app, organization)?;
     if projects.is_empty() {
-        return Ok(Json(match request.list.suggest {
-            Some(_) => Listing::Suggestions(Suggestions::default()),
-            None => Listing::Rows(paginated(vec![], page, 0)),
-        }));
+        return match request.list.suggest {
+            Some(_) => Ok(Json(Suggestions::default()).into_response()),
+            None => logs::written(Written::default(), pagination(page, 0)),
+        };
     }
     let records = selection.records_of(projects)?;
     if let Some(suggest) = &request.list.suggest {
         let suggestions = request.list.suggestions(&app, suggest, records)?;
-        return Ok(Json(Listing::Suggestions(suggestions)));
+        return Ok(Json(suggestions).into_response());
     }
     let (records, total) = read(&app, "searching organization logs", |db| {
         request.list.read(db, records)
     })?;
-    Ok(Json(Listing::Rows(paginated(records, page, total))))
+    logs::written(records, pagination(page, total))
 }
 
 /// Logs have no start when a request leaves it out, which is too much to read of every project.

@@ -5,7 +5,13 @@ mod selection;
 
 use std::sync::Arc;
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::header,
+    response::{IntoResponse, Response},
+    routing::post,
+};
 use serde::Deserialize;
 
 use crate::{
@@ -18,9 +24,9 @@ use crate::{
         extract::Body,
     },
     models::{
-        filter::{Listing, Suggest, Suggestions},
+        filter::{Suggest, Suggestions},
         log::{Record, Selection},
-        page::{Page, Paginated},
+        page::{Page, Pagination, Written},
         project::Project,
     },
     monitoring,
@@ -65,13 +71,13 @@ fn list(
     State(app): State<Arc<App>>,
     project: Project,
     Body(request): Body<ListRequest>,
-) -> Result<Json<Listing<Paginated<Record>>>> {
+) -> Result<Response> {
     let selection = &request.selection;
     let page = request.pagination.check_up_to(MAX_PAGE_SIZE)?;
     let records = selection.records(&app, &project)?;
     if let Some(suggest) = &request.suggest {
         let suggestions = request.suggestions(&app, suggest, records)?;
-        return Ok(Json(Listing::Suggestions(suggestions)));
+        return Ok(Json(suggestions).into_response());
     }
     let db = app.view(None)?;
     let _loading = monitoring::span("loading logs");
@@ -85,11 +91,14 @@ fn list(
     ] {
         monitoring::attr(key, &value);
     }
-    let (data, count) = request.read(&db, records)?;
-    Ok(Json(Listing::Rows(Paginated {
-        data,
-        pagination: page.of(count),
-    })))
+    let (records, count) = request.read(&db, records)?;
+    written(records, page.of(count))
+}
+
+/// Answers with a list whose rows are written.
+pub fn written(rows: Written, pagination: Pagination) -> Result<Response> {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    Ok((json, rows.end(pagination)?).into_response())
 }
 
 impl ListRequest {
@@ -105,20 +114,18 @@ impl ListRequest {
     }
 
     /// The page of the records, and how many there are in all.
-    pub fn read(
-        &self,
-        db: &telemetry::Connection,
-        records: Records,
-    ) -> Result<(Vec<Record>, usize)> {
+    pub fn read(&self, db: &telemetry::Connection, records: Records) -> Result<(Written, usize)> {
         let counting = monitoring::span("counting logs");
         let count = logs::count(db, &records)?;
         drop(counting);
         if count == 0 {
-            return Ok((vec![], 0));
+            return Ok(Default::default());
         }
         let _fetching = monitoring::span("fetching logs");
         let (order, direction) = (&self.order_by, &self.sort_direction);
-        let records = logs::list(db, records, order, direction, self.pagination)?;
-        Ok((records, count))
+        let mut written = Written::default();
+        let add = |record: Record| written.add(&record);
+        logs::list(db, records, order, direction, self.pagination, add)?;
+        Ok((written, count))
     }
 }

@@ -1,31 +1,43 @@
-//! JSON of a row that an answer only passes on.
+//! What an answer only passes on of a row, borrowed from it.
+
+use std::borrow::Cow;
 
 #[cfg(feature = "duckdb")]
-use duckdb::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
+use duckdb::types::{Type, ValueRef};
 #[cfg(not(feature = "duckdb"))]
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
+use rusqlite::types::{Type, ValueRef};
 use serde_json::{
     Value,
     value::{RawValue, to_raw_value},
 };
 
-pub struct Stored(pub Box<RawValue>);
+use super::{Error, Result, Row};
 
-impl FromSql for Stored {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        let text = match value {
-            ValueRef::Null => "null",
-            _ => value.as_str()?,
-        };
-        // Each store escapes other characters, and an answer only those that it has to.
-        let json = if text.contains('\\') {
-            serde_json::from_str::<Value>(text).and_then(|value| to_raw_value(&value))
-        } else {
-            RawValue::from_string(text.into())
-        };
-        json.map(Self)
-            .map_err(|error| FromSqlError::Other(error.into()))
+pub fn text<'a>(row: &'a Row, column: &str) -> Result<&'a str> {
+    row.get_ref(column)?.as_str().map_err(invalid)
+}
+
+pub fn json<'a>(row: &'a Row, column: &str) -> Result<Cow<'a, RawValue>> {
+    match row.get_ref(column)? {
+        ValueRef::Null => Ok(Cow::Borrowed(RawValue::NULL)),
+        value => value.as_str().map_err(invalid).and_then(with_few_escapes),
     }
+}
+
+/// Each store escapes other characters, and an answer only those that it has to.
+fn with_few_escapes(json: &str) -> Result<Cow<'_, RawValue>> {
+    let json = if json.contains('\\') {
+        serde_json::from_str::<Value>(json)
+            .and_then(|value| to_raw_value(&value))
+            .map(Cow::Owned)
+    } else {
+        serde_json::from_str(json).map(Cow::Borrowed)
+    };
+    json.map_err(invalid)
+}
+
+fn invalid(error: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
 }
 
 #[cfg(test)]
@@ -34,16 +46,13 @@ mod tests {
 
     #[test]
     fn json_is_passed_on_with_the_fewest_escapes() {
-        let read = |text: &str| Stored::column_result(ValueRef::Text(text.as_bytes()));
         for (stored, shown) in [
             (r#"{"b":"1","a":"é"}"#, r#"{"b":"1","a":"é"}"#),
             (r#"{"a":"\u003c\/\"\n"}"#, r#"{"a":"</\"\n"}"#),
             ("[1,null]", "[1,null]"),
         ] {
-            assert_eq!(read(stored).unwrap().0.get(), shown);
+            assert_eq!(with_few_escapes(stored).unwrap().get(), shown);
         }
-        assert!(read("{").is_err());
-        let missing = Stored::column_result(ValueRef::Null).unwrap();
-        assert_eq!(missing.0.get(), "null");
+        assert!(with_few_escapes("{").is_err());
     }
 }

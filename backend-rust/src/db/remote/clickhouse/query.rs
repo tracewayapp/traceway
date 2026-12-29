@@ -9,7 +9,8 @@ use rusqlite::{
     Result,
     types::{Value, ValueRef},
 };
-use serde_json::{Value as Json, value::RawValue};
+use serde::de::DeserializeOwned;
+use serde_json::Value as Json;
 
 use super::{Answer, Answered, Rows, Store, bind::bind, exception::unavailable, slots::Slot};
 use crate::db::remote::{
@@ -143,68 +144,164 @@ fn message<M: Message + Default>(parts: &Row, column: usize) -> Result<M> {
 
 /// Finds the cells of a row in its bytes, which are a JSON array. A map or an array becomes the JSON text
 /// that the other stores hold for it.
-fn split(row: &mut Row) -> serde_json::Result<()> {
-    let line = &row.bytes;
-    let values: Vec<&RawValue> = serde_json::from_slice(line)?;
+fn split(row: &mut Row) -> Result<(), String> {
+    let line = str::from_utf8(row.bytes.trim_ascii()).map_err(|e| e.to_string())?;
+    let mut rest = Scan(line.strip_prefix('[').ok_or("not a row")?);
     // Texts that differ from how they were sent go behind the line.
+    let behind = row.bytes.len();
     let mut more = String::new();
     let mut add = |text: &str| {
-        let start = line.len() + more.len();
+        let start = behind + more.len();
         more.push_str(text);
         Cell::Text(start..start + text.len())
     };
-    for value in values {
-        let value = value.get();
-        let start = value.as_ptr().addr() - line.as_ptr().addr();
+    loop {
+        let Found { value, shape } = rest.value().ok_or("a row that does not end")?;
+        let start = value.as_ptr().addr() - row.bytes.as_ptr().addr();
         let end = start + value.len();
-        let has_escapes = || memchr::memchr(b'\\', value.as_bytes()).is_some();
-        row.cells.push(match value.as_bytes()[0] {
-            b'n' => Cell::Null,
-            b't' => Cell::Integer(1),
-            b'f' => Cell::Integer(0),
-            b'"' if !has_escapes() => Cell::Text(start + 1..end - 1),
-            b'"' => add(&serde_json::from_str::<String>(value)?),
-            b'{' if !has_escapes() && is_usual(value) => Cell::Text(start..end),
-            b'{' | b'[' => add(&serde_json::from_str::<Json>(value)?.to_string()),
-            _ => number(value)?,
+        row.cells.push(match shape {
+            Shape::Plain => Cell::Text(start + 1..end - 1),
+            Shape::Usual => Cell::Text(start..end),
+            Shape::Text => add(&parsed::<String>(value)?),
+            Shape::Nested => add(&parsed::<Json>(value)?.to_string()),
+            Shape::Word => match value {
+                "null" => Cell::Null,
+                "true" => Cell::Integer(1),
+                "false" => Cell::Integer(0),
+                _ => number(value)?,
+            },
         });
+        match rest.token() {
+            Some(b',') => {}
+            Some(b']') if rest.0.is_empty() => break,
+            _ => return Err("a row that is no array".into()),
+        }
     }
     row.bytes.extend_from_slice(more.as_bytes());
     Ok(())
 }
 
-/// Whether a map without escapes holds only texts and each key once, which is sure when they are sorted.
-/// Reading it as JSON and writing it again would then not change it.
-fn is_usual(map: &str) -> bool {
-    let mut parts = map.split('"');
-    if parts.next() != Some("{") {
-        return map == "{}";
+fn parsed<T: DeserializeOwned>(json: &str) -> Result<T, String> {
+    serde_json::from_str(json).map_err(|error| error.to_string())
+}
+
+/// What is left of a line.
+struct Scan<'a>(&'a str);
+
+struct Found<'a> {
+    value: &'a str,
+    shape: Shape,
+}
+
+enum Shape {
+    /// A text without escapes.
+    Plain,
+    Text,
+    /// A map that holds only texts without escapes, and each key once, which is sure when they are sorted.
+    /// Reading it as JSON and writing it again would not change it.
+    Usual,
+    /// Any other map or array.
+    Nested,
+    /// A number, or a name such as `null`.
+    Word,
+}
+
+impl<'a> Scan<'a> {
+    fn token(&mut self) -> Option<u8> {
+        self.0 = self.0.trim_ascii_start();
+        let token = *self.0.as_bytes().first()?;
+        // It is no part of a longer character wherever a line is well formed.
+        self.0 = self.0.get(1..)?;
+        Some(token)
     }
-    let mut last = None;
-    loop {
-        let entry = [(); 4].map(|()| parts.next());
-        let [Some(key), Some(":"), Some(_), Some(end)] = entry else {
-            return false;
+
+    /// The next value of an array, whose inside is only looked at as far as it takes to find the end.
+    fn value(&mut self) -> Option<Found<'a>> {
+        self.0 = self.0.trim_ascii_start();
+        let bytes = self.0.as_bytes();
+        let (end, shape) = match bytes.first()? {
+            b'"' => match text_end(bytes, 0)? {
+                (end, false) => (end, Shape::Plain),
+                (end, true) => (end, Shape::Text),
+            },
+            b'{' if let Some(end) = usual_end(bytes) => (end, Shape::Usual),
+            b'{' | b'[' => (nested_end(bytes)?, Shape::Nested),
+            _ => {
+                let end = bytes.iter().position(|b| matches!(b, b',' | b']' | b' '))?;
+                (end, Shape::Word)
+            }
         };
-        if last.is_some_and(|last| last >= key) {
-            return false;
+        let (value, rest) = self.0.split_at_checked(end)?;
+        self.0 = rest;
+        Some(Found { value, shape })
+    }
+}
+
+/// Where the text ends whose first quote is at `start`, and whether it has escapes.
+fn text_end(bytes: &[u8], start: usize) -> Option<(usize, bool)> {
+    let (mut at, mut has_escapes) = (start + 1, false);
+    loop {
+        at += memchr::memchr2(b'"', b'\\', bytes.get(at..)?)?;
+        if bytes[at] == b'"' {
+            return Some((at + 1, has_escapes));
+        }
+        has_escapes = true;
+        at += 2;
+    }
+}
+
+/// Where a map ends that is a [`Shape::Usual`] one.
+fn usual_end(bytes: &[u8]) -> Option<usize> {
+    if bytes.get(1) == Some(&b'}') {
+        return Some(2);
+    }
+    let (mut at, mut last) = (1, None);
+    loop {
+        let plain = |start| match bytes.get(start)? {
+            b'"' => text_end(bytes, start).filter(|(_, has_escapes)| !has_escapes),
+            _ => None,
+        };
+        let (key_end, _) = plain(at)?;
+        let key = &bytes[at + 1..key_end - 1];
+        if bytes.get(key_end) != Some(&b':') || last.is_some_and(|last| last >= key) {
+            return None;
         }
         last = Some(key);
-        match end {
-            "," => {}
-            "}" => return true,
-            _ => return false,
+        let (end, _) = plain(key_end + 1)?;
+        match bytes.get(end)? {
+            b',' => at = end + 1,
+            b'}' => return Some(end + 1),
+            _ => return None,
         }
     }
 }
 
-fn number(text: &str) -> serde_json::Result<Cell> {
+fn nested_end(bytes: &[u8]) -> Option<usize> {
+    let (mut at, mut depth) = (0, 0_usize);
+    loop {
+        match bytes.get(at)? {
+            b'"' => {
+                at = text_end(bytes, at)?.0;
+                continue;
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth -= 1,
+            _ => {}
+        }
+        at += 1;
+        if depth == 0 {
+            return Some(at);
+        }
+    }
+}
+
+fn number(text: &str) -> Result<Cell, String> {
     if let Ok(whole) = text.parse()
         && text != "-0"
     {
         return Ok(Cell::Integer(whole));
     }
-    serde_json::from_str(text).map(Cell::Real)
+    parsed(text).map(Cell::Real)
 }
 
 #[cfg(test)]
@@ -213,7 +310,7 @@ mod tests {
 
     #[test]
     fn cells_keep_their_values() {
-        let line = r#"[null,true,false,-3,18446744073709551615,0.5,-0,1e3,"","a","a\nb\/\u00e9",{},{"k":"v"},{"k":"v","l":""},{"k":"\n\/"},{"b":"1","a":"2","b":"3"},{"k":1},["x",1]]"#;
+        let line = r#"[null,true,false,-3,18446744073709551615,0.5,-0,1e3,"","a","a\nb\/\u00e9",{},{"k":"v"},{"k":"v","l":""},{"k":"\n\/"},{"b":"1","a":"2","b":"3"},{"k":1},["x",1], [["]"],{"}":"{"}] , "é, ü" ]"#;
         let mut row = Row::default();
         row.bytes.extend(line.bytes());
         split(&mut row).unwrap();
@@ -236,12 +333,32 @@ mod tests {
             ValueRef::Text(br#"{"b":"3","a":"2"}"#),
             ValueRef::Text(br#"{"k":1}"#),
             ValueRef::Text(br#"["x",1]"#),
+            ValueRef::Text(br#"[["]"],{"}":"{"}]"#),
+            ValueRef::Text("é, ü".as_bytes()),
         ];
         let values: Vec<_> = (0..row.cells.len())
             .filter_map(|at| row.value(at))
             .collect();
         assert_eq!(values, expected);
-        for broken in ["", "Code: 1", "[", "[1", "[1] x", r#"["\x"]"#, "{}"] {
+        for broken in [
+            "",
+            "Code: 1",
+            "[",
+            "[]",
+            "[1",
+            "[1,",
+            "[1 2]",
+            "[1] x",
+            "[nul]",
+            "[1.]",
+            r#"["a]"#,
+            r#"["a"é]"#,
+            r#"["\x"]"#,
+            r#"[{"a":}]"#,
+            r#"[{"a":[1}]"#,
+            r#"["a"}"#,
+            "{}",
+        ] {
             row.clear();
             row.bytes.extend(broken.bytes());
             assert!(split(&mut row).is_err(), "{broken}");

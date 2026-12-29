@@ -2,7 +2,7 @@
 //! uploads that wait for the same table.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap},
     mem, slice,
     sync::{Arc, Condvar, Mutex, PoisonError},
 };
@@ -37,6 +37,8 @@ const LARGE: usize = 1000;
 /// ClickHouse builds the skip indexes of a part when it writes it, and again whenever it merges it with
 /// others. That of an insert is small and soon merged, so its own indexes are left out.
 const INDEX_ON_INSERT: &str = "materialize_skip_indexes_on_insert";
+/// How many blocks each destination keeps, about as many as can be filled at the same time.
+const MAX_FREE: usize = 16;
 const NANOS_PER_DAY: i64 = 86_400_000_000_000;
 const DAY: usize = "2026-03-04".len();
 const MONTH: usize = "2026-03".len();
@@ -44,15 +46,31 @@ const MONTH: usize = "2026-03".len();
 #[derive(Default)]
 pub struct Pending {
     is_open: bool,
-    /// By the statement that adds a row to them.
-    batches: BTreeMap<String, Batch>,
+    batches: Vec<Batch>,
 }
 
-/// The rows for one table.
-struct Batch {
+/// All that inserts with the same statement have in common.
+pub struct Destination {
+    /// As the repositories have it.
+    statement: String,
     insert: Insert,
-    block: Block,
+    /// As it is sent.
+    sql: String,
     partition: Option<PartitionKey>,
+    /// Where the inserts of several uploads become one: ClickHouse makes a part of the table out of every
+    /// insert, whatever its size.
+    line: Together<Encoded, rusqlite::Error>,
+    /// The blocks of inserts before, whose columns have room for the next.
+    free: Mutex<Vec<Block>>,
+}
+
+/// The destinations written to so far, by their statements.
+pub type Destinations = Mutex<HashMap<String, Arc<Destination>>>;
+
+/// The rows of one upload for one table.
+struct Batch {
+    to: Arc<Destination>,
+    block: Block,
     partitions: BTreeSet<Vec<u8>>,
     /// The day of the last row, as a number.
     day: Option<i64>,
@@ -98,20 +116,19 @@ impl PartitionKey {
 }
 
 impl Batch {
-    fn new(insert: Insert, types: &Types) -> Result<Self> {
-        Ok(Self {
-            block: types.block(&insert.columns)?,
-            partition: PartitionKey::new(&insert),
-            insert,
+    fn new(to: Arc<Destination>, block: Block) -> Self {
+        Self {
+            to,
+            block,
             partitions: BTreeSet::new(),
             day: None,
-        })
+        }
     }
 
     /// Adds a row that has `common` in its first columns.
     fn add(&mut self, common: Option<&Common>, own: &[Field]) -> Result<()> {
         let first = common.map(|common| &common.values[..]).unwrap_or_default();
-        let row = self.insert.row(first.len(), own)?;
+        let row = self.to.insert.row(first.len(), own)?;
         self.see_partition(first, row.first)?;
         match row.otlp {
             None => self.block.add(common, row.first.iter().copied()),
@@ -135,7 +152,7 @@ impl Batch {
     }
 
     fn see_partition(&mut self, common: &[Field], own: &[Field]) -> Result<()> {
-        let Some(key) = &self.partition else {
+        let Some(key) = &self.to.partition else {
             return Ok(());
         };
         let time = match key.column.checked_sub(common.len()) {
@@ -167,12 +184,25 @@ impl Batch {
     }
 
     fn encode(self) -> Result<Encoded> {
-        Ok(Encoded {
-            sql: self.insert.sql(),
-            count: self.block.count,
-            blocks: self.block.encode()?,
-            partitions: self.partitions,
-        })
+        let Self {
+            to,
+            mut block,
+            partitions,
+            ..
+        } = self;
+        let encoded = Encoded {
+            count: block.count,
+            blocks: block.encode()?,
+            partitions,
+            to,
+        };
+        if block.clear() {
+            let mut free = encoded.to.free.guard();
+            if free.len() < MAX_FREE {
+                free.push(block);
+            }
+        }
+        Ok(encoded)
     }
 }
 
@@ -185,17 +215,13 @@ fn too_many_partitions() -> rusqlite::Error {
     .into()
 }
 
-/// A statement with the rows it inserts.
+/// Rows, ready to be sent.
 pub struct Encoded {
-    sql: String,
+    to: Arc<Destination>,
     count: usize,
     blocks: Blocks,
     partitions: BTreeSet<Vec<u8>>,
 }
-
-/// Where the inserts of several uploads into the same columns of a table become one: ClickHouse makes a
-/// part of the table out of every insert, whatever its size.
-pub type Lines = Mutex<HashMap<String, Arc<Together<Encoded, rusqlite::Error>>>>;
 
 impl together::Failure for rusqlite::Error {
     fn again(&self) -> Self {
@@ -287,28 +313,50 @@ impl Store {
     /// Inserts one row that has `common` in its first columns, or holds it back within a transaction.
     pub fn add(&self, sql: &str, common: Option<&Common>, own: &[Field]) -> Result<()> {
         let mut pending = self.pending.borrow_mut();
-        if let Some(batch) = pending.batches.get_mut(sql) {
+        let mut batches = pending.batches.iter_mut();
+        if let Some(batch) = batches.find(|batch| batch.to.statement == sql) {
             return batch.add(common, own);
         }
-        if pending.is_open {
-            let batch = pending.batches.entry(sql.into());
-            return batch.or_insert(self.batch(sql)?).add(common, own);
-        }
         let mut batch = self.batch(sql)?;
+        if pending.is_open {
+            pending.batches.push(batch);
+            let mut batches = pending.batches.iter_mut();
+            return batches.next_back().map_or(Ok(()), |b| b.add(common, own));
+        }
         batch.add(common, own)?;
         self.insert(batch.encode()?)
     }
 
     fn batch(&self, sql: &str) -> Result<Batch> {
-        let insert = Insert::parse(sql)?;
-        let types = self.types(&insert.table)?;
-        Batch::new(insert, &types)
+        let known = self.server.destinations.guard().get(sql).cloned();
+        let to = match known {
+            Some(to) => to,
+            None => {
+                let insert = Insert::parse(sql)?;
+                let to = Arc::new(Destination {
+                    statement: sql.into(),
+                    sql: insert.sql(),
+                    partition: PartitionKey::new(&insert),
+                    insert,
+                    line: Together::new(1),
+                    free: Mutex::default(),
+                });
+                let mut destinations = self.server.destinations.guard();
+                destinations.entry(sql.into()).or_insert(to).clone()
+            }
+        };
+        let free = to.free.guard().pop();
+        let block = match free {
+            Some(block) => block,
+            None => self.types(&to.insert.table)?.block(&to.insert.columns)?,
+        };
+        Ok(Batch::new(to, block))
     }
 
     pub fn begin(&self) {
         *self.pending.borrow_mut() = Pending {
             is_open: true,
-            batches: BTreeMap::new(),
+            batches: vec![],
         };
     }
 
@@ -321,17 +369,17 @@ impl Store {
         let mut pending = self.pending.borrow_mut();
         let batches: Vec<_> = pending
             .batches
-            .extract_if(.., |_, batch| batch.insert.table == table)
+            .extract_if(.., |batch| batch.to.insert.table == table)
             .collect();
         drop(pending);
         batches
             .into_iter()
-            .try_for_each(|(_, batch)| self.insert(batch.encode()?))
+            .try_for_each(|batch| self.insert(batch.encode()?))
     }
 
     /// Writes what was held back, or nothing when a row does not fit its table.
     pub fn flush(&self) -> Result<()> {
-        let batches = self.pending.take().batches.into_values();
+        let batches = self.pending.take().batches.into_iter();
         let mut inserts = batches.map(Batch::encode).collect::<Result<Vec<_>>>()?;
         let runtime = tokio::runtime::Handle::try_current();
         let (Ok(_), 2..) = (runtime, inserts.len()) else {
@@ -359,19 +407,8 @@ impl Store {
             together::arrived();
             return self.send(slice::from_ref(&insert));
         }
-        let line = {
-            let mut lines = self.server.lines.guard();
-            match lines.get(&insert.sql) {
-                Some(line) => line.clone(),
-                None => {
-                    let line = Arc::new(Together::new(1));
-                    lines.insert(insert.sql.clone(), line.clone());
-                    line
-                }
-            }
-        };
-        let count = insert.count;
-        line.add(insert, count, |inserts| self.send(inserts))
+        let (to, count) = (insert.to.clone(), insert.count);
+        to.line.add(insert, count, |inserts| self.send(inserts))
     }
 
     /// Sends inserts with the same statement as one.
@@ -388,7 +425,7 @@ impl Store {
             blocks: inserts.iter().map(|insert| &insert.blocks).collect(),
         };
         let settings = self.insert_settings()?;
-        let sent = self.request(&first.sql, rows, settings);
+        let sent = self.request(&first.to.sql, rows, settings);
         sent.and_then(Answer::finish)
     }
 

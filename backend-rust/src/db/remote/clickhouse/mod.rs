@@ -26,7 +26,7 @@ use super::{failure, setting};
 use crate::monitoring::sql;
 use exception::{exception, unavailable};
 use http::{Body, Client, Request, Response};
-use insert::{Lines, Pending};
+use insert::{Destinations, Pending};
 use native::Types;
 use packed::Blocks;
 pub use query::Stream;
@@ -68,8 +68,7 @@ struct Server {
     database: String,
     /// The tables written to so far.
     tables: Arc<Mutex<HashMap<String, Arc<Types>>>>,
-    /// Where inserts wait for others, by their statement.
-    lines: Arc<Lines>,
+    destinations: Arc<Destinations>,
     /// What each insert is sent with, once the server was asked what it knows.
     insert_settings: Arc<OnceLock<Vec<(String, String)>>>,
 }
@@ -220,7 +219,7 @@ impl Server {
             client: Arc::new(Client::new(url, user, password, &params)?),
             database,
             tables: Arc::default(),
-            lines: Arc::default(),
+            destinations: Arc::default(),
             insert_settings: Arc::default(),
         })
     }

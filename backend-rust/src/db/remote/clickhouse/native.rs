@@ -33,6 +33,8 @@ const NANOS: i64 = 1_000_000_000;
 const GROWTH: usize = 16;
 /// A list never gets more room than this at a time that it might not need.
 const MAX_ROOM: usize = 1 << 20;
+/// A block with room for more bytes is not kept.
+const MAX_KEPT: usize = 4 << 20;
 /// Of how many lists of names a column of maps remembers where they are.
 const MOST_NAMES: usize = 16;
 /// Go's zero time, which its driver stores as the epoch.
@@ -46,6 +48,8 @@ pub struct Types(HashMap<String, Type>);
 struct Type {
     name: String,
     column: Column,
+    /// Whether it is another one than that of the table, for the nulls in it.
+    is_changed: bool,
 }
 
 impl Types {
@@ -164,7 +168,23 @@ impl Block {
         Ok(())
     }
 
-    pub fn encode(mut self) -> Result<Blocks> {
+    /// Makes it one without rows, whose columns have the room they got. Tells whether it is of use for
+    /// others: it is not when it is large, or was made for other rows than most.
+    pub fn clear(&mut self) -> bool {
+        self.count = 0;
+        self.room = 1;
+        self.group = None;
+        let mut room = 0;
+        let mut is_usual = !self.is_broken;
+        for (_, kind) in &mut self.columns {
+            kind.column.clear();
+            room += kind.column.room();
+            is_usual &= !kind.is_changed;
+        }
+        is_usual && room <= MAX_KEPT
+    }
+
+    pub fn encode(&mut self) -> Result<Blocks> {
         self.end_group();
         if self.is_broken {
             return Err(failure("a row did not fit its table"));
@@ -225,6 +245,7 @@ impl Type {
         Some(Self {
             name: name.into(),
             column,
+            is_changed: false,
         })
     }
 
@@ -247,6 +268,7 @@ impl Type {
             Column::Dictionary(dictionary) => ("String".into(), Plain::Text, dictionary.plain()),
             _ => return,
         };
+        self.is_changed = true;
         self.name = format!("Nullable({name})");
         self.column = Column::Nullable(vec![0; count], kind, data);
     }
@@ -309,6 +331,36 @@ impl Column {
             }
         }
         Ok(())
+    }
+
+    /// Drops the values, but not the room for them.
+    fn clear(&mut self) {
+        match self {
+            Self::Plain(_, data) => data.clear(),
+            Self::Dictionary(dictionary) => dictionary.clear(),
+            Self::Nullable(nulls, _, data) => {
+                nulls.clear();
+                data.clear();
+            }
+            Self::Array(ends, items) => {
+                ends.clear();
+                items.clear();
+            }
+            Self::Map(maps) => maps.clear(),
+            Self::Tuple(columns) => columns.iter_mut().for_each(Self::clear),
+        }
+    }
+
+    /// About how many bytes there is room for.
+    fn room(&self) -> usize {
+        match self {
+            Self::Plain(_, data) => data.capacity(),
+            Self::Dictionary(dictionary) => dictionary.room(),
+            Self::Nullable(nulls, _, data) => nulls.capacity() + data.capacity(),
+            Self::Array(ends, items) => 8 * ends.capacity() + items.room(),
+            Self::Map(maps) => 8 * maps.ends.capacity() + maps.keys.room() + maps.values.capacity(),
+            Self::Tuple(columns) => columns.iter().map(Self::room).sum(),
+        }
     }
 
     /// Where the next value begins. Lists and tuples do not tell.
@@ -437,6 +489,15 @@ struct Maps {
 }
 
 impl Maps {
+    fn clear(&mut self) {
+        self.ends.clear();
+        self.keys.clear();
+        self.values.clear();
+        self.names.clear();
+        self.json = None;
+        self.last = Start::default();
+    }
+
     /// The number of keys, and that of the bytes of the values.
     fn end(&self) -> Start {
         (self.keys.values.len(), self.values.len())
@@ -569,6 +630,17 @@ impl Dictionary {
     /// Of the format, as is `FLAGS`: the block brings its own texts, and has no others.
     const VERSION: u64 = 1;
     const FLAGS: u64 = 1 << 9 | 1 << 10;
+
+    fn clear(&mut self) {
+        self.places.clear();
+        self.texts.clear();
+        self.ranges.clear();
+        self.values.clear();
+    }
+
+    fn room(&self) -> usize {
+        self.texts.capacity() + 16 * self.ranges.capacity() + 4 * self.values.capacity()
+    }
 
     fn push(&mut self, text: &[u8]) {
         let last = self.values.last().copied();

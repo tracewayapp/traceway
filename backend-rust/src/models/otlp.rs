@@ -180,6 +180,42 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    /// Reads an attribute whose name is short, and whose value is a short text or a small number, as they
+    /// nearly all are. Any other is left for [`Self::message`], which says the same of these.
+    fn usual_attribute(&mut self) -> Option<KeyValue<'a>> {
+        /// What comes behind the first byte, when that is the length of all of it.
+        fn within(bytes: &[u8]) -> Option<&[u8]> {
+            let (length, inside) = bytes.split_first()?;
+            (*length < 0x80 && usize::from(*length) == inside.len()).then_some(inside)
+        }
+
+        let [length @ 0..0x80, rest @ ..] = self.rest else {
+            return None;
+        };
+        let (attribute, rest) = rest.split_at_checked(usize::from(*length))?;
+        let [0x0a, length @ 1..0x80, named @ ..] = attribute else {
+            return None;
+        };
+        let (key, value) = named.split_at_checked(usize::from(*length))?;
+        let value = match within(value.strip_prefix(&[0x12])?)? {
+            [0x0a, text @ ..] => Value::StringValue(str::from_utf8(within(text)?).ok()?),
+            [0x18, number @ 0..0x80] => Value::IntValue((*number).into()),
+            [0x18, low @ 0x80..=0xff, high @ 1..0x80] => {
+                Value::IntValue(i64::from(low & 0x7f) | i64::from(*high) << 7)
+            }
+            _ => return None,
+        };
+        let key = str::from_utf8(key).ok()?;
+        // It and its value are messages in this one.
+        self.depth.checked_sub(2)?;
+        self.rest = rest;
+        Some(KeyValue {
+            key,
+            value: Some(AnyValue { value: Some(value) }),
+            ..KeyValue::default()
+        })
+    }
+
     /// Notes a field that has one value, which prost leaves out when it is the default.
     fn once(&mut self, is_default: bool) {
         self.is_canonical &= !is_default && !self.is_again;
@@ -217,6 +253,19 @@ mod kinds {
         make_room(to, input);
         to.push(M::default());
         input.message(wire, to.last_mut().ok_or(Invalid)?)
+    }
+
+    pub fn attributes<'a>(
+        to: &mut Vec<KeyValue<'a>>,
+        wire: WireType,
+        input: Input<'_, 'a>,
+    ) -> Result<()> {
+        make_room(to, input);
+        match input.usual_attribute() {
+            Some(attribute) if wire == WireType::LengthDelimited => to.push(attribute),
+            _ => return messages(to, wire, input),
+        }
+        Ok(())
     }
 
     /// Messages to be read later, one at a time.
@@ -436,7 +485,7 @@ messages! {
         1 messages values: Vec<AnyValue<'a>>,
     }
     KeyValueList<'a> {
-        1 messages values: Vec<KeyValue<'a>>,
+        1 attributes values: Vec<KeyValue<'a>>,
     }
     KeyValue<'a> {
         1 string key: &'a str,
@@ -446,7 +495,7 @@ messages! {
     InstrumentationScope<'a> {
         1 string name: &'a str,
         2 string version: &'a str,
-        3 messages attributes: Vec<KeyValue<'a>>,
+        3 attributes attributes: Vec<KeyValue<'a>>,
         4 uint32 dropped_attributes_count: u32,
     }
     EntityRef<'a> {
@@ -456,7 +505,7 @@ messages! {
         4 strings description_keys: Vec<&'a str>,
     }
     Resource<'a> {
-        1 messages attributes: Vec<KeyValue<'a>>,
+        1 attributes attributes: Vec<KeyValue<'a>>,
         2 uint32 dropped_attributes_count: u32,
         3 messages entity_refs: Vec<EntityRef<'a>>,
     }
@@ -479,7 +528,7 @@ messages! {
         2 int32 severity_number: i32,
         3 string severity_text: &'a str,
         5 message body: Option<AnyValue<'a>>,
-        6 messages attributes: Vec<KeyValue<'a>>,
+        6 attributes attributes: Vec<KeyValue<'a>>,
         7 uint32 dropped_attributes_count: u32,
         8 fixed32 flags: u32,
         9 bytes trace_id: &'a [u8],
@@ -525,7 +574,7 @@ messages! {
         6 int32 kind: i32,
         7 fixed64 start_time_unix_nano: u64,
         8 fixed64 end_time_unix_nano: u64,
-        9 messages attributes: Vec<KeyValue<'a>>,
+        9 attributes attributes: Vec<KeyValue<'a>>,
         10 uint32 dropped_attributes_count: u32,
         11 messages events: Vec<Event<'a>>,
         12 uint32 dropped_events_count: u32,
@@ -537,14 +586,14 @@ messages! {
     Event<'a> {
         1 fixed64 time_unix_nano: u64,
         2 string name: &'a str,
-        3 messages attributes: Vec<KeyValue<'a>>,
+        3 attributes attributes: Vec<KeyValue<'a>>,
         4 uint32 dropped_attributes_count: u32,
     }
     Link<'a> {
         1 bytes trace_id: &'a [u8],
         2 bytes span_id: &'a [u8],
         3 string trace_state: &'a str,
-        4 messages attributes: Vec<KeyValue<'a>>,
+        4 attributes attributes: Vec<KeyValue<'a>>,
         5 uint32 dropped_attributes_count: u32,
         6 fixed32 flags: u32,
     }
@@ -593,13 +642,13 @@ messages! {
         6 many_fixed64 bucket_counts: Vec<u64>,
         7 many_double explicit_bounds: Vec<f64>,
         8 messages exemplars: Vec<Exemplar<'a>>,
-        9 messages attributes: Vec<KeyValue<'a>>,
+        9 attributes attributes: Vec<KeyValue<'a>>,
         10 uint32 flags: u32,
         11 optional_double min: Option<f64>,
         12 optional_double max: Option<f64>,
     }
     ExponentialHistogramDataPoint<'a> {
-        1 messages attributes: Vec<KeyValue<'a>>,
+        1 attributes attributes: Vec<KeyValue<'a>>,
         2 fixed64 start_time_unix_nano: u64,
         3 fixed64 time_unix_nano: u64,
         4 fixed64 count: u64,
@@ -624,7 +673,7 @@ messages! {
         4 fixed64 count: u64,
         5 double sum: f64,
         6 messages quantile_values: Vec<ValueAtQuantile>,
-        7 messages attributes: Vec<KeyValue<'a>>,
+        7 attributes attributes: Vec<KeyValue<'a>>,
         8 uint32 flags: u32,
     }
     ValueAtQuantile {
@@ -673,3 +722,57 @@ one_of!(Exemplar {
   2 fixed64 time_unix_nano,
   4 bytes span_id,
   5 bytes trace_id,);
+
+#[cfg(test)]
+mod tests {
+    use opentelemetry_proto::tonic::common::v1::{self as sent, any_value::Value as Sent};
+    use prost::Message as _;
+
+    use super::*;
+
+    #[test]
+    fn usual_attributes_are_read_like_any() {
+        fn reader(rest: &[u8]) -> Reader<'_> {
+            Reader {
+                rest,
+                depth: 2,
+                is_again: false,
+                is_canonical: true,
+            }
+        }
+        let texts = [0, 1, 127, 128, 300].map(|length| "x".repeat(length));
+        let texts = texts.map(Sent::StringValue);
+        let numbers = [0, 1, 127, 128, 16_383, 16_384, -1, i64::MAX].map(Sent::IntValue);
+        let others = [Sent::BoolValue(true), Sent::DoubleValue(0.5)];
+        let mut usual = 0;
+        for value in [&texts[..], &numbers, &others].concat() {
+            for key in ["", "a", "\u{e9}", &"k".repeat(127), &"k".repeat(128)] {
+                let attribute = sent::KeyValue {
+                    key: key.into(),
+                    value: Some(sent::AnyValue {
+                        value: Some(value.clone()),
+                    }),
+                    ..Default::default()
+                };
+                let mut data = attribute.encode_length_delimited_to_vec();
+                data.push(7);
+                let mut read = KeyValue::default();
+                let mut any = reader(&data);
+                any.message(WireType::LengthDelimited, &mut read).unwrap();
+                assert!(any.rest == [7] && any.is_canonical);
+                let mut quick = reader(&data);
+                if let Some(attribute) = quick.usual_attribute() {
+                    assert_eq!((attribute, quick.rest), (read, any.rest));
+                    usual += 1;
+                } else {
+                    assert_eq!(quick.rest, data);
+                }
+                assert!(reader(&data[..data.len() - 2]).usual_attribute().is_none());
+                let mut too_deep = reader(&data);
+                too_deep.depth = 1;
+                assert!(too_deep.usual_attribute().is_none());
+            }
+        }
+        assert_eq!(usual, 2 * (2 + 5));
+    }
+}

@@ -704,13 +704,33 @@ mod tests {
         assert!((400..3900).contains(&valid), "{valid}");
     }
 
+    fn one_by_one(data: &[u8]) -> Option<Vec<otlp::LogRecord<'_>>> {
+        let (outline, _) = otlp::read::<otlp::LogsOutline>(data).ok()?;
+        let mut record = otlp::LogRecord::default();
+        let mut records = vec![];
+        for group in outline.resource_logs.iter().flat_map(|r| &r.scope_logs) {
+            for sent in &group.log_records {
+                otlp::read_record(sent, &mut record).ok()?;
+                records.push(record.clone());
+            }
+        }
+        Some(records)
+    }
+
     #[test]
     fn what_is_read_in_place_is_what_prost_reads() {
         agree::<ExportTraceServiceRequest>(&schema::TRACES_REQUEST, |data| {
             Some(otlp::read::<otlp::TracesRequest>(data).ok()?.1)
         });
         agree::<ExportLogsServiceRequest>(&schema::LOGS_REQUEST, |data| {
-            Some(otlp::read::<otlp::LogsRequest>(data).ok()?.1)
+            let whole = otlp::read::<otlp::LogsRequest>(data).ok();
+            let records = whole.iter().flat_map(|(request, _)| {
+                let groups = request.resource_logs.iter().flat_map(|r| &r.scope_logs);
+                groups.flat_map(|group| &group.log_records).cloned()
+            });
+            let records: Vec<_> = records.collect();
+            assert_eq!(one_by_one(data), whole.is_some().then_some(records));
+            Some(whole?.1)
         });
         agree::<ExportMetricsServiceRequest>(&schema::METRICS_REQUEST, |data| {
             Some(otlp::read::<otlp::MetricsRequest>(data).ok()?.1)

@@ -16,6 +16,7 @@ mod controllers;
 mod db;
 mod error;
 pub mod ext;
+mod files;
 mod histograms;
 mod ingest;
 mod json;

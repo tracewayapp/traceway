@@ -31,7 +31,7 @@ use crate::{
     client_metrics,
     config::dotenv,
     controllers::{self, public_status},
-    ext, ingest,
+    ext, files, ingest,
     memory::Shared,
     middleware::{admission::Admission, proxies::Proxies},
     monitoring, moveover, notifications, recordings, retention, sdk,
@@ -66,6 +66,9 @@ const DEFAULT_REPORT_MB: usize = 64;
 
 /// Runs the server until it is told to stop.
 pub fn run(extensions: Extensions) -> anyhow::Result<()> {
+    if let Err(error) = files::raise_limit() {
+        monitoring::log(&format!("WARNING: the limit of open files stays: {error}"));
+    }
     dotenv::load_if_single_threaded();
     let startup = ext::install(extensions);
     tokio::runtime::Builder::new_multi_thread()

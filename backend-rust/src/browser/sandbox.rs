@@ -16,6 +16,8 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
+use crate::files;
+
 /// What a browser needs of the system, each where it exists.
 const SYSTEM: [&str; 19] = [
     "/usr",
@@ -117,9 +119,11 @@ impl Sandbox {
         };
         // A runner that reports to self-monitoring waits for SIGTERM on a thread of its own; the
         // check script must not inherit that mask.
-        // SAFETY: sigemptyset and sigprocmask are async-signal-safe.
+        // SAFETY: sigemptyset and sigprocmask are async-signal-safe, and `restore_limit` only makes
+        // system calls.
         unsafe {
             command.pre_exec(|| {
+                files::restore_limit()?;
                 let mut set: libc::sigset_t = mem::zeroed();
                 libc::sigemptyset(&mut set);
                 match libc::sigprocmask(libc::SIG_SETMASK, &set, ptr::null_mut()) {

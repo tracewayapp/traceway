@@ -1,6 +1,5 @@
 package com.tracewayapp.traceway.security;
 
-import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.error.ApiException;
 import com.tracewayapp.traceway.repositories.transactional.OrganizationRepository;
 import com.tracewayapp.traceway.repositories.transactional.ProjectRepository;
@@ -20,12 +19,10 @@ class Membership {
 
     private final ProjectRepository projectRepository;
     private final OrganizationRepository organizationRepository;
-    private final Db db;
 
-    Membership(ProjectRepository projectRepository, OrganizationRepository organizationRepository, Db db) {
+    Membership(ProjectRepository projectRepository, OrganizationRepository organizationRepository) {
         this.projectRepository = projectRepository;
         this.organizationRepository = organizationRepository;
-        this.db = db;
     }
 
     void requireProject(ApiRequest request) {
@@ -34,7 +31,7 @@ class Membership {
             throw ApiException.empty(400);
         }
         int userId = Caller.userId(request);
-        if (!db.transaction(() -> projectRepository.userHasAccess(projectId, userId))) {
+        if (!projectRepository.userHasAccess(projectId, userId)) {
             throw ApiException.forbidden("Access denied");
         }
         request.setAttribute(Caller.PROJECT_ID, projectId);
@@ -43,7 +40,7 @@ class Membership {
     void requireWrite(ApiRequest request) {
         UUID projectId = (UUID) request.getAttribute(Caller.PROJECT_ID);
         int userId = Caller.userId(request);
-        String role = db.transaction(() -> projectRepository.getEffectiveRole(projectId, userId));
+        String role = projectRepository.getEffectiveRole(projectId, userId);
         if (role.isEmpty() || role.equals("readonly")) {
             throw ApiException.forbidden(READ_ONLY);
         }
@@ -67,7 +64,7 @@ class Membership {
             throw ApiException.badRequest("Invalid organization ID");
         }
         int userId = Caller.userId(request);
-        String role = db.transaction(() -> organizationRepository.getUserRole(organizationId, userId));
+        String role = organizationRepository.getUserRole(organizationId, userId);
         request.setAttribute(Caller.ORGANIZATION_ID, organizationId);
         request.setAttribute(Caller.ORGANIZATION_ROLE, role);
         return role;

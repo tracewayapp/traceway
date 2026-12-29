@@ -101,10 +101,10 @@ struct Group {
 impl Block {
     /// Adds a row, whose first values are those of `common`. A value that is missing where the table
     /// takes none gets the column's default.
-    pub fn add<'a>(
+    pub fn add<'r, 'a: 'r>(
         &mut self,
         common: Option<&Common>,
-        own: impl IntoIterator<Item = Field<'a>>,
+        own: impl IntoIterator<Item = &'r Field<'a>>,
     ) -> Result<()> {
         let pushed = self
             .group(common)
@@ -126,7 +126,9 @@ impl Block {
         };
         let mut starts = Vec::with_capacity(common.values.len());
         for ((name, kind), value) in self.columns.iter_mut().zip(&common.values) {
-            starts.push(kind.push(name, *value, self.count)?);
+            kind.accept(value, self.count);
+            starts.push(kind.column.end());
+            kind.push(name, value, self.count)?;
         }
         self.group = Some(Group {
             id: common.id,
@@ -148,7 +150,11 @@ impl Block {
     }
 
     /// Adds a row to all columns but the first ones.
-    fn push<'a>(&mut self, first: usize, mut row: impl Iterator<Item = Field<'a>>) -> Result<()> {
+    fn push<'r, 'a: 'r>(
+        &mut self,
+        first: usize,
+        mut row: impl Iterator<Item = &'r Field<'a>>,
+    ) -> Result<()> {
         if self.count == self.room {
             self.room *= GROWTH;
             for (_, kind) in &mut self.columns[first..] {
@@ -249,15 +255,18 @@ impl Type {
         })
     }
 
-    /// Adds a value to the column `name`, which has `count` already, and tells where it is.
-    fn push(&mut self, name: &str, value: Field, count: usize) -> Result<Start> {
+    /// Adds a value to the column `name`, which has `count` already.
+    fn push(&mut self, name: &str, value: &Field, count: usize) -> Result<()> {
+        self.accept(value, count);
+        let pushed = self.column.push(value);
+        pushed.map_err(|e| failure(format!("column {name}: {e}")))
+    }
+
+    /// Makes it one that takes `value`.
+    fn accept(&mut self, value: &Field, count: usize) {
         if matches!(value, Field::Null) {
             self.allow_nulls(count);
         }
-        let start = self.column.end();
-        let pushed = self.column.push(value);
-        pushed.map_err(|e| failure(format!("column {name}: {e}")))?;
-        Ok(start)
     }
 
     /// The server takes a null for a value that is missing, and puts the column's default there. The
@@ -304,10 +313,13 @@ struct Text<'a>(#[serde(borrow)] Cow<'a, str>);
 
 impl Column {
     /// Adds a value. Lists, tuples and maps come as JSON.
-    fn push(&mut self, value: Field) -> Result<()> {
+    fn push(&mut self, value: &Field) -> Result<()> {
         match self {
             Self::Plain(kind, data) => kind.write(data, value)?,
-            Self::Dictionary(dictionary) => dictionary.push(&text(value)),
+            Self::Dictionary(dictionary) => match value {
+                Field::Text(text) => dictionary.push(text.as_bytes()),
+                _ => dictionary.push(&text(value)),
+            },
             Self::Nullable(nulls, kind, data) => {
                 let is_null = matches!(value, Field::Null);
                 nulls.push(is_null.into());
@@ -417,8 +429,8 @@ impl Column {
                 let mut pairs = columns.iter_mut().zip(list);
                 pairs.try_for_each(|(column, item)| column.push_json(item))
             }
-            (column, Json::String(text)) => column.push(Field::Text(text)),
-            (column, Json::Number(number)) => column.push(match number.as_i64() {
+            (column, Json::String(text)) => column.push(&Field::Text(text)),
+            (column, Json::Number(number)) => column.push(&match number.as_i64() {
                 Some(whole) => Field::Integer(whole),
                 None => Field::Real(number.as_f64().unwrap_or(f64::NAN)),
             }),
@@ -748,7 +760,7 @@ impl Plain {
         }
     }
 
-    fn write(self, out: &mut Vec<u8>, value: Field) -> Result<()> {
+    fn write(self, out: &mut Vec<u8>, value: &Field) -> Result<()> {
         match (self, value) {
             (Self::Text, Field::Text(text)) => write_text(out, text.as_bytes()),
             (Self::Text, Field::Hex(bytes)) => write_hex(out, bytes),
@@ -760,7 +772,7 @@ impl Plain {
             (Self::Text, _) => write_text(out, &text(value)),
             (Self::Uuid, _) => {
                 let id = match value {
-                    Field::Id(id) => id,
+                    Field::Id(id) => *id,
                     _ => Uuid::try_parse_ascii(&text(value)).map_err(failure)?,
                 };
                 // Two numbers of eight bytes, each the lowest byte first.
@@ -792,7 +804,7 @@ impl Plain {
             }
             (Self::DateTime64(step), _) => {
                 let nanos = match value {
-                    Field::Time(nanos) => nanos,
+                    Field::Time(nanos) => *nanos,
                     _ => match time(&text(value))? {
                         at if at == UNSET => 0,
                         at => nanos(at),
@@ -822,8 +834,8 @@ impl<'a> From<ValueRef<'a>> for Field<'a> {
     }
 }
 
-fn text(value: Field<'_>) -> Cow<'_, [u8]> {
-    let text = match value {
+fn text<'a>(value: &Field<'a>) -> Cow<'a, [u8]> {
+    let text = match *value {
         Field::Null => return Cow::default(),
         Field::Text(text) => return text.as_bytes().into(),
         Field::Bytes(bytes) => return bytes.into(),
@@ -843,8 +855,8 @@ fn text(value: Field<'_>) -> Cow<'_, [u8]> {
 }
 
 /// Wide enough for 64 bits with and without a sign, which the server tells apart.
-fn integer(value: Field) -> Result<i128> {
-    match value {
+fn integer(value: &Field) -> Result<i128> {
+    match *value {
         Field::Integer(number) => Ok(number.into()),
         Field::Unsigned(number) => Ok(number.into()),
         Field::Flag(flag) => Ok(flag.into()),
@@ -855,8 +867,8 @@ fn integer(value: Field) -> Result<i128> {
     }
 }
 
-fn float(value: Field) -> Result<f64> {
-    match value {
+fn float(value: &Field) -> Result<f64> {
+    match *value {
         Field::Integer(number) => Ok(number as f64),
         Field::Real(number) => Ok(number),
         _ => String::from_utf8_lossy(&text(value))
@@ -935,7 +947,7 @@ mod tests {
         let mut block = types.block(&["c".into()]).unwrap();
         let count = values.len() as u8;
         for value in &values {
-            block.add(None, [field(value)]).unwrap();
+            block.add(None, [&field(value)]).unwrap();
         }
         let block = block.encode().unwrap().unpacked();
         assert_eq!(block[..4], [1, count, 1, b'c']);
@@ -998,8 +1010,8 @@ mod tests {
                 ];
                 let common = Common::new(values);
                 for row in (0..rows).map(Field::Integer) {
-                    apart.add(Some(&common), [row]).unwrap();
-                    let all = common.values.iter().copied().chain([row]);
+                    apart.add(Some(&common), [&row]).unwrap();
+                    let all = common.values.iter().chain([&row]);
                     whole.add(None, all).unwrap();
                 }
             }
@@ -1034,7 +1046,7 @@ mod tests {
                 } else {
                     Field::Text(text)
                 };
-                block.add(None, [value]).unwrap();
+                block.add(None, [&value]).unwrap();
             }
             assert_eq!(block.count, texts.len());
             let block = block.encode().unwrap().unpacked();
@@ -1084,7 +1096,7 @@ mod tests {
 
         let many = (0..300).map(|i| Value::Text(i.to_string()));
         let mut dictionary = Dictionary::default();
-        many.for_each(|value| dictionary.push(&super::text(field(&value))));
+        many.for_each(|value| dictionary.push(&super::text(&field(&value))));
         let mut out = Packer::new();
         dictionary.write(&mut out);
         let out = out.finish().unpacked();
@@ -1193,9 +1205,9 @@ mod tests {
             ("at", "soon", "2026-03-01T19:00:01Z"),
         ] {
             let mut block = types.block(&[name.into()]).unwrap();
-            let refused = block.add(None, [Field::Text(value)]).unwrap_err();
+            let refused = block.add(None, [&Field::Text(value)]).unwrap_err();
             assert!(refused.to_string().contains(name), "{name}");
-            block.add(None, [Field::Text(valid)]).unwrap();
+            block.add(None, [&Field::Text(valid)]).unwrap();
             assert!(block.encode().is_err(), "{name}: other rows are not sent");
         }
     }
@@ -1204,7 +1216,7 @@ mod tests {
         let types = Types::new([("c", kind)].into_iter());
         let mut block = types.block(&["c".into()]).unwrap();
         for value in values {
-            block.add(None, [value]).unwrap();
+            block.add(None, [&value]).unwrap();
         }
         block.encode().unwrap().unpacked()
     }

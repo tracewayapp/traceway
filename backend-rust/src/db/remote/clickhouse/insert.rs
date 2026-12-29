@@ -130,21 +130,19 @@ impl Batch {
         let row = self.to.insert.row(first.len(), own)?;
         self.see_partition(first, row.first)?;
         match row.otlp {
-            None => self.block.add(common, row.first.iter().copied()),
+            None => self.block.add(common, row.first),
             Some(Field::Otlp(otlp)) => {
                 let parts = [
                     Field::Joined(&otlp.resource),
                     Field::Joined(&otlp.scope),
                     Field::Bytes(otlp.span),
                 ];
-                self.block
-                    .add(common, row.first.iter().copied().chain(parts))
+                self.block.add(common, row.first.iter().chain(&parts))
             }
             Some(Field::Bytes(otlp)) => {
                 let parts = otlp_parts(otlp)?;
-                let parts = parts.iter().map(|part| Field::Bytes(part));
-                self.block
-                    .add(common, row.first.iter().copied().chain(parts))
+                let parts = parts.each_ref().map(|part| Field::Bytes(part));
+                self.block.add(common, row.first.iter().chain(&parts))
             }
             Some(_) => Err(failure("missing OTLP bytes")),
         }

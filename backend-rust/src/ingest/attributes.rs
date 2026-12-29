@@ -193,21 +193,26 @@ impl<'a> Orders<'a> {
         let known = known.unwrap_or_else(|| self.remember(attributes));
         let order = &self.known[known];
         self.has_wanted = order.has_wanted;
-        let known = |(name, value): (&'a str, &'a str)| (name, value.into());
-        let sorted = order.places.iter().map_while(|place| match *place {
-            Place::Before(place) => Some(known(self.before[place])),
-            Place::Attribute(place) => {
-                let field = &attributes[place];
-                let value = field.value.as_ref()?.value.as_ref()?;
-                Some((field.key, scalar(value)?))
+        let is_whole = map.refill(order.id, |entries| {
+            for place in &order.places {
+                match *place {
+                    Place::Before(place) => {
+                        let (name, value) = self.before[place];
+                        entries.push((name, value.into()));
+                    }
+                    Place::Attribute(place) => push(entries, &attributes[place])?,
+                    Place::After => {
+                        let (name, value) = self.after?;
+                        entries.push((name, value.into()));
+                    }
+                }
             }
-            Place::After => self.after.map(known),
+            Some(())
         });
-        let is_whole = map.refill(sorted, order.id) == order.places.len();
-        if order.has_session && is_whole {
+        if order.has_session && is_whole.is_some() {
             spell_session(map);
         }
-        is_whole
+        is_whole.is_some()
     }
 
     fn remember(&mut self, attributes: &[KeyValue<'a>]) -> usize {
@@ -239,11 +244,21 @@ impl<'a> Orders<'a> {
 }
 
 fn push_attrs<'a>(entries: &mut Vec<(&'a str, Cow<'a, str>)>, attributes: &[KeyValue<'a>]) {
-    let kept = attributes.iter().filter(|field| field.key != DEBUG_IDS);
-    entries.extend(kept.filter_map(|field| {
-        let value = field.value.as_ref()?.value.as_ref()?;
-        Some((field.key, scalar(value)?))
-    }));
+    for field in attributes.iter().filter(|field| field.key != DEBUG_IDS) {
+        push(entries, field);
+    }
+}
+
+/// Adds the attribute if its value is a text. Each kind of value is written where it stays, because a
+/// CPU has to wait for one that is written in parts and then moved as a whole.
+fn push<'a>(entries: &mut Vec<(&'a str, Cow<'a, str>)>, attribute: &KeyValue<'a>) -> Option<()> {
+    let name = attribute.key;
+    match attribute.value.as_ref()?.value.as_ref()? {
+        Field::StringValue(text) => entries.push((name, Cow::Borrowed(text))),
+        Field::IntValue(number) => entries.push((name, Cow::Owned(number.to_string()))),
+        value => entries.push((name, scalar(value)?)),
+    }
+    Some(())
 }
 
 /// The attributes of a point: those of its source, its own, and the name of its server.

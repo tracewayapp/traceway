@@ -80,17 +80,16 @@ impl<'a> Map<'a> {
         Self { entries, names: 0 }
     }
 
-    /// Has these entries instead, which are sorted, and tells how many they are. `names` is a number
-    /// that only maps with the same names get.
-    pub fn refill(
+    /// Drops the entries for those that `add` adds, which are sorted. `names` is a number that only maps
+    /// with the same names get.
+    pub fn refill<T>(
         &mut self,
-        sorted: impl Iterator<Item = (&'a str, Cow<'a, str>)>,
         names: u64,
-    ) -> usize {
+        add: impl FnOnce(&mut Vec<(&'a str, Cow<'a, str>)>) -> T,
+    ) -> T {
         self.entries.clear();
-        self.entries.extend(sorted);
         self.names = names;
-        self.entries.len()
+        add(&mut self.entries)
     }
 
     /// By which the names are known, if they are.

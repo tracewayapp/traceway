@@ -180,9 +180,9 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// Reads an attribute whose name is short, and whose value is a short text or a small number, as they
+    /// Adds an attribute whose name is short, and whose value is a short text or a small number, as they
     /// nearly all are. Any other is left for [`Self::message`], which says the same of these.
-    fn usual_attribute(&mut self) -> Option<KeyValue<'a>> {
+    fn usual_attribute(&mut self, to: &mut Vec<KeyValue<'a>>) -> Option<()> {
         /// What comes behind the first byte, when that is the length of all of it.
         fn within(bytes: &[u8]) -> Option<&[u8]> {
             let (length, inside) = bytes.split_first()?;
@@ -197,23 +197,31 @@ impl<'a> Reader<'a> {
             return None;
         };
         let (key, value) = named.split_at_checked(usize::from(*length))?;
-        let value = match within(value.strip_prefix(&[0x12])?)? {
-            [0x0a, text @ ..] => Value::StringValue(str::from_utf8(within(text)?).ok()?),
-            [0x18, number @ 0..0x80] => Value::IntValue((*number).into()),
-            [0x18, low @ 0x80..=0xff, high @ 1..0x80] => {
-                Value::IntValue(i64::from(low & 0x7f) | i64::from(*high) << 7)
-            }
-            _ => return None,
-        };
+        let value = within(value.strip_prefix(&[0x12])?)?;
         let key = str::from_utf8(key).ok()?;
         // It and its value are messages in this one.
         self.depth.checked_sub(2)?;
+        // Each kind is written where it stays: a value of any kind in between would be written in parts
+        // and read as a whole right away, for which a CPU has to wait.
+        let mut add = |value| {
+            to.push(KeyValue {
+                key,
+                value: Some(AnyValue { value: Some(value) }),
+                key_strindex: 0,
+            });
+        };
+        match value {
+            [0x0a, text @ ..] => add(Value::StringValue(str::from_utf8(within(text)?).ok()?)),
+            [0x18, number @ 0..0x80] => add(Value::IntValue((*number).into())),
+            [0x18, low @ 0x80..=0xff, high @ 1..0x80] => {
+                add(Value::IntValue(
+                    i64::from(low & 0x7f) | i64::from(*high) << 7,
+                ));
+            }
+            _ => return None,
+        }
         self.rest = rest;
-        Some(KeyValue {
-            key,
-            value: Some(AnyValue { value: Some(value) }),
-            ..KeyValue::default()
-        })
+        Some(())
     }
 
     /// Notes a field that has one value, which prost leaves out when it is the default.
@@ -261,11 +269,10 @@ mod kinds {
         input: Input<'_, 'a>,
     ) -> Result<()> {
         make_room(to, input);
-        match input.usual_attribute() {
-            Some(attribute) if wire == WireType::LengthDelimited => to.push(attribute),
-            _ => return messages(to, wire, input),
+        match wire {
+            WireType::LengthDelimited if input.usual_attribute(to).is_some() => Ok(()),
+            _ => messages(to, wire, input),
         }
-        Ok(())
     }
 
     /// Messages to be read later, one at a time.
@@ -761,16 +768,20 @@ mod tests {
                 any.message(WireType::LengthDelimited, &mut read).unwrap();
                 assert!(any.rest == [7] && any.is_canonical);
                 let mut quick = reader(&data);
-                if let Some(attribute) = quick.usual_attribute() {
-                    assert_eq!((attribute, quick.rest), (read, any.rest));
+                let mut added = vec![];
+                if quick.usual_attribute(&mut added).is_some() {
+                    assert_eq!((added, quick.rest), (vec![read], any.rest));
                     usual += 1;
                 } else {
-                    assert_eq!(quick.rest, data);
+                    assert_eq!((added, quick.rest), (vec![], &*data));
                 }
-                assert!(reader(&data[..data.len() - 2]).usual_attribute().is_none());
+                let mut cut = reader(&data[..data.len() - 2]);
                 let mut too_deep = reader(&data);
                 too_deep.depth = 1;
-                assert!(too_deep.usual_attribute().is_none());
+                for refused in [&mut cut, &mut too_deep] {
+                    let mut added = vec![];
+                    assert!(refused.usual_attribute(&mut added).is_none() && added.is_empty());
+                }
             }
         }
         assert_eq!(usual, 2 * (2 + 5));

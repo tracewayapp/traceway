@@ -30,6 +30,9 @@ public final class RequestBody {
     public static final Duration DEFAULT_IDLE = Duration.ofSeconds(30);
     public static final Duration DEFAULT_TOTAL = Duration.ofMinutes(10);
 
+    /** Where all requests write what nobody reads. Most have nothing to write, and a buffer for each would be work for nothing. */
+    private static final byte[] DISCARDED = new byte[16 * 1024];
+
     private final Request request;
     private final long declared;
     private Duration idle = DEFAULT_IDLE;
@@ -340,10 +343,9 @@ public final class RequestBody {
         long saved = limit;
         limit = Long.MAX_VALUE;
         try {
-            byte[] sink = new byte[16 * 1024];
             long discarded = 0;
             int n;
-            while ((n = read(sink, 0, sink.length)) >= 0) {
+            while ((n = read(DISCARDED, 0, DISCARDED.length)) >= 0) {
                 discarded += n;
                 if (discarded > max) {
                     return false;

@@ -13,7 +13,7 @@ type jsStackFrame struct {
 var jsLocRe = regexp.MustCompile(`^.+:\d+:\d+$`)
 var jsEvalLocRe = regexp.MustCompile(`\(([^()]+:\d+:\d+)\)`)
 var geckoEvalLocRe = regexp.MustCompile(`^(.*?) line (\d+) > (?:eval|Function)(?: line \d+ > (?:eval|Function))*:\d+:\d+$`)
-var geckoURLSepRe = regexp.MustCompile(`@(?:blob:)?[A-Za-z][A-Za-z0-9+.-]*://`)
+var geckoURLSepRe = regexp.MustCompile(`@(?:/|data:|blob:null/|(?:blob:)?[A-Za-z][A-Za-z0-9+.-]*://)`)
 
 func Canonicalize(trace string) (string, bool) {
 	lines := strings.Split(trace, "\n")

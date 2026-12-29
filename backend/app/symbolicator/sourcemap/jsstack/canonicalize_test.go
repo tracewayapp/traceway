@@ -240,3 +240,19 @@ func TestCanonicalizeAndParseFramesGeckoAtInURL(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalizeAndParseFramesGeckoAtInName(t *testing.T) {
+	for _, loc := range []string{"/srv/x.js", "blob:null/1234", "data:text/javascript,foo()"} {
+		input := "a@b@" + loc + ":1:2"
+		want := "a@b()\n    " + loc + ":1:2"
+		if got, ok := Canonicalize(input); !ok || got != want {
+			t.Errorf("Canonicalize(%q) = %q, %v, want %q, true", input, got, ok, want)
+		}
+
+		frames := ParseFrames(input)
+		wantFrame := Frame{Function: "a@b", URL: loc, Line: 1, Col: 2}
+		if len(frames) != 1 || frames[0] != wantFrame {
+			t.Errorf("ParseFrames(%q) = %+v, want [%+v]", input, frames, wantFrame)
+		}
+	}
+}

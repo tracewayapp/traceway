@@ -14,6 +14,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
+import org.springframework.http.server.ServletServerHttpResponse;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JavaType;
 
@@ -60,6 +61,10 @@ public class ApiJsonConverter extends JacksonJsonHttpMessageConverter {
         }
         message.getHeaders().set(HttpHeaders.CONTENT_TYPE, CONTENT_TYPE);
         message.getHeaders().setContentLength(body.length);
+        if (message instanceof ServletServerHttpResponse answer && body.length > answer.getServletResponse().getBufferSize()) {
+            // Jetty cuts an array larger than this into pieces, which are then compressed and sent one by one.
+            answer.getServletResponse().setBufferSize(body.length);
+        }
         message.getBody().write(body);
     }
 }

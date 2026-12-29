@@ -70,9 +70,9 @@ class JettyConfiguration {
 
     private static Handler compressed(Handler handler) {
         CompressionHandler compression = new CompressionHandler(handler);
-        ZstandardCompression zstd = new ZstandardCompression();
+        ZstandardCompression zstd = new WholeAnswerSink.Zstandard();
         zstd.setMinCompressSize(MIN_COMPRESSED_BYTES);
-        GzipCompression gzip = new GzipCompression();
+        GzipCompression gzip = new WholeAnswerSink.Gzip();
         gzip.setMinCompressSize(MIN_COMPRESSED_BYTES);
         compression.putCompression(zstd);
         compression.putCompression(gzip);

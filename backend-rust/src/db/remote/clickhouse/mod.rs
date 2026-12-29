@@ -13,7 +13,7 @@ mod slots;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    io::{self, Read},
+    io::{self, BufRead, BufReader, Read},
     sync::{Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
@@ -310,32 +310,46 @@ fn message(response: Response) -> Result<String> {
 
 /// The text of an answer.
 enum Answered {
-    Plain(Body),
+    Plain(BufReader<Body>),
     Packed(Box<FrameDecoder<Body>>),
 }
 
 impl Answered {
     fn new(response: Response) -> Self {
         match response.is_packed {
-            false => Self::Plain(response.body),
+            false => Self::Plain(BufReader::new(response.body)),
             true => Self::Packed(FrameDecoder::new(response.body).into()),
+        }
+    }
+}
+
+impl BufRead for Answered {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        match self {
+            Self::Plain(body) => body.fill_buf(),
+            Self::Packed(decoder) => {
+                if decoder.fill_buf()?.is_empty() {
+                    // The frame says where it ends, and the body does so once more.
+                    io::copy(decoder.get_mut(), &mut io::sink())?;
+                }
+                decoder.fill_buf()
+            }
+        }
+    }
+
+    fn consume(&mut self, count: usize) {
+        match self {
+            Self::Plain(body) => body.consume(count),
+            Self::Packed(decoder) => decoder.consume(count),
         }
     }
 }
 
 impl Read for Answered {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        match self {
-            Self::Plain(body) => body.read(out),
-            Self::Packed(decoder) => {
-                let count = decoder.read(out)?;
-                // The frame says where it ends, and the body does so once more.
-                if count == 0 && !out.is_empty() {
-                    io::copy(decoder.get_mut(), &mut io::sink())?;
-                }
-                Ok(count)
-            }
-        }
+        let count = self.fill_buf()?.read(out)?;
+        self.consume(count);
+        Ok(count)
     }
 }
 

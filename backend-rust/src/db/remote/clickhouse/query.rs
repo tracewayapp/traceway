@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Cow,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, Read},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -22,7 +22,6 @@ use crate::db::remote::{
 };
 use crate::scope;
 
-const BUFFER: usize = 64 << 10;
 /// The columns that make up the `otlp` of the other stores, see `row::Insert`.
 const OTLP: (&str, &str) = (
     "SELECT otlp FROM",
@@ -70,7 +69,7 @@ impl Store {
         let Answer { response, _slot } = self.request(&sql, Rows::default(), &params)?;
         let mut stream = Stream {
             _slot,
-            source: BufReader::with_capacity(BUFFER, Answered::new(response)),
+            source: Answered::new(response),
             row: Row::default(),
             columns: 0,
             is_otlp,
@@ -87,7 +86,7 @@ impl Store {
 
 pub struct Stream {
     _slot: Slot,
-    source: BufReader<Answered>,
+    source: Answered,
     /// The last row, whose bytes start with the line it came in.
     row: Row,
     columns: usize,

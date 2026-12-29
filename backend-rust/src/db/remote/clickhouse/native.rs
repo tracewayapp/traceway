@@ -28,6 +28,11 @@ use crate::db::{
 use crate::time::stamp;
 
 const NANOS: i64 = 1_000_000_000;
+/// After its first row a block has room for so many, and grows by the same factor whenever it is full:
+/// even a small upload has dozens of lists that would each be moved with every doubling.
+const GROWTH: usize = 16;
+/// A list never gets more room than this at a time that it might not need.
+const MAX_ROOM: usize = 1 << 20;
 /// Go's zero time, which its driver stores as the epoch.
 const UNSET: DateTime<Utc> =
     NaiveDateTime::new(NaiveDate::from_ymd_opt(1, 1, 1).unwrap(), NaiveTime::MIN).and_utc();
@@ -59,6 +64,7 @@ impl Types {
         Ok(Block {
             columns: columns.collect::<Result<_>>()?,
             count: 0,
+            room: 1,
             is_broken: false,
         })
     }
@@ -68,6 +74,8 @@ impl Types {
 pub struct Block {
     columns: Vec<(String, Type)>,
     pub count: usize,
+    /// The rows it has room for.
+    room: usize,
     /// Whether a row did not fit, which leaves some columns with one value more than the others.
     is_broken: bool,
 }
@@ -81,6 +89,12 @@ impl Block {
     }
 
     fn push<'a>(&mut self, mut row: impl Iterator<Item = Field<'a>>) -> Result<()> {
+        if self.count == self.room {
+            self.room *= GROWTH;
+            for (_, kind) in &mut self.columns {
+                kind.column.reserve(self.count);
+            }
+        }
         for (name, kind) in &mut self.columns {
             let value = row
                 .next()
@@ -102,7 +116,7 @@ impl Block {
         if self.is_broken {
             return Err(failure("a row did not fit its table"));
         }
-        let mut out = Packer::default();
+        let mut out = Packer::new();
         let mut head = vec![];
         write_length(&mut head, self.columns.len());
         write_length(&mut head, self.count);
@@ -230,6 +244,24 @@ impl Column {
         Ok(())
     }
 
+    /// Makes room for more values like the `count` there are.
+    fn reserve(&mut self, count: usize) {
+        match self {
+            Self::Plain(_, data) => reserve(data, count),
+            Self::Dictionary(dictionary) => reserve(&mut dictionary.values, count),
+            Self::Nullable(nulls, _, data) => {
+                reserve(nulls, count);
+                reserve(data, count);
+            }
+            Self::Map(maps) => {
+                reserve(&mut maps.ends, count);
+                reserve(&mut maps.keys.values, count);
+                reserve(&mut maps.values, count);
+            }
+            Self::Array(..) | Self::Tuple(_) => {}
+        }
+    }
+
     fn push_json(&mut self, json: &Json) -> Result<()> {
         match (self, json) {
             (Self::Array(ends, items), Json::Array(list)) => {
@@ -275,6 +307,12 @@ impl Column {
             Self::Tuple(columns) => columns.iter().for_each(|column| column.write(out)),
         }
     }
+}
+
+fn reserve<T>(items: &mut Vec<T>, count: usize) {
+    let each = items.len().div_ceil(count);
+    let more = each.saturating_mul((GROWTH - 1) * count);
+    items.reserve(more.min(MAX_ROOM));
 }
 
 fn add_end(ends: &mut Vec<u64>, items: usize) {
@@ -754,6 +792,38 @@ mod tests {
     }
 
     #[test]
+    fn a_block_keeps_its_rows_when_it_grows() {
+        let texts: Vec<_> = (0..3 * GROWTH * GROWTH)
+            .map(|row| row.to_string())
+            .collect();
+        let mut expected = vec![];
+        for text in &texts {
+            write_text(&mut expected, text.as_bytes());
+        }
+        for kind in [
+            "String",
+            "Nullable(String)",
+            "Map(LowCardinality(String), String)",
+        ] {
+            let types = Types::new([("c", kind)].into_iter());
+            let mut block = types.block(&["c".into()]).unwrap();
+            for text in &texts {
+                let map = Map::new(vec![("k", text.into())]);
+                let is_map = kind.starts_with("Map");
+                let value = if is_map {
+                    Field::Map(&map)
+                } else {
+                    Field::Text(text)
+                };
+                block.add([value]).unwrap();
+            }
+            assert_eq!(block.count, texts.len());
+            let block = block.encode().unwrap().unpacked();
+            assert!(block.ends_with(&expected), "{kind}");
+        }
+    }
+
+    #[test]
     fn every_byte_has_two_digits() {
         let all: Vec<u8> = (0..=255).collect();
         let mut out = vec![];
@@ -796,7 +866,7 @@ mod tests {
         let many = (0..300).map(|i| Value::Text(i.to_string()));
         let mut dictionary = Dictionary::default();
         many.for_each(|value| dictionary.push(&super::text(field(&value))));
-        let mut out = Packer::default();
+        let mut out = Packer::new();
         dictionary.write(&mut out);
         let out = out.finish().unpacked();
         assert_eq!(out[0], 1, "places above 255 need two bytes");

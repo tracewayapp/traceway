@@ -1,9 +1,11 @@
 //! Rows on their way to the server: an LZ4 frame, whose blocks can be unpacked on their own. So every
 //! upload packs its rows itself, and what is sent together is one behind the other.
 
-use std::mem;
+use std::{mem, sync::Mutex};
 
 use lz4_flex::block::{compress_into, get_maximum_output_size};
+
+use crate::unwind::Lock;
 
 /// A frame of independent blocks, each of at most 64 KB, without checksums. The last byte is one of the
 /// two before it.
@@ -16,6 +18,10 @@ const IS_PLAIN: u32 = 1 << 31;
 /// The server has more work with less than this when it is packed.
 const PACKED_FROM: usize = 4 << 10;
 
+/// Tables for the uploads after this one, about as many as can be packed at the same time.
+static FREE: Mutex<Vec<Table>> = Mutex::new(Vec::new());
+const MAX_FREE: usize = 16;
+
 /// Some blocks of a frame.
 pub struct Blocks {
     bytes: Vec<u8>,
@@ -24,76 +30,90 @@ pub struct Blocks {
 }
 
 /// What makes [`Blocks`] of all that is added to it.
-#[derive(Default)]
 pub struct Packer {
-    /// What does not fill a block yet.
-    rest: Vec<u8>,
-    room: Vec<u8>,
+    table: Table,
     packed: Vec<u8>,
 }
 
+/// What packing takes place on. Each part is as large as a block.
+struct Table {
+    /// What does not fill a block yet.
+    rest: Vec<u8>,
+    room: Vec<u8>,
+}
+
 impl Packer {
+    pub fn new() -> Self {
+        let free = FREE.guard().pop();
+        Self {
+            table: free.unwrap_or_else(|| Table {
+                rest: Vec::with_capacity(BLOCK),
+                room: vec![0; get_maximum_output_size(BLOCK)],
+            }),
+            packed: vec![],
+        }
+    }
+
     pub fn add(&mut self, mut bytes: &[u8]) {
-        while self.rest.len() + bytes.len() > BLOCK {
-            let (now, later) = bytes.split_at(BLOCK - self.rest.len());
-            if self.rest.is_empty() {
+        while self.table.rest.len() + bytes.len() > BLOCK {
+            let (now, later) = bytes.split_at(BLOCK - self.table.rest.len());
+            if self.table.rest.is_empty() {
                 self.pack(now);
             } else {
-                self.rest.extend_from_slice(now);
+                self.table.rest.extend_from_slice(now);
                 self.pack_rest();
             }
             bytes = later;
         }
-        self.rest.extend_from_slice(bytes);
+        self.table.rest.extend_from_slice(bytes);
     }
 
     pub fn finish(mut self) -> Blocks {
-        if self.packed.is_empty() && self.rest.len() <= PACKED_FROM {
-            let rest = mem::take(&mut self.rest);
-            // Without a single byte there is no block: it would look like the end.
-            if !rest.is_empty() {
-                self.keep(&rest);
+        let is_plain = self.packed.is_empty() && self.table.rest.len() <= PACKED_FROM;
+        // Without a single byte there is no block: it would look like the end.
+        if !self.table.rest.is_empty() {
+            if is_plain {
+                keep(&mut self.packed, &self.table.rest);
+                self.table.rest.clear();
+            } else {
+                self.pack_rest();
             }
-            return Blocks {
-                bytes: self.packed,
-                is_plain: true,
-            };
         }
-        self.pack_rest();
+        let mut free = FREE.guard();
+        if free.len() < MAX_FREE {
+            free.push(self.table);
+        }
         Blocks {
             bytes: self.packed,
-            is_plain: false,
+            is_plain,
         }
     }
 
     fn pack_rest(&mut self) {
-        let mut rest = mem::take(&mut self.rest);
-        if !rest.is_empty() {
-            self.pack(&rest);
-        }
+        let mut rest = mem::take(&mut self.table.rest);
+        self.pack(&rest);
         rest.clear();
-        self.rest = rest;
+        self.table.rest = rest;
     }
 
     fn pack(&mut self, block: &[u8]) {
-        let longest = get_maximum_output_size(block.len());
-        if self.room.len() < longest {
-            self.room.resize(longest, 0);
-        }
-        match compress_into(block, &mut self.room) {
+        let room = &mut self.table.room;
+        match compress_into(block, room) {
             Ok(length) if length < block.len() => {
+                self.packed.reserve(LENGTH + length);
                 self.packed.extend((length as u32).to_le_bytes());
-                self.packed.extend_from_slice(&self.room[..length]);
+                self.packed.extend_from_slice(&room[..length]);
             }
-            _ => self.keep(block),
+            _ => keep(&mut self.packed, block),
         }
     }
+}
 
-    fn keep(&mut self, block: &[u8]) {
-        self.packed
-            .extend((block.len() as u32 | IS_PLAIN).to_le_bytes());
-        self.packed.extend_from_slice(block);
-    }
+/// Adds a block as it is.
+fn keep(packed: &mut Vec<u8>, block: &[u8]) {
+    packed.reserve(LENGTH + block.len());
+    packed.extend((block.len() as u32 | IS_PLAIN).to_le_bytes());
+    packed.extend_from_slice(block);
 }
 
 /// The body of a request with all of these, and whether it is packed.
@@ -159,7 +179,7 @@ mod tests {
         for length in [0, 1, 4096, 4097, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK + 5] {
             for part in [1, 1000, BLOCK, 5 * BLOCK] {
                 for bytes in [text(length), noise(length)] {
-                    let mut packer = Packer::default();
+                    let mut packer = Packer::new();
                     bytes.chunks(part).for_each(|part| packer.add(part));
                     let blocks = packer.finish();
                     assert!(blocks.unpacked() == bytes, "{length} in parts of {part}");
@@ -175,7 +195,7 @@ mod tests {
     #[test]
     fn a_little_is_sent_as_it_is() {
         let blocks = |length| {
-            let mut packer = Packer::default();
+            let mut packer = Packer::new();
             packer.add(&vec![b'a'; length]);
             packer.finish()
         };

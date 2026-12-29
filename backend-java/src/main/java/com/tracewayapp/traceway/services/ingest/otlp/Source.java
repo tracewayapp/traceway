@@ -47,6 +47,11 @@ record Source(Project project, List<KeyValue> resource, String serviceName, Stri
         return isJs() || (scopeName.startsWith("@") && scopeName.contains("/")) || scopeName.equals("next.js");
     }
 
+    /** Whether the stack traces of the scope may be stored otherwise than they came. */
+    boolean rewritesTraces(String scopeName) {
+        return isJsScope(scopeName) || isAndroid() || IOS_LANGUAGES.contains(normalizedLanguage());
+    }
+
     private boolean hasUploads() {
         return project.sourceMapToken() != null;
     }

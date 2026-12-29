@@ -8,6 +8,7 @@ import com.tracewayapp.traceway.config.Env;
 import com.tracewayapp.traceway.config.Log;
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.db.clickhouse.Literals;
+import com.tracewayapp.traceway.db.clickhouse.NativeBlock;
 import com.tracewayapp.traceway.db.clickhouse.ResultRows;
 import com.tracewayapp.traceway.db.clickhouse.ServerAnswer;
 import com.tracewayapp.traceway.db.clickhouse.ServerConnections;
@@ -191,6 +192,11 @@ public final class ClickHouse {
     /** The rows as {@link #insert(InsertStatement, List, Duration)} takes them. {@code values} returns a row's values in column order. */
     public <T> byte[] encode(InsertStatement insert, List<T> rows, Function<T, Object[]> values) throws IOException {
         return insert.encode(tables.of(insert.table()), rows, values);
+    }
+
+    /** An empty block for rows of the insert that are written straight into its columns. */
+    public NativeBlock block(InsertStatement insert) throws IOException {
+        return new NativeBlock(insert, tables.of(insert.table()));
     }
 
     /**

@@ -63,11 +63,15 @@ class OtlpFormatTest {
                 refusal(OtlpFormat.JSON, body, OtlpSignal.METRICS));
     }
 
+    private static OtlpUpload<ExportMetricsServiceRequest> upload(OtlpFormat format) {
+        return new OtlpUpload<>(null, OtlpSignal.METRICS, format, new byte[0]);
+    }
+
     @Test
     void answersInTheFormatOfTheRequest() {
         ExportMetricsServiceRequest empty = ExportMetricsServiceRequest.getDefaultInstance();
-        assertEquals("{}", new String(new OtlpUpload<>(empty, 0, OtlpFormat.JSON).answer(empty).getBody(), StandardCharsets.UTF_8));
+        assertEquals("{}", new String(upload(OtlpFormat.JSON).answer(empty).getBody(), StandardCharsets.UTF_8));
         assertEquals("application/x-protobuf",
-                new OtlpUpload<>(empty, 0, OtlpFormat.PROTOBUF).answer(empty).getHeaders().getContentType().toString());
+                upload(OtlpFormat.PROTOBUF).answer(empty).getHeaders().getContentType().toString());
     }
 }

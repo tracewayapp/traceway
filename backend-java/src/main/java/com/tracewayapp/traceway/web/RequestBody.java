@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -12,6 +13,7 @@ import java.util.concurrent.TimeoutException;
 import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.util.thread.Invocable;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The body of a request, for a client that may be slow, stop, or send more than it should.
@@ -128,15 +130,34 @@ public final class RequestBody {
             }
             return buffered;
         }
-        ByteArrayOutputStream out = new ByteArrayOutputStream(declared > 0 && declared < (8 << 20) ? (int) declared : 1024);
+        buffered = declared > 0 && declared < (8 << 20) ? readDeclared() : readAll();
+        bufferedPos = buffered.length;
+        return buffered;
+    }
+
+    private byte[] readDeclared() throws IOException {
+        byte[] body = new byte[(int) declared];
+        int size = 0;
+        int n;
+        while (size < body.length && (n = read(body, size, body.length - size)) >= 0) {
+            size += n;
+        }
+        return size == body.length ? body : Arrays.copyOf(body, size);
+    }
+
+    private byte[] readAll() throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] chunk = new byte[16 * 1024];
         int n;
         while ((n = read(chunk, 0, chunk.length)) >= 0) {
             out.write(chunk, 0, n);
         }
-        buffered = out.toByteArray();
-        bufferedPos = buffered.length;
-        return buffered;
+        return out.toByteArray();
+    }
+
+    /** The body when it is in memory already and not over the limit, else null. */
+    public byte @Nullable [] readAhead() {
+        return buffered != null && buffered.length <= limit ? buffered : null;
     }
 
     public void replace(byte[] data) {

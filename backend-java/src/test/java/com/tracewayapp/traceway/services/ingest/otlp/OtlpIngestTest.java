@@ -72,10 +72,11 @@ class OtlpIngestTest {
                 .addResourceSpans(ResourceSpans.newBuilder().addScopeSpans(scope)).build(), 100);
     }
 
-    private static ExportLogsServiceRequest failure() {
-        return ExportLogsServiceRequest.newBuilder().addResourceLogs(ResourceLogs.newBuilder().addScopeLogs(ScopeLogs.newBuilder()
+    private static Export<ExportLogsServiceRequest> failure() {
+        return new SentExport<>(ExportLogsServiceRequest.newBuilder().addResourceLogs(ResourceLogs.newBuilder()
+                .addScopeLogs(ScopeLogs.newBuilder()
                 .addLogRecords(LogRecord.newBuilder().setEventName(Events.EXCEPTION).addAttributes(KeyValue.newBuilder()
-                        .setKey("exception.type").setValue(AnyValue.newBuilder().setStringValue("IOException")))))).build();
+                        .setKey("exception.type").setValue(AnyValue.newBuilder().setStringValue("IOException")))))).build());
     }
 
     private static TelemetryWriteException passing() {
@@ -113,7 +114,7 @@ class OtlpIngestTest {
             throw passing();
         });
         assertThrows(UnavailableException.class,
-                () -> parts.get(LogIngestService.class).store(project, SENDER, failure(), 100));
+                () -> parts.get(LogIngestService.class).store(project, SENDER, failure()));
         assertEquals(0, count("exceptions_v2"));
         assertEquals(List.of(), told);
     }
@@ -124,7 +125,7 @@ class OtlpIngestTest {
             throw new TelemetryWriteException(new IllegalArgumentException("no such column"));
         });
         IllegalStateException refusal = assertThrows(IllegalStateException.class,
-                () -> parts.get(LogIngestService.class).store(project, SENDER, failure(), 100));
+                () -> parts.get(LogIngestService.class).store(project, SENDER, failure()));
         assertEquals("error inserting OTEL exceptions: no such column", refusal.getMessage());
     }
 }

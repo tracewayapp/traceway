@@ -5,12 +5,14 @@ import com.tracewayapp.traceway.models.telemetry.ExceptionStackTrace;
 import com.tracewayapp.traceway.models.telemetry.LogRecord;
 import com.tracewayapp.traceway.repositories.telemetry.ExceptionRepository;
 import com.tracewayapp.traceway.repositories.telemetry.LogRecordRepository;
+import com.tracewayapp.traceway.repositories.telemetry.LogRows;
 import com.tracewayapp.traceway.repositories.telemetry.SessionRepository;
 import com.tracewayapp.traceway.services.clientmetrics.Client;
 import com.tracewayapp.traceway.services.clientmetrics.ClientMetrics;
 import com.tracewayapp.traceway.services.clientmetrics.Observation;
 import com.tracewayapp.traceway.services.clientmetrics.Sender;
 import com.tracewayapp.traceway.services.ingest.CaptureProgress;
+import com.tracewayapp.traceway.services.ingest.ClientSide;
 import com.tracewayapp.traceway.services.ingest.IngestMetrics;
 import com.tracewayapp.traceway.services.ingest.IngestPermission;
 import com.tracewayapp.traceway.services.ingest.IngestPermissions;
@@ -59,9 +61,37 @@ public class LogIngestService {
         this.symbolicator = symbolicator;
     }
 
-    /** @param bytes the size of the upload */
-    public ExportLogsServiceResponse store(Project project, Sender sender, ExportLogsServiceRequest export, int bytes) {
+    public ExportLogsServiceResponse store(Project project, Sender sender, Export<ExportLogsServiceRequest> export) {
         IngestPermission permission = ingestPermissions.of(project);
+        if (!ClientSide.is(project) && permission.data() && export.protobuf() != null
+                && storePlain(project, permission, export.protobuf())) {
+            return ExportLogsServiceResponse.getDefaultInstance();
+        }
+        return store(project, sender, permission, export.batch(), export.bytes());
+    }
+
+    /** False, with nothing stored, when the logs are more than rows or the store takes rows only as objects. */
+    private boolean storePlain(Project project, IngestPermission permission, byte[] export) {
+        Stopwatch stopwatch = new Stopwatch();
+        try (LogRows rows = logRecordRepository.newRows(project.id())) {
+            if (rows == null || !PlainLogs.read(project, export, rows)) {
+                return false;
+            }
+            double convertMillis = stopwatch.lapMillis();
+            int count = rows.count();
+            ingestMetrics.logsReceived(count);
+            ingestMetrics.reportPlan(project, permission);
+            StoreFailures.storing("log records", rows::insert);
+            ingestMetrics.logsAccepted(count);
+            ingestMetrics.stored(new IngestMetrics.Batch(IngestMetrics.Signal.LOGS, "log_records", convertMillis,
+                    stopwatch.lapMillis(), count, export.length));
+            tellListeners(project, permission, List.of(), export.length);
+            return true;
+        }
+    }
+
+    private ExportLogsServiceResponse store(Project project, Sender sender, IngestPermission permission,
+            ExportLogsServiceRequest export, int bytes) {
         LogThrottle.Result admitted = logThrottle.apply(project, sender.address(), export, Instant.now());
         Stopwatch stopwatch = new Stopwatch();
         ConvertedLogs converted = LogConverter.convert(symbolicator, project, sender.address(), admitted.export());

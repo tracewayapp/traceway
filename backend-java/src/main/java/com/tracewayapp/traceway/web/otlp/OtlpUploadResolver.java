@@ -1,11 +1,11 @@
 package com.tracewayapp.traceway.web.otlp;
 
-import com.google.protobuf.Message;
 import com.tracewayapp.traceway.error.ApiException;
 import com.tracewayapp.traceway.security.Caller;
 import com.tracewayapp.traceway.services.clientmetrics.ClientMetricsPipeline;
 import com.tracewayapp.traceway.services.ingest.ClientSide;
 import com.tracewayapp.traceway.util.GzipReader;
+import com.tracewayapp.traceway.util.WholeGzip;
 import com.tracewayapp.traceway.web.ApiRequest;
 import com.tracewayapp.traceway.web.BodyErrors;
 import com.tracewayapp.traceway.web.RequestBody;
@@ -37,9 +37,7 @@ class OtlpUploadResolver implements HandlerMethodArgumentResolver {
         OtlpSignal signal = OtlpSignal.of(batchType(parameter));
         OtlpFormat format = OtlpFormat.of(request.header(HttpHeaders.CONTENT_TYPE));
         try {
-            byte[] body = read(request, maxBytes(request, signal));
-            Message batch = format.read(body, signal);
-            return new OtlpUpload<>(batch, body.length, format);
+            return new OtlpUpload<>(request, signal, format, read(request, maxBytes(request, signal)));
         } catch (BodyErrors.MaxBytesException e) {
             throw new ApiException(413, "request body exceeds the size limit");
         } catch (IOException e) {
@@ -74,6 +72,12 @@ class OtlpUploadResolver implements HandlerMethodArgumentResolver {
     }
 
     private static byte[] decompress(RequestBody body, long maxBytes) throws IOException {
+        byte[] readAhead = body.readAhead();
+        byte[] content = readAhead == null ? null : WholeGzip.decompress(readAhead, maxBytes);
+        return content == null ? readDecompressed(body, maxBytes) : content;
+    }
+
+    private static byte[] readDecompressed(RequestBody body, long maxBytes) throws IOException {
         try (GzipReader content = open(body)) {
             return UploadBody.readUpTo(content, maxBytes);
         }

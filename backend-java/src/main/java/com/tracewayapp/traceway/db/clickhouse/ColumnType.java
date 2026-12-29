@@ -198,9 +198,9 @@ public abstract class ColumnType {
     }
 
     /** A text of which a column holds few different ones: it is sent once, and each value as its place among them. */
-    private static final class RepeatedText extends ColumnType {
+    static final class RepeatedText extends ColumnType {
         /** Of the format, as are the flags: the block brings its own texts, and has no others. */
-        private static final long VERSION = 1;
+        static final long VERSION = 1;
         private static final long FLAGS = 1 << 9 | 1 << 10;
 
         RepeatedText(String name) {
@@ -236,14 +236,17 @@ public abstract class ColumnType {
                 }
                 place[i] = known == null ? places.size() - 1 : known;
             }
-            int width = places.size() <= 1 << 8 ? 0 : places.size() <= 1 << 16 ? 1 : 2;
+            write(out, texts, places.size(), place, place.length);
+        }
+
+        /** @param places of the values among the texts, {@code count} of them */
+        static void write(NativeOutput out, NativeOutput texts, int differentTexts, int[] places, int count) {
+            int width = differentTexts <= 1 << 8 ? 0 : differentTexts <= 1 << 16 ? 1 : 2;
             out.littleEndian(FLAGS | width, 8);
-            out.littleEndian(places.size(), 8);
-            out.bytes(texts.toByteArray());
-            out.littleEndian(values.length, 8);
-            for (int each : place) {
-                out.littleEndian(each, 1 << width);
-            }
+            out.littleEndian(differentTexts, 8);
+            out.append(texts);
+            out.littleEndian(count, 8);
+            out.littleEndian(places, count, 1 << width);
         }
 
         /** Equal for equal texts, without encoding each of them. */

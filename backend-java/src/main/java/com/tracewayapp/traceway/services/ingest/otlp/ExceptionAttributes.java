@@ -18,6 +18,8 @@ import tools.jackson.core.type.TypeReference;
 final class ExceptionAttributes {
     static final String EXCEPTION_ID = "traceway.exception.id";
     static final String STACK_TRACE = "exception.stacktrace";
+    static final String TYPE = "exception.type";
+    static final String MESSAGE = "exception.message";
     static final String SDK_LANGUAGE = "telemetry.sdk.language";
 
     private static final int MAX_DEBUG_IDS_BYTES = 64 << 10;

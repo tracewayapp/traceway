@@ -4,6 +4,7 @@ import com.tracewayapp.traceway.config.ClickHouseStorage;
 import com.tracewayapp.traceway.db.ClickHouse;
 import com.tracewayapp.traceway.db.Db;
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
+import com.tracewayapp.traceway.db.clickhouse.NativeBlock;
 import com.tracewayapp.traceway.repositories.telemetry.SharedWrites;
 import com.tracewayapp.traceway.repositories.telemetry.TelemetryWriteException;
 import java.io.IOException;
@@ -40,7 +41,23 @@ class ClickHouseInserts {
         } catch (IOException e) {
             throw new TelemetryWriteException(e);
         }
-        if (rows.size() >= LARGE) {
+        insert(insert, block);
+    }
+
+    /** An empty block for rows of the insert. */
+    NativeBlock block(InsertStatement insert) throws IOException {
+        return db.clickhouse().block(insert);
+    }
+
+    /** Inserts every row of a block in the Native format or none. */
+    void insert(InsertStatement insert, byte[] block, int rows) {
+        if (rows > 0) {
+            insert(insert, new Block(block, rows));
+        }
+    }
+
+    private void insert(InsertStatement insert, Block block) {
+        if (block.rows() >= LARGE) {
             insert(insert, List.of(block));
             return;
         }

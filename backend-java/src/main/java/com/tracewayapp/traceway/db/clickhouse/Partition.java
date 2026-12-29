@@ -3,6 +3,7 @@ package com.tracewayapp.traceway.db.clickhouse;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -16,6 +17,7 @@ import java.util.Set;
 public record Partition(String column, boolean monthly) {
     /** ClickHouse's default {@code max_partitions_per_insert_block}. */
     public static final int MAX_PER_INSERT = 100;
+    private static final long NANOS_PER_DAY = 86_400_000_000_000L;
 
     /** The rows will never fit into one insert, so this is no failure worth retrying. */
     public static final class TooManyPartitionsException extends RuntimeException {
@@ -42,10 +44,20 @@ public record Partition(String column, boolean monthly) {
     /** Counts the partitions one insert writes to. */
     final class Guard {
         private final Set<Long> seen = new HashSet<>();
+        private long lastDay = -1;
 
         void add(Instant time) {
             if (seen.add(key(time)) && seen.size() > MAX_PER_INSERT) {
                 throw new TooManyPartitionsException();
+            }
+        }
+
+        /** @param nanos unsigned nanoseconds since the epoch; most rows of an upload are of one day */
+        void add(long nanos) {
+            long day = Long.divideUnsigned(nanos, NANOS_PER_DAY);
+            if (day != lastDay) {
+                lastDay = day;
+                add(Instant.EPOCH.plus(day, ChronoUnit.DAYS));
             }
         }
     }

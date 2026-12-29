@@ -58,7 +58,7 @@ class OtlpController {
     @PostMapping("/v1/logs")
     @Admission(value = Queue.TELEMETRY, prefetch = Prefetch.OTLP)
     ResponseEntity<byte[]> logs(@CurrentProject Project project, Sender sender, OtlpUpload<ExportLogsServiceRequest> upload) {
-        return upload.answer(logIngestService.store(project, sender, upload.batch(), upload.bytes()));
+        return upload.answer(logIngestService.store(project, sender, upload));
     }
 
     @PostMapping("/v1development/profiles")

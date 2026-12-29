@@ -81,7 +81,7 @@ final class LogConverter {
         }
     }
 
-    private static Map<String, String> normalizedScalars(List<KeyValue> attributes) {
+    static Map<String, String> normalizedScalars(List<KeyValue> attributes) {
         Map<String, String> scalars = Attributes.scalars(attributes);
         if (scalars != null) {
             AttributeText.normalize(scalars);
@@ -163,7 +163,7 @@ final class LogConverter {
         return TraceConverter.isId(id, size) ? HexFormat.of().formatHex(id.toByteArray()) : "";
     }
 
-    private static String severityName(int number) {
+    static String severityName(int number) {
         return number == 0 ? "" : number <= 4 ? "TRACE" : number <= 8 ? "DEBUG" : number <= 12 ? "INFO"
                 : number <= 16 ? "WARN" : number <= 20 ? "ERROR" : "FATAL";
     }

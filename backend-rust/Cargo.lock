@@ -1718,6 +1718,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libdeflate-sys"
+version = "1.27.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1be553e65dd566bc924b53a099b6ada959e724965b3599d4414f8e472ef393a0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "libduckdb-sys"
 version = "1.20001.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3304,6 +3313,7 @@ dependencies = [
  "jsonwebtoken",
  "lettre",
  "libc",
+ "libdeflate-sys",
  "libpq",
  "lz4_flex",
  "maxminddb",

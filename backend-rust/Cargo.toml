@@ -26,6 +26,7 @@ chrono = { version = "0.4", features = ["serde"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 hex = "0.4"
 jsonwebtoken = "9"
+libdeflate-sys = "1.27"
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages","with-serde","logs","metrics","trace"] }
 prost = "0.14"
 regex = "1"

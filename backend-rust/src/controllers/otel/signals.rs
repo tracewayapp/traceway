@@ -1,7 +1,7 @@
 //! What becomes of an upload by its signal, and how its sender is answered.
 
 use std::{
-    borrow::Cow,
+    ops::Deref,
     time::{Duration, Instant},
 };
 
@@ -21,7 +21,8 @@ use serde_json::{Map, json};
 use super::{Received, Signal, discarded};
 use crate::{
     app::App,
-    client_logs, compression,
+    client_logs,
+    compression::{self, Unpacked},
     error::{Error, Result, err},
     ext,
     ingest::{
@@ -67,10 +68,27 @@ pub fn import(app: &App, upload: &Received) -> Result<Response> {
     }
 }
 
+/// What an upload says.
+enum Content<'a> {
+    AsSent(&'a [u8]),
+    Unpacked(Unpacked),
+}
+
+impl Deref for Content<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::AsSent(bytes) => bytes,
+            Self::Unpacked(bytes) => bytes,
+        }
+    }
+}
+
 /// The body as it was before compression, or nothing when that is over the limit.
-fn decompress<'a>(app: &App, upload: &'a Received) -> Result<Option<Cow<'a, [u8]>>> {
+fn decompress<'a>(app: &App, upload: &'a Received) -> Result<Option<Content<'a>>> {
     if !upload.gzip {
-        return Ok(Some(Cow::Borrowed(&upload.body)));
+        return Ok(Some(Content::AsSent(&upload.body)));
     }
     let started = Instant::now();
     let limit = upload.signal.limit(app, &upload.project);
@@ -81,7 +99,7 @@ fn decompress<'a>(app: &App, upload: &'a Received) -> Result<Option<Cow<'a, [u8]
         monitoring::request_attr("ingest.body.decoded_bytes", &data.len().to_string());
         monitoring::request_attr("ingest.body.gunzip_ms", &took);
     }
-    Ok(data.map(Cow::Owned))
+    Ok(data.map(Content::Unpacked))
 }
 
 /// The answer to an OpenTelemetry upload that was stored whole.

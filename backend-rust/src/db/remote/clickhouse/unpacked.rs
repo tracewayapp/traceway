@@ -186,6 +186,8 @@ mod tests {
     fn frame(text: &[u8], info: FrameInfo) -> Vec<u8> {
         let mut encoder = FrameEncoder::with_frame_info(info, Vec::new());
         encoder.write_all(text).unwrap();
+        // Otherwise it says how long the text is.
+        encoder.flush().unwrap();
         encoder.finish().unwrap()
     }
 

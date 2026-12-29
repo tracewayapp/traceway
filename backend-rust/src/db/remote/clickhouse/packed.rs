@@ -1,9 +1,9 @@
 //! Rows on their way to the server: an LZ4 frame, whose blocks can be unpacked on their own. So every
 //! upload packs its rows itself, and what is sent together is one behind the other.
 
-use std::{mem, sync::Mutex};
+use std::{mem, ops::Range, sync::Mutex};
 
-use lz4_flex::block::{compress_into, get_maximum_output_size};
+use lz4_flex::block::{CompressTable, compress_into_with_table, get_maximum_output_size};
 
 use crate::unwind::Lock;
 
@@ -21,12 +21,28 @@ const PACKED_FROM: usize = 4 << 10;
 /// Tables for the uploads after this one, about as many as can be packed at the same time.
 static FREE: Mutex<Vec<Table>> = Mutex::new(Vec::new());
 const MAX_FREE: usize = 16;
+/// Where the blocks of large uploads were, for those of the next ones. New memory of such a size comes
+/// from the system, page by page.
+static FREE_BYTES: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+const LARGE: Range<usize> = 64 << 10..4 << 20;
 
 /// Some blocks of a frame.
 pub struct Blocks {
     bytes: Vec<u8>,
     /// There is only one, which is not compressed.
     is_plain: bool,
+}
+
+impl Drop for Blocks {
+    fn drop(&mut self) {
+        if LARGE.contains(&self.bytes.capacity()) {
+            let mut free = FREE_BYTES.guard();
+            if free.len() < MAX_FREE {
+                self.bytes.clear();
+                free.push(mem::take(&mut self.bytes));
+            }
+        }
+    }
 }
 
 /// What makes [`Blocks`] of all that is added to it.
@@ -40,6 +56,9 @@ struct Table {
     /// What does not fill a block yet.
     rest: Vec<u8>,
     room: Vec<u8>,
+    /// Where the compression has seen what, in a block that is full and in one that is not.
+    full: CompressTable,
+    partial: CompressTable,
 }
 
 impl Packer {
@@ -49,6 +68,8 @@ impl Packer {
             table: free.unwrap_or_else(|| Table {
                 rest: Vec::with_capacity(BLOCK),
                 room: vec![0; get_maximum_output_size(BLOCK)],
+                full: CompressTable::large(),
+                partial: CompressTable::small(),
             }),
             packed: vec![],
         }
@@ -97,8 +118,17 @@ impl Packer {
     }
 
     fn pack(&mut self, block: &[u8]) {
-        let room = &mut self.table.room;
-        match compress_into(block, room) {
+        let Table {
+            room,
+            full,
+            partial,
+            ..
+        } = &mut self.table;
+        let seen = if block.len() == BLOCK { full } else { partial };
+        if self.packed.capacity() == 0 && block.len() == BLOCK {
+            self.packed = FREE_BYTES.guard().pop().unwrap_or_default();
+        }
+        match compress_into_with_table(block, room, seen) {
             Ok(length) if length < block.len() => {
                 self.packed.reserve(LENGTH + length);
                 self.packed.extend((length as u32).to_le_bytes());

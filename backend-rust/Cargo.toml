@@ -49,7 +49,7 @@ httparse = { version = "1", optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 webpki-roots = { version = "1", optional = true }
 libpq = { version = "5", optional = true }
-lz4_flex = { version = "0.11", default-features = false, features = ["std", "frame", "safe-encode", "safe-decode"], optional = true }
+lz4_flex = { version = "1.0", default-features = false, features = ["std", "frame"], optional = true }
 addr2line = { version = "0.25", default-features = false, features = ["std"] }
 object = "0.37"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls", "rustls-native-certs"] }

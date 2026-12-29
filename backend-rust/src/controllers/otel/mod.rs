@@ -4,6 +4,7 @@ mod signals;
 
 use std::{
     collections::HashMap,
+    mem,
     net::IpAddr,
     sync::{Arc, atomic::Ordering},
     time::Instant,
@@ -11,7 +12,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, Bytes, HttpBody},
     extract::{Request, State},
     http::{HeaderMap, Method, header},
     response::{IntoResponse, Response},
@@ -40,6 +41,9 @@ use crate::{
 
 use signals::retryable;
 
+/// How much room an upload gets at once when it says that it is so large.
+const EXPECTED: usize = 256 << 10;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Signal {
     Traces,
@@ -61,7 +65,7 @@ pub struct Received {
     pub gzip: bool,
     pub protobuf: bool,
     pub query: HashMap<String, String>,
-    pub body: Vec<u8>,
+    pub body: Bytes,
 }
 
 impl Signal {
@@ -240,7 +244,7 @@ fn accept(
 
 /// The body, or `None` for a report over the limit. Such a report is read on, up to twice the limit,
 /// so that its client gets the answer that makes it let go of the batch instead of resending it.
-async fn read(body: Body, signal: Signal, limit: usize, timed: bool) -> Result<Option<Vec<u8>>> {
+async fn read(body: Body, signal: Signal, limit: usize, timed: bool) -> Result<Option<Bytes>> {
     let span = timed.then(|| monitoring::start_span("ingest.read_body"));
     let read = read_parts(body, signal, limit, timed).await;
     if let Some(span) = span.flatten() {
@@ -254,7 +258,7 @@ async fn read_parts(
     signal: Signal,
     limit: usize,
     timed: bool,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<Bytes>> {
     let started = Instant::now();
     let pace = match signal.is_otlp() {
         true => Pace::OTLP,
@@ -268,18 +272,27 @@ async fn read_parts(
         Signal::Report => limit.saturating_mul(2),
         _ => limit,
     };
+    let announced = body.size_hint().lower() as usize;
     let mut parts = Parts::new(body, pace);
     let mut received = 0;
+    // A small upload comes in one part.
+    let mut first = Bytes::new();
     let mut kept = Vec::new();
     while let Some(part) = parts.next().await? {
         received += part.len();
         if received > readable {
             return Err(refused());
         }
-        if received <= limit {
-            kept.extend_from_slice(&part);
+        if received > limit {
+            (first, kept) = Default::default();
+        } else if received == part.len() {
+            first = part;
         } else {
-            kept = Vec::new();
+            if kept.is_empty() {
+                kept.reserve(announced.min(EXPECTED).max(received));
+                kept.extend_from_slice(&mem::take(&mut first));
+            }
+            kept.extend_from_slice(&part);
         }
     }
     if timed {
@@ -289,7 +302,8 @@ async fn read_parts(
         monitoring::request_attr("ingest.body.network_ms", &network.to_string());
         monitoring::max("traceway.ingest.body.network_ms", network as f64, &[]);
     }
-    Ok((received <= limit).then_some(kept))
+    let whole = if kept.is_empty() { first } else { kept.into() };
+    Ok((received <= limit).then_some(whole))
 }
 
 fn record_unread(error: &Error, length: &str) {

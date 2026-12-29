@@ -74,10 +74,14 @@ public final class SharedWrites<W> {
     public void add(W write) {
         Waiting<W> own = new Waiting<>(write, rows.applyAsInt(write));
         if (waitInLine(own) == Call.HAS_TURN) {
+            List<Waiting<W>> group = List.of(own);
             try {
-                store(groupOf(own));
+                group = groupOf(own);
+                store(group);
             } finally {
+                // First of all the next write starts: this group's callers have hundreds of answers to send.
                 endTurn();
+                group.forEach(waiting -> waiting.call.complete(Call.IS_STORED));
             }
         }
         if (own.failure != null) {
@@ -157,15 +161,14 @@ public final class SharedWrites<W> {
         long begun = System.nanoTime();
         try {
             store.accept(group.stream().map(waiting -> waiting.write).toList());
-            group.forEach(waiting -> waiting.call.complete(Call.IS_STORED));
         } catch (Throwable e) {
             if (group.size() > 1 && refused.test(e)) {
-                group.forEach(waiting -> store(List.of(waiting)));
-            } else {
                 group.forEach(waiting -> {
-                    waiting.failure = e;
+                    store(List.of(waiting));
                     waiting.call.complete(Call.IS_STORED);
                 });
+            } else {
+                group.forEach(waiting -> waiting.failure = e);
             }
         }
         pauseNanos = group.size() == 1 ? 0 : Math.min((System.nanoTime() - begun) / PAUSE_SHARE, LONGEST_PAUSE.toNanos());

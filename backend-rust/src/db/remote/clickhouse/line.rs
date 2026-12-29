@@ -25,7 +25,7 @@ use crate::{
         remote::{Failure, failure},
         upcoming,
     },
-    monitoring,
+    monitoring, readers,
     unwind::Lock,
 };
 
@@ -103,6 +103,7 @@ impl Sending {
                 self.0.unpark();
             }
         }
+        readers::leave();
         let waker = Waker::from(Arc::new(Waiter(thread::current())));
         let mut stored = Box::pin(self.stored());
         loop {

@@ -12,7 +12,7 @@ use tokio::task::JoinError;
 
 use crate::{
     error::{Result, internal},
-    monitoring,
+    monitoring, readers,
 };
 
 #[derive(Clone, Default)]
@@ -103,6 +103,12 @@ where
 pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
     let scope = Scope::current();
     finished(monitoring::blocking(move || Scope::enter(scope, work)).await)
+}
+
+/// The same for the work of reading an upload, see [`readers`].
+pub async fn reading<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    let scope = Scope::current();
+    readers::read(monitoring::carried(move || Scope::enter(scope, work))).await
 }
 
 fn finished<T>(result: Result<T, JoinError>) -> Result<T> {

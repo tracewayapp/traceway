@@ -24,7 +24,7 @@ use std::{
 use rusqlite::{Result, types::Value};
 
 use super::{failure, setting};
-use crate::monitoring::sql;
+use crate::{monitoring::sql, readers};
 use exception::{exception, unavailable};
 use http::{Body, Client, Request, Response};
 use insert::{Destinations, Pending};
@@ -172,6 +172,7 @@ impl Store {
         params: &[(String, String)],
         retry: Retry,
     ) -> Result<Answer> {
+        readers::leave();
         let sent = || {
             let slot = Slots::shared()
                 .acquire(self.at_most(Slots::PATIENCE))

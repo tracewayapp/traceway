@@ -23,7 +23,7 @@ use crate::{
     middleware::{admission::Admission, limits::Limits, proxies::Proxies},
     models::project::TokenProject,
     monitoring::{self, health::Health},
-    notifications, recordings, sdk,
+    notifications, readers, recordings, sdk,
     services::{oauth::Rotations, sso::provider::Provider},
 };
 #[cfg(feature = "pgch")]
@@ -126,11 +126,13 @@ impl App {
     /// so keep it briefly, and never take it twice.
     #[cfg(feature = "pgch")]
     pub fn db(&self) -> Result<Main<'_>> {
+        readers::leave();
         self.writers.get()
     }
 
     #[cfg(not(feature = "pgch"))]
     pub fn db(&self) -> Result<Main<'_>> {
+        readers::leave();
         monitoring::MAIN_POOL.lock(&self.main)
     }
 
@@ -148,6 +150,7 @@ impl App {
     /// The main database for a lookup. On PostgreSQL it waits for no writer and cannot write.
     #[cfg(feature = "pgch")]
     pub fn read(&self) -> Result<Main<'_>> {
+        readers::leave();
         self.readers.get()
     }
 
@@ -172,6 +175,7 @@ impl App {
             Ok(())
         };
         answers()?;
+        readers::leave();
         let db = self.lookups.get()?;
         answers()?;
         Ok(db)
@@ -194,6 +198,7 @@ impl App {
 
     #[cfg(not(feature = "pgch"))]
     pub fn store(&self) -> Result<MutexGuard<'_, telemetry::Connection>> {
+        readers::leave();
         monitoring::TELEMETRY_POOL.lock(&self.telemetry)
     }
 
@@ -209,6 +214,7 @@ impl App {
         let written = write(telemetry::Target::Memory(&rows))?;
         let count = rows.count();
         if count > 0 {
+            readers::leave();
             self.appends.add(rows, count, |uploads| {
                 #[cfg(feature = "duckdb")]
                 let mut db = self.appenders.acquire();

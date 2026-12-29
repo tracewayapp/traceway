@@ -31,6 +31,7 @@ mod notifications;
 mod oncall;
 mod profiling;
 mod query;
+mod readers;
 mod recordings;
 mod repositories;
 mod retention;

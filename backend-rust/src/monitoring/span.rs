@@ -111,6 +111,11 @@ pub static BLOCKING: AtomicUsize = AtomicUsize::new(0);
 
 /// `spawn_blocking` that keeps the caller's current span.
 pub fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
+    tokio::task::spawn_blocking(carried(f))
+}
+
+/// `f` for another thread, with the caller's current span.
+pub fn carried<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
     struct Running;
     impl Drop for Running {
         fn drop(&mut self) {
@@ -120,10 +125,10 @@ pub fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Jo
     let ctx = current();
     BLOCKING.fetch_add(1, Ordering::Relaxed);
     let running = Running;
-    tokio::task::spawn_blocking(move || {
+    move || {
         let _running = running;
         within(ctx, f)
-    })
+    }
 }
 
 impl Ctx {

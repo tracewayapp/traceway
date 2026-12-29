@@ -35,7 +35,7 @@ use crate::{
     models::project::TokenProject,
     monitoring,
     repositories::transactional::projects,
-    scope::{blocking, detached},
+    scope::{blocking, detached, reading},
     services::credentials,
 };
 
@@ -185,7 +185,7 @@ async fn receive(app: Arc<App>, signal: Signal, ip: IpAddr, request: Request) ->
 
 /// Stores an upload. While its rows wait for the store, it has no thread.
 async fn import(app: Arc<App>, upload: Received, upcoming: Option<Upcoming>) -> Result<Response> {
-    let imported = blocking(move || {
+    let imported = reading(move || {
         let _reading = upcoming.map(Upcoming::read_here);
         signals::import(&app, &upload)
     });

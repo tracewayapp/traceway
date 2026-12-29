@@ -7,8 +7,8 @@ use crate::{
 
 pub use crate::repositories::telemetry::embedded::run_groups::page;
 
-/// The offsets of the endpoints that are expected to be slow.
-pub const SLOW: &str = "slow_endpoints";
+/// The offsets of the endpoints of a project that are expected to be slow.
+pub const SLOW: &str = "(SELECT endpoint,offset_ms FROM slow_endpoints WHERE project_id=?)";
 /// What the requests of an endpoint are grouped by, and whether it streams.
 pub const ENDPOINTS: (&str, &str) = ("e.endpoint,s.offset_ms", "max(e.is_stream)");
 

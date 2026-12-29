@@ -1,5 +1,7 @@
 //! Endpoints and tasks by name, a page at a time.
 
+use std::collections::HashSet;
+
 use crate::{
     db::telemetry,
     error::Result,
@@ -11,8 +13,9 @@ use crate::{
     repositories::telemetry::{run_groups_query::grouped, scope::Scope},
 };
 
-/// The offsets of the endpoints that are expected to be slow.
-pub const SLOW: &str = "(SELECT * FROM slow_endpoints FINAL)";
+/// The offsets of the endpoints of a project that are expected to be slow.
+pub const SLOW: &str =
+    "(SELECT endpoint,offset_ms FROM slow_endpoints FINAL WHERE project_id=?)";
 /// What the requests of an endpoint are grouped by, and whether it streams.
 pub const ENDPOINTS: (&str, &str) = ("e.endpoint,s.offset_ms,e.is_stream", "e.is_stream");
 
@@ -70,6 +73,37 @@ pub fn page(
         page.offset()
     );
     let rows = grouped(db, kind, scope, &impact, &tail)?;
-    let count = scope.count(db, &format!("uniq({})", kind.column()))?;
+    let count = match all_names(&rows, page) {
+        Some(count) => count,
+        None => scope.count(db, &format!("uniq({})", kind.column()))?,
+    };
     Ok((rows, count))
+}
+
+/// How many names there are, if `groups` are all of them: a first page that is not full. An endpoint
+/// that sometimes streams has two groups.
+fn all_names(groups: &[Group], page: Page) -> Option<usize> {
+    let is_all = page.offset() == 0 && groups.len() < page.size();
+    let names = groups.iter().map(|group| group.name.as_str());
+    is_all.then(|| names.collect::<HashSet<_>>().len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_first_page_that_is_not_full_has_every_name() {
+        let groups: Vec<_> = ["GET /", "GET /events", "GET /events"]
+            .into_iter()
+            .map(|name| Group {
+                name: name.into(),
+                ..Default::default()
+            })
+            .collect();
+        assert_eq!(all_names(&groups, Page::new(1, 4)), Some(2));
+        assert_eq!(all_names(&[], Page::new(1, 4)), Some(0));
+        assert_eq!(all_names(&groups, Page::new(1, 3)), None);
+        assert_eq!(all_names(&groups, Page::new(2, 4)), None);
+    }
 }

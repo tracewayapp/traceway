@@ -29,11 +29,11 @@ pub fn grouped(
     let fair = format!("1500000000+{slow}*1000000");
     let [p50, p95, p99] = quantiles_of("e.duration", [0.5, 0.95, 0.99]);
     let with_offsets = |table: &str| {
-        let join = format!(
-            " e LEFT JOIN {table} s ON e.project_id=s.project_id AND e.endpoint=s.endpoint WHERE"
-        );
+        let join = format!(" e LEFT JOIN {table} s ON e.endpoint=s.endpoint WHERE");
         scope.from.replacen(" e WHERE", &join, 1)
     };
+    // The offsets are those of the project, which is what a scope binds first.
+    let project = scope.args.first().filter(|_| kind == Kind::Endpoint);
     let (from, groups, stream) = match kind {
         Kind::Task => (scope.from.clone(), "e.task_name", "0"),
         Kind::Endpoint => (with_offsets(SLOW), ENDPOINTS.0, ENDPOINTS.1),
@@ -51,7 +51,7 @@ max(e.recorded_at) AS seen,max(e.is_root),max(CASE WHEN e.is_root=0 THEN 1 ELSE 
     );
     let mut groups = db
         .prepare_cached(&sql)?
-        .query_map(params_from_iter(scope.args.iter()), from_row)?
+        .query_map(params_from_iter(project.into_iter().chain(&scope.args)), from_row)?
         .collect::<telemetry::Result<Vec<_>>>()?;
     for group in groups.iter_mut().filter(|group| group.stream) {
         (group.p50, group.p95, group.p99, group.avg) = (0., 0., 0., 0.);

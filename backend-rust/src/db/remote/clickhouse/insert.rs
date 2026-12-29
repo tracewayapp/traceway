@@ -37,6 +37,8 @@ const LARGE: usize = 1000;
 /// ClickHouse builds the skip indexes of a part when it writes it, and again whenever it merges it with
 /// others. That of an insert is small and soon merged, so its own indexes are left out.
 const INDEX_ON_INSERT: &str = "materialize_skip_indexes_on_insert";
+/// The rollups of the metrics are views, which would otherwise fill their tables one after the other.
+const VIEWS_AT_ONCE: &str = "parallel_view_processing";
 /// Rows with so many bytes are packed by the upload that has them, few as they may be: that is how they
 /// take the least memory while they wait, and to the server so much is worth a block.
 const LARGE_BLOCK: usize = 256 << 10;
@@ -446,7 +448,7 @@ impl Store {
             return Ok(known);
         }
         let sql = format!(
-            "SELECT name,0 FROM system.settings WHERE name='{INDEX_ON_INSERT}' FORMAT TSVRaw"
+            "SELECT name,name='{VIEWS_AT_ONCE}' FROM system.settings WHERE name IN ('{INDEX_ON_INSERT}','{VIEWS_AT_ONCE}') FORMAT TSVRaw"
         );
         let answer = self.exchange(&sql, Rows::default(), &[], Retry::Refused)?;
         let answer = answer.text()?;

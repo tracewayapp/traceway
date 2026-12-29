@@ -292,3 +292,101 @@ fn is_refusal(error: &rusqlite::Error) -> bool {
 fn panicked() -> rusqlite::Error {
     failure("storing the rows of several uploads panicked")
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::mpsc,
+    };
+
+    use super::*;
+    use crate::db::remote::clickhouse::native::Types;
+
+    /// A server that takes inserts, and answers each once it gets something to say.
+    fn server() -> (Store, mpsc::Receiver<usize>, mpsc::Sender<&'static str>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (came, comes) = mpsc::channel();
+        let (say, said) = mpsc::channel::<&str>();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = vec![0; 1 << 16];
+                let length = stream.read(&mut request).unwrap();
+                if came.send(length).is_err() {
+                    return;
+                }
+                let Ok(status) = said.recv() else { return };
+                let answer =
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                stream.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let store = Store::at(&url);
+        let types = Types::new([("name", "String")].into_iter());
+        let mut tables = store.server.tables.guard();
+        tables.insert("t".into(), types.into());
+        drop(tables);
+        store.server.insert_settings.get_or_init(Vec::new);
+        (store, comes, say)
+    }
+
+    fn insert(store: &Store) -> Sending {
+        store.begin();
+        let row = vec!["x".into()];
+        store.execute("INSERT INTO t(name) VALUES(?)", row).unwrap();
+        store.flush_later().unwrap().pop().unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_comes_meanwhile_is_sent_together() {
+        let (store, comes, say) = server();
+        let first = insert(&store);
+        comes.recv().unwrap();
+        let others: Vec<_> = (0..5).map(|_| insert(&store)).collect();
+        say.send("200 OK").unwrap();
+        first.stored().await.unwrap();
+        comes.recv().unwrap();
+        say.send("200 OK").unwrap();
+        for other in others {
+            other.stored().await.unwrap();
+        }
+        let last = insert(&store);
+        comes.recv().unwrap();
+        say.send("500 Internal Server Error").unwrap();
+        assert!(last.stored().await.is_err());
+        assert!(comes.try_recv().is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_group_that_hangs_holds_up_nobody() {
+        let (store, comes, say) = server();
+        let _hanging = insert(&store);
+        comes.recv().unwrap();
+        let other = tokio::spawn(insert(&store).stored());
+        // The server takes one connection after the other, so both are answered now.
+        tokio::time::sleep(LATE + Duration::from_millis(200)).await;
+        say.send("200 OK").unwrap();
+        say.send("200 OK").unwrap();
+        other.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_thread_waits_like_a_task() {
+        let (store, comes, say) = server();
+        for status in ["200 OK", "500 Internal Server Error"] {
+            say.send(status).unwrap();
+            let store = store.writer();
+            let stored = tokio::task::spawn_blocking(move || {
+                store.begin();
+                let row = vec!["x".into()];
+                store.execute("INSERT INTO t(name) VALUES(?)", row)?;
+                store.flush()
+            });
+            assert_eq!(stored.await.unwrap().is_ok(), status == "200 OK");
+            comes.recv().unwrap();
+        }
+    }
+}

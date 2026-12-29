@@ -352,3 +352,62 @@ pub fn otel_id(id: &[u8], length: usize) -> &[u8] {
         &[]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::models::otlp::AnyValue;
+
+    use super::*;
+
+    fn attribute<'a>(key: &'a str, value: Option<Field<'a>>) -> KeyValue<'a> {
+        KeyValue {
+            key,
+            value: Some(AnyValue { value }),
+            ..KeyValue::default()
+        }
+    }
+
+    #[test]
+    fn a_known_order_changes_nothing() {
+        const ID: &str = "0190A7E5-0000-7000-8000-00000000ABCD";
+        let text = |key, value| attribute(key, Some(Field::StringValue(value)));
+        let mut lists = vec![
+            vec![],
+            vec![text("b", "1"), text("a", "2")],
+            vec![text("a", "1"), text("b", "2"), text("a", "3")],
+            vec![text(SESSION, ID), text(DEBUG_IDS, "{}")],
+            vec![attribute("n", Some(Field::IntValue(-5))), text("host", "h")],
+            vec![text("a", "1"), attribute("none", None)],
+            vec![text(SERVER, "own"), text("zone", "z")],
+        ];
+        let names: Vec<_> = (0..Orders::MOST + 2).map(|n| format!("k{n}")).collect();
+        lists.extend(
+            names
+                .iter()
+                .map(|name| vec![text(name, "x"), text("a", "y")]),
+        );
+        let source = map(vec![("host", "source".into()), ("zone", "s".into())]);
+        let entries = |map: &Map| -> Vec<(String, String)> {
+            let entries = map.iter();
+            entries.map(|(a, b)| (a.into(), b.into())).collect()
+        };
+        let mut orders = Orders::new(&["n"]);
+        let mut of_points = Orders::of_points(&source, "server");
+        let mut sorted = Map::default();
+        for list in [&lists[..], &lists, &lists].concat() {
+            let has_text = list
+                .iter()
+                .all(|a| a.value.as_ref().unwrap().value.is_some());
+            assert_eq!(orders.sort(&list, &mut sorted), has_text);
+            assert_eq!(orders.has_wanted, list.iter().any(|a| a.key == "n"));
+            if has_text {
+                assert_eq!(entries(&sorted), entries(&attrs(&list)));
+            }
+            assert_eq!(of_points.sort(&list, &mut sorted), has_text);
+            if has_text {
+                assert_eq!(entries(&sorted), entries(&tags(&source, &list, "server")));
+            }
+        }
+        assert_eq!(orders.known.len(), Orders::MOST);
+    }
+}

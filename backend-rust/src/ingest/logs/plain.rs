@@ -92,3 +92,6 @@ fn insert(target: Target, project: &TokenProject, outline: &LogsOutline) -> Resu
     rows.finish()?;
     Ok(Some(count))
 }
+
+#[cfg(test)]
+mod tests;

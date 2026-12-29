@@ -970,6 +970,47 @@ mod tests {
     }
 
     #[test]
+    fn what_rows_have_in_common_is_written_for_each() {
+        let types = [
+            ("a", "LowCardinality(String)"),
+            ("b", "String"),
+            ("c", "Map(LowCardinality(String), String)"),
+            ("d", "Nullable(Int64)"),
+            ("e", "Int32"),
+        ];
+        let names = types.map(|(name, _)| name.to_owned());
+        let types = Types::new(types.into_iter());
+        let map = Map::new(vec![("x", "1".into()), ("y", "2".into())]);
+        let mut whole = types.block(&names).unwrap();
+        let mut apart = types.block(&names).unwrap();
+        // The second time in the columns of the first.
+        for _ in 0..2 {
+            for (name, rows) in [("p", 3), ("q", 1), ("", 40), ("p", 2)] {
+                let number = match rows {
+                    1 => Field::Null,
+                    _ => Field::Integer(rows),
+                };
+                let values = vec![
+                    Field::Text(name),
+                    Field::Text(name),
+                    Field::Map(&map),
+                    number,
+                ];
+                let common = Common::new(values);
+                for row in (0..rows).map(Field::Integer) {
+                    apart.add(Some(&common), [row]).unwrap();
+                    let all = common.values.iter().copied().chain([row]);
+                    whole.add(None, all).unwrap();
+                }
+            }
+            assert_eq!(whole.count, 46);
+            let written = [&mut whole, &mut apart].map(|b| b.encode().unwrap().unpacked());
+            assert!(written[0] == written[1]);
+            assert!(whole.clear() && apart.clear());
+        }
+    }
+
+    #[test]
     fn a_block_keeps_its_rows_when_it_grows() {
         let texts: Vec<_> = (0..3 * GROWTH * GROWTH)
             .map(|row| row.to_string())

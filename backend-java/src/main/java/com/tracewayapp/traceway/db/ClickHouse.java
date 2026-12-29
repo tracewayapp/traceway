@@ -242,11 +242,12 @@ public final class ClickHouse {
     private Map<String, String> insertSettings() throws IOException {
         Map<String, String> known = insertSettings;
         if (known == null) {
-            boolean canSkipIndexes = lookup("SELECT count() FROM system.settings WHERE name = ?",
-                    List.of(InsertStatement.INDEX_ON_INSERT), null, rows -> rows.next() && rows.firstNumber() > 0);
             known = new HashMap<>(asyncInsertSettings);
-            if (canSkipIndexes) {
-                known.put(InsertStatement.INDEX_ON_INSERT, "0");
+            for (Map.Entry<String, String> setting : InsertStatement.SETTINGS.entrySet()) {
+                if (lookup("SELECT count() FROM system.settings WHERE name = ?", List.of(setting.getKey()), null,
+                        rows -> rows.next() && rows.firstNumber() > 0)) {
+                    known.put(setting.getKey(), setting.getValue());
+                }
             }
             insertSettings = known;
         }

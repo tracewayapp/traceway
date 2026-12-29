@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -148,6 +150,34 @@ class ClickHouseInsertsLiveTest {
         for (String table : List.of("metric_points_1m", "metric_points_1h", "metric_points_1d")) {
             assertOneRowPerSeries(table, projectId, 1);
         }
+    }
+
+    /** Each of the uploads has its own series and as many points as its number says. */
+    @Test
+    void uploadsAtTheSameTimeKeepTheirRows() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        Instant hour = Instant.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(1));
+        var points = parts.get(MetricPointRepository.class);
+        List<Future<?>> uploads = new ArrayList<>();
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = 1; i <= 300; i++) {
+                String number = Integer.toString(i);
+                List<MetricPoint> upload = IntStream.rangeClosed(1, i).mapToObj(point -> new MetricPoint(projectId, "m" + number,
+                        point, point % 7 == 0 ? Map.of() : Map.of("upload", number, "point" + point, "é"),
+                        hour.plusSeconds(point))).toList();
+                uploads.add(threads.submit(() -> points.insert(upload)));
+            }
+        }
+        for (Future<?> upload : uploads) {
+            upload.get();
+        }
+        ClickHouseSql sql = parts.get(ClickHouseSql.class);
+        assertEquals(300, sql.number(Sql.of("SELECT count() FROM (SELECT name, toUInt32(substring(name, 2)) AS i FROM metric_points"
+                + " WHERE project_id = ? GROUP BY name HAVING count() = i AND sum(value) = i * (i + 1) / 2 AND countIf(tags ="
+                + " if(value % 7 = 0, map(), mapSort(map('upload', toString(i), concat('point', toString(value)), 'é')))) = i)",
+                projectId)));
+        assertEquals(300 * 301 / 2, sql.number(Sql.of("SELECT countMerge(count_val) FROM metric_points_1h WHERE project_id = ?",
+                projectId)));
     }
 
     /** A writer that does not sort, such as an older instance during a rolling deploy, must not split the rollups either. */

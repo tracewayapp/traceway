@@ -22,10 +22,13 @@ public record InsertStatement(String table, List<String> columns, Partition part
             "async_insert_busy_timeout_ms", "200");
 
     /**
-     * ClickHouse builds the skip indexes of a part when it writes it, and again whenever it merges it with others. That of an
-     * insert is small and soon merged, so its own indexes are left out, which saves a quarter of its time.
+     * For every insert, on servers that have them. ClickHouse builds the skip indexes of a part when it writes it, and again
+     * whenever it merges it with others. That of an insert is small and soon merged, so its own indexes are left out, which
+     * saves a quarter of its time. The rollups of the metrics are views, which would fill their tables one after the other.
      */
-    public static final String INDEX_ON_INSERT = "materialize_skip_indexes_on_insert";
+    public static final Map<String, String> SETTINGS = Map.of(
+            "materialize_skip_indexes_on_insert", "0",
+            "parallel_view_processing", "1");
 
     /** @param columns comma-separated */
     public static InsertStatement of(String table, String columns, Partition partition) {

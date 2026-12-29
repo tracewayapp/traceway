@@ -31,6 +31,11 @@ use crate::{
 
 /// Large inserts are sent alone, so that nobody waits long for the rows of others.
 const MAX_ROWS: usize = 20_000;
+/// How many groups are sent at the same time, each of which the server stores with one thread.
+const MAX_TURNS: usize = 3;
+/// So many rows have to wait before another group is sent beside those under way. With fewer the server
+/// would only have more parts to merge.
+const ROWS_FOR_NEXT: usize = 5000;
 /// Whoever waited so long no longer relies on the group before it: a server that does not answer may
 /// take minutes to be given up.
 const LATE: Duration = Duration::from_secs(2);
@@ -40,19 +45,33 @@ const PATIENCE: u32 = 4;
 const LONGEST_PATIENCE: Duration = Duration::from_millis(5);
 
 /// The inserts with one statement. The first is sent at once, and those that come meanwhile together
-/// when it is stored.
+/// when it is stored, or when they are many.
 #[derive(Default)]
 pub struct Line(Mutex<State>);
 
 #[derive(Default)]
 struct State {
     waiting: VecDeque<Waiting>,
-    /// How many threads send what is in line. More than one only if one is late.
+    /// How many rows those have.
+    rows: usize,
+    /// How many threads send what is in line.
     turns: usize,
+    /// How often they were late. Those that were do not count any more.
+    late: u64,
     /// How long the last group took.
     last: Duration,
     /// The number of the insert that came last.
     count: u64,
+}
+
+impl State {
+    /// Whether what waits is for a thread beside others that send something.
+    fn is_enough_beside(&self, others: usize) -> bool {
+        match others {
+            0 => !self.waiting.is_empty(),
+            _ => others < MAX_TURNS && self.rows >= ROWS_FOR_NEXT,
+        }
+    }
 }
 
 struct Waiting {
@@ -87,9 +106,11 @@ impl Sending {
             }
             let mut state = line.0.guard();
             if state.waiting.iter().any(|w| w.number == number) {
-                state.turns += 1;
+                state.late += 1;
+                state.turns = 1;
+                let turn = Turn::new(&line, server, &state);
                 drop(state);
-                Turn::new(&line, server).hand_over();
+                turn.hand_over();
             }
         }
         self.done.await.unwrap_or_else(|_| Err(panicked()))
@@ -124,8 +145,7 @@ impl Line {
         }
         match self.enter(insert, &store.server) {
             Ok(sending) => sending.wait(),
-            Err(insert) => {
-                let turn = Turn::new(self, store.server.clone());
+            Err((insert, turn)) => {
                 turn.has_begun();
                 upcoming::arrived();
                 self.timed(|| store.send(slice::from_ref(&insert)))
@@ -135,12 +155,12 @@ impl Line {
 
     /// Has an insert sent, by another thread if nothing else is.
     pub fn send_later(self: &Arc<Self>, insert: Closed, store: &Store) -> Sending {
-        let insert = match self.enter(insert, &store.server) {
+        let (insert, turn) = match self.enter(insert, &store.server) {
             Ok(sending) => return sending,
-            Err(insert) => insert,
+            Err(first) => first,
         };
         upcoming::arrived();
-        let (turn, store) = (Turn::new(self, store.server.clone()), store.writer());
+        let store = store.writer();
         Sending::alone(move || {
             turn.has_begun();
             turn.line.timed(|| store.send(slice::from_ref(&insert)))
@@ -148,13 +168,18 @@ impl Line {
     }
 
     /// Adds an insert to the line, unless nothing is being sent: then it has the turn.
-    fn enter(self: &Arc<Self>, insert: Closed, server: &Server) -> Result<Sending, Box<Closed>> {
+    fn enter(
+        self: &Arc<Self>,
+        insert: Closed,
+        server: &Server,
+    ) -> Result<Sending, (Box<Closed>, Turn)> {
         let mut state = self.0.guard();
         if state.turns == 0 {
             state.turns = 1;
-            return Err(insert.into());
+            return Err((insert.into(), Turn::new(self, server.clone(), &state)));
         }
         state.count += 1;
+        state.rows += insert.count;
         let number = state.count;
         let (done, result) = oneshot::channel();
         state.waiting.push_back(Waiting {
@@ -162,33 +187,42 @@ impl Line {
             insert,
             done,
         });
+        let next = state.is_enough_beside(state.turns).then(|| {
+            state.turns += 1;
+            Turn::new(self, server.clone(), &state)
+        });
         drop(state);
         // Not before it is in line: the group that waits for it would leave without it.
         upcoming::arrived();
+        if let Some(turn) = next {
+            turn.hand_over();
+        }
         Ok(Sending {
             done: result,
             place: Some((self.clone(), server.clone(), number)),
         })
     }
 
-    /// The next group, for which this waits a little if it could be larger.
-    fn next(&self) -> Vec<Waiting> {
-        let rows = |state: &State| -> usize { state.waiting.iter().map(|w| w.insert.count).sum() };
-        let state = self.0.guard();
-        if (1..MAX_ROWS).contains(&rows(&state)) {
+    /// The next group for a turn, or nothing when others see to what waits. This waits a little if it
+    /// could be larger.
+    fn next(&self, turn: &Turn) -> Vec<Waiting> {
+        let mut state = self.0.guard();
+        if turn.goes_on(&state) && state.rows < MAX_ROWS {
             let patience = (state.last / PATIENCE).min(LONGEST_PATIENCE);
             drop(state);
             upcoming::wait_for_upcoming(patience);
-        } else {
-            drop(state);
+            state = self.0.guard();
         }
-        let mut state = self.0.guard();
+        if !turn.goes_on(&state) {
+            return vec![];
+        }
         let mut rows = 0;
         let mut group = Vec::with_capacity(state.waiting.len());
         while let Some(next) = state.waiting.pop_front_if(|next| {
             rows += next.insert.count;
             rows <= MAX_ROWS || group.is_empty()
         }) {
+            state.rows -= next.insert.count;
             group.push(next);
         }
         group
@@ -225,15 +259,23 @@ struct Turn {
     line: Arc<Line>,
     server: Server,
     has_begun: Cell<bool>,
+    late: u64,
 }
 
 impl Turn {
-    fn new(line: &Arc<Line>, server: Server) -> Self {
+    /// One that was counted.
+    fn new(line: &Arc<Line>, server: Server, state: &State) -> Self {
         Self {
             line: line.clone(),
             server,
             has_begun: false.into(),
+            late: state.late,
         }
+    }
+
+    /// Whether what waits is for this one.
+    fn goes_on(&self, state: &State) -> bool {
+        self.late == state.late && state.is_enough_beside(state.turns - 1)
     }
 
     fn has_begun(&self) {
@@ -246,7 +288,7 @@ impl Turn {
             self.has_begun();
             let store = Store::new(self.server.clone());
             loop {
-                let group = self.line.next();
+                let group = self.line.next(&self);
                 if group.is_empty() {
                     break;
                 }
@@ -259,13 +301,18 @@ impl Turn {
 impl Drop for Turn {
     fn drop(&mut self) {
         let mut state = self.line.0.guard();
-        if self.has_begun.get() && !state.waiting.is_empty() {
+        if self.late != state.late {
+            return;
+        }
+        if self.has_begun.get() && self.goes_on(&state) {
+            let next = Self::new(&self.line, self.server.clone(), &state);
             drop(state);
-            return Self::new(&self.line, self.server.clone()).hand_over();
+            return next.hand_over();
         }
         state.turns -= 1;
         if !self.has_begun.get() {
             // The server ends, and no thread takes over any more.
+            state.rows = 0;
             drop(mem::take(&mut state.waiting));
         }
     }
@@ -310,18 +357,24 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (came, comes) = mpsc::channel();
         let (say, said) = mpsc::channel::<&str>();
+        let said = Arc::new(Mutex::new(said));
         thread::spawn(move || {
             for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let mut request = vec![0; 1 << 16];
-                let length = stream.read(&mut request).unwrap();
-                if came.send(length).is_err() {
-                    return;
-                }
-                let Ok(status) = said.recv() else { return };
-                let answer =
-                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                stream.write_all(answer.as_bytes()).unwrap();
+                let (mut stream, came, said) = (stream.unwrap(), came.clone(), said.clone());
+                thread::spawn(move || {
+                    let mut request = vec![0; 1 << 16];
+                    let length = stream.read(&mut request).unwrap();
+                    if came.send(length).is_err() {
+                        return;
+                    }
+                    let Ok(status) = said.guard().recv() else {
+                        return;
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    stream.write_all(answer.as_bytes()).unwrap();
+                });
             }
         });
         let store = Store::at(&url);
@@ -334,9 +387,15 @@ mod tests {
     }
 
     fn insert(store: &Store) -> Sending {
+        insert_many(store, 1)
+    }
+
+    fn insert_many(store: &Store, rows: usize) -> Sending {
         store.begin();
-        let row = vec!["x".into()];
-        store.execute("INSERT INTO t(name) VALUES(?)", row).unwrap();
+        for _ in 0..rows {
+            let row = vec!["x".into()];
+            store.execute("INSERT INTO t(name) VALUES(?)", row).unwrap();
+        }
         store.flush_later().unwrap().pop().unwrap()
     }
 
@@ -361,16 +420,50 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn many_rows_do_not_wait_for_those_before() {
+        let (store, comes, say) = server();
+        let mut all = vec![insert(&store)];
+        comes.recv().unwrap();
+        let few = 500;
+        for turn in 2..=MAX_TURNS + 1 {
+            all.push(insert_many(&store, few));
+            let next = comes.recv_timeout(Duration::from_millis(100));
+            assert!(next.is_err(), "{few} rows wait");
+            for _ in 0..ROWS_FOR_NEXT / few {
+                all.push(insert_many(&store, few));
+            }
+            let next = comes.recv_timeout(Duration::from_secs(1));
+            assert_eq!(next.is_ok(), turn <= MAX_TURNS, "{turn}");
+        }
+        for _ in 0..=MAX_TURNS {
+            say.send("200 OK").unwrap();
+        }
+        for insert in all {
+            insert.stored().await.unwrap();
+        }
+        comes.recv().unwrap();
+        assert!(comes.try_recv().is_err());
+        let last = insert(&store);
+        comes.recv().unwrap();
+        say.send("200 OK").unwrap();
+        last.stored().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_group_that_hangs_holds_up_nobody() {
         let (store, comes, say) = server();
-        let _hanging = insert(&store);
+        let hanging = insert(&store);
         comes.recv().unwrap();
         let other = tokio::spawn(insert(&store).stored());
-        // The server takes one connection after the other, so both are answered now.
-        tokio::time::sleep(LATE + Duration::from_millis(200)).await;
+        comes.recv_timeout(2 * LATE).unwrap();
+        let next = insert(&store);
         say.send("200 OK").unwrap();
         say.send("200 OK").unwrap();
         other.await.unwrap().unwrap();
+        hanging.stored().await.unwrap();
+        comes.recv().unwrap();
+        say.send("200 OK").unwrap();
+        next.stored().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

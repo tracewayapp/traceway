@@ -28,7 +28,7 @@ public final class SharedWrites<W> {
     private static final int ROWS_FOR_NEXT = 5_000;
     /** A group waits for others for this part of the time that the one before it took to store, and not longer than the limit. */
     private static final int PAUSE_SHARE = 4;
-    private static final Duration LONGEST_PAUSE = Duration.ofMillis(5);
+    private static final Duration LONGEST_PAUSE = Duration.ofMillis(2);
 
     private final int turns;
     private final Consumer<List<W>> store;

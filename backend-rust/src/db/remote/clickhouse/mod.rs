@@ -5,6 +5,7 @@ mod exception;
 mod http;
 mod insert;
 mod native;
+mod packed;
 mod query;
 mod row;
 mod slots;
@@ -12,13 +13,13 @@ mod slots;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    io::{self, Read, Write},
+    io::{self, Read},
     sync::{Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
 
-use lz4_flex::frame::{FrameDecoder, FrameEncoder};
+use lz4_flex::frame::FrameDecoder;
 use rusqlite::{Result, types::Value};
 
 use super::{failure, setting};
@@ -27,13 +28,12 @@ use exception::{exception, unavailable};
 use http::{Body, Client, Request, Response};
 use insert::{Lines, Pending};
 use native::Types;
+use packed::Blocks;
 pub use query::Stream;
 use slots::{Slot, Slots};
 
 /// Longest answer read of a statement that has none to give, or failed.
 const MAX_MESSAGE: u64 = 1 << 20;
-/// An insert of a few rows is not worth compressing.
-const COMPRESSED_FROM: usize = 4 << 10;
 /// How long a statement may take that nobody set a limit for.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(300);
 /// The seconds a read may take on the server.
@@ -77,7 +77,7 @@ struct Server {
 #[derive(Default)]
 struct Rows<'a> {
     count: usize,
-    blocks: Vec<&'a [u8]>,
+    blocks: Vec<&'a Blocks>,
 }
 
 /// When a statement is sent again.
@@ -227,7 +227,7 @@ impl Server {
     fn send(
         &self,
         sql: &str,
-        rows: &[&[u8]],
+        rows: &[&Blocks],
         params: &[(String, String)],
         retry: Retry,
         timeout: Duration,
@@ -239,20 +239,15 @@ impl Server {
             body: &[sql.as_bytes()],
             timeout,
         };
-        let (mut settings, packed, packed_rows);
+        let (mut settings, body);
         if !rows.is_empty() {
             settings = vec![("query", sql)];
             if slots::async_insert() {
                 settings.extend(ASYNC_INSERT);
             }
             request.settings = &settings;
-            request.body = rows;
-            if rows.iter().map(|block| block.len()).sum::<usize>() > COMPRESSED_FROM {
-                packed = pack(rows)?;
-                packed_rows = [&*packed];
-                request.body = &packed_rows;
-                request.is_packed = true;
-            }
+            (body, request.is_packed) = packed::body(rows);
+            request.body = &body;
         }
         let response = send(&self.client, &request, retry).map_err(unavailable)?;
         let code = response.exception_code.clone();
@@ -263,15 +258,6 @@ impl Server {
         let message = message(response)?;
         Err(exception(code.as_deref(), status, &message))
     }
-}
-
-fn pack(blocks: &[&[u8]]) -> Result<Vec<u8>> {
-    let size: usize = blocks.iter().map(|block| block.len()).sum();
-    let mut packed = FrameEncoder::new(Vec::with_capacity(size / 4));
-    for block in blocks {
-        packed.write_all(block).map_err(failure)?;
-    }
-    packed.finish().map_err(failure)
 }
 
 /// An insert that found nobody listening is tried again: a restart or a failover is over in a moment.
@@ -370,7 +356,7 @@ fn http_url(server: &str, tls: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
+    use std::{io::Write, net::TcpListener};
 
     use super::*;
 

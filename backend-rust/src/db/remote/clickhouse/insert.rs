@@ -13,6 +13,7 @@ use rusqlite::{Result, types::ToSqlOutput};
 use super::{
     Answer, Retry, Rows, Store,
     native::{Block, Types},
+    packed::Blocks,
     row::{Insert, otlp_parts},
 };
 use crate::{
@@ -162,7 +163,7 @@ impl Batch {
         Ok(Encoded {
             sql: self.insert.sql(),
             count: self.block.count,
-            block: self.block.encode()?,
+            blocks: self.block.encode()?,
             partitions: self.partitions,
         })
     }
@@ -181,7 +182,7 @@ fn too_many_partitions() -> rusqlite::Error {
 pub struct Encoded {
     sql: String,
     count: usize,
-    block: Vec<u8>,
+    blocks: Blocks,
     partitions: BTreeSet<Vec<u8>>,
 }
 
@@ -377,7 +378,7 @@ impl Store {
         }
         let rows = Rows {
             count: inserts.iter().map(|insert| insert.count).sum(),
-            blocks: inserts.iter().map(|insert| &*insert.block).collect(),
+            blocks: inserts.iter().map(|insert| &insert.blocks).collect(),
         };
         let settings = self.insert_settings()?;
         let sent = self.request(&first.sql, rows, settings);

@@ -20,6 +20,7 @@ use serde::{
 use serde_json::Value as Json;
 use uuid::Uuid;
 
+use super::packed::{Blocks, Packer};
 use crate::db::{
     remote::failure,
     telemetry::{Field, Shared},
@@ -97,20 +98,24 @@ impl Block {
         Ok(())
     }
 
-    pub fn encode(&self) -> Result<Vec<u8>> {
+    pub fn encode(&self) -> Result<Blocks> {
         if self.is_broken {
             return Err(failure("a row did not fit its table"));
         }
-        let mut out = vec![];
-        write_length(&mut out, self.columns.len());
-        write_length(&mut out, self.count);
+        let mut out = Packer::default();
+        let mut head = vec![];
+        write_length(&mut head, self.columns.len());
+        write_length(&mut head, self.count);
         for (name, kind) in &self.columns {
-            write_text(&mut out, name.as_bytes());
-            write_text(&mut out, kind.name.as_bytes());
-            kind.column.write_prefix(&mut out);
+            write_text(&mut head, name.as_bytes());
+            write_text(&mut head, kind.name.as_bytes());
+            kind.column.write_prefix(&mut head);
+            out.add(&head);
+            head.clear();
             kind.column.write(&mut out);
         }
-        Ok(out)
+        out.add(&head);
+        Ok(out.finish())
     }
 }
 
@@ -254,16 +259,16 @@ impl Column {
         }
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut Packer) {
         match self {
-            Self::Plain(_, data) => out.extend(data),
+            Self::Plain(_, data) => out.add(data),
             Self::Dictionary(dictionary) => dictionary.write(out),
             Self::Nullable(nulls, _, data) => {
-                out.extend(nulls);
-                out.extend(data);
+                out.add(nulls);
+                out.add(data);
             }
             Self::Array(ends, items) => {
-                out.extend(ends.iter().flat_map(|end| end.to_le_bytes()));
+                write_ends(out, ends);
                 items.write(out);
             }
             Self::Map(maps) => maps.write(out),
@@ -373,10 +378,10 @@ impl Maps {
         write_text(&mut self.values, value.0.as_bytes());
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
-        out.extend(self.ends.iter().flat_map(|end| end.to_le_bytes()));
+    fn write(&self, out: &mut Packer) {
+        write_ends(out, &self.ends);
         self.keys.write(out);
-        out.extend(&self.values);
+        out.add(&self.values);
     }
 }
 
@@ -469,7 +474,7 @@ impl Dictionary {
         data
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut Packer) {
         if self.values.is_empty() {
             return;
         }
@@ -478,17 +483,20 @@ impl Dictionary {
             0x101..=0x1_0000 => (1, 2),
             _ => (2, 4),
         };
-        out.extend((Self::FLAGS | width).to_le_bytes());
-        out.extend((self.ranges.len() as u64).to_le_bytes());
-        out.extend(&self.texts);
-        out.extend((self.values.len() as u64).to_le_bytes());
+        out.add(&(Self::FLAGS | width).to_le_bytes());
+        out.add(&(self.ranges.len() as u64).to_le_bytes());
+        out.add(&self.texts);
+        out.add(&(self.values.len() as u64).to_le_bytes());
+        let mut places = Vec::with_capacity(size * self.values.len());
         match size {
-            1 => out.extend(self.values.iter().map(|place| *place as u8)),
+            1 => places.extend(self.values.iter().map(|place| *place as u8)),
             _ => {
-                let places = self.values.iter().map(|place| place.to_le_bytes());
-                places.for_each(|place| out.extend(&place[..size]));
+                for place in &self.values {
+                    places.extend_from_slice(&place.to_le_bytes()[..size]);
+                }
             }
         }
+        out.add(&places);
     }
 }
 
@@ -643,6 +651,14 @@ fn time(text: &[u8]) -> Result<DateTime<Utc>> {
 }
 
 /// Seven bits to a byte, the lowest first.
+fn write_ends(out: &mut Packer, ends: &[u64]) {
+    let mut bytes = Vec::with_capacity(8 * ends.len());
+    for end in ends {
+        bytes.extend_from_slice(&end.to_le_bytes());
+    }
+    out.add(&bytes);
+}
+
 fn write_length(out: &mut Vec<u8>, mut length: usize) {
     while length >= 0x80 {
         out.push(length as u8 | 0x80);
@@ -686,7 +702,7 @@ mod tests {
         for value in &values {
             block.add([field(value)]).unwrap();
         }
-        let block = block.encode().unwrap();
+        let block = block.encode().unwrap().unpacked();
         assert_eq!(block[..4], [1, count, 1, b'c']);
         let end = 5 + usize::from(block[4]);
         let sent = String::from_utf8(block[5..end].into()).unwrap();
@@ -752,8 +768,9 @@ mod tests {
         let many = (0..300).map(|i| Value::Text(i.to_string()));
         let mut dictionary = Dictionary::default();
         many.for_each(|value| dictionary.push(&super::text(field(&value))));
-        let mut out = vec![];
+        let mut out = Packer::default();
         dictionary.write(&mut out);
+        let out = out.finish().unpacked();
         assert_eq!(out[0], 1, "places above 255 need two bytes");
         assert_eq!(out[out.len() - 2..], 299_u16.to_le_bytes());
     }
@@ -872,7 +889,7 @@ mod tests {
         for value in values {
             block.add([value]).unwrap();
         }
-        block.encode().unwrap()
+        block.encode().unwrap().unpacked()
     }
 
     #[test]

@@ -227,6 +227,9 @@ impl Healthchecks {
     /// The healthy healthcheck requests of a batch and the spans under them, except in traces that
     /// failed, and how many requests that are.
     pub fn healthy<'a>(&self, batch: &'a TracesRequest<'a>) -> (HashSet<Key<'a>>, usize) {
+        if !self.has_any(batch) {
+            return Default::default();
+        }
         let mut failing = HashSet::new();
         let mut healthy = vec![];
         let mut retained = HashSet::new();
@@ -247,15 +250,11 @@ impl Healthchecks {
                 let Some(kind) = promoted(span, &index).filter(|_| !browser) else {
                     continue;
                 };
-                if kind == Promoted::Endpoint {
-                    let endpoint = Endpoint::of(span);
-                    if endpoint.status < 400 && native::is_healthcheck(&endpoint.name, &self.paths)
-                    {
-                        healthy.push(key(span));
-                        continue;
-                    }
+                if kind == Promoted::Endpoint && self.is_healthy(span) {
+                    healthy.push(key(span));
+                } else {
+                    retained.insert(key(span));
                 }
-                retained.insert(key(span));
             }
         }
         healthy.retain(|(trace, _)| !failing.contains(trace));
@@ -267,6 +266,18 @@ impl Healthchecks {
             }
         }
         (removed, count)
+    }
+
+    /// Most uploads have none, and need no look at which span is under which.
+    fn has_any(&self, batch: &TracesRequest) -> bool {
+        let groups = batch.resource_spans.iter().flat_map(|r| &r.scope_spans);
+        let mut spans = groups.flat_map(|group| &group.spans);
+        spans.any(|span| is_http(span) && self.is_healthy(span))
+    }
+
+    fn is_healthy(&self, request: &Span) -> bool {
+        let Endpoint { name, status } = Endpoint::of(request);
+        status < 400 && native::is_healthcheck(&name, &self.paths)
     }
 }
 
@@ -312,6 +323,57 @@ mod tests {
         assert_eq!(name(404, &[get, route]), "GET /users/:id");
         assert_eq!(name(404, &[get, path]), "UNMATCHED");
         assert_eq!(name(404, &[get, ("http.route", "/*")]), "UNMATCHED");
+    }
+
+    #[test]
+    fn a_healthy_healthcheck_is_left_out_with_the_spans_under_it() {
+        const TRACES: [&[u8]; 3] = [&[1; 16], &[2; 16], &[3; 16]];
+        let span = |trace: usize, id: &'static [u8], parent: &'static [u8], path, status| Span {
+            trace_id: TRACES[trace],
+            span_id: id,
+            parent_span_id: parent,
+            kind: if status == 0 { Internal } else { Server } as i32,
+            attributes: match status {
+                0 => vec![],
+                _ => vec![
+                    text("http.route", path),
+                    text("http.method", "GET"),
+                    attribute("http.response.status_code", Field::IntValue(status)),
+                ],
+            },
+            ..Default::default()
+        };
+        let left_out = |spans| {
+            let batch = TracesRequest {
+                resource_spans: vec![ResourceSpans {
+                    scope_spans: vec![ScopeSpans {
+                        spans,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+            };
+            let paths = vec!["/alive".to_owned()];
+            let (removed, count) = Healthchecks { paths }.healthy(&batch);
+            let removed = removed.iter().map(|(trace, id)| (trace[0], id[0]));
+            let mut removed: Vec<_> = removed.collect();
+            removed.sort_unstable();
+            (removed, count)
+        };
+        let users = |trace| span(trace, &[1; 8], &[], "/users", 200);
+        assert_eq!(
+            left_out(vec![users(0), span(0, &[2; 8], &[1; 8], "", 0)]).1,
+            0
+        );
+        let spans = vec![
+            users(0),
+            span(1, &[1; 8], &[], "/alive", 200),
+            span(1, &[2; 8], &[1; 8], "", 0),
+            span(1, &[3; 8], &[2; 8], "", 0),
+            span(2, &[1; 8], &[], "/alive", 500),
+            span(2, &[2; 8], &[1; 8], "", 0),
+        ];
+        assert_eq!(left_out(spans), (vec![(2, 1), (2, 2), (2, 3)], 1));
     }
 
     #[test]

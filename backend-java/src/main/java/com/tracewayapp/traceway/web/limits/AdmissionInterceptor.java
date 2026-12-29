@@ -40,7 +40,9 @@ public class AdmissionInterceptor extends AnswerListener {
         this.reportMaxBytes = config.server().maxReportBytes();
         int uploads = EnvNumber.positive("INGEST_MAX_CONCURRENT", 0);
         this.countsUploads = uploads > 0;
-        this.telemetry = new AdmissionGate("ingest", countsUploads ? uploads : Math.max(CPUS * slots.perCpu(), IngestSlots.LARGEST),
+        int perCpu = slots.orSet(EnvNumber.positive("INGEST_SLOTS_PER_CPU", 0));
+        this.telemetry = new AdmissionGate("ingest",
+                countsUploads ? uploads : Math.max(CPUS * perCpu, IngestSlots.LARGEST),
                 Duration.ofSeconds(EnvNumber.notNegative("INGEST_ADMISSION_WAIT_SECONDS", 5)),
                 "ingest saturated, retry later", 2, IngestCounters::ingestRejected);
         // A place costs 64 KB at most and only touches memory, so there are many and none is waited for.

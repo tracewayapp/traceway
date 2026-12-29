@@ -114,6 +114,6 @@ It reads the variables above, with the same defaults. Only these are its own:
 
 ```
 CLICKHOUSE_HTTP_URL=                  # pgch build. ClickHouse's HTTP interface, which the Rust backend uses instead of the native protocol. Unset = derived from CLICKHOUSE_SERVER and CLICKHOUSE_TLS: https://<host>:8443, or http://<host>:8123 with CLICKHOUSE_TLS=false. The scheme decides on TLS
-INGEST_SLOTS_PER_CPU=4                # overrides middleware.IngestSlotsPerCPU (or Extensions.ingest_slots_per_cpu); INGEST_MAX_CONCURRENT wins
+INGEST_SLOTS_PER_CPU=4                # overrides middleware.IngestSlotsPerCPU (or Extensions.ingest_slots_per_cpu); INGEST_MAX_CONCURRENT wins. The Java backend reads it too, with 16 as its default
 CH_ASYNC_INSERT_DEFAULT=false         # overrides chdb.AsyncInsertDefault (or Extensions.async_insert_default); CH_ASYNC_INSERT wins
 ```

@@ -134,7 +134,7 @@ Found by comparing answers with Go's, and left on purpose.
 
 **Uploads.** What is stored and answered is the same, but more uploads are processed and written at once.
 
-- Without `INGEST_MAX_CONCURRENT` there are 16 places per CPU. An upload takes one for every 128 KB, four at most, so there are up to 16 small ones or 4 large ones, where Go always takes 4. With the variable set, it counts uploads as in Go.
+- Without `INGEST_MAX_CONCURRENT` there are 16 places per CPU. An upload takes one for every 128 KB, four at most, so there are up to 16 small ones or 4 large ones, where Go always takes 4. `INGEST_SLOTS_PER_CPU` sets another number than 16. With `INGEST_MAX_CONCURRENT` set, it counts uploads as in Go.
 - DuckDB moves its log into the database file when it has 128 MB, not 16: every time it compresses the last rows of a table again. After a crash there is that much more to read at the start. `DUCKDB_CHECKPOINT_THRESHOLD` sets another size.
 - Uploads that wait for the same store are written together: in one transaction on SQLite and DuckDB, in one insert per table on ClickHouse. If the store refuses the rows of one, each is written again on its own, so only that one fails.
 

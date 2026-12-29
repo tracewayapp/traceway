@@ -11,4 +11,10 @@ class IngestSlotsTest {
     void aLargerUploadTakesMorePlaces(long bytes, int places) {
         assertEquals(places, IngestSlots.placesOf(bytes));
     }
+
+    @ParameterizedTest
+    @CsvSource({"0, 16", "1, 1", "1024, 1024", "1025, 16"})
+    void anOperatorMaySetTheNumberPerCpu(int set, int perCpu) {
+        assertEquals(perCpu, IngestSlots.DEFAULT.orSet(set));
+    }
 }

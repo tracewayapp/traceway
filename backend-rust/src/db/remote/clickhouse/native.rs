@@ -33,8 +33,6 @@ const NANOS: i64 = 1_000_000_000;
 const GROWTH: usize = 16;
 /// A list never gets more room than this at a time that it might not need.
 const MAX_ROOM: usize = 1 << 20;
-/// A block with room for more bytes is not kept.
-const MAX_KEPT: usize = 4 << 20;
 /// Of how many lists of names a column of maps remembers where they are.
 const MOST_NAMES: usize = 16;
 /// Go's zero time, which its driver stores as the epoch.
@@ -78,6 +76,7 @@ impl Types {
 }
 
 /// Rows for one insert, whose values go to their columns at once.
+#[derive(Default)]
 pub struct Block {
     columns: Vec<(String, Type)>,
     pub count: usize,
@@ -174,9 +173,9 @@ impl Block {
         Ok(())
     }
 
-    /// Makes it one without rows, whose columns have the room they got. Tells whether it is of use for
-    /// others: it is not when it is large, or was made for other rows than most.
-    pub fn clear(&mut self) -> bool {
+    /// Makes it one without rows, whose columns have the room they got. Tells how many bytes that is, or
+    /// nothing when it was made for other rows than most and is of no use for others.
+    pub fn clear(&mut self) -> Option<usize> {
         self.count = 0;
         self.room = 1;
         self.group = None;
@@ -187,14 +186,44 @@ impl Block {
             room += kind.column.room();
             is_usual &= !kind.is_changed;
         }
-        is_usual && room <= MAX_KEPT
+        is_usual.then_some(room)
     }
 
-    pub fn encode(&mut self) -> Result<Blocks> {
+    /// Ends it: what follows needs all of its rows.
+    pub fn close(&mut self) -> Result<()> {
         self.end_group();
         if self.is_broken {
             return Err(failure("a row did not fit its table"));
         }
+        Ok(())
+    }
+
+    /// How many bytes its rows take.
+    pub fn size(&self) -> usize {
+        let columns = self.columns.iter();
+        columns.map(|(_, kind)| kind.column.size()).sum()
+    }
+
+    /// Adds the rows of another block for the same insert, when it has columns of the same types. Both
+    /// are closed.
+    pub fn append(&mut self, other: &Self) -> bool {
+        if self.columns.is_empty() {
+            self.columns.clone_from(&other.columns);
+            self.count = other.count;
+            return true;
+        }
+        let mut pairs = self.columns.iter().zip(&other.columns);
+        if !pairs.all(|((_, kind), (_, same))| kind.name == same.name) {
+            return false;
+        }
+        for ((_, kind), (_, more)) in self.columns.iter_mut().zip(&other.columns) {
+            kind.column.append(&more.column);
+        }
+        self.count += other.count;
+        true
+    }
+
+    pub fn encode(&self) -> Blocks {
         let mut out = Packer::new();
         let mut head = vec![];
         write_length(&mut head, self.columns.len());
@@ -208,7 +237,7 @@ impl Block {
             kind.column.write(&mut out);
         }
         out.add(&head);
-        Ok(out.finish())
+        out.finish()
     }
 }
 
@@ -345,6 +374,28 @@ impl Column {
         Ok(())
     }
 
+    /// Adds the values of another column of the same type.
+    fn append(&mut self, other: &Self) {
+        match (self, other) {
+            (Self::Plain(_, data), Self::Plain(_, more)) => data.extend_from_slice(more),
+            (Self::Dictionary(dictionary), Self::Dictionary(more)) => dictionary.append(more),
+            (Self::Nullable(nulls, _, data), Self::Nullable(more_nulls, _, more)) => {
+                nulls.extend_from_slice(more_nulls);
+                data.extend_from_slice(more);
+            }
+            (Self::Array(ends, items), Self::Array(more_ends, more)) => {
+                append_ends(ends, more_ends);
+                items.append(more);
+            }
+            (Self::Map(maps), Self::Map(more)) => maps.append(more),
+            (Self::Tuple(columns), Self::Tuple(more)) => {
+                let pairs = columns.iter_mut().zip(more);
+                pairs.for_each(|(column, more)| column.append(more));
+            }
+            _ => unreachable!("columns of one type are alike"),
+        }
+    }
+
     /// Drops the values, but not the room for them.
     fn clear(&mut self) {
         match self {
@@ -360,6 +411,17 @@ impl Column {
             }
             Self::Map(maps) => maps.clear(),
             Self::Tuple(columns) => columns.iter_mut().for_each(Self::clear),
+        }
+    }
+
+    fn size(&self) -> usize {
+        match self {
+            Self::Plain(_, data) => data.len(),
+            Self::Dictionary(dictionary) => dictionary.size(),
+            Self::Nullable(nulls, _, data) => nulls.len() + data.len(),
+            Self::Array(ends, items) => 8 * ends.len() + items.size(),
+            Self::Map(maps) => 8 * maps.ends.len() + maps.keys.size() + maps.values.len(),
+            Self::Tuple(columns) => columns.iter().map(Self::size).sum(),
         }
     }
 
@@ -486,6 +548,12 @@ fn add_end(ends: &mut Vec<u64>, items: usize) {
     ends.push(ends.last().unwrap_or(&0) + items as u64);
 }
 
+/// Adds the ends in another list, whose items are behind those of the first.
+fn append_ends(ends: &mut Vec<u64>, more: &[u64]) {
+    let items = *ends.last().unwrap_or(&0);
+    ends.extend(more.iter().map(|end| items + end));
+}
+
 /// Maps from text to text. A JSON that is the same as the one before is not read again.
 #[derive(Clone, Default)]
 struct Maps {
@@ -508,6 +576,13 @@ impl Maps {
         self.names.clear();
         self.json = None;
         self.last = Start::default();
+    }
+
+    fn append(&mut self, other: &Self) {
+        append_ends(&mut self.ends, &other.ends);
+        self.keys.append(&other.keys);
+        self.values.extend_from_slice(&other.values);
+        self.json = None;
     }
 
     /// The number of keys, and that of the bytes of the values.
@@ -650,6 +725,10 @@ impl Dictionary {
         self.values.clear();
     }
 
+    fn size(&self) -> usize {
+        self.texts.len() + 4 * self.values.len()
+    }
+
     fn room(&self) -> usize {
         self.texts.capacity() + 16 * self.ranges.capacity() + 4 * self.values.capacity()
     }
@@ -657,6 +736,13 @@ impl Dictionary {
     fn push(&mut self, text: &[u8]) {
         let last = self.values.last().copied();
         self.push_likely(text, last);
+    }
+
+    fn append(&mut self, other: &Self) {
+        let texts = other.ranges.iter().map(|range| &other.texts[range.clone()]);
+        let places: Vec<_> = texts.map(|text| self.place(text)).collect();
+        let values = other.values.iter().map(|place| places[*place as usize]);
+        self.values.extend(values);
     }
 
     /// Adds a text that is probably the one at a known place.
@@ -941,6 +1027,12 @@ mod tests {
         ValueRef::from(value).into()
     }
 
+    /// What the server gets.
+    fn sent(block: &mut Block) -> Vec<u8> {
+        block.close().unwrap();
+        block.encode().unpacked()
+    }
+
     /// The bytes of a column after its name and type, and the type it was sent as.
     fn column(kind: &str, values: Vec<Value>) -> (String, Vec<u8>) {
         let types = Types::new([("c", kind)].into_iter());
@@ -949,7 +1041,7 @@ mod tests {
         for value in &values {
             block.add(None, [&field(value)]).unwrap();
         }
-        let block = block.encode().unwrap().unpacked();
+        let block = sent(&mut block);
         assert_eq!(block[..4], [1, count, 1, b'c']);
         let end = 5 + usize::from(block[4]);
         let sent = String::from_utf8(block[5..end].into()).unwrap();
@@ -1016,10 +1108,61 @@ mod tests {
                 }
             }
             assert_eq!(whole.count, 46);
-            let written = [&mut whole, &mut apart].map(|b| b.encode().unwrap().unpacked());
+            let written = [&mut whole, &mut apart].map(sent);
             assert!(written[0] == written[1]);
-            assert!(whole.clear() && apart.clear());
+            assert!(whole.clear().is_some() && apart.clear().is_some());
         }
+    }
+
+    #[test]
+    fn blocks_that_are_joined_are_one_with_all_rows() {
+        let types = [
+            ("a", "LowCardinality(String)"),
+            ("b", "String"),
+            ("c", "Map(LowCardinality(String), String)"),
+            ("d", "Nullable(Int64)"),
+            ("e", "Array(Tuple(Int32, Array(String)))"),
+        ];
+        let names = types.map(|(name, _)| name.to_owned());
+        let types = Types::new(types.into_iter());
+        let mut whole = types.block(&names).unwrap();
+        let mut joined = Block::default();
+        for upload in [3, 1, 0, 300, 2] {
+            let mut own = types.block(&names).unwrap();
+            for row in 0..upload {
+                let (name, number) = (format!("{}", row % 7), Field::Integer(row));
+                let map = Map::new(vec![("x", name.as_str().into()), (&name, "2".into())]);
+                let list = format!(r#"[[{row},["a","{name}"]],[1,[]]]"#);
+                let row = [
+                    Field::Text(&name),
+                    Field::Text(&name),
+                    Field::Map(&map),
+                    if row == 1 { Field::Null } else { number },
+                    Field::Text(if row == 2 { "[]" } else { &list }),
+                ];
+                own.add(None, &row).unwrap();
+                whole.add(None, &row).unwrap();
+            }
+            own.close().unwrap();
+            assert!(joined.append(&own));
+        }
+        assert_eq!(joined.count, 306);
+        assert_eq!(joined.size(), whole.size());
+        assert!(sent(&mut joined) == sent(&mut whole));
+    }
+
+    #[test]
+    fn blocks_with_other_types_are_not_joined() {
+        let types = Types::new([("a", "String")].into_iter());
+        let block = |value: Field| {
+            let mut block = types.block(&["a".into()]).unwrap();
+            block.add(None, [&value]).unwrap();
+            block
+        };
+        let (mut usual, mut other) = (block(Field::Text("a")), block(Field::Null));
+        assert!(!usual.append(&other));
+        assert_eq!(usual.count, 1);
+        assert!(usual.clear().is_some() && other.clear().is_none());
     }
 
     #[test]
@@ -1049,7 +1192,7 @@ mod tests {
                 block.add(None, [&value]).unwrap();
             }
             assert_eq!(block.count, texts.len());
-            let block = block.encode().unwrap().unpacked();
+            let block = sent(&mut block);
             assert!(block.ends_with(&expected), "{kind}");
         }
     }
@@ -1208,7 +1351,7 @@ mod tests {
             let refused = block.add(None, [&Field::Text(value)]).unwrap_err();
             assert!(refused.to_string().contains(name), "{name}");
             block.add(None, [&Field::Text(valid)]).unwrap();
-            assert!(block.encode().is_err(), "{name}: other rows are not sent");
+            assert!(block.close().is_err(), "{name}: other rows are not sent");
         }
     }
 
@@ -1218,7 +1361,7 @@ mod tests {
         for value in values {
             block.add(None, [&value]).unwrap();
         }
-        block.encode().unwrap().unpacked()
+        sent(&mut block)
     }
 
     #[test]

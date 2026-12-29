@@ -1,5 +1,5 @@
-//! Rows on their way to the server: an LZ4 frame, whose blocks can be unpacked on their own. So every
-//! upload packs its rows itself, and what is sent together is one behind the other.
+//! Rows on their way to the server: an LZ4 frame, whose blocks can be unpacked on their own. So what is
+//! packed apart can be sent together, one behind the other.
 
 use std::{mem, ops::Range, sync::Mutex};
 

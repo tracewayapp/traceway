@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    slice,
+    mem, slice,
     sync::{Arc, Mutex},
 };
 
@@ -38,8 +38,14 @@ const LARGE: usize = 1000;
 /// ClickHouse builds the skip indexes of a part when it writes it, and again whenever it merges it with
 /// others. That of an insert is small and soon merged, so its own indexes are left out.
 const INDEX_ON_INSERT: &str = "materialize_skip_indexes_on_insert";
-/// How many blocks each destination keeps, about as many as can be filled at the same time.
-const MAX_FREE: usize = 16;
+/// Rows with so many bytes are packed by the upload that has them, few as they may be: that is how they
+/// take the least memory while they wait, and to the server so much is worth a block.
+const LARGE_BLOCK: usize = 256 << 10;
+/// How many bytes of room the blocks that a destination keeps may have. As long as the server stores an
+/// insert, hundreds of blocks wait for the next one.
+const MAX_FREE: usize = 32 << 20;
+/// The same for the block that they are joined in.
+const MAX_JOINED: usize = 16 << 20;
 const NANOS_PER_DAY: i64 = 86_400_000_000_000;
 const DAY: usize = "2026-03-04".len();
 const MONTH: usize = "2026-03".len();
@@ -60,7 +66,31 @@ pub struct Destination {
     partition: Option<PartitionKey>,
     line: Arc<Line>,
     /// The blocks of inserts before, whose columns have room for the next.
-    free: Mutex<Vec<Block>>,
+    free: Mutex<Free>,
+    /// The block that the last uploads were joined in.
+    joined: Mutex<Option<Block>>,
+}
+
+#[derive(Default)]
+struct Free {
+    /// Each with its room.
+    blocks: Vec<(Block, usize)>,
+    room: usize,
+}
+
+impl Free {
+    fn take(&mut self) -> Option<Block> {
+        let (block, room) = self.blocks.pop()?;
+        self.room -= room;
+        Some(block)
+    }
+
+    fn keep(&mut self, block: Block, room: usize) {
+        if self.room + room <= MAX_FREE {
+            self.room += room;
+            self.blocks.push((block, room));
+        }
+    }
 }
 
 /// The destinations written to so far, by their statements.
@@ -180,26 +210,21 @@ impl Batch {
         Ok(())
     }
 
-    fn encode(self) -> Result<Encoded> {
-        let Self {
-            to,
-            mut block,
-            partitions,
-            ..
-        } = self;
-        let encoded = Encoded {
-            count: block.count,
-            blocks: block.encode()?,
-            partitions,
-            to,
+    /// Ends it. Much is packed here and now, a little when it is known what it is sent with.
+    fn close(mut self) -> Result<Closed> {
+        self.block.close()?;
+        let mut closed = Closed {
+            count: self.block.count,
+            block: self.block,
+            packed: None,
+            partitions: self.partitions,
+            to: self.to,
         };
-        if block.clear() {
-            let mut free = encoded.to.free.guard();
-            if free.len() < MAX_FREE {
-                free.push(block);
-            }
+        if closed.count >= LARGE || closed.block.size() >= LARGE_BLOCK {
+            closed.packed = Some(closed.block.encode());
+            closed.give_back();
         }
-        Ok(encoded)
+        Ok(closed)
     }
 }
 
@@ -213,11 +238,50 @@ fn too_many_partitions() -> rusqlite::Error {
 }
 
 /// Rows, ready to be sent.
-pub struct Encoded {
+pub struct Closed {
     to: Arc<Destination>,
     pub count: usize,
-    blocks: Blocks,
+    /// Without columns once they are packed.
+    block: Block,
+    packed: Option<Blocks>,
     partitions: BTreeSet<Vec<u8>>,
+}
+
+impl Closed {
+    /// Leaves the room of its block to others.
+    fn give_back(&mut self) {
+        let mut block = mem::take(&mut self.block);
+        if let Some(room) = block.clear() {
+            self.to.free.guard().keep(block, room);
+        }
+    }
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        if self.packed.is_none() {
+            self.give_back();
+        }
+    }
+}
+
+/// Packs the rows of inserts with the same statement that are not yet. They become one block, because the
+/// server goes through every column of each.
+fn join(inserts: &[Closed]) -> Vec<Blocks> {
+    let open: Vec<_> = inserts.iter().filter(|i| i.packed.is_none()).collect();
+    let [first, _, ..] = open[..] else {
+        return open.iter().map(|insert| insert.block.encode()).collect();
+    };
+    let kept = first.to.joined.guard().take();
+    let mut joined = kept.unwrap_or_default();
+    // One with a null where others have none has other types.
+    let apart = open.iter().filter(|insert| !joined.append(&insert.block));
+    let mut blocks: Vec<_> = apart.map(|insert| insert.block.encode()).collect();
+    blocks.push(joined.encode());
+    if joined.clear().is_some_and(|room| room <= MAX_JOINED) {
+        *first.to.joined.guard() = Some(joined);
+    }
+    blocks
 }
 
 impl Store {
@@ -248,7 +312,7 @@ impl Store {
             return batches.next_back().map_or(Ok(()), |b| b.add(common, own));
         }
         batch.add(common, own)?;
-        self.insert(batch.encode()?)
+        self.insert(batch.close()?)
     }
 
     fn batch(&self, sql: &str) -> Result<Batch> {
@@ -264,12 +328,13 @@ impl Store {
                     insert,
                     line: Arc::default(),
                     free: Mutex::default(),
+                    joined: Mutex::default(),
                 });
                 let mut destinations = self.server.destinations.guard();
                 destinations.entry(sql.into()).or_insert(to).clone()
             }
         };
-        let free = to.free.guard().pop();
+        let free = to.free.guard().take();
         let block = match free {
             Some(block) => block,
             None => self.types(&to.insert.table)?.block(&to.insert.columns)?,
@@ -298,12 +363,12 @@ impl Store {
         drop(pending);
         batches
             .into_iter()
-            .try_for_each(|batch| self.insert(batch.encode()?))
+            .try_for_each(|batch| self.insert(batch.close()?))
     }
 
     /// Writes what was held back, or nothing when a row does not fit its table.
     pub fn flush(&self) -> Result<()> {
-        let mut inserts = self.encoded()?;
+        let mut inserts = self.closed()?;
         if Handle::try_current().is_err() {
             return inserts.into_iter().try_for_each(|i| self.insert(i));
         }
@@ -321,7 +386,7 @@ impl Store {
 
     /// The same without waiting for the server. Only what is large is sent at once, when it is all there is.
     pub fn flush_later(&self) -> Result<Vec<Sending>> {
-        let inserts = self.encoded()?;
+        let inserts = self.closed()?;
         if let [insert] = &inserts[..]
             && insert.count >= LARGE
         {
@@ -336,12 +401,12 @@ impl Store {
         self.pending.borrow().batches.len()
     }
 
-    fn encoded(&self) -> Result<Vec<Encoded>> {
+    fn closed(&self) -> Result<Vec<Closed>> {
         let batches = self.pending.take().batches.into_iter();
-        batches.map(Batch::encode).collect()
+        batches.map(Batch::close).collect()
     }
 
-    fn insert(&self, insert: Encoded) -> Result<()> {
+    fn insert(&self, insert: Closed) -> Result<()> {
         if insert.count >= LARGE {
             upcoming::arrived();
             return self.send(slice::from_ref(&insert));
@@ -349,7 +414,7 @@ impl Store {
         insert.to.line.clone().send(insert, self)
     }
 
-    fn insert_later(&self, insert: Encoded) -> Sending {
+    fn insert_later(&self, insert: Closed) -> Sending {
         if insert.count >= LARGE {
             let store = self.writer();
             return Sending::alone(move || store.send(slice::from_ref(&insert)));
@@ -358,7 +423,7 @@ impl Store {
     }
 
     /// Sends inserts with the same statement as one.
-    pub fn send(&self, inserts: &[Encoded]) -> Result<()> {
+    pub fn send(&self, inserts: &[Closed]) -> Result<()> {
         let Some(first) = inserts.first() else {
             return Ok(());
         };
@@ -366,9 +431,11 @@ impl Store {
         if partitions.len() > MAX_PARTITIONS {
             return Err(too_many_partitions());
         }
+        let joined = join(inserts);
+        let packed = inserts.iter().filter_map(|insert| insert.packed.as_ref());
         let rows = Rows {
             count: inserts.iter().map(|insert| insert.count).sum(),
-            blocks: inserts.iter().map(|insert| &insert.blocks).collect(),
+            blocks: packed.chain(&joined).collect(),
         };
         let settings = self.insert_settings()?;
         let sent = self.request(&first.to.sql, rows, settings);

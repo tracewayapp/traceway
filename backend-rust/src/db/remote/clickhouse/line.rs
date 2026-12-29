@@ -19,7 +19,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{Server, Store, insert::Encoded};
+use super::{Server, Store, insert::Closed};
 use crate::{
     db::{
         remote::{Failure, failure},
@@ -57,7 +57,7 @@ struct State {
 
 struct Waiting {
     number: u64,
-    insert: Encoded,
+    insert: Closed,
     done: Sender<Result<()>>,
 }
 
@@ -117,7 +117,7 @@ impl Sending {
 
 impl Line {
     /// Sends an insert, by this thread if nothing else is sent. It returns when that is stored.
-    pub fn send(self: &Arc<Self>, insert: Encoded, store: &Store) -> Result<()> {
+    pub fn send(self: &Arc<Self>, insert: Closed, store: &Store) -> Result<()> {
         if Handle::try_current().is_err() {
             upcoming::arrived();
             return store.send(slice::from_ref(&insert));
@@ -134,7 +134,7 @@ impl Line {
     }
 
     /// Has an insert sent, by another thread if nothing else is.
-    pub fn send_later(self: &Arc<Self>, insert: Encoded, store: &Store) -> Sending {
+    pub fn send_later(self: &Arc<Self>, insert: Closed, store: &Store) -> Sending {
         let insert = match self.enter(insert, &store.server) {
             Ok(sending) => return sending,
             Err(insert) => insert,
@@ -148,11 +148,11 @@ impl Line {
     }
 
     /// Adds an insert to the line, unless nothing is being sent: then it has the turn.
-    fn enter(self: &Arc<Self>, insert: Encoded, server: &Server) -> Result<Sending, Encoded> {
+    fn enter(self: &Arc<Self>, insert: Closed, server: &Server) -> Result<Sending, Box<Closed>> {
         let mut state = self.0.guard();
         if state.turns == 0 {
             state.turns = 1;
-            return Err(insert);
+            return Err(insert.into());
         }
         state.count += 1;
         let number = state.count;

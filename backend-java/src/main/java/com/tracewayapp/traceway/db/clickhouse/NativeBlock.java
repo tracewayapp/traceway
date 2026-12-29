@@ -99,7 +99,7 @@ public final class NativeBlock {
         return columns.stream().mapToLong(Column::size).sum() > KEPT_BYTES;
     }
 
-    public byte[] toByteArray(int rows) {
+    public InsertBlock toInsertBlock(int rows) {
         if (refusal != null) {
             throw refusal;
         }
@@ -110,13 +110,16 @@ public final class NativeBlock {
         NativeOutput out = new NativeOutput(Math.toIntExact(size));
         out.length(columns.size());
         out.length(rows);
+        int[] starts = new int[columns.size()];
+        int[] ends = new int[columns.size()];
         for (int i = 0; i < columns.size(); i++) {
             String name = insert.columns().get(i);
-            out.text(name.getBytes(StandardCharsets.UTF_8));
-            out.text(types.get(name).name().getBytes(StandardCharsets.UTF_8));
+            out.heading(name, types.get(name));
+            starts[i] = out.size();
             columns.get(i).writeTo(out);
+            ends[i] = out.size();
         }
-        return out.toByteArray();
+        return new InsertBlock(out.toByteArray(), rows, starts, ends);
     }
 
     private abstract static class Column {

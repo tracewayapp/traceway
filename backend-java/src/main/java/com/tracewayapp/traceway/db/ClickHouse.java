@@ -6,6 +6,8 @@ import com.github.luben.zstd.ZstdInputStreamNoFinalizer;
 import com.tracewayapp.traceway.config.DatabaseSettings;
 import com.tracewayapp.traceway.config.Env;
 import com.tracewayapp.traceway.config.Log;
+import com.tracewayapp.traceway.db.clickhouse.ColumnType;
+import com.tracewayapp.traceway.db.clickhouse.InsertBlock;
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.db.clickhouse.Literals;
 import com.tracewayapp.traceway.db.clickhouse.NativeBlock;
@@ -71,6 +73,8 @@ public final class ClickHouse {
     private static final String ENCODING = Lz4.isAvailable() ? "lz4" : "zstd";
     /** Compressors that are kept, each with about a megabyte of memory. */
     private static final int MAX_COMPRESSORS = 4;
+    /** Buffers for the rows of several uploads that are kept, each with up to 8 MB of memory. */
+    private static final int MAX_JOINERS = 4;
     /** How much is read of the answer to a statement without a result. */
     private static final int MAX_ANSWER = 1 << 20;
     private static final Pattern EXCEPTION = Pattern.compile("Code: (\\d{1,9})\\. DB::Exception");
@@ -105,6 +109,7 @@ public final class ClickHouse {
     /** The head of a read by the seconds it may take. */
     private final AtomicReferenceArray<byte[]> readHeads = new AtomicReferenceArray<>(MAX_EXECUTION_SECONDS + 1);
     private final BlockingQueue<ZstdCompressCtx> compressors = new ArrayBlockingQueue<>(MAX_COMPRESSORS);
+    private final BlockingQueue<InsertBlock.Joiner> joiners = new ArrayBlockingQueue<>(MAX_JOINERS);
 
     /** A failed statement. {@link #transient_()} marks errors ingest should answer with 503 + Retry-After. */
     public static final class ClickHouseException extends IOException {
@@ -190,7 +195,7 @@ public final class ClickHouse {
     }
 
     /** The rows as {@link #insert(InsertStatement, List, Duration)} takes them. {@code values} returns a row's values in column order. */
-    public <T> byte[] encode(InsertStatement insert, List<T> rows, Function<T, Object[]> values) throws IOException {
+    public <T> InsertBlock encode(InsertStatement insert, List<T> rows, Function<T, Object[]> values) throws IOException {
         return insert.encode(tables.of(insert.table()), rows, values);
     }
 
@@ -204,12 +209,33 @@ public final class ClickHouse {
      *
      * @param limit how long it may take, null for as long as any statement
      */
-    public void insert(InsertStatement insert, List<byte[]> blocks, Duration limit) throws IOException {
+    public void insert(InsertStatement insert, List<InsertBlock> blocks, Duration limit) throws IOException {
         Map<String, String> settings = insertSettings();
+        Body rows = body(insert, blocks);
         traced(insert.text(), () -> {
-            run(new Statement(insert.text() + " FORMAT Native", blocks, settings, limit));
+            run(new Statement(insert.text() + " FORMAT Native", rows, settings, limit));
             return null;
         });
+    }
+
+    private Body body(InsertStatement insert, List<InsertBlock> blocks) throws IOException {
+        Map<String, ColumnType> types = tables.of(insert.table());
+        if (blocks.size() == 1 || !InsertBlock.canJoin(insert, types)) {
+            return body(blocks.stream().map(block -> ByteBuffer.wrap(block.bytes())).toList());
+        }
+        InsertBlock.Joiner idle = joiners.poll();
+        InsertBlock.Joiner joiner = idle == null ? new InsertBlock.Joiner() : idle;
+        Body body = body(List.of(joiner.join(insert, types, blocks)));
+        if (!joiner.isLarge()) {
+            joiners.offer(joiner);
+        }
+        return body;
+    }
+
+    /** The content of a request; nothing of the blocks is needed any more. */
+    private Body body(List<ByteBuffer> blocks) {
+        boolean isCompressed = size(blocks) > COMPRESSED_FROM;
+        return new Body(isCompressed ? compress(blocks) : ByteBuffer.wrap(join(blocks)), isCompressed);
     }
 
     /** An older server refuses a setting that it does not have. */
@@ -227,7 +253,7 @@ public final class ClickHouse {
         return known;
     }
 
-    private ByteBuffer compress(List<byte[]> blocks) {
+    private ByteBuffer compress(List<ByteBuffer> blocks) {
         return Lz4.isAvailable() ? Lz4.frame(blocks) : ByteBuffer.wrap(zstd(join(blocks)));
     }
 
@@ -244,21 +270,14 @@ public final class ClickHouse {
         }
     }
 
-    private static byte[] join(List<byte[]> blocks) {
-        if (blocks.size() == 1) {
-            return blocks.getFirst();
-        }
+    private static byte[] join(List<ByteBuffer> blocks) {
         ByteBuffer joined = ByteBuffer.allocate(Math.toIntExact(size(blocks)));
         blocks.forEach(joined::put);
         return joined.array();
     }
 
-    private static long size(List<byte[]> blocks) {
-        long size = 0;
-        for (byte[] block : blocks) {
-            size += block.length;
-        }
-        return size;
+    private static long size(List<ByteBuffer> blocks) {
+        return blocks.stream().mapToLong(ByteBuffer::remaining).sum();
     }
 
     /**
@@ -324,8 +343,11 @@ public final class ClickHouse {
         }
     }
 
-    /** @param data the rows of an insert in one or several blocks, else null */
-    private record Statement(String sql, List<byte[]> data, Map<String, String> settings, Duration limit) {}
+    /** The first bytes of an array, up to its limit. */
+    private record Body(ByteBuffer bytes, boolean isCompressed) {}
+
+    /** @param rows of an insert, else null */
+    private record Statement(String sql, Body rows, Map<String, String> settings, Duration limit) {}
 
     /** A read can be sent again when its connection turns out to be one the server had closed. */
     private InputStream select(Statement statement) throws IOException {
@@ -380,26 +402,26 @@ public final class ClickHouse {
     }
 
     /** The first lines of a request, up to the number of bytes in its body. */
-    private byte[] head(Statement statement, Duration limit, boolean isCompressed) {
+    private byte[] head(Statement statement, Duration limit) {
         long seconds = Math.clamp(limit.plusMillis(999).toSeconds(), 1, MAX_EXECUTION_SECONDS);
-        if (statement.data() != null) {
-            return statement.limit() != null ? newHead(statement, seconds, isCompressed)
-                    : (isCompressed ? compressedInsertHeads : insertHeads).computeIfAbsent(statement.sql(),
-                            _ -> newHead(statement, seconds, isCompressed));
+        if (statement.rows() != null) {
+            return statement.limit() != null ? newHead(statement, seconds)
+                    : (statement.rows().isCompressed() ? compressedInsertHeads : insertHeads).computeIfAbsent(statement.sql(),
+                            _ -> newHead(statement, seconds));
         }
         if (statement.settings() != READ_SETTINGS) {
-            return newHead(statement, seconds, false);
+            return newHead(statement, seconds);
         }
         byte[] known = readHeads.get((int) seconds);
         if (known == null) {
-            known = newHead(statement, seconds, false);
+            known = newHead(statement, seconds);
             readHeads.set((int) seconds, known);
         }
         return known;
     }
 
     /** The server answers once the whole result is there, so an error is a status and never the end of a result. */
-    private byte[] newHead(Statement statement, long seconds, boolean isCompressed) {
+    private byte[] newHead(Statement statement, long seconds) {
         Map<String, String> query = new LinkedHashMap<>();
         if (!database.isEmpty()) {
             query.put("database", database);
@@ -411,16 +433,16 @@ public final class ClickHouse {
         query.put("enable_http_compression", "1");
         // For every encoding, whatever its name says: the server's default makes LZ4 slower than zstd.
         query.put("http_zlib_compression_level", "1");
-        if (statement.data() != null || statement.settings().containsKey("readonly")) {
+        if (statement.rows() != null || statement.settings().containsKey("readonly")) {
             query.put("max_execution_time", Long.toString(seconds));
         }
         query.putAll(statement.settings());
-        if (statement.data() != null) {
+        if (statement.rows() != null) {
             query.put("query", statement.sql());
         }
         String settings = query.entrySet().stream()
                 .map(setting -> encoded(setting.getKey()) + "=" + encoded(setting.getValue())).collect(Collectors.joining("&"));
-        String encoding = isCompressed ? "Content-Encoding: " + ENCODING + "\r\n" : "";
+        String encoding = statement.rows() != null && statement.rows().isCompressed() ? "Content-Encoding: " + ENCODING + "\r\n" : "";
         return ("POST " + path + settings + headers + encoding + "Content-Length: ").getBytes(StandardCharsets.ISO_8859_1);
     }
 
@@ -431,10 +453,9 @@ public final class ClickHouse {
     private ServerAnswer exchange(Statement statement, boolean isRepeatable) throws ClickHouseException {
         Duration limit = statement.limit() == null ? REQUEST_TIMEOUT : statement.limit();
         long deadline = System.nanoTime() + limit.toNanos();
-        boolean isCompressed = statement.data() != null && size(statement.data()) > COMPRESSED_FROM;
-        ByteBuffer body = isCompressed ? compress(statement.data()) : ByteBuffer.wrap(
-                statement.data() == null ? statement.sql().getBytes(StandardCharsets.UTF_8) : join(statement.data()));
-        byte[] head = head(statement, limit, isCompressed);
+        ByteBuffer body = statement.rows() == null ? ByteBuffer.wrap(statement.sql().getBytes(StandardCharsets.UTF_8))
+                : statement.rows().bytes();
+        byte[] head = head(statement, limit);
         try {
             if (!requests.tryAcquire(CONNECT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
                 throw ClickHouseException.unavailable("acquire conn timeout");

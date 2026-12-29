@@ -1,6 +1,6 @@
 package com.tracewayapp.traceway.repositories.telemetry.clickhouse;
 
-import com.tracewayapp.traceway.db.clickhouse.NativeBlock;
+import com.tracewayapp.traceway.db.clickhouse.InsertBlock;
 import org.jspecify.annotations.Nullable;
 
 /** Rows of one upload in the columns of a block. */
@@ -48,18 +48,17 @@ abstract class NativeRows<C extends BlockPool.Columns> {
 
     public final void insert() {
         if (count > 0) {
-            byte[] block = toByteArray();
+            InsertBlock block = toInsertBlock();
             // The write may wait for others, and the next upload can use the columns meanwhile.
             close();
-            pool.insert(block, count);
+            pool.insert(block);
         }
     }
 
-    final byte[] toByteArray() {
+    final InsertBlock toInsertBlock() {
         endGroup();
         writeCommon(count);
-        NativeBlock block = columns.block();
-        return block.toByteArray(count);
+        return columns.block().toInsertBlock(count);
     }
 
     public final void close() {

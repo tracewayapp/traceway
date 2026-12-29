@@ -1,7 +1,6 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
 import com.tracewayapp.traceway.util.Strings;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -52,7 +51,7 @@ public record InsertStatement(String table, List<String> columns, Partition part
      *
      * @param values returns a row's values in column order
      */
-    public <T> byte[] encode(Map<String, ColumnType> types, List<T> rows, Function<T, Object[]> values) {
+    public <T> InsertBlock encode(Map<String, ColumnType> types, List<T> rows, Function<T, Object[]> values) {
         Partition.Guard guard = partition == null ? null : partition.new Guard();
         int timeColumn = partition == null ? -1 : columns.indexOf(partition.column());
         Object[][] cells = new Object[columns.size()][rows.size()];
@@ -68,15 +67,17 @@ public record InsertStatement(String table, List<String> columns, Partition part
         NativeOutput out = new NativeOutput();
         out.length(cells.length);
         out.length(rows.size());
+        int[] starts = new int[cells.length];
+        int[] ends = new int[cells.length];
         for (int column = 0; column < cells.length; column++) {
-            String name = columns.get(column);
-            ColumnType type = type(types, name);
-            out.text(name.getBytes(StandardCharsets.UTF_8));
-            out.text(type.name().getBytes(StandardCharsets.UTF_8));
+            ColumnType type = type(types, columns.get(column));
+            out.heading(columns.get(column), type);
+            starts[column] = out.size();
             type.writePrefix(out);
             type.write(out, cells[column]);
+            ends[column] = out.size();
         }
-        return out.toByteArray();
+        return new InsertBlock(out.toByteArray(), rows.size(), starts, ends);
     }
 
     private ColumnType type(Map<String, ColumnType> types, String column) {

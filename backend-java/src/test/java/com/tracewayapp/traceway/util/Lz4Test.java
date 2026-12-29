@@ -90,7 +90,7 @@ class Lz4Test {
                 List.of(noise((1 << 20) + 1)), List.of(text(100), noise(70_000), text((1 << 20) + 5), noise(1)))) {
             ByteBuffer joined = ByteBuffer.allocate(parts.stream().mapToInt(part -> part.length).sum());
             parts.forEach(joined::put);
-            ByteBuffer frame = Lz4.frame(parts);
+            ByteBuffer frame = Lz4.frame(parts.stream().map(ByteBuffer::wrap).toList());
             byte[] bytes = Arrays.copyOf(frame.array(), frame.limit());
             assertArrayEquals(joined.array(), read(frame));
             assertArrayEquals(joined.array(), Lz4.reader(new ByteArrayInputStream(bytes)).readAllBytes());
@@ -103,7 +103,7 @@ class Lz4Test {
         byte[] content = new byte[300_000];
         System.arraycopy(text(200_000), 0, content, 0, 200_000);
         System.arraycopy(noise(100_000), 0, content, 200_000, 100_000);
-        ByteBuffer frame = Lz4.frame(List.of(content));
+        ByteBuffer frame = Lz4.frame(List.of(ByteBuffer.wrap(content)));
         for (int piece : new int[] {1, 7, 1000, 16_384, 70_000}) {
             InputStream arriving = new FilterInputStream(new ByteArrayInputStream(frame.array(), 0, frame.limit())) {
                 @Override
@@ -124,7 +124,7 @@ class Lz4Test {
 
     @Test
     void refusesFramesThatAreBrokenOrEndEarly() throws IOException {
-        ByteBuffer frame = Lz4.frame(List.of(text(5000)));
+        ByteBuffer frame = Lz4.frame(List.of(ByteBuffer.wrap(text(5000))));
         assertThrows(EOFException.class, () -> Lz4.reader(new ByteArrayInputStream(frame.array(), 0, frame.limit() - 4))
                 .readAllBytes());
         assertThrows(IOException.class, () -> Lz4.reader(new ByteArrayInputStream(noise(100))).readAllBytes());
@@ -133,6 +133,6 @@ class Lz4Test {
 
     @Test
     void makesTextSmaller() {
-        assertTrue(Lz4.frame(List.of(text(100_000))).remaining() < 2000);
+        assertTrue(Lz4.frame(List.of(ByteBuffer.wrap(text(100_000)))).remaining() < 2000);
     }
 }

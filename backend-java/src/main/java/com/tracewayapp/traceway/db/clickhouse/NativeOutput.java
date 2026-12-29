@@ -2,6 +2,7 @@ package com.tracewayapp.traceway.db.clickhouse;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -79,6 +80,12 @@ final class NativeOutput {
     void text(byte[] from, int offset, int length) {
         length(length);
         bytes(from, offset, length);
+    }
+
+    /** What stands before the values of a column. */
+    void heading(String column, ColumnType type) {
+        text(column.getBytes(StandardCharsets.UTF_8));
+        text(type.name().getBytes(StandardCharsets.UTF_8));
     }
 
     /** The text that spells the bytes in hex. */
@@ -195,6 +202,11 @@ final class NativeOutput {
 
     void clear() {
         size = 0;
+    }
+
+    /** What was written, in the buffer itself. */
+    ByteBuffer written() {
+        return ByteBuffer.wrap(buffer, 0, size);
     }
 
     byte[] toByteArray() {

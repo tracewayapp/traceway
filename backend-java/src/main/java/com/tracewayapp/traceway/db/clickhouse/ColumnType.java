@@ -56,6 +56,16 @@ public abstract class ColumnType {
 
     abstract void write(NativeOutput out, Object[] values);
 
+    /** Whether {@link #join} is there for the type. */
+    boolean canJoin() {
+        return false;
+    }
+
+    /** Writes what several blocks have of a column as one block with the rows of all of them has it. */
+    void join(NativeOutput out, List<InsertBlock.Values> blocks) {
+        throw new UnsupportedOperationException(name);
+    }
+
     static boolean isSupported(String name) {
         try {
             of(name);
@@ -185,6 +195,16 @@ public abstract class ColumnType {
                 write(out, value);
             }
         }
+
+        @Override
+        final boolean canJoin() {
+            return true;
+        }
+
+        @Override
+        final void join(NativeOutput out, List<InsertBlock.Values> blocks) {
+            blocks.forEach(block -> out.bytes(block.bytes(), block.start(), block.end() - block.start()));
+        }
     }
 
     private static final class Text extends Plain {
@@ -255,6 +275,19 @@ public abstract class ColumnType {
             out.littleEndian(places, count, 1 << width);
         }
 
+        @Override
+        boolean canJoin() {
+            return true;
+        }
+
+        @Override
+        void join(NativeOutput out, List<InsertBlock.Values> blocks) {
+            writePrefix(out);
+            JoinedTexts texts = new JoinedTexts(blocks.stream().mapToInt(InsertBlock.Values::rows).sum());
+            blocks.forEach(block -> texts.add(block.bytes(), block.start() + Long.BYTES));
+            texts.writeTo(out);
+        }
+
         /** Equal for equal texts, without encoding each of them. */
         private static Object key(Object value) {
             return switch (value) {
@@ -262,6 +295,39 @@ public abstract class ColumnType {
                 case byte[] bytes -> ByteBuffer.wrap(bytes);
                 default -> value.toString();
             };
+        }
+    }
+
+    /** The values of several blocks, each of which brought its texts, as places among the texts of all. */
+    private static final class JoinedTexts {
+        private final TextDictionary texts = new TextDictionary();
+        private final int[] places;
+        private int count;
+
+        JoinedTexts(int count) {
+            this.places = new int[count];
+        }
+
+        /** Adds what {@link RepeatedText#write} wrote, and returns where it ends. */
+        int add(byte[] block, int start) {
+            NativeInput in = new NativeInput(block, start);
+            int width = 1 << (in.littleEndian() & 0xff);
+            int[] joined = new int[(int) in.littleEndian()];
+            for (int i = 0; i < joined.length; i++) {
+                int length = in.length();
+                joined[i] = texts.place(block, in.at(), length);
+                in.skip(length);
+            }
+            for (int left = (int) in.littleEndian(); left > 0; left--) {
+                places[count++] = joined[in.littleEndian(width)];
+            }
+            return in.at();
+        }
+
+        void writeTo(NativeOutput out) {
+            if (count > 0) {
+                RepeatedText.write(out, texts.texts(), texts.count(), places, count);
+            }
         }
     }
 
@@ -633,6 +699,41 @@ public abstract class ColumnType {
             writeEnds(out, Arrays.stream(sizes));
             keys.write(out, allKeys);
             values.write(out, allValues);
+        }
+
+        @Override
+        boolean canJoin() {
+            return keys instanceof RepeatedText && values instanceof Plain;
+        }
+
+        @Override
+        void join(NativeOutput out, List<InsertBlock.Values> blocks) {
+            writePrefix(out);
+            int[] entries = new int[blocks.size()];
+            int all = 0;
+            for (int i = 0; i < entries.length; i++) {
+                InsertBlock.Values block = blocks.get(i);
+                NativeInput in = new NativeInput(block.bytes(), block.start() + Long.BYTES);
+                long end = 0;
+                for (int row = 0; row < block.rows(); row++) {
+                    end = in.littleEndian();
+                    out.littleEndian(all + end, 8);
+                }
+                entries[i] = (int) end;
+                all = Math.addExact(all, entries[i]);
+            }
+            JoinedTexts joined = new JoinedTexts(all);
+            int[] texts = new int[entries.length];
+            for (int i = 0; i < entries.length; i++) {
+                InsertBlock.Values block = blocks.get(i);
+                int start = block.start() + Long.BYTES * (1 + block.rows());
+                texts[i] = entries[i] == 0 ? start : joined.add(block.bytes(), start);
+            }
+            joined.writeTo(out);
+            for (int i = 0; i < entries.length; i++) {
+                InsertBlock.Values block = blocks.get(i);
+                out.bytes(block.bytes(), texts[i], block.end() - texts[i]);
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.tracewayapp.traceway.repositories.telemetry.clickhouse;
 
+import com.tracewayapp.traceway.db.clickhouse.InsertBlock;
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.db.clickhouse.NativeBlock;
 import java.io.IOException;
@@ -64,7 +65,7 @@ final class BlockPool<C extends BlockPool.Columns> {
         }
     }
 
-    void insert(byte[] block, int rows) {
-        clickHouseInserts.insert(insert, block, rows);
+    void insert(InsertBlock block) {
+        clickHouseInserts.insert(insert, block);
     }
 }

@@ -41,7 +41,7 @@ class NativeMetricPointRowsTest {
                 points.add(new MetricPoint(PROJECT, row.name.toString(), row.value, tags, SpanTimes.toInstant(row.time)));
             }
             assertArrayEquals(ClickHouseMetricPointRepository.INSERT.encode(TestTypes.of(TYPES), points,
-                    ClickHouseMetricPointRepository::values), rows.toByteArray());
+                    ClickHouseMetricPointRepository::values).bytes(), rows.toInsertBlock().bytes());
         }
     }
 }

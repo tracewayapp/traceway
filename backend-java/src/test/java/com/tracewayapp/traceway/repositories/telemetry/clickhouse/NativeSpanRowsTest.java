@@ -164,9 +164,9 @@ class NativeSpanRowsTest {
         assertEquals(endpoints.size(), endpointRows.count());
         if (!endpoints.isEmpty()) {
             assertArrayEquals(ClickHouseSpanRepository.INSERT.encode(TestTypes.of(SPAN_TYPES), spans,
-                    ClickHouseSpanRepository::values), spanRows.toByteArray());
+                    ClickHouseSpanRepository::values).bytes(), spanRows.toInsertBlock().bytes());
             assertArrayEquals(ClickHouseEndpointRepository.INSERT.encode(TestTypes.of(ENDPOINT_TYPES), endpoints,
-                    ClickHouseEndpointRepository::values), endpointRows.toByteArray());
+                    ClickHouseEndpointRepository::values).bytes(), endpointRows.toInsertBlock().bytes());
         }
     }
 

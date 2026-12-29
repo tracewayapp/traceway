@@ -70,18 +70,18 @@ public final class Lz4 {
         return COMPRESS != null && DECOMPRESS != null;
     }
 
-    /** One frame with the content of all parts, one after the other. */
-    public static ByteBuffer frame(List<byte[]> parts) {
+    /** One frame with the content of all parts, which are of arrays, one after the other. */
+    public static ByteBuffer frame(List<ByteBuffer> parts) {
         long largest = HEADER.length + END;
-        for (byte[] part : parts) {
-            largest += part.length + 4L * (part.length / MAX_BLOCK + 1);
+        for (ByteBuffer part : parts) {
+            largest += part.remaining() + 4L * (part.remaining() / MAX_BLOCK + 1);
         }
         byte[] frame = new byte[Math.toIntExact(largest)];
         System.arraycopy(HEADER, 0, frame, 0, HEADER.length);
         int size = HEADER.length;
-        for (byte[] part : parts) {
-            for (int from = 0; from < part.length; from += MAX_BLOCK) {
-                size = block(part, from, Math.min(part.length - from, MAX_BLOCK), frame, size);
+        for (ByteBuffer part : parts) {
+            for (int from = part.position(); from < part.limit(); from += MAX_BLOCK) {
+                size = block(part.array(), part.arrayOffset() + from, Math.min(part.limit() - from, MAX_BLOCK), frame, size);
             }
         }
         return ByteBuffer.wrap(frame, 0, size + END);

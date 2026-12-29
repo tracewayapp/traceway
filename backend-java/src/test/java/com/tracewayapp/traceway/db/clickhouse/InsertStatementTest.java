@@ -22,7 +22,7 @@ class InsertStatementTest {
     private static final Map<String, ColumnType> TYPES =
             Map.of("name", ColumnType.of("String"), "recorded_at", ColumnType.of("DateTime64(3, 'UTC')"));
 
-    private static byte[] encode(Partition partition, List<Instant> times) {
+    private static InsertBlock encode(Partition partition, List<Instant> times) {
         return InsertStatement.of("t", "name, recorded_at", partition).encode(TYPES, times, time -> new Object[] {"", time});
     }
 
@@ -42,7 +42,7 @@ class InsertStatementTest {
     void aBlockNamesItsColumnsAndTheirTypes() {
         byte[] block = InsertStatement.of("t", "name, count", null).encode(
                 Map.of("name", ColumnType.of("String"), "count", ColumnType.of("SimpleAggregateFunction(sum, UInt8)")),
-                List.of("a", "bc"), text -> new Object[] {text, text.length()});
+                List.of("a", "bc"), text -> new Object[] {text, text.length()}).bytes();
         assertEquals("\2\2" + "\4name\6String\1a\2bc" + "\5count\5UInt8\1\2", new String(block, StandardCharsets.US_ASCII));
     }
 

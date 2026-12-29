@@ -78,7 +78,7 @@ class NativeLogRowsTest {
         }
         if (!records.isEmpty()) {
             assertArrayEquals(ClickHouseLogRecordRepository.INSERT.encode(TestTypes.of(TYPES), records,
-                    ClickHouseLogRecordRepository::values), rows.toByteArray());
+                    ClickHouseLogRecordRepository::values).bytes(), rows.toInsertBlock().bytes());
         }
     }
 

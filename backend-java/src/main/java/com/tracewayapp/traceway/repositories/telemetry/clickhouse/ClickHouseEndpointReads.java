@@ -71,7 +71,8 @@ public class ClickHouseEndpointReads implements EndpointReads {
             FROM (
                 SELECT e.endpoint, e.duration, e.status_code, e.recorded_at, e.is_stream, e.is_root, s.offset_ms AS offset_ms
                 FROM endpoints_v2 e
-                LEFT JOIN (SELECT * FROM slow_endpoints FINAL) AS s ON e.endpoint = s.endpoint AND e.project_id = s.project_id
+                LEFT JOIN (SELECT endpoint, offset_ms FROM slow_endpoints FINAL WHERE project_id = ?) AS s
+                    ON e.endpoint = s.endpoint
                 WHERE e.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?""";
 
     private final ClickHouseSql clickHouseSql;
@@ -87,7 +88,7 @@ public class ClickHouseEndpointReads implements EndpointReads {
 
     private static Sql groups(String order, Window window) {
         return Sql.of("SELECT " + STATS + (order.equals("impact") ? IMPACT : "") + " FROM (" + GROUPS, window.projectId(),
-                window.from(), window.to());
+                window.projectId(), window.from(), window.to());
     }
 
     private static EndpointStats stats(ResultRows row) {
@@ -166,13 +167,16 @@ public class ClickHouseEndpointReads implements EndpointReads {
 
     @Override
     public Page<EndpointStats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
-        long total = clickHouseSql.number(select("uniq(endpoint)",
-                Sql.within(window).add(ClickHouseConditions.named(filter, "", "endpoint"))));
         String column = order.column(GROUPS_SORTABLE, "impact");
-        return new Page<>(clickHouseSql.list(groups(column, window)
+        List<EndpointStats> rows = clickHouseSql.list(groups(column, window)
                 .add(ClickHouseConditions.named(filter, "e.", "endpoint"))
                 .add(") GROUP BY endpoint, offset_ms, is_stream) ORDER BY " + column + " "
-                        + order.keyword() + " LIMIT ? OFFSET ?", page.size(), page.offset()), ClickHouseEndpointReads::stats), total);
+                        + order.keyword() + " LIMIT ? OFFSET ?", page.size(), page.offset()), ClickHouseEndpointReads::stats);
+        // An endpoint has two rows when only some of its requests were streams.
+        long total = page.isAll(rows) ? rows.stream().map(EndpointStats::endpoint).distinct().count()
+                : clickHouseSql.number(select("uniq(endpoint)",
+                        Sql.within(window).add(ClickHouseConditions.named(filter, "", "endpoint"))));
+        return new Page<>(rows, total);
     }
 
     @Override

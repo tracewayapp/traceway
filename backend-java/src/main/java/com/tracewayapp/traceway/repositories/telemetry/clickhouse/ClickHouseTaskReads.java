@@ -63,14 +63,14 @@ public class ClickHouseTaskReads implements TaskReads {
     @Override
     public Page<TaskStats> grouped(Window window, NameFilter filter, Page.Request page, SortOrder order) {
         Sql where = Sql.within(window).add(ClickHouseConditions.named(filter, "", "task_name"));
-        long total = clickHouseSql.number(select("uniq(task_name)", where));
-        return new Page<>(clickHouseSql.list(select("task_name, count() AS count, quantile(0.5)(duration) AS p50_duration,"
+        List<TaskStats> tasks = clickHouseSql.list(select("task_name, count() AS count, quantile(0.5)(duration) AS p50_duration,"
                 + " quantile(0.95)(duration) AS p95_duration, avg(duration) AS avg_duration, max(recorded_at) AS last_seen,"
                 + " max(is_root) AS has_root, max(if(is_root = 0, 1, 0)) AS has_non_root", where)
                 .add(" GROUP BY task_name ORDER BY " + order.column(GROUPS_SORTABLE, IMPACT) + " " + order.keyword()
                         + " LIMIT ? OFFSET ?", page.size(), page.offset()), row ->
                 new TaskStats(row.text("task_name"), row.number("count"), row.number("p50_duration"), row.number("p95_duration"),
-                        row.number("avg_duration"), row.time("last_seen"), row.flag("has_root"), row.flag("has_non_root"))), total);
+                        row.number("avg_duration"), row.time("last_seen"), row.flag("has_root"), row.flag("has_non_root")));
+        return new Page<>(tasks, page.isAll(tasks) ? tasks.size() : clickHouseSql.number(select("uniq(task_name)", where)));
     }
 
     @Override

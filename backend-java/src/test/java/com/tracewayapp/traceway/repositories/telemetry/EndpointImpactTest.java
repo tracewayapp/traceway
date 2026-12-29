@@ -101,6 +101,21 @@ class EndpointImpactTest {
         }
     }
 
+    /** They are only counted when the page does not show them all. */
+    @Test
+    void theTotalIsThatOfAllPages() {
+        for (String endpoint : List.of("GET /a", "GET /b", "GET /c")) {
+            requests(endpoint, 2, 200, 20, false);
+        }
+        requests("GET /c", 1, 200, 60_000, true);
+        database.parts.get(EndpointRepository.class).insert(requests);
+        for (Page.Request page : List.of(ALL, new Page.Request(1, 2), new Page.Request(2, 2), new Page.Request(3, 2),
+                new Page.Request(1, 4))) {
+            long total = reads.grouped(window, NameFilter.NONE, page, new SortOrder("count", "desc")).total();
+            assertEquals(3, total, page.toString());
+        }
+    }
+
     private static List<Double> scores(List<EndpointStats> stats) {
         return stats.stream().map(EndpointStats::impact).toList();
     }

@@ -110,9 +110,10 @@ public class ClickHouseAlertReads implements AlertReads {
                 + " countIf(duration > (" + tolerable + ") OR status_code >= 500) AS bad,"
                 + " countIf(status_code >= 400 AND status_code < 500) AS client_errors FROM ("
                 + "SELECT e.endpoint AS endpoint, e.duration AS duration, e.status_code AS status_code, s.offset_ms AS offset_ms"
-                + " FROM endpoints_v2 e LEFT JOIN (SELECT * FROM slow_endpoints FINAL) AS s ON e.endpoint = s.endpoint"
-                + " AND e.project_id = s.project_id WHERE e.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?"
-                + " AND e.is_stream = 0) GROUP BY endpoint, offset_ms HAVING total >= ?", projectId,
+                + " FROM endpoints_v2 e LEFT JOIN "
+                + "(SELECT endpoint, offset_ms FROM slow_endpoints FINAL WHERE project_id = ?) AS s"
+                + " ON e.endpoint = s.endpoint WHERE e.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?"
+                + " AND e.is_stream = 0) GROUP BY endpoint, offset_ms HAVING total >= ?", projectId, projectId,
                 now.minus(IMPACT_WINDOW), now,
                 minRequests), row -> new Impact.Input(row.text("endpoint"), row.number("total"), row.number("satisfied"),
                         row.number("tolerating"), row.number("bad"), row.number("client_errors"), row.decimal("p99"),

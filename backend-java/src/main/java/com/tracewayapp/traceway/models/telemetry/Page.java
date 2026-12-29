@@ -11,6 +11,11 @@ public record Page<T>(List<T> rows, long total) {
         public long offset() {
             return (number - 1) * size;
         }
+
+        /** Whether these rows of the page are all there are, which spares counting them: it is the first page and not full. */
+        public boolean isAll(List<?> rows) {
+            return offset() == 0 && rows.size() < size;
+        }
     }
 
     public <R> Page<R> map(Function<T, R> shown) {

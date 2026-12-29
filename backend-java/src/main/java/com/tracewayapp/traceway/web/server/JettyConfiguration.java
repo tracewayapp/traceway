@@ -58,6 +58,8 @@ class JettyConfiguration {
         configuration.setRequestHeaderSize(MAX_HEADER_BYTES);
         // The parser would else hand out "gzip" for "GZip", its spelling of the values it knows.
         configuration.setHeaderCacheCaseSensitive(true);
+        // Finding a long header such as a token among those of the last request takes longer than reading it again.
+        configuration.setHeaderCacheSize(0);
         configuration.setSendServerVersion(false);
         configuration.setSendXPoweredBy(false);
         // Routes such as /api/endpoints/:endpoint take encoded slashes and other characters a stricter server refuses.

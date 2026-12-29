@@ -66,6 +66,14 @@ public class ClickHouseLogReads implements LogReads {
                 row.map("log_attributes"));
     }
 
+    private static ListedLog listed(ResultRows row) {
+        return new ListedLog(row.uuid("id"), row.uuid("project_id"), row.time("timestamp"), row.text("trace_id"),
+                row.text("span_id"), row.integer("trace_flags"), row.text("severity_text"), row.integer("severity_number"),
+                row.text("service_name"), row.text("body"), row.text("resource_schema_url"), row.json("resource_attributes"),
+                row.text("scope_schema_url"), row.text("scope_name"), row.text("scope_version"), row.json("scope_attributes"),
+                row.json("log_attributes"));
+    }
+
     /**
      * Prunes the partitions, which {@code timestamp} alone cannot. The day of slack takes in a server that computed the dates
      * in another time zone.
@@ -146,7 +154,7 @@ public class ClickHouseLogReads implements LogReads {
         try (TracedSpan _ = Monitoring.startSpan("logs.fetch")) {
             return new Page<>(clickHouseSql.list(Sql.of("SELECT " + COLUMNS + " FROM log_records PREWHERE (timestamp, id) IN (")
                     .add(onPage).add(") WHERE ").add(where).add(sorted + " LIMIT ?", page.size()),
-                    row -> ListedLog.of(record(row))), total);
+                    ClickHouseLogReads::listed), total);
         }
     }
 

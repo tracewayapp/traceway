@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.repositories.telemetry.embedded;
 
 import com.tracewayapp.traceway.config.EmbeddedStorage;
+import com.tracewayapp.traceway.json.EncodedJson;
 import com.tracewayapp.traceway.models.telemetry.ChartStats;
 import com.tracewayapp.traceway.models.telemetry.ListedLog;
 import com.tracewayapp.traceway.models.telemetry.LogRecord;
@@ -55,9 +56,14 @@ public class EmbeddedLogReads implements LogReads {
     private static ListedLog listed(Row row) throws SQLException {
         return new ListedLog(row.uuid("id"), row.uuid("project_id"), row.time("timestamp"), row.text("trace_id"),
                 row.text("span_id"), row.integer("trace_flags"), row.text("severity_text"), row.integer("severity_number"),
-                row.text("service_name"), row.text("body"), row.text("resource_schema_url"), row.json("resource_attributes"),
-                row.text("scope_schema_url"), row.text("scope_name"), row.text("scope_version"), row.json("scope_attributes"),
-                row.json("log_attributes"));
+                row.text("service_name"), row.text("body"),
+                row.text("resource_schema_url"), attributes(row, "resource_attributes"),
+                row.text("scope_schema_url"), row.text("scope_name"), row.text("scope_version"),
+                attributes(row, "scope_attributes"), attributes(row, "log_attributes"));
+    }
+
+    private static EncodedJson attributes(Row row, String column) throws SQLException {
+        return EncodedJson.of(row.json(column));
     }
 
     private Sql matching(LogSearch search) {

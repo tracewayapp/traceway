@@ -1,13 +1,12 @@
 package com.tracewayapp.traceway.models.telemetry;
 
-import com.tracewayapp.traceway.json.RawJson;
+import com.tracewayapp.traceway.json.EncodedJson;
 import java.time.Instant;
-import java.util.Map;
 import java.util.UUID;
 
 /**
- * A log of the list. Its attributes stay the JSON they are stored as: the list only passes them on, and reading and
- * writing them again took longer than fetching the rows.
+ * A log of the list. Its attributes are JSON right away: the list only passes them on, and making objects of them
+ * and writing those took longer than fetching the rows.
  */
 public record ListedLog(
         UUID id,
@@ -21,20 +20,9 @@ public record ListedLog(
         String serviceName,
         String body,
         String resourceSchemaUrl,
-        RawJson resourceAttributes,
+        EncodedJson resourceAttributes,
         String scopeSchemaUrl,
         String scopeName,
         String scopeVersion,
-        RawJson scopeAttributes,
-        RawJson logAttributes) {
-    public static ListedLog of(LogRecord log) {
-        return new ListedLog(log.id(), log.projectId(), log.timestamp(), log.traceId(), log.spanId(), log.traceFlags(),
-                log.severityText(), log.severityNumber(), log.serviceName(), log.body(), log.resourceSchemaUrl(),
-                json(log.resourceAttributes()), log.scopeSchemaUrl(), log.scopeName(), log.scopeVersion(),
-                json(log.scopeAttributes()), json(log.logAttributes()));
-    }
-
-    private static RawJson json(Map<String, String> attributes) {
-        return attributes == null ? RawJson.EMPTY_OBJECT : RawJson.of(attributes);
-    }
-}
+        EncodedJson scopeAttributes,
+        EncodedJson logAttributes) {}

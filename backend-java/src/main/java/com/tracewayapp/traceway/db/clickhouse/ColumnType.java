@@ -1,6 +1,7 @@
 package com.tracewayapp.traceway.db.clickhouse;
 
 import com.tracewayapp.traceway.db.Utf8Order;
+import com.tracewayapp.traceway.util.TextPairs;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
@@ -44,6 +45,11 @@ public abstract class ColumnType {
     }
 
     abstract Object read(RowBinaryInput in) throws IOException;
+
+    /** The value of a whole column, for which a map is {@link TextPairs}: not every reader needs its texts as strings. */
+    Object readColumn(RowBinaryInput in) throws IOException {
+        return read(in);
+    }
 
     /** Writes what goes before {@link #write}, and before all other values of the column when this type is nested in another. */
     void writePrefix(NativeOutput out) {}
@@ -577,6 +583,20 @@ public abstract class ColumnType {
             for (int i = 0; i < size; i++) {
                 String key = text(keys.read(in));
                 entries.put(key, text(values.read(in)));
+            }
+            return entries;
+        }
+
+        @Override
+        Object readColumn(RowBinaryInput in) throws IOException {
+            if (!(keys instanceof Text || keys instanceof RepeatedText)
+                    || !(values instanceof Text || values instanceof RepeatedText)) {
+                return read(in);
+            }
+            int size = in.length();
+            TextPairs entries = new TextPairs(Math.min(size, 1024));
+            for (int i = 0; i < size; i++) {
+                entries.add(in.bytes(in.length()), in.bytes(in.length()));
             }
             return entries;
         }

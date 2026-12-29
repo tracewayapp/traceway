@@ -2,6 +2,8 @@ package com.tracewayapp.traceway.db.clickhouse;
 
 import com.tracewayapp.traceway.db.Database;
 import com.tracewayapp.traceway.db.StoredRow;
+import com.tracewayapp.traceway.json.EncodedJson;
+import com.tracewayapp.traceway.util.TextPairs;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -9,6 +11,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -50,7 +53,7 @@ public final class ResultRows implements StoredRow, AutoCloseable {
             return false;
         }
         for (int i = 0; i < types.length; i++) {
-            row[i] = types[i].read(in);
+            row[i] = types[i].readColumn(in);
         }
         return true;
     }
@@ -116,7 +119,15 @@ public final class ResultRows implements StoredRow, AutoCloseable {
      */
     @SuppressWarnings("unchecked")
     public Map<String, String> map(String column) {
-        if (value(column) instanceof Map<?, ?> entries) {
+        Object value = value(column);
+        if (value instanceof TextPairs pairs) {
+            Map<String, String> entries = LinkedHashMap.newLinkedHashMap(pairs.count());
+            for (int i = 0; i < pairs.count(); i++) {
+                entries.put(pairs.key(i), pairs.value(i));
+            }
+            return entries;
+        }
+        if (value instanceof Map<?, ?> entries) {
             return (Map<String, String>) entries;
         }
         try {
@@ -125,6 +136,11 @@ public final class ResultRows implements StoredRow, AutoCloseable {
         } catch (IllegalStateException e) {
             return null;
         }
+    }
+
+    /** A Map column with texts, as the object that {@link #map} is in JSON. */
+    public EncodedJson json(String column) {
+        return EncodedJson.of((TextPairs) value(column));
     }
 
     /** A comma-separated list without its empty entries. */

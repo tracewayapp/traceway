@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex},
     task::{Context, Poll, Wake, Waker},
     thread::{self, Thread},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use rusqlite::Result;
@@ -21,10 +21,7 @@ use tokio::{
 
 use super::{Server, Store, insert::Closed};
 use crate::{
-    db::{
-        remote::{Failure, failure},
-        upcoming,
-    },
+    db::remote::{Failure, failure},
     monitoring, readers,
     unwind::Lock,
 };
@@ -39,10 +36,6 @@ const ROWS_FOR_NEXT: usize = 5000;
 /// Whoever waited so long no longer relies on the group before it: a server that does not answer may
 /// take minutes to be given up.
 const LATE: Duration = Duration::from_secs(2);
-/// A group waits for uploads that are being read, for this part of the time that the one before took.
-/// The server that stores them has nothing to do meanwhile.
-const PATIENCE: u32 = 4;
-const LONGEST_PATIENCE: Duration = Duration::from_millis(5);
 
 /// The inserts with one statement. The first is sent at once, and those that come meanwhile together
 /// when it is stored, or when they are many.
@@ -58,8 +51,6 @@ struct State {
     turns: usize,
     /// How often they were late. Those that were do not count any more.
     late: u64,
-    /// How long the last group took.
-    last: Duration,
     /// The number of the insert that came last.
     count: u64,
 }
@@ -140,15 +131,13 @@ impl Line {
     /// Sends an insert, by this thread if nothing else is sent. It returns when that is stored.
     pub fn send(self: &Arc<Self>, insert: Closed, store: &Store) -> Result<()> {
         if Handle::try_current().is_err() {
-            upcoming::arrived();
             return store.send(slice::from_ref(&insert));
         }
         match self.enter(insert, &store.server) {
             Ok(sending) => sending.wait(),
             Err((insert, turn)) => {
                 turn.has_begun();
-                upcoming::arrived();
-                self.timed(|| store.send(slice::from_ref(&insert)))
+                store.send(slice::from_ref(&insert))
             }
         }
     }
@@ -159,11 +148,10 @@ impl Line {
             Ok(sending) => return sending,
             Err(first) => first,
         };
-        upcoming::arrived();
         let store = store.writer();
         Sending::alone(move || {
             turn.has_begun();
-            turn.line.timed(|| store.send(slice::from_ref(&insert)))
+            store.send(slice::from_ref(&insert))
         })
     }
 
@@ -192,8 +180,6 @@ impl Line {
             Turn::new(self, server.clone(), &state)
         });
         drop(state);
-        // Not before it is in line: the group that waits for it would leave without it.
-        upcoming::arrived();
         if let Some(turn) = next {
             turn.hand_over();
         }
@@ -203,16 +189,9 @@ impl Line {
         })
     }
 
-    /// The next group for a turn, or nothing when others see to what waits. This waits a little if it
-    /// could be larger.
+    /// The next group for a turn, or nothing when others see to what waits.
     fn next(&self, turn: &Turn) -> Vec<Waiting> {
         let mut state = self.0.guard();
-        if turn.goes_on(&state) && state.rows < MAX_ROWS {
-            let patience = (state.last / PATIENCE).min(LONGEST_PATIENCE);
-            drop(state);
-            upcoming::wait_for_upcoming(patience);
-            state = self.0.guard();
-        }
         if !turn.goes_on(&state) {
             return vec![];
         }
@@ -228,19 +207,12 @@ impl Line {
         group
     }
 
-    fn timed(&self, send: impl FnOnce() -> Result<()>) -> Result<()> {
-        let begun = Instant::now();
-        let sent = send();
-        self.0.guard().last = begun.elapsed();
-        sent
-    }
-
     /// Stores a group. If the server refuses it for what is in it, each insert is stored on its own, so
     /// that none fails for the rows of another.
     fn store(&self, group: Vec<Waiting>, store: &Store) {
         let waiting = group.into_iter().map(|w| (w.insert, w.done));
         let (inserts, calls): (Vec<_>, Vec<_>) = waiting.unzip();
-        let stored = self.timed(|| store.send(&inserts));
+        let stored = store.send(&inserts);
         let is_refused = stored.as_ref().is_err_and(is_refusal);
         for (insert, done) in inserts.iter().zip(calls) {
             // Whoever does not wait any longer is not told.

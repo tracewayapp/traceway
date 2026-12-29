@@ -25,7 +25,6 @@ use crate::{
             statement::{borrowed, owned},
         },
         telemetry::{Common, Field},
-        upcoming,
     },
     time::stamp,
     unwind::Lock,
@@ -390,7 +389,6 @@ impl Store {
         if let [insert] = &inserts[..]
             && insert.count >= LARGE
         {
-            upcoming::arrived();
             return self.send(&inserts).map(|()| vec![]);
         }
         Ok(inserts.into_iter().map(|i| self.insert_later(i)).collect())
@@ -408,7 +406,6 @@ impl Store {
 
     fn insert(&self, insert: Closed) -> Result<()> {
         if insert.count >= LARGE {
-            upcoming::arrived();
             return self.send(slice::from_ref(&insert));
         }
         insert.to.line.clone().send(insert, self)

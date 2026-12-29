@@ -4,7 +4,6 @@ use std::{
     cell::RefCell,
     marker::PhantomData,
     sync::{Condvar, Mutex},
-    time::Duration,
 };
 
 use crate::unwind::Lock;
@@ -56,7 +55,9 @@ pub fn arrived() {
     drop(READING.take());
 }
 
-pub fn wait_for_upcoming(patience: Duration) {
+/// ClickHouse stores several groups at a time, and those that come later are just the next.
+#[cfg(not(feature = "pgch"))]
+pub fn wait_for_upcoming(patience: std::time::Duration) {
     let upcoming = UPCOMING.guard();
     if *upcoming > 0 && !patience.is_zero() {
         drop(ALL_HERE.wait_timeout_while(upcoming, patience, |upcoming| *upcoming > 0));

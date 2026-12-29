@@ -1,7 +1,8 @@
 //! The metric registry, which the dashboard reads types and units from, filled in from uploads.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Condvar, Mutex, PoisonError},
     thread,
     time::Duration,
@@ -26,15 +27,13 @@ type Key = (String, String);
 /// A metric with its type.
 pub type Known = (String, String, &'static str);
 
-/// The metrics of an upload. The first definition of a name stays.
+/// The metrics of an upload with their types and units. The first definition of a name stays.
 #[derive(Default)]
-pub struct Names(BTreeMap<String, Definition>);
+pub struct Names<'a>(BTreeMap<Cow<'a, str>, (&'static str, &'a str)>);
 
-impl Names {
-    pub fn see(&mut self, name: &str, kind: &'static str, unit: &str) {
-        if !self.0.contains_key(name) {
-            self.0.insert(name.into(), (kind, unit.into()));
-        }
+impl<'a> Names<'a> {
+    pub fn see(&mut self, name: impl Into<Cow<'a, str>>, kind: &'static str, unit: &'a str) {
+        self.0.entry(name.into()).or_insert((kind, unit));
     }
 
     /// Called once the points are stored, and never a reason to refuse them: the sender would send
@@ -42,11 +41,17 @@ impl Names {
     /// database that is stuck. The next upload tries again what fails.
     pub fn register(self, app: &App, project: &str) {
         let registry = &app.registered;
-        let names = self.0.into_iter();
-        let missing: Vec<_> = names
-            .filter(|(name, (kind, _))| !registry.knows(&(project.into(), name.clone(), *kind)))
-            .map(|(name, definition)| ((project.to_owned(), name), definition))
-            .collect();
+        let missing: Vec<_> = {
+            let known = registry.known.guard();
+            let names = self.0.into_iter();
+            names
+                .filter(|(name, (kind, _))| !known.has(project, name, kind))
+                .map(|(name, (kind, unit))| {
+                    let key = (project.to_owned(), name.into_owned());
+                    (key, (kind, unit.to_owned()))
+                })
+                .collect()
+        };
         if missing.is_empty() {
             return;
         }
@@ -71,9 +76,32 @@ impl Names {
 /// The metrics known to be registered, and those a worker is about to add.
 #[derive(Default)]
 pub struct Registry {
-    known: Mutex<HashSet<Known>>,
+    known: Mutex<Registered>,
     queue: Mutex<Queue>,
     changed: Condvar,
+}
+
+/// The types that names have, by project.
+#[derive(Default)]
+struct Registered {
+    projects: HashMap<String, HashMap<String, Vec<&'static str>>>,
+    count: usize,
+}
+
+impl Registered {
+    fn has(&self, project: &str, name: &str, kind: &str) -> bool {
+        let kinds = self.projects.get(project).and_then(|names| names.get(name));
+        kinds.is_some_and(|kinds| kinds.contains(&kind))
+    }
+
+    fn add(&mut self, (project, name, kind): Known) {
+        let names = self.projects.entry(project).or_default();
+        let kinds = names.entry(name).or_default();
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+            self.count += 1;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -134,15 +162,15 @@ impl Registry {
         Ok(())
     }
 
-    pub fn knows(&self, metric: &Known) -> bool {
-        self.known.guard().contains(metric)
+    pub fn knows(&self, (project, name, kind): &Known) -> bool {
+        self.known.guard().has(project, name, kind)
     }
 
     pub fn remember(&self, metrics: impl Iterator<Item = Known>) {
         let mut known = self.known.guard();
-        if known.len() > REMEMBERED {
-            known.clear();
+        if known.count > REMEMBERED {
+            *known = Registered::default();
         }
-        known.extend(metrics);
+        metrics.for_each(|metric| known.add(metric));
     }
 }

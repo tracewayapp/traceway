@@ -324,9 +324,12 @@ impl Default for Texts<'_> {
 
 impl<'a> Texts<'a> {
     fn of(&mut self, attributes: &[KeyValue<'a>]) {
-        self.orders.sort(attributes, &mut self.shown);
         self.stored = None;
-        if self.orders.has_wanted || !are_plain(attributes) {
+        if !are_plain(attributes)
+            || !self.orders.sort(attributes, &mut self.shown)
+            || self.orders.has_wanted
+        {
+            self.shown = attrs(attributes);
             self.shown.retain(|key, _| key != STACK);
             self.stored = Some(stored_attrs(attributes));
         }

@@ -314,7 +314,7 @@ pub fn recordings(app: &App, project: &TokenProject, data: &[u8]) -> Result<()> 
 /// The types and units of the metrics these SDKs collect themselves.
 fn register(app: &App, project: &str, metrics: BTreeSet<String>) {
     let mut names = ingest::Names::default();
-    for name in metrics {
+    for name in &metrics {
         let (kind, unit) = match name.as_str() {
             "go.num_gc" => ("counter", "count"),
             "go.gc_pause" => ("counter", "ns"),
@@ -323,7 +323,7 @@ fn register(app: &App, project: &str, metrics: BTreeSet<String>) {
             "go.go_routines" | "go.heap_objects" => ("gauge", "count"),
             _ => ("gauge", ""),
         };
-        names.see(&name, kind, unit);
+        names.see(name.as_str(), kind, unit);
     }
     names.register(app, project);
 }

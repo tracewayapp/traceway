@@ -16,6 +16,8 @@ use crate::{
 
 const DEBUG_IDS: &str = "traceway.debug_ids";
 const SESSION: &str = "session.id";
+/// The tag with the name of a point's server.
+const SERVER: &str = "server_name";
 
 /// The spelling the session lookups compare with, whatever the SDK wrote.
 fn canonical_id(id: &mut String) {
@@ -126,6 +128,10 @@ pub fn fields(attributes: &[KeyValue]) -> BTreeMap<String, String> {
 /// Sorts the attributes of many records as [`attrs`] does. A program sends the same few lists of names
 /// over and over, so it is remembered how each was sorted.
 pub struct Orders<'a> {
+    /// What each of the maps has besides, which counts less than the attributes.
+    before: Vec<(&'a str, &'a str)>,
+    /// The same, but it counts more.
+    after: Option<(&'a str, &'a str)>,
     /// Names to look out for.
     wanted: &'static [&'static str],
     /// Whether the last attributes had one of them.
@@ -138,12 +144,19 @@ pub struct Orders<'a> {
 struct Order<'a> {
     /// The names as they were sent.
     names: Vec<&'a str>,
-    /// Which of them are kept, in the order of the names.
-    places: Vec<usize>,
+    /// What is kept, in the order of the names.
+    places: Vec<Place>,
     has_wanted: bool,
     has_session: bool,
     /// By which the store knows the sorted names again.
     id: u64,
+}
+
+/// Where a value is.
+enum Place {
+    Before(usize),
+    Attribute(usize),
+    After,
 }
 
 impl<'a> Orders<'a> {
@@ -151,6 +164,8 @@ impl<'a> Orders<'a> {
 
     pub fn new(wanted: &'static [&'static str]) -> Self {
         Self {
+            before: vec![],
+            after: None,
             wanted,
             has_wanted: false,
             known: vec![],
@@ -158,8 +173,18 @@ impl<'a> Orders<'a> {
         }
     }
 
-    /// Makes `map` that of `attributes`.
-    pub fn sort(&mut self, attributes: &[KeyValue<'a>], map: &mut Map<'a>) {
+    /// For the points of a source, whose maps are those of [`tags`].
+    pub fn of_points(source: &'a Map<'a>, server: &'a str) -> Self {
+        Self {
+            before: source.iter().collect(),
+            after: (!server.is_empty()).then_some((SERVER, server)),
+            ..Self::new(&[])
+        }
+    }
+
+    /// Makes `map` that of `attributes`, unless one of them has no value that is a text. Then it tells
+    /// so, and the map is of no use.
+    pub fn sort(&mut self, attributes: &[KeyValue<'a>], map: &mut Map<'a>) -> bool {
         let is_same = |order: &Order| {
             order.names.len() == attributes.len()
                 && order.names.iter().zip(attributes).all(|(a, b)| *a == b.key)
@@ -168,27 +193,36 @@ impl<'a> Orders<'a> {
         let known = known.unwrap_or_else(|| self.remember(attributes));
         let order = &self.known[known];
         self.has_wanted = order.has_wanted;
-        let sorted = order.places.iter().map_while(|place| {
-            let field = &attributes[*place];
-            let value = field.value.as_ref()?.value.as_ref()?;
-            Some((field.key, scalar(value)?))
+        let known = |(name, value): (&'a str, &'a str)| (name, value.into());
+        let sorted = order.places.iter().map_while(|place| match *place {
+            Place::Before(place) => Some(known(self.before[place])),
+            Place::Attribute(place) => {
+                let field = &attributes[place];
+                let value = field.value.as_ref()?.value.as_ref()?;
+                Some((field.key, scalar(value)?))
+            }
+            Place::After => self.after.map(known),
         });
-        if map.refill(sorted, order.id) < order.places.len() {
-            // One of them has no value that is a text.
-            *map = attrs(attributes);
-        } else if order.has_session {
+        let is_whole = map.refill(sorted, order.id) == order.places.len();
+        if order.has_session && is_whole {
             spell_session(map);
         }
+        is_whole
     }
 
     fn remember(&mut self, attributes: &[KeyValue<'a>]) -> usize {
         let names: Vec<_> = attributes.iter().map(|field| field.key).collect();
-        let places = names.iter().copied().zip(0..);
-        let mut places: Vec<_> = places.filter(|(name, _)| *name != DEBUG_IDS).collect();
+        let before = self.before.iter().zip(0..);
+        let before = before.map(|((name, _), place)| (*name, Place::Before(place)));
+        let kept = names.iter().copied().zip(0..);
+        let kept = kept.filter(|(name, _)| *name != DEBUG_IDS);
+        let kept = kept.map(|(name, place)| (name, Place::Attribute(place)));
+        let after = self.after.map(|(name, _)| (name, Place::After));
+        let mut places: Vec<_> = before.chain(kept).chain(after).collect();
         sort(&mut places);
         let order = Order {
             has_wanted: names.iter().any(|name| self.wanted.contains(name)),
-            has_session: names.contains(&SESSION),
+            has_session: places.iter().any(|(name, _)| *name == SESSION),
             places: places.into_iter().map(|(_, place)| place).collect(),
             names,
             id: new_id(),
@@ -218,7 +252,7 @@ pub fn tags<'a>(source: &'a Map<'a>, attributes: &[KeyValue<'a>], server: &'a st
     entries.extend(source.iter().map(|(name, value)| (name, value.into())));
     push_attrs(&mut entries, attributes);
     if !server.is_empty() {
-        entries.push(("server_name", server.into()));
+        entries.push((SERVER, server.into()));
     }
     map(entries)
 }

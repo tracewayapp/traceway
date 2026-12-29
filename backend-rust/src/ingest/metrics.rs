@@ -5,12 +5,12 @@ use std::cell::Cell;
 use opentelemetry_proto::tonic::metrics::v1::AggregationTemporality;
 
 use super::{
-    attributes::{attrs, otel_nanos, string_attr, tags},
+    attributes::{Orders, attrs, otel_nanos, string_attr, tags},
     registry::Names,
 };
 use crate::{
     app::App,
-    db::telemetry::{Map, Target, Transaction},
+    db::telemetry::{Common, Field, Map, Target, Transaction},
     error::Result,
     histograms::{Batch, Cache, Sample},
     models::{
@@ -74,6 +74,7 @@ pub fn store(app: &App, project: &str, batch: &MetricsRequest) -> Result<()> {
     let import = |target: Target, cache: Option<&Cache>| -> Result<_> {
         let mut rows = Rows {
             project,
+            common: Common::new(vec![Field::Text(project)]),
             cache,
             points: metric_points::Writer::new(target),
             histograms: Batch::default(),
@@ -125,10 +126,12 @@ fn has_cumulative_distributions(batch: &MetricsRequest) -> bool {
 
 struct Rows<'a, 'db> {
     project: &'a str,
-    cache: Option<&'a Cache>,
+    /// The same for the first column of all points.
+    common: Common<'a>,
+    cache: Option<&'db Cache>,
     points: metric_points::Writer<'db>,
     histograms: Batch,
-    names: Names,
+    names: Names<'a>,
 }
 
 /// What identifies the source of a metric: its service and the allowed attributes of its resource.
@@ -146,51 +149,80 @@ impl<'a> Origin<'a> {
             tags,
         }
     }
+}
 
-    fn tags(&'a self, point: &[KeyValue<'a>]) -> Map<'a> {
-        tags(&self.tags, point, self.service)
+/// The tags of the points of a source, one point after the other.
+struct Tags<'a> {
+    origin: &'a Origin<'a>,
+    orders: Orders<'a>,
+    last: Map<'a>,
+}
+
+impl<'a> Tags<'a> {
+    fn new(origin: &'a Origin<'a>) -> Self {
+        Self {
+            origin,
+            orders: Orders::of_points(&origin.tags, origin.service),
+            last: Map::default(),
+        }
+    }
+
+    fn of(&mut self, point: &[KeyValue<'a>]) -> &Map<'a> {
+        if !self.orders.sort(point, &mut self.last) {
+            self.last = tags(&self.origin.tags, point, self.origin.service);
+        }
+        &self.last
     }
 }
 
-impl Rows<'_, '_> {
-    fn resource(&mut self, resource: &ResourceMetrics) -> Result<()> {
+impl<'a> Rows<'a, '_> {
+    fn resource(&mut self, resource: &'a ResourceMetrics<'a>) -> Result<()> {
         let about = resource.resource.as_ref();
         let origin = Origin::of(about.map(|about| &*about.attributes).unwrap_or_default());
+        let mut tags = Tags::new(&origin);
         let mut metrics = resource
             .scope_metrics
             .iter()
             .flat_map(|scope| &scope.metrics);
-        metrics.try_for_each(|metric| self.metric(&origin, metric))
+        metrics.try_for_each(|metric| self.metric(&mut tags, metric))
     }
 
-    fn metric(&mut self, origin: &Origin, metric: &Metric) -> Result<()> {
+    fn metric<'t>(&mut self, tags: &mut Tags<'t>, metric: &'a Metric<'a>) -> Result<()>
+    where
+        'a: 't,
+    {
         let Metric {
             name, unit, data, ..
         } = metric;
         match data {
             Some(Data::Gauge(gauge)) => {
-                self.names.see(name, "gauge", unit);
-                self.numbers(origin, name, &gauge.data_points)
+                self.names.see(*name, "gauge", unit);
+                self.numbers(tags, name, &gauge.data_points)
             }
             Some(Data::Sum(sum)) => {
                 let kind = if sum.is_monotonic { "counter" } else { "gauge" };
-                self.names.see(name, kind, unit);
-                self.numbers(origin, name, &sum.data_points)
+                self.names.see(*name, kind, unit);
+                self.numbers(tags, name, &sum.data_points)
             }
             Some(Data::Histogram(histogram)) => {
-                self.names.see(name, "histogram", unit);
-                self.explicit(origin, name, unit, histogram)
+                self.names.see(*name, "histogram", unit);
+                self.explicit(tags, name, unit, histogram)
             }
             Some(Data::ExponentialHistogram(histogram)) => {
-                self.names.see(name, "histogram", unit);
-                self.exponential(origin, name, histogram);
+                self.names.see(*name, "histogram", unit);
+                self.exponential(tags, name, histogram);
                 Ok(())
             }
             Some(Data::Summary(_)) | None => Ok(()),
         }
     }
 
-    fn numbers(&mut self, origin: &Origin, name: &str, points: &[NumberDataPoint]) -> Result<()> {
+    fn numbers<'t>(
+        &mut self,
+        tags: &mut Tags<'t>,
+        name: &str,
+        points: &[NumberDataPoint<'t>],
+    ) -> Result<()> {
         for point in points {
             let value = match point.value {
                 Some(Number::AsInt(value)) => value as f64,
@@ -198,8 +230,8 @@ impl Rows<'_, '_> {
                 None => 0.0,
             };
             if value.is_finite() {
-                let tags = origin.tags(&point.attributes);
-                self.point(name, value, &tags, point.time_unix_nano)?;
+                let tags = tags.of(&point.attributes);
+                self.point(name, value, tags, point.time_unix_nano)?;
             }
         }
         Ok(())
@@ -207,42 +239,47 @@ impl Rows<'_, '_> {
 
     fn point(&mut self, name: &str, value: f64, tags: &Map, at: u64) -> Result<()> {
         self.points
-            .add(self.project, name, value, tags, otel_nanos(at))
+            .add_among(&self.common, name, value, tags, otel_nanos(at))
     }
 
     /// Its average and its count are metrics of their own besides.
-    fn explicit(
+    fn explicit<'t>(
         &mut self,
-        origin: &Origin,
+        tags: &mut Tags<'t>,
         name: &str,
-        unit: &str,
-        histogram: &Explicit,
+        unit: &'a str,
+        histogram: &Explicit<'t>,
     ) -> Result<()> {
         let average = format!("{name}.avg");
         let count = format!("{name}.count");
-        self.names.see(&average, "gauge", unit);
-        self.names.see(&count, "counter", "count");
+        self.names.see(average.clone(), "gauge", unit);
+        self.names.see(count.clone(), "counter", "count");
         let cumulative = is_cumulative(histogram.aggregation_temporality);
         for point in &histogram.data_points {
-            let tags = origin.tags(&point.attributes);
+            let tags = tags.of(&point.attributes);
             let at = point.time_unix_nano;
             if point.count > 0
                 && let Some(sum) = point.sum.filter(|sum| sum.is_finite())
             {
-                self.point(&average, sum / point.count as f64, &tags, at)?;
+                self.point(&average, sum / point.count as f64, tags, at)?;
             }
-            self.point(&count, point.count as f64, &tags, at)?;
-            self.distribution(name, &tags, at, cumulative, Histogram::explicit(point));
+            self.point(&count, point.count as f64, tags, at)?;
+            self.distribution(name, tags, at, cumulative, Histogram::explicit(point));
         }
         Ok(())
     }
 
-    fn exponential(&mut self, origin: &Origin, name: &str, histogram: &ExponentialHistogram) {
+    fn exponential<'t>(
+        &mut self,
+        tags: &mut Tags<'t>,
+        name: &str,
+        histogram: &ExponentialHistogram<'t>,
+    ) {
         let cumulative = is_cumulative(histogram.aggregation_temporality);
         for point in &histogram.data_points {
-            let tags = origin.tags(&point.attributes);
+            let tags = tags.of(&point.attributes);
             let at = point.time_unix_nano;
-            self.distribution(name, &tags, at, cumulative, Histogram::exponential(point));
+            self.distribution(name, tags, at, cumulative, Histogram::exponential(point));
         }
     }
 

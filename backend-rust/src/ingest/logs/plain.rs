@@ -72,7 +72,9 @@ fn insert(target: Target, project: &TokenProject, outline: &LogsOutline) -> Resu
                 if let Err(Invalid) = read_record(sent, &mut record) {
                     return Ok(None);
                 }
-                orders.sort(&record.attributes, &mut attributes);
+                if !orders.sort(&record.attributes, &mut attributes) {
+                    attributes = attrs(&record.attributes);
+                }
                 if !record.event_name.is_empty() || orders.has_wanted {
                     return Ok(None);
                 }

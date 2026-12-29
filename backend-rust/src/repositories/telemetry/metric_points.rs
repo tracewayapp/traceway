@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::store::metric_points::{LAST, Table, by_bucket, label};
 use crate::{
-    db::telemetry::{self, Field, Map},
+    db::telemetry::{self, Common, Field, Map},
     error::{Result, invalid},
     models::metric::{Aggregation, Point},
     time::stamp,
@@ -196,13 +196,26 @@ impl<'a> Writer<'a> {
         tags: &Map,
         at: i64,
     ) -> Result<()> {
-        Ok(self.0.add_fields(&[
-            Field::Text(project),
+        let project = Common::new(vec![Field::Text(project)]);
+        self.add_among(&project, name, value, tags, at)
+    }
+
+    /// The same for one of many points, which have their project in common.
+    pub fn add_among(
+        &mut self,
+        project: &Common,
+        name: &str,
+        value: f64,
+        tags: &Map,
+        at: i64,
+    ) -> Result<()> {
+        let own = [
             Field::Text(name),
             Field::Real(value),
             Field::Map(tags),
             Field::Time(at),
-        ])?)
+        ];
+        Ok(self.0.add_among(project, &own)?)
     }
 
     pub fn finish(self) -> Result<()> {

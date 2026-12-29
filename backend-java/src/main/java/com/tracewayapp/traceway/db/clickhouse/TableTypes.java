@@ -21,11 +21,13 @@ public final class TableTypes {
 
     public Map<String, ColumnType> of(String table) throws IOException {
         Map<String, ColumnType> known = tables.get(table);
-        if (known == null) {
-            known = load(table);
-            tables.put(table, known);
+        if (known != null) {
+            return known;
         }
-        return known;
+        // Blocks that were written at the same time are joined, so all of them need the types that came first.
+        Map<String, ColumnType> loaded = load(table);
+        known = tables.putIfAbsent(table, loaded);
+        return known == null ? loaded : known;
     }
 
     private Map<String, ColumnType> load(String table) throws IOException {

@@ -75,9 +75,18 @@ public final class StatementSpans {
         transactionParent = Optional.empty();
     }
 
+    private Optional<Context> parent() {
+        return inTransaction ? transactionParent : Monitoring.statementParent();
+    }
+
+    /** Whether a statement that starts now has a span. */
+    public boolean isTraced() {
+        return parent().isPresent();
+    }
+
     /** @param rows how often the statement runs in this call: the rows of a JDBC batch */
     public Execution start(String query, int rows) {
-        Optional<Context> parent = inTransaction ? transactionParent : Monitoring.statementParent();
+        Optional<Context> parent = parent();
         if (parent.isEmpty()) {
             return UNTRACED;
         }

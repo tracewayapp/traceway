@@ -176,9 +176,10 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
                 spans.beginTransaction();
             }
             return switch (result) {
-                case CallableStatement s -> proxy(CallableStatement.class, new StatementHandler(s, self, spans, sql(args), null));
+                case CallableStatement s -> proxy(CallableStatement.class,
+                        new StatementHandler(s, self, spans, (String) args[0], null));
                 case PreparedStatement s -> proxy(PreparedStatement.class,
-                        new StatementHandler(s, self, spans, sql(args), cached(args) ? cache : null));
+                        new StatementHandler(s, self, spans, (String) args[0], cached(args) ? cache : null));
                 case Statement s -> proxy(Statement.class, new StatementHandler(s, self, spans, null, null));
                 case null, default -> result;
             };
@@ -193,10 +194,6 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
             return cache != null && args.length == 1;
         }
 
-        private String sql(Object[] args) {
-            return dialect == Dialect.POSTGRES ? numbered((String) args[0]) : (String) args[0];
-        }
-
         /** SQLite and DuckDB compile a statement here, where Go's drivers do it as part of running it. */
         private Object prepare(Method method, Object[] args) throws Throwable {
             try {
@@ -205,10 +202,15 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
                 if (cached(args)) {
                     e = DriverErrors.translate(e);
                 }
-                spans.start(sql(args), 1).executed(e);
+                spans.start(reported((String) args[0]), 1).executed(e);
                 throw e;
             }
         }
+    }
+
+    /** A prepared statement as a monitoring project is told about it. */
+    private String reported(String prepared) {
+        return dialect == Dialect.POSTGRES ? numbered(prepared) : prepared;
     }
 
     /** The placeholders of a PostgreSQL statement as the server sees them: {@code ?} becomes {@code $1}. */
@@ -318,12 +320,13 @@ public final class InstrumentedDataSource extends DelegatingDataSource implement
         private Object execute(String name, Method method, Object[] args) throws Throwable {
             finishReading(null);
             boolean batch = name.endsWith("Batch");
-            String sql = args != null && args.length > 0 && args[0] instanceof String text ? text : prepared == null ? "" : prepared;
+            String own = args != null && args.length > 0 && args[0] instanceof String text ? text : prepared == null ? "" : null;
             int runs = batch ? Math.max(1, batched) : 1;
             if (batch) {
                 batched = 0;
             }
-            Execution execution = spans.start(sql, runs);
+            Execution execution = spans.isTraced() ? spans.start(own == null ? reported(prepared) : own, runs)
+                    : StatementSpans.UNTRACED;
             Object result;
             try {
                 result = call(statement, method, args);

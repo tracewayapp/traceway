@@ -4,8 +4,10 @@ import com.tracewayapp.traceway.app.Parts;
 import com.tracewayapp.traceway.db.ClickHouseSchema;
 import com.tracewayapp.traceway.db.clickhouse.InsertStatement;
 import com.tracewayapp.traceway.models.telemetry.MetricPoint;
+import com.tracewayapp.traceway.models.telemetry.Task;
 import com.tracewayapp.traceway.repositories.telemetry.MetricPointRepository;
 import com.tracewayapp.traceway.repositories.telemetry.Sql;
+import com.tracewayapp.traceway.repositories.telemetry.TaskRepository;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -107,6 +109,21 @@ class ClickHouseInsertsLiveTest {
                 assertEquals(key, declared, insert.table());
             }
         }
+    }
+
+    private static long indexBytes(String table) {
+        return parts.get(ClickHouseSql.class).number(Sql.of("SELECT sum(secondary_indices_uncompressed_bytes) FROM system.parts"
+                + " WHERE active AND database = currentDatabase() AND table = ?", table));
+    }
+
+    @Test
+    void theSkipIndexesOfNewRowsAreLeftToMerges() {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        parts.get(TaskRepository.class).insert(List.of(new Task(UUID.randomUUID(), UUID.randomUUID(), "settle", 1, now, "",
+                Map.of(), "", "", "%032x".formatted(1), "%016x".formatted(1), "", true)));
+        assertEquals(0, indexBytes("tasks_v2"));
+        parts.get(ClickHouseSql.class).execute(Sql.of("OPTIMIZE TABLE tasks_v2 FINAL"));
+        assertTrue(indexBytes("tasks_v2") > 0);
     }
 
     private static void assertOneRowPerSeries(String table, UUID projectId, int series) {

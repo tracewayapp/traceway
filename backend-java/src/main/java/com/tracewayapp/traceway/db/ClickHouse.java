@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -94,7 +95,9 @@ public final class ClickHouse {
     private final String database;
     private final StatementSpans.Target statements;
     private final TableTypes tables = new TableTypes(this);
-    private final Map<String, String> insertSettings;
+    private final Map<String, String> asyncInsertSettings;
+    /** Null until the first insert, see {@link InsertStatement#INDEX_ON_INSERT}. */
+    private volatile Map<String, String> insertSettings;
     /** The head of each insert statement without a limit, compressed and not: there is a fixed number of them. */
     private final Map<String, byte[]> insertHeads = new ConcurrentHashMap<>();
     private final Map<String, byte[]> compressedInsertHeads = new ConcurrentHashMap<>();
@@ -149,8 +152,8 @@ public final class ClickHouse {
                 + "\r\nAccept-Encoding: " + ENCODING + "\r\n";
         this.database = database;
         this.statements = new StatementSpans.Target("clickhouse", database);
-        this.insertSettings = InsertStatement.settings(Env.get("CH_ASYNC_INSERT"), asyncInserts.enabled());
-        this.maxRequests = insertSettings.isEmpty() ? MAX_REQUESTS : Math.max(MAX_REQUESTS, asyncInserts.connections());
+        this.asyncInsertSettings = InsertStatement.settings(Env.get("CH_ASYNC_INSERT"), asyncInserts.enabled());
+        this.maxRequests = asyncInsertSettings.isEmpty() ? MAX_REQUESTS : Math.max(MAX_REQUESTS, asyncInserts.connections());
         this.requests = new Semaphore(maxRequests);
     }
 
@@ -196,10 +199,26 @@ public final class ClickHouse {
      * @param limit how long it may take, null for as long as any statement
      */
     public void insert(InsertStatement insert, List<byte[]> blocks, Duration limit) throws IOException {
+        Map<String, String> settings = insertSettings();
         traced(insert.text(), () -> {
-            run(new Statement(insert.text() + " FORMAT Native", blocks, insertSettings, limit));
+            run(new Statement(insert.text() + " FORMAT Native", blocks, settings, limit));
             return null;
         });
+    }
+
+    /** An older server refuses a setting that it does not have. */
+    private Map<String, String> insertSettings() throws IOException {
+        Map<String, String> known = insertSettings;
+        if (known == null) {
+            boolean canSkipIndexes = lookup("SELECT count() FROM system.settings WHERE name = ?",
+                    List.of(InsertStatement.INDEX_ON_INSERT), null, rows -> rows.next() && rows.firstNumber() > 0);
+            known = new HashMap<>(asyncInsertSettings);
+            if (canSkipIndexes) {
+                known.put(InsertStatement.INDEX_ON_INSERT, "0");
+            }
+            insertSettings = known;
+        }
+        return known;
     }
 
     private ByteBuffer compress(List<byte[]> blocks) {

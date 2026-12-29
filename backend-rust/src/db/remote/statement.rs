@@ -1,6 +1,6 @@
 //! Statements with their arguments and rows, for either database.
 
-use std::{sync::Arc, vec};
+use std::{cell, ops::Range, sync::Arc, vec};
 
 use rusqlite::{
     Error, Result, ToSql,
@@ -34,13 +34,10 @@ impl<'a> Statement<'a> {
     pub fn query(&mut self, args: impl Bind) -> Result<Rows> {
         let args = args.values()?;
         let source = match self.db {
-            Connection::Pg(db) => Source::Pg(db.query(&self.sql, args)?.into_iter()),
+            Connection::Pg(db) => Source::Pg(db.query(&self.sql, args)?.into_iter(), None),
             Connection::Ch(db) => Source::Ch(Box::new(db.read(&self.sql, args)?)),
         };
-        Ok(Rows {
-            source,
-            current: None,
-        })
+        Ok(Rows(source))
     }
 
     pub fn exists(&mut self, args: impl Bind) -> Result<bool> {
@@ -61,84 +58,130 @@ impl<'a> Statement<'a> {
         args: impl Bind,
         mut read: impl FnMut(&Row) -> Result<T>,
     ) -> Result<impl Iterator<Item = Result<T>>> {
-        let mut source = Some(self.query(args)?.source);
+        let mut rows = Some(self.query(args)?);
         Ok(std::iter::from_fn(move || {
-            match source.as_mut()?.next().transpose()? {
-                Ok(row) => Some(read(&row)),
-                Err(e) => {
-                    // A broken result ends here: its caller must not take what came for all of it.
-                    source = None;
-                    Some(Err(e))
-                }
-            }
+            let error = match rows.as_mut()?.next().transpose()? {
+                Ok(row) => return Some(read(row)),
+                Err(error) => error,
+            };
+            // A broken result ends here: its caller must not take what came for all of it.
+            rows = None;
+            Some(Err(error))
         }))
     }
 }
 
-pub struct Rows {
-    source: Source,
-    current: Option<Row>,
+pub struct Rows(Source);
+
+enum Source {
+    Pg(vec::IntoIter<Row>, Option<Row>),
+    Ch(Box<clickhouse::Stream>),
 }
 
 impl Rows {
     pub fn next(&mut self) -> Result<Option<&Row>> {
-        self.current = self.source.next()?;
-        Ok(self.current.as_ref())
-    }
-}
-
-enum Source {
-    Pg(vec::IntoIter<Row>),
-    Ch(Box<clickhouse::Stream>),
-}
-
-impl Source {
-    fn next(&mut self) -> Result<Option<Row>> {
-        match self {
-            Self::Pg(rows) => Ok(rows.next()),
-            Self::Ch(rows) => rows.next(),
+        match &mut self.0 {
+            Source::Pg(rows, current) => {
+                *current = rows.next();
+                Ok(current.as_ref())
+            }
+            Source::Ch(rows) => rows.next(),
         }
     }
 }
 
+#[derive(Clone, Default)]
 pub struct Row {
     names: Arc<Vec<String>>,
-    values: Vec<Value>,
+    /// Where the column is that will probably be asked for next: rows are mostly read in order.
+    next: cell::Cell<usize>,
+    pub cells: Vec<Cell>,
+    /// The texts and bytes of all cells.
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cell {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(Range<usize>),
+    Blob(Range<usize>),
 }
 
 impl Row {
-    pub fn new(names: Arc<Vec<String>>, values: Vec<Value>) -> Self {
-        Self { names, values }
+    /// A row of these columns, without cells so far.
+    pub fn new(mut names: Vec<String>) -> Self {
+        // Of several columns with one name the first counts.
+        for at in 1..names.len() {
+            if names[..at].contains(&names[at]) {
+                names[at].clear();
+            }
+        }
+        Self {
+            names: names.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.next.set(0);
+        self.cells.clear();
+        self.bytes.clear();
+    }
+
+    pub fn push(&mut self, value: ValueRef) {
+        let mut keep = |bytes: &[u8]| {
+            let start = self.bytes.len();
+            self.bytes.extend_from_slice(bytes);
+            start..self.bytes.len()
+        };
+        self.cells.push(match value {
+            ValueRef::Null => Cell::Null,
+            ValueRef::Integer(number) => Cell::Integer(number),
+            ValueRef::Real(number) => Cell::Real(number),
+            ValueRef::Text(text) => Cell::Text(keep(text)),
+            ValueRef::Blob(bytes) => Cell::Blob(keep(bytes)),
+        });
     }
 
     pub fn get<I: Index, T: FromSql>(&self, index: I) -> Result<T> {
-        let index = index.resolve(&self.names)?;
-        let value = self
-            .values
-            .get(index)
-            .ok_or(Error::InvalidColumnIndex(index))?;
-        T::column_result(ValueRef::from(value))
+        let index = index.resolve(self)?;
+        let value = self.value(index).ok_or(Error::InvalidColumnIndex(index))?;
+        T::column_result(value)
             .map_err(|e| Error::FromSqlConversionFailure(index, value.data_type(), Box::new(e)))
+    }
+
+    pub fn value(&self, index: usize) -> Option<ValueRef<'_>> {
+        Some(match self.cells.get(index)? {
+            Cell::Null => ValueRef::Null,
+            Cell::Integer(number) => ValueRef::Integer(*number),
+            Cell::Real(number) => ValueRef::Real(*number),
+            Cell::Text(place) => ValueRef::Text(&self.bytes[place.clone()]),
+            Cell::Blob(place) => ValueRef::Blob(&self.bytes[place.clone()]),
+        })
     }
 }
 
 /// A column of a row, by its position or name.
 pub trait Index {
-    fn resolve(self, names: &[String]) -> Result<usize>;
+    fn resolve(self, row: &Row) -> Result<usize>;
 }
 
 impl Index for usize {
-    fn resolve(self, _: &[String]) -> Result<usize> {
+    fn resolve(self, _: &Row) -> Result<usize> {
         Ok(self)
     }
 }
 
 impl Index for &str {
-    fn resolve(self, names: &[String]) -> Result<usize> {
-        names
-            .iter()
-            .position(|name| name == self)
-            .ok_or_else(|| Error::InvalidColumnName(self.into()))
+    fn resolve(self, row: &Row) -> Result<usize> {
+        let is_it = |at: &usize| row.names[*at] == self;
+        let mut places = (row.next.get()..row.names.len()).chain(0..row.names.len());
+        let found = places.find(is_it);
+        let found = found.ok_or_else(|| Error::InvalidColumnName(self.into()))?;
+        row.next.set(found + 1);
+        Ok(found)
     }
 }
 

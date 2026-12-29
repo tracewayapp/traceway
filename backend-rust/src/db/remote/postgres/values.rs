@@ -1,9 +1,12 @@
 //! Values as PostgreSQL writes them in a text.
 
-use std::{ffi::CString, str::FromStr, sync::Arc};
+use std::{ffi::CString, str::FromStr};
 
 use libpq::PQResult;
-use rusqlite::{Result, types::Value};
+use rusqlite::{
+    Result,
+    types::{Value, ValueRef},
+};
 
 use crate::db::remote::{failure, statement::Row};
 
@@ -41,31 +44,35 @@ pub fn rows(result: &PQResult) -> Result<Vec<Row>> {
         .clone()
         .map(|column| result.field_name(column).ok().flatten().unwrap_or_default())
         .collect();
-    let names: Arc<Vec<String>> = Arc::new(names);
+    let empty = Row::new(names);
     (0..result.ntuples())
-        .map(|row| {
-            let values = columns.clone().map(|column| {
-                result
-                    .value(row, column)
-                    .map_or(Ok(Value::Null), |raw| value(result.field_type(column), raw))
-            });
-            Ok(Row::new(names.clone(), values.collect::<Result<_>>()?))
+        .map(|at| {
+            let mut row = empty.clone();
+            for column in columns.clone() {
+                match result.value(at, column) {
+                    Some(raw) => push(&mut row, result.field_type(column), raw)?,
+                    None => row.push(ValueRef::Null),
+                }
+            }
+            Ok(row)
         })
         .collect()
 }
 
-fn value(kind: u32, raw: &[u8]) -> Result<Value> {
-    Ok(match kind {
-        types::BOOL => Value::Integer((raw == b"t").into()),
-        types::INT2 | types::INT4 | types::INT8 => Value::Integer(parse(raw)?),
-        types::FLOAT4 | types::FLOAT8 | types::NUMERIC => Value::Real(parse(raw)?),
+fn push(row: &mut Row, kind: u32, raw: &[u8]) -> Result<()> {
+    let time;
+    row.push(match kind {
+        types::BOOL => ValueRef::Integer((raw == b"t").into()),
+        types::INT2 | types::INT4 | types::INT8 => ValueRef::Integer(parse(raw)?),
+        types::FLOAT4 | types::FLOAT8 | types::NUMERIC => ValueRef::Real(parse(raw)?),
         types::TIMESTAMP | types::TIMESTAMPTZ => {
             // The session's time zone is UTC.
-            let time = text(raw)?.trim_end_matches("+00");
-            Value::Text(crate::time::display_date(time.into()))
+            time = crate::time::display_date(text(raw)?.trim_end_matches("+00").into());
+            ValueRef::Text(time.as_bytes())
         }
-        _ => Value::Text(text(raw)?.into()),
-    })
+        _ => ValueRef::Text(text(raw)?.as_bytes()),
+    });
+    Ok(())
 }
 
 fn text(raw: &[u8]) -> Result<&str> {
@@ -82,12 +89,23 @@ mod tests {
 
     #[test]
     fn values_have_the_type_of_their_column() {
-        assert_eq!(value(types::BOOL, b"t").unwrap(), Value::Integer(1));
-        assert_eq!(value(types::BOOL, b"f").unwrap(), Value::Integer(0));
-        assert_eq!(value(types::INT8, b"-7").unwrap(), Value::Integer(-7));
-        assert_eq!(value(types::NUMERIC, b"0.25").unwrap(), Value::Real(0.25));
-        assert_eq!(value(25, b"7").unwrap(), Value::Text("7".into()));
-        assert!(value(types::INT4, b"x").is_err());
+        let mut row = Row::default();
+        for (kind, raw, value) in [
+            (types::BOOL, "t", ValueRef::Integer(1)),
+            (types::BOOL, "f", ValueRef::Integer(0)),
+            (types::INT8, "-7", ValueRef::Integer(-7)),
+            (types::NUMERIC, "0.25", ValueRef::Real(0.25)),
+            (25, "7", ValueRef::Text(b"7")),
+            (
+                types::TIMESTAMPTZ,
+                "2026-01-02 03:04:05.6+00",
+                ValueRef::Text(b"2026-01-02T03:04:05.6Z"),
+            ),
+        ] {
+            push(&mut row, kind, raw.as_bytes()).unwrap();
+            assert_eq!(row.value(row.cells.len() - 1), Some(value));
+        }
+        assert!(push(&mut row, types::INT4, b"x").is_err());
     }
 
     #[test]

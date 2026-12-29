@@ -4,6 +4,7 @@
 mod duckdb;
 mod field;
 mod insert;
+mod json;
 #[cfg(not(feature = "pgch"))]
 mod rows;
 mod sql;
@@ -30,6 +31,7 @@ pub use crate::monitoring::duck::Connection;
 pub use ::duckdb::{Error, Result, Row, ToSql, params, params_from_iter};
 pub use field::{Field, Map, Otlp, Shared};
 pub use insert::{Inserter, Inserts, Target};
+pub use json::Stored;
 #[cfg(not(feature = "pgch"))]
 pub use rows::Rows;
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]

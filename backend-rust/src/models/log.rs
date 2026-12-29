@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
-use serde_json::Value;
+use serde_json::value::RawValue;
 
 use super::filter::{FieldFilter, Operator};
 
@@ -97,12 +97,12 @@ pub struct Record {
     pub service_name: String,
     pub body: String,
     pub resource_schema_url: String,
-    pub resource_attributes: Value,
+    pub resource_attributes: Box<RawValue>,
     pub scope_schema_url: String,
     pub scope_name: String,
     pub scope_version: String,
-    pub scope_attributes: Value,
-    pub log_attributes: Value,
+    pub scope_attributes: Box<RawValue>,
+    pub log_attributes: Box<RawValue>,
 }
 
 #[derive(Serialize)]

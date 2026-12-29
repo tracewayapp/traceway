@@ -14,7 +14,7 @@ use super::{
     suggestions::Source,
 };
 use crate::{
-    db::telemetry::{self, Field, Map, Shared, params_from_iter},
+    db::telemetry::{self, Field, Map, Shared, Stored, params_from_iter},
     error::{Error, Result},
     models::{
         log::{AttributeFilter, Bucket, Condition, Histogram, Record, Selection},
@@ -102,6 +102,7 @@ fn search(selection: &Selection) -> (String, String) {
 }
 
 fn read(row: &telemetry::Row) -> telemetry::Result<Record> {
+    let json = |column: &str| row.get(column).map(|Stored(json)| json);
     Ok(Record {
         id: row.get("id")?,
         project_id: row.get("project_id")?,
@@ -114,12 +115,12 @@ fn read(row: &telemetry::Row) -> telemetry::Result<Record> {
         service_name: row.get("service_name")?,
         body: row.get("body")?,
         resource_schema_url: row.get("resource_schema_url")?,
-        resource_attributes: row.get("resource_attributes")?,
+        resource_attributes: json("resource_attributes")?,
         scope_schema_url: row.get("scope_schema_url")?,
         scope_name: row.get("scope_name")?,
         scope_version: row.get("scope_version")?,
-        scope_attributes: row.get("scope_attributes")?,
-        log_attributes: row.get("log_attributes")?,
+        scope_attributes: json("scope_attributes")?,
+        log_attributes: json("log_attributes")?,
     })
 }
 

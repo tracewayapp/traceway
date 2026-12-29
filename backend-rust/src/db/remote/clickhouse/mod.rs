@@ -43,6 +43,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("date_time_input_format", "best_effort"),
     ("output_format_json_quote_64bit_integers", "0"),
     ("output_format_json_validate_utf8", "1"),
+    ("output_format_json_escape_forward_slashes", "0"),
     ("session_timezone", "UTC"),
     // The status then tells whether the statement succeeded, for all of its result.
     ("wait_end_of_query", "1"),

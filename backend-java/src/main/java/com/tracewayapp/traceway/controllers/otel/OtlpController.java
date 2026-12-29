@@ -52,7 +52,7 @@ class OtlpController {
     @Admission(value = Queue.METRICS, prefetch = Prefetch.OTLP)
     ResponseEntity<byte[]> metrics(@CurrentProject Project project, Sender sender,
             OtlpUpload<ExportMetricsServiceRequest> upload) {
-        return upload.answer(metricIngestService.store(project, sender, upload.batch(), upload.bytes()));
+        return upload.answer(metricIngestService.store(project, sender, upload));
     }
 
     @PostMapping("/v1/logs")

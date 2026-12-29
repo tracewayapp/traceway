@@ -14,6 +14,7 @@ import io.opentelemetry.proto.metrics.v1.Metric;
 import io.opentelemetry.proto.metrics.v1.NumberDataPoint;
 import io.opentelemetry.proto.metrics.v1.ResourceMetrics;
 import java.time.Instant;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,28 +36,54 @@ final class MetricConverter {
             "container.name", "container.image.name", "k8s.pod.name", "k8s.namespace.name", "k8s.node.name",
             "k8s.deployment.name", "k8s.container.name", "k8s.cluster.name", "postgresql.database.name");
 
+    private static final String SERVER_NAME_TAG = "server_name";
+    static final byte[] SERVER_NAME = SERVER_NAME_TAG.getBytes(StandardCharsets.US_ASCII);
+
     private final UUID projectId;
-    private final List<MetricPoint> points = new ArrayList<>();
+    private List<MetricPoint> points = new ArrayList<>();
     private final Map<String, MetricRegistration> registrations = new LinkedHashMap<>();
     private final List<SeriesSample> histograms = new ArrayList<>();
     private String serviceName;
     private Map<String, String> resourceTags;
 
-    private MetricConverter(UUID projectId) {
+    MetricConverter(UUID projectId) {
         this.projectId = projectId;
     }
 
     static ConvertedMetrics convert(UUID projectId, ExportMetricsServiceRequest request) {
         MetricConverter converter = new MetricConverter(projectId);
         request.getResourceMetricsList().forEach(converter::add);
-        return new ConvertedMetrics(converter.points, List.copyOf(converter.registrations.values()), converter.histograms);
+        return converter.converted();
+    }
+
+    ConvertedMetrics converted() {
+        return new ConvertedMetrics(points, List.copyOf(registrations.values()), histograms);
+    }
+
+    /** The points since the last call, which are not part of {@link #converted} then. */
+    List<MetricPoint> takePoints() {
+        List<MetricPoint> taken = points;
+        points = new ArrayList<>();
+        return taken;
     }
 
     private void add(ResourceMetrics metrics) {
-        List<KeyValue> resource = metrics.getResource().getAttributesList();
+        in(metrics.getResource().getAttributesList());
+        metrics.getScopeMetricsList().forEach(scope -> scope.getMetricsList().forEach(this::add));
+    }
+
+    /** The metrics that are added next are of this resource. */
+    void in(List<KeyValue> resource) {
         serviceName = Attributes.string(resource, "service.name");
         resourceTags = resourceTags(resource);
-        metrics.getScopeMetricsList().forEach(scope -> scope.getMetricsList().forEach(this::add));
+    }
+
+    String serviceName() {
+        return serviceName;
+    }
+
+    Map<String, String> resourceTags() {
+        return resourceTags;
     }
 
     private static Map<String, String> resourceTags(List<KeyValue> resource) {
@@ -73,7 +100,7 @@ final class MetricConverter {
         return tags;
     }
 
-    private void add(Metric metric) {
+    void add(Metric metric) {
         String name = metric.getName();
         switch (metric.getDataCase()) {
             case GAUGE -> {
@@ -107,7 +134,7 @@ final class MetricConverter {
     }
 
     /** The first metric of a name decides its unit and type. */
-    private void register(String name, String unit, String type) {
+    void register(String name, String unit, String type) {
         registrations.putIfAbsent(name, new MetricRegistration(name, unit, type));
     }
 
@@ -146,7 +173,7 @@ final class MetricConverter {
             tags.putAll(own);
         }
         if (!serviceName.isEmpty()) {
-            tags.put("server_name", serviceName);
+            tags.put(SERVER_NAME_TAG, serviceName);
         }
         return tags;
     }

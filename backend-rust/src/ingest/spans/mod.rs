@@ -3,6 +3,7 @@
 
 pub mod classify;
 pub mod columns;
+mod ids;
 
 use std::{
     cell::OnceCell,
@@ -15,7 +16,6 @@ use std::{
 use chrono::{DateTime, Utc};
 use hashbrown::HashSet;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use super::spans::{
     classify::{
@@ -23,6 +23,7 @@ use super::spans::{
         int_attr, is_streaming, key, promoted, valid_ids,
     },
     columns::{column, events, links, metadata},
+    ids::Ids,
 };
 use crate::{
     app::App,
@@ -112,7 +113,7 @@ pub fn export(
     let mut export = Export {
         app,
         project: id,
-        namespace: Uuid::parse_str(id).map_err(internal)?,
+        ids: Ids::of(id)?,
         symbols_enabled: project.symbols,
         resolved: Resolved::default(),
         client,
@@ -378,7 +379,7 @@ struct Export<'a> {
     app: &'a App,
     project: &'a str,
     /// The project again, from which the ids of its records are derived.
-    namespace: Uuid,
+    ids: Ids,
     symbols_enabled: bool,
     resolved: Resolved,
     /// Whether the project is a browser's or an app's, whose spans are never promoted.
@@ -543,10 +544,7 @@ impl Export<'_> {
         if kind.is_none() && !has_exception {
             return Ok(());
         }
-        let mut name = [0; 24];
-        name[..16].copy_from_slice(span.trace_id);
-        name[16..].copy_from_slice(span.span_id);
-        let id = Uuid::new_v5(&self.namespace, &name);
+        let id = self.ids.id(span);
         let attributes = texts.shown();
         let client_ip = match string_attr(&span.attributes, "client.address") {
             "" => string_attr(&span.attributes, "net.peer.ip"),

@@ -13,7 +13,10 @@ use prost::encoding::{
 };
 use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-use crate::error::{Result, err};
+use crate::{
+    error::{Result, err, internal},
+    models::otlp,
+};
 
 pub struct Message(pub &'static [Field]);
 
@@ -67,23 +70,49 @@ pub fn decode<T: prost::Message + Default>(
     data: &[u8],
     protobuf: bool,
 ) -> Result<T> {
-    let encoded;
+    T::decode(&*encoded(message, data, protobuf)?).map_err(invalid)
+}
+
+/// The protobuf encoding of a request that is not too long to be read.
+pub fn encoded<'a>(
+    message: &'static Message,
+    data: &'a [u8],
+    protobuf: bool,
+) -> Result<Cow<'a, [u8]>> {
     let data = if protobuf {
-        data
+        Cow::Borrowed(data)
     } else {
-        encoded =
-            to_protobuf(message, data).map_err(|e| err(400, &format!("Invalid OTLP JSON: {e}")))?;
-        &encoded[..]
+        let data = to_protobuf(message, data);
+        Cow::Owned(data.map_err(|e| err(400, &format!("Invalid OTLP JSON: {e}")))?)
     };
     let is_small = data.len() < SMALL;
     if !is_small
         && message
-            .fields(data, 0)
+            .fields(&data, 0)
             .is_some_and(|fields| fields > MAX_FIELDS)
     {
         return Err(err(413, "request holds too many items"));
     }
-    T::decode(data).map_err(|e| err(400, &format!("Invalid OTLP: {e}")))
+    Ok(data)
+}
+
+/// Reads a request where it is. `Sent` is prost's type for it, which explains what cannot be read.
+pub fn read<'a, T: otlp::Message<'a>, Sent: prost::Message + Default>(
+    data: &'a [u8],
+) -> Result<(T, bool)> {
+    otlp::read(data).map_err(|_| match Sent::decode(data) {
+        Err(error) => invalid(error),
+        Ok(_) => internal("prost reads a request that this server does not"),
+    })
+}
+
+/// The same request as prost writes it.
+pub fn rewritten<Sent: prost::Message + Default>(data: &[u8]) -> Result<Vec<u8>> {
+    Ok(Sent::decode(data).map_err(invalid)?.encode_to_vec())
+}
+
+fn invalid(error: prost::DecodeError) -> crate::Error {
+    err(400, &format!("Invalid OTLP: {error}"))
 }
 
 /// How many fields the items of the lists in a request may have, set or not. Each takes about 20 bytes
@@ -444,7 +473,8 @@ fn base64(text: &str) -> Option<Vec<u8>> {
 mod tests {
     use opentelemetry_proto::tonic::{
         collector::{
-            metrics::v1::ExportMetricsServiceRequest, trace::v1::ExportTraceServiceRequest,
+            logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest,
+            trace::v1::ExportTraceServiceRequest,
         },
         common::v1::any_value::Value,
         metrics::v1::metric::Data,
@@ -583,5 +613,107 @@ mod tests {
         assert_eq!(point.bucket_counts, [1, 2, 3]);
         assert_eq!(point.explicit_bounds, [1.0, 2.5]);
         assert_eq!(point.exemplars[0].trace_id.len(), 16);
+    }
+
+    /// A request with any of the fields of `message`, now and then in no order, twice, or broken.
+    fn random(message: &Message, depth: usize, random: &mut impl FnMut(usize) -> usize) -> Vec<u8> {
+        let mut out = vec![];
+        for _ in 0..random(3) + 1 {
+            let start = random(40).saturating_sub(30);
+            for field in message.0.iter().skip(start) {
+                if random(3) == 0 {
+                    continue;
+                }
+                let number = field.number + u32::from(random(400) == 0) * 40;
+                match &field.kind {
+                    Kind::Message(_) if depth == 0 => {}
+                    Kind::Message(inner) => {
+                        let inner = self::random(inner, depth - 1, random);
+                        encode_key(number, WireType::LengthDelimited, &mut out);
+                        encode_varint(inner.len() as u64, &mut out);
+                        out.extend(inner);
+                    }
+                    Kind::String | Kind::Bytes | Kind::Id => {
+                        encode_key(number, WireType::LengthDelimited, &mut out);
+                        let text = ["", "a", "\u{e9}", "sixteen bytes..."][random(4)];
+                        encode_varint(text.len() as u64, &mut out);
+                        out.extend(text.bytes());
+                        if random(500) == 0 {
+                            out.pop();
+                            out.push(0xff);
+                        }
+                    }
+                    Kind::Double | Kind::Fixed64 | Kind::Sfixed64 => {
+                        encode_key(number, WireType::SixtyFourBit, &mut out);
+                        out.extend([0, random(2) as u8, 0, 0, 0, 0, 0, 0]);
+                    }
+                    Kind::Fixed32 => {
+                        encode_key(number, WireType::ThirtyTwoBit, &mut out);
+                        out.extend([random(2) as u8, 0, 0, 0]);
+                    }
+                    _ => {
+                        encode_key(number, WireType::Varint, &mut out);
+                        let most = if random(50) == 0 { u64::MAX } else { 300 };
+                        let value = [0, 1, 2, most][random(4)];
+                        encode_varint(value, &mut out);
+                        // Longer than it has to be.
+                        if random(100) == 0 && value != u64::MAX {
+                            *out.last_mut().unwrap() |= 0x80;
+                            out.push(0);
+                        }
+                    }
+                }
+            }
+            if random(3) > 0 {
+                break;
+            }
+        }
+        if random(200) == 0 {
+            out.pop();
+        }
+        out
+    }
+
+    /// Reads requests with prost and with `read`, which tells whether they are as prost writes them.
+    fn agree<Sent: prost::Message + Default + fmt::Debug>(
+        message: &'static Message,
+        read: impl Fn(&[u8]) -> Option<bool>,
+    ) {
+        let mut valid = 0;
+        for seed in 1..=4000 {
+            let mut state: u64 = seed;
+            let data = random(message, 6, &mut |most| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 20) as usize % most
+            });
+            let sent = Sent::decode(&*data);
+            let canonical = read(&data);
+            assert_eq!(sent.is_ok(), canonical.is_some(), "{seed}: {sent:?}");
+            let Ok(sent) = sent else { continue };
+            valid += 1;
+            let again = sent.encode_to_vec();
+            assert!(read(&again).is_some());
+            // Only of spans it matters.
+            if message.0[0].name == "resource_spans" {
+                assert_eq!(canonical, Some(again == data), "{seed}: {sent:?}");
+                assert_eq!(read(&again), Some(true), "{seed}: {sent:?}");
+            }
+        }
+        assert!((400..3900).contains(&valid), "{valid}");
+    }
+
+    #[test]
+    fn what_is_read_in_place_is_what_prost_reads() {
+        agree::<ExportTraceServiceRequest>(&schema::TRACES_REQUEST, |data| {
+            Some(otlp::read::<otlp::TracesRequest>(data).ok()?.1)
+        });
+        agree::<ExportLogsServiceRequest>(&schema::LOGS_REQUEST, |data| {
+            Some(otlp::read::<otlp::LogsRequest>(data).ok()?.1)
+        });
+        agree::<ExportMetricsServiceRequest>(&schema::METRICS_REQUEST, |data| {
+            Some(otlp::read::<otlp::MetricsRequest>(data).ok()?.1)
+        });
     }
 }

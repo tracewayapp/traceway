@@ -2,11 +2,13 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use opentelemetry_proto::tonic::common::v1::{AnyValue, any_value};
+use prost::Message;
 use serde_json::Value as Json;
 
 use crate::{
     ingest::{self, float_text},
     json,
+    models::otlp,
     query::units::duration_text,
 };
 
@@ -57,8 +59,10 @@ impl From<Option<&AnyValue>> for Value {
                 Self::Array(items.collect())
             }
             Some(Sent::KvlistValue(list)) => {
-                let object = ingest::json_object(&list.values);
-                Self::Text(json::canonical(&object).unwrap_or_default())
+                let list = list.encode_to_vec();
+                let object = otlp::read::<otlp::KeyValueList>(&list);
+                let object = object.map(|(list, _)| ingest::json_object(&list.values));
+                Self::Text(json::canonical(&object.unwrap_or_default()).unwrap_or_default())
             }
             Some(Sent::StringValueStrindex(_)) | None => Self::Nil,
         }

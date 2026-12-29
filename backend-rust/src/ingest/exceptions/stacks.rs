@@ -2,11 +2,10 @@
 
 use std::{cell::RefCell, collections::HashMap};
 
-use opentelemetry_proto::tonic::{common::v1::KeyValue, trace::v1::Span};
-
 use super::{MESSAGE, STACK, TYPE, field, stack};
 use crate::{
-    ingest::{attributes::attrs, spans::classify::has_exception, string_attr},
+    ingest::{fields, spans::classify::has_exception, string_attr},
+    models::otlp::{KeyValue, Span},
     symbols,
 };
 
@@ -55,12 +54,12 @@ pub struct Stacks<'a> {
     pub symbols_enabled: bool,
     pub project: &'a str,
     pub scope: &'a str,
-    pub resource: &'a [KeyValue],
+    pub resource: &'a [KeyValue<'a>],
 }
 
 /// The time and the attributes of each exception on a span. Some SDKs describe one on the span
 /// itself.
-pub fn exceptions(span: &Span) -> impl Iterator<Item = (u64, &[KeyValue])> {
+pub fn exceptions<'a>(span: &'a Span<'a>) -> impl Iterator<Item = (u64, &'a [KeyValue<'a>])> {
     let events = span.events.iter().filter(|event| event.name == "exception");
     let own = (events.clone().next().is_none() && has_exception(&span.attributes))
         .then_some((span.start_time_unix_nano, span.attributes.as_slice()));
@@ -82,7 +81,7 @@ impl Stacks<'_> {
     /// Looks up what storing a log record asks for.
     pub fn look_up_record(&self, event: &str, raw: &[KeyValue]) {
         if self.symbols_enabled && !string_attr(raw, STACK).is_empty() {
-            let mut fields = attrs(raw);
+            let mut fields = fields(raw);
             self.symbolicate_record(&mut fields, raw);
             if event == "exception" {
                 self.of_record(&fields);

@@ -11,7 +11,7 @@ use super::{
     span::Span,
 };
 use crate::{
-    db::telemetry::Inserts,
+    db::telemetry::{Field, Inserts, Map},
     error::{Result, internal},
     notifications,
     repositories::telemetry::{
@@ -69,20 +69,20 @@ impl Rows<'_, '_> {
     pub fn run(&self, run: Run, id: Uuid) -> Result<()> {
         let trace = id.simple().to_string();
         let at = recorded(run.recorded_at);
-        let attributes = json!(run.attributes);
-        let id_text = id.to_string();
+        let attributes = Map::from(&run.attributes);
+        let attributes = Field::Map(&attributes);
         if run.is_task {
             tasks::insert(
                 self.inserts,
                 NewRun {
-                    id: &id_text,
+                    id: Field::Id(id),
                     project: self.project,
-                    trace: &trace,
-                    span: &trace,
+                    trace: Field::Text(&trace),
+                    span: Field::Text(&trace),
                     parent: None,
                     task: &run.endpoint,
                     duration: run.duration,
-                    recorded_at: &at,
+                    recorded_at: Field::Text(&at),
                     client_ip: &run.client_ip,
                     attributes,
                     version: self.version,
@@ -99,14 +99,14 @@ impl Rows<'_, '_> {
             endpoints::insert(
                 self.inserts,
                 NewRequest {
-                    id: &id_text,
+                    id: Field::Id(id),
                     project: self.project,
-                    trace: &trace,
-                    span: &trace,
+                    trace: Field::Text(&trace),
+                    span: Field::Text(&trace),
                     parent: None,
                     endpoint,
                     duration: run.duration,
-                    recorded_at: &at,
+                    recorded_at: Field::Text(&at),
                     status: run.status_code.clamp(0, i16::MAX.into()) as i16,
                     body_size: run.body_size.clamp(0, i32::MAX.into()) as i32,
                     client_ip: &run.client_ip,

@@ -1,16 +1,17 @@
 //! Stored spans as the dashboard gets them, and the SQL that picks the one row of each.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, TimeDelta, Utc};
 #[cfg(feature = "duckdb")]
 use duckdb::OptionalExt;
 #[cfg(not(feature = "duckdb"))]
 use rusqlite::OptionalExtension;
-use serde_json::Value;
 
 use super::store::spans::trace_key;
 pub use super::store::spans::{END, LIMITS_DAYS, PREVIEW, SETTINGS, START};
 use crate::{
-    db::telemetry::{self, Inserts, ToSql, params, params_from_iter},
+    db::telemetry::{self, Field, Inserts, Map, Otlp, params_from_iter},
     error::{Result, invalid},
     models::span::Span,
     time::{display_date, stamp},
@@ -115,9 +116,9 @@ pub fn payload(db: &telemetry::Connection, lookup: &Lookup, span: &str) -> Resul
 /// A span to store as it was sent.
 pub struct NewSpan<'a> {
     pub project: &'a str,
-    pub trace: &'a str,
-    pub id: &'a str,
-    pub parent: &'a str,
+    pub trace: &'a [u8],
+    pub id: &'a [u8],
+    pub parent: &'a [u8],
     pub name: &'a str,
     pub kind: i32,
     pub status_code: i32,
@@ -129,7 +130,8 @@ pub struct NewSpan<'a> {
     pub start: u64,
     pub end: u64,
     pub duration: i64,
-    pub recorded_at: &'a str,
+    /// In nanoseconds as well.
+    pub recorded_at: i64,
     pub trace_state: &'a str,
     pub flags: u32,
     pub dropped_attributes: u32,
@@ -137,50 +139,49 @@ pub struct NewSpan<'a> {
     pub dropped_links: u32,
     pub resource_schema_url: &'a str,
     pub scope_schema_url: &'a str,
-    pub attributes: Value,
+    pub attributes: &'a Map<'a>,
     /// JSON, as are the next three.
     pub resource: &'a str,
     pub scope: &'a str,
-    pub events: String,
-    pub links: String,
-    pub otlp: Vec<u8>,
+    pub events: &'a str,
+    pub links: &'a str,
+    pub otlp: &'a Otlp<'a>,
 }
 
 pub fn insert(rows: &Inserts, span: NewSpan) -> telemetry::Result<()> {
-    insert_row(
-        rows,
-        span.project,
-        span.trace,
-        "span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp",
-        params![
-            span.id,
-            span.parent,
-            span.name,
-            span.kind,
-            span.status_code,
-            span.status_message,
-            span.service,
-            span.scope_name,
-            span.scope_version,
-            span.start.to_string(),
-            span.end.to_string(),
-            span.duration,
-            span.recorded_at,
-            span.trace_state,
-            span.flags,
-            span.dropped_attributes,
-            span.dropped_events,
-            span.dropped_links,
-            span.resource_schema_url,
-            span.scope_schema_url,
-            span.attributes,
-            span.resource,
-            span.scope,
-            span.events,
-            span.links,
-            span.otlp
-        ],
-    )
+    const COLUMNS: &str = "project_id,trace_id,span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp";
+    let row = [
+        Field::Text(span.project),
+        Field::Hex(span.trace),
+        Field::Hex(span.id),
+        Field::Hex(span.parent),
+        Field::Text(span.name),
+        Field::Integer(span.kind.into()),
+        Field::Integer(span.status_code.into()),
+        Field::Text(span.status_message),
+        Field::Text(span.service),
+        Field::Text(span.scope_name),
+        Field::Text(span.scope_version),
+        Field::Unsigned(span.start),
+        Field::Unsigned(span.end),
+        Field::Integer(span.duration),
+        Field::Time(span.recorded_at),
+        Field::Text(span.trace_state),
+        Field::Integer(span.flags.into()),
+        Field::Integer(span.dropped_attributes.into()),
+        Field::Integer(span.dropped_events.into()),
+        Field::Integer(span.dropped_links.into()),
+        Field::Text(span.resource_schema_url),
+        Field::Text(span.scope_schema_url),
+        Field::Map(span.attributes),
+        Field::Text(span.resource),
+        Field::Text(span.scope),
+        Field::Text(span.events),
+        Field::Text(span.links),
+        Field::Otlp(span.otlp),
+    ];
+    let key = trace_key(span.project, || hex::encode(span.trace));
+    insert_row(rows, COLUMNS, &row, key)
 }
 
 /// A span to store that an SDK from before OpenTelemetry sent.
@@ -198,54 +199,46 @@ pub struct NewNativeSpan<'a> {
     pub end: u64,
     pub duration: i64,
     pub recorded_at: String,
-    pub attributes: Value,
-    pub resource: Value,
-    /// JSON.
+    pub attributes: &'a BTreeMap<String, String>,
+    /// JSON, as is `scope`.
+    pub resource: String,
     pub scope: &'a str,
     pub otlp: Vec<u8>,
 }
 
 pub fn insert_native(rows: &Inserts, span: NewNativeSpan) -> telemetry::Result<()> {
-    insert_row(
-        rows,
-        span.project,
-        span.trace,
-        "span_id,parent_span_id,name,span_kind,status_code,service_name,\
-    start_time_unix_nano,end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp",
-        params![
-            span.id,
-            span.parent,
-            span.name,
-            span.kind,
-            span.status_code,
-            span.service,
-            span.start.to_string(),
-            span.end.to_string(),
-            span.duration,
-            span.recorded_at,
-            span.attributes,
-            span.resource,
-            span.scope,
-            span.otlp
-        ],
-    )
+    const COLUMNS: &str = "project_id,trace_id,span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp";
+    let row = [
+        Field::Text(span.project),
+        Field::Text(span.trace),
+        Field::Text(span.id),
+        Field::Text(span.parent),
+        Field::Text(span.name),
+        Field::Integer(span.kind.into()),
+        Field::Integer(span.status_code.into()),
+        Field::Text(span.service),
+        Field::Unsigned(span.start),
+        Field::Unsigned(span.end),
+        Field::Integer(span.duration),
+        Field::Text(&span.recorded_at),
+        Field::Map(&Map::from(span.attributes)),
+        Field::Text(&span.resource),
+        Field::Text(span.scope),
+        Field::Bytes(&span.otlp),
+    ];
+    let key = trace_key(span.project, || span.trace.into());
+    insert_row(rows, COLUMNS, &row, key)
 }
 
-/// `columns` and `row` hold what follows the project and the trace.
 fn insert_row(
     rows: &Inserts,
-    project: &str,
-    trace: &str,
     columns: &str,
-    row: &[&dyn ToSql],
+    row: &[Field],
+    trace_key: Option<String>,
 ) -> telemetry::Result<()> {
-    let mut all: Vec<&dyn ToSql> = vec![&project, &trace];
-    all.extend_from_slice(row);
-    let mut columns = format!("project_id,trace_id,{columns}");
-    let key = trace_key(project, trace);
-    if let Some(key) = &key {
-        all.push(key);
-        columns += ",trace_key";
-    }
-    rows.add("spans_v2", &columns, &all)
+    let Some(key) = trace_key else {
+        return rows.add_fields("spans_v2", columns, row);
+    };
+    let row = [row, &[Field::Text(&key)]].concat();
+    rows.add_fields("spans_v2", &format!("{columns},trace_key"), &row)
 }

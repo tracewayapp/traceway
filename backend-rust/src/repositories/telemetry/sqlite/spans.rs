@@ -14,7 +14,7 @@ pub const PREVIEW: &str = r#"substr(coalesce(json_extract(span_attributes,'$."db
 substr(coalesce(nullif(json_extract(span_attributes,'$."http.response.status_code"'),''),json_extract(span_attributes,'$."http.status_code"'),''),1,8) AS http_status"#;
 
 /// One column to find the spans of a trace by, which only DuckDB has.
-pub fn trace_key(_: &str, _: &str) -> Option<String> {
+pub fn trace_key(_: &str, _: impl FnOnce() -> String) -> Option<String> {
     None
 }
 

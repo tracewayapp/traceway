@@ -51,7 +51,10 @@ max(e.recorded_at) AS seen,max(e.is_root),max(CASE WHEN e.is_root=0 THEN 1 ELSE 
     );
     let mut groups = db
         .prepare_cached(&sql)?
-        .query_map(params_from_iter(project.into_iter().chain(&scope.args)), from_row)?
+        .query_map(
+            params_from_iter(project.into_iter().chain(&scope.args)),
+            from_row,
+        )?
         .collect::<telemetry::Result<Vec<_>>>()?;
     for group in groups.iter_mut().filter(|group| group.stream) {
         (group.p50, group.p95, group.p99, group.avg) = (0., 0., 0., 0.);

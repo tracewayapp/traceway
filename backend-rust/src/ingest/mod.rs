@@ -17,8 +17,8 @@ use std::net::IpAddr;
 use crate::models::project::TokenProject;
 
 pub use attributes::{
-    attrs, float_text, json_object, otel_id, otel_time, received_at, stored_attrs, string_attr,
-    text, typed_attrs,
+    attrs, fields, float_text, json_object, now_nanos, otel_id, otel_nanos, received_at,
+    stored_attrs, string_attr, text, typed_attrs,
 };
 pub use registry::{Names, Registry};
 

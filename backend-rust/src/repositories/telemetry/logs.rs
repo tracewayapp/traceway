@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use serde_json::json;
+use uuid::Uuid;
 
 use super::{
     charts::{Chart, Measure},
@@ -13,7 +14,7 @@ use super::{
     suggestions::Source,
 };
 use crate::{
-    db::telemetry::{self, params_from_iter},
+    db::telemetry::{self, Field, Map, Shared, params_from_iter},
     error::{Error, Result},
     models::{
         log::{AttributeFilter, Bucket, Condition, Histogram, Record, Selection},
@@ -255,23 +256,24 @@ pub fn chart<'a>(
 
 /// A record to store.
 pub struct NewRecord<'a> {
-    pub id: String,
+    pub id: Uuid,
     pub project: &'a str,
-    pub at: String,
-    pub trace: &'a str,
-    pub span: &'a str,
+    /// In nanoseconds since 1970.
+    pub at: i64,
+    pub trace: &'a [u8],
+    pub span: &'a [u8],
     pub trace_flags: u8,
-    pub severity_text: String,
+    pub severity_text: &'a str,
     pub severity: u8,
     pub service: &'a str,
     pub body: &'a str,
     pub resource_schema_url: &'a str,
-    pub resource: &'a str,
+    pub resource: &'a Shared<'a>,
     pub scope_schema_url: &'a str,
     pub scope_name: &'a str,
     pub scope_version: &'a str,
-    pub scope: &'a str,
-    pub attributes: String,
+    pub scope: &'a Shared<'a>,
+    pub attributes: &'a Map<'a>,
 }
 
 /// Stores records.
@@ -284,24 +286,24 @@ impl<'a> Writer<'a> {
     }
 
     pub fn add(&mut self, record: NewRecord) -> telemetry::Result<()> {
-        self.0.add(telemetry::params![
-            record.id,
-            record.project,
-            record.at,
-            record.trace,
-            record.span,
-            record.trace_flags,
-            record.severity_text,
-            record.severity,
-            record.service,
-            record.body,
-            record.resource_schema_url,
-            record.resource,
-            record.scope_schema_url,
-            record.scope_name,
-            record.scope_version,
-            record.scope,
-            record.attributes
+        self.0.add_fields(&[
+            Field::Id(record.id),
+            Field::Text(record.project),
+            Field::Time(record.at),
+            Field::Hex(record.trace),
+            Field::Hex(record.span),
+            Field::Integer(record.trace_flags.into()),
+            Field::Text(record.severity_text),
+            Field::Integer(record.severity.into()),
+            Field::Text(record.service),
+            Field::Text(record.body),
+            Field::Text(record.resource_schema_url),
+            Field::Shared(record.resource),
+            Field::Text(record.scope_schema_url),
+            Field::Text(record.scope_name),
+            Field::Text(record.scope_version),
+            Field::Shared(record.scope),
+            Field::Map(record.attributes),
         ])
     }
 

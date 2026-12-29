@@ -2,7 +2,7 @@
 //! for the main database.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
         mpsc::{SyncSender, sync_channel},
@@ -135,14 +135,15 @@ impl Progress {
     }
 }
 
+pub const CAPTURE_IDS: &str = "traceway.capture.ids";
+
 #[derive(Default)]
 pub struct Captures(HashSet<Uuid>);
 impl Captures {
-    pub fn observe(&mut self, attrs: &BTreeMap<String, String>) {
+    /// Notes the captures that the attribute `CAPTURE_IDS` of a record or a span names.
+    pub fn observe(&mut self, ids: Option<&str>) {
         if self.0.len() < 20
-            && let Some(raw) = attrs
-                .get("traceway.capture.ids")
-                .filter(|s| s.len() <= 4096)
+            && let Some(raw) = ids.filter(|s| s.len() <= 4096)
             && let Ok(ids) = serde_json::from_str::<Vec<String>>(raw)
         {
             for value in ids {

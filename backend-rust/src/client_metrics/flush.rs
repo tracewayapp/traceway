@@ -6,13 +6,14 @@ use std::{
     time::Instant,
 };
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde_json::json;
 
 use super::{Cell, Example, Key, catalog};
 use crate::{
     app::App,
-    error::{Result, invalid},
+    db::telemetry::Map,
+    error::Result,
     monitoring,
     repositories::{
         telemetry::{
@@ -21,7 +22,6 @@ use crate::{
         },
         transactional::metric_registry,
     },
-    time::stamp,
     unwind::Lock,
 };
 
@@ -82,8 +82,9 @@ fn store(app: &App, cells: HashMap<Key, Cell>, examples: Vec<Example>) -> Result
 
     let mut points = metric_points::Writer::new(&tx);
     for (key, cell) in cells.iter().filter(|(_, cell)| cell.count > 0.) {
-        let at = DateTime::from_timestamp(key.minute * 60, 0).ok_or_else(invalid)?;
-        points.add(&key.project, &key.name, cell.count, &key.dims, stamp(at))?;
+        let at = key.minute * 60_000_000_000;
+        let tags = Map::from(&key.dims);
+        points.add(&key.project, &key.name, cell.count, &tags, at)?;
     }
     points.finish()?;
 

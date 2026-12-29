@@ -2,11 +2,12 @@
 
 mod batch;
 
-use opentelemetry_proto::tonic::metrics::v1::{ExponentialHistogramDataPoint, HistogramDataPoint};
-
 pub use batch::{Batch, Cache, Sample};
 
-use crate::models::histogram::{Histogram, bound};
+use crate::models::{
+    histogram::{Histogram, bound},
+    otlp::{ExponentialHistogramDataPoint, HistogramDataPoint},
+};
 
 impl Histogram {
     fn finish(&mut self, sum: Option<f64>, min: Option<f64>, max: Option<f64>) {

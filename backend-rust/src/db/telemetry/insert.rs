@@ -4,7 +4,7 @@ use std::{borrow::Cow, cell::RefCell};
 
 #[cfg(not(feature = "pgch"))]
 use super::Rows;
-use super::{Connection, Result, ToSql, Transaction};
+use super::{Connection, Field, Result, ToSql, Transaction};
 
 #[cfg(feature = "duckdb")]
 type Writer<'a> = crate::monitoring::duck::Appender<'a>;
@@ -95,6 +95,24 @@ impl<'a> Inserter<'a> {
             Open::Memory(rows, table) => rows.add(*table, row),
         }
     }
+    /// The same for values as an upload has them.
+    pub fn add_fields(&mut self, row: &[Field]) -> Result<()> {
+        #[cfg(feature = "pgch")]
+        {
+            if self.writer.is_none() {
+                self.writer = Some(self.open()?);
+            }
+            let Some(Open::Store(writer)) = &self.writer else {
+                unreachable!("it was just opened");
+            };
+            writer.insert(row)
+        }
+        #[cfg(not(feature = "pgch"))]
+        {
+            let row: Vec<_> = row.iter().map(|value| value as &dyn ToSql).collect();
+            self.add(&row)
+        }
+    }
     /// Before the transaction commits: what is dropped instead may fail unseen.
     pub fn finish(self) -> Result<()> {
         #[cfg(feature = "duckdb")]
@@ -126,6 +144,18 @@ impl<'a> Inserts<'a> {
         }
     }
     pub fn add(&self, table: &'static str, columns: &str, row: &[&dyn ToSql]) -> Result<()> {
+        self.with(table, columns, |rows| rows.add(row))
+    }
+    /// The same for values as an upload has them.
+    pub fn add_fields(&self, table: &'static str, columns: &str, row: &[Field]) -> Result<()> {
+        self.with(table, columns, |rows| rows.add_fields(row))
+    }
+    fn with(
+        &self,
+        table: &'static str,
+        columns: &str,
+        add: impl FnOnce(&mut Inserter<'a>) -> Result<()>,
+    ) -> Result<()> {
         let mut tables = self.tables.borrow_mut();
         let known = tables
             .iter()
@@ -134,7 +164,7 @@ impl<'a> Inserts<'a> {
         if known.is_none() {
             tables.push(Inserter::new(self.target, table, columns.to_owned()));
         }
-        tables[at].add(row)
+        add(&mut tables[at])
     }
     /// Before the transaction commits, as an inserter's.
     pub fn finish(self) -> Result<()> {

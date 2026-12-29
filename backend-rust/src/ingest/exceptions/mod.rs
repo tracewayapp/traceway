@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 const TYPE: &str = "exception.type";
 const MESSAGE: &str = "exception.message";
-const STACK: &str = "exception.stacktrace";
+pub const STACK: &str = "exception.stacktrace";
 const ID: &str = "traceway.exception.id";
 
 fn field<'a>(fields: &'a BTreeMap<String, String>, key: &str) -> &'a str {

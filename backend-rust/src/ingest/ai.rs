@@ -2,10 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use opentelemetry_proto::tonic::{
-    common::v1::{AnyValue, KeyValue, any_value::Value as Field},
-    trace::v1::Span,
-};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -15,6 +11,7 @@ use crate::{
     db::telemetry,
     error::Result,
     ingest::string_attr,
+    models::otlp::{AnyValue, KeyValue, Span, Value as Field},
     repositories::{
         telemetry::ai_traces::{self, NewCall},
         transactional::projects,
@@ -23,7 +20,7 @@ use crate::{
 };
 
 type Fields = BTreeMap<String, String>;
-fn string(v: Option<&AnyValue>) -> &str {
+fn string<'a>(v: Option<&AnyValue<'a>>) -> &'a str {
     match v.and_then(|v| v.value.as_ref()) {
         Some(Field::StringValue(s)) => s,
         _ => "",
@@ -186,12 +183,12 @@ fn tool_calls(output: &str, attrs: &Attributes) -> (i64, String) {
 fn sanitize(name: &str) -> String {
     name.replace(',', "").trim().to_owned()
 }
-struct Attributes<'a>(HashMap<&'a str, &'a AnyValue>);
+struct Attributes<'a>(HashMap<&'a str, &'a AnyValue<'a>>);
 impl<'a> Attributes<'a> {
-    fn new(kvs: &'a [KeyValue]) -> Self {
+    fn new(kvs: &'a [KeyValue<'a>]) -> Self {
         Self(
             kvs.iter()
-                .filter_map(|kv| Some((kv.key.as_str(), kv.value.as_ref()?)))
+                .filter_map(|kv| Some((kv.key, kv.value.as_ref()?)))
                 .collect(),
         )
     }
@@ -225,7 +222,7 @@ impl<'a> Attributes<'a> {
         if let Some(v) = self.0.get(format!("gen_ai.{side}.messages").as_str()) {
             let s = crate::ingest::text(v);
             if !s.is_empty() {
-                return s;
+                return s.into_owned();
             }
         }
         let s = self.text(&[&format!("trace.{side}"), &format!("span.{side}")]);
@@ -373,7 +370,7 @@ pub struct CallData<'a> {
     pub at: &'a str,
     pub duration: i64,
     pub status: i32,
-    pub resource: &'a [KeyValue],
+    pub resource: &'a [KeyValue<'a>],
     pub service: &'a str,
     pub version: &'a str,
     pub matcher: &'a Matcher,
@@ -471,7 +468,7 @@ impl CallData<'_> {
             .cost(&["gen_ai.usage.total_cost", "llm.cost.total"])
             .unwrap_or(input_cost + output_cost);
         let name = match a.text(&["trace.name"]) {
-            "" => s.name.as_str(),
+            "" => s.name,
             v => v,
         };
         let mut finish = a.text(&["gen_ai.response.finish_reason"]).to_owned();
@@ -482,7 +479,7 @@ impl CallData<'_> {
                 .filter(|kv| kv.key == "gen_ai.response.finish_reasons")
                 .filter_map(|kv| kv.value.as_ref()?.value.as_ref())
                 .flat_map(|v| match v {
-                    Field::StringValue(s) => vec![s.as_str()],
+                    Field::StringValue(s) => vec![*s],
                     Field::ArrayValue(items) => {
                         items.values.iter().map(|i| string(Some(i))).collect()
                     }

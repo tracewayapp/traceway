@@ -1,11 +1,10 @@
 //! Runs of background tasks.
 
 use chrono::{DateTime, Utc};
-use serde_json::Value;
 
 use super::store::durations;
 use crate::{
-    db::telemetry::{self, params_from_iter},
+    db::telemetry::{self, Field, params_from_iter},
     error::Result,
     time::stamp,
 };
@@ -64,58 +63,41 @@ pub fn count_failed(db: &telemetry::Connection, runs: &Runs) -> Result<i64> {
 
 /// A run to store.
 pub struct NewRun<'a> {
-    pub id: &'a str,
+    pub id: Field<'a>,
     pub project: &'a str,
-    pub trace: &'a str,
-    pub span: &'a str,
+    pub trace: Field<'a>,
+    pub span: Field<'a>,
     /// The span it is in, empty for the root of a trace. The SDKs before OpenTelemetry know none.
-    pub parent: Option<&'a str>,
+    pub parent: Option<Field<'a>>,
     pub task: &'a str,
     pub duration: i64,
-    pub recorded_at: &'a str,
+    pub recorded_at: Field<'a>,
     pub client_ip: &'a str,
-    pub attributes: Value,
+    pub attributes: Field<'a>,
     pub version: &'a str,
     pub server: &'a str,
 }
 
 pub fn insert(rows: &telemetry::Inserts, run: NewRun) -> telemetry::Result<()> {
-    let Some(parent) = run.parent else {
-        return rows.add(
-            "tasks_v2",
-            "id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name",
-            telemetry::params![
-                run.id,
-                run.project,
-                run.trace,
-                run.span,
-                run.task,
-                run.duration,
-                run.recorded_at,
-                run.client_ip,
-                run.attributes,
-                run.version,
-                run.server
-            ],
-        );
-    };
-    rows.add(
-        "tasks_v2",
-        "id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root",
-        telemetry::params![
-            run.id,
-            run.project,
-            run.trace,
-            run.span,
-            parent,
-            run.task,
-            run.duration,
-            run.recorded_at,
-            run.client_ip,
-            run.attributes,
-            run.version,
-            run.server,
-            parent.is_empty()
-        ],
-    )
+    const COLUMNS: &str = "id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name";
+    const WITH_PARENT: &str = "id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,parent_span_id,is_root";
+    let row = [
+        run.id,
+        Field::Text(run.project),
+        run.trace,
+        run.span,
+        Field::Text(run.task),
+        Field::Integer(run.duration),
+        run.recorded_at,
+        Field::Text(run.client_ip),
+        run.attributes,
+        Field::Text(run.version),
+        Field::Text(run.server),
+        run.parent.unwrap_or(Field::Text("")),
+        Field::Flag(run.parent.is_some_and(Field::is_empty)),
+    ];
+    match run.parent {
+        Some(_) => rows.add_fields("tasks_v2", WITH_PARENT, &row),
+        None => rows.add_fields("tasks_v2", COLUMNS, &row[..row.len() - 2]),
+    }
 }

@@ -7,15 +7,13 @@ use std::{
     sync::{Arc, Condvar, Mutex, PoisonError},
 };
 
-use rusqlite::{
-    Result,
-    types::{ToSqlOutput, ValueRef},
-};
+use chrono::DateTime;
+use rusqlite::{Result, types::ToSqlOutput};
 
 use super::{
     Answer, Retry, Rows, Store,
     native::{Block, Types},
-    row::Insert,
+    row::{Insert, otlp_parts},
 };
 use crate::{
     db::{
@@ -23,9 +21,11 @@ use crate::{
             Failure, failure,
             statement::{borrowed, owned},
         },
+        telemetry::Field,
         together::{self, Together},
     },
     monitoring,
+    time::stamp,
     unwind::Lock,
 };
 
@@ -36,6 +36,7 @@ const LARGE: usize = 1000;
 /// ClickHouse builds the skip indexes of a part when it writes it, and again whenever it merges it with
 /// others. That of an insert is small and soon merged, so its own indexes are left out.
 const INDEX_ON_INSERT: &str = "materialize_skip_indexes_on_insert";
+const NANOS_PER_DAY: i64 = 86_400_000_000_000;
 const DAY: usize = "2026-03-04".len();
 const MONTH: usize = "2026-03".len();
 
@@ -52,6 +53,8 @@ struct Batch {
     block: Block,
     partition: Option<PartitionKey>,
     partitions: BTreeSet<Vec<u8>>,
+    /// The day of the last row, as a number.
+    day: Option<i64>,
 }
 
 /// What tells the partition of a row, in the tables whose times come from clients.
@@ -79,11 +82,17 @@ impl PartitionKey {
         Some(Self { column, length })
     }
 
-    fn of<'a>(&self, row: &'a [ToSqlOutput]) -> Option<&'a [u8]> {
-        match borrowed(row.get(self.column)?) {
-            Ok(ValueRef::Text(time)) => time.get(..self.length),
-            _ => None,
-        }
+    fn of(&self, time: &Field) -> Option<Vec<u8>> {
+        let mut time = match time {
+            Field::Time(nanos) => stamp(DateTime::from_timestamp_nanos(*nanos)).into_bytes(),
+            Field::Text(time) => time.as_bytes().to_vec(),
+            Field::Bytes(time) => time.to_vec(),
+            _ => return None,
+        };
+        (time.len() >= self.length).then(|| {
+            time.truncate(self.length);
+            time
+        })
     }
 }
 
@@ -94,19 +103,59 @@ impl Batch {
             partition: PartitionKey::new(&insert),
             insert,
             partitions: BTreeSet::new(),
+            day: None,
         })
     }
 
-    fn add(&mut self, args: Vec<ToSqlOutput>) -> Result<()> {
-        let row = self.insert.row(args)?;
-        let partition = self.partition.as_ref().and_then(|key| key.of(&row));
-        if let Some(partition) = partition.filter(|p| !self.partitions.contains(*p)) {
+    fn add(&mut self, row: &[Field]) -> Result<()> {
+        let row = self.insert.row(row)?;
+        self.see_partition(row.first)?;
+        match row.otlp {
+            None => self.block.add(row.first.iter().copied()),
+            Some(Field::Otlp(otlp)) => {
+                let parts = [
+                    Field::Joined(&otlp.resource),
+                    Field::Joined(&otlp.scope),
+                    Field::Bytes(otlp.span),
+                ];
+                self.block.add(row.first.iter().copied().chain(parts))
+            }
+            Some(Field::Bytes(otlp)) => {
+                let parts = otlp_parts(otlp)?;
+                let parts = parts.iter().map(|part| Field::Bytes(part));
+                self.block.add(row.first.iter().copied().chain(parts))
+            }
+            Some(_) => Err(failure("missing OTLP bytes")),
+        }
+    }
+
+    fn see_partition(&mut self, row: &[Field]) -> Result<()> {
+        let Some((key, time)) = self
+            .partition
+            .as_ref()
+            .and_then(|key| Some((key, row.get(key.column)?)))
+        else {
+            return Ok(());
+        };
+        // Most rows are of the day of the one before.
+        let day = match time {
+            Field::Time(nanos) => Some(nanos.div_euclid(NANOS_PER_DAY)),
+            _ => None,
+        };
+        if day.is_some() && day == self.day {
+            return Ok(());
+        }
+        let Some(partition) = key.of(time) else {
+            return Ok(());
+        };
+        if !self.partitions.contains(&partition) {
             if self.partitions.len() >= MAX_PARTITIONS {
                 return Err(too_many_partitions());
             }
-            self.partitions.insert(partition.into());
+            self.partitions.insert(partition);
         }
-        self.block.add(&row)
+        self.day = day;
+        Ok(())
     }
 
     fn encode(self) -> Result<Encoded> {
@@ -221,18 +270,25 @@ impl Store {
             self.command_with(sql, &args)?;
             return Ok(0);
         }
+        let row = args.iter().map(|arg| borrowed(arg).map(Field::from));
+        let row: Vec<_> = row.collect::<Result<_>>()?;
+        self.add(sql, &row)?;
+        Ok(1)
+    }
+
+    /// Inserts one row, or holds it back within a transaction.
+    pub fn add(&self, sql: &str, row: &[Field]) -> Result<()> {
         let mut pending = self.pending.borrow_mut();
         if let Some(batch) = pending.batches.get_mut(sql) {
-            batch.add(args)?;
-        } else if pending.is_open {
-            let batch = pending.batches.entry(sql.into());
-            batch.or_insert(self.batch(sql)?).add(args)?;
-        } else {
-            let mut batch = self.batch(sql)?;
-            batch.add(args)?;
-            self.insert(batch.encode()?)?;
+            return batch.add(row);
         }
-        Ok(1)
+        if pending.is_open {
+            let batch = pending.batches.entry(sql.into());
+            return batch.or_insert(self.batch(sql)?).add(row);
+        }
+        let mut batch = self.batch(sql)?;
+        batch.add(row)?;
+        self.insert(batch.encode()?)
     }
 
     fn batch(&self, sql: &str) -> Result<Batch> {
@@ -383,10 +439,14 @@ mod tests {
         ] {
             let sql = format!("INSERT INTO {table}(project_id,recorded_at) VALUES(?,?)");
             let key = PartitionKey::new(&Insert::parse(&sql).unwrap());
-            let row = ["p", at].map(ToSqlOutput::from);
-            let partition = key.as_ref().and_then(|key| key.of(&row));
-            assert_eq!(partition, expected.map(str::as_bytes), "{table}");
+            let row = ["p", at].map(Field::Text);
+            let partition = key.as_ref().and_then(|key| key.of(&row[key.column]));
+            assert_eq!(partition.as_deref(), expected.map(str::as_bytes), "{table}");
         }
+        let sql = "INSERT INTO spans_v2(recorded_at) VALUES(?)";
+        let key = PartitionKey::new(&Insert::parse(sql).unwrap()).unwrap();
+        let partition = key.of(&Field::Time(NANOS_PER_DAY - 1)).unwrap();
+        assert_eq!(partition, b"1970-01-01");
     }
 
     #[test]

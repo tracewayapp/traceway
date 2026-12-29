@@ -2,6 +2,7 @@
 
 #[cfg(feature = "duckdb")]
 mod duckdb;
+mod field;
 mod insert;
 #[cfg(not(feature = "pgch"))]
 mod rows;
@@ -27,6 +28,7 @@ pub use crate::db::telemetry::sql::*;
 pub use crate::monitoring::duck::Connection;
 #[cfg(feature = "duckdb")]
 pub use ::duckdb::{Error, Result, Row, ToSql, params, params_from_iter};
+pub use field::{Field, Map, Otlp, Shared};
 pub use insert::{Inserter, Inserts, Target};
 #[cfg(not(feature = "pgch"))]
 pub use rows::Rows;

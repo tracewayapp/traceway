@@ -1,12 +1,9 @@
 //! An `INSERT` of one row, as the repositories write it for every store.
 
 use prost::encoding::{DecodeContext, WireType, decode_key, decode_varint, skip_field};
-use rusqlite::{
-    Result,
-    types::{ToSqlOutput, Value, ValueRef},
-};
+use rusqlite::Result;
 
-use crate::db::remote::{failure, statement::borrowed};
+use crate::db::{remote::failure, telemetry::Field};
 
 /// The column of a span as it arrived, which the other stores keep whole and this one in three parts.
 const OTLP: &str = "otlp";
@@ -45,25 +42,27 @@ impl Insert {
         format!("INSERT INTO {}({columns}) FORMAT Native", self.table)
     }
 
-    /// A value for each column, from the arguments of the statement.
-    pub fn row<'a>(&self, mut values: Vec<ToSqlOutput<'a>>) -> Result<Vec<ToSqlOutput<'a>>> {
-        if self.has_otlp {
-            let otlp = values.pop();
-            let Some(ValueRef::Blob(otlp)) = otlp.as_ref().map(borrowed).transpose()? else {
-                return Err(failure("missing OTLP bytes"));
-            };
-            let parts = otlp_parts(otlp)?.map(Value::Blob);
-            values.extend(parts.map(ToSqlOutput::Owned));
-        }
-        if self.columns.len() != values.len() {
+    /// Splits a row into the values of its first columns, and the span that makes three more.
+    pub fn row<'a, 'b>(&self, values: &'a [Field<'b>]) -> Result<Row<'a, 'b>> {
+        let (first, otlp) = match values.split_last() {
+            Some((otlp, first)) if self.has_otlp => (first, Some(otlp)),
+            _ => (values, None),
+        };
+        let others = if self.has_otlp { OTLP_PARTS.len() } else { 0 };
+        if self.columns.len() != first.len() + others {
             return Err(failure(format!("bad column count for {}", self.table)));
         }
-        Ok(values)
+        Ok(Row { first, otlp })
     }
 }
 
+pub struct Row<'a, 'b> {
+    pub first: &'a [Field<'b>],
+    pub otlp: Option<&'a Field<'b>>,
+}
+
 /// The resource, the scope and the span of a stored span.
-fn otlp_parts(otlp: &[u8]) -> Result<[Vec<u8>; 3]> {
+pub fn otlp_parts(otlp: &[u8]) -> Result<[Vec<u8>; 3]> {
     let (resource, scope) = without_child(otlp)?;
     let scope = scope.ok_or_else(|| failure("missing scope"))?;
     let (scope, span) = without_child(scope)?;
@@ -105,8 +104,6 @@ mod tests {
 
     use super::*;
 
-    const NULL: ToSqlOutput = ToSqlOutput::Owned(Value::Null);
-
     #[test]
     fn a_statement_names_its_columns() {
         let insert =
@@ -122,8 +119,8 @@ mod tests {
     #[test]
     fn a_row_needs_a_value_for_each_column() {
         let insert = Insert::parse("INSERT INTO spans_v2(a,b) VALUES(?,?)").unwrap();
-        assert!(insert.row(vec![NULL]).is_err());
-        assert!(insert.row(vec![NULL, NULL]).is_ok());
+        assert!(insert.row(&[Field::Null]).is_err());
+        assert!(insert.row(&[Field::Null; 2]).is_ok());
     }
 
     #[test]
@@ -133,7 +130,8 @@ mod tests {
             insert.columns,
             ["name", "resource_pb", "scope_pb", "span_pb"]
         );
-        assert!(insert.row(vec![NULL, NULL]).is_err());
+        assert!(insert.row(&[Field::Null]).is_err());
+        assert_eq!(insert.row(&[Field::Null; 2]).unwrap().first.len(), 1);
         let span = Span {
             trace_id: vec![7; 16],
             name: "GET /".into(),
@@ -164,13 +162,7 @@ mod tests {
         scope.spans.push(span);
         resource.scope_spans.push(scope);
         let otlp = resource.encode_to_vec();
-        let whole = ToSqlOutput::Owned(Value::Blob(otlp.clone()));
-        let row = insert.row(vec![NULL, whole]).unwrap();
-        assert_eq!(row.len(), 4);
-        for (value, part) in row[1..].iter().zip(parts) {
-            assert_eq!(borrowed(value).unwrap(), ValueRef::Blob(&part));
-        }
-        let cut = ToSqlOutput::Owned(Value::Blob(otlp[..otlp.len() - 30].into()));
-        assert!(insert.row(vec![NULL, cut]).is_err());
+        assert_eq!(otlp_parts(&otlp).unwrap(), parts);
+        assert!(otlp_parts(&otlp[..otlp.len() - 30]).is_err());
     }
 }

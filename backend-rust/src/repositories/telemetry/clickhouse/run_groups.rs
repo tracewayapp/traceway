@@ -14,8 +14,7 @@ use crate::{
 };
 
 /// The offsets of the endpoints of a project that are expected to be slow.
-pub const SLOW: &str =
-    "(SELECT endpoint,offset_ms FROM slow_endpoints FINAL WHERE project_id=?)";
+pub const SLOW: &str = "(SELECT endpoint,offset_ms FROM slow_endpoints FINAL WHERE project_id=?)";
 /// What the requests of an endpoint are grouped by, and whether it streams.
 pub const ENDPOINTS: (&str, &str) = ("e.endpoint,s.offset_ms,e.is_stream", "e.is_stream");
 

@@ -8,6 +8,7 @@ use rusqlite::{
 };
 
 use super::{Connection, clickhouse, failure};
+use crate::db::telemetry::Field;
 
 pub struct Statement<'a> {
     db: &'a Connection,
@@ -24,6 +25,10 @@ impl<'a> Statement<'a> {
 
     pub fn execute(&mut self, args: impl Bind) -> Result<usize> {
         self.db.execute(&self.sql, args)
+    }
+
+    pub fn insert(&self, row: &[Field]) -> Result<()> {
+        self.db.insert(&self.sql, row)
     }
 
     pub fn query(&mut self, args: impl Bind) -> Result<Rows> {

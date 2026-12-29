@@ -11,8 +11,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use opentelemetry_proto::tonic::collector::{
-    logs::v1::{ExportLogsPartialSuccess, ExportLogsServiceResponse},
-    trace::v1::{ExportTracePartialSuccess, ExportTraceServiceResponse},
+    logs::v1::{ExportLogsPartialSuccess, ExportLogsServiceRequest, ExportLogsServiceResponse},
+    metrics::v1::ExportMetricsServiceRequest,
+    trace::v1::{ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse},
 };
 use prost::Message;
 use serde_json::{Map, json};
@@ -27,7 +28,10 @@ use crate::{
         Sender, logs, metrics, native, otlp, schema,
         spans::{self, Unstored},
     },
-    models::project::TokenProject,
+    models::{
+        otlp::{LogsRequest, MetricsRequest, TracesRequest},
+        project::TokenProject,
+    },
     monitoring, profiling,
     unwind::Lock,
 };
@@ -91,14 +95,22 @@ fn accepted(protobuf: bool) -> Response {
 
 fn traces(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     let started = Instant::now();
-    let batch = otlp::decode(&schema::TRACES_REQUEST, data, upload.protobuf)?;
+    let encoded = otlp::encoded(&schema::TRACES_REQUEST, data, upload.protobuf)?;
+    let rewritten;
+    let read = otlp::read::<TracesRequest, ExportTraceServiceRequest>;
+    let (mut batch, is_canonical) = read(&encoded)?;
+    // Parts of the request are stored as they are, but in one spelling whoever sent them.
+    if !is_canonical {
+        rewritten = otlp::rewritten::<ExportTraceServiceRequest>(&encoded)?;
+        (batch, _) = read(&rewritten)?;
+    }
     let rows = spans::spans(&batch).count();
     let decoded = started.elapsed();
     let project = &upload.project;
     let meter = ext::Upload::new(project.org, &project.id);
     let unstored = {
         let _storing = monitoring::span("storing spans");
-        spans::export(app, project, batch, &meter).map_err(retryable)?
+        spans::export(app, project, &batch, &meter).map_err(retryable)?
     };
     let stored = started.elapsed() - decoded;
     monitoring::ingest_batch("traces", "traces", decoded, stored, rows, data.len());
@@ -111,7 +123,8 @@ fn traces(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
 
 fn logs(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     let started = Instant::now();
-    let mut batch = otlp::decode(&schema::LOGS_REQUEST, data, upload.protobuf)?;
+    let encoded = otlp::encoded(&schema::LOGS_REQUEST, data, upload.protobuf)?;
+    let (mut batch, _) = otlp::read::<LogsRequest, ExportLogsServiceRequest>(&encoded)?;
     let decoded = started.elapsed();
     let records = client_logs::records(&batch).count();
     monitoring::logs_received(records);
@@ -129,7 +142,7 @@ fn logs(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
             ip: upload.ip,
             country: &upload.country,
         };
-        logs::store(app, &sender, batch, &outcome, &meter).map_err(retryable)?;
+        logs::store(app, &sender, &batch, &outcome, &meter).map_err(retryable)?;
     }
     let kept = match meter.allowed.data {
         true => records - outcome.dropped,
@@ -156,14 +169,15 @@ fn profiles(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
 
 fn metrics(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     let started = Instant::now();
-    let batch = otlp::decode(&schema::METRICS_REQUEST, data, upload.protobuf)?;
+    let encoded = otlp::encoded(&schema::METRICS_REQUEST, data, upload.protobuf)?;
+    let (batch, _) = otlp::read::<MetricsRequest, ExportMetricsServiceRequest>(&encoded)?;
     let project = &upload.project;
     let meter = ext::Upload::new(project.org, &project.id);
     if meter.allowed.data {
         let points = metrics::points(&batch);
         let decoded = started.elapsed();
         let _storing = monitoring::span("storing metrics");
-        metrics::store(app, &project.id, batch).map_err(retryable)?;
+        metrics::store(app, &project.id, &batch).map_err(retryable)?;
         let stored = started.elapsed() - decoded;
         monitoring::ingest_batch(
             "metrics",
@@ -183,7 +197,8 @@ fn metrics(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
 /// Metrics of browsers and apps are summed up over all of them, and stored later.
 fn client_metrics(app: &App, upload: &Received, data: &[u8]) -> Result<Response> {
     let started = Instant::now();
-    let batch = otlp::decode(&schema::METRICS_REQUEST, data, upload.protobuf)?;
+    let encoded = otlp::encoded(&schema::METRICS_REQUEST, data, upload.protobuf)?;
+    let (batch, _) = otlp::read::<MetricsRequest, ExportMetricsServiceRequest>(&encoded)?;
     let project = &upload.project;
     let meter = ext::Upload::new(project.org, &project.id);
     if meter.allowed.data {

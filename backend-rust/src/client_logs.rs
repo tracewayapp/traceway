@@ -8,9 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use opentelemetry_proto::tonic::{
-    collector::logs::v1::ExportLogsServiceRequest, logs::v1::LogRecord,
-};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -20,6 +17,7 @@ use crate::{
     error::Result,
     ingest,
     ingest::exceptions::source,
+    models::otlp::{LogRecord, LogsRequest},
     notifications::Events,
     repositories::telemetry::issues::{self, NewOccurrence},
     services::fingerprint,
@@ -48,7 +46,7 @@ enum Class {
 
 impl Class {
     fn of(record: &LogRecord) -> Self {
-        let event = match record.event_name.as_str() {
+        let event = match record.event_name {
             "" => ingest::string_attr(&record.attributes, "event.name"),
             event => event,
         };
@@ -229,7 +227,7 @@ impl Outcome {
     }
 }
 
-pub fn records(batch: &ExportLogsServiceRequest) -> impl Iterator<Item = &LogRecord> {
+pub fn records<'a>(batch: &'a LogsRequest<'a>) -> impl Iterator<Item = &'a LogRecord<'a>> {
     let resources = batch.resource_logs.iter();
     resources
         .flat_map(|resource| &resource.scope_logs)
@@ -237,12 +235,7 @@ pub fn records(batch: &ExportLogsServiceRequest) -> impl Iterator<Item = &LogRec
 }
 
 /// Takes out of `batch` what is over the limit of its sender.
-pub fn throttle(
-    app: &App,
-    project: &str,
-    ip: IpAddr,
-    batch: &mut ExportLogsServiceRequest,
-) -> Outcome {
+pub fn throttle(app: &App, project: &str, ip: IpAddr, batch: &mut LogsRequest) -> Outcome {
     let mut counts = Counts::default();
     for record in records(batch) {
         counts[Class::of(record) as usize] += 1;
@@ -266,7 +259,7 @@ pub fn throttle(
     }
     for resource in &mut batch.resource_logs {
         let about = resource.resource.as_ref();
-        let about = about.map_or(&[][..], |resource| &resource.attributes);
+        let about = about.map_or(&[][..], |resource| &*resource.attributes);
         for scope in &mut resource.scope_logs {
             scope.log_records.retain(|record| {
                 let left = &mut admitted.counts[Class::of(record) as usize];
@@ -275,8 +268,8 @@ pub fn throttle(
                     return true;
                 }
                 if mem::take(&mut admitted.review) {
-                    let mut fields = ingest::attrs(about);
-                    fields.extend(ingest::attrs(&record.attributes));
+                    let mut fields = ingest::fields(about);
+                    fields.extend(ingest::fields(&record.attributes));
                     outcome.session = source::session_id(&[&record.attributes, about]);
                     outcome.review = Some(review(&fields, ip, outcome.dropped, limit));
                 }

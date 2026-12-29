@@ -58,7 +58,10 @@ fn usual_date(s: &str) -> Option<String> {
         None => 0,
         Some((b'.', digits)) if (1..=9).contains(&digits.len()) => {
             let last = digits.iter().rposition(|digit| *digit != b'0');
-            digits.iter().all(u8::is_ascii_digit).then_some(last.map_or(0, |last| last + 1))?
+            digits
+                .iter()
+                .all(u8::is_ascii_digit)
+                .then_some(last.map_or(0, |last| last + 1))?
         }
         _ => return None,
     };

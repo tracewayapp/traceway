@@ -1,6 +1,6 @@
 //! The text an issue is shown and grouped by, from what the different SDKs send.
 
-use opentelemetry_proto::tonic::common::v1::{ArrayValue, KeyValue, any_value::Value as Field};
+use crate::models::otlp::{ArrayValue, KeyValue, Value as Field};
 
 const UNKNOWN: &str = "unknown exception";
 
@@ -64,7 +64,7 @@ pub fn android_frames(attributes: &[KeyValue]) -> Option<String> {
     Some(frames.collect::<Vec<_>>().join("\n"))
 }
 
-fn array<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a ArrayValue> {
+fn array<'a>(attributes: &'a [KeyValue<'a>], key: &str) -> Option<&'a ArrayValue<'a>> {
     attributes
         .iter()
         .filter(|attribute| attribute.key == key)
@@ -76,11 +76,11 @@ fn array<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a ArrayValue> {
         )
 }
 
-fn strings<'a>(attributes: &'a [KeyValue], key: &str) -> Vec<&'a str> {
+fn strings<'a>(attributes: &'a [KeyValue<'a>], key: &str) -> Vec<&'a str> {
     let items = array(attributes, key).into_iter().flat_map(|a| &a.values);
     items
         .map(|item| match &item.value {
-            Some(Field::StringValue(text)) => text.as_str(),
+            Some(Field::StringValue(text)) => text,
             _ => "",
         })
         .collect()
@@ -99,9 +99,8 @@ fn integers(attributes: &[KeyValue], key: &str) -> Vec<i64> {
 
 #[cfg(test)]
 mod tests {
-    use opentelemetry_proto::tonic::common::v1::AnyValue;
-
     use super::*;
+    use crate::models::otlp::AnyValue;
 
     #[test]
     fn a_stack_gets_the_header_it_lacks() {
@@ -115,32 +114,52 @@ mod tests {
 
     #[test]
     fn frames_in_parallel_arrays_become_a_stack() {
-        let list = |key: &str, values: Vec<Field>| KeyValue {
-            key: format!("exception.structured_stacktrace.{key}"),
-            value: Some(AnyValue {
-                value: Some(Field::ArrayValue(ArrayValue {
-                    values: values
-                        .into_iter()
-                        .map(|value| AnyValue { value: Some(value) })
-                        .collect(),
-                })),
-            }),
-            ..Default::default()
-        };
-        let text = |text: &str| Field::StringValue(text.into());
+        fn list<'a>(key: &'static str, values: Vec<Field<'a>>) -> KeyValue<'a> {
+            KeyValue {
+                key,
+                value: Some(AnyValue {
+                    value: Some(Field::ArrayValue(ArrayValue {
+                        values: values
+                            .into_iter()
+                            .map(|value| AnyValue { value: Some(value) })
+                            .collect(),
+                    })),
+                }),
+                ..Default::default()
+            }
+        }
+        let text = Field::StringValue;
         let frames = [
-            list("urls", vec![text("a.js"), text("b.js")]),
-            list("functions", vec![text("run")]),
-            list("lines", vec![Field::IntValue(3), Field::DoubleValue(4.)]),
+            list(
+                "exception.structured_stacktrace.urls",
+                vec![text("a.js"), text("b.js")],
+            ),
+            list(
+                "exception.structured_stacktrace.functions",
+                vec![text("run")],
+            ),
+            list(
+                "exception.structured_stacktrace.lines",
+                vec![Field::IntValue(3), Field::DoubleValue(4.)],
+            ),
         ];
         let expected = "E: bad\nrun()\n    a.js:3:0\n    b.js:4:0";
         assert_eq!(honeycomb("E", "bad", &frames).unwrap(), expected);
         assert!(android_frames(&frames).is_none());
         let frames = [
-            list("classes", vec![text("com.app.Main"), text("com.app.B")]),
-            list("methods", vec![text("run")]),
-            list("source_files", vec![text("Main.kt")]),
-            list("lines", vec![Field::IntValue(3)]),
+            list(
+                "exception.structured_stacktrace.classes",
+                vec![text("com.app.Main"), text("com.app.B")],
+            ),
+            list("exception.structured_stacktrace.methods", vec![text("run")]),
+            list(
+                "exception.structured_stacktrace.source_files",
+                vec![text("Main.kt")],
+            ),
+            list(
+                "exception.structured_stacktrace.lines",
+                vec![Field::IntValue(3)],
+            ),
         ];
         let expected = "\tat com.app.Main.run(Main.kt:3)\n\tat com.app.B.()";
         assert_eq!(android_frames(&frames).unwrap(), expected);

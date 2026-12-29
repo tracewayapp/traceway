@@ -1,42 +1,67 @@
 //! OpenTelemetry's attributes, ids and times as the columns hold them.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::DateTime;
-use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value::Value as Field};
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
+    db::telemetry::Map,
     json::canonical,
-    time::{now, stamp},
+    models::otlp::{AnyValue, KeyValue, Value as Field},
+    time::stamp,
 };
-
-type Attributes = BTreeMap<String, String>;
 
 const DEBUG_IDS: &str = "traceway.debug_ids";
 const SESSION: &str = "session.id";
 
 /// The spelling the session lookups compare with, whatever the SDK wrote.
 fn canonical_id(id: &mut String) {
-    if let Ok(parsed) = Uuid::parse_str(id) {
-        *id = parsed.to_string();
+    if let Some(spelled) = canonical_spelling(id) {
+        *id = spelled;
     }
 }
 
-pub fn text(value: &AnyValue) -> String {
-    match value.value.as_ref() {
-        Some(Field::StringValue(text)) => text.clone(),
-        Some(Field::IntValue(number)) => number.to_string(),
-        Some(Field::DoubleValue(number)) => float_text(*number),
-        Some(Field::BoolValue(flag)) => flag.to_string(),
-        Some(Field::BytesValue(bytes)) => String::from_utf8_lossy(bytes).into_owned(),
-        Some(Field::ArrayValue(_) | Field::KvlistValue(_)) => {
-            canonical(&json_value(Some(value))).unwrap_or_default()
-        }
-        _ => String::new(),
+fn canonical_spelling(id: &str) -> Option<String> {
+    let spelled = Uuid::parse_str(id).ok()?.to_string();
+    (spelled != id).then_some(spelled)
+}
+
+/// Collects attributes, among which a session has its one spelling.
+fn map<'a>(entries: Vec<(&'a str, Cow<'a, str>)>) -> Map<'a> {
+    let mut map = Map::new(entries);
+    if let Some(session) = map.get_mut(SESSION)
+        && let Some(spelled) = canonical_spelling(session)
+    {
+        *session = spelled.into();
     }
+    map
+}
+
+pub fn text<'a>(value: &AnyValue<'a>) -> Cow<'a, str> {
+    if let Some(text) = value.value.as_ref().and_then(scalar) {
+        return text;
+    }
+    match value.value {
+        Some(Field::BytesValue(bytes)) => String::from_utf8_lossy(bytes),
+        Some(Field::ArrayValue(_) | Field::KvlistValue(_)) => canonical(&json_value(Some(value)))
+            .unwrap_or_default()
+            .into(),
+        _ => Cow::default(),
+    }
+}
+
+/// The text of what is one value.
+fn scalar<'a>(value: &Field<'a>) -> Option<Cow<'a, str>> {
+    Some(match value {
+        Field::StringValue(text) => (*text).into(),
+        Field::IntValue(number) => number.to_string().into(),
+        Field::DoubleValue(number) => float_text(*number).into(),
+        Field::BoolValue(flag) => if *flag { "true" } else { "false" }.into(),
+        _ => return None,
+    })
 }
 
 /// A float as the text of an attribute, spelled as in every row stored so far.
@@ -77,50 +102,66 @@ pub fn json_value(value: Option<&AnyValue>) -> Value {
 pub fn json_object(attributes: &[KeyValue]) -> Value {
     let fields = attributes.iter();
     let fields: BTreeMap<_, _> = fields
-        .map(|field| (field.key.clone(), json_value(field.value.as_ref())))
+        .map(|field| (field.key.to_owned(), json_value(field.value.as_ref())))
         .collect();
     fields.into_iter().collect()
 }
 
 /// The attributes with one value, as text.
-pub fn attrs(attributes: &[KeyValue]) -> Attributes {
-    let mut fields = Attributes::new();
-    for KeyValue { key, value, .. } in attributes {
-        let Some(value) = value.as_ref().filter(|_| key != DEBUG_IDS) else {
-            continue;
-        };
-        let scalar = matches!(
-            value.value,
-            Some(
-                Field::StringValue(_)
-                    | Field::DoubleValue(_)
-                    | Field::BoolValue(_)
-                    | Field::IntValue(_)
-            )
-        );
-        if scalar {
-            fields.insert(key.clone(), text(value));
-        }
+pub fn attrs<'a>(attributes: &[KeyValue<'a>]) -> Map<'a> {
+    let mut entries = Vec::with_capacity(attributes.len());
+    push_attrs(&mut entries, attributes);
+    map(entries)
+}
+
+/// The same, to change them.
+pub fn fields(attributes: &[KeyValue]) -> BTreeMap<String, String> {
+    attrs(attributes).to_fields()
+}
+
+fn push_attrs<'a>(entries: &mut Vec<(&'a str, Cow<'a, str>)>, attributes: &[KeyValue<'a>]) {
+    let kept = attributes.iter().filter(|field| field.key != DEBUG_IDS);
+    entries.extend(kept.filter_map(|field| {
+        let value = field.value.as_ref()?.value.as_ref()?;
+        Some((field.key, scalar(value)?))
+    }));
+}
+
+/// The attributes of a point: those of its source, its own, and the name of its server.
+pub fn tags<'a>(source: &'a Map<'a>, attributes: &[KeyValue<'a>], server: &'a str) -> Map<'a> {
+    let mut entries = Vec::with_capacity(source.iter().len() + attributes.len() + 1);
+    entries.extend(source.iter().map(|(name, value)| (name, value.into())));
+    push_attrs(&mut entries, attributes);
+    if !server.is_empty() {
+        entries.push(("server_name", server.into()));
     }
-    if let Some(session) = fields.get_mut(SESSION) {
-        canonical_id(session);
-    }
-    fields
+    map(entries)
 }
 
 /// All attributes of a span as text. Lists and maps are JSON, bytes base64.
-pub fn stored_attrs(attributes: &[KeyValue]) -> Attributes {
-    let Value::Object(fields) = typed_attrs(attributes) else {
-        return Attributes::new();
-    };
-    let fields = fields.into_iter();
-    fields
-        .filter(|(key, value)| key != "exception.stacktrace" && !value.is_null())
-        .map(|(key, value)| match value {
-            Value::String(text) => (key, text),
-            value => (key, canonical(&value).unwrap_or_default()),
-        })
-        .collect()
+pub fn stored_attrs<'a>(attributes: &[KeyValue<'a>]) -> Map<'a> {
+    let mut entries: Vec<(&str, Cow<str>)> = Vec::with_capacity(attributes.len());
+    for field in attributes {
+        if [DEBUG_IDS, "exception.stacktrace"].contains(&field.key) {
+            continue;
+        }
+        let text = match field.value.as_ref().and_then(|value| value.value.as_ref()) {
+            Some(Field::StringValue(text)) => (*text).into(),
+            Some(Field::IntValue(number)) => number.to_string().into(),
+            Some(Field::BoolValue(flag)) => if *flag { "true" } else { "false" }.into(),
+            Some(Field::StringValueStrindex(_)) | None => {
+                // Without a value it is not stored, and neither is what it was before.
+                entries.retain(|(key, _)| *key != field.key);
+                continue;
+            }
+            Some(_) => match json_value(field.value.as_ref()) {
+                Value::String(text) => text.into(),
+                value => canonical(&value).unwrap_or_default().into(),
+            },
+        };
+        entries.push((field.key, text));
+    }
+    map(entries)
 }
 
 /// The attributes with their types.
@@ -135,12 +176,12 @@ pub fn typed_attrs(attributes: &[KeyValue]) -> Value {
     out
 }
 
-pub fn string_attr<'a>(attributes: &'a [KeyValue], key: &str) -> &'a str {
+pub fn string_attr<'a>(attributes: &[KeyValue<'a>], key: &str) -> &'a str {
     let mut found = attributes.iter().filter(|attribute| attribute.key == key);
     found
         .find_map(
             |attribute| match attribute.value.as_ref()?.value.as_ref()? {
-                Field::StringValue(text) => Some(text.as_str()),
+                Field::StringValue(text) => Some(*text),
                 _ => None,
             },
         )
@@ -149,27 +190,35 @@ pub fn string_attr<'a>(attributes: &'a [KeyValue], key: &str) -> &'a str {
 
 /// The time of a record in nanoseconds. Past 2262 no column holds it, and one such row would refuse
 /// the whole insert, so it wraps around as it does in a signed number.
-pub fn otel_time(nanos: u64) -> String {
+pub fn otel_nanos(nanos: u64) -> i64 {
     const FIRST_WHOLE_SECOND: i64 = i64::MIN / 1_000_000_000 * 1_000_000_000;
-    let nanos = nanos.cast_signed().max(FIRST_WHOLE_SECOND);
-    stamp(DateTime::from_timestamp_nanos(nanos))
+    nanos.cast_signed().max(FIRST_WHOLE_SECOND)
+}
+
+fn otel_time(nanos: u64) -> String {
+    stamp(DateTime::from_timestamp_nanos(otel_nanos(nanos)))
+}
+
+/// Now, as the time of a record.
+pub fn now_nanos() -> i64 {
+    Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX)
 }
 
 /// When something happened by a device's clock, in nanoseconds. A clock that is not set, or set past
 /// what the stores can hold, is no use: then it has just happened.
 pub fn received_at(nanos: u64) -> String {
     if nanos == 0 || nanos > u64::from(u32::MAX) * 1_000_000_000 {
-        now()
+        crate::time::now()
     } else {
         otel_time(nanos)
     }
 }
 
-/// An id of `length` bytes as hex. Empty when it is of another length or only zeros.
-pub fn otel_id(id: &[u8], length: usize) -> String {
+/// An id of `length` bytes. Empty when it is of another length or only zeros.
+pub fn otel_id(id: &[u8], length: usize) -> &[u8] {
     if id.len() == length && id.iter().any(|byte| *byte != 0) {
-        hex::encode(id)
+        id
     } else {
-        String::new()
+        &[]
     }
 }

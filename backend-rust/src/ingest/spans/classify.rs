@@ -1,17 +1,18 @@
 //! Which spans are also stored as an endpoint request, a task run or an AI call.
 
-use std::collections::{HashMap, HashSet};
-
-use opentelemetry_proto::tonic::{
-    collector::trace::v1::ExportTraceServiceRequest,
-    common::v1::{KeyValue, any_value::Value as Field},
-    trace::v1::{
-        ResourceSpans, Span,
-        span::SpanKind::{Client, Consumer, Internal, Producer, Server},
-    },
+use std::{
+    cell::OnceCell,
+    collections::{HashMap, HashSet},
 };
 
-use crate::ingest::{ai, native, otel_id, string_attr};
+use opentelemetry_proto::tonic::trace::v1::span::SpanKind::{
+    Client, Consumer, Internal, Producer, Server,
+};
+
+use crate::{
+    ingest::{ai, native, otel_id, string_attr},
+    models::otlp::{KeyValue, ResourceSpans, Span, TracesRequest, Value as Field},
+};
 
 /// The most spans between a request and the server span above it.
 const MAX_DEPTH: usize = 64;
@@ -20,7 +21,34 @@ const REMOTE_PARENT: u32 = 0x300;
 
 /// Trace and span ID.
 pub type Key<'a> = (&'a [u8], &'a [u8]);
-pub type Index<'a> = HashMap<Key<'a>, &'a Span>;
+
+/// The usable spans of one resource by their IDs.
+pub struct Index<'a> {
+    resource: &'a ResourceSpans<'a>,
+    /// Many uploads have no span whose parent is asked for.
+    spans: OnceCell<HashMap<Key<'a>, &'a Span<'a>>>,
+}
+
+impl<'a> Index<'a> {
+    pub fn of(resource: &'a ResourceSpans<'a>) -> Self {
+        Self {
+            resource,
+            spans: OnceCell::new(),
+        }
+    }
+
+    fn get(&self, key: Key) -> Option<&'a Span<'a>> {
+        let spans = self.spans.get_or_init(|| {
+            let groups = self.resource.scope_spans.iter();
+            groups
+                .flat_map(|group| &group.spans)
+                .filter(|span| valid_ids(span))
+                .map(|span| (self::key(span), span))
+                .collect()
+        });
+        spans.get(&key).copied()
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Promoted {
@@ -40,23 +68,14 @@ impl Promoted {
     }
 }
 
-pub fn key(span: &Span) -> Key<'_> {
-    (&span.trace_id, &span.span_id)
+pub fn key<'a>(span: &Span<'a>) -> Key<'a> {
+    (span.trace_id, span.span_id)
 }
 
 pub fn valid_ids(span: &Span) -> bool {
-    !otel_id(&span.trace_id, 16).is_empty()
-        && !otel_id(&span.span_id, 8).is_empty()
+    !otel_id(span.trace_id, 16).is_empty()
+        && !otel_id(span.span_id, 8).is_empty()
         && matches!(span.parent_span_id.len(), 0 | 8)
-}
-
-/// The usable spans of one resource by their IDs.
-pub fn index(resource: &ResourceSpans) -> Index<'_> {
-    let spans = resource.scope_spans.iter().flat_map(|group| &group.spans);
-    spans
-        .filter(|span| valid_ids(span))
-        .map(|span| (key(span), span))
-        .collect()
 }
 
 /// Whether the browser SDK sent it, whose spans are never an endpoint or a task.
@@ -90,7 +109,7 @@ pub fn promoted(span: &Span, index: &Index) -> Option<Promoted> {
 fn is_http(span: &Span) -> bool {
     span.attributes.iter().any(|attribute| {
         matches!(
-            attribute.key.as_str(),
+            attribute.key,
             "http.request.method" | "http.method" | "http.route" | "url.path"
         )
     })
@@ -98,13 +117,13 @@ fn is_http(span: &Span) -> bool {
 
 /// Whether a request came in with `span`: a framework may add server spans of its own below the
 /// one of the HTTP server.
-fn is_entry<'a>(mut span: &'a Span, index: &Index<'a>) -> bool {
+fn is_entry(span: &Span, index: &Index) -> bool {
+    let mut span = span;
     for _ in 0..MAX_DEPTH {
         if span.parent_span_id.is_empty() || span.flags & REMOTE_PARENT == REMOTE_PARENT {
             return true;
         }
-        let parent = (span.trace_id.as_slice(), span.parent_span_id.as_slice());
-        let Some(parent) = index.get(&parent) else {
+        let Some(parent) = index.get((span.trace_id, span.parent_span_id)) else {
             return true;
         };
         if parent.kind == Client as i32 || parent.kind == Producer as i32 {
@@ -161,10 +180,10 @@ impl Endpoint {
         let name = if status == 404 && !matched {
             "UNMATCHED".into()
         } else if let Some(method) = method {
-            let path = route.or_else(|| text("url.path")).unwrap_or(&span.name);
+            let path = route.or_else(|| text("url.path")).unwrap_or(span.name);
             format!("{method} {path}")
         } else {
-            span.name.clone()
+            span.name.into()
         };
         Self { name, status }
     }
@@ -182,7 +201,7 @@ pub fn is_streaming(attributes: &[KeyValue], status: i16) -> bool {
                 .value
                 .as_ref()
                 .and_then(|value| value.value.as_ref());
-            match (attribute.key.as_str(), value) {
+            match (attribute.key, value) {
                 ("traceway.is_stream", Some(Field::BoolValue(stream))) => *stream,
                 ("http.response.header.content-type", Some(Field::StringValue(text))) => {
                     is_event_stream(text)
@@ -207,7 +226,7 @@ pub struct Healthchecks {
 impl Healthchecks {
     /// The healthy healthcheck requests of a batch and the spans under them, except in traces that
     /// failed, and how many requests that are.
-    pub fn healthy<'a>(&self, batch: &'a ExportTraceServiceRequest) -> (HashSet<Key<'a>>, usize) {
+    pub fn healthy<'a>(&self, batch: &'a TracesRequest<'a>) -> (HashSet<Key<'a>>, usize) {
         let mut failing = HashSet::new();
         let mut healthy = vec![];
         let mut retained = HashSet::new();
@@ -215,15 +234,15 @@ impl Healthchecks {
         for resource in &batch.resource_spans {
             let attributes = resource.resource.as_ref().map(|about| &*about.attributes);
             let browser = from_browser_sdk(attributes.unwrap_or_default());
-            let index = index(resource);
+            let index = Index::of(resource);
             let spans = resource.scope_spans.iter().flat_map(|group| &group.spans);
             for span in spans.filter(|span| valid_ids(span)) {
                 if !span.parent_span_id.is_empty() {
-                    let parent = (span.trace_id.as_slice(), span.parent_span_id.as_slice());
+                    let parent = (span.trace_id, span.parent_span_id);
                     children.entry(parent).or_default().push(key(span));
                 }
                 if carries_exception(span) {
-                    failing.insert(span.trace_id.as_slice());
+                    failing.insert(span.trace_id);
                 }
                 let Some(kind) = promoted(span, &index).filter(|_| !browser) else {
                     continue;
@@ -253,20 +272,19 @@ impl Healthchecks {
 
 #[cfg(test)]
 mod tests {
-    use opentelemetry_proto::tonic::common::v1::AnyValue;
-
     use super::*;
+    use crate::models::otlp::{AnyValue, ScopeSpans};
 
-    fn attribute(key: &str, value: Field) -> KeyValue {
+    fn attribute<'a>(key: &'a str, value: Field<'a>) -> KeyValue<'a> {
         KeyValue {
-            key: key.into(),
+            key,
             value: Some(AnyValue { value: Some(value) }),
             ..Default::default()
         }
     }
 
-    fn text(key: &str, value: &str) -> KeyValue {
-        attribute(key, Field::StringValue(value.into()))
+    fn text<'a>(key: &'a str, value: &'a str) -> KeyValue<'a> {
+        attribute(key, Field::StringValue(value))
     }
 
     #[test]
@@ -278,7 +296,7 @@ mod tests {
                 Field::IntValue(status),
             ));
             let span = Span {
-                name: "handler".into(),
+                name: "handler",
                 attributes,
                 ..Default::default()
             };
@@ -298,15 +316,19 @@ mod tests {
 
     #[test]
     fn a_framework_span_below_the_server_span_is_not_a_request() {
-        let span = |id: u8, parent: Option<u8>, kind| Span {
-            trace_id: vec![1; 16],
-            span_id: vec![id; 8],
-            parent_span_id: parent.map(|id| vec![id; 8]).unwrap_or_default(),
+        const IDS: [&[u8]; 10] = [
+            &[0; 8], &[1; 8], &[2; 8], &[3; 8], &[4; 8], &[5; 8], &[6; 8], &[7; 8], &[8; 8],
+            &[9; 8],
+        ];
+        let span = |id: usize, parent: Option<usize>, kind| Span {
+            trace_id: &[1; 16],
+            span_id: IDS[id],
+            parent_span_id: parent.map_or(&[], |id| IDS[id]),
             kind: kind as i32,
             attributes: vec![text("http.route", "/")],
             ..Default::default()
         };
-        let spans = [
+        let spans = vec![
             span(1, None, Server),
             span(2, Some(1), Internal),
             span(3, Some(2), Server),
@@ -314,8 +336,16 @@ mod tests {
             span(5, Some(4), Server),
             span(6, Some(9), Server),
         ];
-        let index: Index = spans.iter().map(|span| (key(span), span)).collect();
-        let kinds = spans.iter().map(|span| promoted(span, &index).is_some());
+        let resource = ResourceSpans {
+            scope_spans: vec![ScopeSpans {
+                spans,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let index = Index::of(&resource);
+        let spans = resource.scope_spans[0].spans.iter();
+        let kinds = spans.map(|span| promoted(span, &index).is_some());
         assert_eq!(
             kinds.collect::<Vec<_>>(),
             [true, false, false, false, true, true]

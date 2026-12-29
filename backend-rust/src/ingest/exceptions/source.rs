@@ -2,10 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use opentelemetry_proto::tonic::{
-    common::v1::{KeyValue, any_value::Value as Field},
-    trace::v1::Span,
-};
+use chrono::DateTime;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -16,12 +13,12 @@ use super::{
 use crate::{
     db::telemetry::Inserts,
     error::{Result, internal},
-    ingest::spans::storable_time,
-    ingest::string_attr,
+    ingest::{now_nanos, spans::storable_time, string_attr},
+    models::otlp::{KeyValue, Span, Value as Field},
     notifications::Events,
     repositories::telemetry::issues::{self, NewOccurrence},
     services::fingerprint,
-    time::now,
+    time::stamp,
 };
 
 type Fields = BTreeMap<String, String>;
@@ -75,7 +72,7 @@ pub struct Source<'a> {
     pub trace: &'a str,
     pub span: &'a str,
     pub resource: &'a Fields,
-    pub resource_raw: &'a [KeyValue],
+    pub resource_raw: &'a [KeyValue<'a>],
     pub version: &'a str,
 }
 
@@ -231,7 +228,9 @@ impl Source<'_> {
                 trace_type: issue.trace_type,
                 hash: &issue.hash,
                 stack: &issue.stack,
-                recorded_at: storable_time(issue.at).unwrap_or_else(now),
+                recorded_at: stamp(DateTime::from_timestamp_nanos(
+                    storable_time(issue.at).unwrap_or_else(now_nanos),
+                )),
                 attributes: json!(issue.attributes),
                 version: issue.version,
                 server: string_attr(self.resource_raw, "service.name"),

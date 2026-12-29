@@ -19,12 +19,6 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use opentelemetry_proto::tonic::{
-    collector::metrics::v1::ExportMetricsServiceRequest,
-    metrics::v1::{
-        Exemplar, exemplar::Value as Observed, metric::Data, number_data_point::Value as Number,
-    },
-};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -33,7 +27,15 @@ pub use country::country;
 pub use flush::flush;
 pub use vitals::{Vital, observe, vitals};
 
-use crate::{app::App, ingest, models::histogram::Histogram, monitoring, slo, unwind};
+use crate::{
+    app::App,
+    ingest,
+    models::{
+        histogram::Histogram,
+        otlp::{Data, Exemplar, MetricsRequest, Number, Observed},
+    },
+    monitoring, slo, unwind,
+};
 use dims::Guard;
 use seen::Seen;
 
@@ -135,9 +137,9 @@ impl Source<'_> {
     }
 }
 
-enum Measurement {
+enum Measurement<'a> {
     Count(f64),
-    Distribution(Histogram, Vec<Exemplar>),
+    Distribution(Histogram, Vec<Exemplar<'a>>),
     /// One value, from an event instead of a client's own metrics.
     Event(f64),
 }
@@ -147,7 +149,7 @@ fn counts_users(name: &str) -> bool {
     name.starts_with("browser.user") || name.starts_with("app.user")
 }
 
-impl Measurement {
+impl Measurement<'_> {
     /// How many observations it uses up of what an address can send.
     fn cost(&self, name: &str, is_listed: bool) -> f64 {
         let cost = match self {
@@ -374,7 +376,7 @@ impl Pipeline {
 
     fn keep_examples(&mut self, series: &Key, nanos: i64, limit: f64, exemplars: Vec<Exemplar>) {
         for exemplar in exemplars {
-            let fields = ingest::attrs(&exemplar.filtered_attributes);
+            let fields = ingest::fields(&exemplar.filtered_attributes);
             let session = fields.get("session.id");
             let Some(session) = session.filter(|id| Uuid::parse_str(id).is_ok()) else {
                 continue;
@@ -406,17 +408,11 @@ impl Pipeline {
         }
     }
 
-    pub fn ingest(
-        &mut self,
-        project: &str,
-        ip: IpAddr,
-        country: &str,
-        batch: ExportMetricsServiceRequest,
-    ) {
+    pub fn ingest(&mut self, project: &str, ip: IpAddr, country: &str, batch: MetricsRequest) {
         self.requests += 1;
         let mut points = 0;
         for resource in batch.resource_metrics {
-            let fields = ingest::attrs(&resource.resource.unwrap_or_default().attributes);
+            let fields = ingest::fields(&resource.resource.unwrap_or_default().attributes);
             let source = Source {
                 project,
                 resource: &fields,
@@ -436,8 +432,8 @@ impl Pipeline {
                     if points > MAX_POINTS {
                         self.drop_n("request_limit", 1);
                     } else {
-                        let attributes = ingest::attrs(attributes);
-                        self.add(&source, &metric.name, nanos, attributes, measurement);
+                        let attributes = ingest::fields(attributes);
+                        self.add(&source, metric.name, nanos, attributes, measurement);
                     }
                 };
                 // Only what was measured since the upload before can be added up.

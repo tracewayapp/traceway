@@ -4,14 +4,15 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
-    fmt, mem,
+    fmt,
+    hash::BuildHasher,
+    mem,
+    ops::Range,
 };
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
-use rusqlite::{
-    Result,
-    types::{ToSqlOutput, ValueRef},
-};
+use hashbrown::{DefaultHashBuilder, HashTable};
+use rusqlite::{Result, types::ValueRef};
 use serde::{
     Deserialize, Deserializer,
     de::{MapAccess, Visitor},
@@ -19,9 +20,13 @@ use serde::{
 use serde_json::Value as Json;
 use uuid::Uuid;
 
-use crate::db::remote::{failure, statement::borrowed};
+use crate::db::{
+    remote::failure,
+    telemetry::{Field, Shared},
+};
+use crate::time::stamp;
 
-const NANOS: i128 = 1_000_000_000;
+const NANOS: i64 = 1_000_000_000;
 /// Go's zero time, which its driver stores as the epoch.
 const UNSET: DateTime<Utc> =
     NaiveDateTime::new(NaiveDate::from_ymd_opt(1, 1, 1).unwrap(), NaiveTime::MIN).and_utc();
@@ -68,20 +73,25 @@ pub struct Block {
 
 impl Block {
     /// Adds a row. A value that is missing where the table takes none gets the column's default.
-    pub fn add(&mut self, row: &[ToSqlOutput]) -> Result<()> {
-        let pushed = self.push(row);
+    pub fn add<'a>(&mut self, row: impl IntoIterator<Item = Field<'a>>) -> Result<()> {
+        let pushed = self.push(row.into_iter());
         self.is_broken |= pushed.is_err();
         pushed
     }
 
-    fn push(&mut self, row: &[ToSqlOutput]) -> Result<()> {
-        for ((name, kind), value) in self.columns.iter_mut().zip(row) {
-            let value = borrowed(value)?;
-            if value == ValueRef::Null {
+    fn push<'a>(&mut self, mut row: impl Iterator<Item = Field<'a>>) -> Result<()> {
+        for (name, kind) in &mut self.columns {
+            let value = row
+                .next()
+                .ok_or_else(|| failure("a row that is too short"))?;
+            if matches!(value, Field::Null) {
                 kind.allow_nulls(self.count);
             }
             let pushed = kind.column.push(value);
             pushed.map_err(|e| failure(format!("column {name}: {e}")))?;
+        }
+        if row.next().is_some() {
+            return Err(failure("a row that is too long"));
         }
         self.count += 1;
         Ok(())
@@ -186,12 +196,12 @@ struct Text<'a>(#[serde(borrow)] Cow<'a, str>);
 
 impl Column {
     /// Adds a value. Lists, tuples and maps come as JSON.
-    fn push(&mut self, value: ValueRef) -> Result<()> {
+    fn push(&mut self, value: Field) -> Result<()> {
         match self {
             Self::Plain(kind, data) => kind.write(data, value)?,
             Self::Dictionary(dictionary) => dictionary.push(&text(value)),
             Self::Nullable(nulls, kind, data) => {
-                let is_null = value == ValueRef::Null;
+                let is_null = matches!(value, Field::Null);
                 nulls.push(is_null.into());
                 if is_null {
                     data.resize(data.len() + kind.size(), 0);
@@ -199,10 +209,14 @@ impl Column {
                     kind.write(data, value)?;
                 }
             }
-            Self::Map(maps) => maps.push(&text(value))?,
+            Self::Map(maps) => match value {
+                Field::Map(map) => maps.push(map.iter()),
+                Field::Shared(shared) => maps.push_shared(shared),
+                _ => maps.push_json(&text(value))?,
+            },
             Self::Array(..) | Self::Tuple(_) => {
                 let json = match value {
-                    ValueRef::Null => Json::Array(vec![]),
+                    Field::Null => Json::Array(vec![]),
                     _ => serde_json::from_slice(&text(value)).map_err(failure)?,
                 };
                 self.push_json(&json)?;
@@ -221,10 +235,10 @@ impl Column {
                 let mut pairs = columns.iter_mut().zip(list);
                 pairs.try_for_each(|(column, item)| column.push_json(item))
             }
-            (column, Json::String(text)) => column.push(ValueRef::Text(text.as_bytes())),
+            (column, Json::String(text)) => column.push(Field::Text(text)),
             (column, Json::Number(number)) => column.push(match number.as_i64() {
-                Some(whole) => ValueRef::Integer(whole),
-                None => ValueRef::Real(number.as_f64().unwrap_or(f64::NAN)),
+                Some(whole) => Field::Integer(whole),
+                None => Field::Real(number.as_f64().unwrap_or(f64::NAN)),
             }),
             _ => Err(failure("a list has something else in it than its column")),
         }
@@ -269,26 +283,71 @@ struct Maps {
     ends: Vec<u64>,
     keys: Dictionary,
     values: Vec<u8>,
-    /// The last map as JSON, and where its keys and values start.
-    last: Vec<u8>,
+    last: Last,
+    /// Where the keys and values of the last map start.
     last_starts: (usize, usize),
 }
 
+/// By what the last map is known.
+#[derive(Clone, Default, PartialEq)]
+enum Last {
+    #[default]
+    Nothing,
+    Json(Vec<u8>),
+    Shared(u64),
+}
+
 impl Maps {
-    fn push(&mut self, json: &[u8]) -> Result<()> {
-        let json = if json.is_empty() { b"{}" } else { json };
-        let starts = (self.keys.values.len(), self.values.len());
-        if self.last == json {
-            let (keys, values) = self.last_starts;
-            self.keys.values.extend_from_within(keys..);
-            self.values.extend_from_within(values..);
-        } else {
-            self.read(json).map_err(failure)?;
-            self.last.clear();
-            self.last.extend(json);
+    fn starts(&self) -> (usize, usize) {
+        (self.keys.values.len(), self.values.len())
+    }
+
+    /// Adds a map whose keys are sorted.
+    fn push<'a>(&mut self, entries: impl Iterator<Item = (&'a str, &'a str)>) {
+        let starts = self.starts();
+        // Maps in one column mostly have the same keys, in the same order.
+        for (likely, (key, value)) in (self.last_starts.0..).zip(entries) {
+            let known = self.keys.values[..starts.0].get(likely).copied();
+            self.keys.push_likely(key.as_bytes(), known);
+            write_text(&mut self.values, value.as_bytes());
         }
+        self.end(starts, Last::Nothing);
+    }
+
+    fn end(&mut self, starts: (usize, usize), last: Last) {
+        self.last = last;
         self.last_starts = starts;
         self.ends.push(self.keys.values.len() as u64);
+    }
+
+    fn push_shared(&mut self, shared: &Shared) {
+        let last = Last::Shared(shared.id);
+        if self.last == last {
+            self.push_last();
+        } else {
+            self.push(shared.map.iter());
+            self.last = last;
+        }
+    }
+
+    fn push_last(&mut self) {
+        let starts = self.starts();
+        let (keys, values) = self.last_starts;
+        self.keys.values.extend_from_within(keys..);
+        self.values.extend_from_within(values..);
+        self.last_starts = starts;
+        self.ends.push(self.keys.values.len() as u64);
+    }
+
+    fn push_json(&mut self, json: &[u8]) -> Result<()> {
+        let json = if json.is_empty() { b"{}" } else { json };
+        if matches!(&self.last, Last::Json(last) if last == json) {
+            self.push_last();
+            return Ok(());
+        }
+        let starts = self.starts();
+        self.read(json).map_err(failure)?;
+        self.end(starts, Last::Json(json.into()));
         Ok(())
     }
 
@@ -296,7 +355,7 @@ impl Maps {
     /// in. Ingest writes them so; other maps are sorted first.
     fn read(&mut self, json: &[u8]) -> serde_json::Result<()> {
         let mut reader = serde_json::Deserializer::from_slice(json);
-        let (keys, values) = (self.keys.values.len(), self.values.len());
+        let (keys, values) = self.starts();
         if reader.deserialize_map(SortedMap(self))? {
             return reader.end();
         }
@@ -348,8 +407,12 @@ impl<'de> Visitor<'de> for SortedMap<'_> {
 /// Texts of which many are the same: each different one once, and the place of every value among them.
 #[derive(Clone, Default)]
 struct Dictionary {
-    places: HashMap<Vec<u8>, u32>,
+    /// Finds a place by the text there.
+    places: HashTable<u32>,
+    hasher: DefaultHashBuilder,
+    /// The different texts, each behind its length, and where each of them is.
     texts: Vec<u8>,
+    ranges: Vec<Range<usize>>,
     values: Vec<u32>,
 }
 
@@ -359,24 +422,49 @@ impl Dictionary {
     const FLAGS: u64 = 1 << 9 | 1 << 10;
 
     fn push(&mut self, text: &[u8]) {
-        let next = self.places.len() as u32;
-        let place = self.places.get(text).copied().unwrap_or_else(|| {
-            self.places.insert(text.into(), next);
-            write_text(&mut self.texts, text);
-            next
-        });
+        let last = self.values.last().copied();
+        self.push_likely(text, last);
+    }
+
+    /// Adds a text that is probably the one at a known place.
+    fn push_likely(&mut self, text: &[u8], likely: Option<u32>) {
+        let known = likely.filter(|place| self.text(*place) == text);
+        let place = known.unwrap_or_else(|| self.place(text));
         self.values.push(place);
+    }
+
+    fn text(&self, place: u32) -> &[u8] {
+        &self.texts[self.ranges[place as usize].clone()]
+    }
+
+    fn place(&mut self, text: &[u8]) -> u32 {
+        let hash = self.hasher.hash_one(text);
+        let same = |place: &u32| self.text(*place) == text;
+        if let Some(place) = self.places.find(hash, same) {
+            return *place;
+        }
+        let place = self.ranges.len() as u32;
+        write_text(&mut self.texts, text);
+        let end = self.texts.len();
+        self.ranges.push(end - text.len()..end);
+        let Self {
+            places,
+            hasher,
+            texts,
+            ranges,
+            ..
+        } = self;
+        places.insert_unique(hash, place, |place| {
+            hasher.hash_one(&texts[ranges[*place as usize].clone()])
+        });
+        place
     }
 
     /// All values as a column of plain texts.
     fn plain(&self) -> Vec<u8> {
-        let mut texts = vec![&[][..]; self.places.len()];
-        for (text, place) in &self.places {
-            texts[*place as usize] = text;
-        }
         let mut data = vec![];
         for place in &self.values {
-            write_text(&mut data, texts[*place as usize]);
+            write_text(&mut data, self.text(*place));
         }
         data
     }
@@ -385,17 +473,21 @@ impl Dictionary {
         if self.values.is_empty() {
             return;
         }
-        let (width, size) = match self.places.len() {
+        let (width, size) = match self.ranges.len() {
             0..=0x100 => (0, 1),
             0x101..=0x1_0000 => (1, 2),
             _ => (2, 4),
         };
         out.extend((Self::FLAGS | width).to_le_bytes());
-        out.extend((self.places.len() as u64).to_le_bytes());
+        out.extend((self.ranges.len() as u64).to_le_bytes());
         out.extend(&self.texts);
         out.extend((self.values.len() as u64).to_le_bytes());
-        for place in &self.values {
-            out.extend(&place.to_le_bytes()[..size]);
+        match size {
+            1 => out.extend(self.values.iter().map(|place| *place as u8)),
+            _ => {
+                let places = self.values.iter().map(|place| place.to_le_bytes());
+                places.for_each(|place| out.extend(&place[..size]));
+            }
         }
     }
 }
@@ -432,30 +524,46 @@ impl Plain {
         }
     }
 
-    fn write(self, out: &mut Vec<u8>, value: ValueRef) -> Result<()> {
-        match self {
-            Self::Text => write_text(out, &text(value)),
-            Self::Uuid => {
-                let (high, low) = Uuid::try_parse_ascii(&text(value))
-                    .map_err(failure)?
-                    .as_u64_pair();
+    fn write(self, out: &mut Vec<u8>, value: Field) -> Result<()> {
+        match (self, value) {
+            (Self::Text, Field::Text(text)) => write_text(out, text.as_bytes()),
+            (Self::Text, Field::Hex(bytes)) => write_hex(out, bytes),
+            (Self::Text, Field::Joined([first, second])) => {
+                write_length(out, first.len() + second.len());
+                out.extend_from_slice(first);
+                out.extend_from_slice(second);
+            }
+            (Self::Text, _) => write_text(out, &text(value)),
+            (Self::Uuid, _) => {
+                let id = match value {
+                    Field::Id(id) => id,
+                    _ => Uuid::try_parse_ascii(&text(value)).map_err(failure)?,
+                };
+                let (high, low) = id.as_u64_pair();
                 out.extend(high.to_le_bytes());
                 out.extend(low.to_le_bytes());
             }
-            Self::Integer(size) => out.extend(&integer(value)?.to_le_bytes()[..size]),
-            Self::Float32 => out.extend((float(value)? as f32).to_le_bytes()),
-            Self::Float64 => out.extend(float(value)?.to_le_bytes()),
-            Self::DateTime => {
-                let at = time(&text(value))?;
-                let seconds = if at == UNSET { 0 } else { at.timestamp() };
+            (Self::Integer(size), _) => out.extend(&integer(value)?.to_le_bytes()[..size]),
+            (Self::Float32, _) => out.extend((float(value)? as f32).to_le_bytes()),
+            (Self::Float64, _) => out.extend(float(value)?.to_le_bytes()),
+            (Self::DateTime, _) => {
+                let seconds = match value {
+                    Field::Time(nanos) => nanos.div_euclid(NANOS),
+                    _ => match time(&text(value))? {
+                        at if at == UNSET => 0,
+                        at => at.timestamp(),
+                    },
+                };
                 out.extend((seconds as u32).to_le_bytes());
             }
-            Self::DateTime64(step) => {
-                let at = time(&text(value))?;
-                let nanos = i128::from(at.timestamp()) * NANOS;
-                let nanos = nanos + i128::from(at.timestamp_subsec_nanos());
-                // Go counts in 64 bits, where a time that is too far away becomes another one.
-                let nanos = if at == UNSET { 0 } else { nanos as i64 };
+            (Self::DateTime64(step), _) => {
+                let nanos = match value {
+                    Field::Time(nanos) => nanos,
+                    _ => match time(&text(value))? {
+                        at if at == UNSET => 0,
+                        at => nanos(at),
+                    },
+                };
                 out.extend((nanos / step).to_le_bytes());
             }
         }
@@ -463,30 +571,60 @@ impl Plain {
     }
 }
 
-fn text(value: ValueRef<'_>) -> Cow<'_, [u8]> {
-    match value {
-        ValueRef::Null => Cow::default(),
-        ValueRef::Integer(number) => number.to_string().into_bytes().into(),
-        ValueRef::Real(number) => number.to_string().into_bytes().into(),
-        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => bytes.into(),
+/// Go counts in 64 bits, where a time that is too far away becomes another one.
+fn nanos(at: DateTime<Utc>) -> i64 {
+    let whole = at.timestamp().wrapping_mul(NANOS);
+    whole.wrapping_add(at.timestamp_subsec_nanos().into())
+}
+
+impl<'a> From<ValueRef<'a>> for Field<'a> {
+    fn from(value: ValueRef<'a>) -> Self {
+        match value {
+            ValueRef::Null => Self::Null,
+            ValueRef::Integer(number) => Self::Integer(number),
+            ValueRef::Real(number) => Self::Real(number),
+            ValueRef::Text(bytes) | ValueRef::Blob(bytes) => Self::Bytes(bytes),
+        }
     }
 }
 
+fn text(value: Field<'_>) -> Cow<'_, [u8]> {
+    let text = match value {
+        Field::Null => return Cow::default(),
+        Field::Text(text) => return text.as_bytes().into(),
+        Field::Bytes(bytes) => return bytes.into(),
+        Field::Joined(pieces) => return pieces.concat().into(),
+        Field::Flag(flag) => i64::from(flag).to_string(),
+        Field::Integer(number) => number.to_string(),
+        Field::Unsigned(number) => number.to_string(),
+        Field::Real(number) => number.to_string(),
+        Field::Id(id) => id.to_string(),
+        Field::Time(nanos) => stamp(DateTime::from_timestamp_nanos(nanos)),
+        Field::Hex(bytes) => hex::encode(bytes),
+        Field::Map(map) => map.to_json(),
+        Field::Shared(shared) => shared.map.to_json(),
+        Field::Otlp(otlp) => return otlp.whole().into(),
+    };
+    text.into_bytes().into()
+}
+
 /// Wide enough for 64 bits with and without a sign, which the server tells apart.
-fn integer(value: ValueRef) -> Result<i128> {
+fn integer(value: Field) -> Result<i128> {
     match value {
-        ValueRef::Integer(number) => Ok(number.into()),
-        ValueRef::Real(number) if number.fract() == 0. => Ok(number as i128),
+        Field::Integer(number) => Ok(number.into()),
+        Field::Unsigned(number) => Ok(number.into()),
+        Field::Flag(flag) => Ok(flag.into()),
+        Field::Real(number) if number.fract() == 0. => Ok(number as i128),
         _ => String::from_utf8_lossy(&text(value))
             .parse()
             .map_err(failure),
     }
 }
 
-fn float(value: ValueRef) -> Result<f64> {
+fn float(value: Field) -> Result<f64> {
     match value {
-        ValueRef::Integer(number) => Ok(number as f64),
-        ValueRef::Real(number) => Ok(number),
+        Field::Integer(number) => Ok(number as f64),
+        Field::Real(number) => Ok(number),
         _ => String::from_utf8_lossy(&text(value))
             .parse()
             .map_err(failure),
@@ -515,7 +653,14 @@ fn write_length(out: &mut Vec<u8>, mut length: usize) {
 
 fn write_text(out: &mut Vec<u8>, text: &[u8]) {
     write_length(out, text.len());
-    out.extend(text);
+    out.extend_from_slice(text);
+}
+
+fn write_hex(out: &mut Vec<u8>, bytes: &[u8]) {
+    write_length(out, 2 * bytes.len());
+    let start = out.len();
+    out.resize(start + 2 * bytes.len(), 0);
+    hex::encode_to_slice(bytes, &mut out[start..]).expect("there is just the space for it");
 }
 
 #[cfg(test)]
@@ -523,9 +668,14 @@ mod tests {
     use rusqlite::types::Value;
 
     use super::*;
+    use crate::db::telemetry::Map;
 
     fn text(text: &str) -> Value {
         Value::Text(text.into())
+    }
+
+    fn field(value: &Value) -> Field<'_> {
+        ValueRef::from(value).into()
     }
 
     /// The bytes of a column after its name and type, and the type it was sent as.
@@ -534,7 +684,7 @@ mod tests {
         let mut block = types.block(&["c".into()]).unwrap();
         let count = values.len() as u8;
         for value in &values {
-            block.add(&[value.into()]).unwrap();
+            block.add([field(value)]).unwrap();
         }
         let block = block.encode().unwrap();
         assert_eq!(block[..4], [1, count, 1, b'c']);
@@ -601,7 +751,7 @@ mod tests {
 
         let many = (0..300).map(|i| Value::Text(i.to_string()));
         let mut dictionary = Dictionary::default();
-        many.for_each(|value| dictionary.push(&super::text((&value).into())));
+        many.for_each(|value| dictionary.push(&super::text(field(&value))));
         let mut out = vec![];
         dictionary.write(&mut out);
         assert_eq!(out[0], 1, "places above 255 need two bytes");
@@ -709,10 +859,91 @@ mod tests {
             ("at", "soon", "2026-03-01T19:00:01Z"),
         ] {
             let mut block = types.block(&[name.into()]).unwrap();
-            let refused = block.add(&[value.into()]).unwrap_err();
+            let refused = block.add([Field::Text(value)]).unwrap_err();
             assert!(refused.to_string().contains(name), "{name}");
-            block.add(&[valid.into()]).unwrap();
+            block.add([Field::Text(valid)]).unwrap();
             assert!(block.encode().is_err(), "{name}: other rows are not sent");
         }
+    }
+
+    fn written<'a>(kind: &str, values: impl IntoIterator<Item = Field<'a>>) -> Vec<u8> {
+        let types = Types::new([("c", kind)].into_iter());
+        let mut block = types.block(&["c".into()]).unwrap();
+        for value in values {
+            block.add([value]).unwrap();
+        }
+        block.encode().unwrap()
+    }
+
+    #[test]
+    fn a_value_is_written_like_its_text() {
+        let id = Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+        let mut values = vec![
+            ("UUID", Field::Id(id), id.to_string()),
+            ("String", Field::Id(id), id.to_string()),
+            ("String", Field::Hex(&[0, 0xa5, 0xff]), "00a5ff".into()),
+            ("LowCardinality(String)", Field::Hex(&[]), String::new()),
+            ("String", Field::Joined(&[b"ab", b"c"]), "abc".into()),
+            ("UInt8", Field::Flag(true), "1".into()),
+            ("UInt64", Field::Unsigned(u64::MAX), u64::MAX.to_string()),
+        ];
+        for nanos in [0, 1, -1, 1_772_391_601_123_456_789, i64::MAX] {
+            let time = stamp(DateTime::from_timestamp_nanos(nanos));
+            for kind in [
+                "DateTime64(9, 'UTC')",
+                "DateTime64(3)",
+                "DateTime",
+                "String",
+            ] {
+                values.push((kind, Field::Time(nanos), time.clone()));
+            }
+        }
+        for (kind, value, text) in values {
+            let expected = written(kind, [Field::Text(&text)]);
+            assert_eq!(written(kind, [value]), expected, "{kind} {text}");
+        }
+    }
+
+    #[test]
+    fn a_map_is_written_like_its_json() {
+        let names = [
+            "b a c b",
+            "a b c",
+            "a b c",
+            "",
+            "a c",
+            "b c d",
+            "d",
+            "a b c d e",
+            "e",
+            "",
+        ];
+        let maps = names.iter().enumerate().map(|(row, names)| {
+            let entries = names.split_whitespace().enumerate();
+            Map::new(
+                entries
+                    .map(|(at, name)| (name, format!("\"{}\n", row / 2 * at).into()))
+                    .collect(),
+            )
+        });
+        let maps: Vec<Map> = maps.collect();
+        let json: Vec<_> = maps.iter().map(Map::to_json).collect();
+        let shared: Vec<Shared> = maps.iter().map(|map| map.clone().into()).collect();
+        let twice = |row: usize| [row, row];
+        let rows: Vec<_> = (0..maps.len()).flat_map(twice).collect();
+
+        let as_json = |row: &usize| Field::Text(&json[*row]);
+        let as_map = |row: &usize| Field::Map(&maps[*row]);
+        let as_shared = |row: &usize| Field::Shared(&shared[*row]);
+        let kind = "Map(LowCardinality(String), String)";
+        let expected = written(kind, rows.iter().map(as_json));
+        assert_eq!(written(kind, rows.iter().map(as_map)), expected);
+        assert_eq!(written(kind, rows.iter().map(as_shared)), expected);
+        let mixed = rows.iter().enumerate().map(|(at, row)| match at % 3 {
+            0 => as_map(row),
+            1 => as_shared(row),
+            _ => as_json(row),
+        });
+        assert_eq!(written(kind, mixed), expected);
     }
 }

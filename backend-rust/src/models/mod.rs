@@ -30,6 +30,7 @@ pub mod oauth;
 pub mod oncall_page;
 pub mod oncall_schedule;
 pub mod organization;
+pub mod otlp;
 pub mod outbox;
 pub mod page;
 pub mod post_mortem;

@@ -96,7 +96,9 @@ impl Client {
         params: &[(&str, &str)],
     ) -> anyhow::Result<Self> {
         let url = Url::parse(url)?;
-        let host = url.host().ok_or_else(|| anyhow::anyhow!("no host in {url}"))?;
+        let host = url
+            .host()
+            .ok_or_else(|| anyhow::anyhow!("no host in {url}"))?;
         let tls = match url.scheme() {
             "http" => None,
             "https" => {
@@ -278,7 +280,11 @@ fn reach(addresses: &[SocketAddr], until: Instant) -> io::Result<TcpStream> {
         let is_only_round = addresses.len() == 1 || patience == CONNECT_TIMEOUT;
         for address in addresses {
             let left = time_left(until)?;
-            let limit = if is_only_round { left } else { left.min(patience) };
+            let limit = if is_only_round {
+                left
+            } else {
+                left.min(patience)
+            };
             match TcpStream::connect_timeout(address, limit) {
                 Ok(stream) => return Ok(stream),
                 Err(error) => last = error,

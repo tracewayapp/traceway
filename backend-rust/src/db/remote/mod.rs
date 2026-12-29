@@ -13,7 +13,7 @@ use std::{env, ops::Deref, time::Instant};
 
 use rusqlite::Result;
 
-use crate::config::dotenv;
+use crate::{config::dotenv, db::telemetry::Field};
 pub use clickhouse::Store as ClickHouse;
 pub use failure::{Failure, failure};
 pub use pool::{Lease, SESSIONS, lookups, readers, writers};
@@ -110,6 +110,14 @@ impl Connection {
         match self {
             Self::Pg(db) => db.execute(sql, args.values()?),
             Self::Ch(db) => args.with(|args| db.execute(sql, args)),
+        }
+    }
+
+    /// Inserts a row of telemetry.
+    pub fn insert(&self, sql: &str, row: &[Field]) -> Result<()> {
+        match self {
+            Self::Pg(_) => Err(failure("PostgreSQL holds no telemetry")),
+            Self::Ch(db) => db.add(sql, row),
         }
     }
 }

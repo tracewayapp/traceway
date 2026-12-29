@@ -5,7 +5,6 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use opentelemetry_proto::tonic::common::v1::KeyValue;
 use regex::Regex;
 use uuid::Uuid;
 
@@ -14,7 +13,7 @@ use super::{
     cache::{self, Artifact, Fail},
     canonicalize, index, mapfile,
 };
-use crate::ingest;
+use crate::{ingest, models::otlp::KeyValue};
 
 const MAX_FRAMES: usize = 50;
 const MAX_IDS: usize = 500;

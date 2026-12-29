@@ -1,34 +1,34 @@
 //! Log records, and what the browser and app SDKs report as events among them: errors, sessions
 //! and page performance.
 
-use opentelemetry_proto::tonic::{
-    collector::logs::v1::ExportLogsServiceRequest,
-    common::v1::KeyValue,
-    logs::v1::{LogRecord, ResourceLogs},
-};
-use serde_json::json;
+use std::{borrow::Cow, cell::OnceCell};
+
 use uuid::Uuid;
 
 use super::{
     Sender,
-    attributes::{attrs, otel_id, otel_time, string_attr, text},
+    attributes::{attrs, otel_id, otel_nanos, string_attr, text},
     sessions,
 };
 use crate::{
     app::App,
     client_logs, client_metrics,
-    db::telemetry::{Inserts, Target},
-    error::{Result, internal},
+    db::telemetry::{Inserts, Map, Shared, Target},
+    error::Result,
     ext,
     ingest::exceptions::{
+        STACK,
         source::Source,
         stacks::{Resolved, Stacks},
     },
-    models::project::TokenProject,
+    models::{
+        otlp::{InstrumentationScope, KeyValue, LogRecord, LogsRequest, ResourceLogs},
+        project::TokenProject,
+    },
     monitoring,
     notifications::Events,
     repositories::telemetry::logs::{NewRecord, Writer},
-    sdk,
+    sdk::{self, progress::CAPTURE_IDS},
 };
 
 type Fields = std::collections::BTreeMap<String, String>;
@@ -37,15 +37,15 @@ type Fields = std::collections::BTreeMap<String, String>;
 pub fn store(
     app: &App,
     sender: &Sender,
-    batch: ExportLogsServiceRequest,
+    batch: &LogsRequest,
     outcome: &client_logs::Outcome,
     meter: &ext::Upload,
 ) -> Result<()> {
     let project = sender.project;
     let events = Events::new(meter);
     let resolved = Resolved::default();
-    look_up_stacks(&resolved, project, &batch);
-    let only_appends = !outcome.has_review() && !has_events(&batch);
+    look_up_stacks(&resolved, project, batch);
+    let only_appends = !outcome.has_review() && !has_events(batch);
     let import = |target: Target| -> Result<_> {
         let rows = Inserts::new(target);
         let mut vitals = vec![];
@@ -59,7 +59,7 @@ pub fn store(
             captures: Default::default(),
             sessions: Default::default(),
         };
-        for resource in batch.resource_logs {
+        for resource in &batch.resource_logs {
             vitals.extend(import.resource(resource)?);
         }
         let (captures, sessions) = (import.captures, import.sessions);
@@ -93,7 +93,7 @@ pub fn store(
     Ok(())
 }
 
-fn look_up_stacks(resolved: &Resolved, project: &TokenProject, batch: &ExportLogsServiceRequest) {
+fn look_up_stacks(resolved: &Resolved, project: &TokenProject, batch: &LogsRequest) {
     for resource in &batch.resource_logs {
         let about = resource.resource.as_ref();
         for group in &resource.scope_logs {
@@ -101,11 +101,11 @@ fn look_up_stacks(resolved: &Resolved, project: &TokenProject, batch: &ExportLog
                 resolved,
                 symbols_enabled: project.symbols,
                 project: &project.id,
-                scope: group.scope.as_ref().map_or("", |scope| &scope.name),
+                scope: group.scope.as_ref().map_or("", |scope| scope.name),
                 resource: about.map(|about| &*about.attributes).unwrap_or_default(),
             };
             for record in &group.log_records {
-                let event = match record.event_name.as_str() {
+                let event = match record.event_name {
                     "" => string_attr(&record.attributes, "event.name"),
                     name => name,
                 };
@@ -128,102 +128,150 @@ struct Import<'a, 'db> {
 }
 
 /// The program that logged.
-struct Origin {
-    raw: Vec<KeyValue>,
-    fields: Fields,
-    json: String,
-    schema_url: String,
-    service: String,
-    version: String,
+struct Origin<'a> {
+    raw: &'a [KeyValue<'a>],
+    attributes: Shared<'a>,
+    fields: OnceCell<Fields>,
+    schema_url: &'a str,
+    service: &'a str,
+}
+
+impl<'a> Origin<'a> {
+    fn of(resource: &'a ResourceLogs<'a>) -> Self {
+        let about = resource.resource.as_ref();
+        let raw = about.map(|about| &*about.attributes).unwrap_or_default();
+        Self {
+            raw,
+            attributes: attrs(raw).into(),
+            fields: OnceCell::new(),
+            schema_url: resource.schema_url,
+            service: string_attr(raw, "service.name"),
+        }
+    }
+
+    fn fields(&self) -> &Fields {
+        self.fields.get_or_init(|| self.attributes.map.to_fields())
+    }
 }
 
 /// The library it logged through.
-struct Scope {
-    name: String,
-    version: String,
-    attributes: String,
-    schema_url: String,
+struct Scope<'a> {
+    about: &'a InstrumentationScope<'a>,
+    attributes: Shared<'a>,
+    schema_url: &'a str,
 }
 
 impl Import<'_, '_> {
     /// Answers the page performance that a browser reported, with the attributes of its resource.
     fn resource(
         &mut self,
-        resource: ResourceLogs,
+        resource: &ResourceLogs,
     ) -> Result<Option<(Fields, Vec<client_metrics::Vital>)>> {
-        let raw = resource.resource.unwrap_or_default().attributes;
-        let fields = attrs(&raw);
-        let origin = Origin {
-            json: json!(fields).to_string(),
-            schema_url: resource.schema_url,
-            service: string_attr(&raw, "service.name").into(),
-            version: string_attr(&raw, "service.version").into(),
-            fields,
-            raw,
-        };
+        let origin = Origin::of(resource);
         let mut vitals = vec![];
-        for group in resource.scope_logs {
-            let scope = group.scope.unwrap_or_default();
+        for group in &resource.scope_logs {
+            let unnamed = InstrumentationScope::default();
+            let about = group.scope.as_ref().unwrap_or(&unnamed);
             let scope = Scope {
-                attributes: json!(attrs(&scope.attributes)).to_string(),
-                name: scope.name,
-                version: scope.version,
+                about,
+                attributes: attrs(&about.attributes).into(),
                 schema_url: group.schema_url,
             };
-            for record in group.log_records {
+            for record in &group.log_records {
                 vitals.extend(self.record(&origin, &scope, record)?);
             }
         }
-        Ok((!vitals.is_empty()).then_some((origin.fields, vitals)))
+        Ok((!vitals.is_empty()).then(|| (origin.fields().clone(), vitals)))
     }
 
     fn record(
         &mut self,
         origin: &Origin,
         scope: &Scope,
-        record: LogRecord,
+        record: &LogRecord,
     ) -> Result<Vec<client_metrics::Vital>> {
-        let project = self.project;
         let at = match record.time_unix_nano {
             0 => record.observed_time_unix_nano,
             at => at,
         };
-        let mut fields = attrs(&record.attributes);
-        let event = event_name(&record, &mut fields);
-        let trace = otel_id(&record.trace_id, 16);
-        let span = otel_id(&record.span_id, 8);
+        let mut attributes = attrs(&record.attributes);
         let body = record.body.as_ref().map(text).unwrap_or_default();
+        let mut vitals = vec![];
+        let mut fields;
+        if is_special(record, &attributes) {
+            fields = attributes.to_fields();
+            vitals = self.special(origin, scope, record, at, &body, &mut fields)?;
+            attributes = Map::from(&fields);
+        }
+        if !self.kept {
+            return Ok(vitals);
+        }
+        let severity = u8::try_from(record.severity_number).unwrap_or_default();
+        self.logs.add(NewRecord {
+            id: Uuid::new_v4(),
+            project: &self.project.id,
+            at: otel_nanos(at),
+            trace: otel_id(record.trace_id, 16),
+            span: otel_id(record.span_id, 8),
+            // The low byte holds the W3C trace flags.
+            trace_flags: record.flags as u8,
+            severity_text: &severity_text(record.severity_text, severity),
+            severity,
+            service: origin.service,
+            body: &body,
+            resource_schema_url: origin.schema_url,
+            resource: &origin.attributes,
+            scope_schema_url: scope.schema_url,
+            scope_name: scope.about.name,
+            scope_version: scope.about.version,
+            scope: &scope.attributes,
+            attributes: &attributes,
+        })?;
+        Ok(vitals)
+    }
+
+    /// What more a record can be than a line of a log. Changes the attributes it is stored with.
+    fn special(
+        &mut self,
+        origin: &Origin,
+        scope: &Scope,
+        record: &LogRecord,
+        at: u64,
+        body: &str,
+        fields: &mut Fields,
+    ) -> Result<Vec<client_metrics::Vital>> {
+        let project = self.project;
+        let event = event_name(record, fields);
         let source = Source {
             stacks: Stacks {
                 resolved: self.resolved,
                 symbols_enabled: project.symbols,
                 project: &project.id,
-                scope: &scope.name,
-                resource: &origin.raw,
+                scope: scope.about.name,
+                resource: origin.raw,
             },
             client: project.client,
             events: self.events,
             project: &project.id,
-            trace: &trace,
-            span: &span,
-            resource: &origin.fields,
-            resource_raw: &origin.raw,
-            version: &origin.version,
+            trace: &hex::encode(otel_id(record.trace_id, 16)),
+            span: &hex::encode(otel_id(record.span_id, 8)),
+            resource: origin.fields(),
+            resource_raw: origin.raw,
+            version: string_attr(origin.raw, "service.version"),
         };
-        source
-            .stacks
-            .symbolicate_record(&mut fields, &record.attributes);
+        source.stacks.symbolicate_record(fields, &record.attributes);
 
         let mut vitals = vec![];
         if self.kept {
             if project.client && event.starts_with("browser.") {
-                vitals.extend(client_metrics::vitals(&event, at, &origin.fields, &fields));
+                vitals.extend(client_metrics::vitals(&event, at, origin.fields(), fields));
             }
-            self.captures.observe(&fields);
+            self.captures
+                .observe(fields.get(CAPTURE_IDS).map(String::as_str));
             if event == "traceway.trigger.fired"
                 && let Some(store) = self.rows.store()
             {
-                let saved = sdk::reasons::record(store, &project.id, at, &fields, &origin.fields);
+                let saved = sdk::reasons::record(store, &project.id, at, fields, origin.fields());
                 if let Err(error) = saved {
                     let context = "replay trigger could not be saved";
                     monitoring::capture_error(context, &error);
@@ -233,45 +281,20 @@ impl Import<'_, '_> {
         self.sessions.record(
             &event,
             at,
-            &fields,
-            &origin.fields,
-            &scope.name,
-            &scope.version,
+            fields,
+            origin.fields(),
+            scope.about.name,
+            scope.about.version,
         );
-        source.log(
-            self.rows,
-            at,
-            &event,
-            &body,
-            &mut fields,
-            &record.attributes,
-        )?;
-        if !self.kept {
-            return Ok(vitals);
-        }
-        let severity = u8::try_from(record.severity_number).unwrap_or_default();
-        self.logs.add(NewRecord {
-            id: Uuid::new_v4().to_string(),
-            project: &project.id,
-            at: otel_time(at),
-            trace: &trace,
-            span: &span,
-            // The low byte holds the W3C trace flags.
-            trace_flags: record.flags as u8,
-            severity_text: severity_text(&record.severity_text, severity),
-            severity,
-            service: &origin.service,
-            body: &body,
-            resource_schema_url: &origin.schema_url,
-            resource: &origin.json,
-            scope_schema_url: &scope.schema_url,
-            scope_name: &scope.name,
-            scope_version: &scope.version,
-            scope: &scope.attributes,
-            attributes: serde_json::to_string(&fields).map_err(internal)?,
-        })?;
+        source.log(self.rows, at, &event, body, fields, &record.attributes)?;
         Ok(vitals)
     }
+}
+
+/// Whether a record is an event, has a stack that symbols may make readable, or is part of a capture.
+fn is_special(record: &LogRecord, attributes: &Map) -> bool {
+    const KEYS: [&str; 3] = ["event.name", STACK, CAPTURE_IDS];
+    !record.event_name.is_empty() || KEYS.iter().any(|key| attributes.get(key).is_some())
 }
 
 /// What the record is an event of, which older SDKs put in an attribute. It is stored as one, since
@@ -282,23 +305,25 @@ fn event_name(record: &LogRecord, fields: &mut Fields) -> String {
     }
     let stored = fields.entry("event.name".into()).or_default();
     if stored.is_empty() {
-        stored.clone_from(&record.event_name);
+        *stored = record.event_name.into();
     }
-    record.event_name.clone()
+    record.event_name.into()
 }
 
 /// OpenTelemetry gives each level four numbers, from 1 on.
-fn severity_text(text: &str, number: u8) -> String {
+fn severity_text(text: &str, number: u8) -> Cow<'_, str> {
     const LEVELS: [&str; 7] = ["", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"];
     if text.is_empty() {
         LEVELS[usize::from(number.div_ceil(4)).min(LEVELS.len() - 1)].into()
+    } else if text.bytes().all(|byte| byte.is_ascii_uppercase()) {
+        text.into()
     } else {
-        text.to_uppercase()
+        text.to_uppercase().into()
     }
 }
 
 /// Whether any of the records is an event, which can write sessions and issues.
-fn has_events(batch: &ExportLogsServiceRequest) -> bool {
+fn has_events(batch: &LogsRequest) -> bool {
     let scopes = batch.resource_logs.iter().flat_map(|r| &r.scope_logs);
     let mut records = scopes.flat_map(|scope| &scope.log_records);
     records.any(|record| {

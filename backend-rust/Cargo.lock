@@ -1199,6 +1199,9 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash 0.2.0",
+]
 
 [[package]]
 name = "hashlink"
@@ -3287,6 +3290,7 @@ dependencies = [
  "duckdb",
  "flate2",
  "futures-util",
+ "hashbrown 0.17.2",
  "hashlink",
  "hex",
  "hmac 0.12.1",

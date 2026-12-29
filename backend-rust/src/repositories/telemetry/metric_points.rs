@@ -7,8 +7,8 @@ use serde_json::json;
 
 use super::store::metric_points::{LAST, Table, by_bucket, label};
 use crate::{
-    db::telemetry,
-    error::{Result, internal, invalid},
+    db::telemetry::{self, Field, Map},
+    error::{Result, invalid},
     models::metric::{Aggregation, Point},
     time::stamp,
 };
@@ -170,9 +170,14 @@ pub fn insert(
     tags: &BTreeMap<String, String>,
     at: String,
 ) -> Result<()> {
-    let tags = serde_json::to_string(tags).map_err(internal)?;
-    let row = telemetry::params![project, name, value, tags, at];
-    Ok(rows.add("metric_points", COLUMNS, row)?)
+    let row = [
+        Field::Text(project),
+        Field::Text(name),
+        Field::Real(value),
+        Field::Map(&tags.into()),
+        Field::Text(&at),
+    ];
+    Ok(rows.add_fields("metric_points", COLUMNS, &row)?)
 }
 
 pub struct Writer<'a>(telemetry::Inserter<'a>);
@@ -182,18 +187,22 @@ impl<'a> Writer<'a> {
         Self(telemetry::Inserter::new(target, "metric_points", COLUMNS))
     }
 
+    /// `at` is in nanoseconds since 1970.
     pub fn add(
         &mut self,
         project: &str,
         name: &str,
         value: f64,
-        tags: &BTreeMap<String, String>,
-        at: String,
+        tags: &Map,
+        at: i64,
     ) -> Result<()> {
-        let tags = serde_json::to_string(tags).map_err(internal)?;
-        Ok(self
-            .0
-            .add(telemetry::params![project, name, value, tags, at])?)
+        Ok(self.0.add_fields(&[
+            Field::Text(project),
+            Field::Text(name),
+            Field::Real(value),
+            Field::Map(tags),
+            Field::Time(at),
+        ])?)
     }
 
     pub fn finish(self) -> Result<()> {

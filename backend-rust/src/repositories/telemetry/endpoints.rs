@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 
 use super::store::durations;
 use crate::{
-    db::telemetry::{self, Field, params_from_iter, tally},
+    db::telemetry::{self, Common, Field, params_from_iter, tally},
     error::Result,
     models::endpoint::RequestCounts,
     time::stamp,
@@ -75,10 +75,26 @@ pub fn percentile(
     durations::percentile(db, &requests.rows, &requests.values, quantile)
 }
 
+/// What answers requests and runs tasks.
+pub struct Server<'a> {
+    pub project: &'a str,
+    pub version: &'a str,
+    pub name: &'a str,
+}
+
+impl<'a> From<Server<'a>> for Common<'a> {
+    fn from(server: Server<'a>) -> Self {
+        Self::new(vec![
+            Field::Text(server.project),
+            Field::Text(server.version),
+            Field::Text(server.name),
+        ])
+    }
+}
+
 /// A request to store.
 pub struct NewRequest<'a> {
     pub id: Field<'a>,
-    pub project: &'a str,
     pub trace: Field<'a>,
     pub span: Field<'a>,
     /// The span it is in, empty for the root of a trace. The SDKs before OpenTelemetry know none.
@@ -90,17 +106,19 @@ pub struct NewRequest<'a> {
     pub body_size: i32,
     pub client_ip: &'a str,
     pub attributes: Field<'a>,
-    pub version: &'a str,
-    pub server: &'a str,
     pub is_stream: bool,
 }
 
-pub fn insert(rows: &telemetry::Inserts, request: NewRequest) -> telemetry::Result<()> {
-    const COLUMNS: &str = "id,project_id,trace_id,span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream";
-    const WITH_PARENT: &str = "id,project_id,trace_id,span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,parent_span_id,is_root";
+/// Stores a request that a [`Server`] answered.
+pub fn insert(
+    rows: &telemetry::Inserts,
+    server: &Common,
+    request: NewRequest,
+) -> telemetry::Result<()> {
+    const COLUMNS: &str = "project_id,app_version,server_name,id,trace_id,span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,is_stream";
+    const WITH_PARENT: &str = "project_id,app_version,server_name,id,trace_id,span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,is_stream,parent_span_id,is_root";
     let row = [
         request.id,
-        Field::Text(request.project),
         request.trace,
         request.span,
         Field::Text(request.endpoint),
@@ -110,14 +128,12 @@ pub fn insert(rows: &telemetry::Inserts, request: NewRequest) -> telemetry::Resu
         Field::Integer(request.body_size.into()),
         Field::Text(request.client_ip),
         request.attributes,
-        Field::Text(request.version),
-        Field::Text(request.server),
         Field::Flag(request.is_stream),
         request.parent.unwrap_or(Field::Text("")),
         Field::Flag(request.parent.is_some_and(Field::is_empty)),
     ];
     match request.parent {
-        Some(_) => rows.add_fields("endpoints_v2", WITH_PARENT, &row),
-        None => rows.add_fields("endpoints_v2", COLUMNS, &row[..row.len() - 2]),
+        Some(_) => rows.add_among("endpoints_v2", WITH_PARENT, server, &row),
+        None => rows.add_among("endpoints_v2", COLUMNS, server, &row[..row.len() - 2]),
     }
 }

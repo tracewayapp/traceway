@@ -159,6 +159,16 @@ impl<'a> Inserts<'a> {
     pub fn add_fields(&self, table: &'static str, columns: &str, row: &[Field]) -> Result<()> {
         self.with(table, columns, |rows| rows.add_fields(row))
     }
+    /// The same for a row that has `common` in its first columns, and `own` in those behind them.
+    pub fn add_among(
+        &self,
+        table: &'static str,
+        columns: &str,
+        common: &Common,
+        own: &[Field],
+    ) -> Result<()> {
+        self.with(table, columns, |rows| rows.add_among(common, own))
+    }
     fn with(
         &self,
         table: &'static str,

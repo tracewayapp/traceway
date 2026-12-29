@@ -11,7 +11,7 @@ use super::{
     span::Span,
 };
 use crate::{
-    db::telemetry::{Field, Inserts, Map},
+    db::telemetry::{Common, Field, Inserts, Map},
     error::{Result, internal},
     notifications,
     repositories::telemetry::{
@@ -61,6 +61,8 @@ pub struct Rows<'a, 'db> {
     pub project: &'a str,
     pub server: &'a str,
     pub version: &'a str,
+    /// The three of them in the first columns of endpoints and tasks.
+    pub common: &'a Common<'a>,
     pub ip: IpAddr,
 }
 
@@ -74,9 +76,9 @@ impl Rows<'_, '_> {
         if run.is_task {
             tasks::insert(
                 self.inserts,
+                self.common,
                 NewRun {
                     id: Field::Id(id),
-                    project: self.project,
                     trace: Field::Text(&trace),
                     span: Field::Text(&trace),
                     parent: None,
@@ -85,8 +87,6 @@ impl Rows<'_, '_> {
                     recorded_at: Field::Text(&at),
                     client_ip: &run.client_ip,
                     attributes,
-                    version: self.version,
-                    server: self.server,
                 },
             )?;
         } else {
@@ -98,9 +98,9 @@ impl Rows<'_, '_> {
             let stream = run.attributes.get("traceway.is_stream");
             endpoints::insert(
                 self.inserts,
+                self.common,
                 NewRequest {
                     id: Field::Id(id),
-                    project: self.project,
                     trace: Field::Text(&trace),
                     span: Field::Text(&trace),
                     parent: None,
@@ -111,8 +111,6 @@ impl Rows<'_, '_> {
                     body_size: run.body_size.clamp(0, i32::MAX.into()) as i32,
                     client_ip: &run.client_ip,
                     attributes,
-                    version: self.version,
-                    server: self.server,
                     is_stream: stream.is_some_and(|stream| stream == "true"),
                 },
             )?;

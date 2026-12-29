@@ -1,5 +1,7 @@
 //! Requests of load balancers and orchestrators, which a project can leave out.
 
+use std::borrow::Cow;
+
 const PATHS: [&str; 15] = [
     "/health",
     "/healthz",
@@ -24,8 +26,20 @@ pub fn is_healthcheck(endpoint: &str, patterns: &[String]) -> bool {
     let Some(("GET" | "HEAD", path)) = endpoint.split_once(' ') else {
         return false;
     };
-    let path = path.trim().trim_end_matches('/').to_lowercase();
-    PATHS.contains(&path.as_str())
+    is_healthcheck_path(path, patterns)
+}
+
+/// The same for the path of a `GET` or `HEAD` request.
+pub fn is_healthcheck_path(path: &str, patterns: &[String]) -> bool {
+    let path = path.trim().trim_end_matches('/');
+    let is_lower = path
+        .bytes()
+        .all(|b| b.is_ascii() && !b.is_ascii_uppercase());
+    let path: Cow<str> = match is_lower {
+        true => path.into(),
+        false => path.to_lowercase().into(),
+    };
+    PATHS.contains(&&*path)
         || path.ends_with("/health")
         || path.starts_with("/actuator/health/")
         || patterns.iter().any(|pattern| matches(pattern, &path))

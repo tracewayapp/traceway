@@ -223,6 +223,17 @@ pub fn tags<'a>(source: &'a Map<'a>, attributes: &[KeyValue<'a>], server: &'a st
     map(entries)
 }
 
+/// Whether [`attrs`] and [`stored_attrs`] have the same texts for them, but for a stack trace.
+pub fn are_plain(attributes: &[KeyValue]) -> bool {
+    attributes.iter().all(|field| {
+        let value = field.value.as_ref().and_then(|value| value.value.as_ref());
+        matches!(
+            value,
+            Some(Field::StringValue(_) | Field::IntValue(_) | Field::BoolValue(_))
+        )
+    })
+}
+
 /// All attributes of a span as text. Lists and maps are JSON, bytes base64.
 pub fn stored_attrs<'a>(attributes: &[KeyValue<'a>]) -> Map<'a> {
     let mut entries: Vec<(&str, Cow<str>)> = Vec::with_capacity(attributes.len());

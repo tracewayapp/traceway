@@ -8,7 +8,7 @@ use crate::{
     app::App,
     db::telemetry::{Map, Target},
     error::{Result, err},
-    ingest::attributes::{Orders, attrs, string_attr, text},
+    ingest::{Orders, attrs, string_attr, text},
     models::{
         otlp::{Invalid, LogRecord, LogsOutline, read, read_record},
         project::TokenProject,

@@ -1,10 +1,8 @@
 //! Which spans are also stored as an endpoint request, a task run or an AI call.
 
-use std::{
-    cell::OnceCell,
-    collections::{HashMap, HashSet},
-};
+use std::{borrow::Cow, cell::OnceCell};
 
+use hashbrown::{HashMap, HashSet};
 use opentelemetry_proto::tonic::trace::v1::span::SpanKind::{
     Client, Consumer, Internal, Producer, Server,
 };
@@ -163,13 +161,16 @@ pub fn int_attr(attributes: &[KeyValue], key: &str) -> Option<i64> {
         )
 }
 
-pub struct Endpoint {
-    pub name: String,
+/// A request as its span tells.
+pub struct Endpoint<'a> {
+    method: &'a str,
+    /// Its route or path, or all of the name when there is no method.
+    path: &'a str,
     pub status: i16,
 }
 
-impl Endpoint {
-    pub fn of(span: &Span) -> Self {
+impl<'a> Endpoint<'a> {
+    pub fn of(span: &Span<'a>) -> Self {
         let text = |key| Some(string_attr(&span.attributes, key)).filter(|text| !text.is_empty());
         let status = int_attr(&span.attributes, "http.response.status_code")
             .or_else(|| int_attr(&span.attributes, "http.status_code"))
@@ -177,15 +178,33 @@ impl Endpoint {
         let method = text("http.request.method").or_else(|| text("http.method"));
         let route = text("http.route").filter(|route| route.starts_with('/'));
         let matched = route.is_some_and(|route| !route.trim_matches(['/', '*']).is_empty());
-        let name = if status == 404 && !matched {
-            "UNMATCHED".into()
+        let (method, path) = if status == 404 && !matched {
+            ("", "UNMATCHED")
         } else if let Some(method) = method {
             let path = route.or_else(|| text("url.path")).unwrap_or(span.name);
-            format!("{method} {path}")
+            (method, path)
         } else {
-            span.name.into()
+            ("", span.name)
         };
-        Self { name, status }
+        Self {
+            method,
+            path,
+            status,
+        }
+    }
+
+    pub fn name(&self) -> Cow<'a, str> {
+        match self.method {
+            "" => self.path.into(),
+            method => [method, " ", self.path].concat().into(),
+        }
+    }
+
+    fn is_healthcheck(&self, patterns: &[String]) -> bool {
+        match self.method {
+            "GET" | "HEAD" => native::is_healthcheck_path(self.path, patterns),
+            _ => native::is_healthcheck(&self.name(), patterns),
+        }
     }
 }
 
@@ -276,8 +295,8 @@ impl Healthchecks {
     }
 
     fn is_healthy(&self, request: &Span) -> bool {
-        let Endpoint { name, status } = Endpoint::of(request);
-        status < 400 && native::is_healthcheck(&name, &self.paths)
+        let endpoint = Endpoint::of(request);
+        endpoint.status < 400 && endpoint.is_healthcheck(&self.paths)
     }
 }
 
@@ -311,7 +330,7 @@ mod tests {
                 attributes,
                 ..Default::default()
             };
-            Endpoint::of(&span).name
+            Endpoint::of(&span).name().into_owned()
         };
         let get = ("http.request.method", "GET");
         let route = ("http.route", "/users/:id");

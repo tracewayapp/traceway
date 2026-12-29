@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 
 use super::store::durations;
 use crate::{
-    db::telemetry::{self, Field, params_from_iter},
+    db::telemetry::{self, Common, Field, params_from_iter},
     error::Result,
     time::stamp,
 };
@@ -64,7 +64,6 @@ pub fn count_failed(db: &telemetry::Connection, runs: &Runs) -> Result<i64> {
 /// A run to store.
 pub struct NewRun<'a> {
     pub id: Field<'a>,
-    pub project: &'a str,
     pub trace: Field<'a>,
     pub span: Field<'a>,
     /// The span it is in, empty for the root of a trace. The SDKs before OpenTelemetry know none.
@@ -74,16 +73,14 @@ pub struct NewRun<'a> {
     pub recorded_at: Field<'a>,
     pub client_ip: &'a str,
     pub attributes: Field<'a>,
-    pub version: &'a str,
-    pub server: &'a str,
 }
 
-pub fn insert(rows: &telemetry::Inserts, run: NewRun) -> telemetry::Result<()> {
-    const COLUMNS: &str = "id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name";
-    const WITH_PARENT: &str = "id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,parent_span_id,is_root";
+/// Stores a run by a [`Server`](super::endpoints::Server).
+pub fn insert(rows: &telemetry::Inserts, server: &Common, run: NewRun) -> telemetry::Result<()> {
+    const COLUMNS: &str = "project_id,app_version,server_name,id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes";
+    const WITH_PARENT: &str = "project_id,app_version,server_name,id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,parent_span_id,is_root";
     let row = [
         run.id,
-        Field::Text(run.project),
         run.trace,
         run.span,
         Field::Text(run.task),
@@ -91,13 +88,11 @@ pub fn insert(rows: &telemetry::Inserts, run: NewRun) -> telemetry::Result<()> {
         run.recorded_at,
         Field::Text(run.client_ip),
         run.attributes,
-        Field::Text(run.version),
-        Field::Text(run.server),
         run.parent.unwrap_or(Field::Text("")),
         Field::Flag(run.parent.is_some_and(Field::is_empty)),
     ];
     match run.parent {
-        Some(_) => rows.add_fields("tasks_v2", WITH_PARENT, &row),
-        None => rows.add_fields("tasks_v2", COLUMNS, &row[..row.len() - 2]),
+        Some(_) => rows.add_among("tasks_v2", WITH_PARENT, server, &row),
+        None => rows.add_among("tasks_v2", COLUMNS, server, &row[..row.len() - 2]),
     }
 }

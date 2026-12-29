@@ -25,13 +25,13 @@ use crate::{
     ext, ingest, json,
     models::project::TokenProject,
     monitoring, notifications, recordings,
-    repositories::transactional::projects,
+    repositories::{telemetry::endpoints::Server, transactional::projects},
     sdk,
 };
 use report::{Exception, Report, Run, id};
 use rows::{Rows, Stacks};
 
-pub use healthcheck::is_healthcheck;
+pub use healthcheck::{is_healthcheck, is_healthcheck_path};
 pub use span::{Span, export_id};
 
 type Attributes = BTreeMap<String, String>;
@@ -160,8 +160,14 @@ pub fn report(app: &App, project: &TokenProject, ip: IpAddr, data: &[u8]) -> Res
     let outcome = quota.outcome;
     let import = |target: Target| -> Result<_> {
         let inserts = Inserts::new(target);
+        let server = Server {
+            project: &project.id,
+            version: &report.app_version,
+            name: &report.server_name,
+        };
         let rows = Rows {
             inserts: &inserts,
+            common: &server.into(),
             events: &events,
             project: &project.id,
             server: &report.server_name,

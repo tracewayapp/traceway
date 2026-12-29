@@ -11,7 +11,7 @@ use rusqlite::OptionalExtension;
 use super::store::spans::trace_key;
 pub use super::store::spans::{END, LIMITS_DAYS, PREVIEW, SETTINGS, START};
 use crate::{
-    db::telemetry::{self, Field, Inserts, Map, Otlp, params_from_iter},
+    db::telemetry::{self, Common, Field, Inserts, Map, Otlp, params_from_iter},
     error::{Result, invalid},
     models::span::Span,
     time::{display_date, stamp},
@@ -113,9 +113,36 @@ pub fn payload(db: &telemetry::Connection, lookup: &Lookup, span: &str) -> Resul
     Ok(payload)
 }
 
+/// What made spans: a library in a program.
+pub struct Tracer<'a> {
+    pub project: &'a str,
+    pub service: &'a str,
+    pub resource_schema_url: &'a str,
+    /// JSON, as is `scope`.
+    pub resource: &'a str,
+    pub scope_schema_url: &'a str,
+    pub scope_name: &'a str,
+    pub scope_version: &'a str,
+    pub scope: &'a str,
+}
+
+impl<'a> From<Tracer<'a>> for Common<'a> {
+    fn from(tracer: Tracer<'a>) -> Self {
+        Self::new(vec![
+            Field::Text(tracer.project),
+            Field::Text(tracer.service),
+            Field::Text(tracer.resource_schema_url),
+            Field::Text(tracer.resource),
+            Field::Text(tracer.scope_schema_url),
+            Field::Text(tracer.scope_name),
+            Field::Text(tracer.scope_version),
+            Field::Text(tracer.scope),
+        ])
+    }
+}
+
 /// A span to store as it was sent.
 pub struct NewSpan<'a> {
-    pub project: &'a str,
     pub trace: &'a [u8],
     pub id: &'a [u8],
     pub parent: &'a [u8],
@@ -123,9 +150,6 @@ pub struct NewSpan<'a> {
     pub kind: i32,
     pub status_code: i32,
     pub status_message: &'a str,
-    pub service: &'a str,
-    pub scope_name: &'a str,
-    pub scope_version: &'a str,
     /// In nanoseconds since the epoch, as is `end`.
     pub start: u64,
     pub end: u64,
@@ -137,21 +161,22 @@ pub struct NewSpan<'a> {
     pub dropped_attributes: u32,
     pub dropped_events: u32,
     pub dropped_links: u32,
-    pub resource_schema_url: &'a str,
-    pub scope_schema_url: &'a str,
     pub attributes: &'a Map<'a>,
-    /// JSON, as are the next three.
-    pub resource: &'a str,
-    pub scope: &'a str,
+    /// JSON, as are the links.
     pub events: &'a str,
     pub links: &'a str,
     pub otlp: &'a Otlp<'a>,
 }
 
-pub fn insert(rows: &Inserts, span: NewSpan) -> telemetry::Result<()> {
-    const COLUMNS: &str = "project_id,trace_id,span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp";
+/// Stores a span of `project` that `tracer` made.
+pub fn insert(
+    rows: &Inserts,
+    project: &str,
+    tracer: &Common,
+    span: NewSpan,
+) -> telemetry::Result<()> {
+    const COLUMNS: &str = "project_id,service_name,resource_schema_url,resource,scope_schema_url,scope_name,scope_version,scope,trace_id,span_id,parent_span_id,name,span_kind,status_code,status_message,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,span_attributes,events,links,otlp";
     let row = [
-        Field::Text(span.project),
         Field::Hex(span.trace),
         Field::Hex(span.id),
         Field::Hex(span.parent),
@@ -159,9 +184,6 @@ pub fn insert(rows: &Inserts, span: NewSpan) -> telemetry::Result<()> {
         Field::Integer(span.kind.into()),
         Field::Integer(span.status_code.into()),
         Field::Text(span.status_message),
-        Field::Text(span.service),
-        Field::Text(span.scope_name),
-        Field::Text(span.scope_version),
         Field::Unsigned(span.start),
         Field::Unsigned(span.end),
         Field::Integer(span.duration),
@@ -171,17 +193,13 @@ pub fn insert(rows: &Inserts, span: NewSpan) -> telemetry::Result<()> {
         Field::Integer(span.dropped_attributes.into()),
         Field::Integer(span.dropped_events.into()),
         Field::Integer(span.dropped_links.into()),
-        Field::Text(span.resource_schema_url),
-        Field::Text(span.scope_schema_url),
         Field::Map(span.attributes),
-        Field::Text(span.resource),
-        Field::Text(span.scope),
         Field::Text(span.events),
         Field::Text(span.links),
         Field::Otlp(span.otlp),
     ];
-    let key = trace_key(span.project, || hex::encode(span.trace));
-    insert_row(rows, COLUMNS, &row, key)
+    let key = trace_key(project, || hex::encode(span.trace));
+    insert_row(rows, COLUMNS, Some(tracer), &row, key)
 }
 
 /// A span to store that an SDK from before OpenTelemetry sent.
@@ -227,18 +245,23 @@ pub fn insert_native(rows: &Inserts, span: NewNativeSpan) -> telemetry::Result<(
         Field::Bytes(&span.otlp),
     ];
     let key = trace_key(span.project, || span.trace.into());
-    insert_row(rows, COLUMNS, &row, key)
+    insert_row(rows, COLUMNS, None, &row, key)
 }
 
 fn insert_row(
     rows: &Inserts,
     columns: &str,
+    tracer: Option<&Common>,
     row: &[Field],
     trace_key: Option<String>,
 ) -> telemetry::Result<()> {
+    let insert = |columns: &str, row: &[Field]| match tracer {
+        Some(tracer) => rows.add_among("spans_v2", columns, tracer, row),
+        None => rows.add_fields("spans_v2", columns, row),
+    };
     let Some(key) = trace_key else {
-        return rows.add_fields("spans_v2", columns, row);
+        return insert(columns, row);
     };
     let row = [row, &[Field::Text(&key)]].concat();
-    rows.add_fields("spans_v2", &format!("{columns},trace_key"), &row)
+    insert(&format!("{columns},trace_key"), &row)
 }

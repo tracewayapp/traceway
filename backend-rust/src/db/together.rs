@@ -228,7 +228,6 @@ impl<W, E: Failure> Together<W, E> {
         rows: usize,
         store: impl Fn(&[W]) -> Result<(), E>,
     ) -> Result<(), E> {
-        arrived();
         let (write, waited) = match self.line_up(write, rows) {
             Ok(turn) => turn,
             Err(done) => return done,
@@ -273,6 +272,8 @@ impl<W, E: Failure> Together<W, E> {
         let mut line = self.line.guard();
         if line.storing < self.turns {
             line.storing += 1;
+            drop(line);
+            arrived();
             return Ok((write, false));
         }
         let call = Arc::new(Call {
@@ -285,6 +286,8 @@ impl<W, E: Failure> Together<W, E> {
             call: call.clone(),
         });
         drop(line);
+        // Not before it is in line: the group that waits for it would leave without it.
+        arrived();
         let news = call.wait_for(self.late);
         let news = news.or_else(|| self.step_out(&call).map(News::Turn));
         match news.unwrap_or_else(|| call.wait()) {

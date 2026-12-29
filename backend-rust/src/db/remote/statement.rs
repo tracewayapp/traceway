@@ -42,7 +42,10 @@ impl<'a> Statement<'a> {
     }
 
     pub fn exists(&mut self, args: impl Bind) -> Result<bool> {
-        Ok(self.query(args)?.next()?.is_some())
+        let mut rows = self.query(args)?;
+        let exists = rows.next()?.is_some();
+        rows.end();
+        Ok(exists)
     }
 
     pub fn query_row<T>(
@@ -51,7 +54,9 @@ impl<'a> Statement<'a> {
         read: impl FnOnce(&Row) -> Result<T>,
     ) -> Result<T> {
         let mut rows = self.query(args)?;
-        read(rows.next()?.ok_or(Error::QueryReturnedNoRows)?)
+        let value = read(rows.next()?.ok_or(Error::QueryReturnedNoRows)?);
+        rows.end();
+        value
     }
 
     pub fn query_map<T>(
@@ -87,6 +92,14 @@ impl Rows {
                 Ok(current.as_ref())
             }
             Source::Ch(rows) => rows.next(),
+        }
+    }
+
+    /// Reads the end of a result whose last row was probably read: a connection to ClickHouse can only
+    /// be used again after that. Whatever else is there is of no interest.
+    fn end(mut self) {
+        if let Source::Ch(rows) = &mut self.0 {
+            let _ = rows.next();
         }
     }
 }

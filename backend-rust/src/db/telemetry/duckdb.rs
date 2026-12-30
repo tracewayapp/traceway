@@ -39,7 +39,15 @@ pub fn open_store(path: &str) -> anyhow::Result<Connection> {
         "{}_telemetry.duckdb",
         path.strip_suffix(".db").unwrap_or(path)
     );
-    let db = Connection::from(duckdb::Connection::open_with_flags(&file, config)?);
+    let db = duckdb::Connection::open_with_flags(&file, config).map_err(|error| {
+        let advice = advice(&error.to_string());
+        let error = anyhow::Error::from(error);
+        match advice {
+            Some(advice) => error.context(advice),
+            None => error,
+        }
+    })?;
+    let db = Connection::from(db);
     db.execute_batch(&format!(
         "SET preserve_insertion_order=false;
          SET checkpoint_threshold='{CHECKPOINT_THRESHOLD}';
@@ -56,6 +64,15 @@ pub fn open_store(path: &str) -> anyhow::Result<Connection> {
     }
     monitoring::log(&format!("DuckDB telemetry database opened at {file}"));
     Ok(db)
+}
+
+/// What to do about a store that DuckDB does not open. Version 1.5 in the Go server reads its log after two
+/// interrupted checkpoints, version 2.0 calls the same log corrupt.
+fn advice(error: &str) -> Option<&'static str> {
+    error.contains("more than one checkpoint marker").then_some(
+        "The Go server was stopped twice while it tidied up its DuckDB file. No data is lost: \
+         start the Go server once more, stop it after a minute, and start this one again",
+    )
 }
 
 /// Opens further connections of the database for reads.

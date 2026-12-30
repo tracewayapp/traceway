@@ -1,11 +1,9 @@
 import { redirect } from '@sveltejs/kit';
+import { authState } from '$lib/state/auth.svelte';
+import { projectsState } from '$lib/state/projects.svelte';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = () => {
-	const token = localStorage.getItem('AUTH_TOKEN');
-	if (token) {
-		const cached = JSON.parse(localStorage.getItem('PROJECTS_CACHE_V2') || '[]');
-		throw redirect(302, cached.length === 0 ? '/setup' : '/');
-	}
-	return {};
+export const load: PageLoad = async ({ parent }) => {
+	if ((await parent()).accountUnavailable || !authState.isAuthenticated) return {};
+	throw redirect(302, projectsState.projects.length === 0 ? '/setup' : '/');
 };

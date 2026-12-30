@@ -1,3 +1,9 @@
+import {
+	PROJECTS_CACHE_KEY,
+	isProjectList,
+	readCachedList,
+	writeCachedValue
+} from '$lib/utils/dashboard-cache';
 import * as m from '$lib/paraglide/messages';
 import { dashboardStorage } from '$lib/utils/dashboard-embed';
 import { api } from '$lib/api';
@@ -233,10 +239,8 @@ export interface ProjectWithToken extends Project {
 	token: string;
 }
 
-const PROJECTS_CACHE_KEY = 'PROJECTS_CACHE_V2';
-
 class ProjectsState {
-	projects = $state<Project[]>(JSON.parse(dashboardStorage()?.getItem(PROJECTS_CACHE_KEY) || '[]'));
+	projects = $state<Project[]>(readCachedList(PROJECTS_CACHE_KEY, isProjectList) ?? []);
 	currentProjectId = $state<string | null>(
 		dashboardStorage()?.getItem('CURRENT_PROJECT_ID') ?? null
 	);
@@ -257,11 +261,7 @@ class ProjectsState {
 	constructor() {
 		$effect.root(() => {
 			$effect(() => {
-				if (this.currentProjectId) {
-					dashboardStorage()?.setItem('CURRENT_PROJECT_ID', this.currentProjectId);
-				} else {
-					dashboardStorage()?.removeItem('CURRENT_PROJECT_ID');
-				}
+				writeCachedValue('CURRENT_PROJECT_ID', this.currentProjectId);
 			});
 		});
 	}
@@ -276,8 +276,7 @@ class ProjectsState {
 			this.currentProjectId = this.projects.length > 0 ? this.projects[0].id : null;
 		}
 
-		// Cache in localStorage
-		dashboardStorage()?.setItem(PROJECTS_CACHE_KEY, JSON.stringify(this.projects));
+		writeCachedValue(PROJECTS_CACHE_KEY, JSON.stringify(this.projects));
 	}
 
 	async loadProjects() {
@@ -290,12 +289,7 @@ class ProjectsState {
 		} catch (e: unknown) {
 			const errorMessage = e instanceof Error ? e.message : m.state_projects_load_failed();
 			this.error = errorMessage;
-
-			// Try to load from cache
-			const cached = dashboardStorage()?.getItem(PROJECTS_CACHE_KEY);
-			if (cached) {
-				this.projects = JSON.parse(cached);
-			}
+			if (!this.projects.length) this.initFromCache();
 		} finally {
 			this.loading = false;
 			this.loaded = true;
@@ -382,14 +376,12 @@ class ProjectsState {
 		this.projects = [];
 		this.currentProjectId = null;
 		this.loaded = false;
-		dashboardStorage()?.removeItem(PROJECTS_CACHE_KEY);
+		writeCachedValue(PROJECTS_CACHE_KEY, null);
 	}
 
 	initFromCache() {
-		const cached = dashboardStorage()?.getItem(PROJECTS_CACHE_KEY);
-		if (cached) {
-			this.projects = JSON.parse(cached);
-		}
+		const cached = readCachedList(PROJECTS_CACHE_KEY, isProjectList);
+		if (cached) this.projects = cached;
 	}
 }
 

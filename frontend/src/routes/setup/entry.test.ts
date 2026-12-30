@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get, auth } = vi.hoisted(() => ({
+const { get, auth, projects } = vi.hoisted(() => ({
 	get: vi.fn(),
+	projects: { projects: [] as { id: string; organizationId: number }[] },
 	auth: {
 		isAuthenticated: true,
 		organizations: [] as { id: number; name: string; role: string; timezone: string }[]
@@ -9,6 +10,7 @@ const { get, auth } = vi.hoisted(() => ({
 }));
 vi.mock('$lib/api', () => ({ api: { get } }));
 vi.mock('$lib/state/auth.svelte', () => ({ authState: auth }));
+vi.mock('$lib/state/projects.svelte', () => ({ projectsState: projects }));
 
 import { findPendingProposalOrganization, setupEntry, setupOrganization } from './entry';
 import { load } from './+page';
@@ -16,7 +18,7 @@ import { load } from './+page';
 type LoadEvent = Parameters<typeof load>[0];
 
 async function runLoad(path: string) {
-	return load({ url: new URL(path, 'http://localhost') } as LoadEvent);
+	return load({ url: new URL(path, 'http://localhost'), parent: async () => ({}) } as LoadEvent);
 }
 
 async function redirectOf(path: string): Promise<string> {
@@ -41,11 +43,10 @@ beforeEach(() => {
 		{ id: 2, name: 'Read Only', role: 'readonly', timezone: 'UTC' },
 		{ id: 3, name: 'Second', role: 'user', timezone: 'UTC' }
 	];
-	localStorage.setItem('PROJECTS_CACHE_V2', JSON.stringify([{ id: 'p1', organizationId: 1 }]));
+	projects.projects = [{ id: 'p1', organizationId: 1 }];
 });
 
 afterEach(() => {
-	localStorage.clear();
 	get.mockReset();
 });
 
@@ -113,7 +114,7 @@ describe('/setup load', () => {
 	});
 
 	it('keeps the first-run flow for an account without projects', async () => {
-		localStorage.setItem('PROJECTS_CACHE_V2', '[]');
+		projects.projects = [];
 		await expect(runLoad('/setup')).resolves.toEqual({
 			existingAccount: false,
 			organizationId: null

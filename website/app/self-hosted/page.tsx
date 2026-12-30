@@ -130,7 +130,7 @@ export default function SelfHostedPage() {
             </div>
           </div>
 
-          <div className="mx-auto mt-12 grid max-w-4xl gap-5 md:grid-cols-2">
+          <div className="mx-auto mt-12 grid max-w-4xl grid-cols-1 gap-5 md:grid-cols-2">
             <div
               className="rounded-[14px] p-5"
               style={{ background: "var(--ink-1)", border: "1px solid var(--hair-2)" }}

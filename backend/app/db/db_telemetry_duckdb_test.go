@@ -3,9 +3,12 @@
 package db
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
@@ -43,14 +46,18 @@ func TestDuckDBMemoryLimit(t *testing.T) {
 	}
 }
 
-func TestOpenDuckDB_MemoryLimit(t *testing.T) {
-	previousDB, previousConnector := TelemetryDB, DuckDBConnector
+func preserveDuckDB(t *testing.T) {
+	t.Helper()
+	previousDB, previousConnector, previousBudget := TelemetryDB, DuckDBConnector, spanBudget
 	previousIsDuckDB, previousPath, previousStats := telemetryIsDuckDB, duckDBPath, telemetryEngineStatsFn
 	t.Cleanup(func() {
-		TelemetryDB, DuckDBConnector = previousDB, previousConnector
+		TelemetryDB, DuckDBConnector, spanBudget = previousDB, previousConnector, previousBudget
 		telemetryIsDuckDB, duckDBPath, telemetryEngineStatsFn = previousIsDuckDB, previousPath, previousStats
 	})
+}
 
+func TestOpenDuckDB_MemoryLimit(t *testing.T) {
+	preserveDuckDB(t)
 	const mb = 1024 * 1024
 	useConfig(t, &config.Cfg{})
 	useMemory(t, memlimit.Memory{Bytes: 256 * mb, Limited: true})
@@ -98,6 +105,11 @@ func TestOpenDuckDB_MemoryLimit(t *testing.T) {
 				t.Fatalf("openDuckDB: %v", err)
 			}
 			defer TelemetryDB.Close()
+			if tt.setting != "" {
+				if err := ReserveDuckDBSpans(t.Context(), 5_000_000); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if description != tt.description {
 				t.Errorf("description = %q, want %q", description, tt.description)
 			}
@@ -110,4 +122,54 @@ func TestOpenDuckDB_MemoryLimit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDuckDBMemoryLimitTracksGrowth(t *testing.T) {
+	preserveDuckDB(t)
+	useConfig(t, &config.Cfg{})
+	useMemory(t, memlimit.Memory{Bytes: 256 << 20, Limited: true})
+	if _, err := openDuckDB(""); err != nil {
+		t.Fatal(err)
+	}
+	defer TelemetryDB.Close()
+
+	check := func(want string) {
+		t.Helper()
+		var got string
+		if err := TelemetryDB.QueryRow("SELECT current_setting('memory_limit')").Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("memory_limit = %s, want %s", got, want)
+		}
+	}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := ReserveDuckDBSpans(cancelled, 2_500_000); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled raise: %v", err)
+	}
+	check("128.0 MiB")
+
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			if err := ReserveDuckDBSpans(t.Context(), 100_000); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	check("144.0 MiB")
+
+	ReleaseDuckDBSpans(1_500_000)
+	check("144.0 MiB")
+	if err := ReserveDuckDBSpans(t.Context(), 1_500_000); err != nil {
+		t.Fatal(err)
+	}
+	check("144.0 MiB")
+	if err := ReserveDuckDBSpans(t.Context(), 900_000); err != nil {
+		t.Fatal(err)
+	}
+	check("204.0 MiB")
 }

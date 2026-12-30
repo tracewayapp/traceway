@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tracewayapp/lit/v2"
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
@@ -116,16 +115,24 @@ func runSQLiteRetention(ctx context.Context, days int) {
 
 func pruneTelemetry(ctx context.Context, days int) {
 	cutoff := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339Nano)
-	params := lit.P{"cutoff": cutoff}
 
 	if db.TelemetryDB != nil {
 		for _, tgt := range telemetryRetentionTargets {
 			if ctx.Err() != nil {
 				return
 			}
-			query := fmt.Sprintf("DELETE FROM %s WHERE %s < :cutoff", tgt.table, tgt.column)
-			if err := lit.DeleteNamed(db.Driver, shared.Traced(ctx, db.TelemetryDB), query, params); err != nil {
+			query := fmt.Sprintf("DELETE FROM %s WHERE %s < ?", tgt.table, tgt.column)
+			result, err := shared.Traced(ctx, db.TelemetryDB).Exec(query, cutoff)
+			if err != nil {
 				traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: delete from telemetry.%s failed: %w", tgt.table, err))
+				continue
+			}
+			if tgt.table == shared.SpansTable && db.IsDuckDBTelemetry() {
+				if removed, err := result.RowsAffected(); err != nil {
+					traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: count deleted spans: %w", err))
+				} else {
+					db.ReleaseDuckDBSpans(removed)
+				}
 			}
 		}
 		if _, err := db.TelemetryDB.ExecContext(ctx, "DELETE FROM session_recording_reasons WHERE fired_at < ?", time.Now().UTC().AddDate(0, 0, -days).UnixMilli()); err != nil {

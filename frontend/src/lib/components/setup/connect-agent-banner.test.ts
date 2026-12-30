@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AgentConnection } from '$lib/utils/agent-connect';
 
@@ -31,6 +31,10 @@ it('invites a user without agents and opens the setup steps on request', async (
 	await fireEvent.click(screen.getByRole('button', { name: 'Connect agent' }));
 	expect(await screen.findByRole('button', { name: 'Coding tool' })).toBeTruthy();
 	expect(screen.getByRole('alertdialog', { name: 'Connect your coding agent' })).toBeTruthy();
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+	// Bits UI restores scrolling on a timer that needs the test document.
+	await waitFor(() => expect(document.body.style.overflow).toBe(''));
 });
 
 it('turns into a quiet confirmation once an agent is connected', async () => {

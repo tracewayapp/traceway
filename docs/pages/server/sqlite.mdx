@@ -116,7 +116,7 @@ So the most the caches can take is:
 4 connections x 2 x SQLITE_CACHE_SIZE_MB
 ```
 
-The default is the memory in MB divided by 32, at most `64`. That keeps the caches within a quarter of the memory:
+The default is available memory in MB divided by 32, with a minimum of `4` and a maximum of `64`. The table shows the approximate total for four connections on Linux.
 
 | Memory | Default | Most the caches can take |
 |--------|---------|--------------------------|

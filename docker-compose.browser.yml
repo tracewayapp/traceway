@@ -18,11 +18,10 @@ services:
       # TRUSTED_PROXIES: "172.18.0.0/16"
       # TRUSTED_PROXY_HEADER: "X-Real-IP"
 
-      # DuckDB takes up to half of the container's memory limit, or of the host's
-      # memory when there is no limit, and up to 80% when the stored spans need it
-      # (70 MB per million at most). A value set here is never raised, so do not
-      # set it too low. Each concurrent browser check runs a
-      # Chromium in what is left.
+      # DuckDB's buffer manager defaults to half of the container limit
+      # (or host memory) and can grow to 80% for the span index. A value
+      # set here stays fixed. Allow extra memory for large queries and
+      # for each concurrent Chromium instance.
       # DUCKDB_MEMORY_LIMIT: "4GB"
       # DUCKDB_THREADS: "4"
       # DUCKDB_CHECKPOINT_THRESHOLD: "256MB"

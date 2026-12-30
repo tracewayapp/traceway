@@ -16,7 +16,7 @@ services:
 
       # The telemetry page cache is per connection (up to 4) and costs about twice
       # its size. It defaults to the container's memory limit, or the host's memory,
-      # in MB divided by 32, and at most 64.
+      # in MB divided by 32, with a minimum of 4 and a maximum of 64.
       # SQLITE_CACHE_SIZE_MB: "32"
 
       # Optional retention knobs. Defaults are 30 days; set to "0" to disable.

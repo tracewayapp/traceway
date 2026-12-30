@@ -122,6 +122,10 @@ func (m *ParsedMap) decodeMappings(mappings string) error {
 				return err
 			}
 			genCol += nums[0]
+			if genCol < 0 {
+				// ECMA-426 skips the remaining deltas of a negative generated column.
+				continue
+			}
 			t := Token{
 				GenLine: genLine,
 				SrcID:   NoID,
@@ -151,9 +155,9 @@ func (m *ParsedMap) decodeMappings(mappings string) error {
 					t.NameID = int32(nameID)
 				}
 			}
-			if genCol < 0 || genCol > int64(unmapped) {
-				// No valid generated position; the relative state
-				// above still advances for later segments.
+			if genCol > int64(unmapped) {
+				// A nonnegative column can be valid but too large for a TW token.
+				// Its deltas still count for subsequent segments.
 				continue
 			}
 			t.GenCol = uint32(genCol)

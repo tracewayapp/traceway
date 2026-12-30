@@ -34,3 +34,31 @@ func TestParseNegativeGeneratedColumn(t *testing.T) {
 		t.Errorf("got %d tokens, want the invalid segment dropped", len(m.Tokens))
 	}
 }
+
+func TestParseAfterNegativeGeneratedColumn(t *testing.T) {
+	// DCCCC puts the generated column at -1. CAAAA brings it back to 0.
+	// Only the generated column may carry over from the rejected segment.
+	m, err := Parse([]byte(`{"version":3,"sources":["a.js","b.js"],"names":["a","b"],"mappings":"DCCCC,CAAAA"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Token{GenLine: 0, GenCol: 0, SrcID: 0, SrcLine: 0, SrcCol: 0, NameID: 0}
+	if len(m.Tokens) != 1 || m.Tokens[0] != want {
+		t.Fatalf("got %+v, want only %+v", m.Tokens, want)
+	}
+}
+
+func TestLookupTWNegativeSourceColumn(t *testing.T) {
+	// The invalid source column at generated column 2 must end the previous
+	// mapping. The next segment still uses it as the base for its delta.
+	tw, err := BuildTW([]byte(`{"version":3,"sources":["a.js","b.js"],"names":[],"mappings":"AAAA,ECCD,EAAE"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frame, ok := LookupTW(tw, 0, 3); ok {
+		t.Fatalf("invalid source column resolved to %+v", frame)
+	}
+	if frame, ok := LookupTW(tw, 0, 4); !ok || frame.File != "b.js" || frame.Line != 2 || frame.Col != 2 {
+		t.Fatalf("got %+v, ok=%v, want b.js:2:2", frame, ok)
+	}
+}

@@ -489,6 +489,10 @@ func (t rollupRepairTable) lacksSpace(ctx context.Context, partition string) (st
 func (p *rollupRepairPass) stage(ctx context.Context, item rollupRepairWork, staged string) (after uint64, err error) {
 	t, partition := item.table, item.partition
 	build := t.name + rollupRepairBuild
+	// Without the lock the table may be the one another instance is filling.
+	if err := p.guard("stage"); err != nil {
+		return 0, err
+	}
 	if err := chdb.Conn.Exec(ctx, "DROP TABLE IF EXISTS "+build+" SYNC"); err != nil {
 		return 0, err
 	}

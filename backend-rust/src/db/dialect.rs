@@ -19,9 +19,9 @@ pub const EDIT_LOCK: &str = if cfg!(feature = "pgch") {
     ""
 };
 
-/// `EDIT_LOCK` for the row of the table `r` alone, in a statement that joins others.
-pub const EDIT_LOCK_OF_R: &str = if cfg!(feature = "pgch") {
-    " FOR NO KEY UPDATE OF r"
+/// `EDIT_LOCK` for a row that is to be deleted. New rows that refer to it wait as well.
+pub const DELETE_LOCK: &str = if cfg!(feature = "pgch") {
+    " FOR UPDATE"
 } else {
     ""
 };

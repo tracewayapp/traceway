@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     Connection, Row,
-    db::dialect::{EDIT_LOCK, time_column},
+    db::dialect::{DELETE_LOCK, EDIT_LOCK, time_column},
     models::synthetic_check::{Check, Kind},
     time::display_date,
 };
@@ -46,6 +46,13 @@ pub fn find(db: &Connection, project: &str, id: i64) -> Result<Option<Check>> {
 /// transactions never wait for each other.
 pub fn lock(tx: &Connection, project: &str, id: i64) -> Result<Option<Check>> {
     select(tx, project, id, EDIT_LOCK)
+}
+
+/// `lock` before a deletion, which waits for new runs as well. The scheduler inserts a run and then
+/// updates the monitor, so a deletion that let the insert through would wait for the scheduler while the
+/// scheduler waits for it.
+pub fn lock_to_delete(tx: &Connection, project: &str, id: i64) -> Result<Option<Check>> {
+    select(tx, project, id, DELETE_LOCK)
 }
 
 fn select(db: &Connection, project: &str, id: i64, lock: &str) -> Result<Option<Check>> {

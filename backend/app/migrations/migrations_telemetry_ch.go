@@ -68,8 +68,9 @@ func Run(dbType string) error {
 	if err != nil {
 		return err
 	}
-	defer unlock()
 	err = runMigrationsClickhouse(fmt.Sprintf(`clickhouse://%s?username=%s&password=%s&database=%s%s`, cfg.ClickhouseServer, url.QueryEscape(cfg.ClickhouseUsername), url.QueryEscape(cfg.ClickhousePassword), cfg.ClickhouseDatabase, tlsConfig))
+	// Not deferred: an atomic extension takes the same lock for the main database.
+	unlock()
 	if err != nil {
 		return fmt.Errorf("clickhouse migrations failed: %w", err)
 	}

@@ -158,6 +158,8 @@ impl Merge<'_> {
     fn stage(&self) -> anyhow::Result<Merged> {
         let name = self.table().name;
         let build = format!("{name}{BUILD}");
+        // Without the lock the table may be the one another server is filling.
+        (self.guard)("stage")?;
         self.clickhouse
             .command(&format!("DROP TABLE IF EXISTS {build} SYNC"))?;
         self.clickhouse

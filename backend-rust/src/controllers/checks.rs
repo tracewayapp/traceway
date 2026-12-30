@@ -235,7 +235,7 @@ fn delete(
 ) -> Result<Json<Value>> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    lock(&tx, &project.id, id)?;
+    found(synthetic_checks::lock_to_delete(&tx, &project.id, id)?)?;
     let rules = notification_rules::about_checks(&tx, &project.id)?;
     for rule in rules {
         oncall::recover(&tx, &project.id, rule, &Check::token(id))?;

@@ -429,7 +429,7 @@ func (ctrl *syntheticCheckController) Delete(ctx *gin.Context) {
 	}
 	// A finishing probe locks the check and then its pages: the other order
 	// deadlocks with it.
-	if _, err := transactional.SyntheticCheckRepository.FindByIdForUpdate(tx, checkId); err != nil {
+	if _, err := transactional.SyntheticCheckRepository.FindByIdForDelete(tx, checkId); err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to lock synthetic check: %w", err))
 		return
 	}

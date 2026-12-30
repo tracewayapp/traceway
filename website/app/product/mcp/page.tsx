@@ -154,10 +154,10 @@ export default function McpPage() {
         </div>
       </section>
 
-      <div data-proposal="mcp-call" data-code="C01" data-title="Book a call">
-        <RelatedReading slugs={["mcp-server", "auto-fix-loop", "traceway-2-0"]} />
+      <RelatedReading slugs={["mcp-server", "auto-fix-loop", "traceway-2-0"]} />
 
-      <CobaltCall
+      <div data-proposal="mcp-call" data-code="C01" data-title="Book a call">
+        <CobaltCall
           title="Watch your agent read production."
           description="Bring your MCP client to a 30-minute call. We connect it to Traceway with you and let it take the last error your users hit."
           docsHref={MCP_DOCS}

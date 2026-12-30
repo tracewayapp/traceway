@@ -34,20 +34,3 @@ export function BlogPostCard({
     </Link>
   );
 }
-
-export function BlogPostGrid({ posts }: { posts: BlogPostMeta[] }) {
-  if (posts.length === 0) {
-    return <p style={{ color: "var(--fg-3)" }}>No posts yet.</p>;
-  }
-  const [latest, ...rest] = posts;
-  return (
-    <>
-      <BlogPostCard post={latest} featured />
-      <div className="blog-grid">
-        {rest.map((post) => (
-          <BlogPostCard key={post.slug} post={post} />
-        ))}
-      </div>
-    </>
-  );
-}

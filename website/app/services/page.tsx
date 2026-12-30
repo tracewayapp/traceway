@@ -398,7 +398,7 @@ export default function ServicesPage() {
         <div className="mx-auto max-w-3xl">
           <SectionHead align="center" title="Quick Q&A" />
           <FaqList
-              structuredData
+            structuredData
             items={[
               {
                 q: "What does Cloud cost?",

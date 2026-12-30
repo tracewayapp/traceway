@@ -17,23 +17,22 @@ type NavItem = {
   href: string;
 };
 
-const SECONDARY: (NavItem & { external?: boolean })[] = [
-  { title: "Pricing", href: "/cloud" },
-  { title: "Services", href: "/services" },
-  { title: "Blog", href: "/blog" },
-  { title: "Releases", href: "/releases" },
-  { title: "AI SRE Bench", href: "/benchmarks" },
-  { title: "Docs", href: "https://docs.tracewayapp.com/client", external: true },
-  { title: "GitHub", href: GITHUB_URL, external: true },
-  { title: "Discord", href: DISCORD_URL, external: true },
-];
-
 export function MobileNav({
+  resources,
   sections,
 }: {
+  resources: NavItem[];
   sections: { eyebrow: string; items: NavItem[] }[];
 }) {
   const [open, setOpen] = useState(false);
+  const secondary: (NavItem & { external?: boolean })[] = [
+    { title: "Pricing", href: "/cloud" },
+    { title: "Services", href: "/services" },
+    ...resources,
+    { title: "Docs", href: "https://docs.tracewayapp.com/client", external: true },
+    { title: "GitHub", href: GITHUB_URL, external: true },
+    { title: "Discord", href: DISCORD_URL, external: true },
+  ];
 
   return (
     <div className="md:hidden phone-landscape:block">
@@ -69,7 +68,7 @@ export function MobileNav({
               className="mt-8 pt-6 flex flex-col"
               style={{ borderTop: "1px solid var(--hair)" }}
             >
-              {SECONDARY.map((item) => (
+              {secondary.map((item) => (
                 <MobileLink
                   key={item.href}
                   item={item}

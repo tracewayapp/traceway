@@ -61,8 +61,8 @@ export default function MetricsPage() {
             }
             description="Emit Counter, Gauge, and Histogram metrics through the OpenTelemetry SDK you already have. Traceway ingests OTLP natively, preserves units and dimensional tags, and bills nothing per metric."
             bullets={[
-              "OTLP/HTTP and OTLP/gRPC ingestion",
-              "Counter / Gauge / Histogram preserved natively",
+              "OTLP/HTTP ingestion with Protobuf or JSON",
+              "Counters, gauges and histogram percentiles",
               "Dimensional tags become facet filters",
               "No per-metric billing",
             ]}
@@ -129,16 +129,15 @@ export default function MetricsPage() {
                   a: (
                     <>
                       <p>
-                        Point any OpenTelemetry SDK at{" "}
-                        <code>/api/otel/v1/metrics</code>. OTLP/HTTP and
-                        OTLP/gRPC are both supported natively. Counter, Gauge,
-                        and Histogram metric types are ingested as-is, and
-                        dimensional tags become facet filters in the dashboard.
+                        Configure your OpenTelemetry metrics exporter to send
+                        Protobuf or JSON over OTLP/HTTP to{" "}
+                        <code>/api/otel/v1/metrics</code>. Use your project
+                        token as the bearer token.
                       </p>
                       <p>
-                        If you&apos;re instrumenting from scratch, the
-                        OpenTelemetry metrics SDK is the recommended path for
-                        every language we support.
+                        Record a counter, gauge or histogram with the SDK.
+                        Use the attributes you attach to filter and group the
+                        results in your dashboard.
                       </p>
                     </>
                   ),
@@ -164,16 +163,16 @@ export default function MetricsPage() {
                       <p>
                         No config file to write. You set{" "}
                         <code>TRACEWAY_TOKEN</code> and the installer wires up
-                        systemd/launchd/Windows service for you. In-process Go
-                        runtime metrics (goroutines, heap objects, GC) are
-                        emitted separately by the Go client SDK if you use it.
+                        systemd/launchd/Windows service for you. To track
+                        goroutines, heap usage and garbage collection, enable
+                        OpenTelemetry runtime instrumentation in your Go app.
                       </p>
                     </>
                   ),
                 },
                 {
-                  q: "Do custom metrics count toward my event limit?",
-                  a: "No. Metrics are included at no additional event cost. Only issues, HTTP requests, and background tasks count toward your event limit. This means you can emit thousands of custom metrics without worrying about billing.",
+                  q: "How are custom metrics billed?",
+                  a: "On Traceway Cloud, metrics count toward your data ingest allowance along with logs and traces. There is no separate per-metric fee.",
                 },
                 {
                   q: "Can I query metrics with PromQL or from Grafana?",

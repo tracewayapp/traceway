@@ -7,11 +7,16 @@ export type FaqItem = {
   a: ReactNode;
 };
 
+const BLOCK_TAGS = new Set(["p", "br", "li", "ul", "ol", "div", "pre", "blockquote"]);
+
 function nodeToPlainText(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(nodeToPlainText).join("");
   if (isValidElement<{ children?: ReactNode }>(node)) {
-    return nodeToPlainText(node.props.children);
+    const text = nodeToPlainText(node.props.children);
+    return typeof node.type === "string" && BLOCK_TAGS.has(node.type)
+      ? ` ${text} `
+      : text;
   }
   return "";
 }

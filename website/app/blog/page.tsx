@@ -6,7 +6,7 @@ import { BlogPostCard } from "@/components/blog-post-card";
 import { BlogTopicFilter } from "@/components/blog-topic-filter";
 import { BlogSubscribe } from "@/components/blog-subscribe";
 import { Holiday } from "@/components/holiday";
-import { getPostsByCategory } from "@/lib/blog";
+import { BLOG_TOPICS, getPostsByCategory } from "@/lib/blog";
 
 export const metadata: Metadata = {
   title:
@@ -17,6 +17,10 @@ export const metadata: Metadata = {
 
 export default function BlogIndex() {
   const posts = getPostsByCategory("engineering");
+  const topics = BLOG_TOPICS.map((topic) => ({
+    topic,
+    count: posts.filter((post) => post.topic === topic).length,
+  })).filter(({ count }) => count > 0);
 
   return (
     <main className="relative blog-scope">
@@ -36,6 +40,7 @@ export default function BlogIndex() {
 
           {posts.length > 0 ? (
             <BlogTopicFilter
+              topics={topics}
               featured={<BlogPostCard post={posts[0]} featured />}
               items={posts.map((post) => ({
                 slug: post.slug,

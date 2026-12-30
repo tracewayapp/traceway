@@ -1,37 +1,57 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import type { BlogTopic } from "@/lib/blog";
 
-const TOPICS: ("All" | BlogTopic)[] = [
-  "All",
-  "OpenTelemetry",
-  "AI & Agents",
-  "Frontend & Mobile",
-  "Storage & Benchmarks",
-  "Operations & Cost",
-];
-
-export type FilterablePostItem = {
+type FilterablePostItem = {
   slug: string;
   topic: BlogTopic;
   card: ReactNode;
 };
 
 export function BlogTopicFilter({
+  topics,
   featured,
   items,
 }: {
+  topics: { topic: BlogTopic; count: number }[];
   featured: ReactNode;
   items: FilterablePostItem[];
 }) {
-  const [selected, setSelected] = useState<"All" | BlogTopic>("All");
+  const id = useId();
+  const tabs = [{ topic: "All" as const, count: items.length }, ...topics];
+  const [selection, setTopic] = useState<BlogTopic | "All">("All");
+  const active = Math.max(0, tabs.findIndex((tab) => tab.topic === selection));
+  const selected = tabs[active].topic;
   const filtered =
     selected === "All"
       ? items.slice(1)
       : items.filter((item) => item.topic === selected);
+
+  function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let next;
+    switch (event.key) {
+      case "ArrowRight":
+        next = (index + 1) % tabs.length;
+        break;
+      case "ArrowLeft":
+        next = (index + tabs.length - 1) % tabs.length;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = tabs.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    setTopic(tabs[next].topic);
+    document.getElementById(`${id}-tab-${next}`)?.focus();
+  }
 
   return (
     <div>
@@ -41,26 +61,25 @@ export function BlogTopicFilter({
           role="tablist"
           aria-label="Filter engineering posts by topic"
         >
-          {TOPICS.map((topic) => {
-            const count =
-              topic === "All"
-                ? items.length
-                : items.filter((item) => item.topic === topic).length;
-            if (topic !== "All" && count === 0) return null;
-            const active = selected === topic;
+          {tabs.map(({ topic, count }, index) => {
+            const current = index === active;
             return (
               <button
                 key={topic}
+                id={`${id}-tab-${index}`}
                 type="button"
                 role="tab"
-                aria-selected={active}
-                onClick={() => setSelected(topic)}
-                className={`blog-tab cursor-pointer${active ? " blog-tab-active" : ""}`}
+                aria-selected={current}
+                aria-controls={`${id}-panel`}
+                tabIndex={current ? 0 : -1}
+                onClick={() => setTopic(topic)}
+                onKeyDown={(event) => navigate(event, index)}
+                className={`blog-tab cursor-pointer${current ? " blog-tab-active" : ""}`}
               >
                 <span>{topic}</span>
                 <span
                   className="ml-1.5 text-[11px]"
-                  style={{ opacity: active ? 0.72 : 0.55 }}
+                  style={{ opacity: current ? 0.72 : 0.55 }}
                 >
                   {count}
                 </span>
@@ -78,18 +97,18 @@ export function BlogTopicFilter({
         </Link>
       </div>
 
-      {selected === "All" && featured}
-      {filtered.length === 0 ? (
-        <p style={{ color: "var(--fg-3)" }}>No posts in this topic yet.</p>
-      ) : (
-        <div className="blog-grid">
-          {filtered.map((item) => (
-            <div key={item.slug} className="contents">
-              {item.card}
-            </div>
-          ))}
-        </div>
-      )}
+      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${active}`}>
+        {selected === "All" && featured}
+        {filtered.length > 0 && (
+          <div className="blog-grid">
+            {filtered.map((item) => (
+              <div key={item.slug} className="contents">
+                {item.card}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

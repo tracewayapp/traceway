@@ -10,20 +10,15 @@ const SITE_URL = "https://tracewayapp.com";
 
 export type BlogCategory = "release" | "engineering";
 
-export type BlogTopic =
-  | "OpenTelemetry"
-  | "AI & Agents"
-  | "Frontend & Mobile"
-  | "Storage & Benchmarks"
-  | "Operations & Cost";
-
-export const BLOG_TOPICS: BlogTopic[] = [
+export const BLOG_TOPICS = [
   "OpenTelemetry",
   "AI & Agents",
   "Frontend & Mobile",
   "Storage & Benchmarks",
   "Operations & Cost",
-];
+] as const;
+
+export type BlogTopic = (typeof BLOG_TOPICS)[number];
 
 export type BlogPostMeta = {
   slug: string;
@@ -53,9 +48,8 @@ export type BlogProductCta = {
 };
 
 function inferTopic(slug: string, title: string, explicit?: unknown): BlogTopic {
-  if (typeof explicit === "string" && BLOG_TOPICS.includes(explicit as BlogTopic)) {
-    return explicit as BlogTopic;
-  }
+  const topic = BLOG_TOPICS.find((name) => name === explicit);
+  if (topic) return topic;
   const text = `${slug} ${title}`.toLowerCase();
   if (/(ai-sre|auto-fix|mcp|llm|claude|cursor|agent)/.test(text)) {
     return "AI & Agents";

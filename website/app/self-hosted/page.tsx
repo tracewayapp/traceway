@@ -36,10 +36,10 @@ export const metadata: Metadata = {
 };
 
 const DOCKER_RUN = `docker run -d --name traceway \\
+  --restart unless-stopped \\
   -p 80:80 \\
   -v traceway-data:/data \\
   -e JWT_SECRET="$(openssl rand -hex 32)" \\
-  -e DUCKDB_MEMORY_LIMIT="2GB" \\
   ghcr.io/tracewayapp/traceway:duckdb`;
 
 const OTEL_ENV = `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
@@ -88,11 +88,11 @@ const FAQ = [
   },
   {
     q: "Do I need ClickHouse or an OpenTelemetry Collector on day one?",
-    a: "No. The default single-container image embeds DuckDB for telemetry and SQLite for accounts and settings, and ingests OTLP/HTTP directly from any OpenTelemetry SDK. You only move to ClickHouse + PostgreSQL when your ingest volume asks for it.",
+    a: "No. The Docker command above runs DuckDB for telemetry and SQLite for accounts and settings. Send OTLP/HTTP directly from your OpenTelemetry SDK. You can move to ClickHouse and PostgreSQL as traffic grows.",
   },
   {
     q: "How does Traceway compare to self-hosting Sentry or the Grafana LGTM stack?",
-    a: "Self-hosting Sentry requires Kafka, Zookeeper, ClickHouse, Snuba, Redis, and PostgreSQL, and LGTM requires wiring up Loki, Tempo, Mimir, Grafana, and a separate on-call tool. Traceway ships all of those capabilities in one container under MIT.",
+    a: "Traceway combines error tracking, logs, traces, metrics and on-call in one container. The quick start stores your data in a Docker volume, so you can run it without setting up a separate message queue or database server.",
   },
   {
     q: "Can I preconfigure organizations, users, and project tokens from infrastructure as code?",
@@ -100,7 +100,7 @@ const FAQ = [
   },
   {
     q: "What if we outgrow self-hosting and want managed infrastructure later?",
-    a: "You can move to Traceway Cloud anytime ($24.99/mo Premium for 1M exceptions and 150 GB ingest) or book a dedicated DevOps rollout inside your own AWS or GCP account.",
+    a: "You can switch to Traceway Cloud or book a dedicated deployment in your own AWS or GCP account.",
   },
 ];
 
@@ -130,9 +130,9 @@ export default function SelfHostedPage() {
             </div>
           </div>
 
-          <div className="mx-auto mt-12 grid max-w-4xl grid-cols-1 gap-5 md:grid-cols-2">
+          <div className="mx-auto mt-12 grid max-w-5xl grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,4fr)]">
             <div
-              className="rounded-[14px] p-5"
+              className="flex flex-col rounded-[14px] px-3 py-5 sm:px-5"
               style={{ background: "var(--ink-1)", border: "1px solid var(--hair-2)" }}
             >
               <p className="font-mono text-[11.5px] uppercase tracking-[0.08em] text-fg-3">
@@ -141,22 +141,27 @@ export default function SelfHostedPage() {
               <pre className="mt-3 overflow-x-auto rounded-[10px] p-3.5 font-mono text-[12px] leading-relaxed text-fg-0" style={{ background: "var(--ink-0)", border: "1px solid var(--hair)" }}>
                 <code>{DOCKER_RUN}</code>
               </pre>
-              <div className="mt-3">
-                <CopyCommand command={DOCKER_RUN.replace(/\\\n\s+/g, " ")} className="w-full" />
+              <div className="mt-auto pt-3">
+                <CopyCommand command={DOCKER_RUN} label="Copy Docker command" className="w-full" />
               </div>
             </div>
             <div
-              className="rounded-[14px] p-5"
+              className="flex flex-col rounded-[14px] px-3 py-5 sm:px-5"
               style={{ background: "var(--ink-1)", border: "1px solid var(--hair-2)" }}
             >
               <p className="font-mono text-[11.5px] uppercase tracking-[0.08em] text-fg-3">
-                2. Point any OpenTelemetry SDK at it
+                2. Connect your OpenTelemetry SDK
+              </p>
+              <p className="mt-3 text-sm text-fg-2">
+                Open <code>http://localhost/register</code> and create an account
+                and a project. Replace <code>&lt;project_token&gt;</code> with
+                the project token in your app’s environment.
               </p>
               <pre className="mt-3 overflow-x-auto rounded-[10px] p-3.5 font-mono text-[12px] leading-relaxed text-fg-0" style={{ background: "var(--ink-0)", border: "1px solid var(--hair)" }}>
                 <code>{OTEL_ENV}</code>
               </pre>
-              <div className="mt-3">
-                <CopyCommand command="OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost/api/otel" className="w-full" />
+              <div className="mt-auto pt-3">
+                <CopyCommand command={OTEL_ENV} label="Copy all three settings" className="w-full" />
               </div>
             </div>
           </div>
@@ -173,7 +178,7 @@ export default function SelfHostedPage() {
                   Start small on one box. <em>Scale to ClickHouse without rewriting.</em>
                 </>
               }
-              description="Same Go binary, same dashboard, and same OTLP endpoints across three storage backends."
+              description="Choose the build that fits your workload. All three use the same dashboard and OTLP endpoints."
             />
             <div className="mt-10 grid gap-5 md:grid-cols-3">
               {STORAGE_TIERS.map((tier) => (

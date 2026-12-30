@@ -112,14 +112,14 @@ export default function SymbolicationPage() {
         <FaqStructuredData items={FAQ} />
       </section>
 
+      <RelatedReading slugs={["deep-dive-into-the-sourcemaps", "system-design-of-a-symbolicator", "flutter-symbolication"]} />
+
       <div
         data-proposal="symbolication-call"
         data-code="C01"
         data-title="Bring your worst crash"
       >
-        <RelatedReading slugs={["deep-dive-into-the-sourcemaps", "system-design-of-a-symbolicator", "flutter-symbolication"]} />
-
-      <CobaltCall
+        <CobaltCall
           title="Bring your least readable crash."
           description="Bring a stack trace from your release build to a 30-minute call, and we will set up its symbol upload with you."
           docsHref={SYMBOLICATOR_DOCS}

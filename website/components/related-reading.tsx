@@ -5,20 +5,15 @@ import { formatPostDate, getPostsBySlugs, postHref } from "@/lib/blog";
 export function RelatedReading({
   slugs,
   heading = "From the engineering blog",
-  tone = "dark",
 }: {
   slugs: string[];
   heading?: string;
-  tone?: "dark" | "light";
 }) {
   const posts = getPostsBySlugs(slugs);
   if (posts.length === 0) return null;
 
   return (
-    <section
-      className={tone === "light" ? "wrap py-16 md:py-20" : "wrap py-16 md:py-20"}
-      aria-label={heading}
-    >
+    <section className="wrap py-16 md:py-20" aria-label={heading}>
       <div className="flex flex-wrap items-baseline justify-between gap-4">
         <h2 className="text-[24px] md:text-[28px]">{heading}</h2>
         <Link

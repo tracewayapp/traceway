@@ -474,6 +474,7 @@ export function SiteHeader() {
         </div>
 
         <MobileNav
+          resources={RESOURCES}
           sections={[
             { eyebrow: "Observe", items: OBSERVE },
             { eyebrow: "Respond", items: RESPOND },

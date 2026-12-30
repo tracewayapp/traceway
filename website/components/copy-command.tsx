@@ -6,10 +6,12 @@ import { cn } from "@/lib/utils";
 
 export function CopyCommand({
   command,
+  label,
   className,
   size = "default",
 }: {
   command: string;
+  label?: string;
   className?: string;
   size?: "default" | "lg";
 }) {
@@ -28,6 +30,7 @@ export function CopyCommand({
   return (
     <button
       type="button"
+      aria-label={label}
       onClick={copyCommand}
       className={cn(
         "group inline-flex max-w-full items-center rounded-lg border border-hair-2 bg-ink-1 text-left font-mono transition-colors hover:bg-ink-2",
@@ -37,10 +40,12 @@ export function CopyCommand({
         className,
       )}
     >
-      <span className="text-a2" aria-hidden>
-        $
-      </span>
-      <span className="flex-1 truncate text-fg-0">{command}</span>
+      {!label && (
+        <span className="text-a2" aria-hidden>
+          $
+        </span>
+      )}
+      <span className="flex-1 truncate text-fg-0">{label ?? command}</span>
       <span
         className={cn(
           "grid shrink-0 place-items-center rounded-md border border-hair bg-ink-2 transition-colors",
@@ -55,8 +60,8 @@ export function CopyCommand({
           <Copy className={size === "lg" ? "size-4" : "size-3.5"} />
         )}
       </span>
-      <span className="sr-only">
-        {copied ? "Copied to clipboard" : "Copy command"}
+      <span className="sr-only" aria-live="polite">
+        {copied ? "Copied to clipboard" : label ? "" : "Copy command"}
       </span>
     </button>
   );

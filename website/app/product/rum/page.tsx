@@ -141,7 +141,10 @@ export default function RumPage() {
                 </Link>
               </div>
               <p className="mt-6 font-mono text-[12px] text-fg-3">
-                Replaces SpeedCurve · LogRocket · PostHog · Sentry ·{" "}
+                Replaces SpeedCurve · LogRocket · PostHog · Sentry
+              </p>
+              <p className="mt-2 font-mono text-[12px] text-fg-3">
+                See also{" "}
                 <Link href="/product/session-replay" className="underline hover:text-fg-1">
                   Session Replay
                 </Link>{" "}
@@ -410,7 +413,7 @@ export default function RumPage() {
         <div className="max-w-3xl mx-auto">
           <SectionHead align="center" title="Questions about real user monitoring" />
           <FaqList
-              structuredData
+            structuredData
             items={[
               {
                 q: "Do you record every session?",
@@ -426,7 +429,7 @@ export default function RumPage() {
               },
               {
                 q: "What about my users' privacy?",
-                a: "Speed numbers carry no user, session or device id. Replay masks typed input by default, and a visit with no problems uploads no replay.",
+                a: "Speed measurements carry no user, session or device ID. Replay masks typed input by default. Mark other sensitive content with traceway-mask or traceway-blank before recording.",
               },
               {
                 q: "Is it OpenTelemetry?",

@@ -14,7 +14,7 @@ import { SITE_OPEN_GRAPH } from "@/lib/share";
 
 const TITLE = "Open-Source Session Replay for Web & Mobile · Traceway";
 const DESCRIPTION =
-  "Self-host MIT-licensed session replay for web, Flutter, iOS and Android over OpenTelemetry. Record only broken sessions with remote trigger rules, mask inputs by default, and jump straight to backend traces.";
+  "Self-host open-source session replay for web, Flutter, iOS, Android and React Native. Capture clips on errors and open linked OpenTelemetry traces.";
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -37,19 +37,23 @@ export const metadata: Metadata = {
 const FAQ = [
   {
     q: "How is Traceway session replay different from LogRocket, PostHog, or Sentry?",
-    a: "Traceway is MIT-licensed and runs in one Docker container alongside your backend logs, OpenTelemetry traces, metrics, and error tracking. Instead of uploading every visit or paying per-replay tier upgrades, devices keep a local ring buffer and upload clips only when a remote rule matches.",
+    a: "You can run Traceway in one Docker container under the MIT license. By default, the SDK buffers replay on the device and uploads a clip when an error occurs. You can also set custom triggers or record a specific session on demand.",
   },
   {
-    q: "Are form inputs and sensitive fields masked by default?",
-    a: "Yes. Password fields and form inputs are masked in the browser before anything leaves the device. Add the traceway-mask or traceway-blank CSS class to any element that holds private customer data, and mobile SDKs mask text inputs and custom widgets on-device too.",
+    q: "What does session replay mask by default?",
+    a: "Traceway masks typed input on the device by default. Mark other sensitive content explicitly. On the web, add the traceway-mask or traceway-blank CSS class. For custom widgets and views, use TracewayMask in Flutter or tracewayMask on iOS and Android.",
   },
   {
     q: "Which platforms support Traceway session replay?",
-    a: "Web apps (React, Next.js, Vue, Svelte, vanilla JS, jQuery) capture DOM snapshots over OpenTelemetry. Mobile and desktop apps capture replay on Flutter, iOS, and Android, linked directly to symbolicated crashes, ANRs, and app hangs.",
+    a: "The Traceway browser SDK captures DOM snapshots and changes. Flutter, iOS, Android and React Native SDKs record wireframes of the app. Flutter also supports video on Android, iOS and macOS.",
+  },
+  {
+    q: "How does session replay connect to OpenTelemetry traces?",
+    a: "Traceway SDKs upload replay clips to /api/recordings. Traces, logs and metrics arrive separately over OTLP/HTTP. When a request carries trace context, you can open its backend trace from the replay timeline.",
   },
   {
     q: "Can I change what gets recorded without shipping a new release?",
-    a: "Yes. Remote SDK configuration rules decide which users, app versions, errors, or slow requests trigger a replay upload. Clients pick up rule changes within about five minutes without a new build.",
+    a: "Yes. Use remote rules to target users, app versions, errors or slow requests. The SDK picks up changes on its next poll, every five minutes by default.",
   },
   {
     q: "Does self-hosted session replay require a separate storage cluster?",
@@ -86,7 +90,10 @@ export default function SessionReplayPage() {
                 </Link>
               </div>
               <p className="mt-6 font-mono text-[12px] text-fg-3">
-                Replaces LogRocket · PostHog · Sentry Replay ·{" "}
+                Replaces LogRocket · PostHog · Sentry Replay
+              </p>
+              <p className="mt-2 font-mono text-[12px] text-fg-3">
+                See also{" "}
                 <Link href="/product/rum" className="underline hover:text-fg-1">
                   Real User Monitoring
                 </Link>{" "}
@@ -123,11 +130,11 @@ export default function SessionReplayPage() {
             <FeatureRow
               title={
                 <>
-                  Keep the ring buffer on-device.{" "}
-                  <em>Upload only when something breaks.</em>
+                  Buffer replay on the device.{" "}
+                  <em>Choose when to upload.</em>
                 </>
               }
-              description="Recording 100% of sessions inflates bills and buries real bugs in noise. Traceway buffers the last minutes locally on the browser or phone and uploads the clip only when an exception, failed API call, or custom rule fires."
+              description="By default, the SDK keeps a rolling recording on the device and uploads the moments before an exception. Set a trigger for a failed request or start a capture for one user from the dashboard."
               bullets={[
                 "Trigger on errors, failed requests, or slow interactions",
                 "Target specific users, routes, or app versions remotely",
@@ -163,11 +170,11 @@ export default function SessionReplayPage() {
                 <em>on the same scrub timeline.</em>
               </>
             }
-            description="Every click, console error, and fetch call sits on the playback timeline. Click a failed network request to open the distributed OpenTelemetry waterfall and server logs from that exact user action."
+            description="Follow clicks, console errors and network requests on the playback timeline. Select a request with trace context to open its OpenTelemetry spans and server logs."
             bullets={[
               "W3C traceparent links browser replay to backend spans",
               "Form inputs masked in the browser before upload",
-              "Full replay support for web, Flutter, iOS, and Android",
+              "Replay for web, Flutter, iOS, Android and React Native",
             ]}
           >
             <div
@@ -222,7 +229,7 @@ export default function SessionReplayPage() {
                 Flutter Session Replay
               </h3>
               <p className="mt-2 text-[14px] text-fg-2">
-                Watch wireframe or MP4 mobile sessions beside Dart-symbolicated stack traces on iOS, Android, and desktop.
+                Watch wireframe replays or MP4 clips alongside symbolicated Dart stack traces on iOS, Android and macOS.
               </p>
             </Link>
             <Link
@@ -255,7 +262,7 @@ export default function SessionReplayPage() {
             Stop paying extra <em>just to see what the user clicked.</em>
           </>
         }
-        description="Session replay ships inside Traceway under MIT, or on Traceway Cloud starting at $24.99/month."
+        description="Self-host session replay under the MIT license or use Traceway Cloud."
         docsHref="https://docs.tracewayapp.com/learn/sessions"
       />
 

@@ -290,7 +290,7 @@ func resolvePlanResultProjects(ctx *gin.Context, plan *transactional.SetupPlanRo
 			return nil, false
 		}
 		if role == "" || role == "readonly" {
-			project.Token = "read-only-hidden-token"
+			project.Token = models.ReadOnlyTokenMask
 			project.SourceMapToken = nil
 		}
 		items = append(items, BatchProjectResponseItem{

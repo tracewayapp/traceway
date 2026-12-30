@@ -43,6 +43,9 @@ func (s StringSlice) Value() (driver.Value, error) {
 	return string(b), nil
 }
 
+// ReadOnlyTokenMask stands in for the token of a project when the reader may not send data to it.
+const ReadOnlyTokenMask = "read-only-hidden-token"
+
 type Project struct {
 	Id                      uuid.UUID   `json:"id"`
 	Name                    string      `json:"name"`

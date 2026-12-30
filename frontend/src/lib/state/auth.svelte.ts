@@ -1,7 +1,8 @@
 import {
 	ORGANIZATIONS_CACHE_KEY,
 	isOrganizationList,
-	readCachedList
+	readCachedList,
+	writeCachedValue
 } from '$lib/utils/dashboard-cache';
 import { dashboardStorage } from '$lib/utils/dashboard-embed';
 import { clearNavDepth } from '$lib/utils/back-navigation';
@@ -59,18 +60,13 @@ class AuthState {
 				}
 			});
 			$effect(() => {
-				if (this.organizations.length > 0) {
-					dashboardStorage()?.setItem(ORGANIZATIONS_CACHE_KEY, JSON.stringify(this.organizations));
-				} else {
-					dashboardStorage()?.removeItem(ORGANIZATIONS_CACHE_KEY);
-				}
+				writeCachedValue(
+					ORGANIZATIONS_CACHE_KEY,
+					this.organizations.length ? JSON.stringify(this.organizations) : null
+				);
 			});
 			$effect(() => {
-				if (this.user) {
-					dashboardStorage()?.setItem('CURRENT_USER', JSON.stringify(this.user));
-				} else {
-					dashboardStorage()?.removeItem('CURRENT_USER');
-				}
+				writeCachedValue('CURRENT_USER', this.user ? JSON.stringify(this.user) : null);
 			});
 		});
 	}

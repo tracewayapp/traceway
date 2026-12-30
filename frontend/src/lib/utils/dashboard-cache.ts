@@ -51,3 +51,12 @@ export function readCachedList<T>(
 		return null;
 	}
 }
+
+export function writeCachedValue(key: string, value: string | null) {
+	try {
+		if (value === null) dashboardStorage()?.removeItem(key);
+		else dashboardStorage()?.setItem(key, value);
+	} catch {
+		// The dashboard can use the account in memory even when browser storage is full.
+	}
+}

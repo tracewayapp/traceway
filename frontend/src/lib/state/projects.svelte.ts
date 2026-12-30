@@ -1,4 +1,9 @@
-import { PROJECTS_CACHE_KEY, isProjectList, readCachedList } from '$lib/utils/dashboard-cache';
+import {
+	PROJECTS_CACHE_KEY,
+	isProjectList,
+	readCachedList,
+	writeCachedValue
+} from '$lib/utils/dashboard-cache';
 import * as m from '$lib/paraglide/messages';
 import { dashboardStorage } from '$lib/utils/dashboard-embed';
 import { api } from '$lib/api';
@@ -256,11 +261,7 @@ class ProjectsState {
 	constructor() {
 		$effect.root(() => {
 			$effect(() => {
-				if (this.currentProjectId) {
-					dashboardStorage()?.setItem('CURRENT_PROJECT_ID', this.currentProjectId);
-				} else {
-					dashboardStorage()?.removeItem('CURRENT_PROJECT_ID');
-				}
+				writeCachedValue('CURRENT_PROJECT_ID', this.currentProjectId);
 			});
 		});
 	}
@@ -275,8 +276,7 @@ class ProjectsState {
 			this.currentProjectId = this.projects.length > 0 ? this.projects[0].id : null;
 		}
 
-		// Cache in localStorage
-		dashboardStorage()?.setItem(PROJECTS_CACHE_KEY, JSON.stringify(this.projects));
+		writeCachedValue(PROJECTS_CACHE_KEY, JSON.stringify(this.projects));
 	}
 
 	async loadProjects() {
@@ -376,7 +376,7 @@ class ProjectsState {
 		this.projects = [];
 		this.currentProjectId = null;
 		this.loaded = false;
-		dashboardStorage()?.removeItem(PROJECTS_CACHE_KEY);
+		writeCachedValue(PROJECTS_CACHE_KEY, null);
 	}
 
 	initFromCache() {

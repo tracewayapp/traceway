@@ -133,6 +133,28 @@ describe('account cache recovery before routing', () => {
 		await expect((await visit('/')).parent()).resolves.toMatchObject({ accountUnavailable: true });
 	});
 
+	it('uses the recovered account in memory when the browser cache is full', async () => {
+		localStorage.removeItem('PROJECTS_CACHE_V2');
+		localStorage.removeItem('USER_ORGANIZATIONS');
+		const event = await visit('/settings');
+		const { authState } = await import('$lib/state/auth.svelte');
+		const { projectsState } = await import('$lib/state/projects.svelte');
+		const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('Storage full', 'QuotaExceededError');
+		});
+
+		try {
+			await expect(event.parent()).resolves.toMatchObject({ accountRecovered: true });
+			expect(authState.canManageOrganization(1)).toBe(true);
+			expect(projectsState.currentProject?.id).toBe('p1');
+			expect(projectsState.loaded).toBe(true);
+			expect(projectsState.error).toBeNull();
+			expect(write).toHaveBeenCalledWith('PROJECTS_CACHE_V2', JSON.stringify(bundle.projects));
+		} finally {
+			write.mockRestore();
+		}
+	});
+
 	it('discards a late response from a previous session', async () => {
 		localStorage.removeItem('USER_ORGANIZATIONS');
 		const pending = Promise.withResolvers<typeof bundle>();

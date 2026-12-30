@@ -107,6 +107,8 @@ Set one provider API key. If you set more than one, the app uses the first provi
 The model settings show each provider's default. To override it, set the matching `_MODEL` variable.
 Restart the app after editing `.env` and check the model at the top of `/chat` before sending a message.
 
+Use test data. The demo sends messages and tool results to the selected gateway and records prompts and responses in Traceway.
+
 How it maps to Traceway:
 
 - Every LLM call emits a `gen_ai.*` span into the `Backend API` project, with token counts and cost when the gateway includes them in the response.

@@ -89,7 +89,8 @@ func TestChatWithoutKey(t *testing.T) {
 	registerAIChatRoutes(router, nil, loadChatGateway())
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil))
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "HOPSCOTCH_API_KEY") {
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "HOPSCOTCH_API_KEY") ||
+		!strings.Contains(w.Body.String(), "TRUSTEDROUTER_API_KEY") {
 		t.Fatalf("missing key response = %d %s", w.Code, w.Body)
 	}
 }
@@ -124,7 +125,11 @@ func testChat(t *testing.T, gateway chatGateway, wantTitle string) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != model || len(req.Tools) == 0 {
 			t.Errorf("expected a chat request with the default model and tools, got model %q, err %v", req.Model, err)
 		}
-		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
+		usage := `{"cost":0.00125}`
+		if gateway.system == "trustedrouter" {
+			usage = `{"cost_microdollars":1250,"total_cost_microdollars":1250}`
+		}
+		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":`+usage+`}`)
 	}))
 	defer server.Close()
 	gateway.endpoint = server.URL
@@ -155,5 +160,11 @@ func testChat(t *testing.T, gateway chatGateway, wantTitle string) {
 	attrs := attribute.NewSet(spans[0].Attributes()...)
 	if provider, _ := attrs.Value("gen_ai.system"); provider.AsString() != gateway.system {
 		t.Fatalf("gen_ai.system = %q, want %s", provider.AsString(), gateway.system)
+	}
+	if got, _ := attrs.Value("gen_ai.request.model"); got.AsString() != model {
+		t.Fatalf("gen_ai.request.model = %q, want %q", got.AsString(), model)
+	}
+	if cost, ok := attrs.Value("gen_ai.usage.total_cost"); !ok || cost.AsFloat64() != 0.00125 {
+		t.Fatalf("gen_ai.usage.total_cost = %v, want 0.00125 USD", cost.AsInterface())
 	}
 }

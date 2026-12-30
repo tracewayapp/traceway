@@ -121,10 +121,11 @@ type orResponse struct {
 	Model   string     `json:"model"`
 	Choices []orChoice `json:"choices"`
 	Usage   struct {
-		PromptTokens     int64   `json:"prompt_tokens"`
-		CompletionTokens int64   `json:"completion_tokens"`
-		TotalTokens      int64   `json:"total_tokens"`
-		Cost             float64 `json:"cost"`
+		PromptTokens          int64   `json:"prompt_tokens"`
+		CompletionTokens      int64   `json:"completion_tokens"`
+		TotalTokens           int64   `json:"total_tokens"`
+		Cost                  float64 `json:"cost"`
+		TotalCostMicrodollars *int64  `json:"total_cost_microdollars"`
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
@@ -301,7 +302,9 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 		attribute.String("gen_ai.response.finish_reason", resp.Choices[0].FinishReason),
 		attribute.String("gen_ai.completion", string(completionJSON)),
 	)
-	if resp.Usage.Cost > 0 {
+	if micros := resp.Usage.TotalCostMicrodollars; gateway.system == "trustedrouter" && micros != nil {
+		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", float64(*micros)/1_000_000))
+	} else if resp.Usage.Cost > 0 {
 		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", resp.Usage.Cost))
 	}
 

@@ -249,12 +249,12 @@ describe('start snippets', () => {
 
 describe('install lines', () => {
 	it('pins the browser and React Native packages to the JavaScript release', () => {
-		expect(getInstallCommand('react')).toBe('npm install @tracewayapp/react@2.3.0');
-		expect(getInstallCommand('svelte')).toBe('npm install @tracewayapp/svelte@2.3.0');
-		expect(getInstallCommand('vuejs')).toBe('npm install @tracewayapp/vue@2.3.0');
-		expect(getInstallCommand('jquery')).toBe('npm install @tracewayapp/jquery@2.3.0');
+		expect(getInstallCommand('react')).toBe('npm install @tracewayapp/react@2.3.1');
+		expect(getInstallCommand('svelte')).toBe('npm install @tracewayapp/svelte@2.3.1');
+		expect(getInstallCommand('vuejs')).toBe('npm install @tracewayapp/vue@2.3.1');
+		expect(getInstallCommand('jquery')).toBe('npm install @tracewayapp/jquery@2.3.1');
 		expect(getInstallCommand('react-native')).toBe(
-			'npm install @tracewayapp/react-native@2.3.0\ncd ios && USE_FRAMEWORKS=dynamic pod install'
+			'npm install @tracewayapp/react-native@2.3.1\ncd ios && USE_FRAMEWORKS=dynamic pod install'
 		);
 	});
 

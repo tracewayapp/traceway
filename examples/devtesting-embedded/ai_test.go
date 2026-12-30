@@ -27,8 +27,15 @@ func TestChatProviderPrecedence(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "openrouter-key")
 	t.Setenv("OPENROUTER_MODEL", "openrouter/custom")
 	t.Setenv("HOPSCOTCH_MODEL", "hopscotch/custom")
-	if g := loadChatGateway(); g.system != "openrouter" || g.model != "openrouter/custom" {
+	openRouter := loadChatGateway()
+	if openRouter.system != "openrouter" || openRouter.model != "openrouter/custom" {
 		t.Fatal("a Hopscotch model without a key should not affect OpenRouter")
+	}
+
+	t.Setenv("TRUSTEDROUTER_API_KEY", "trustedrouter-key")
+	t.Setenv("TRUSTEDROUTER_MODEL", "trustedrouter/custom")
+	if loadChatGateway() != openRouter {
+		t.Fatal("configuring TrustedRouter should leave OpenRouter's key, endpoint and model unchanged")
 	}
 
 	t.Setenv("HOPSCOTCH_API_KEY", "hopscotch-key")
@@ -44,7 +51,6 @@ func TestChatProviderPrecedence(t *testing.T) {
 
 func TestTrustedRouterGateway(t *testing.T) {
 	clearChatEnv(t)
-	t.Setenv("OPENROUTER_API_KEY", "openrouter-key")
 	t.Setenv("TRUSTEDROUTER_API_KEY", "trustedrouter-key")
 	want := chatGateway{
 		system:   "trustedrouter",
@@ -52,9 +58,11 @@ func TestTrustedRouterGateway(t *testing.T) {
 		apiKey:   "trustedrouter-key",
 		model:    "deepseek/deepseek-v4-flash",
 	}
-	if g := loadChatGateway(); g != want {
-		t.Fatalf("gateway for %s = %s %s, want TrustedRouter with its default model", g.system, g.endpoint, g.model)
+	gateway := loadChatGateway()
+	if gateway != want {
+		t.Fatalf("gateway for %s = %s %s, want TrustedRouter with its default model", gateway.system, gateway.endpoint, gateway.model)
 	}
+	testChat(t, gateway, "")
 
 	t.Setenv("TRUSTEDROUTER_MODEL", "z-ai/glm-5.3")
 	if g := loadChatGateway(); g.model != "z-ai/glm-5.3" {
@@ -89,15 +97,28 @@ func TestChatWithoutKey(t *testing.T) {
 func TestHopscotchChat(t *testing.T) {
 	clearChatEnv(t)
 	t.Setenv("HOPSCOTCH_API_KEY", "hopscotch-test-key")
-	gateway := loadChatGateway()
-	if gateway.endpoint != "https://api.hopscotchlabs.ai/v1/chat/completions" {
-		t.Fatalf("unexpected Hopscotch endpoint %q", gateway.endpoint)
+	want := chatGateway{
+		system:   "hopscotch",
+		endpoint: "https://api.hopscotchlabs.ai/v1/chat/completions",
+		apiKey:   "hopscotch-test-key",
+		model:    "z-ai/glm-5.3",
 	}
+	gateway := loadChatGateway()
+	if gateway != want {
+		t.Fatal("expected Hopscotch with its default model and test key")
+	}
+	testChat(t, gateway, "traceway devtesting-embedded")
+}
 
-	const model = "z-ai/glm-5.3"
+func testChat(t *testing.T, gateway chatGateway, wantTitle string) {
+	t.Helper()
+	model := gateway.model
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer hopscotch-test-key" {
-			t.Error("expected a POST with the Hopscotch key")
+		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer "+gateway.apiKey {
+			t.Errorf("expected a POST with the %s key", gateway.system)
+		}
+		if got := r.Header.Get("X-Title"); got != wantTitle {
+			t.Errorf("X-Title = %q, want %q", got, wantTitle)
 		}
 		var req orRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != model || len(req.Tools) == 0 {
@@ -132,7 +153,7 @@ func TestHopscotchChat(t *testing.T) {
 		t.Fatalf("got %d spans, want one chat span", len(spans))
 	}
 	attrs := attribute.NewSet(spans[0].Attributes()...)
-	if provider, _ := attrs.Value("gen_ai.system"); provider.AsString() != "hopscotch" {
-		t.Fatalf("gen_ai.system = %q, want hopscotch", provider.AsString())
+	if provider, _ := attrs.Value("gen_ai.system"); provider.AsString() != gateway.system {
+		t.Fatalf("gen_ai.system = %q, want %s", provider.AsString(), gateway.system)
 	}
 }

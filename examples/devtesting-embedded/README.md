@@ -10,7 +10,7 @@ go run .
 
 Then:
 - App: http://localhost:8080/cdn (no build step) or http://localhost:8080 (requires `cd frontend && npm install && npm run build` first)
-- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `MARTLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, `AIGROW_API_KEY`, `HOPSCOTCH_API_KEY`, `TRUSTEDROUTER_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
+- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `MARTLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, `AIGROW_API_KEY`, `HOPSCOTCH_API_KEY`, `OPENROUTER_API_KEY` or `TRUSTEDROUTER_API_KEY` in `.env`)
 - Dashboard: http://localhost:8082 — login `admin@localhost.com` / `admin`
 
 The demo listens on all network interfaces and does not authenticate chat callers. Run it only on a trusted network or behind an access boundary; anyone who can reach it can use the configured provider key.
@@ -94,13 +94,13 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # HOPSCOTCH_API_KEY=...
 # HOPSCOTCH_MODEL=z-ai/glm-5.3
 
-# TrustedRouter (https://trustedrouter.com/docs?utm_source=traceway), any model ID from https://api.trustedrouter.com/v1/models
-# TRUSTEDROUTER_API_KEY=...
-# TRUSTEDROUTER_MODEL=deepseek/deepseek-v4-flash
-
 # OpenRouter (https://openrouter.ai)
 # OPENROUTER_API_KEY=sk-or-...
 # OPENROUTER_MODEL=anthropic/claude-sonnet-5
+
+# TrustedRouter (https://trustedrouter.com/docs), choose a model with tool support from https://api.trustedrouter.com/v1/models
+# TRUSTEDROUTER_API_KEY=...
+# TRUSTEDROUTER_MODEL=deepseek/deepseek-v4-flash
 ```
 
 Set one provider API key. If you set more than one, the app uses the first provider in the list above with a key.

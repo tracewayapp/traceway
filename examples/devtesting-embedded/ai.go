@@ -37,8 +37,8 @@ var chatProviders = []struct {
 	{"ATLASCLOUD", "atlascloud", "https://api.atlascloud.ai/v1/chat/completions", "deepseek-ai/deepseek-v4-flash"},
 	{"AIGROW", "aigrow", "https://aigrow.gg/v1/chat/completions", "claude-haiku-5.5"},
 	{"HOPSCOTCH", "hopscotch", "https://api.hopscotchlabs.ai/v1/chat/completions", "z-ai/glm-5.3"},
-	{"TRUSTEDROUTER", "trustedrouter", "https://api.trustedrouter.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
 	{"OPENROUTER", "openrouter", "https://openrouter.ai/api/v1/chat/completions", "anthropic/claude-sonnet-5"},
+	{"TRUSTEDROUTER", "trustedrouter", "https://api.trustedrouter.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
 }
 
 type chatGateway struct {
@@ -260,7 +260,10 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+gateway.apiKey)
-	httpReq.Header.Set("X-Title", "traceway devtesting-embedded")
+	// X-Title is optional app attribution. Keep it for the existing gateways.
+	if gateway.system != "trustedrouter" {
+		httpReq.Header.Set("X-Title", "traceway devtesting-embedded")
+	}
 
 	httpResp, err := aiHTTPClient.Do(httpReq)
 	if err != nil {

@@ -38,6 +38,7 @@ var chatProviders = []struct {
 	{"AIGROW", "aigrow", "https://aigrow.gg/v1/chat/completions", "claude-haiku-5.5"},
 	{"HOPSCOTCH", "hopscotch", "https://api.hopscotchlabs.ai/v1/chat/completions", "z-ai/glm-5.3"},
 	{"OPENROUTER", "openrouter", "https://openrouter.ai/api/v1/chat/completions", "anthropic/claude-sonnet-5"},
+	{"TRUSTEDROUTER", "trustedrouter", "https://api.trustedrouter.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
 }
 
 type chatGateway struct {
@@ -120,10 +121,11 @@ type orResponse struct {
 	Model   string     `json:"model"`
 	Choices []orChoice `json:"choices"`
 	Usage   struct {
-		PromptTokens     int64   `json:"prompt_tokens"`
-		CompletionTokens int64   `json:"completion_tokens"`
-		TotalTokens      int64   `json:"total_tokens"`
-		Cost             float64 `json:"cost"`
+		PromptTokens          int64   `json:"prompt_tokens"`
+		CompletionTokens      int64   `json:"completion_tokens"`
+		TotalTokens           int64   `json:"total_tokens"`
+		Cost                  float64 `json:"cost"`
+		TotalCostMicrodollars *int64  `json:"total_cost_microdollars"`
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
@@ -259,7 +261,10 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+gateway.apiKey)
-	httpReq.Header.Set("X-Title", "traceway devtesting-embedded")
+	// X-Title is optional app attribution. Keep it for the existing gateways.
+	if gateway.system != "trustedrouter" {
+		httpReq.Header.Set("X-Title", "traceway devtesting-embedded")
+	}
 
 	httpResp, err := aiHTTPClient.Do(httpReq)
 	if err != nil {
@@ -297,7 +302,9 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 		attribute.String("gen_ai.response.finish_reason", resp.Choices[0].FinishReason),
 		attribute.String("gen_ai.completion", string(completionJSON)),
 	)
-	if resp.Usage.Cost > 0 {
+	if micros := resp.Usage.TotalCostMicrodollars; gateway.system == "trustedrouter" && micros != nil {
+		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", float64(*micros)/1_000_000))
+	} else if resp.Usage.Cost > 0 {
 		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", resp.Usage.Cost))
 	}
 

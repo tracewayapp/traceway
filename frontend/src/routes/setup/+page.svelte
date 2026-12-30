@@ -30,7 +30,7 @@
 
 	const writableOrgs = $derived(authState.organizations.filter((o) => o.role !== 'readonly'));
 
-	const requestedOrgId = $derived(data.organizationId);
+	const requestedOrgId = $derived(data.organizationId ?? null);
 	let pickedOrgId = $state<number | null>(null);
 	$effect.pre(() => {
 		// A picker choice belongs to the current setup link.
@@ -73,6 +73,7 @@
 
 	onMount(async () => {
 		loadInvitations();
+		if (data.accountRecovered) return;
 		try {
 			const bundle = (await api.get('/me/login-bundle')) as {
 				organizations?: UserOrganizationResponse[];

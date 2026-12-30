@@ -1,3 +1,8 @@
+import {
+	ORGANIZATIONS_CACHE_KEY,
+	isOrganizationList,
+	readCachedList
+} from '$lib/utils/dashboard-cache';
 import { dashboardStorage } from '$lib/utils/dashboard-embed';
 import { clearNavDepth } from '$lib/utils/back-navigation';
 
@@ -33,19 +38,12 @@ function readStoredToken(): string | null {
 	}
 }
 
-function readStoredOrganizations(): UserOrganizationResponse[] {
-	try {
-		const parsed = JSON.parse(dashboardStorage()?.getItem('USER_ORGANIZATIONS') || '[]');
-		return Array.isArray(parsed) ? parsed : [];
-	} catch {
-		return [];
-	}
-}
-
 class AuthState {
 	explicitlyLoggedOut = false;
 	token = $state<string | null>(readStoredToken());
-	organizations = $state<UserOrganizationResponse[]>(readStoredOrganizations());
+	organizations = $state<UserOrganizationResponse[]>(
+		readCachedList(ORGANIZATIONS_CACHE_KEY, isOrganizationList) ?? []
+	);
 
 	user = $state<CurrentUser | null>(readStoredUser());
 
@@ -62,9 +60,9 @@ class AuthState {
 			});
 			$effect(() => {
 				if (this.organizations.length > 0) {
-					dashboardStorage()?.setItem('USER_ORGANIZATIONS', JSON.stringify(this.organizations));
+					dashboardStorage()?.setItem(ORGANIZATIONS_CACHE_KEY, JSON.stringify(this.organizations));
 				} else {
-					dashboardStorage()?.removeItem('USER_ORGANIZATIONS');
+					dashboardStorage()?.removeItem(ORGANIZATIONS_CACHE_KEY);
 				}
 			});
 			$effect(() => {

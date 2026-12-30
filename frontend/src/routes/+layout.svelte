@@ -28,6 +28,7 @@
 	} from '$lib/state/organization-context.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { Button } from '$lib/components/ui/button';
+	import { ErrorDisplay } from '$lib/components/ui/error-display';
 	import { Sun, Moon, LogOut, X } from '@lucide/svelte';
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
 	import { slide } from 'svelte/transition';
@@ -42,6 +43,8 @@
 	import type { Component } from 'svelte';
 	import StatusPageView from '$lib/components/traceway/status-page-view.svelte';
 	import { statusDomainSlug } from '$lib/status-domain';
+	import { isPublicPath } from './public-paths';
+	import type { LayoutProps } from './$types';
 	import {
 		SELF_MONITORING_IGNORE_ERRORS,
 		monitoringTarget,
@@ -91,7 +94,8 @@
 			isProjectViewAvailable(projectsState.currentProject.framework, '/dashboards')
 	);
 
-	let { children } = $props();
+	let { children, data }: LayoutProps = $props();
+	const accountUnavailable = $derived(authState.isAuthenticated && data.accountUnavailable);
 	let showAddProjectModal = $state(false);
 	let showEditProjectModal = $state(false);
 	let editingProject = $state<Project | null>(null);
@@ -195,28 +199,6 @@
 		}
 	});
 
-	const PUBLIC_PATHS = new Set([
-		embedPage,
-		'/login',
-		'/register',
-		'/auth/callback',
-		'/finish-setup',
-		'/forgot-password',
-		'/reset-password',
-		'/device',
-		'/oauth/authorize'
-	]);
-
-	function isPublicPath(pathname: string): boolean {
-		return (
-			statusDomainSlug !== null ||
-			PUBLIC_PATHS.has(pathname) ||
-			pathname.startsWith('/accept-invitation') ||
-			pathname.startsWith('/ack/') ||
-			pathname.startsWith('/status/')
-		);
-	}
-
 	// An unauthenticated visit to a protected path matches neither layout
 	// branch below and would render a blank page; send it to login instead,
 	// carrying the original URL so login can return there.
@@ -234,7 +216,12 @@
 
 	// Zero-project accounts have no dashboard to show: they are locked to the
 	// standalone /setup flow until their first project exists.
-	const needsSetup = $derived(authState.isAuthenticated && projectsState.projects.length === 0);
+	const needsSetup = $derived(
+		authState.isAuthenticated &&
+			projectsState.loaded &&
+			!projectsState.error &&
+			projectsState.projects.length === 0
+	);
 
 	const inSetupFlow = $derived(needsSetup || page.url.pathname === '/setup');
 
@@ -255,6 +242,7 @@
 	$effect(() => {
 		if (
 			statusDomainSlug ||
+			accountUnavailable ||
 			!authState.isAuthenticated ||
 			page.url.pathname !== '/' ||
 			page.url.searchParams.has('projectId') ||
@@ -325,6 +313,7 @@
 		// button, reloads, and shared links all resolve to the right project.
 		if (
 			authState.isAuthenticated &&
+			!accountUnavailable &&
 			!isPublicPath(newPathname) &&
 			!isOrganizationUrl(newUrl) &&
 			!(newPathname === '/' && landingOwnsRoot) &&
@@ -346,16 +335,24 @@
 		loadLocalePreference();
 	});
 
+	$effect(() => {
+		if (
+			authState.isAuthenticated &&
+			!isPublicPath(page.url.pathname) &&
+			!accountUnavailable &&
+			!projectsState.loading &&
+			!projectsState.loaded
+		) {
+			projectsState.loadProjects();
+		}
+	});
+
 	onMount(() => {
 		document.getElementById('splash')?.remove();
 		if (page.url.pathname === embedPage) return;
 		initTheme();
 		initLocale();
 		window.captureException = captureException;
-
-		if (authState.isAuthenticated && !statusDomainSlug) {
-			projectsState.loadProjects();
-		}
 
 		import('$billing/cross-site-notification-baner.svelte')
 			.then((module) => {
@@ -487,6 +484,15 @@
 		<main class="h-screen w-screen">
 			<StatusPageView slug={statusDomainSlug} />
 		</main>
+	{:else if accountUnavailable}
+		<ErrorDisplay
+			status={503}
+			title={m.shell_error_something_went_wrong()}
+			description={m.auth_callback_load_failed()}
+			onRetry={() => window.location.reload()}
+			onBack={handleLogout}
+			backLabel={m.shell_logout()}
+		/>
 	{:else if authState.isAuthenticated && !isPublicPath(page.url.pathname) && inSetupFlow}
 		<div class="flex min-h-screen flex-col">
 			<header class="flex h-14 shrink-0 items-center justify-between px-4">

@@ -1,3 +1,4 @@
+import { PROJECTS_CACHE_KEY, isProjectList, readCachedList } from '$lib/utils/dashboard-cache';
 import * as m from '$lib/paraglide/messages';
 import { dashboardStorage } from '$lib/utils/dashboard-embed';
 import { api } from '$lib/api';
@@ -233,22 +234,8 @@ export interface ProjectWithToken extends Project {
 	token: string;
 }
 
-const PROJECTS_CACHE_KEY = 'PROJECTS_CACHE_V2';
-
-function parseCachedProjects(raw: string | null | undefined): Project[] {
-	if (!raw) return [];
-	try {
-		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed) ? parsed : [];
-	} catch {
-		return [];
-	}
-}
-
 class ProjectsState {
-	projects = $state<Project[]>(
-		parseCachedProjects(dashboardStorage()?.getItem(PROJECTS_CACHE_KEY))
-	);
+	projects = $state<Project[]>(readCachedList(PROJECTS_CACHE_KEY, isProjectList) ?? []);
 	currentProjectId = $state<string | null>(
 		dashboardStorage()?.getItem('CURRENT_PROJECT_ID') ?? null
 	);
@@ -302,12 +289,7 @@ class ProjectsState {
 		} catch (e: unknown) {
 			const errorMessage = e instanceof Error ? e.message : m.state_projects_load_failed();
 			this.error = errorMessage;
-
-			// Try to load from cache
-			const cached = dashboardStorage()?.getItem(PROJECTS_CACHE_KEY);
-			if (cached) {
-				this.projects = parseCachedProjects(cached);
-			}
+			if (!this.projects.length) this.initFromCache();
 		} finally {
 			this.loading = false;
 			this.loaded = true;
@@ -398,10 +380,8 @@ class ProjectsState {
 	}
 
 	initFromCache() {
-		const cached = dashboardStorage()?.getItem(PROJECTS_CACHE_KEY);
-		if (cached) {
-			this.projects = parseCachedProjects(cached);
-		}
+		const cached = readCachedList(PROJECTS_CACHE_KEY, isProjectList);
+		if (cached) this.projects = cached;
 	}
 }
 

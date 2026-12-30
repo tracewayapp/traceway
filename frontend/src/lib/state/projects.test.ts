@@ -38,6 +38,21 @@ describe('projectsState localStorage cache resilience', () => {
 		expect(projectsState.currentProject).toBeNull();
 	});
 
+	it('keeps the last good selection if a refresh and the cache both fail', async () => {
+		const project = { id: 'p1', name: 'API', framework: 'opentelemetry', organizationId: 1 };
+		localStorage.setItem('PROJECTS_CACHE_V2', JSON.stringify([project]));
+		const { projectsState } = await import('./projects.svelte');
+		projectsState.selectProject(project.id);
+		apiGetMock.mockRejectedValue(new Error('network down'));
+
+		for (const bad of ['{bad', '123', '[]', '[null]', JSON.stringify([project, {}])]) {
+			localStorage.setItem('PROJECTS_CACHE_V2', bad);
+			await projectsState.loadProjects();
+			expect(projectsState.currentProject).toEqual(project);
+			expect(projectsState.error).toBe('network down');
+		}
+	});
+
 	it('does not throw in initFromCache when PROJECTS_CACHE_V2 is corrupted or non-array', async () => {
 		const { projectsState } = await import('./projects.svelte');
 

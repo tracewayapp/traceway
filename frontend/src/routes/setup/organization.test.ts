@@ -35,3 +35,12 @@ it('mints for the requested organization after refresh and again for the next se
 		['/setup-tokens', { organizationId: 1 }]
 	]);
 });
+
+it('uses the account recovered by the layout while still loading invitations', async () => {
+	authState.setOrganizations([]);
+	get.mockResolvedValue({ invitations: [], canCreateOrganization: false });
+	render(SetupPage, {
+		data: { organizationId: null, existingAccount: false, accountRecovered: true }
+	});
+	await waitFor(() => expect(get).toHaveBeenCalledExactlyOnceWith('/me/invitations'));
+});

@@ -66,8 +66,7 @@ function inferTopic(slug: string, title: string, explicit?: unknown): BlogTopic 
   return "OpenTelemetry";
 }
 
-function readPostFile(filename: string): BlogPost | null {
-  if (!filename.endsWith(".mdx")) return null;
+function readPostFile(filename: string) {
   const slug = filename.replace(/\.mdx$/, "");
   const raw = fs.readFileSync(path.join(BLOG_DIR, filename), "utf8");
   const { data, content } = matter(raw);
@@ -87,7 +86,7 @@ function readPostFile(filename: string): BlogPost | null {
   const image = typeof data.image === "string" ? data.image : undefined;
   const cover = typeof data.cover === "string" ? data.cover : undefined;
   const topic = inferTopic(slug, title, data.topic);
-  return {
+  const meta: BlogPostMeta = {
     slug,
     title,
     date,
@@ -99,8 +98,8 @@ function readPostFile(filename: string): BlogPost | null {
     image,
     cover,
     readingMinutes: readingMinutes(content),
-    content,
   };
+  return { meta, content };
 }
 
 const WORDS_PER_MINUTE = 220;
@@ -135,7 +134,7 @@ function compareVersions(a = "", b = ""): number {
 // Several releases often ship on one day, so the date alone leaves them in
 // directory order (v2.1.5 above v2.1.16); the newer version goes first.
 // Engineering posts sharing a date fall back to a deterministic slug order.
-function newestFirst(a: BlogPost, b: BlogPost): number {
+function newestFirst(a: BlogPostMeta, b: BlogPostMeta): number {
   if (a.date !== b.date) return a.date < b.date ? 1 : -1;
   const versionDiff = compareVersions(b.version, a.version);
   if (versionDiff !== 0) return versionDiff;
@@ -146,10 +145,9 @@ export function getAllPosts(): BlogPostMeta[] {
   if (!fs.existsSync(BLOG_DIR)) return [];
   return fs
     .readdirSync(BLOG_DIR)
-    .map(readPostFile)
-    .filter((p): p is BlogPost => p !== null)
-    .sort(newestFirst)
-    .map(({ content: _content, ...meta }) => meta);
+    .filter((filename) => filename.endsWith(".mdx"))
+    .map((filename) => readPostFile(filename).meta)
+    .sort(newestFirst);
 }
 
 export function getPostsByCategory(category: BlogCategory): BlogPostMeta[] {
@@ -296,7 +294,8 @@ export function getPostBySlug(slug: string): BlogPost | null {
   const filename = `${slug}.mdx`;
   const filepath = path.join(BLOG_DIR, filename);
   if (!fs.existsSync(filepath)) return null;
-  return readPostFile(filename);
+  const { meta, content } = readPostFile(filename);
+  return { ...meta, content };
 }
 
 export function postHref(p: { slug: string; category: BlogCategory }): string {

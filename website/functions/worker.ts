@@ -12,7 +12,7 @@ declare class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> 
 const STREAM_PREFIX = "/stream";
 const assetSizes = new Map<string, number>();
 
-export default {
+const worker = {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
 
@@ -38,6 +38,8 @@ export default {
 		return new Response("Not Found", { status: 404 });
 	},
 };
+
+export default worker;
 
 // Workers static assets ignore Range and answer 200 with the whole file
 // (cloudflare/workers-sdk#8967). Chromium cannot seek in such a response and
@@ -147,7 +149,12 @@ function byteSlice(start: number, length: number): TransformStream<Uint8Array, U
 
 async function handleContact(request: Request, env: Env): Promise<Response> {
 	try {
-		const formData = await request.json<any>();
+		const formData: {
+			email?: string;
+			firstName?: string;
+			lastName?: string;
+			companySize?: string;
+		} = await request.json();
 
 		if (!formData.email || !formData.firstName || !formData.lastName) {
 			return new Response(
@@ -218,7 +225,7 @@ Company size: ${companySize}
 
 async function handleSubscribe(request: Request, env: Env): Promise<Response> {
 	try {
-		const data = await request.json<any>();
+		const data: { email?: unknown } = await request.json();
 		const email = typeof data.email === "string" ? data.email.trim() : "";
 
 		if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {

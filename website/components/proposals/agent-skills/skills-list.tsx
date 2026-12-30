@@ -14,7 +14,7 @@ const TREE: TreeLine[] = [
   { text: "│   ├── ai-usage.md", kind: "ref" },
   { text: "│   ├── frontend-js.md", kind: "ref" },
   { text: "│   ├── kubernetes.md", kind: "ref" },
-  { text: "│   └── … 8 more references", kind: "more" },
+  { text: "│   └── … 11 more references", kind: "more" },
   { text: "├── traceway/", kind: "dir" },
   { text: "│   ├── SKILL.md", kind: "skill" },
   { text: "│   ├── performance.md", kind: "ref" },

@@ -54,8 +54,7 @@ type logsSender struct{}
 func (logsSender) Name() string { return "logs" }
 func (logsSender) Path() string { return "/api/otel/v1/logs" }
 
-func (logsSender) BuildBody(rng *mathrand.Rand, batchSize int) ([]byte, error) {
-	now := time.Now().UTC()
+func (logsSender) BuildBody(rng *mathrand.Rand, batchSize int, now time.Time) ([]byte, error) {
 	resourceAttrs := []*commonpb.KeyValue{
 		strAttr("service.name", "bench-loadgen"),
 		strAttr("service.version", "1.0.0"),

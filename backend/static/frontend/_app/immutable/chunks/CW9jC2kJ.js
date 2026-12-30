@@ -1,0 +1,1 @@
+import{c as i,y as r,D as s}from"./D8XerTZr.js";import{o as p}from"./CMVJcC8_.js";function d(a,e){let o=null;i(()=>{const n=p.organizationId;n===null||n===o||(o=n,s(a))}),r(()=>{const n=window.location.pathname,t=()=>{window.location.pathname===n&&e()};return window.addEventListener("popstate",t),()=>window.removeEventListener("popstate",t)})}export{d as o};

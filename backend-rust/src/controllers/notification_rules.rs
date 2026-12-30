@@ -221,14 +221,11 @@ fn toggle(
     let old = lock(&tx, &project, id)?;
     let enabled = input.enabled.unwrap_or(!old.enabled);
     if !enabled {
-        edit::reset(&tx, &old)?;
+        edit::close(&tx, &old)?;
     }
     notification_rules::set_enabled(&tx, id, enabled, &now())?;
     let rule = lock(&tx, &project, id)?;
     tx.commit()?;
-    if !enabled {
-        app.rules.forget(rule.id);
-    }
     Ok(Json(rule))
 }
 

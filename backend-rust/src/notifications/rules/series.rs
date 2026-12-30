@@ -152,18 +152,21 @@ pub fn evaluate(
     let held = app.rules.held(rule.id);
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    if !notification_rules::unchanged(&tx, rule)? {
+    let Some(current) = notification_rules::relock(&tx, rule.id)? else {
+        return Ok(());
+    };
+    if !rule.same_condition(&current) {
         return Ok(());
     }
     let look = Look {
         tx: &tx,
-        rule,
+        rule: &current,
         settings,
         at: Utc::now(),
         history: RefCell::default(),
     };
     let open = firings::list(&tx, rule.id)?;
-    let cooldown = rule.cooldown_minutes.max(0);
+    let cooldown = current.cooldown();
     let cooling: BTreeSet<&str> = open
         .iter()
         .filter(|alert| (look.at - alert.notified_at).num_seconds() < cooldown.saturating_mul(60))
@@ -187,7 +190,7 @@ pub fn evaluate(
     look.close(&open, &series, &overflow, truncated)?;
     let mut history = look.history.into_inner();
     // A page that cannot be opened undoes the whole look, so the next one tries again.
-    if let Some(failed) = history.iter().position(PageHistory::failed) {
+    if let Some(failed) = history.iter().position(|page| page.failure().is_some()) {
         drop(tx);
         drop(db);
         return history.swap_remove(failed).record(app);

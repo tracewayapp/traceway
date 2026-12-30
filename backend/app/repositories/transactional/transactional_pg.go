@@ -18,6 +18,7 @@ var (
 	InvitationRepository             = pgrepo.InvitationRepository
 	MetricRegistryRepository         = pgrepo.MetricRegistryRepository
 	NotificationChannelRepository    = pgrepo.NotificationChannelRepository
+	NotificationCooldownRepository   = pgrepo.NotificationCooldownRepository
 	NotificationRuleFiringRepository = pgrepo.NotificationRuleFiringRepository
 	NotificationRuleRepository       = pgrepo.NotificationRuleRepository
 	NotificationRuleStateRepository  = pgrepo.NotificationRuleStateRepository

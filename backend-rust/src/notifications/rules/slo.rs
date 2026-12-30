@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use super::critical_if;
+use super::{Note, critical_if, memory::WHOLE_RULE};
 use crate::{
     Connection,
     app::App,
@@ -96,6 +96,8 @@ fn watch(
     slo: i64,
     judge: impl FnOnce(&Slo) -> Result<Verdict>,
 ) -> Result<()> {
+    let state = rule.state(app)?;
+    let firing = state.as_ref().is_some_and(|state| state.firing);
     let Some(slo) = slo::watched(app, &rule.project, slo)? else {
         return Ok(());
     };
@@ -106,6 +108,14 @@ fn watch(
     } else {
         judge(&slo)?
     };
+    // Each change is told of once, and a new alert waits for the cooldown.
+    let changed = match verdict {
+        Verdict::Fine(_) => firing,
+        Verdict::Breached { .. } => !firing && !app.rules.cooling(rule.id, WHOLE_RULE),
+    };
+    if !changed {
+        return Ok(());
+    }
     let name = &slo.name;
     let page = format!("/slos/{}", slo.id);
     let (recovered, severity, subject, alert) = match verdict {
@@ -129,13 +139,12 @@ fn watch(
         ..alert
     };
     let message = rule.alert(severity, subject, &page, &token(slo.id), alert);
-    rule.fire(
-        app,
-        Message {
-            recovered,
-            ..message
-        },
-    )
+    let message = Message {
+        recovered,
+        ..message
+    };
+    let note = Note::Firing(state.as_ref(), !recovered);
+    rule.report(app, vec![message], note)
 }
 
 pub fn burn_rate(app: &App, rule: &Rule) -> Result<()> {

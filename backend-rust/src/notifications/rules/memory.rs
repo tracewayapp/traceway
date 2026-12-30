@@ -55,6 +55,15 @@ impl Memory {
         }
     }
 
+    /// `hold` for an alert that was sent at `at`.
+    pub fn hold_since(&self, rule: i64, token: &str, at: DateTime<Utc>, minutes: i64) {
+        let mut cooldowns = self.cooldowns.guard();
+        match left_since(at, minutes) {
+            Some(until) => cooldowns.insert((rule, token.into()), until),
+            None => cooldowns.remove(&(rule, token.into())),
+        };
+    }
+
     /// Starts a cooldown unless there is one. Of two threads that ask, one gets `true`.
     pub fn claim(&self, rule: i64, token: &str, minutes: i64) -> bool {
         let Some(until) = in_minutes(minutes) else {
@@ -76,7 +85,6 @@ impl Memory {
     /// Starts over with a rule that was changed or removed, after the commit.
     pub fn forget(&self, rule: i64) {
         self.cooldowns.guard().retain(|(id, _), _| *id != rule);
-        self.impact.forget(rule);
     }
 
     /// Restores the cooldowns a restart interrupted, from the last notification of each rule.

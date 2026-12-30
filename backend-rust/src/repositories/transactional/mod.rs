@@ -17,6 +17,7 @@ pub mod metric_registry;
 pub mod move_over;
 pub mod named;
 pub mod notification_channels;
+pub mod notification_cooldowns;
 pub mod notification_rule_firings;
 pub mod notification_rule_states;
 pub mod notification_rules;

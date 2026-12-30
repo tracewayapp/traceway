@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from uuid import uuid4
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -200,6 +201,146 @@ class Replicas(unittest.TestCase):
                 dict(stackTrace="Error: x", recordedAt=now, attributes={})] * 5)]), token=a.ingest)
             time.sleep(14)
             self.assertEqual(len(target.got), 3, target.got)
+
+    def two(self, **settings):
+        """Two servers on the same databases, the second one of PEER, and where their alerts arrive."""
+        target = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Hook))
+        target.got = []
+        threading.Thread(target=target.serve_forever, args=(.01,), daemon=True).start()
+        self.addCleanup(target.shutdown)
+        secret = secrets.token_hex(32)
+        settings = dict(NOTIFICATION_POLL_SECONDS="5", ALLOW_PRIVATE_NOTIFICATION_TARGETS="true", **settings)
+        servers = [self.enterContext(serve(binary, Path(self.enterContext(tempfile.TemporaryDirectory())), secret, settings=settings))
+                   for binary in (os.environ["SERVER"], os.getenv("PEER") or os.environ["SERVER"])]
+        a, b = servers
+        a.register()
+        b.token, b.project, b.ingest = a.token, a.project, a.ingest
+        self.channel = a.call("POST", "notification-channels", dict(name="Hook", channelType="webhook", config=dict(
+            url=f"http://127.0.0.1:{target.server_port}/")), scoped=True, status=201)["id"]
+        return a, b, target.got
+
+    def rule(self, c, kind, **config):
+        return c.call("POST", "notification-rules", dict(name=kind, ruleType=kind, cooldownMinutes=60, config=config,
+                      channelId=self.channel), scoped=True, status=201)["id"]
+
+    def sql(self, statement):
+        psql = session()
+        answer, _ = psql.communicate(statement + "\n", timeout=30)
+        self.assertEqual(psql.returncode, 0)
+        return answer.splitlines()
+
+    def test_an_error_two_servers_receive_alerts_once(self):
+        """Each has its own uploads, so only the database can tell that the other one alerted."""
+        a, b, got = self.two()
+        self.rule(a, "new_error")
+        def fail(c, name):
+            now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            trace = dict(stackTrace=f"{name}Error: boom\n  at {name}.go:1", recordedAt=now, attributes={})
+            c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[trace])]), token=c.ingest)
+        names = ["Alpha", "Bravo", "Delta", "Echo", "Kilo", "Lima", "Oscar", "Tango"]
+        for name in names:
+            both = [threading.Thread(target=fail, args=(c, name)) for c in (a, b)]
+            for thread in both:
+                thread.start()
+            for thread in both:
+                thread.join()
+        time.sleep(8)
+        texts = [body.decode() for body in got]
+        self.assertEqual({name: sum(name + "Error" in text for text in texts) for name in names}, dict.fromkeys(names, 1))
+        # Both name a cooldown the same way, or the other one would not find it.
+        keys = self.sql("SELECT dedup_key FROM notification_rule_cooldowns;")
+        self.assertEqual(len(keys), len(names))
+        for key in keys:
+            self.assertRegex(key, r"^1\|1:[0-9a-f]{16}$")
+
+    def test_two_servers_report_an_impact_once(self):
+        """What a rule reported is in the database: an endpoint that reaches the level alerts once, all that
+        do so at once in one go, and those that were there before the rule not at all."""
+        a, _, got = self.two()
+        def failing(*endpoints):
+            at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7200))
+            traces = [dict(id=str(uuid4()), endpoint=endpoint, duration=20_000_000, statusCode=500, recordedAt=at,
+                           isTask=False) for endpoint in endpoints for _ in range(60)]
+            a.call("POST", "report", dict(collectionFrames=[dict(traces=traces)]), token=a.ingest)
+        failing("GET /old")
+        rule = self.rule(a, "impact_score_critical", minRequests=50)
+        time.sleep(12)
+        self.assertEqual(got, [])
+        self.assertEqual(self.sql(f"SELECT detail FROM notification_rule_states WHERE rule_id={rule};"), ['{"endpoints":["GET /old"]}'])
+        failing("GET /new", "GET /other")
+        # An earlier reading of the impacts serves for 30 seconds.
+        deadline = time.time() + 50
+        while len(got) < 2 and time.time() < deadline:
+            time.sleep(.5)
+        time.sleep(12)
+        subjects = sorted(json.loads(body)["subject"] for body in got)
+        self.assertEqual(subjects, [f"[Orders] Endpoint GET /{name} impact became critical" for name in ("new", "other")])
+        self.assertEqual(self.sql("SELECT dedup_key FROM notification_rule_cooldowns;"), [f"{rule}|"])
+
+    def test_two_servers_report_an_objective_once(self):
+        """An alert and its recovery: whoever changes the state of the rule tells of it."""
+        from native import frame
+        a, _, got = self.two(SLO_POLL_SECONDS="5")
+        a.call("POST", "report", frame(), token=a.ingest)
+        data = dict(name="API", windowDays=7, sliKind="endpoint", sliConfig=dict(good="availability"), targetPercent=95)
+        a.call("POST", "slos", data, scoped=True, status=201)
+        self.rule(a, "slo_burn_rate", sloId=1, longWindowMinutes=60, shortWindowMinutes=30, burnRateThreshold=4)
+        def subjects(count):
+            deadline = time.time() + 40
+            while len(got) < count and time.time() < deadline:
+                time.sleep(.2)
+            time.sleep(11)
+            return [json.loads(body)["subject"] for body in got]
+        self.assertEqual(subjects(1), ['[Orders] SLO "API" burn rate 10.0x'])
+        a.call("PUT", "slos/1", dict(data, enabled=False), scoped=True)
+        self.assertEqual(subjects(2)[1:], ['[Orders] SLO "API" recovered'])
+
+    def test_a_monitor_is_deleted_while_it_is_scheduled(self):
+        """The scheduler inserts a run and then updates the monitor. A deletion in between waits for that:
+        if it let the scheduler wait instead, both would wait for each other."""
+        for c in self.two()[:2]:
+            check = c.call("POST", "synthetics/checks", dict(name="Shop", checkType="http", intervalSeconds=3600, timeoutSeconds=3,
+                enabled=False, failureThreshold=2, config=dict(url="https://example.invalid")), scoped=True, status=201)["id"]
+            scheduler = session()
+            scheduler.stdin.write(f"""BEGIN; INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
+                SELECT id,project_id,check_type,now(),now(),now() FROM synthetic_checks WHERE id={check}; SELECT 'inserted';\n""")
+            scheduler.stdin.flush()
+            self.assertEqual(scheduler.stdout.readline().strip(), "inserted")
+            deletion = threading.Thread(target=c.call, args=("DELETE", f"synthetics/checks/{check}"), kwargs=dict(scoped=True))
+            deletion.start()
+            time.sleep(1)
+            self.assertTrue(deletion.is_alive())
+            out, _ = scheduler.communicate(f"UPDATE synthetic_checks SET next_run_at=now() WHERE id={check}; COMMIT; SELECT 'done';\n", timeout=20)
+            self.assertEqual(out.strip(), "done")
+            deletion.join(20)
+            self.assertFalse(deletion.is_alive())
+            self.assertEqual(self.sql(f"SELECT count(*) FROM synthetic_checks WHERE id={check};"), ["0"])
+
+    def test_an_edit_starts_the_cooldown_over(self):
+        """On every server: the other one hears of an edit only from the database."""
+        a, b, got = self.two()
+        rule = self.rule(a, "error_count_threshold", thresholdCount=0)
+        def alerts(count):
+            deadline = time.time() + 15
+            while len(got) < count and time.time() < deadline:
+                time.sleep(.2)
+            time.sleep(6)
+            return len(got)
+        self.assertEqual(alerts(1), 1)
+        self.assertEqual(self.sql("SELECT count(*) FROM notification_rule_cooldowns;"), ["1"])
+        # Snoozing and switching off and on again do not.
+        b.call("POST", f"notification-rules/{rule}/toggle", dict(enabled=False), scoped=True)
+        b.call("POST", f"notification-rules/{rule}/toggle", dict(enabled=True), scoped=True)
+        self.assertEqual(alerts(2), 1)
+        for c in (a, b):
+            stored = c.call("GET", "notification-rules", scoped=True)["rules"][0]
+            body = {key: stored[key] for key in ("name", "ruleType", "channelId", "cooldownMinutes")}
+            config = dict(stored["config"], windowMinutes=stored["config"].get("windowMinutes", 10) + 1)
+            before = len(got)
+            c.call("PUT", f"notification-rules/{rule}", dict(body, config=config), scoped=True)
+            self.assertEqual(alerts(before + 1), before + 1)
+        c.call("DELETE", f"notification-rules/{rule}", scoped=True)
+        self.assertEqual(self.sql("SELECT count(*) FROM notification_rule_cooldowns;"), ["0"])
 
 
 class Hook(BaseHTTPRequestHandler):

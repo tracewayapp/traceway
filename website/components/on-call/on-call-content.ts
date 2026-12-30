@@ -46,9 +46,9 @@ export const ON_CALL_SECTIONS: OnCallSection[] = [
     ],
     image: {
       src: "/images/oncall-pages.png",
-      alt: "The on-call queue: a monitor page acknowledged, an error-rate page that has fired twice and is still one page, and a latency page still open",
-      width: 2660,
-      height: 1240,
+      alt: "The on-call queue: a monitor page acknowledged, an error-rate page that has fired six times and is still one page, and a latency page still open",
+      width: 2880,
+      height: 1888,
     },
   },
   {

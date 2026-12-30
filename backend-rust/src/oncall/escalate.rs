@@ -35,14 +35,14 @@ use crate::{
     time::{now, stamp},
 };
 
-/// Dedup keys longer than this are hashed, because the column is indexed.
+/// Dedup keys longer than this are hashed, because the column is indexed. So are those PostgreSQL refuses.
 const MAX_KEY: usize = 300;
 const MAX_TARGET: usize = 300;
 
 /// What keeps a rule from opening a second page about the same thing.
 pub fn page_key(rule: i64, token: &str) -> String {
     let key = format!("{rule}|{token}");
-    if key.len() <= MAX_KEY {
+    if key.len() <= MAX_KEY && !token.contains('\0') {
         key
     } else {
         format!("{rule}|{}", &credentials::hash(token)[..32])
@@ -469,5 +469,7 @@ mod tests {
     fn a_long_token_is_hashed() {
         assert_eq!(page_key(7, "check:1"), "7|check:1");
         assert_eq!(page_key(7, &"x".repeat(400)).len(), 34);
+        // As Go writes it (RulePageDedupKey).
+        assert_eq!(page_key(7, "a\0b"), "7|59b271ae1bbcb1d31d41929817f4b16f");
     }
 }

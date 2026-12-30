@@ -1,59 +1,81 @@
 //! What a rule remembers between two looks: whether it is firing, and what it has reported.
+//!
+//! A change applies only while the row is the one that was read, so of several servers that looked at a
+//! rule one writes what it found, and what another reported meanwhile is not taken back.
 
 use rusqlite::{OptionalExtension, Result, params};
 
-use crate::{Connection, db::dialect::time_column};
+use crate::{Connection, db::dialect::time_column, models::notification_rule::State};
 
-/// Returns whether this is a change.
-pub fn set_firing(tx: &Connection, rule: i64, firing: bool, at: &str) -> Result<bool> {
-    let changed = if firing {
-        tx.execute(
-            "INSERT INTO notification_rule_states(rule_id,firing,since,updated_at) VALUES(?1,true,?2,?2)
-            ON CONFLICT(rule_id) DO UPDATE SET firing=true,since=excluded.since,updated_at=excluded.updated_at
-            WHERE notification_rule_states.firing=false",
-            params![rule, time_column(at)],
-        )?
-    } else {
-        tx.execute(
-            "UPDATE notification_rule_states SET firing=false,since=NULL,updated_at=?
-            WHERE rule_id=? AND firing=true",
-            params![time_column(at), rule],
-        )?
-    };
-    Ok(changed > 0)
-}
-
-/// What the rule noted about its reports.
-pub fn detail(db: &Connection, rule: i64) -> Result<Option<String>> {
+pub fn find(db: &Connection, rule: i64) -> Result<Option<State>> {
     db.query_row(
-        "SELECT detail FROM notification_rule_states WHERE rule_id=?",
+        "SELECT id,firing,detail,updated_at FROM notification_rule_states WHERE rule_id=?",
         [rule],
-        |row| row.get(0),
+        |row| {
+            Ok(State {
+                id: row.get(0)?,
+                firing: row.get(1)?,
+                detail: row.get(2)?,
+                revision: row.get(3)?,
+            })
+        },
     )
     .optional()
 }
 
-/// Replaces the detail unless it is no longer `before`. Returns whether it did.
-pub fn replace_detail(
-    db: &Connection,
+/// Begins or ends the time a rule is firing. Returns whether it did.
+pub fn set_firing(
+    tx: &Connection,
     rule: i64,
-    before: &str,
-    detail: &str,
+    known: Option<&State>,
+    firing: bool,
     at: &str,
 ) -> Result<bool> {
-    let written = db.execute(
-        "UPDATE notification_rule_states SET detail=?,updated_at=? WHERE rule_id=? AND detail=?",
-        params![detail, time_column(at), rule, before],
-    )?;
+    let at = time_column(at);
+    let since = firing.then_some(&at);
+    let written = match known {
+        Some(known) => tx.execute(
+            "UPDATE notification_rule_states SET firing=?1,since=?2,updated_at=?3
+            WHERE id=?4 AND firing<>?1 AND updated_at=?5",
+            params![firing, since, at, known.id, known.revision],
+        ),
+        None => tx.execute(
+            "INSERT INTO notification_rule_states(rule_id,firing,since,updated_at) VALUES(?,?,?,?)
+            ON CONFLICT(rule_id) DO NOTHING",
+            params![rule, firing, since, at],
+        ),
+    }?;
     Ok(written > 0)
 }
 
-/// Stores the first detail of a rule. Returns whether nobody else had.
-pub fn insert_detail(db: &Connection, rule: i64, detail: &str, at: &str) -> Result<bool> {
-    let written = db.execute(
-        "INSERT INTO notification_rule_states(rule_id,firing,updated_at,detail)
-        VALUES(?,false,?,?) ON CONFLICT(rule_id) DO NOTHING",
-        params![rule, time_column(at), detail],
-    )?;
+/// Replaces what a rule noted about its reports. Returns whether it did.
+pub fn set_detail(
+    tx: &Connection,
+    rule: i64,
+    known: Option<&State>,
+    detail: &str,
+    at: &str,
+) -> Result<bool> {
+    let at = time_column(at);
+    let written = match known {
+        Some(known) => tx.execute(
+            "UPDATE notification_rule_states SET detail=?,updated_at=?
+            WHERE id=? AND detail=? AND updated_at=?",
+            params![detail, at, known.id, known.detail, known.revision],
+        ),
+        None => tx.execute(
+            "INSERT INTO notification_rule_states(rule_id,firing,updated_at,detail)
+            VALUES(?,false,?,?) ON CONFLICT(rule_id) DO NOTHING",
+            params![rule, at, detail],
+        ),
+    }?;
     Ok(written > 0)
+}
+
+pub fn clear(tx: &Connection, rule: i64) -> Result<()> {
+    tx.execute(
+        "DELETE FROM notification_rule_states WHERE rule_id=?",
+        [rule],
+    )?;
+    Ok(())
 }

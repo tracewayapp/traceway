@@ -76,6 +76,7 @@ impl fmt::Display for Kind {
 /// Where a rule sends its messages.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Channel {
+    pub id: i64,
     pub kind: String,
     pub config: String,
     pub name: String,
@@ -94,7 +95,15 @@ pub struct Rule {
     pub cooldown_minutes: i64,
     pub config: Value,
     pub channel: Channel,
-    /// Changes with every edit.
+}
+
+/// What a rule remembers between two looks.
+pub struct State {
+    pub id: i64,
+    pub firing: bool,
+    /// What it noted about its reports.
+    pub detail: String,
+    /// Changes with every write, as it is stored.
     pub revision: String,
 }
 

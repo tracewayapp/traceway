@@ -63,6 +63,14 @@ pub fn close(db: &Connection, rule: i64, token: &str) -> rusqlite::Result<bool> 
     Ok(removed > 0)
 }
 
+pub fn clear(db: &Connection, rule: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "DELETE FROM notification_rule_firing WHERE rule_id=?",
+        [rule],
+    )?;
+    Ok(())
+}
+
 /// Notes since when the series has sent nothing, or that it does again.
 pub fn set_silent(
     db: &Connection,

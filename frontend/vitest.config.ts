@@ -24,6 +24,8 @@ export default defineConfig({
 			'$app/environment': path.resolve(
 				'./node_modules/@sveltejs/kit/src/runtime/app/environment/index.js'
 			),
+			// The open-source build resolves the Cloud extension to an empty module.
+			'$billing/ai-sre-page.svelte': path.resolve('./src/test/mocks/billing-stub.ts'),
 			$lib: path.resolve('./src/lib'),
 			'$app/paths': path.resolve('./node_modules/@sveltejs/kit/src/runtime/app/paths/client.js'),
 			'$app/navigation': path.resolve('./src/test/mocks/app-navigation.ts'),

@@ -193,9 +193,9 @@ export default function CliPage() {
               <div className="min-w-0">
                 <Shot
                   src="/images/logs-overview.png"
-                  alt="The Logs page: volume by level over 40 minutes above log lines from shop-backend and shop-worker, each with its trace ID"
-                  width={3200}
-                  height={1800}
+                  alt="The Logs page: volume by level over the last 30 minutes above log lines from shop-backend and shop-worker, each with its level and trace ID"
+                  width={2880}
+                  height={1888}
                 />
               </div>
               <div className="flex min-w-0 flex-col">

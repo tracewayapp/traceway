@@ -40,8 +40,8 @@ export function CliCloudOrYours() {
             <Image
               src="/images/home-hero-issues.png"
               alt="Traceway Cloud's Issues page with exception groups, trends, event counts and last seen times"
-              width={2760}
-              height={1810}
+              width={2880}
+              height={1888}
               sizes="(min-width: 768px) 55vw, 100vw"
               className="block h-auto w-full rounded-[10px]"
             />

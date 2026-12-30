@@ -59,6 +59,8 @@
 	import { resolveHref } from '$lib/utils/links';
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
 	import ProjectPickerDialog from '$lib/components/project-picker-dialog.svelte';
+	import SidebarFlyout from '$lib/components/sidebar-flyout.svelte';
+	import { SidebarFlyouts } from '$lib/components/sidebar-flyouts.svelte';
 	import { cn } from '$lib/utils';
 	import * as m from '$lib/paraglide/messages';
 
@@ -523,6 +525,13 @@
 	const items = $derived(groups.flatMap((group) => group.items));
 
 	const sidebar = useSidebar();
+	const iconMode = $derived(!sidebar.isMobile && sidebar.state === 'collapsed');
+
+	// In icon mode the sub-pages of an item open beside its icon.
+	const flyouts = new SidebarFlyouts();
+	$effect(() => {
+		if (!iconMode) flyouts.open(null);
+	});
 
 	const homeItem = $derived(items[0]);
 	const homeHref = $derived.by(() => {
@@ -595,8 +604,8 @@
 			item.action();
 			return;
 		}
-		// In icon mode the sub-list is hidden, so the icon is the only way in.
-		const iconMode = !sidebar.isMobile && sidebar.state === 'collapsed';
+		// In icon mode a click opens the flyout and gets here only when it has no links, such as the
+		// dashboards before they load.
 		if (item.children && !iconMode) {
 			event.preventDefault();
 			toggled[item.id] = !isOpen(item);
@@ -665,7 +674,9 @@
 	$effect(() => {
 		const projectId = projectsState.currentProjectId;
 		if (organizationContext.active || !projectId || !dashboardLinks) return;
-		if (isOpen(allItems.dashboards)) void dashboardsNav.load(projectId);
+		if (isOpen(allItems.dashboards) || flyouts.openId === allItems.dashboards.id) {
+			void dashboardsNav.load(projectId);
+		}
 	});
 
 	// On a short screen the current page's item can sit outside the visible part of the menu.
@@ -841,31 +852,47 @@
 							{@const open = !!sidebarItem.children && isOpen(sidebarItem)}
 							{@const activeChild = activeChildId(sidebarItem)}
 							<Sidebar.SidebarMenuItem data-testid="sidebar-item-{sidebarItem.id}">
-								<Sidebar.SidebarMenuButton
-									isActive={active && !activeChild}
-									class={cn(
-										'h-8 group-data-[collapsible=icon]:h-9',
-										active && activeChild && 'font-semibold'
-									)}
-									tooltipContent={sidebarItem.title}
-									tooltipContentProps={navFlyoutProps(active)}
-									aria-expanded={sidebarItem.children ? open : undefined}
+								<SidebarFlyout
+									{flyouts}
+									id={sidebarItem.id}
+									title={sidebarItem.title}
+									links={sidebarItem.children ?? []}
+									activeId={activeChild}
+									enabled={iconMode}
+									labelProps={navFlyoutProps(active)}
+									onNavigate={(e, href) => navigate(e, href, sidebarItem.stickyParams)}
 									onclick={(e) => openItem(e, sidebarItem)}
 								>
-									<sidebarItem.Icon />
-									<span>{sidebarItem.title}</span>
-									{#if sidebarItem.children}
-										<ChevronRight
-											aria-hidden="true"
-											data-testid="sidebar-toggle-{sidebarItem.id}"
+									{#snippet trigger({ props })}
+										<Sidebar.SidebarMenuButton
+											{...props}
+											isActive={active && (iconMode || !activeChild)}
 											class={cn(
-												'ml-auto size-4! text-muted-foreground transition-transform duration-150 group-data-[collapsible=icon]:hidden',
-												open && 'rotate-90',
-												active && !activeChild && 'text-sidebar-accent-foreground'
+												'h-8 group-data-[collapsible=icon]:h-9',
+												active && activeChild && 'font-semibold'
 											)}
-										/>
-									{/if}
-								</Sidebar.SidebarMenuButton>
+											aria-expanded={sidebarItem.children
+												? iconMode
+													? flyouts.openId === sidebarItem.id
+													: open
+												: undefined}
+										>
+											<sidebarItem.Icon />
+											<span>{sidebarItem.title}</span>
+											{#if sidebarItem.children}
+												<ChevronRight
+													aria-hidden="true"
+													data-testid="sidebar-toggle-{sidebarItem.id}"
+													class={cn(
+														'ml-auto size-4! text-muted-foreground transition-transform duration-150 group-data-[collapsible=icon]:hidden',
+														open && 'rotate-90',
+														active && !activeChild && 'text-sidebar-accent-foreground'
+													)}
+												/>
+											{/if}
+										</Sidebar.SidebarMenuButton>
+									{/snippet}
+								</SidebarFlyout>
 								{#if badge > 0}
 									<span
 										class="pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-destructive ring-2 ring-sidebar group-data-[collapsible=icon]:block"

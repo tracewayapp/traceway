@@ -4,16 +4,13 @@ package notifications
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/hooks"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
-	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
 func storeUpload(t *testing.T, projectId uuid.UUID, hash string, recordedAt ...time.Time) hooks.ReportEvent {
@@ -66,44 +63,4 @@ func TestNewErrorIsReportedOnceHoweverUploadsArrive(t *testing.T) {
 	first = storeUpload(t, projectId, "old", later)
 	second = storeUpload(t, projectId, "old", later.Add(time.Second))
 	expect("an archived issue that returns", 1, second, first)
-}
-
-func TestQueuedSinceFindsTheAlertOfAnotherInstance(t *testing.T) {
-	fixture := setupDispatchDB(t)
-	now := time.Now().UTC()
-	msg := Message{Subject: "s", Body: "b", DedupToken: "hash"}
-	queued, err := db.ExecuteTransaction(func(tx *sql.Tx) ([]bool, error) {
-		id, err := transactional.NotificationRuleRepository.Create(tx, &models.NotificationRule{
-			ProjectId: fixture.Rule.ProjectId, ChannelId: fixture.Rule.ChannelId, Name: "New errors", RuleType: "new_error",
-			Config: []byte("{}"), Enabled: true, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
-		})
-		if err != nil {
-			return nil, err
-		}
-		rule := *fixture.Rule
-		rule.Id = id
-		if _, err := enqueueRuleMessage(tx, &rule, fixture.Channel, msg); err != nil {
-			return nil, err
-		}
-		other := msg
-		other.DedupToken = "another"
-		var found []bool
-		for _, ask := range []struct {
-			msg   Message
-			after time.Time
-		}{{msg, now.Add(-time.Minute)}, {other, now.Add(-time.Minute)}, {msg, now.Add(time.Minute)}} {
-			queued, err := transactional.OutboxRepository.QueuedSince(tx, alertKey(&rule, ask.msg), id, ask.after)
-			if err != nil {
-				return nil, err
-			}
-			found = append(found, queued)
-		}
-		return found, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !queued[0] || queued[1] || queued[2] {
-		t.Fatalf("queued = %v, want only the first", queued)
-	}
 }

@@ -28,39 +28,20 @@ func EscalationChannelPolicyId(configJSON json.RawMessage) int {
 	return cfg.PolicyId
 }
 
-// OpenPageFromDispatch is registered as the notifications package's page
-// opener (see notifications.RegisterPageOpener). It runs inside dispatch for
-// rules targeting an escalation channel: instead of sending anything, it opens
-// (or dedups into) a page; the escalator worker does all notifying.
-func OpenPageFromDispatch(ctx context.Context, configJSON json.RawMessage, rule *models.NotificationRuleWithChannel, msg notifications.Message) (bool, error) {
-	params, err := dispatchPageParams(configJSON, rule, msg)
-	if err != nil {
-		return false, err
-	}
-	opened, err := openPage(ctx, params)
-	if err != nil {
-		return false, err
-	}
-	if opened {
-		Wake()
-	}
-	return opened, nil
-}
-
 // ApplyRulePage is the notifications.RulePager: it opens a rule's page, or
 // resolves it for a recovery message, in the caller's transaction.
 func ApplyRulePage(tx *sql.Tx, configJSON json.RawMessage, rule *models.NotificationRuleWithChannel, msg notifications.Message) (bool, error) {
 	if msg.Recovered {
 		return AutoResolveByDedupKeyTx(tx, rule.Id, msg.DedupToken, time.Now().UTC())
 	}
-	params, err := dispatchPageParams(configJSON, rule, msg)
+	params, err := rulePageParams(configJSON, rule, msg)
 	if err != nil {
 		return false, err
 	}
 	return openPageInTx(tx, params)
 }
 
-func dispatchPageParams(configJSON json.RawMessage, rule *models.NotificationRuleWithChannel, msg notifications.Message) (openPageParams, error) {
+func rulePageParams(configJSON json.RawMessage, rule *models.NotificationRuleWithChannel, msg notifications.Message) (openPageParams, error) {
 	policyId := EscalationChannelPolicyId(configJSON)
 	if policyId == 0 {
 		return openPageParams{}, errors.New("escalation channel config has no policyId")

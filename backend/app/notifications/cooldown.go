@@ -10,6 +10,8 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
+// cooldownTracker spares an instance the evaluation of a polled rule it knows to
+// be cooling down. claimCooldown decides, for all instances.
 type cooldownTracker struct {
 	mu    sync.RWMutex
 	fired map[int]time.Time
@@ -57,6 +59,8 @@ func metricSeriesDedupKey(ruleId int, groupKey string) string {
 	return ruleStatePrefix(ruleId) + "metric_series:" + groupKey
 }
 
+// ClearRuleState forgets what this instance remembers about a rule. The caller
+// deletes the state all instances share.
 func ClearRuleState(ruleId int) {
 	cooldowns.mu.Lock()
 	delete(cooldowns.fired, ruleId)
@@ -70,14 +74,6 @@ func ClearRuleState(ruleId int) {
 		}
 	}
 	dedup.mu.Unlock()
-
-	impactStateMu.Lock()
-	for k := range impactState {
-		if strings.HasPrefix(k, prefix) {
-			delete(impactState, k)
-		}
-	}
-	impactStateMu.Unlock()
 }
 
 func (m *cooldownTracker) seed(entries map[int]time.Time) {
@@ -90,6 +86,9 @@ func (m *cooldownTracker) seed(entries map[int]time.Time) {
 	}
 }
 
+// dedupTracker does the same for each error, trace name or conversation of an
+// on-ingest rule. For a grouped metric rule it is all that holds back a series
+// without an open alert (see transitionMetricSeries), so each instance does.
 type dedupTracker struct {
 	mu   sync.RWMutex
 	seen map[string]time.Time
@@ -105,9 +104,13 @@ func (m *dedupTracker) isDuplicate(key string, cooldown time.Duration) bool {
 }
 
 func (m *dedupTracker) record(key string) {
+	m.recordAt(key, time.Now())
+}
+
+func (m *dedupTracker) recordAt(key string, at time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.seen[key] = time.Now()
+	m.seen[key] = at
 }
 
 func (m *dedupTracker) purgeExpired(maxAge time.Duration) {

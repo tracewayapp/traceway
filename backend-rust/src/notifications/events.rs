@@ -184,39 +184,10 @@ fn evaluate(app: &App, project: &str, rules: &[Rule], issues: Issues) -> Result<
                 _ => issue.archived,
             };
             if due {
-                alert(app, rule, occurrence.message(app, rule))?;
+                rule.alert_about(app, &occurrence.hash, occurrence.message(app, rule))?;
             }
         }
     }
-    Ok(())
-}
-
-fn alert(app: &App, rule: &Rule, message: Message) -> Result<()> {
-    let hash = message.dedup_token.clone();
-    // Claimed before the alert is written, so of two uploads of one new error a single one alerts.
-    // Nor do they without a cooldown: both found the issue new, and it cannot be new again so soon.
-    let cooldown = match rule.kind {
-        Kind::NewError => rule.cooldown_minutes.max(1),
-        _ => rule.cooldown_minutes,
-    };
-    if !app.rules.claim(rule.id, &hash, cooldown) {
-        return Ok(());
-    }
-    let dispatched = || -> Result<_> {
-        let mut db = app.db()?;
-        let tx = db.transaction()?;
-        if rule.reported(&tx, &message, cooldown)? {
-            return Ok(None);
-        }
-        let history = rule.dispatch(&tx, &message)?;
-        tx.commit()?;
-        Ok(history)
-    };
-    let history = dispatched().inspect_err(|_| app.rules.release(rule.id, &hash))?;
-    if let Some(Err(error)) = history.map(|history| history.record(app)) {
-        monitoring::capture_error("failed to record fired notification", &error);
-    }
-    super::wake();
     Ok(())
 }
 

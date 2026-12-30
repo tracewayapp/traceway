@@ -57,7 +57,7 @@ export function HeroCarousel() {
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
-      <div className="w-[78%] mx-auto aspect-[2336/1532]" />
+      <div className="w-[78%] mx-auto aspect-[1440/944]" />
       {SLIDES.map((slide, i) => {
         const position = POSITIONS[(i - front + SLIDES.length) % SLIDES.length];
         const isFront = front === i;
@@ -67,7 +67,7 @@ export function HeroCarousel() {
             onClick={() => setFront(i)}
             aria-label={isFront ? slide.alt : `Show ${slide.alt}`}
             tabIndex={isFront ? -1 : 0}
-            className={`absolute left-1/2 top-0 w-[78%] aspect-[2336/1532] overflow-hidden rounded-[12px] border border-hair-2 bg-ink-1 ${
+            className={`absolute left-1/2 top-0 w-[78%] aspect-[1440/944] overflow-hidden rounded-[12px] border border-hair-2 bg-ink-1 ${
               isFront ? "" : "cursor-pointer"
             }`}
             style={{

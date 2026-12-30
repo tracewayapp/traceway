@@ -65,7 +65,14 @@ pub fn report(app: &App, project: &str, calls: Vec<Value>) -> Result<()> {
                 _ => None,
             };
             if let Some(message) = message {
-                rule.fire(app, message)?;
+                let subject = &message.dedup_token;
+                // Go names them like this (notifications/cooldown.go).
+                let about = match rule.kind {
+                    Kind::AiTraceCost => format!("ai_cost:{subject}"),
+                    Kind::AiFlaggedContent => format!("ai_flagged:{subject}"),
+                    _ => format!("ai_conv_cost:{subject}"),
+                };
+                rule.alert_about(app, &about, message)?;
             }
         }
     }

@@ -67,9 +67,9 @@ export default function LogsPage() {
             <div className="mt-12 lg:mt-0 lg:flex-1">
               <Image
                 src="/images/logs-overview.png"
-                alt="The Logs page filtered to payments logs without a decline code, with log volume above P50 and P95 payment latency charted over three hours and a saved filter applied"
-                width={3200}
-                height={1800}
+                alt="The Logs page: volume by level over the last 30 minutes above log lines from shop-backend and shop-worker, each with its level and trace ID"
+                width={2880}
+                height={1888}
                 sizes="(min-width: 1024px) 56vw, 100vw"
                 priority
                 fetchPriority="high"
@@ -282,7 +282,7 @@ export default function LogsPage() {
               "All three attribute layers in one view",
               "One-click filter pivots from any attribute value",
             ]}
-            image={{ src: "/images/logs-expanded-row.png", alt: "Expanded log row with attributes", width: 3200, height: 1800 }}
+            image={{ src: "/images/logs-expanded-row.png", alt: "Expanded log row with attributes", width: 2880, height: 1888 }}
           />
         </section>
 

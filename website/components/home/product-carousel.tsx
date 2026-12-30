@@ -29,42 +29,42 @@ const SLIDES: Slide[] = [
   {
     src: "/images/home/span-explorer.webp",
     width: 1800,
-    height: 1168,
+    height: 1180,
     alt: "Span explorer: P50, P95 and P99 duration of one database query over time, above the matching spans",
     product: "Spans",
   },
   {
     src: "/images/home/trace-waterfall.webp",
     width: 1800,
-    height: 1168,
+    height: 1180,
     alt: "Trace waterfall: one checkout with 13 spans across four services, with the failed payment call marked in red",
     product: "Traces",
   },
   {
     src: "/images/home/metrics-application-dashboard.webp",
     width: 1800,
-    height: 1299,
+    height: 1180,
     alt: "Dashboards: Go runtime widgets for goroutines, heap objects, GC cycles, GC pause, CPU and memory",
     product: "Dashboards",
   },
   {
     src: "/images/home/rum-dashboard.webp",
     width: 1800,
-    height: 1375,
+    height: 1180,
     alt: "Web performance dashboard: LCP, INP and CLS at p75 and p95 with good, needs improvement and poor ratings",
     product: "RUM",
   },
   {
     src: "/images/home/monitors-list.webp",
     width: 1800,
-    height: 1125,
+    height: 1180,
     alt: "Monitors: HTTP and TCP checks with status, uptime, average latency and last run",
     product: "Monitors",
   },
   {
     src: "/images/home/slos-list.webp",
     width: 1800,
-    height: 1125,
+    height: 1180,
     alt: "SLOs: objectives with target, window, current SLI, error budget left, burn rate and status",
     product: "SLOs",
   },
@@ -98,7 +98,7 @@ export function ProductCarousel() {
   return (
     <div onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
       <div className="relative mx-auto max-w-[1240px]">
-        <div className="mx-auto w-[86%] md:w-[72%] aspect-[1600/1050]" />
+        <div className="mx-auto w-[86%] md:w-[72%] aspect-[1440/944]" />
         {SLIDES.map((slide, i) => {
           let offset = (i - front + n) % n;
           if (offset > n / 2) offset -= n;
@@ -114,7 +114,7 @@ export function ProductCarousel() {
               aria-label={isFront ? slide.alt : `Show ${slide.product}`}
               tabIndex={isFront || !isVisibleInDeck ? -1 : 0}
               aria-hidden={!isVisibleInDeck}
-              className={`absolute left-1/2 top-0 w-[86%] md:w-[72%] aspect-[1600/1050] overflow-hidden rounded-[12px] border border-hair-2 bg-ink-1 ${hiddenOnPhone} ${isFront ? "cursor-default" : "cursor-pointer"}`}
+              className={`absolute left-1/2 top-0 w-[86%] md:w-[72%] aspect-[1440/944] overflow-hidden rounded-[12px] border border-hair-2 bg-ink-1 ${hiddenOnPhone} ${isFront ? "cursor-default" : "cursor-pointer"}`}
               style={{
                 transform: p.transform,
                 zIndex: p.zIndex,

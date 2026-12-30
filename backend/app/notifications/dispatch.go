@@ -2,17 +2,16 @@ package notifications
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/tracewayapp/lit/v2"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/hooks"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
@@ -30,110 +29,190 @@ func sanitizeForDB(s string) string {
 	return s
 }
 
-// dispatch durably commits the notification: escalation rules open a page,
-// everything else lands in the outbox for the drain worker to deliver with
-// retries. It performs no network I/O. Returns true only when the commitment
-// is persisted; callers use it to gate dedup recording, and the cooldown is
-// recorded here at enqueue time (the durable promise) so a rule cannot
-// re-fire while the outbox is still retrying.
-func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, msg Message) bool {
-	msg = prepareRuleMessage(rule, msg)
+// dispatchGuard decides, inside the transaction that commits an alert, whether
+// it may be sent. What it writes commits with the alert or not at all.
+type dispatchGuard func(tx *sql.Tx, current evaluatedRule) (bool, error)
 
-	channel, dbErr := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.NotificationChannel, error) {
-		return transactional.NotificationChannelRepository.FindById(tx, rule.ChannelId)
+var errHeldBack = errors.New("notification held back")
+
+// conditionUnchanged holds back what an evaluation found when the rule's
+// condition was edited since. Only for polled rules: the next poll evaluates
+// the new condition, while an upload is evaluated once.
+func conditionUnchanged(_ *sql.Tx, current evaluatedRule) (bool, error) {
+	return !current.outdated, nil
+}
+
+// claimCooldown lets one of the instances evaluating a rule send its alert, and
+// none again until the cooldown is over. token names what the alert is about
+// when the rule cools down per error, trace name or conversation, and is empty
+// when the whole rule does. An instance that loses the claim gets the time the
+// alert was sent, so it cools down with the others and not from now on.
+func claimCooldown(token string, lost func(sentAt time.Time)) dispatchGuard {
+	return func(tx *sql.Tx, current evaluatedRule) (bool, error) {
+		claimed, err := transactional.NotificationCooldownRepository.Claim(tx, current.rule.Id, token, current.rule.Cooldown(), time.Now().UTC())
+		if err != nil || claimed {
+			return claimed, err
+		}
+		running, err := transactional.NotificationCooldownRepository.Find(tx, current.rule.Id, token)
+		if running != nil {
+			lost(running.LastFiredAt)
+		}
+		return false, err
+	}
+}
+
+// dispatch durably commits the messages of one alert, all or none: escalation
+// rules open a page, everything else lands in the outbox for the drain worker
+// to deliver with retries. It performs no network I/O. It returns true only
+// when the messages are persisted; false also when the rule may not notify
+// right now or a guard said no, which is not a failure and leaves no trace.
+//
+// The rule's row is locked first. That serializes the instances alerting on one
+// rule and keeps an edit from landing between a guard's answer and the commit.
+// Whoever locks a rule's page as well must take the rule first.
+func dispatch(ctx context.Context, rule *models.NotificationRuleWithChannel, messages []Message, guards ...dispatchGuard) bool {
+	latest := *rule
+	delivery := transactionalRuleDelivery{rule: &latest}
+	_, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (struct{}, error) {
+		current, err := lockEvaluatedRule(tx, rule.Id, rule.RuleType, rule.ChannelId, rule.Config)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if current.held {
+			return struct{}{}, errHeldBack
+		}
+		// The rule and its channel may have been edited since the rules were read.
+		latest.Name, latest.Severity = current.rule.Name, current.rule.Severity
+		latest.ChannelId, latest.ChannelName, latest.ChannelType = current.channel.Id, current.channel.Name, current.channel.ChannelType
+		for _, allowed := range guards {
+			if ok, err := allowed(tx, current); err != nil {
+				return struct{}{}, err
+			} else if !ok {
+				return struct{}{}, errHeldBack
+			}
+		}
+		for _, msg := range messages {
+			if err := delivery.persist(tx, current.channel, prepareRuleMessage(&latest, msg)); err != nil {
+				return struct{}{}, err
+			}
+		}
+		return struct{}{}, nil
 	})
-	if dbErr != nil || channel == nil {
-		recordFiredNotification(rule, msg, "failed", "failed to load channel")
+	if errors.Is(err, errHeldBack) {
 		return false
 	}
-
-	// Escalation channels do not send anything themselves: they open (or
-	// dedup into) an on-call page, and the escalator + outbox do all
-	// notifying. The page open is itself the durable commitment.
-	if channel.ChannelType == "escalation" {
-		if pageOpener == nil {
-			recordFiredNotification(rule, msg, "failed", "escalation pager not initialized")
-			return false
-		}
-		opened, err := pageOpener(ctx, channel.Config, rule, msg)
-		if err != nil {
-			recordFiredNotification(rule, msg, "failed", err.Error())
-			traceway.CaptureException(fmt.Errorf("failed to open page (rule=%d): %w", rule.Id, err))
-			return false
-		}
-		cooldowns.recordFire(rule.Id)
-		status := "sent"
-		if !opened {
-			status = "deduped"
-		}
-		recordFiredNotification(rule, msg, status, "")
-		return true
-	}
-
-	_, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (int, error) {
-		if reported, err := reportedElsewhere(tx, rule, msg); reported || err != nil {
-			return 0, err
-		}
-		return enqueueRuleMessage(tx, rule, channel, msg)
-	})
 	if err != nil {
-		// No outbox row exists, so the terminal hook can never record this
+		traceway.CaptureException(fmt.Errorf("failed to schedule notification (rule=%d, channel=%s): %w", rule.Id, latest.ChannelName, err))
+		// Nothing was committed, so the terminal hook can never record this
 		// delivery; the audit row must be written here or the notification
 		// vanishes from the history entirely.
-		recordFiredNotification(rule, msg, "failed", "failed to enqueue: "+err.Error())
-		traceway.CaptureException(fmt.Errorf("failed to enqueue notification (rule=%d, channel=%s): %w", rule.Id, rule.ChannelName, err))
+		for _, msg := range messages {
+			recordFiredNotification(&latest, prepareRuleMessage(&latest, msg), "failed", err.Error())
+		}
 		return false
 	}
-
-	if !msg.Recovered {
-		cooldowns.recordFire(rule.Id)
-	}
-	outbox.Wake()
+	delivery.afterCommit()
 	return true
 }
 
-// alertKey tells the alerts of a rule about one thing from those about others. The other instances look
-// for it, Rust ones too (notifications/delivery.rs).
-func alertKey(rule *models.NotificationRuleWithChannel, msg Message) string {
-	if msg.Recovered {
-		return ""
+// dispatchPolled sends what an evaluation of a polled rule found. Every instance
+// evaluates every polled rule, so one of them has to claim the rule's cooldown.
+// A rule that alerts per series keeps that itself, and a recovery neither waits
+// for the cooldown nor starts it.
+func dispatchPolled(ctx context.Context, rule *models.NotificationRuleWithChannel, result *EvalResult) bool {
+	messages := result.Messages
+	if len(messages) == 0 {
+		messages = []Message{result.Message}
 	}
-	about := ""
-	if eventRuleTypes[rule.RuleType] || isPerSeriesRule(rule.RuleType, rule.Config) {
-		about = msg.DedupToken
+	guards := []dispatchGuard{conditionUnchanged}
+	claims := result.Fired && !isPerSeriesRule(rule.RuleType, rule.Config)
+	if claims {
+		guards = append(guards, claimCooldown("", func(sentAt time.Time) {
+			cooldowns.seed(map[int]time.Time{rule.Id: sentAt})
+		}))
 	}
-	sum := sha256.Sum256([]byte(about))
-	return fmt.Sprintf("rule:%d:%s", rule.Id, hex.EncodeToString(sum[:8]))
+	if result.guard != nil {
+		guards = append(guards, result.guard)
+	}
+	sent := dispatch(ctx, rule, messages, guards...)
+	if sent && claims {
+		cooldowns.recordFire(rule.Id)
+	}
+	return sent
 }
 
-var eventRuleTypes = map[string]bool{
-	"new_error":            true,
-	"error_regression":     true,
-	"ai_trace_cost":        true,
-	"ai_conversation_cost": true,
-	"ai_flagged_content":   true,
-	"check_down":           true,
+// dispatchEvent sends the alert of an on-ingest rule about one error, trace name
+// or conversation, at most once per cooldown over all instances.
+func dispatchEvent(ctx context.Context, rule *models.NotificationRuleWithChannel, dedupKey string, msg Message) {
+	// Recorded before the send, so one that keeps failing is retried once per
+	// cooldown and not on every upload, but only once the rule may notify: an
+	// alert a snooze held back must not silence the ones after the snooze.
+	record := func(*sql.Tx, evaluatedRule) (bool, error) {
+		dedup.record(dedupKey)
+		return true, nil
+	}
+	dispatch(ctx, rule, []Message{msg}, record, claimCooldown(dedupKey, func(sentAt time.Time) {
+		dedup.recordAt(dedupKey, sentAt)
+	}))
 }
 
-// reportedElsewhere reports whether another instance queued this alert within the rule's cooldown. The
-// instances evaluate the same data, and each knows only the cooldowns it started itself. The rule stays
-// locked until the transaction ends, so of two that ask at once the second finds what the first queued.
-func reportedElsewhere(tx *sql.Tx, rule *models.NotificationRuleWithChannel, msg Message) (bool, error) {
-	if db.Driver != lit.PostgreSQL || msg.Recovered || statefulRuleTypes[rule.RuleType] || rule.RuleType == "check_down" {
-		return false, nil
+// evaluatedRule is a rule as it is stored by the time its evaluation is done.
+type evaluatedRule struct {
+	rule    *models.NotificationRule
+	channel *models.NotificationChannel
+	// The condition was edited, which reset the rule's stored state. An
+	// evaluation of the old condition must not store any.
+	outdated bool
+	// The rule may not notify right now: it is gone, switched off or snoozed.
+	held bool
+}
+
+// lockEvaluatedRule locks a rule and compares it with what an evaluation read.
+func lockEvaluatedRule(tx *sql.Tx, ruleId int, ruleType string, channelId int, config json.RawMessage) (evaluatedRule, error) {
+	current, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, ruleId)
+	if err != nil {
+		return evaluatedRule{}, err
 	}
-	if _, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id); err != nil {
-		return false, err
+	if current == nil {
+		return evaluatedRule{outdated: true, held: true}, nil
 	}
-	minutes := rule.CooldownMinutes
-	if rule.RuleType == "new_error" {
-		minutes = max(minutes, 1)
+	channel, err := transactional.NotificationChannelRepository.FindById(tx, current.ChannelId)
+	if err != nil {
+		return evaluatedRule{}, err
 	}
-	after := time.Now().UTC().Add(-time.Duration(minutes) * time.Minute)
-	return transactional.OutboxRepository.QueuedSince(tx, alertKey(rule, msg), rule.Id, after)
+	if channel == nil {
+		return evaluatedRule{}, fmt.Errorf("channel %d not found", current.ChannelId)
+	}
+	snoozed := current.SnoozedUntil != nil && current.SnoozedUntil.After(time.Now())
+	return evaluatedRule{
+		rule:     current,
+		channel:  channel,
+		outdated: conditionEdited(ruleType, channelId, config, current),
+		held:     !current.Enabled || snoozed || !channel.Enabled,
+	}, nil
+}
+
+// conditionEdited compares the parts of a rule whose edit resets its state and
+// cooldown. A new name or severity does not make an evaluation wrong.
+func conditionEdited(ruleType string, channelId int, config json.RawMessage, current *models.NotificationRule) bool {
+	return current.RuleType != ruleType || current.ChannelId != channelId || !SameRuleConfig(current.Config, config)
+}
+
+// SameRuleConfig ignores the order of the keys and the spacing.
+func SameRuleConfig(a, b json.RawMessage) bool {
+	var left, right any
+	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
+		return false
+	}
+	return reflect.DeepEqual(left, right)
 }
 
 func prepareRuleMessage(rule *models.NotificationRuleWithChannel, msg Message) Message {
+	// Endpoints and trace names come from clients. PostgreSQL refuses a NUL or
+	// invalid UTF-8, and that would fail the other messages of the alert too.
+	msg.Subject = sanitizeForDB(msg.Subject)
+	msg.Body = sanitizeForDB(msg.Body)
+	msg.URL = sanitizeForDB(msg.URL)
 	msg.RuleType = rule.RuleType
 	msg.RuleName = rule.Name
 	// The rule's severity grades the alert, not the notice that closes it.
@@ -171,7 +250,6 @@ func enqueueRuleMessage(tx *sql.Tx, rule *models.NotificationRuleWithChannel, ch
 		// Snapshot: later channel edits do not affect queued sends.
 		AdapterConfig: json.RawMessage(channel.Config),
 		Message:       msg,
-		CancelKey:     alertKey(rule, msg),
 		RuleId:        &rule.Id,
 		ProjectId:     &rule.ProjectId,
 		ChannelName:   channel.Name,

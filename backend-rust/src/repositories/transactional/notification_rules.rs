@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     Connection, Row,
-    db::dialect::{EDIT_LOCK, EDIT_LOCK_OF_R, config_column, time_column},
+    db::dialect::{EDIT_LOCK, config_column, time_column},
     models::{
         message::Severity,
         notification_rule::{Channel, Kind, NotificationRule, Rule, RuleChannel},
@@ -141,17 +141,9 @@ pub fn delete(db: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Forgets what a rule was firing about.
-pub fn clear_state(db: &Connection, id: i64) -> Result<()> {
-    for table in ["notification_rule_firing", "notification_rule_states"] {
-        db.execute(&format!("DELETE FROM {table} WHERE rule_id=?"), [id])?;
-    }
-    Ok(())
-}
-
 const RULES: &str =
     "SELECT r.id,r.project_id,r.rule_type,r.name,r.severity,r.cooldown_minutes,r.config,
-    r.updated_at,c.channel_type,CAST(c.config AS TEXT),c.name,p.name
+    c.id,c.channel_type,CAST(c.config AS TEXT),c.name,p.name
     FROM notification_rules r
     JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
     JOIN projects p ON p.id=r.project_id";
@@ -206,8 +198,8 @@ fn read(row: &Row) -> Result<Option<Rule>> {
         severity: Severity::parse(&row.get::<_, String>(4)?),
         cooldown_minutes: row.get(5)?,
         config: row.get(6)?,
-        revision: row.get(7)?,
         channel: Channel {
+            id: row.get(7)?,
             kind: row.get(8)?,
             config: row.get(9)?,
             name: row.get(10)?,
@@ -216,28 +208,15 @@ fn read(row: &Row) -> Result<Option<Rule>> {
     }))
 }
 
-/// Whether the rule and its channel are still what they were when the rule was read, and holds them
-/// until the transaction ends.
-pub fn unchanged(tx: &Connection, rule: &Rule) -> Result<bool> {
-    let channel = tx
-        .query_row(
-            &format!(
-                "SELECT c.channel_type,CAST(c.config AS TEXT),c.name FROM notification_rules r
-                JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
-                WHERE r.id=? AND r.updated_at=? AND r.enabled=true AND c.enabled=true
-                AND (r.snoozed_until IS NULL OR r.snoozed_until<=?){EDIT_LOCK_OF_R}"
-            ),
-            params![rule.id, rule.revision, time_column(&now())],
-            |row| {
-                Ok(Channel {
-                    kind: row.get(0)?,
-                    config: row.get(1)?,
-                    name: row.get(2)?,
-                })
-            },
-        )
-        .optional()?;
-    Ok(channel.is_some_and(|channel| channel == rule.channel))
+/// The rule as it is by now, unless it may no longer notify. Until the transaction ends nobody else can
+/// change it. Whoever locks a page of the rule as well has to come here first.
+pub fn relock(tx: &Connection, id: i64) -> Result<Option<Rule>> {
+    // On its own, because a read of several tables that waited for the rule sees the others as they were.
+    let lock = format!("SELECT id FROM notification_rules WHERE id=?{EDIT_LOCK}");
+    tx.query_row(&lock, [id], |_| Ok(())).optional()?;
+    let sql = format!("{RULES} WHERE r.enabled=true AND {AWAKE} AND r.id=?2");
+    let rule = tx.query_row(&sql, params![time_column(&now()), id], read);
+    Ok(rule.optional()?.flatten())
 }
 
 /// The id of every rule and how many minutes it rests after it fired.

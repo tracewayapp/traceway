@@ -25,18 +25,19 @@ use super::delivery::{self, PageHistory};
 use crate::{
     Connection,
     app::App,
-    db::dialect::SHARED,
     error::{Result, validation},
-    json::object_or_default,
+    json::{object_or_default, same},
     models::{
         message::{Alert, Email, Message, Severity},
-        notification_rule::{Kind, Rule},
+        notification_rule::{Kind, Rule, State},
     },
     monitoring,
     oncall::{self, PageOutcome},
-    repositories::transactional::{notification_rule_states as states, notification_rules, outbox},
+    repositories::transactional::{
+        notification_cooldowns as cooldowns, notification_rule_states as states, notification_rules,
+    },
     services::origin,
-    time::{now, stamp},
+    time::{date, display_date, now, stamp},
     unwind,
 };
 
@@ -44,52 +45,80 @@ pub use ai::report as ai;
 pub use memory::Memory;
 use memory::WHOLE_RULE;
 
+/// What a rule writes down together with the alert that reports it. An alert that was not sent leaves no
+/// trace, so the next look finds the same again.
+enum Note<'a> {
+    Nothing,
+    /// It is firing from now on, or no longer.
+    Firing(Option<&'a State>, bool),
+    /// What it has reported so far.
+    Detail(Option<&'a State>, String),
+}
+
+impl Note<'_> {
+    /// Returns whether nobody else has written since the state was read.
+    fn write(&self, tx: &Connection, rule: i64) -> Result<bool> {
+        Ok(match self {
+            Self::Nothing => true,
+            Self::Firing(known, firing) => states::set_firing(tx, rule, *known, *firing, &now())?,
+            Self::Detail(known, detail) => states::set_detail(tx, rule, *known, detail, &now())?,
+        })
+    }
+}
+
+/// What became of an alert.
+enum Fate {
+    Sent,
+    /// It could not be, which is in the history.
+    Failed,
+    /// The rule may not notify now, or somebody else took care of it.
+    HeldBack,
+    /// Another server alerted about the same at this time.
+    SentElsewhere(DateTime<Utc>),
+}
+
 impl Rule {
     pub fn settings<T: DeserializeOwned + Default>(&self) -> Result<T> {
         read_settings(&self.config)
     }
 
-    /// Whether the rule reports each thing it watches on its own.
+    /// Whether the rule keeps to itself which of the things it watches it has reported.
     fn per_series(&self) -> bool {
         let grouped = || {
             let groups = self.config["groupBy"].as_array();
             groups.is_some_and(|groups| !groups.is_empty())
         };
-        self.kind.about_ai()
-            || self.kind == Kind::MetricReleaseRegression
+        self.kind == Kind::MetricReleaseRegression
             || (self.kind == Kind::MetricThreshold && grouped())
-    }
-
-    /// Which of the things the rule watches a message is about, or nothing if it reports them as one.
-    pub fn about<'a>(&self, message: &'a Message) -> &'a str {
-        if self.per_series() || self.kind.is_event() {
-            &message.dedup_token
-        } else {
-            ""
-        }
-    }
-
-    /// Whether another server has just queued this alert. They look at the same data, and each knows
-    /// only the cooldowns it started itself. The rule stays locked, so of two that ask at once the
-    /// second sees what the first queued.
-    pub fn reported(&self, tx: &Connection, message: &Message, cooldown: i64) -> Result<bool> {
-        if !SHARED {
-            return Ok(false);
-        }
-        notification_rules::lock(tx, &self.project, self.id)?;
-        let after = stamp(before(Utc::now(), cooldown));
-        Ok(outbox::queued_since(
-            tx,
-            &delivery::alert_key(self, message),
-            self.id,
-            &after,
-        )?)
     }
 
     /// Looking is the expensive part, so most rules rest during their cooldown. One that may still have
     /// to recover, or to report another series, does not.
     fn looks_while_cooling(&self) -> bool {
         self.kind.has_state() || self.per_series()
+    }
+
+    /// How many minutes the rule rests after an alert.
+    fn cooldown(&self) -> i64 {
+        match self.kind {
+            // Uploads that arrive together all find an error new.
+            Kind::NewError => self.cooldown_minutes.max(1),
+            _ => self.cooldown_minutes.max(0),
+        }
+    }
+
+    /// Whether both watch the same thing and send it to the same channel. An edit of that starts the rule
+    /// over, so what was found before it no longer counts.
+    fn same_condition(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.channel.id == other.channel.id
+            && same(&self.config, &other.config)
+    }
+
+    /// What the rule remembers. To be read before measuring: a measurement older than the alert of another
+    /// server must not undo that alert.
+    fn state(&self, app: &App) -> Result<Option<State>> {
+        Ok(states::find(&*app.read()?, self.id)?)
     }
 
     /// An alert about `token`, or about the only thing the rule watches when that is empty.
@@ -130,6 +159,7 @@ impl Rule {
     /// Hands a message to the rule's channel in the transaction that found it due: a page is opened
     /// or resolved, anything else is queued. What became of a page has to be recorded after the commit.
     pub fn dispatch(&self, tx: &Connection, message: &Message) -> Result<Option<PageHistory>> {
+        let message = &message.storable();
         if self.channel.kind != "escalation" {
             delivery::queue(tx, self, message)?;
             return Ok(None);
@@ -144,52 +174,114 @@ impl Rule {
         Ok(Some(PageHistory::new(self, message, status, error)))
     }
 
-    /// Sends a message unless the rule has just sent it.
-    fn fire(&self, app: &App, mut message: Message) -> Result<()> {
-        let rules = &app.rules;
-        let recovered = message.recovered;
-        let token = if self.per_series() {
-            message.dedup_token.clone()
-        } else {
-            WHOLE_RULE.into()
-        };
-        let cooldown = || rules.hold(self.id, &token, self.cooldown_minutes);
-        if !recovered {
-            if self.kind.about_ai() {
-                // Atomic claim prevents concurrent OTLP ingest threads from firing duplicate AI alerts.
-                if !rules.claim(self.id, &token, self.cooldown_minutes) {
-                    return Ok(());
-                }
-            } else if self.looks_while_cooling() && rules.cooling(self.id, &token) {
-                return Ok(());
-            }
-        }
+    /// Commits an alert: all of its messages or none, with the cooldown and the note that belong to it.
+    /// Every server evaluates every rule. The first to lock it here alerts, and the others find its
+    /// cooldown, named by `about`, or its note.
+    fn commit(
+        &self,
+        app: &App,
+        mut messages: Vec<Message>,
+        about: Option<&str>,
+        note: Note,
+    ) -> Result<Fate> {
         let mut db = app.db()?;
         let tx = db.transaction()?;
-        if self.kind.has_state() {
-            if !states::set_firing(&tx, self.id, !recovered, &now())? {
-                return Ok(());
+        let Some(rule) = notification_rules::relock(&tx, self.id)? else {
+            return Ok(Fate::HeldBack);
+        };
+        // The next look sees the new condition, while an upload is evaluated once.
+        if !self.kind.is_event() && !self.same_condition(&rule) {
+            return Ok(Fate::HeldBack);
+        }
+        if let Some(about) = about {
+            let (key, at) = (oncall::page_key(rule.id, about), Utc::now());
+            let over = stamp(before(at, rule.cooldown()));
+            if !cooldowns::claim(&tx, rule.id, &key, &over, &stamp(at))? {
+                return Ok(match cooldowns::started(&tx, rule.id, &key)? {
+                    Some(at) => Fate::SentElsewhere(date(&display_date(at))?),
+                    None => Fate::HeldBack,
+                });
             }
-        } else if !recovered && self.reported(&tx, &message, self.cooldown_minutes)? {
-            return Ok(());
         }
-        if recovered {
-            message.severity = Severity::Info;
+        if !note.write(&tx, rule.id)? {
+            return Ok(Fate::HeldBack);
         }
-        let history = self.dispatch(&tx, &message)?;
-        let failed = history.as_ref().is_some_and(PageHistory::failed);
-        if failed {
+        let mut history = vec![];
+        for message in &mut messages {
+            message.rule_name.clone_from(&rule.name);
+            message.severity = if message.recovered {
+                Severity::Info
+            } else {
+                rule.severity.or(message.severity)
+            };
+            history.extend(rule.dispatch(&tx, message)?);
+        }
+        if let Some(error) = history.iter().find_map(PageHistory::failure) {
             drop(tx);
-        } else {
-            tx.commit()?;
+            drop(db);
+            // None of the others is sent either.
+            for message in &messages {
+                PageHistory::new(&rule, message, "failed", error.into()).record(app)?;
+            }
+            return Ok(Fate::Failed);
         }
+        tx.commit()?;
         drop(db);
         super::wake();
-        if let Some(history) = history {
-            history.record(app)?;
+        for page in history {
+            if let Err(error) = page.record(app) {
+                monitoring::capture_error("failed to record fired notification", &error);
+            }
         }
-        if !recovered && !failed && !self.kind.about_ai() {
-            cooldown();
+        Ok(Fate::Sent)
+    }
+
+    /// Sends what a look at the rule found.
+    fn fire(&self, app: &App, message: Message) -> Result<()> {
+        self.report(app, vec![message], Note::Nothing)
+    }
+
+    fn report(&self, app: &App, messages: Vec<Message>, note: Note) -> Result<()> {
+        let recovered = messages.iter().any(|message| message.recovered);
+        let rests = !recovered && !self.per_series();
+        match self.commit(app, messages, rests.then_some(""), note)? {
+            Fate::Sent if rests => app.rules.hold(self.id, WHOLE_RULE, self.cooldown()),
+            Fate::SentElsewhere(at) => {
+                app.rules
+                    .hold_since(self.id, WHOLE_RULE, at, self.cooldown())
+            }
+            Fate::Sent | Fate::Failed | Fate::HeldBack => {}
+        }
+        Ok(())
+    }
+
+    /// Sends the alert of a rule that waits for uploads, once per cooldown for everything it is `about`: an
+    /// error, or the name of a trace or conversation.
+    pub fn alert_about(&self, app: &App, about: &str, message: Message) -> Result<()> {
+        // Claimed here first, so that of the uploads that arrive together one asks the database.
+        if !app.rules.claim(self.id, about, self.cooldown()) {
+            return Ok(());
+        }
+        // Go names it like this (notifications/cooldown.go).
+        let shared = format!("{}:{about}", self.id);
+        let fate = self.commit(app, vec![message], Some(&shared), Note::Nothing);
+        match fate.inspect_err(|_| app.rules.release(self.id, about))? {
+            // One that cannot be sent is tried once per cooldown, not with every upload.
+            Fate::Sent | Fate::Failed => {}
+            // What a snooze held back must not silence what comes after the snooze.
+            Fate::HeldBack => app.rules.release(self.id, about),
+            Fate::SentElsewhere(at) => app.rules.hold_since(self.id, about, at, self.cooldown()),
+        }
+        Ok(())
+    }
+
+    /// Writes down what a look without an alert found, unless the rule was edited meanwhile.
+    fn note(&self, app: &App, note: Note) -> Result<()> {
+        let mut db = app.db()?;
+        let tx = db.transaction()?;
+        let rule = notification_rules::relock(&tx, self.id)?;
+        if rule.is_some_and(|rule| self.same_condition(&rule)) && note.write(&tx, self.id)? {
+            tx.commit()?;
         }
         Ok(())
     }

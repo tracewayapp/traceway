@@ -31,7 +31,7 @@ use crate::{
     notifications::rules::edit,
     repositories::{
         telemetry::slo_buckets,
-        transactional::{slos, synthetic_checks},
+        transactional::{notification_rules, slos, synthetic_checks},
     },
     slo::{self, Definition, Window},
     time::now,
@@ -221,6 +221,7 @@ fn delete(
     find(&tx, &project.id, id)?;
     let rules = edit::watching(&tx, &project.id, id)?;
     for rule in &rules {
+        notification_rules::lock(&tx, &project.id, rule.id)?;
         edit::remove(&tx, rule)?;
     }
     slos::delete(&tx, &project.id, id)?;

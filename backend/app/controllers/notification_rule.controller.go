@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -249,7 +248,7 @@ func (ctrl *notificationRuleController) Update(ctx *gin.Context) {
 		cooldown = 15
 	}
 
-	conditionChanged := existing.RuleType != req.RuleType || existing.ChannelId != req.ChannelId || !sameRuleConfig(existing.Config, req.Config)
+	conditionChanged := existing.RuleType != req.RuleType || existing.ChannelId != req.ChannelId || !notifications.SameRuleConfig(existing.Config, req.Config)
 	if conditionChanged {
 		if err := resolveRulePages(tx, existing); err != nil {
 			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to resolve the pages of the edited rule: %w", err))
@@ -273,6 +272,10 @@ func (ctrl *notificationRuleController) Update(ctx *gin.Context) {
 		notifications.ClearRuleState(id)
 		if err := transactional.NotificationRuleStateRepository.Delete(tx, id); err != nil {
 			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to reset notification rule state: %w", err))
+			return
+		}
+		if err := transactional.NotificationCooldownRepository.DeleteByRule(tx, id); err != nil {
+			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to reset notification rule cooldown: %w", err))
 			return
 		}
 	}
@@ -554,14 +557,6 @@ func resolveRulePages(tx *sql.Tx, rule *models.NotificationRule) error {
 		}
 	}
 	return transactional.NotificationRuleFiringRepository.DeleteByRule(tx, rule.Id)
-}
-
-func sameRuleConfig(a, b json.RawMessage) bool {
-	var left, right any
-	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
-		return false
-	}
-	return reflect.DeepEqual(left, right)
 }
 
 func validateRuleSLO(tx *sql.Tx, projectId uuid.UUID, sloId int) (string, error) {

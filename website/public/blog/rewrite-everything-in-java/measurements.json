@@ -1,0 +1,225 @@
+{
+  "pilot": {
+    "date": "2026-12-26",
+    "java": "d9284cc14",
+    "storage": "DuckDB",
+    "workload": "Project list",
+    "intervalSeconds": 5,
+    "requestsPerSecond": [818.07694, 1679.24055, 1969.22732, 2156.49183, 2223.51218, 2382.166, 2716.84202, 3023.01254, 3566.0393, 4239.73093, 5368.03316, 6517.25753, 6787.75886, 7926.744, 10569.42971, 11102.32749]
+  },
+  "date": "2026-12-27",
+  "commits": {
+    "go": "7d580807d",
+    "rust": "fc85715e9",
+    "java": "c106cf6e1"
+  },
+  "serverCPUs": 1,
+  "rounds": 3,
+  "secondsPerWorkload": 10,
+  "notes": [
+    "Each rate is the median successful requests/s for that workload, in the order below. The first four workloads are reads, the last four are uploads.",
+    "Each score is the geometric mean of the per-workload rate ratios to Go in the same run.",
+    "Peak memory is the median of the server container peaks over three rounds, excluding page cache and external databases.",
+    "Refusals count HTTP 503s over all three rounds. The separate 60 requests/s test does not contribute to throughput scores.",
+    "DuckDB stores telemetry. Projects are in SQLite in both embedded setups. PostgreSQL and ClickHouse share two additional CPUs.",
+    "The PostgreSQL and ClickHouse results are from the repeat on a fresh machine, selected before that repeat started."
+  ],
+  "workloads": [
+    "Project list",
+    "Latest 50 logs",
+    "Endpoint percentiles",
+    "Metric chart",
+    "Upload 100 logs",
+    "Upload 100 spans",
+    "Upload 100 metrics",
+    "Upload 4,096 logs"
+  ],
+  "runs": [
+    {
+      "storage": "DuckDB",
+      "limitGiB": 2,
+      "run": "duckdb-1cpu-2gb",
+      "go": {
+        "peakMiB": 924,
+        "requestsPerSecond": [4830.85034, 40.21847, 137.40625, 518.95176, 301.34195, 103.08823, 640.17813, 11.1956],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "rust": {
+        "peakMiB": 816,
+        "requestsPerSecond": [14116.128, 92.10451, 92.08012, 366.6323, 250.20361, 121.11386, 520.20601, 16.40621],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "java": {
+        "maxHeapMiB": 512,
+        "peakMiB": 1167,
+        "requestsPerSecond": [9706.61378, 82.84083, 98.62424, 397.13979, 284.22311, 140.50444, 552.96394, 14.13273],
+        "refused": 0,
+        "refusedAt60PerSecond": 6
+      },
+      "largerHeap": {
+        "maxHeapMiB": 1024,
+        "peakMiB": 1418,
+        "requestsPerSecond": [9777.55871, 84.22097, 94.99215, 394.6222, 318.63261, 116.66353, 568.48652, 12.70468],
+        "refused": 0,
+        "refusedAt60PerSecond": 22
+      }
+    },
+    {
+      "storage": "DuckDB",
+      "limitGiB": 4,
+      "run": "duckdb-1cpu-4gb",
+      "go": {
+        "peakMiB": 924,
+        "requestsPerSecond": [4961.28923, 39.22899, 141.45816, 522.79984, 278.79335, 111.16969, 643.68681, 9.65836],
+        "refused": 0,
+        "refusedAt60PerSecond": 79
+      },
+      "rust": {
+        "peakMiB": 800,
+        "requestsPerSecond": [13972.41942, 91.50413, 90.97791, 359.47305, 254.89072, 121.81587, 529.24607, 17.89733],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "java": {
+        "maxHeapMiB": 512,
+        "peakMiB": 1223,
+        "requestsPerSecond": [9236.80117, 84.60788, 94.4148, 392.43828, 322.29793, 139.96766, 411.24291, 13.41636],
+        "refused": 0,
+        "refusedAt60PerSecond": 57
+      },
+      "largerHeap": {
+        "maxHeapMiB": 2048,
+        "peakMiB": 1652,
+        "requestsPerSecond": [9663.21903, 81.41535, 94.64221, 370.08242, 286.88958, 133.59047, 549.74391, 11.12088],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      }
+    },
+    {
+      "storage": "PostgreSQL + ClickHouse",
+      "limitGiB": 2,
+      "run": "pgch-1cpu-2gb",
+      "go": {
+        "peakMiB": 151,
+        "requestsPerSecond": [3814.8833, 32.41404, 37.89776, 391.8136, 178.65362, 128.32971, 87.64578, 29.74944],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "rust": {
+        "peakMiB": 173,
+        "requestsPerSecond": [9095.52383, 35.99861, 65.5583, 343.39703, 189.30507, 117.67019, 92.28888, 35.13478],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "java": {
+        "maxHeapMiB": 512,
+        "peakMiB": 676,
+        "requestsPerSecond": [8923.98212, 32.39695, 62.00667, 335.70416, 182.69321, 116.97964, 86.46035, 29.8615],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "largerHeap": {
+        "maxHeapMiB": 1024,
+        "peakMiB": 882,
+        "requestsPerSecond": [9075.94315, 33.25984, 64.0939, 340.92691, 176.21837, 115.62645, 87.36526, 30.97558],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      }
+    },
+    {
+      "storage": "PostgreSQL + ClickHouse",
+      "limitGiB": 4,
+      "run": "pgch-1cpu-4gb",
+      "go": {
+        "peakMiB": 153,
+        "requestsPerSecond": [3844.51348, 33.0229, 39.12198, 373.25315, 181.86196, 129.39462, 88.56918, 30.07904],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "rust": {
+        "peakMiB": 173,
+        "requestsPerSecond": [9060.05096, 34.82222, 66.24236, 346.03387, 192.89863, 119.07216, 91.79533, 36.14839],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "java": {
+        "maxHeapMiB": 512,
+        "peakMiB": 667,
+        "requestsPerSecond": [9011.04035, 31.28029, 64.54473, 351.67553, 177.36957, 117.38283, 86.78677, 29.59934],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "largerHeap": {
+        "maxHeapMiB": 2048,
+        "peakMiB": 1389,
+        "requestsPerSecond": [9111.60565, 32.73151, 62.21525, 338.02203, 180.35888, 114.30116, 87.22715, 32.95212],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      }
+    },
+    {
+      "storage": "SQLite",
+      "limitGiB": 2,
+      "run": "sqlite-1cpu-2gb",
+      "go": {
+        "peakMiB": 327,
+        "requestsPerSecond": [5480.04272, 70.83773, 2.51003, 163.26176, 58.048, 45.98761, 256.11731, 1.49868],
+        "refused": 5,
+        "refusedAt60PerSecond": 0
+      },
+      "rust": {
+        "peakMiB": 173,
+        "requestsPerSecond": [13904.42537, 137.37596, 4.85747, 629.68918, 99.48295, 75.20063, 346.62307, 3.13998],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "java": {
+        "maxHeapMiB": 512,
+        "peakMiB": 722,
+        "requestsPerSecond": [10810.17247, 110.26428, 4.53739, 310.53835, 95.88332, 67.72887, 312.30899, 3.00842],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "largerHeap": {
+        "maxHeapMiB": 1024,
+        "peakMiB": 818,
+        "requestsPerSecond": [10314.6811, 112.22318, 4.86304, 301.24993, 94.12302, 68.36665, 337.70874, 3.09008],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      }
+    },
+    {
+      "storage": "SQLite",
+      "limitGiB": 4,
+      "run": "sqlite-1cpu-4gb",
+      "go": {
+        "peakMiB": 324,
+        "requestsPerSecond": [5462.29208, 77.03539, 3.44659, 168.42845, 56.3772, 47.35657, 236.24057, 1.67934],
+        "refused": 2,
+        "refusedAt60PerSecond": 0
+      },
+      "rust": {
+        "peakMiB": 188,
+        "requestsPerSecond": [14202.33015, 135.75752, 5.02924, 636.60535, 99.70144, 75.89052, 345.20027, 3.1797],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "java": {
+        "maxHeapMiB": 512,
+        "peakMiB": 698,
+        "requestsPerSecond": [10758.25449, 111.52082, 4.79787, 310.19377, 95.05498, 68.66947, 331.56635, 2.93816],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      },
+      "largerHeap": {
+        "maxHeapMiB": 2048,
+        "peakMiB": 1071,
+        "requestsPerSecond": [10480.8495, 113.40945, 4.50593, 303.64386, 94.80835, 65.58774, 330.30414, 3.0115],
+        "refused": 0,
+        "refusedAt60PerSecond": 0
+      }
+    }
+  ]
+}

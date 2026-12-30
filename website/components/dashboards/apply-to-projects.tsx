@@ -31,7 +31,7 @@ export function ApplyToProjects() {
             src="/images/dashboards/dashboards-apply.webp"
             alt="The Apply to Projects dialog for Go Application: a Shared across projects warning and a checkbox for Shoply API, jQuery Frontend, Shoply Storefront, Traceway Monitoring, Flutter App, iOS App and Android App"
             width={1600}
-            height={1000}
+            height={1049}
             className="block h-auto w-full rounded-xl"
           />
         </div>

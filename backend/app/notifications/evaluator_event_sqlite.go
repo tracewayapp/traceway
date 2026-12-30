@@ -59,10 +59,7 @@ func evaluateNewError(ctx context.Context, rule *models.NotificationRuleWithChan
 
 		projectName := getProjectName(ctx, rule.ProjectId)
 		msg := buildNewErrorMessage(details, projectName)
-		// Record before dispatch: a persistently failing dispatch retries once
-		// per cooldown window, never on every ingest event.
-		dedup.record(dedupKey)
-		dispatch(ctx, rule, msg)
+		dispatchEvent(ctx, rule, dedupKey, msg)
 	}
 }
 
@@ -131,10 +128,7 @@ func evaluateErrorRegression(ctx context.Context, rule *models.NotificationRuleW
 		details := exceptionDetails(ctx, event, hash)
 		projectName := getProjectName(ctx, rule.ProjectId)
 		msg := buildErrorRegressionMessage(details, projectName)
-		// Record before dispatch: a persistently failing dispatch retries once
-		// per cooldown window, never on every ingest event.
-		dedup.record(dedupKey)
-		dispatch(ctx, rule, msg)
+		dispatchEvent(ctx, rule, dedupKey, msg)
 	}
 }
 

@@ -81,8 +81,8 @@ export default function ObservabilityPage() {
           <Shot
             src="/images/observability-span-waterfall.png"
             alt="A trace of orders.send_confirmation_email across shop-backend and shop-worker: GET /api/products/:id takes 1.33 s, load_reviews 856 ms, recommendations.fetch 472 ms with its details open, and smtp.send fails after 390 ms"
-            width={2940}
-            height={1660}
+            width={2880}
+            height={1888}
           />
           <MoreLink href="/product/traces">Search spans and follow traces</MoreLink>
         </section>

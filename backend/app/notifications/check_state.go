@@ -35,10 +35,10 @@ type failedRuleDelivery struct {
 // that way, so a recovery whose page cannot be resolved fails the run too,
 // on SQLite as well.
 //
-// There is no cooldown: transitions are already one per outage edge, and an
-// in-memory cooldown would hold back a new outage whose recovery another
-// replica handled. A snooze mutes notices, but never the resolve of a page an
-// outage opened, which would otherwise stay open.
+// There is no cooldown: transitions are already one per outage edge, and a
+// cooldown would hold back a new outage that soon follows the last one. A
+// snooze mutes notices, but never the resolve of a page an outage opened, which
+// would otherwise stay open.
 func PersistCheckStateChange(tx *sql.Tx, transition synthetics.StateTransition) (func(), error) {
 	rules, err := transactional.NotificationRuleRepository.FindEnabledEventRules(tx, transition.Check.ProjectId)
 	if err != nil {

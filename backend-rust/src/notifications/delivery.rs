@@ -6,7 +6,6 @@ use std::sync::atomic::Ordering;
 use axum::Json;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{
     OUTBOX,
@@ -35,7 +34,7 @@ const LOST: TimeDelta = TimeDelta::minutes(5);
 /// What a notification is for.
 #[derive(Clone, Copy)]
 pub enum Purpose<'a> {
-    Rule(&'a Rule, &'a Message),
+    Rule(&'a Rule),
     /// `notification` is the entry in the page's delivery log.
     Page {
         page: i64,
@@ -57,20 +56,11 @@ impl Purpose<'_> {
 
     fn cancel_key(self) -> String {
         match self {
-            Self::Rule(rule, message) => alert_key(rule, message),
+            Self::Rule(..) => String::new(),
             Self::Page { page, .. } => page_cancel_key(page),
             Self::Verification { method } => format!("verify:{method}"),
         }
     }
-}
-
-/// Tells the alerts about one thing from those about others. The other servers look for it, Go ones too.
-pub fn alert_key(rule: &Rule, message: &Message) -> String {
-    if message.recovered {
-        return String::new();
-    }
-    let about = Sha256::digest(rule.about(message));
-    format!("rule:{}:{}", rule.id, hex::encode(&about[..8]))
 }
 
 fn page_cancel_key(page: i64) -> String {
@@ -86,7 +76,7 @@ pub fn enqueue(
     due: DateTime<Utc>,
 ) -> Result<i64> {
     let rule = match purpose {
-        Purpose::Rule(rule, _) => Some(rule),
+        Purpose::Rule(rule) => Some(rule),
         _ => None,
     };
     let notification = match purpose {
@@ -125,13 +115,7 @@ pub fn cancel_page(tx: &Connection, page: i64) -> Result<()> {
 /// Queues what a rule has to say, in the transaction that found it due.
 pub fn queue(tx: &Connection, rule: &Rule, message: &Message) -> Result<()> {
     let adapter = (rule.channel.kind.as_str(), rule.channel.config.as_str());
-    let id = enqueue(
-        tx,
-        Purpose::Rule(rule, message),
-        adapter,
-        message,
-        Utc::now(),
-    )?;
+    let id = enqueue(tx, Purpose::Rule(rule), adapter, message, Utc::now())?;
     let delivery = format!("delivery-{id}");
     ext::alert_fired(tx, &rule.project, rule.id, &delivery, message)
 }
@@ -202,9 +186,9 @@ impl PageHistory {
         }
     }
 
-    /// Whether the page could not be opened.
-    pub fn failed(&self) -> bool {
-        self.status == "failed"
+    /// Why the page could not be opened.
+    pub fn failure(&self) -> Option<&str> {
+        (self.status == "failed").then_some(self.error.as_str())
     }
 
     pub fn record(&self, app: &App) -> Result<()> {

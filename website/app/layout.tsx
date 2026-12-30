@@ -79,10 +79,11 @@ export default function RootLayout({
       className={`${inter.variable} ${jetbrainsMono.variable} ${ibmPlexMono.variable}`}
       suppressHydrationWarning
     >
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: HOLIDAY_SEASON_SCRIPT }} />
-      </head>
       <body className="antialiased">
+        {/* Isolate the pre-paint script so React can't match it to scripts injected into head or body. */}
+        <div hidden>
+          <script dangerouslySetInnerHTML={{ __html: HOLIDAY_SEASON_SCRIPT }} />
+        </div>
         <SiteHeader />
         {children}
         <SiteFooter />

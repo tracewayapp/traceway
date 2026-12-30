@@ -3,6 +3,8 @@
 //! The outbox keeps messages as JSON, and a server of an earlier version may send one that this one
 //! queued. So the names of the fields are a stored format: add to them, never change them.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use crate::json;
@@ -162,6 +164,21 @@ pub struct Test {
 }
 
 impl Message {
+    /// Without what PostgreSQL refuses. The names of endpoints and traces come from clients.
+    pub fn storable(&self) -> Cow<'_, Self> {
+        let texts = [&self.subject, &self.body, &self.url];
+        if !texts.iter().any(|text| text.contains('\0')) {
+            return Cow::Borrowed(self);
+        }
+        let clean = |text: &str| text.replace('\0', "");
+        Cow::Owned(Self {
+            subject: clean(&self.subject),
+            body: clean(&self.body),
+            url: clean(&self.url),
+            ..self.clone()
+        })
+    }
+
     /// What the test buttons send. `target` is what is being tested.
     pub fn test(target: &str, body: &str) -> Self {
         Self {

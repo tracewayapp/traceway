@@ -1,29 +1,32 @@
 //! Rules about the impact score of endpoints: one alerts when an endpoint reaches its level.
 
 use std::{
-    collections::{BTreeSet, HashMap, hash_map::Entry},
+    collections::{BTreeSet, HashMap},
     sync::Mutex,
-    time::{Duration, Instant},
 };
 
 use chrono::{DateTime, TimeDelta, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use super::endpoints_page;
+use super::{Note, endpoints_page};
 use crate::{
     app::App,
-    error::Result,
+    error::{Result, internal},
+    json::or_default,
     models::{
         message::{Alert, Severity},
         notification_rule::Rule,
     },
     repositories::telemetry::run_groups,
+    time::{date, display_date},
     unwind::Lock,
 };
 
 /// The three levels of a project are looked at together and share one read.
-const FRESH: Duration = Duration::from_secs(30);
-const FORGOTTEN: Duration = Duration::from_secs(300);
+const FRESH: TimeDelta = TimeDelta::seconds(30);
+const FORGOTTEN: TimeDelta = TimeDelta::minutes(5);
+/// How far the clocks of two servers may be apart.
+const CLOCKS: TimeDelta = TimeDelta::seconds(10);
 
 #[derive(Clone, Copy)]
 pub enum Level {
@@ -66,31 +69,29 @@ struct Impact {
 }
 
 /// When the impacts were read, and what they were.
-type Reading = (Instant, Vec<Impact>);
+type Reading = (DateTime<Utc>, Vec<Impact>);
 
 #[derive(Default)]
 pub struct Memory {
-    /// The endpoints that had a rule's level when it last looked.
-    known: Mutex<HashMap<i64, BTreeSet<String>>>,
     /// By project and least number of requests.
     read: Mutex<HashMap<(String, usize), Reading>>,
 }
 
 impl Memory {
-    pub fn forget(&self, rule: i64) {
-        self.known.guard().remove(&rule);
-    }
-
+    /// What the project's endpoints cost, read after `after`. Next to an older reading, what another
+    /// server has reported since would look like it had recovered, and be reported again.
     fn impacts(
         &self,
         app: &App,
         project: &str,
         requests: usize,
         now: DateTime<Utc>,
+        after: DateTime<Utc>,
     ) -> Result<Vec<Impact>> {
         let key = (project.to_owned(), requests);
         if let Some((at, impacts)) = self.read.guard().get(&key)
-            && at.elapsed() < FRESH
+            && now - at < FRESH
+            && *at > after
         {
             return Ok(impacts.clone());
         }
@@ -107,8 +108,8 @@ impl Memory {
                 })
                 .collect();
         let mut read = self.read.guard();
-        read.retain(|_, (at, _)| at.elapsed() < FORGOTTEN);
-        read.insert(key, (Instant::now(), impacts.clone()));
+        read.retain(|_, (at, _)| now - *at < FORGOTTEN);
+        read.insert(key, (now, impacts.clone()));
         Ok(impacts)
     }
 }
@@ -119,40 +120,56 @@ struct Settings {
     min_requests: i64,
 }
 
+/// The endpoints at a rule's level when it last looked. Go keeps them in the same form.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Reached {
+    #[serde(deserialize_with = "or_default")]
+    endpoints: BTreeSet<String>,
+}
+
 pub fn evaluate(app: &App, rule: &Rule, level: Level) -> Result<()> {
     let settings: Settings = rule.settings()?;
     let requests = usize::try_from(settings.min_requests).unwrap_or_default();
     let requests = if requests == 0 { 50 } else { requests };
-    let now = Utc::now();
-    let memory = &app.rules.impact;
-    let mut reached = memory.impacts(app, &rule.project, requests, now)?;
-    reached.retain(|impact| impact.score >= level.least());
-    let endpoints: BTreeSet<_> = reached
-        .iter()
-        .map(|impact| impact.endpoint.clone())
-        .collect();
-    let known = match memory.known.guard().entry(rule.id) {
-        // The first look only learns which endpoints are there already.
-        Entry::Vacant(rule) => {
-            rule.insert(endpoints);
-            return Ok(());
-        }
-        Entry::Occupied(rule) => {
-            let known = rule.into_mut();
-            known.retain(|endpoint| endpoints.contains(endpoint));
-            known.clone()
-        }
+    let state = rule.state(app)?;
+    let after = match &state {
+        Some(state) => date(&display_date(state.revision.clone()))? + CLOCKS,
+        None => DateTime::UNIX_EPOCH,
     };
+    let now = Utc::now();
+    let mut reached = app
+        .rules
+        .impact
+        .impacts(app, &rule.project, requests, now, after)?;
+    reached.retain(|impact| impact.score >= level.least());
+    let endpoints = reached.iter().map(|impact| impact.endpoint.clone());
+    let current = Reached {
+        endpoints: endpoints.collect(),
+    };
+    let detail = serde_json::to_string(&current).map_err(internal)?;
+    let known: Option<Reached> = state
+        .as_ref()
+        .and_then(|state| serde_json::from_str(&state.detail).ok());
+    // The first look only learns which endpoints are there already.
+    reached.retain(|impact| {
+        let known = known.as_ref();
+        known.is_some_and(|known| !known.endpoints.contains(&impact.endpoint))
+    });
+    if reached.is_empty() {
+        if known.is_none_or(|known| known.endpoints != current.endpoints) {
+            rule.note(app, Note::Detail(state.as_ref(), detail))?;
+        }
+        return Ok(());
+    }
+    reached.sort_by(|a, b| a.endpoint.cmp(&b.endpoint));
     let name = level.name();
-    for impact in reached {
+    let messages = reached.into_iter().map(|impact| {
         let Impact {
             endpoint,
             score,
             reason,
         } = impact;
-        if known.contains(&endpoint) {
-            continue;
-        }
         let became = match level {
             Level::Critical => name.to_owned(),
             Level::High | Level::Medium => format!("{name} impact"),
@@ -169,14 +186,11 @@ pub fn evaluate(app: &App, rule: &Rule, level: Level) -> Result<()> {
         };
         let subject = format!("Endpoint {endpoint} impact became {name}");
         let page = endpoints_page(now, 15);
-        rule.fire(
-            app,
-            rule.alert(level.severity(), subject, &page, &endpoint, alert),
-        )?;
-        // Only now, so that an alert that could not be queued is tried again.
-        if let Some(known) = memory.known.guard().get_mut(&rule.id) {
-            known.insert(endpoint);
-        }
-    }
-    Ok(())
+        rule.alert(level.severity(), subject, &page, &endpoint, alert)
+    });
+    rule.report(
+        app,
+        messages.collect(),
+        Note::Detail(state.as_ref(), detail),
+    )
 }

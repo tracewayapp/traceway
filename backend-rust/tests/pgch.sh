@@ -39,8 +39,10 @@ for test in outage.Outage.test_{a_moment_without_clickhouse_loses_no_insert,a_sl
     case_test "$test"
 done
 if [[ -n ${PEER:-} ]]; then
-    PEER="$(realpath "$PEER")" case_test replicas.Replicas.test_two_first_starts
-    for test in finish_elsewhere setup_and_invitations finish_after_a_switch; do
+    for test in two_first_starts an_error_two_servers_receive_alerts_once two_servers_report_an_impact_once two_servers_report_an_objective_once an_edit_starts_the_cooldown_over a_monitor_is_deleted_while_it_is_scheduled; do
+        PEER="$(realpath "$PEER")" case_test "replicas.Replicas.test_$test"
+    done
+    for test in finish_elsewhere setup_and_invitations finish_after_a_switch an_address_the_provider_does_not_confirm; do
         PEER="$(realpath "$PEER")" case_test "sso.Mixed.test_$test"
     done
     SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases

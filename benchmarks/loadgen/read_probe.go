@@ -340,8 +340,13 @@ func probeReadEndpoint(ctx context.Context, client *http.Client, cfg config, ep 
 
 	probeCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.readThresholdMs+1000)*time.Millisecond)
 	defer cancel()
+	return readEndpoint(probeCtx, client, cfg, ep, fromDate, toDate)
+}
 
-	req, err := ep.Build(cfg, fromDate, toDate, probeCtx)
+// readEndpoint issues one dashboard read over the given range and returns its
+// wall-clock latency in ms.
+func readEndpoint(ctx context.Context, client *http.Client, cfg config, ep readProbeEndpoint, fromDate, toDate string) (float64, error) {
+	req, err := ep.Build(cfg, fromDate, toDate, ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -354,11 +359,11 @@ func probeReadEndpoint(ctx context.Context, client *http.Client, cfg config, ep 
 		return elapsed, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, err = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode >= 400 {
 		return elapsed, fmt.Errorf("status %d", resp.StatusCode)
 	}
-	return elapsed, nil
+	return elapsed, err
 }
 
 // buildPostJSON returns a request-builder that POSTs a JSON body. The body

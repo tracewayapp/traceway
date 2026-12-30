@@ -9,7 +9,7 @@ use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Window, critical_if,
+    Note, Window, critical_if,
     metric::{LAG, has_tags, is_percentile, labels, quantile},
 };
 use crate::{
@@ -18,18 +18,14 @@ use crate::{
     json,
     models::{
         histogram::{Dims, Histogram},
-        message::{Alert, window},
-        notification_rule::Rule,
+        message::{Alert, Message, window},
+        notification_rule::{Rule, State},
     },
-    repositories::{
-        telemetry::{
-            metric_histograms,
-            metric_samples::{MAX_SERIES, SEPARATOR},
-        },
-        transactional::notification_rule_states,
+    repositories::telemetry::{
+        metric_histograms,
+        metric_samples::{MAX_SERIES, SEPARATOR},
     },
     sdk,
-    time::now,
 };
 
 const VERSION: &str = "service.version";
@@ -250,6 +246,7 @@ pub fn evaluate(app: &App, rule: &Rule) -> Result<()> {
     let settings: Settings = rule.settings()?;
     let window = Window::last(settings.lookback_minutes, 180);
     let comparison = settings.comparison();
+    let state = rule.state(app)?;
     let releases = releases(app, rule, &settings, &window)?;
     let enough = |release: &&Release| comparison.enough(&release.total());
     let newest = releases.iter().max_by(|a, b| a.by_age(b));
@@ -278,9 +275,12 @@ pub fn evaluate(app: &App, rule: &Rule) -> Result<()> {
             found.extend(regression.map(|regression| (segment.clone(), regression)));
         }
     }
-    let mut found = unreported(app, rule.id, &new.version, found)?;
+    let Some(detail) = leave_out_reported(state.as_ref(), &new.version, &mut found)? else {
+        return Ok(());
+    };
     found.sort_by(|a, b| b.1.percent().total_cmp(&a.1.percent()));
-    for (segment, regression) in found.into_iter().take(MAX_ALERTS) {
+    let messages = found.into_iter().take(MAX_ALERTS);
+    let messages = messages.map(|(segment, regression)| {
         let segment = if settings.group_by.is_empty() {
             String::new()
         } else {
@@ -288,16 +288,15 @@ pub fn evaluate(app: &App, rule: &Rule) -> Result<()> {
             labels(keys.zip(segment.split(SEPARATOR).map(str::to_owned)))
         };
         let pair = (new.version.as_str(), old.version.as_str());
-        report(
-            app, rule, &settings, &window, pair, &segment, regression, weighted,
-        )?;
-    }
-    Ok(())
+        message(
+            rule, &settings, &window, pair, &segment, regression, weighted,
+        )
+    });
+    let note = Note::Detail(state.as_ref(), detail);
+    rule.report(app, messages.collect(), note)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn report(
-    app: &App,
+fn message(
     rule: &Rule,
     settings: &Settings,
     period: &Window,
@@ -305,7 +304,7 @@ fn report(
     segment: &str,
     regression: Regression,
     weighted: bool,
-) -> Result<()> {
+) -> Message {
     let Comparison {
         aggregation,
         allowed,
@@ -339,7 +338,7 @@ fn report(
     let token = format!("{name}:release:{new}:{segment}");
     let severity = critical_if(change > 2. * allowed);
     let page = "/dashboards?preset=24h";
-    rule.fire(app, rule.alert(severity, subject, page, &token, alert))
+    rule.alert(severity, subject, page, &token, alert)
 }
 
 /// Which segments of a release a rule has reported.
@@ -347,25 +346,21 @@ fn report(
 #[serde(default)]
 struct Reported {
     release: String,
+    #[serde(deserialize_with = "json::or_default")]
     segments: BTreeSet<String>,
 }
 
-/// Leaves out what was reported before and records the rest as reported. The next look compares the
-/// same two releases, so this record is what makes a rule notify once per release and segment, also
-/// after a restart, and of several servers only the one whose write applies.
-fn unreported(
-    app: &App,
-    rule: i64,
+/// Leaves out what was reported before. Returns what the rule remembers once the rest is reported too, or
+/// `None` when there is nothing left. The next look compares the same two releases, so this record is what
+/// makes a rule notify once per release and segment.
+fn leave_out_reported(
+    state: Option<&State>,
     release: &str,
-    mut found: Vec<(String, Regression)>,
-) -> Result<Vec<(String, Regression)>> {
-    if found.is_empty() {
-        return Ok(found);
-    }
-    let mut db = app.db()?;
-    let tx = db.transaction()?;
-    let before = notification_rule_states::detail(&tx, rule)?.unwrap_or_default();
-    let mut reported: Reported = serde_json::from_str(&before).unwrap_or_default();
+    found: &mut Vec<(String, Regression)>,
+) -> Result<Option<String>> {
+    let mut reported: Reported = state
+        .and_then(|state| serde_json::from_str(&state.detail).ok())
+        .unwrap_or_default();
     if reported.release != release {
         reported = Reported {
             release: release.into(),
@@ -374,22 +369,12 @@ fn unreported(
     }
     found.retain(|(segment, _)| !reported.segments.contains(segment));
     if found.is_empty() {
-        return Ok(found);
+        return Ok(None);
     }
     let segments = found.iter().map(|(segment, _)| segment.clone());
     reported.segments.extend(segments);
     while reported.segments.len() > MAX_REMEMBERED {
         reported.segments.pop_last();
     }
-    let detail = serde_json::to_string(&reported).map_err(internal)?;
-    let mut written =
-        notification_rule_states::replace_detail(&tx, rule, &before, &detail, &now())?;
-    if !written && before.is_empty() {
-        written = notification_rule_states::insert_detail(&tx, rule, &detail, &now())?;
-    }
-    tx.commit()?;
-    if !written {
-        found.clear();
-    }
-    Ok(found)
+    serde_json::to_string(&reported).map(Some).map_err(internal)
 }

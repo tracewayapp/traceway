@@ -79,7 +79,7 @@ func resolveRulePagesAndCheck(t *testing.T, rule *models.NotificationRule, pageI
 
 func TestResolveSLORulePageClosesTheAlertPage(t *testing.T) {
 	rule, pageIds := seedEscalationRule(t, "slo_burn_rate", `{"sloId":7}`, []string{"slo:7"}, func(tx *sql.Tx, rule *models.NotificationRule) error {
-		_, err := transactional.NotificationRuleStateRepository.Transition(tx, rule.Id, true, time.Now().UTC())
+		_, err := transactional.NotificationRuleStateRepository.Transition(tx, rule.Id, models.NotificationRuleState{}, true, time.Now().UTC())
 		return err
 	})
 

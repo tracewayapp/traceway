@@ -13,6 +13,13 @@ import { TraceExplorer } from "@/components/blog/traces-vs-spans/trace-explorer"
 import { InpDiagram } from "@/components/blog/core-web-vitals/diagrams";
 import { P75Bars } from "@/components/blog/core-web-vitals/p75-bars";
 import { ShopPlayground } from "@/components/blog/core-web-vitals/shop-playground";
+import {
+  BackendThroughput,
+  BenchmarkHeadline,
+  JavaHeap,
+  JavaWarmup,
+} from "@/components/blog/rewrite-everything-in-java/charts";
+import { ProjectCode } from "@/components/blog/rewrite-everything-in-java/project-code";
 import { LineJourney } from "@/components/blog/why-error-is-17/line-journey";
 import { SeverityFilter } from "@/components/blog/why-error-is-17/severity-filter";
 import { BlogPostCard } from "@/components/blog-post-card";
@@ -63,6 +70,11 @@ export async function BlogArticle({
       InpDiagram,
       P75Bars,
       ShopPlayground,
+      JavaWarmup,
+      BackendThroughput,
+      BenchmarkHeadline,
+      JavaHeap,
+      ProjectCode,
       LineJourney,
       SeverityFilter,
     },
@@ -112,7 +124,7 @@ export async function BlogArticle({
           <BlogToc headings={tocHeadings} />
           <article className="blog-body prose">{content}</article>
           {showSubscribe && (
-            <div className="blog-after">
+            <div className="blog-after scroll-mt-24" id="newsletter">
               <BlogSubscribe />
             </div>
           )}

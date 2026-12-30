@@ -7,7 +7,7 @@ import { FleetShowcaseClient, type ShowcaseSlide } from "@/components/fleet/flee
 const SLIDE_IMAGES: Record<FleetSection["key"], Img | null> = {
   servers: FLEET_IMG.serversWindow,
   kubernetes: null,
-  monitors: FLEET_IMG.monitors,
+  monitors: FLEET_IMG.monitorsWindow,
   switcher: FLEET_IMG.switcher,
   "click-through": FLEET_IMG.issuesWindow,
 };

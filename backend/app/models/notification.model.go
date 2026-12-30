@@ -35,6 +35,15 @@ type NotificationRule struct {
 	UpdatedAt       time.Time       `json:"updatedAt" lit:"updated_at"`
 }
 
+func (r *NotificationRule) Cooldown() time.Duration {
+	minutes := r.CooldownMinutes
+	if r.RuleType == "new_error" {
+		// Uploads that arrive together all find an error new.
+		minutes = max(minutes, 1)
+	}
+	return time.Duration(minutes) * time.Minute
+}
+
 type NotificationHistoryEntry struct {
 	RuleId       int       `json:"ruleId"`
 	RuleType     string    `json:"ruleType"`
@@ -89,4 +98,14 @@ func (f *NotificationRuleFiring) NotifiedAt() time.Time {
 		return *f.LastNotifiedAt
 	}
 	return f.Since
+}
+
+// NotificationCooldown is when a rule last alerted: a polled rule at all, an
+// on-ingest rule about one error, trace name or conversation, which DedupKey
+// tells apart. It is kept in the main DB because every instance evaluates rules.
+type NotificationCooldown struct {
+	Id          int       `json:"id" lit:"id"`
+	RuleId      int       `json:"ruleId" lit:"rule_id"`
+	DedupKey    string    `json:"dedupKey" lit:"dedup_key"`
+	LastFiredAt time.Time `json:"lastFiredAt" lit:"last_fired_at"`
 }

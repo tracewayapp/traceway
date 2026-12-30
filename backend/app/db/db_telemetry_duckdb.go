@@ -41,7 +41,7 @@ func duckDBMemoryLimit(memory memlimit.Memory, spans int64) (limit, description 
 		return "", "DuckDB's default"
 	}
 	half := max(memory.MB()/2, 1)
-	if raised := duckDBLimitMiB(memory.MB(), spans); raised > half {
+	if raised := duckDBLimitMiB(memory.MB(), spans*duckDBSpanIndexBytes); raised > half {
 		limit = fmt.Sprintf("%dMiB", raised)
 		return limit, fmt.Sprintf("%s, sized from %s and raised from %dMiB for the index of %d spans", limit, memory, half, spans)
 	}
@@ -117,14 +117,14 @@ func openDuckDB(path string) (description string, err error) {
 		return "", fmt.Errorf("failed to ping duckdb at %s: %w", path, err)
 	}
 
-	var budget *duckDBSpanBudget
+	var budget *duckDBIndexBudget
 	if automatic {
 		// The index stays on disk until the first write.
 		spans, err := duckDBStoredSpans(d)
 		if err != nil {
 			return "", fmt.Errorf("failed to count the spans in duckdb at %s: %w", path, err)
 		}
-		budget = &duckDBSpanBudget{memoryMiB: memory.MB(), limitMiB: duckDBLimitMiB(memory.MB(), spans), spans: spans}
+		budget = &duckDBIndexBudget{memoryMiB: memory.MB(), limitMiB: duckDBLimitMiB(memory.MB(), spans*duckDBSpanIndexBytes), spans: spans}
 		if raised, why := duckDBMemoryLimit(memory, spans); raised != limit {
 			if _, err := d.Exec("SET GLOBAL memory_limit = '" + raised + "'"); err != nil {
 				return "", fmt.Errorf("failed to raise the memory limit of duckdb at %s: %w", path, err)
@@ -133,7 +133,7 @@ func openDuckDB(path string) (description string, err error) {
 		}
 	}
 
-	spanBudget = budget
+	indexBudget = budget
 	DuckDBConnector = connector
 	TelemetryDB = d
 	telemetryIsDuckDB = true

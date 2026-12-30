@@ -48,10 +48,10 @@ func TestDuckDBMemoryLimit(t *testing.T) {
 
 func preserveDuckDB(t *testing.T) {
 	t.Helper()
-	previousDB, previousConnector, previousBudget := TelemetryDB, DuckDBConnector, spanBudget
+	previousDB, previousConnector, previousBudget := TelemetryDB, DuckDBConnector, indexBudget
 	previousIsDuckDB, previousPath, previousStats := telemetryIsDuckDB, duckDBPath, telemetryEngineStatsFn
 	t.Cleanup(func() {
-		TelemetryDB, DuckDBConnector, spanBudget = previousDB, previousConnector, previousBudget
+		TelemetryDB, DuckDBConnector, indexBudget = previousDB, previousConnector, previousBudget
 		telemetryIsDuckDB, duckDBPath, telemetryEngineStatsFn = previousIsDuckDB, previousPath, previousStats
 	})
 }
@@ -106,6 +106,9 @@ func TestOpenDuckDB_MemoryLimit(t *testing.T) {
 			}
 			defer TelemetryDB.Close()
 			if tt.setting != "" {
+				if err := PrepareDuckDBRetention(t.Context()); err != nil {
+					t.Fatalf("explicit limit must skip index counts: %v", err)
+				}
 				if err := ReserveDuckDBSpans(t.Context(), 5_000_000); err != nil {
 					t.Fatal(err)
 				}
@@ -179,4 +182,51 @@ func TestDuckDBMemoryLimitTracksGrowth(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("204.0 MiB")
+}
+
+func TestDuckDBRetentionBudget(t *testing.T) {
+	for _, tt := range []struct {
+		name                                      string
+		spans, sessions, stacks, reasons, buckets int
+		want                                      string
+	}{
+		{"small tables", 100, 100, 100, 100, 100, "256.0 MiB"},
+		{"recording reasons have two indexes", 0, 0, 0, 1_600_000, 0, "390.0 MiB"},
+		{"sessions, stacks and SLOs", 0, 900_000, 900_000, 0, 900_000, "329.0 MiB"},
+		{"combined with spans", 2_000_000, 0, 0, 600_000, 0, "318.0 MiB"},
+		{"cap", 0, 0, 0, 3_000_000, 0, "409.0 MiB"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			preserveDuckDB(t)
+			useConfig(t, &config.Cfg{})
+			useMemory(t, memlimit.Memory{Bytes: 512 << 20, Limited: true})
+			if _, err := openDuckDB(""); err != nil {
+				t.Fatal(err)
+			}
+			defer TelemetryDB.Close()
+			if err := ReserveDuckDBSpans(t.Context(), int64(tt.spans)); err != nil {
+				t.Fatal(err)
+			}
+			for table, rows := range map[string]int{
+				"sessions": tt.sessions, "profiling_stacks": tt.stacks,
+				"session_recording_reasons": tt.reasons, "slo_buckets": tt.buckets,
+			} {
+				if _, err := TelemetryDB.Exec(fmt.Sprintf("CREATE VIEW %s AS SELECT * FROM range(%d)", table, rows)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if err := PrepareDuckDBRetention(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				var got string
+				if err := TelemetryDB.QueryRow("SELECT current_setting('memory_limit')").Scan(&got); err != nil {
+					t.Fatal(err)
+				}
+				if got != tt.want {
+					t.Fatalf("memory_limit = %s, want %s", got, tt.want)
+				}
+			}
+		})
+	}
 }

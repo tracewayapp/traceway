@@ -117,6 +117,12 @@ func pruneTelemetry(ctx context.Context, days int) {
 	cutoff := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339Nano)
 
 	if db.TelemetryDB != nil {
+		if err := db.PrepareDuckDBRetention(ctx); err != nil {
+			if ctx.Err() == nil {
+				traceway.CaptureExceptionContext(ctx, err)
+			}
+			return
+		}
 		for _, tgt := range telemetryRetentionTargets {
 			if ctx.Err() != nil {
 				return

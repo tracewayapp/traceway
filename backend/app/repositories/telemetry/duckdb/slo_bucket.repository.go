@@ -70,6 +70,9 @@ func (r *sloBucketRepository) DeleteBySLO(ctx context.Context, projectId uuid.UU
 }
 
 func (r *sloBucketRepository) PruneBefore(ctx context.Context, cutoff time.Time) error {
+	if err := db.PrepareDuckDBRetention(ctx); err != nil {
+		return err
+	}
 	_, err := db.TelemetryDB.ExecContext(ctx, "DELETE FROM slo_buckets WHERE bucket_start < ?", cutoff.UTC())
 	return err
 }

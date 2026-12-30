@@ -8,20 +8,26 @@ module.exports = {
     if (path === "/") {
       return { loc: path, priority: 1, changefreq: "weekly" };
     }
-    if (path.startsWith("/product/") || path === "/cloud" || path === "/services") {
+    if (
+      path.startsWith("/product/") ||
+      path === "/cloud" ||
+      path === "/services" ||
+      path === "/self-hosted"
+    ) {
       return { loc: path, priority: 0.9, changefreq: "weekly" };
     }
-    if (path === "/blog" || path.startsWith("/blog/")) {
-      return { loc: path, priority: 0.7, changefreq: path === "/blog" ? "weekly" : "monthly" };
+    if (path === "/blog" || path.startsWith("/blog/") || path === "/benchmarks") {
+      return {
+        loc: path,
+        priority: 0.8,
+        changefreq: path === "/blog" ? "weekly" : "monthly",
+      };
     }
     if (path === "/releases") {
       return { loc: path, priority: 0.3, changefreq: "weekly" };
     }
-    if (path.startsWith("/releases/")) {
-      return { loc: path, priority: 0.1, changefreq: "yearly" };
-    }
     return { loc: path, priority: 0.5, changefreq: "monthly" };
   },
-  exclude: ["/product/session-replay", "/giving/verify"],
+  exclude: ["/releases/*", "/giving/verify"],
   outDir: "./out",
 };

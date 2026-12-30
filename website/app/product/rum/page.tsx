@@ -7,6 +7,7 @@ import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { AuroraBackground } from "@/components/aurora-background";
 import imageLoader from "@/lib/image-loader";
 
@@ -139,7 +140,19 @@ export default function RumPage() {
                   Try Traceway Cloud
                 </Link>
               </div>
-              <p className="mt-6 font-mono text-[12px] text-fg-3">Replaces SpeedCurve · LogRocket · PostHog · Sentry</p>
+              <p className="mt-6 font-mono text-[12px] text-fg-3">
+                Replaces SpeedCurve · LogRocket · PostHog · Sentry
+              </p>
+              <p className="mt-2 font-mono text-[12px] text-fg-3">
+                See also{" "}
+                <Link href="/product/session-replay" className="underline hover:text-fg-1">
+                  Session Replay
+                </Link>{" "}
+                ·{" "}
+                <Link href="/product/flutter-session-replay" className="underline hover:text-fg-1">
+                  Flutter Replay
+                </Link>
+              </p>
             </div>
             <div className="mt-12 lg:mt-0 lg:flex-1">
               <Image
@@ -389,6 +402,8 @@ export default function RumPage() {
         </section>
       </div>
 
+      <RelatedReading slugs={["core-web-vitals-in-plain-words", "how-frontend-observability-works", "flutter-session-replay"]} />
+
       <CobaltCall
         title="See it running on your own app."
         docsHref="https://docs.tracewayapp.com/learn/rum"
@@ -398,6 +413,7 @@ export default function RumPage() {
         <div className="max-w-3xl mx-auto">
           <SectionHead align="center" title="Questions about real user monitoring" />
           <FaqList
+            structuredData
             items={[
               {
                 q: "Do you record every session?",
@@ -413,7 +429,7 @@ export default function RumPage() {
               },
               {
                 q: "What about my users' privacy?",
-                a: "Speed numbers carry no user, session or device id. Replay masks typed input by default, and a visit with no problems uploads no replay.",
+                a: "Speed measurements carry no user, session or device ID. Replay masks typed input by default. Mark other sensitive content with traceway-mask or traceway-blank before recording.",
               },
               {
                 q: "Is it OpenTelemetry?",

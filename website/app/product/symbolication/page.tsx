@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import { TopShade } from "@/components/band-decor";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { FaqList } from "@/components/faq-list";
 import { FaqStructuredData } from "@/components/faq-structured-data";
 import { ProductMarquee } from "@/components/product-marquee";
@@ -110,6 +111,8 @@ export default function SymbolicationPage() {
         </div>
         <FaqStructuredData items={FAQ} />
       </section>
+
+      <RelatedReading slugs={["deep-dive-into-the-sourcemaps", "system-design-of-a-symbolicator", "flutter-symbolication"]} />
 
       <div
         data-proposal="symbolication-call"

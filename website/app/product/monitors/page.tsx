@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import { TopShade } from "@/components/band-decor";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { FaqList } from "@/components/faq-list";
 import { FaqStructuredData } from "@/components/faq-structured-data";
 import { SectionHead } from "@/components/section-head";
@@ -50,6 +51,8 @@ export default function MonitorsPage() {
         <MonitorsPostmortem />
         <MonitorsPaging />
       </div>
+
+      <RelatedReading slugs={["sqlite-vs-duckdb", "why-error-is-17", "reliable-apps-crash-so-why-does-go-recover-panics"]} />
 
       <CobaltCall title={MONITORS_CLOSE.title} description={MONITORS_CLOSE.description} docsHref={MONITORS_CLOSE.docsHref} />
 

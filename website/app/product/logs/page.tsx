@@ -8,6 +8,7 @@ import { FeatureRow } from "@/components/feature-row";
 import { BentoGrid, BentoCell } from "@/components/bento-grid";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { AuroraBackground } from "@/components/aurora-background";
 
 export const metadata: Metadata = {
@@ -325,6 +326,8 @@ export default function LogsPage() {
         </section>
       </div>
 
+      <RelatedReading slugs={["why-error-is-17", "sqlite-vs-duckdb", "traces-vs-spans"]} />
+
       <CobaltCall docsHref="https://docs.tracewayapp.com/learn/logs" />
 
 
@@ -333,6 +336,7 @@ export default function LogsPage() {
           <SectionHead align="center" title="Questions about logs" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "How do I send logs to Traceway?",

@@ -30,7 +30,7 @@ export const REPLACES: { what: string; tools: string[]; href: string }[] = [
       "VictoriaLogs",
       "VictoriaTraces",
     ],
-    href: "https://docs.tracewayapp.com/server",
+    href: "/self-hosted",
   },
   { what: "Dashboards", tools: ["Grafana Cloud"], href: "/product/dashboards" },
   {
@@ -41,7 +41,7 @@ export const REPLACES: { what: string; tools: string[]; href: string }[] = [
   {
     what: "Session replay",
     tools: ["LogRocket", "PostHog"],
-    href: "/product/rum",
+    href: "/product/session-replay",
   },
   { what: "AI tracing", tools: ["Langfuse"], href: "/product/ai-tracing" },
   {

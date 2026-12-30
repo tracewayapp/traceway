@@ -105,6 +105,7 @@ export default function AgentSkillsPage() {
           <SectionHead align="center" title="Questions about agent skills" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "What exactly is an agent skill?",

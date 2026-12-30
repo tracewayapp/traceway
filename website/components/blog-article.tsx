@@ -4,9 +4,9 @@ import remarkGfm from "remark-gfm";
 import rehypePrettyCode, {
   type Options as RehypePrettyCodeOptions,
 } from "rehype-pretty-code";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { Eyebrow } from "@/components/eyebrow";
-import { BlogByline } from "@/components/blog-byline";
+import { BlogByline, blogAuthor } from "@/components/blog-byline";
 import { BlogCover } from "@/components/blog-cover";
 import { BlogImage } from "@/components/blog-image";
 import { TraceExplorer } from "@/components/blog/traces-vs-spans/trace-explorer";
@@ -25,12 +25,18 @@ import { SeverityFilter } from "@/components/blog/why-error-is-17/severity-filte
 import { BlogPostCard } from "@/components/blog-post-card";
 import { BlogSubscribe } from "@/components/blog-subscribe";
 import { BlogToc } from "@/components/blog-toc";
-import { formatPostDate, type BlogPost, type BlogPostMeta } from "@/lib/blog";
+import {
+  formatPostDate,
+  getProductCtaForPost,
+  postHref,
+  type BlogPost,
+  type BlogPostMeta,
+} from "@/lib/blog";
 import { getPublicImageDimensions } from "@/lib/image-dimensions";
 import { rehypeBlogHeadings, type BlogHeading } from "@/lib/blog-headings";
 import { tracewayShiki } from "@/lib/shiki-theme";
 
-// A table of contents for two headings is noise.
+const SITE_URL = "https://tracewayapp.com";
 const MIN_TOC_HEADINGS = 3;
 
 export async function BlogArticle({
@@ -91,8 +97,83 @@ export async function BlogArticle({
   const tocHeadings =
     longForm && headings.length >= MIN_TOC_HEADINGS ? headings : [];
 
+  const canonicalUrl = `${SITE_URL}${postHref(post)}`;
+  const authorRecord = blogAuthor(post.author);
+  const imageUrl = post.image ? `${SITE_URL}${post.image}` : `${SITE_URL}/og.png`;
+  const wordCount = post.content.split(/\s+/).filter(Boolean).length;
+  const cta = longForm ? getProductCtaForPost(post) : null;
+
+  const structuredData =
+    post.category === "engineering"
+      ? {
+          "@context": "https://schema.org",
+          "@graph": [
+            {
+              "@type": "BlogPosting",
+              headline: post.title,
+              description:
+                post.description ??
+                `${post.title}, from the Traceway engineering blog.`,
+              url: canonicalUrl,
+              mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
+              image: [imageUrl],
+              ...(post.date ? { datePublished: `${post.date}T00:00:00Z` } : {}),
+              ...(post.date ? { dateModified: `${post.date}T00:00:00Z` } : {}),
+              wordCount,
+              articleSection: post.topic,
+              author: {
+                "@type": "Person",
+                name: authorRecord.name,
+                ...(authorRecord.url ? { url: authorRecord.url } : {}),
+              },
+              publisher: {
+                "@type": "Organization",
+                "@id": `${SITE_URL}/#organization`,
+                name: "Traceway",
+                url: `${SITE_URL}/`,
+                logo: {
+                  "@type": "ImageObject",
+                  url: `${SITE_URL}/icon-512.png`,
+                },
+              },
+            },
+            {
+              "@type": "BreadcrumbList",
+              itemListElement: [
+                {
+                  "@type": "ListItem",
+                  position: 1,
+                  name: "Home",
+                  item: `${SITE_URL}/`,
+                },
+                {
+                  "@type": "ListItem",
+                  position: 2,
+                  name: "Blog",
+                  item: `${SITE_URL}/blog`,
+                },
+                {
+                  "@type": "ListItem",
+                  position: 3,
+                  name: post.title,
+                  item: canonicalUrl,
+                },
+              ],
+            },
+          ],
+        }
+      : null;
+
   return (
     <main className="relative blog-scope">
+      {structuredData && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(structuredData).replace(/</g, "\\u003c"),
+          }}
+        />
+      )}
       <section className="blog-wrap pt-12 pb-24">
         <div className="blog-top" data-category={post.category}>
           <Link href={backHref} className="blog-back">
@@ -103,7 +184,7 @@ export async function BlogArticle({
           </Link>
 
           <header className="blog-header">
-            <Eyebrow>{eyebrow}</Eyebrow>
+            <Eyebrow>{longForm ? `${eyebrow} · ${post.topic}` : eyebrow}</Eyebrow>
             <h1 className="blog-title">{post.title}</h1>
             {post.description && (
               <p className="blog-lead">{post.description}</p>
@@ -123,9 +204,46 @@ export async function BlogArticle({
         <div className="blog-layout">
           <BlogToc headings={tocHeadings} />
           <article className="blog-body prose">{content}</article>
-          {showSubscribe && (
-            <div className="blog-after scroll-mt-24" id="newsletter">
-              <BlogSubscribe />
+
+          {(cta || showSubscribe) && (
+            <div className="blog-after">
+              {cta && (
+                <div
+                  className="mt-14 rounded-[14px] p-6 md:p-8"
+                  style={{
+                    background: "var(--ink-1)",
+                    border: "1px solid var(--hair-2)",
+                  }}
+                >
+                  <Eyebrow>Try it in Traceway</Eyebrow>
+                  <h2
+                    className="mt-3 text-[20px] font-medium leading-snug tracking-[-0.015em]"
+                    style={{ fontFamily: "var(--font-body)", color: "var(--fg-0)" }}
+                  >
+                    {cta.heading}
+                  </h2>
+                  <p className="mt-2 text-[14.5px] leading-relaxed text-fg-2">
+                    {cta.body}
+                  </p>
+                  <div className="mt-5 flex flex-wrap items-center gap-3">
+                    <Link href={cta.primaryHref} className="btn btn-accent">
+                      {cta.primaryLabel} <ArrowRight className="h-4 w-4" />
+                    </Link>
+                    <Link href={cta.secondaryHref} className="btn btn-ghost">
+                      {cta.secondaryLabel}
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              {showSubscribe && (
+                <div
+                  className={`scroll-mt-24${cta ? " [&>div]:mt-6" : ""}`}
+                  id="newsletter"
+                >
+                  <BlogSubscribe />
+                </div>
+              )}
             </div>
           )}
         </div>

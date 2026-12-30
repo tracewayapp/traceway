@@ -3,6 +3,7 @@ import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
 
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { BandOrnaments } from "@/components/band-decor";
 import { DashboardsHero } from "@/components/dashboards/dashboards-hero";
 import { PrDiff } from "@/components/dashboards/pr-diff";
@@ -43,6 +44,8 @@ export default function DashboardsPage() {
         <StackDefaults />
       </div>
 
+      <RelatedReading slugs={["sqlite-vs-duckdb", "core-web-vitals-in-plain-words", "sqlite-observability-stack"]} />
+
       <CobaltCall
         title="Fix it once for every project."
         description="Bring your projects to a 30-minute call and we will build the dashboard they share."
@@ -57,6 +60,7 @@ export default function DashboardsPage() {
           />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "What does the dashboard JSON look like?",

@@ -1,7 +1,12 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { BlogArticle } from "@/components/blog-article";
-import { getPostsByCategory, getPostBySlug, postMetadata } from "@/lib/blog";
+import {
+  getPostBySlug,
+  getPostsByCategory,
+  getRelatedPosts,
+  postMetadata,
+} from "@/lib/blog";
 import { githubDarkShiki } from "@/lib/shiki-theme-github";
 
 type Params = { slug: string };
@@ -31,11 +36,7 @@ export default async function BlogPostPage({
   const post = getPostBySlug(slug);
   if (!post || post.category !== "engineering") notFound();
 
-  const posts = getPostsByCategory("engineering");
-  const index = posts.findIndex((p) => p.slug === post.slug);
-  const morePosts = [1, 2]
-    .map((step) => posts[(index + step) % posts.length])
-    .filter((p) => p.slug !== post.slug);
+  const morePosts = getRelatedPosts(post, 3);
 
   return (
     <BlogArticle

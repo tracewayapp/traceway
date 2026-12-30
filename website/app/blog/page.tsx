@@ -1,19 +1,26 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { Eyebrow } from "@/components/eyebrow";
-import { BlogTabs } from "@/components/blog-tabs";
-import { BlogPostGrid } from "@/components/blog-post-card";
+import { BlogPostCard } from "@/components/blog-post-card";
+import { BlogTopicFilter } from "@/components/blog-topic-filter";
 import { BlogSubscribe } from "@/components/blog-subscribe";
 import { Holiday } from "@/components/holiday";
-import { getPostsByCategory } from "@/lib/blog";
+import { BLOG_TOPICS, getPostsByCategory } from "@/lib/blog";
 
 export const metadata: Metadata = {
-  title: "Blog · Traceway",
+  title:
+    "Engineering Blog · OpenTelemetry, AI SRE & Self-Hosted Observability · Traceway",
   description:
-    "Deep dives, benchmarks, and engineering notes from the Traceway team.",
+    "Deep dives, storage benchmarks, OpenTelemetry architecture guides, and practical tutorials from the Traceway engineering team.",
 };
 
 export default function BlogIndex() {
   const posts = getPostsByCategory("engineering");
+  const topics = BLOG_TOPICS.map((topic) => ({
+    topic,
+    count: posts.filter((post) => post.topic === topic).length,
+  })).filter(({ count }) => count > 0);
 
   return (
     <main className="relative blog-scope">
@@ -28,12 +35,31 @@ export default function BlogIndex() {
           <Eyebrow>Blog</Eyebrow>
           <h1 className="blog-index-title">Engineering</h1>
           <p className="blog-lead mb-10" style={{ marginTop: 0 }}>
-            Deep dives, benchmarks, and how we build Traceway.
+            Deep dives, benchmarks, and practical OpenTelemetry engineering notes.
           </p>
 
-          <BlogTabs active="blog" />
-
-          <BlogPostGrid posts={posts} />
+          {posts.length > 0 ? (
+            <BlogTopicFilter
+              topics={topics}
+              featured={<BlogPostCard post={posts[0]} featured />}
+              items={posts.map((post) => ({
+                slug: post.slug,
+                topic: post.topic,
+                card: <BlogPostCard post={post} />,
+              }))}
+            />
+          ) : (
+            <div className="mb-10 flex items-center justify-between">
+              <p style={{ color: "var(--fg-3)" }}>No posts yet.</p>
+              <Link
+                href="/releases"
+                className="inline-flex items-center gap-1.5 font-mono text-[13px] transition-colors hover:text-[color:var(--fg-0)]"
+                style={{ color: "var(--fg-2)" }}
+              >
+                Release notes <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          )}
 
           <BlogSubscribe />
         </div>

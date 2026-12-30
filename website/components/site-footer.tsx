@@ -24,6 +24,8 @@ const COLUMNS: Column[] = [
       { label: "Errors", href: "/product/stack-traces" },
       { label: "Symbolicator", href: "/product/symbolication" },
       { label: "Real user monitoring", href: "/product/rum" },
+      { label: "Session replay", href: "/product/session-replay" },
+      { label: "Flutter session replay", href: "/product/flutter-session-replay" },
       { label: "AI tracing", href: "/product/ai-tracing" },
     ],
   },
@@ -64,11 +66,7 @@ const COLUMNS: Column[] = [
     links: [
       { label: "Pricing", href: "/cloud" },
       { label: "Services", href: "/services" },
-      {
-        label: "Self-host",
-        href: "https://docs.tracewayapp.com/server",
-        external: true,
-      },
+      { label: "Self-hosted", href: "/self-hosted" },
       { label: "Contact", href: "/contact" },
       { label: "Privacy Policy", href: "/privacy-policy" },
       { label: "Terms of Use", href: "/terms-of-use" },

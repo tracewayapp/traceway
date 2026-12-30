@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { Eyebrow } from "@/components/eyebrow";
-import { BlogTabs } from "@/components/blog-tabs";
 import { BlogPostList } from "@/components/blog-post-list";
 import { Holiday } from "@/components/holiday";
 import { getPostsByCategory } from "@/lib/blog";
@@ -25,13 +26,20 @@ export default function ReleasesIndex() {
           />
         </div>
         <div className="prose max-w-[960px]">
-          <Eyebrow>Blog</Eyebrow>
+          <Eyebrow>Releases</Eyebrow>
           <h1 className="mt-4 mb-3">Releases & updates</h1>
-          <p style={{ color: "var(--fg-2)" }} className="mb-12">
-            What we shipped, and when.
-          </p>
-
-          <BlogTabs active="releases" />
+          <div className="mb-12 flex flex-wrap items-center justify-between gap-4">
+            <p style={{ color: "var(--fg-2)", margin: 0 }}>
+              What we shipped, and when.
+            </p>
+            <Link
+              href="/blog"
+              className="not-prose inline-flex items-center gap-1.5 font-mono text-[13px] no-underline transition-colors hover:text-[color:var(--fg-0)]"
+              style={{ color: "var(--fg-2)" }}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Engineering blog
+            </Link>
+          </div>
 
           <BlogPostList posts={posts} />
         </div>

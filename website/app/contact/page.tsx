@@ -179,6 +179,7 @@ export default function Contact() {
           <SectionHead align="center" title="Questions about the call" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "Who will I talk to?",

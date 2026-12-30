@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import { TopShade } from "@/components/band-decor";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { FaqStructuredData } from "@/components/faq-structured-data";
 import { SlosAlerts } from "@/components/slos/slos-alerts";
 import { SlosBuckets } from "@/components/slos/slos-buckets";
@@ -48,6 +49,8 @@ export default function SlosPage() {
         <SlosAlerts />
         <SlosBuckets />
       </div>
+
+      <RelatedReading slugs={["core-web-vitals-in-plain-words", "why-error-is-17", "sqlite-vs-duckdb"]} />
 
       <CobaltCall title={SLOS_CALL.title} description={SLOS_CALL.description} docsHref={SLOS_CALL.docsHref} />
 

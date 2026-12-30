@@ -90,6 +90,7 @@ export default function CloudPage() {
           <SectionHead align="center" title="Questions about Traceway Cloud" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "What counts toward my limits?",

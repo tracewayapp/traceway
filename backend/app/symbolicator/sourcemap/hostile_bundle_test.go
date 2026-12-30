@@ -35,6 +35,7 @@ func TestHostileBundleKeepsItsMap(t *testing.T) {
 		{"arrows", "x=" + strings.Repeat("a=>", 1_000_000) + "1"},
 		{"arrows in parameters", "x=" + nested("(a=", "1", ")=>1", 1_000_000)},
 		{"arrows that end together", strings.Repeat("x="+strings.Repeat("a=>", 5_000)+"1;", 10)},
+		{"arrows without parameters", "x=>1" + strings.Repeat(",=>1", 1_000_000)},
 		{"unary operators", "x=" + strings.Repeat("!", 1_000_000) + "1"},
 		{"ternaries", "x=" + strings.Repeat("a?b:", 1_000_000) + "1"},
 		{"assignments", strings.Repeat("a=", 1_000_000) + "1"},

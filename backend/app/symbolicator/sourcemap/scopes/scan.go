@@ -102,6 +102,8 @@ type level struct {
 	ternary uint32
 	// In an object or a class: still reading a member's name.
 	key bool
+	// In a class: reading the value of a field.
+	value bool
 	// Expression bodies of arrow functions, with the ternaries open when each began.
 	arrows  []openArrow
 	classes []openScope
@@ -387,6 +389,7 @@ func (s *scanner) run() {
 			s.endArrows(0)
 			top.ternary = 0
 			top.key = top.kind.kind == kindClass
+			top.value = false
 		}
 		wasAsync := s.async && !newline
 		s.async = false
@@ -579,15 +582,23 @@ func (s *scanner) punct(c byte, start uint32, newline, wasAsync bool) tok {
 		top.ternary = 0
 		top.classes = top.classes[:0]
 		top.key = top.kind.kind == kindClass
+		top.value = false
 		return punct(';')
 	case '=':
 		if s.peek(0) == '>' {
 			s.at++
+			switch s.prev.kind {
+			case tokWord, tokOperator, tokClose:
+			default:
+				// Without parameters it is no function. All of a row of them would begin at one place.
+				s.refused = true
+			}
 			scope := s.open(s.params, s.params)
 			top.arrows = append(top.arrows, openArrow{scope, top.ternary})
 			return tok{kind: tokArrow}
 		}
 		top.key = false
+		top.value = top.kind.kind == kindClass
 		return punct('=')
 	case '?':
 		if s.peek(0) == '.' && !isDigit(s.peek(1)) {
@@ -696,8 +707,9 @@ func (s *scanner) close(c byte) tok {
 	if k.scope != noScope {
 		s.finish(k.scope, end)
 	}
-	// A member's body leaves its class or object at the next member's name.
-	if top := s.top(); top.kind.kind == kindClass {
+	// A member's body leaves its class or object at the next member's name. That of a function in the
+	// value of a field does not: a call of it may follow.
+	if top := s.top(); top.kind.kind == kindClass && !top.value {
 		top.key = len(top.arrows) == 0 && top.key || k.scope == noScope || !k.statement
 	}
 	return tok{kind: tokBrace, statement: k.statement}

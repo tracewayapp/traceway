@@ -61,5 +61,7 @@
   ["do x=>x\nwhile(a)", [[3, 7, 3]]],
   ["x=>{}\n/a/g", [[0, 5, 0]]],
   ["#!/bin/x }\nfunction a(){}", [[11, 25, 20]]],
-  ["<!-- not a comment\na.function;a.class;a?.b(x=>x);a?.5:1", [[43, 47, 43]]]
+  ["<!-- not a comment\na.function;a.class;a?.b(x=>x);a?.5:1", [[43, 47, 43]]],
+  ["class A{h=function(){}.bind(this)}", [[0, 34, 6], [10, 22, 10]]],
+  ["class A{static a=function(t){t.b=1}(this);c(){}}", [[0, 48, 6], [17, 35, 17], [43, 47, 43]]]
 ]

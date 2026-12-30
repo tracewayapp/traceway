@@ -54,6 +54,8 @@ struct Level {
     ternary: u32,
     /// In an object or a class: still reading a member's name.
     key: bool,
+    /// In a class: reading the value of a field.
+    value: bool,
     /// Expression bodies of arrow functions, with the ternaries open when each began.
     arrows: Vec<(usize, u32)>,
     classes: Vec<(usize, bool)>,
@@ -64,6 +66,7 @@ impl Level {
             kind,
             ternary: 0,
             key: matches!(kind, Kind::Object | Kind::Class(..)),
+            value: false,
             arrows: vec![],
             classes: vec![],
         }
@@ -315,6 +318,7 @@ impl Scanner<'_> {
                 let level = self.top();
                 level.ternary = 0;
                 level.key = matches!(level.kind, Kind::Class(..));
+                level.value = false;
             }
             let was_async = self.async_at.take().filter(|_| !newline);
             let next = self.token(c, start, newline, was_async);
@@ -513,10 +517,13 @@ impl Scanner<'_> {
                 level.ternary = 0;
                 level.classes.clear();
                 level.key = matches!(level.kind, Kind::Class(..));
+                level.value = false;
                 Tok::Punct(b';')
             }
             b'=' if self.peek(0) == b'>' => {
                 self.at += 1;
+                // Without parameters it is no function. All of a row of them would begin at one place.
+                self.refused |= !matches!(self.prev, Tok::Word | Tok::Operator | Tok::Close(_));
                 let begin = self.params;
                 let scope = self.open(begin, begin);
                 let level = self.top();
@@ -524,7 +531,9 @@ impl Scanner<'_> {
                 Tok::Arrow
             }
             b'=' => {
-                self.top().key = false;
+                let level = self.top();
+                level.key = false;
+                level.value = matches!(level.kind, Kind::Class(..));
                 Tok::Punct(b'=')
             }
             b'?' if self.peek(0) == b'.' && !self.peek(1).is_ascii_digit() => {
@@ -634,9 +643,10 @@ impl Scanner<'_> {
                 if let Some(scope) = scope {
                     self.finish(scope, end)
                 }
-                // A member's body leaves its class or object at the next member's name.
+                // A member's body leaves its class or object at the next member's name. That of a function
+                // in the value of a field does not: a call of it may follow.
                 let level = self.top();
-                if matches!(level.kind, Kind::Class(..)) {
+                if matches!(level.kind, Kind::Class(..)) && !level.value {
                     level.key =
                         level.arrows.is_empty() && level.key || scope.is_none() || !statement
                 }

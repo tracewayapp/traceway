@@ -15,9 +15,10 @@ var jsEvalLocRe = regexp.MustCompile(`\(([^()]+:\d+:\d+)\)`)
 var geckoEvalLocRe = regexp.MustCompile(`^(.*?) line (\d+) > (?:eval|Function)(?: line \d+ > (?:eval|Function))*:\d+:\d+$`)
 var geckoURLSepRe = regexp.MustCompile(`@(?:data:|blob:null/|(?:blob:)?[A-Za-z][A-Za-z0-9+.-]*:/)`)
 
-// In "fn@@scope/pkg.js" the second '@' starts a package scope. In
-// "fn@@/app.js" the first '@' belongs to the function name.
-var geckoPathSepRe = regexp.MustCompile(`@(?:@?[^@/]+)?/`)
+// A path can start with a package scope ("fn@@scope/pkg.js"). For a
+// bare filename, require an extension before treating '?' or '#' as
+// part of the location, since either can occur in a name like "a@b#c".
+var geckoPathSepRe = regexp.MustCompile(`@(?:@?[^@/?#]+)?/|@[^@/?#]+\.[^@/?#]+[?#]`)
 
 func Canonicalize(trace string) (string, bool) {
 	lines := strings.Split(trace, "\n")
@@ -127,20 +128,21 @@ func geckoFrameSeparator(s string) int {
 		return first
 	}
 
-	// A query or fragment can contain its own @https:// URL. Only limit
-	// the separator search, since the caller needs the full location.
-	if end := strings.IndexAny(s[first:], "?#"); end >= 0 {
-		s = s[:first+end]
+	// A scheme beats a path in a name like "render@/foo", unless the
+	// scheme itself belongs to an earlier path's query or fragment.
+	scheme := geckoURLSepRe.FindStringIndex(s)
+	if scheme != nil {
+		s = s[:scheme[0]]
 	}
-
-	// An explicit scheme is stronger evidence than a path in a function
-	// name such as "render@/foo". For "a@b@bundle.js" keep the last '@'.
-	if m := geckoURLSepRe.FindStringIndex(s); m != nil {
-		return m[0]
+	if path := geckoPathSepRe.FindStringIndex(s); path != nil {
+		if scheme == nil || strings.ContainsAny(s[path[0]:], "?#") {
+			return path[0]
+		}
 	}
-	if m := geckoPathSepRe.FindStringIndex(s); m != nil {
-		return m[0]
+	if scheme != nil {
+		return scheme[0]
 	}
+	// "a@b@bundle.js" is ambiguous. Keep the existing bare filename split.
 	return strings.LastIndexByte(s, '@')
 }
 

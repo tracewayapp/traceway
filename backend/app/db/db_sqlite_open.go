@@ -10,21 +10,36 @@ import (
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db/dbtrace"
+	"github.com/tracewayapp/traceway/backend/v2/app/memlimit"
 	_ "modernc.org/sqlite"
 )
 
+const telemetryMaxOpenConns = 4
+
+// The caches cost up to 8 times the size of one: every connection has its own, and
+// the driver keeps each 4 KB page in an 8 KB slot. 1/32 of the memory therefore
+// keeps them within a quarter of it. A bigger cache than the maximum gains little,
+// because the kernel caches the database file as well.
 const (
-	defaultTelemetryCacheMB = 512
-	telemetryMaxOpenConns   = 4
+	telemetryCacheMemoryShare  = 32
+	minDefaultTelemetryCacheMB = 4
+	maxDefaultTelemetryCacheMB = 64
 )
 
-func telemetryCacheMB() int64 {
-	value := ""
+// telemetryCacheMB returns the page cache of one connection and, for the startup
+// log, where the value comes from.
+func telemetryCacheMB(memory memlimit.Memory) (int64, string) {
 	if config.Config != nil {
-		value = config.Config.SQLiteCacheSizeMB
+		const bytesPerMB = 1024 * 1024
+		if set := config.SizeMB(config.Config.SQLiteCacheSizeMB, 0) / bytesPerMB; set > 0 {
+			return set, "set by SQLITE_CACHE_SIZE_MB"
+		}
 	}
-	const bytesPerMB = 1024 * 1024
-	return config.SizeMB(value, defaultTelemetryCacheMB) / bytesPerMB
+	size := int64(maxDefaultTelemetryCacheMB)
+	if memory.Bytes > 0 {
+		size = min(max(memory.MB()/telemetryCacheMemoryShare, minDefaultTelemetryCacheMB), size)
+	}
+	return size, "sized from " + memory.String()
 }
 
 // Pragmas go on the DSN (modernc.org/sqlite supports `_pragma=name(value)`)
@@ -44,9 +59,10 @@ func openSQLite(path string, telemetry bool) (*sql.DB, error) {
 			if err := createWithAutoVacuum(path); err != nil {
 				return nil, fmt.Errorf("failed to create sqlite at %s: %w", path, err)
 			}
+			cacheMB, _ := telemetryCacheMB(memlimit.Detect())
 			params = append(params,
 				"_pragma=synchronous(NORMAL)",
-				fmt.Sprintf("_pragma=cache_size(-%d)", telemetryCacheMB()*1024),
+				fmt.Sprintf("_pragma=cache_size(-%d)", cacheMB*1024),
 				"_pragma=temp_store(MEMORY)",
 				"_pragma=mmap_size(1073741824)",
 				"_pragma=wal_autocheckpoint(50000)",

@@ -77,7 +77,12 @@ func (r *otelSpanRepository) PrepareInsert(spans []models.OtelSpan) shared.SpanI
 		return shared.SpanInsert{Rejected: rejected, Write: shared.NothingToWrite}
 	}
 	return shared.SpanInsert{Rejected: rejected, Write: func(ctx context.Context) ([]shared.SpanOwner, error) {
+		if err := db.ReserveDuckDBSpans(ctx, int64(len(rows))); err != nil {
+			db.RecordTelemetryInsertFailure()
+			return nil, err
+		}
 		var dropped []shared.SpanOwner
+		unwritten := len(rows)
 		err := withAppenderColumns(ctx, shared.SpansTable, strings.Split(shared.OtelTextStorageColumns+", trace_key", ", "), func(appender *duckdb.Appender) {
 			for _, row := range rows {
 				if err := appender.AppendRow(row.values...); err != nil {
@@ -85,7 +90,11 @@ func (r *otelSpanRepository) PrepareInsert(spans []models.OtelSpan) shared.SpanI
 					dropped = append(dropped, row.owner)
 				}
 			}
+			// A failed Close can leave earlier chunks committed. Count rows
+			// accepted by the appender until the next startup recount.
+			unwritten = len(dropped)
 		})
+		db.ReleaseDuckDBSpans(int64(unwritten))
 		if err != nil {
 			return nil, err
 		}

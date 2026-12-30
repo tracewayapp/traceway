@@ -114,10 +114,10 @@ Some of these send an invoice. The rest cost you weekends. One MIT repo replaces
 
 ```bash
 docker run -d --name traceway \
+  --restart unless-stopped \
   -p 80:80 \
   -v traceway-data:/data \
   -e JWT_SECRET="$(openssl rand -hex 32)" \
-  -e DUCKDB_MEMORY_LIMIT="2GB" \
   ghcr.io/tracewayapp/traceway:duckdb
 ```
 

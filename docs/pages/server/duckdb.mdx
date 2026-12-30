@@ -17,7 +17,7 @@ This is the single-container deployment we recommend. On the same box, DuckDB ke
 Two operational differences from the SQLite image:
 
 - **The image is Debian, not Alpine.** The DuckDB engine links glibc static libraries, so this build cannot run on musl-based images.
-- **Set `DUCKDB_MEMORY_LIMIT` on memory-capped hosts.** DuckDB sizes its memory budget to roughly 80% of what it thinks is host RAM, and inside a container it sees the host, not the container limit. An uncapped DuckDB in a capped container is the one configuration that reliably gets the backend OOM-killed under ingest.
+- **Allow extra memory for queries.** On Linux, DuckDB's buffer manager starts with half of the container limit or, without one, half of host memory. The budget can grow to 80% for large indexes. See [Memory sizing](#memory-sizing).
 
 ## Quick Start
 
@@ -27,15 +27,15 @@ Pull the pre-built image and run it with a persistent data volume:
 docker pull ghcr.io/tracewayapp/traceway:duckdb
 
 docker run -d --name traceway \
+  --restart unless-stopped \
   -p 80:80 \
   -v "$(pwd)/traceway-data:/data" \
   -e JWT_SECRET="your-jwt-secret-min-32-characters-long" \
   -e APP_BASE_URL="https://traceway.example.com" \
-  -e DUCKDB_MEMORY_LIMIT="2GB" \
   ghcr.io/tracewayapp/traceway:duckdb
 ```
 
-Set `DUCKDB_MEMORY_LIMIT` to roughly half the memory you give the container. On an uncapped dedicated host you can omit it and let DuckDB tune itself.
+When other services share the host, give the container a memory limit, for example `--memory=4g`.
 
 After starting, open `http://localhost/register` to create your first account. To have that account, the organization and the projects created from a file instead, see [Pre-configure an Instance](/server/preconfigure).
 
@@ -62,9 +62,42 @@ On top of those, the DuckDB build has these knobs:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DUCKDB_RETENTION_DAYS` | `30` | Days to keep telemetry rows in the DuckDB store. Not a hard cutoff: a cleanup task runs once an hour and deletes rows older than the window, so expired rows can linger until the next run. Set to `0` to disable pruning. Falls back to `SQLITE_RETENTION_DAYS` when unset. |
-| `DUCKDB_MEMORY_LIMIT` | *(unset, DuckDB auto-tunes to ~80% of host RAM)* | Memory budget for the telemetry engine, e.g. `2GB`. Set it explicitly in any memory-capped container, to roughly half the container's RAM. |
+| `DUCKDB_MEMORY_LIMIT` | *automatic* | Buffer manager budget, e.g. `2GB`. Traceway sizes it at startup and can raise it as spans arrive or before retention runs. An explicit setting stays fixed. See [Memory sizing](#memory-sizing) before setting it lower. |
 | `DUCKDB_THREADS` | *(unset, DuckDB uses all cores)* | Caps the engine's thread count, e.g. `4`. Useful on shared hosts. |
 | `DUCKDB_CHECKPOINT_THRESHOLD` | *(unset, DuckDB default 16MB)* | WAL size that triggers a checkpoint, e.g. `256MB`. Raise it under sustained ingest to reduce checkpoint stalls; the cost is a larger WAL on disk and a longer replay after a restart. |
+
+## Memory sizing
+
+DuckDB allocates memory as it needs it. The limit covers its buffer manager. The server logs the budget and its source when it starts.
+
+```
+DuckDB telemetry database opened at /data/traceway_telemetry.duckdb (memory limit: 2048MiB, sized from a cgroup memory limit of 4096 MB)
+```
+
+Allow additional memory for Traceway and for queries that allocate outside the buffer manager. Computing percentiles over 20 million requests can use about 1 GB extra per concurrent query. When Traceway cannot detect available memory, it leaves sizing to DuckDB.
+
+The index of stored spans can take about 70 MB per million spans. Traceway allows 90 bytes per span to leave room for writes. In a 2 GB container the default starts to rise at about 12 million spans. Traceway counts existing spans at startup and checks for growth as new batches arrive. Expired spans stop counting towards future increases.
+
+Before deleting expired data, Traceway also counts index entries for sessions, recording reasons, profiling stacks and SLO buckets. These indexes can stay in memory until a checkpoint, so new span batches use the latest counts until the next retention pass updates them. Traceway logs each increase, up to 80% of available memory. The budget can decrease on restart.
+
+```
+DuckDB telemetry database opened at /data/traceway_telemetry.duckdb (memory limit: 1638MiB, sized from a cgroup memory limit of 2048 MB and raised from 1024MiB for the index of 20000000 spans)
+```
+
+If a retention pass cannot fit the indexes it updates, DuckDB can stop serving queries or abort the server. An example error follows.
+
+```
+Out of Memory Error: could not allocate block of size 256.0 KiB (1023.8 MiB/1.0 GiB used)
+```
+
+- **With the default**, give the container more memory if the indexes need more than the 80% cap. A restart alone can fail again because retention runs at startup.
+- **With `DUCKDB_MEMORY_LIMIT` set**, remove a low override or raise it and the container limit together before restarting. For example, 1 GB is too little for an index of 20 million distinct traces.
+
+### Upgrading from v2.2.1 or earlier
+
+The default was 80% of memory. The DuckDB Compose file and the Docker example also used to set `DUCKDB_MEMORY_LIMIT=2GB`. Remove that setting to enable automatic sizing, which starts at half of available memory and can rise to 80% for large indexes. To keep a fixed budget, specify a size such as `1600MB` for a 2 GB container. DuckDB does not accept a percentage.
+
+The [browser image](/server/browser) examples still set `2GB` to leave room for Chromium. If you run browser checks in the same container, account for each concurrent browser before changing that budget.
 
 ## Persistence
 

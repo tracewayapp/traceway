@@ -37,7 +37,7 @@ Both SQLite files (`traceway.db`, `traceway_telemetry.db`) and uploaded blobs (u
 
 After starting, open `http://localhost/register` to create your first account. To have that account, the organization and the projects created from a file instead, see [Pre-configure an Instance](/server/preconfigure).
 
-If the host or container has less than 16 GB of memory, also set `SQLITE_CACHE_SIZE_MB`. The default can use several gigabytes; see [Memory sizing](#memory-sizing).
+Traceway sizes its telemetry cache from the container's memory limit, or from the host's memory when there is no limit. See [Memory sizing](#memory-sizing).
 
 ## Build from Source
 
@@ -86,7 +86,7 @@ If `STORAGE_TYPE` is unset (or set to `local`), blobs are written to `/data/stor
 | `OPAMP_MAX_CONCURRENT` | *(4 x CPU cores, min 8)* | Remote SDK config: OpAMP polls (`/api/otel/v1/opamp`) processed at once, on a gate separate from `INGEST_MAX_CONCURRENT`. Excess polls get 503 with `Retry-After: 60`, and the browser keeps its last settings |
 | `SQLITE_PATH` | `/data/traceway.db` | Main SQLite file. Telemetry DB is derived as `<path>_telemetry.db` |
 | `BOOTSTRAP_FILE` | *(unset)* | Path of a file that creates the organization, the first users and the projects with fixed tokens on the first start, while the database is empty. Ignored once the instance has data. See [Pre-configure an Instance](/server/preconfigure). |
-| `SQLITE_CACHE_SIZE_MB` | `512` | Page cache of the telemetry database in megabytes, per connection. Up to 4 connections are open and each megabyte costs about two, so the caches can take up to 8 times this value: 4 GB at the default. Set it on any memory-capped host, for example `32` for a 1 GB container. A value that is not a positive number falls back to the default. See [Memory sizing](#memory-sizing). |
+| `SQLITE_CACHE_SIZE_MB` | *(memory in MB / 32, from 4 to 64)* | Page cache of the telemetry database in megabytes, per connection. Up to 4 connections are open and each megabyte costs about two, so the caches can take up to 8 times this value. The default follows the container's memory limit, or the host's memory when there is no limit. A value that is not a positive number is ignored. See [Memory sizing](#memory-sizing). |
 | `STORAGE_TYPE` | `local` | Blob storage backend. `local` or `s3` |
 | `STORAGE_PATH` | `/data/storage` | Folder for local blob storage. Ignored when `STORAGE_TYPE=s3` |
 | `S3_BUCKET` | *(unset)* | Required when `STORAGE_TYPE=s3` |
@@ -102,9 +102,9 @@ If `STORAGE_TYPE` is unset (or set to `local`), blobs are written to `/data/stor
 
 ## Memory sizing
 
-On a memory-capped host, set `SQLITE_CACHE_SIZE_MB`. The default suits a large dedicated machine, and it will get a small container killed for running out of memory.
+`SQLITE_CACHE_SIZE_MB` sizes SQLite's page cache for the telemetry database. You normally do not need to set it: the default fits the memory Traceway may use.
 
-The variable sizes SQLite's page cache for the telemetry database. Three things decide what it really costs:
+Three things decide what the cache really costs:
 
 - **It is per connection.** Every connection to the telemetry database keeps its own cache, and Traceway opens up to 4 of them.
 - **It costs about twice its size.** The SQLite driver stores each 4 KB page in an 8 KB slot, so a 32 MB cache takes about 64 MB of memory.
@@ -116,38 +116,29 @@ So the most the caches can take is:
 4 connections x 2 x SQLITE_CACHE_SIZE_MB
 ```
 
-With the default of `512` that is 4 GB. One connection alone reaches about 1 GB within seconds of startup once the telemetry file is larger than about 500 MB, because the retention pass reads through it.
+The default is available memory in MB divided by 32, with a minimum of `4` and a maximum of `64`. The table shows the approximate total for four connections on Linux.
 
-A good starting point is the container's memory in MB divided by 32. That keeps the caches within a quarter of the container:
-
-| Container memory | `SQLITE_CACHE_SIZE_MB` | Most the caches can take |
-|------------------|------------------------|--------------------------|
+| Memory | Default | Most the caches can take |
+|--------|---------|--------------------------|
 | 512 MB | `16` | 128 MB |
 | 1 GB | `32` | 256 MB |
-| 2 GB | `64` | 512 MB |
-| 4 GB | `128` | 1 GB |
-| 8 GB | `256` | 2 GB |
-| 16 GB or more | `512` (default) | 4 GB |
+| 2 GB or more | `64` | 512 MB |
 
-```bash
-docker run -d --name traceway \
-  --memory=1g \
-  -p 80:80 \
-  -v "$(pwd)/traceway-data:/data" \
-  -e JWT_SECRET="your-jwt-secret-min-32-characters-long" \
-  -e SQLITE_CACHE_SIZE_MB="32" \
-  ghcr.io/tracewayapp/traceway:sqlite
-```
+The memory is the container's limit (`docker run --memory`, `resources.limits.memory` on Kubernetes, `MemoryMax` on a systemd unit). Without a limit it is the host's memory. Outside Linux, where Traceway does not read it, the default is `64`.
+
+A larger cache rarely helps, because the operating system caches the file as well. Dashboard reads on a 3 GB telemetry file took the same time with 32 MB as with 512 MB. Up to v2.2.1 the default was `512`, which can take 4 GB. To keep that, set `SQLITE_CACHE_SIZE_MB=512`.
 
 The rest of the container is not spare. Dashboard queries need about 150 MB of working memory on top of the caches, the source map cache has its own cap (`SOURCEMAP_CACHE_MAX_BYTES_MB`, 500 MB by default), and the operating system uses what is left to cache the database file. That file cache serves every read the SQLite cache does not hold, so a smaller `SQLITE_CACHE_SIZE_MB` changes where pages are cached, not what queries return.
 
 512 MB is only enough while the telemetry file is small. Once it grows to several GB, give the container at least 1 GB, or the first dashboard opened after a restart can take minutes.
 
-The server logs the value it is using at startup:
+The server logs the value at startup, and where it comes from:
 
 ```
-SQLite telemetry database opened at /data/traceway_telemetry.db (page cache: 32 MB per connection, up to 4 connections)
+SQLite telemetry database opened at /data/traceway_telemetry.db (page cache: 32 MB per connection, up to 4 connections, sized from a cgroup memory limit of 1024 MB)
 ```
+
+A value you set yourself ends in `set by SQLITE_CACHE_SIZE_MB` instead.
 
 The sign of a cache that is too large is a container that restarts with exit code 137 (`OOMKilled`) when a dashboard opens or during heavy ingest, with nothing in the application log before the restart.
 

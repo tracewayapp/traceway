@@ -188,10 +188,10 @@ The tag needs CGO, so a C compiler has to be installed. [DuckDB telemetry](#duck
 The startup log tells you which store you got. This is the line to look for:
 
 ```
-DuckDB telemetry database opened at
+DuckDB telemetry database opened in memory (memory limit: 8192MiB, sized from 16384 MB of host memory)
 ```
 
-A path follows it once you keep data on disk. If the line says `SQLite telemetry database opened` instead, the tag did not reach the build.
+Once you keep data on disk, it says `at` and the path instead of `in memory`. If the line says `SQLite telemetry database opened` instead, the tag did not reach the build.
 
 ### Open the dashboard
 
@@ -229,12 +229,12 @@ The embedded server reads these from your process environment. Set them before `
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `DUCKDB_MEMORY_LIMIT` | *(unset, about 80% of the RAM DuckDB sees)* | Memory budget for the engine, for example `1GB`. A ceiling, not a reservation. |
+| `DUCKDB_MEMORY_LIMIT` | *automatic* | DuckDB's buffer manager starts at half the available memory on Linux and can grow to 80% for large indexes. Queries and the host application need additional memory. A value such as `1GB` stays fixed. On macOS and Windows, DuckDB chooses its own default. |
 | `DUCKDB_THREADS` | *(unset, all cores)* | Caps the engine's thread count, for example `2`. |
 | `DUCKDB_CHECKPOINT_THRESHOLD` | *(unset, 16MB)* | WAL size that triggers a checkpoint, for example `256MB`. Rarely needs changing in development. |
 | `DUCKDB_RETENTION_DAYS` | `30` | Days of telemetry to keep. A cleanup pass runs at startup and then every hour. Set to `0` to keep everything. |
 
-On a laptop the defaults are fine. Inside a memory-capped dev container DuckDB sees the host's RAM, not the container limit, so set `DUCKDB_MEMORY_LIMIT` to about half the container's memory. A value DuckDB cannot parse makes `Run` panic at startup with a message that names the option.
+In a Linux dev container, Traceway uses the container's memory limit to calculate the default. See [DuckDB memory sizing](/server/duckdb#memory-sizing) before choosing an override. A value DuckDB cannot parse makes `Run` panic at startup with a message that names the option.
 
 <Callout type="info">
   Backend v2.0.3 and earlier ignore these four variables in embedded mode and always use the defaults.
@@ -332,7 +332,7 @@ A plain `go build` still works. It stores telemetry in SQLite instead of DuckDB,
 
 Two things to know while you are on it:
 
-- **Memory.** A file-backed SQLite telemetry database keeps a page cache inside your process, and its default can grow to several gigabytes. Set the `SQLITE_CACHE_SIZE_MB` environment variable, for example `16`, before your app starts. [Memory sizing](/server/sqlite#memory-sizing) explains the numbers. The in-memory default is not affected.
+- **Memory.** A file-backed SQLite telemetry database keeps a page cache per connection. The default is 4 to 64 MB per connection, which can cost up to about 512 MB across four connections including allocator overhead. To make it smaller, set the `SQLITE_CACHE_SIZE_MB` environment variable, for example `16`, before your app starts. [Memory sizing](/server/sqlite#memory-sizing) explains the numbers. The in-memory default is not affected.
 - **Switching to DuckDB.** Add the tag and rebuild. Users, projects and tokens carry over, because the main database is the same file. Telemetry does not: the DuckDB build starts a fresh `traceway_telemetry.duckdb`, and the old `traceway_telemetry.db` files can be deleted.
 
 See [Build Tags](/server/build-tags) for the full list of storage combinations.

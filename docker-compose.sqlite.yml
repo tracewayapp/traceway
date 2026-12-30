@@ -15,8 +15,8 @@ services:
       # TRUSTED_PROXY_HEADER: "X-Real-IP"
 
       # The telemetry page cache is per connection (up to 4) and costs about twice
-      # its size, so the 512 MB default can take up to 4 GB. On a memory-capped
-      # host set it to the container's memory in MB divided by 32: 32 for 1 GB.
+      # its size. It defaults to the container's memory limit, or the host's memory,
+      # in MB divided by 32, with a minimum of 4 and a maximum of 64.
       # SQLITE_CACHE_SIZE_MB: "32"
 
       # Optional retention knobs. Defaults are 30 days; set to "0" to disable.

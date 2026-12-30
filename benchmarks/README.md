@@ -448,10 +448,11 @@ For DuckDB, build the backend with the following and pass `--build duckdb`:
 Any other variable is refused: retention deletes old rows and files as soon as the
 backend starts, so the run only ever works on its own temporary folder.
 
-In `limits.json`, `measured` is the highest of ten runs on GitHub runners and `limit`,
-1.5 times that, is where the job fails. Take new values from there and not from a local
-run: start the workflow for your branch in the Actions tab at least five times, each
-after the one before has finished, and read the job summaries. When a change is meant
+In `limits.json`, `measured` is the highest value from at least five runs on GitHub
+runners. The job fails above `limit`, 1.5 times that value. To update the values,
+start the workflow for your branch in the Actions tab at least five times. Wait for
+each run to finish before starting the next one and use the measurements from the
+job summaries. Local runs are unsuitable for setting limits. When a change is meant
 to use more, raise both in the same pull request and say why there. When a change makes
 the backend use less, lower them, or the gain can be lost again unnoticed. A value
 without a limit needs a `note` that says why.

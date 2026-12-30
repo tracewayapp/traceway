@@ -194,6 +194,7 @@ export default function EmbeddedDashboardsPage() {
           <SectionHead align="center" title="Questions about embedded dashboards" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "Can one customer see another customer's data?",

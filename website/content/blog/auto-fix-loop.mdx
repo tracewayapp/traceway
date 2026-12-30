@@ -291,7 +291,7 @@ While building it I had to start thinking about whole new sets of issues, primar
 
 Another thing that I did not expect was that the agent made two completely different decisions in two separate runs and decided to ignore the CLAUDE.md instructions on how to write code leading to pretty mediocre results. Focusing on driving outcomes will be next, evaluating the changes done to the prompt/tooling/steps/skills will probably play a much larger role than the changes themselves. Having a non deterministic system and trying to improve upon it will obviously require a lot of measurements.
 
-The final thing that this little experiment left me thinking about is the observability piece of the agent itself. I spent a total of \~$10 across 3-4 runs of the agent, it was easy to track and to check what the agent was doing. Running this at scale would be a completely different beast. The GenAI spec in OTel is done and having great support for it in Traceway is on my roadmap, building a better agent will help me make sure it's implemented well.
+The final thing that this little experiment left me thinking about is the observability piece of the agent itself. I spent a total of \~$10 across 3-4 runs of the agent, it was easy to track and to check what the agent was doing. Running this at scale would be a completely different beast. Traceway now ships native OpenTelemetry GenAI support in [AI Tracing](/product/ai-tracing) and open incident benchmarks on [AI SRE Bench](/benchmarks).
 
 ***
 

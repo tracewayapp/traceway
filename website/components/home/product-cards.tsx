@@ -22,7 +22,7 @@ const CARDS: Card[] = [
     alt: "The Endpoints page in light mode: total time per endpoint over 24 hours and a table of calls, typical, slow and awful latency with an impact rating" },
   { title: "Exceptions", replaces: "Sentry", href: "/product/stack-traces", src: "/images/home/card-exceptions.webp", width: 1000, height: 656,
     alt: "The Issues page in light mode: exception groups from every project with their trend, event count and when they were last seen" },
-  { title: "Session replay", replaces: "LogRocket · PostHog", href: "/product/rum", src: "/images/home/card-session-replay.webp", width: 1000, height: 656,
+  { title: "Session replay", replaces: "LogRocket · PostHog", href: "/product/session-replay", src: "/images/home/card-session-replay.webp", width: 1000, height: 656,
     alt: "The Sessions page in light mode: recorded browser sessions with their user, the rule that recorded them, duration and version" },
   { title: "Web Vitals", replaces: "SpeedCurve", href: "/product/rum", src: "/images/home/card-web-vitals.webp", width: 1000, height: 656,
     alt: "The Web Performance dashboard in light mode: Largest Contentful Paint, Interaction to Next Paint and Cumulative Layout Shift with their good, needs improvement and poor ratings" },

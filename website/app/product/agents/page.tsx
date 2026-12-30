@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
+import { RelatedReading } from "@/components/related-reading";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
@@ -88,6 +89,7 @@ export default function AgentsPage() {
           <SectionHead align="center" title="Questions about Traceway for agents" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "Should I use MCP, the skills or the CLI?",
@@ -114,6 +116,14 @@ export default function AgentsPage() {
           </div>
         </div>
       </section>
+
+      <RelatedReading
+        slugs={[
+          "auto-fix-loop",
+          "mcp-server",
+          "traceway-2-0",
+        ]}
+      />
     </main>
   );
 }

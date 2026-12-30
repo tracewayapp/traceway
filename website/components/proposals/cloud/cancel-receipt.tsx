@@ -56,6 +56,9 @@ export function CancelReceipt() {
               <Link href={CLOUD.register} className="btn btn-accent">
                 Get started <ArrowRight className="h-4 w-4" />
               </Link>
+              <Link href="/self-hosted" className="btn btn-ghost">
+                Self-host under MIT
+              </Link>
             </div>
           </div>
 

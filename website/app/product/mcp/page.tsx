@@ -5,6 +5,7 @@ import { ArrowRight } from "lucide-react";
 import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { AuroraBackground } from "@/components/aurora-background";
 import { CopyCommand } from "@/components/copy-command";
 import { TopShade } from "@/components/band-decor";
@@ -102,6 +103,7 @@ export default function McpPage() {
           <SectionHead align="center" title="Questions about the MCP server" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "What is the difference between MCP and the agent skills?",
@@ -153,7 +155,9 @@ export default function McpPage() {
       </section>
 
       <div data-proposal="mcp-call" data-code="C01" data-title="Book a call">
-        <CobaltCall
+        <RelatedReading slugs={["mcp-server", "auto-fix-loop", "traceway-2-0"]} />
+
+      <CobaltCall
           title="Watch your agent read production."
           description="Bring your MCP client to a 30-minute call. We connect it to Traceway with you and let it take the last error your users hit."
           docsHref={MCP_DOCS}

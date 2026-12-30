@@ -6,6 +6,7 @@ import { ArrowRight, Braces, GitBranch, Radio } from "lucide-react";
 import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { FeatureRow } from "@/components/feature-row";
 import { AuroraBackground } from "@/components/aurora-background";
 import { TracingShowcase } from "@/components/tracing-showcase";
@@ -162,13 +163,15 @@ export default function TracesPage() {
         </section>
       </div>
 
+      <RelatedReading slugs={["traces-vs-spans", "traceway-2-0", "why-error-is-17"]} />
+
       <CobaltCall docsHref={tracingDocs} />
 
 
       <section className="wrap py-16 sm:py-20" aria-label="Tracing questions">
         <div className="mx-auto max-w-3xl">
           <SectionHead align="center" title="Questions about tracing" />
-          <FaqList items={[
+          <FaqList structuredData items={[
             {
               q: "Can I use my existing OpenTelemetry instrumentation?",
               a: "Yes. Send traces with an OpenTelemetry SDK or Collector using OTLP over HTTP, in protobuf or JSON format. Traceway keeps the original trace and span IDs. Backend tracing works independently of the Traceway browser SDK.",

@@ -47,8 +47,14 @@ export const OBSERVE: NavItem[] = [
   },
   {
     title: "Real user monitoring",
-    description: "Web and mobile speed, crashes and replay.",
+    description: "Web and mobile speed, Core Web Vitals, and crashes.",
     href: "/product/rum",
+    icon: Video,
+  },
+  {
+    title: "Session replay",
+    description: "Privacy-first web, Flutter, iOS, and Android replay.",
+    href: "/product/session-replay",
     icon: Video,
   },
   {
@@ -112,6 +118,11 @@ export const RESOURCES: Omit<NavItem, "icon">[] = [
     title: "Blog",
     description: "How we build Traceway and what we learn running it.",
     href: "/blog",
+  },
+  {
+    title: "Self-hosted",
+    description: "Run one MIT-licensed Docker container on your own server.",
+    href: "/self-hosted",
   },
   {
     title: "Releases",

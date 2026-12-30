@@ -4,6 +4,7 @@ import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
 import { FaqStructuredData } from "@/components/faq-structured-data";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { TopShade } from "@/components/band-decor";
 import { StackTracesHero } from "@/components/stack-traces/stack-traces-hero";
 import { StackTracesIssueList } from "@/components/stack-traces/stack-traces-issue-list";
@@ -44,6 +45,8 @@ export default function StackTracesPage() {
         <StackTracesReplay />
         <StackTracesSymbolication />
       </div>
+
+      <RelatedReading slugs={["reliable-apps-crash-so-why-does-go-recover-panics", "system-design-of-a-symbolicator", "deep-dive-into-the-sourcemaps"]} />
 
       <CobaltCall title={STACK_CALL.title} description={STACK_CALL.description} docsHref={STACK_CALL.docsHref} />
 

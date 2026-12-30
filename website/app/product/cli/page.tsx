@@ -337,6 +337,7 @@ export default function CliPage() {
           <SectionHead align="center" title="Questions about the CLI" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "How do I log in on a server without a browser?",

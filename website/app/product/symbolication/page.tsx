@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import { TopShade } from "@/components/band-decor";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { FaqList } from "@/components/faq-list";
 import { FaqStructuredData } from "@/components/faq-structured-data";
 import { ProductMarquee } from "@/components/product-marquee";
@@ -116,7 +117,9 @@ export default function SymbolicationPage() {
         data-code="C01"
         data-title="Bring your worst crash"
       >
-        <CobaltCall
+        <RelatedReading slugs={["deep-dive-into-the-sourcemaps", "system-design-of-a-symbolicator", "flutter-symbolication"]} />
+
+      <CobaltCall
           title="Bring your least readable crash."
           description="Bring a stack trace from your release build to a 30-minute call, and we will set up its symbol upload with you."
           docsHref={SYMBOLICATOR_DOCS}

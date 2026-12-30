@@ -51,8 +51,8 @@
 /blog/v1.7.8                    /releases/v1.7.8                    301
 /blog/v1.7.9                    /releases/v1.7.9                    301
 
-/product/session-replay /product/rum 301
-/product/session-replay/ /product/rum 301
+/pricing /cloud 301
+/pricing/ /cloud 301
 
 /product/performance /product/traces 301
 /product/performance/ /product/traces 301

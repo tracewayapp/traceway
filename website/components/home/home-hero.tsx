@@ -21,11 +21,12 @@ export function HomeHero() {
             className="mt-6"
           />
           <h1 className="mt-8">
-            Open-source observability <em>for OpenTelemetry.</em>
+            OpenTelemetry observability{" "}
+            <em>for errors, logs, traces and replay.</em>
           </h1>
           <p className="hero-sub text-pretty">
-            Self-host logs, traces, metrics and session replay in one container,
-            or run them on Traceway Cloud.
+            Open-source and MIT licensed. Self-host one container with metrics
+            and AI tracing included, or run on Traceway Cloud.
           </p>
           <div className="hero-cta-row justify-center">
             <Link href={CLOUD_REGISTER_URL} className="btn btn-accent">

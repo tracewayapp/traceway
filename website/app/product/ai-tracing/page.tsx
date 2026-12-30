@@ -7,6 +7,7 @@ import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { AuroraBackground } from "@/components/aurora-background";
 
 export const metadata: Metadata = {
@@ -42,7 +43,7 @@ export default function AiTracingPage() {
               src="/images/ai-tracing/agent-trace.webp"
               alt="The trace of one support_agent run: input and output guardrails, three claude-sonnet-5-5 calls, the load_skill, search_help_center and execute_code tools with an embedding, a vector search and a rerank under them, and a failed GET 500 inside get_invoice"
               width={1600}
-              height={1049}
+              height={869}
               sizes="(min-width: 1280px) 1184px, 100vw"
               priority
               fetchPriority="high"
@@ -188,6 +189,8 @@ export default function AiTracingPage() {
         </section>
       </div>
 
+      <RelatedReading slugs={["auto-fix-loop", "mcp-server", "traceway-2-0"]} />
+
       <CobaltCall docsHref="https://docs.tracewayapp.com/client/openrouter" />
 
 
@@ -196,6 +199,7 @@ export default function AiTracingPage() {
           <SectionHead align="center" title="Questions about AI tracing" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "Why do I need AI observability?",

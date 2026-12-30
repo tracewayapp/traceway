@@ -7,9 +7,15 @@ const TABS: Tab[] = [
   { label: "Releases", href: "/releases", key: "releases" },
 ];
 
-export function BlogTabs({ active }: { active: "blog" | "releases" }) {
+export function BlogTabs({
+  active,
+  className = "mb-12",
+}: {
+  active: "blog" | "releases";
+  className?: string;
+}) {
   return (
-    <div className="mb-12">
+    <div className={className}>
       <nav className="blog-tabs">
         {TABS.map((tab) => (
           <Link

@@ -7,6 +7,7 @@ import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { AuroraBackground } from "@/components/aurora-background";
 import { TracingShowcase } from "@/components/tracing-showcase";
 
@@ -69,6 +70,23 @@ export default function ObservabilityPage() {
       </section>
 
       <div className="band-light">
+        <section id="service-map" className="wrap pt-20 scroll-mt-24">
+          <SectionHead
+            title={
+              <>
+                Follow the request across services <em>before you read a single span.</em>
+              </>
+            }
+            description="Every trace draws its own service map from the spans it collected: mailers enters shop-worker, fans out to shop-backend and seven PostgreSQL queries, and marks the failing 390 ms SMTP call in red. Click any service or edge to open that span below."
+          />
+          <Shot
+            src="/images/observability-service-map.png"
+            alt="Trace service map for orders.send_confirmation_email: mailers calls shop-worker (1.75 s, 100% failed), which calls shop-backend (1.33 s) and seven PostgreSQL queries plus smtp.mailprovider.example (390 ms, 100% failed)"
+            width={2880}
+            height={880}
+          />
+        </section>
+
         <section id="span-explorer" className="wrap pt-20 scroll-mt-24">
           <SectionHead
             title={
@@ -82,7 +100,7 @@ export default function ObservabilityPage() {
             src="/images/observability-span-waterfall.png"
             alt="A trace of orders.send_confirmation_email across shop-backend and shop-worker: GET /api/products/:id takes 1.33 s, load_reviews 856 ms, recommendations.fetch 472 ms with its details open, and smtp.send fails after 390 ms"
             width={2880}
-            height={1888}
+            height={1520}
           />
           <MoreLink href="/product/traces">Search spans and follow traces</MoreLink>
         </section>
@@ -248,6 +266,8 @@ export default function ObservabilityPage() {
         </section>
       </div>
 
+      <RelatedReading slugs={["traces-vs-spans", "why-error-is-17", "sqlite-vs-duckdb"]} />
+
       <CobaltCall docsHref={otelDocs} />
 
       <section className="wrap pt-10 pb-24">
@@ -255,6 +275,7 @@ export default function ObservabilityPage() {
           <SectionHead align="center" title="Questions about logs, traces and metrics" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "Do I need a Traceway SDK on the backend?",

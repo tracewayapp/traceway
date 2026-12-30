@@ -8,10 +8,10 @@ export const CLOUD_REGISTER_URL = "https://cloud.tracewayapp.com/register";
 export const REPLACES: { what: string; tools: string[]; href: string }[] = [
   { what: "Exceptions, symbolication, mobile crashes", tools: ["Sentry"], href: "/product/stack-traces" },
   { what: "Logs, traces, metrics, endpoints", tools: ["Datadog", "New Relic", "Dash0"], href: "/product/observability" },
-  { what: "Self-hosted, one container", tools: ["ELK Stack", "HyperDX", "VictoriaMetrics", "VictoriaLogs", "VictoriaTraces"], href: "https://docs.tracewayapp.com/server" },
+  { what: "Self-hosted, one container", tools: ["ELK Stack", "HyperDX", "VictoriaMetrics", "VictoriaLogs", "VictoriaTraces"], href: "/self-hosted" },
   { what: "Dashboards", tools: ["Grafana Cloud"], href: "/product/dashboards" },
   { what: "RUM, release regressions", tools: ["SpeedCurve"], href: "/product/rum" },
-  { what: "Session replay", tools: ["LogRocket", "PostHog"], href: "/product/rum" },
+  { what: "Session replay", tools: ["LogRocket", "PostHog"], href: "/product/session-replay" },
   { what: "AI tracing", tools: ["Langfuse"], href: "/product/ai-tracing" },
   { what: "Uptime monitors", tools: ["Pingdom", "Uptime Kuma"], href: "/product/monitors" },
   { what: "Status pages", tools: ["Statuspage"], href: "/product/monitors" },

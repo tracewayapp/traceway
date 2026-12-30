@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { FaqStructuredData } from "@/components/faq-structured-data";
 import { OnCallHero } from "@/components/on-call/on-call-hero";
 import { OnCallPages } from "@/components/on-call/on-call-pages";
@@ -46,6 +47,8 @@ export default function OnCallPage() {
         <OnCallWho />
         <OnCallRecord />
       </div>
+
+      <RelatedReading slugs={["auto-fix-loop", "reliable-apps-crash-so-why-does-go-recover-panics", "why-error-is-17"]} />
 
       <CobaltCall title={ON_CALL_CALL.title} description={ON_CALL_CALL.description} docsHref={ON_CALL_CALL.docsHref} />
 

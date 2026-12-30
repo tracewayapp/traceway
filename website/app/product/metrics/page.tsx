@@ -6,6 +6,7 @@ import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
+import { RelatedReading } from "@/components/related-reading";
 import { AuroraBackground } from "@/components/aurora-background";
 
 export const metadata: Metadata = {
@@ -111,6 +112,8 @@ export default function MetricsPage() {
         </section>
       </div>
 
+      <RelatedReading slugs={["sqlite-observability-stack", "sqlite-vs-duckdb", "break-sqlite-traceway"]} />
+
       <CobaltCall docsHref="https://docs.tracewayapp.com/learn/metrics" />
 
 
@@ -119,6 +122,7 @@ export default function MetricsPage() {
           <SectionHead align="center" title="Questions about metrics" />
           <div className="mt-4">
             <FaqList
+              structuredData
               items={[
                 {
                   q: "How do I emit an application metric?",

@@ -48,8 +48,13 @@ func Shutdown(ctx context.Context) {
 	}
 }
 
+// Docker and supervisord kill a process 10 seconds after they asked it to stop
+// unless told otherwise, so the snapshot must be out before that.
+const latestSnapshot = 5 * time.Second
+
 // A slow handoff gets the whole caller budget. Export a snapshot halfway
-// through, then shut the providers down after the handoffs or on cancellation.
+// through, or after latestSnapshot, then shut the providers down after the
+// handoffs or on cancellation.
 func runShutdownWorkers(ctx context.Context, drain, flush func(context.Context), shutdown func(context.Context) error, workers ...func(context.Context)) {
 	defer func() {
 		flushCtx := ctx
@@ -78,7 +83,7 @@ func runShutdownWorkers(ctx context.Context, drain, flush func(context.Context),
 	}
 	var midpoint <-chan time.Time
 	if deadline, ok := ctx.Deadline(); ok {
-		timer := time.NewTimer(time.Until(deadline) / 2)
+		timer := time.NewTimer(min(time.Until(deadline)/2, latestSnapshot))
 		defer timer.Stop()
 		midpoint = timer.C
 	}

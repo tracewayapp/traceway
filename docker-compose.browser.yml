@@ -54,6 +54,8 @@ services:
     volumes:
       - traceway-data:/data
     restart: unless-stopped
+    # Longer than SHUTDOWN_TIMEOUT_SECONDS (25), so that accepted uploads are stored.
+    stop_grace_period: 30s
 
 volumes:
   traceway-data:

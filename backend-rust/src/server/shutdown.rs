@@ -12,8 +12,11 @@ use crate::{
     app::App, client_metrics, db::dialect::SHARED, error::Result, ext, monitoring, slo, unwind,
 };
 
+/// When self-monitoring exports a snapshot at the latest: Docker kills a container after 10 seconds.
+const FIRST_FLUSH: Duration = Duration::from_secs(5);
+
 /// Stores the recordings and client metrics that wait, and hands SLO shards and claimed monitor runs
-/// back. Self-monitoring keeps exporting throughout, with a snapshot halfway, and shuts down last.
+/// back. Self-monitoring keeps exporting throughout, with a snapshot on the way, and shuts down last.
 pub fn finish_work(app: &Arc<App>, deadline: Instant, recordings: Option<JoinHandle<()>>) {
     let left = move || deadline.saturating_duration_since(Instant::now());
     let mut work = Work::new(app);
@@ -25,7 +28,7 @@ pub fn finish_work(app: &Arc<App>, deadline: Instant, recordings: Option<JoinHan
     }
 
     let monitored = app.reporter.is_some();
-    if monitored && !work.wait(left() / 2) {
+    if monitored && !work.wait((left() / 2).min(FIRST_FLUSH)) {
         work.start(move |_| monitoring::flush(left()));
     }
     let mut finished = work.wait(left());

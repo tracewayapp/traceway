@@ -34,6 +34,8 @@ services:
     volumes:
       - traceway-rust-data:/data
     restart: unless-stopped
+    # Longer than SHUTDOWN_TIMEOUT_SECONDS (25), so that accepted uploads are stored.
+    stop_grace_period: 30s
 
 volumes:
   traceway-rust-data:

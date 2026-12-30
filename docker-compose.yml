@@ -32,6 +32,8 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+    # Longer than SHUTDOWN_TIMEOUT_SECONDS (25), so that accepted uploads are stored.
+    stop_grace_period: 30s
 
   clickhouse:
     image: clickhouse/clickhouse-server:24.8-alpine

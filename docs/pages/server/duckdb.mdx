@@ -93,7 +93,9 @@ Out of Memory Error: could not allocate block of size 256.0 KiB (1023.8 MiB/1.0 
 
 ### Upgrading from v2.2.1 or earlier
 
-The default was 80% of the memory, and the compose files and the example above set `2GB`. The new default is half, and a database with many spans keeps up to 80%. If you still set `DUCKDB_MEMORY_LIMIT` to `2GB` from the old example, remove it: the server never raises a value that you set. To keep the old default instead, set it as a size, for example `1600MB` for a 2 GB container. DuckDB does not accept a percentage.
+The default was 80% of memory. The DuckDB Compose file and the Docker example also used to set `DUCKDB_MEMORY_LIMIT=2GB`. Remove that setting to enable automatic sizing, which starts at half of available memory and can rise to 80% for large indexes. To keep a fixed budget, specify a size such as `1600MB` for a 2 GB container. DuckDB does not accept a percentage.
+
+The [browser image](/server/browser) examples still set `2GB` to leave room for Chromium. If you run browser checks in the same container, account for each concurrent browser before changing that budget.
 
 ## Persistence
 

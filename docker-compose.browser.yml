@@ -18,11 +18,10 @@ services:
       # TRUSTED_PROXIES: "172.18.0.0/16"
       # TRUSTED_PROXY_HEADER: "X-Real-IP"
 
-      # DuckDB's buffer manager defaults to half of the container limit
-      # (or host memory) and can grow to 80% for the span index. A value
-      # set here stays fixed. Allow extra memory for large queries and
-      # for each concurrent Chromium instance.
-      # DUCKDB_MEMORY_LIMIT: "4GB"
+      # Keep the buffer budget fixed here because Chromium shares the
+      # container. Allow at least 4 GB total for two browser checks and
+      # more for large queries or indexes.
+      DUCKDB_MEMORY_LIMIT: "2GB"
       # DUCKDB_THREADS: "4"
       # DUCKDB_CHECKPOINT_THRESHOLD: "256MB"
 

@@ -348,6 +348,7 @@
 	"auth_error_invalid_credentials": "Invalid credentials",
 	"auth_error_invalid_email_or_password": "Invalid email or password",
 	"auth_error_invite_required": "This server is invite-only. Ask an admin to invite you.",
+	"auth_error_oauth_email_unverified": "An account with this email already exists, but your provider did not confirm that the email is yours. Sign in with your password or ask an admin.",
 	"auth_error_oauth_failed": "Sign-in failed. Please try again.",
 	"auth_error_oauth_no_email": "We couldn't read an email address from that account. Please make sure it has a verified email and try again.",
 	"auth_error_password_min_length": "Password must be at least 8 characters",

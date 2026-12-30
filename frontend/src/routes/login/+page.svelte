@@ -20,6 +20,7 @@
 	const ERROR_MESSAGES: Record<string, () => string> = {
 		oauth_failed: () => m.auth_error_oauth_failed(),
 		oauth_no_email: () => m.auth_error_oauth_no_email(),
+		oauth_email_unverified: () => m.auth_error_oauth_email_unverified(),
 		invite_required: () => m.auth_error_invite_required(),
 		invalid_credentials: () => m.auth_error_invalid_email_or_password()
 	};

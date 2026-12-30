@@ -42,7 +42,8 @@ class Issuer(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path=='/userinfo':
-            self.send(dict(sub=self.user,email=self.user+'@example.net',email_verified=True,name=self.user))
+            confirms = {} if self.user.startswith('unconfirmed') else dict(email_verified=True)
+            self.send(dict(sub=self.user,email=self.user+'@example.net',name=self.user,**confirms))
         else:
             url = self.server.url
             self.send(dict(issuer=url, authorization_endpoint=url+getattr(self.server,'login','/login'),token_endpoint=url+'/token',
@@ -350,6 +351,18 @@ class Mixed(unittest.TestCase):
                 joined = end.call('POST',f"me/invitations/{invitation['id']}/accept",token=guest)
                 self.assertEqual([o['id'] for o in joined['organizations']],[org])
                 self.assertEqual(self.signed_in(end,jar,self.begin(start,jar))[1],'false')
+
+    def test_an_address_the_provider_does_not_confirm(self):
+        """It is not enough to get into an account that exists."""
+        self.issuer.user = 'unconfirmed'
+        account = dict(email='unconfirmed@example.net',password='sample-passphrase')
+        for server in self.servers:
+            with self.subTest(server=server), self.up(server) as c:
+                if server is self.servers[0]:
+                    c.call('POST','register',dict(account,name='Jo',organizationName='Lab',timezone='UTC'),status=201)
+                jar = {}
+                self.refused(c,jar,self.begin(c,jar),'oauth_email_unverified')
+                self.assertTrue(c.call('POST','login',account)['token'])
 
     def test_finish_after_a_switch(self):
         for start, end in (self.servers,self.servers[::-1]):

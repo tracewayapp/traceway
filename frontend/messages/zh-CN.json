@@ -348,6 +348,7 @@
 	"auth_error_invalid_credentials": "凭据无效",
 	"auth_error_invalid_email_or_password": "邮箱或密码错误",
 	"auth_error_invite_required": "此服务器仅限受邀用户使用。请联系管理员邀请你。",
+	"auth_error_oauth_email_unverified": "已存在使用此邮箱的账号，但登录提供方未确认该邮箱属于你。请使用密码登录，或联系管理员。",
 	"auth_error_oauth_failed": "登录失败，请重试。",
 	"auth_error_oauth_no_email": "无法从该账号获取邮箱地址。请确保该账号已验证邮箱后重试。",
 	"auth_error_password_min_length": "密码长度至少为 8 个字符",

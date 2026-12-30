@@ -98,6 +98,8 @@ fn with_cookie(redirect: Redirect, cookie: &str) -> Result<Response> {
 enum Refusal {
     Failed,
     NoEmail,
+    /// An account has this address, and the provider does not say that it is this person's.
+    EmailUnverified,
     InviteRequired,
 }
 
@@ -106,6 +108,7 @@ impl Refusal {
         let reason = match self {
             Self::Failed => "oauth_failed",
             Self::NoEmail => "oauth_no_email",
+            Self::EmailUnverified => "oauth_email_unverified",
             Self::InviteRequired => "invite_required",
         };
         Redirect::to(&format!("{base}/login?error={reason}"))
@@ -152,8 +155,9 @@ fn complete(
     let mut db = app.db()?;
     let tx = db.transaction()?;
     registration::take_turn(&tx)?;
-    let Some(user) = account(&tx, provider.kind, &profile)? else {
-        return Ok(Refusal::InviteRequired.redirect(target));
+    let user = match account(&tx, provider.kind, &profile)? {
+        Ok(user) => user,
+        Err(refusal) => return Ok(refusal.redirect(target)),
     };
     let is_member = join(&tx, provider.kind, &profile, user)?;
     let email = users::email(&tx, user)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
@@ -167,24 +171,28 @@ fn complete(
 }
 
 /// The account that belongs to a profile, which is created when its owner may have one.
-fn account(tx: &Connection, kind: Kind, profile: &Profile) -> Result<Option<i64>> {
+fn account(
+    tx: &Connection,
+    kind: Kind,
+    profile: &Profile,
+) -> Result<std::result::Result<i64, Refusal>> {
     let known = users::by_external(tx, kind.name(), &profile.subject)?;
     let user = match known {
         Some(user) => user,
         None => match users::by_address(tx, &profile.email)? {
-            Some(_) if !profile.email_verified => return Ok(None),
+            Some(_) if !profile.email_verified => return Ok(Err(Refusal::EmailUnverified)),
             Some(user) => {
                 users::link(tx, user, &external(kind, profile))?;
                 user
             }
             None if may_register(tx, kind, profile)? => create(tx, kind, profile)?,
-            None => return Ok(None),
+            None => return Ok(Err(Refusal::InviteRequired)),
         },
     };
     if profile.email_verified {
         users::verify_address(tx, user, &profile.email, &now())?;
     }
-    Ok(Some(user))
+    Ok(Ok(user))
 }
 
 fn external<'a>(kind: Kind, profile: &'a Profile) -> External<'a> {

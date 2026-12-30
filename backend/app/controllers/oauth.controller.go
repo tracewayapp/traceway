@@ -197,8 +197,10 @@ func (a oauthController) findOrCreateUser(c *gin.Context, provider string, gothU
 	}
 
 	if existing != nil {
+		// The account may belong to somebody else: whoever controls an identity at
+		// a provider that does not check addresses could take it over.
 		if !services.OAuthEmailVerified(provider, gothUser.RawData) {
-			a.redirectError(c, "invite_required")
+			a.redirectError(c, "oauth_email_unverified")
 			return nil, errors.New("email not verified")
 		}
 		if err := transactional.UserRepository.LinkOAuth(tracewayTx, existing.Id, provider, gothUser.UserID, gothUser.AvatarURL); err != nil {

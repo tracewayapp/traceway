@@ -26,6 +26,7 @@ var indexBudget *duckDBIndexBudget
 type duckDBIndexBudget struct {
 	mu                         sync.Mutex
 	memoryMiB, limitMiB, spans int64
+	otherIndexBytes            int64
 }
 
 // ReserveDuckDBSpans accounts for concurrent batches before their appenders
@@ -39,7 +40,7 @@ func ReserveDuckDBSpans(ctx context.Context, count int64) error {
 	defer b.mu.Unlock()
 
 	spans := b.spans + count
-	if err := b.grow(ctx, spans*duckDBSpanIndexBytes); err != nil {
+	if err := b.grow(ctx, spans); err != nil {
 		return err
 	}
 	b.spans = spans
@@ -78,10 +79,14 @@ func PrepareDuckDBRetention(ctx context.Context) error {
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.grow(ctx, b.spans*duckDBSpanIndexBytes+entries*duckDBRetentionIndexBytes)
+	// Other indexes can stay resident until a checkpoint. Include the
+	// latest estimate when reserving spans between retention passes.
+	b.otherIndexBytes = entries * duckDBRetentionIndexBytes
+	return b.grow(ctx, b.spans)
 }
 
-func (b *duckDBIndexBudget) grow(ctx context.Context, indexBytes int64) error {
+func (b *duckDBIndexBudget) grow(ctx context.Context, spans int64) error {
+	indexBytes := spans*duckDBSpanIndexBytes + b.otherIndexBytes
 	need := duckDBLimitMiB(b.memoryMiB, indexBytes)
 	if need <= b.limitMiB {
 		return nil

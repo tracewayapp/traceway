@@ -78,7 +78,7 @@ Allow additional memory for Traceway and for queries that allocate outside the b
 
 The index of stored spans can take about 70 MB per million spans. Traceway allows 90 bytes per span to leave room for writes. In a 2 GB container the default starts to rise at about 12 million spans. Traceway counts existing spans at startup and checks for growth as new batches arrive. Expired spans stop counting towards future increases.
 
-Before deleting expired data, Traceway also counts the indexes on sessions, recording reasons, profiling stacks and SLO buckets. A database with few spans can still need a larger budget. Traceway logs each increase, up to 80% of available memory. The budget can decrease on restart.
+Before deleting expired data, Traceway also counts index entries for sessions, recording reasons, profiling stacks and SLO buckets. These indexes can stay in memory until a checkpoint, so new span batches use the latest counts until the next retention pass updates them. Traceway logs each increase, up to 80% of available memory. The budget can decrease on restart.
 
 ```
 DuckDB telemetry database opened at /data/traceway_telemetry.duckdb (memory limit: 1638MiB, sized from a cgroup memory limit of 2048 MB and raised from 1024MiB for the index of 20000000 spans)

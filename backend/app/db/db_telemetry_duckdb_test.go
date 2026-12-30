@@ -230,3 +230,45 @@ func TestDuckDBRetentionBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestDuckDBSpanGrowthUsesLatestRetentionCounts(t *testing.T) {
+	preserveDuckDB(t)
+	useConfig(t, &config.Cfg{})
+	useMemory(t, memlimit.Memory{Bytes: 512 << 20, Limited: true})
+	if _, err := openDuckDB(""); err != nil {
+		t.Fatal(err)
+	}
+	defer TelemetryDB.Close()
+	for _, table := range []string{"sessions", "profiling_stacks", "slo_buckets"} {
+		if _, err := TelemetryDB.Exec("CREATE VIEW " + table + " AS SELECT * FROM range(0)"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ReserveDuckDBSpans(t.Context(), 2_000_000); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		reasons, additionalSpans int64
+		want                     string
+	}{
+		{500_000, 1_000_000, "379.0 MiB"},
+		{0, 100_000, "379.0 MiB"},
+	} {
+		if _, err := TelemetryDB.Exec(fmt.Sprintf("CREATE OR REPLACE VIEW session_recording_reasons AS SELECT * FROM range(%d)", tt.reasons)); err != nil {
+			t.Fatal(err)
+		}
+		if err := PrepareDuckDBRetention(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := ReserveDuckDBSpans(t.Context(), tt.additionalSpans); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := TelemetryDB.QueryRow("SELECT current_setting('memory_limit')").Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != tt.want {
+			t.Fatalf("with %d recording reasons and %d more spans, memory_limit = %s, want %s", tt.reasons, tt.additionalSpans, got, tt.want)
+		}
+	}
+}

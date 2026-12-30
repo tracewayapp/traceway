@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sync"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db/dbtrace"
@@ -17,6 +18,9 @@ var TelemetryDB *sql.DB // ClickHouse-replacement: append-only telemetry data (n
 var Driver lit.Driver = lit.PostgreSQL
 
 var telemetryIsDuckDB bool
+
+// TelemetryIngestGate lets DuckDB retention pause bulk inserts, which hold it for reading.
+var TelemetryIngestGate sync.RWMutex
 
 func IsSQLite() bool {
 	return Driver == lit.SQLite
@@ -33,6 +37,11 @@ func Init() error {
 
 func IsDuckDBTelemetry() bool {
 	return telemetryIsDuckDB
+}
+
+// SetDuckDBTelemetry is for tests that put another TelemetryDB in place.
+func SetDuckDBTelemetry(isDuckDB bool) {
+	telemetryIsDuckDB = isDuckDB
 }
 
 func initPostgres() error {

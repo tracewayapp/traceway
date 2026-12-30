@@ -243,8 +243,11 @@ impl Import<'_, '_> {
             if project.client && event.starts_with("browser.") {
                 vitals.extend(client_metrics::vitals(&event, at, origin.fields(), fields));
             }
-            self.captures
-                .observe(fields.get(CAPTURE_IDS).map(String::as_str));
+            // What a client says about a capture is not yet what the capture is for.
+            if !event.starts_with("traceway.capture.") {
+                self.captures
+                    .observe(fields.get(CAPTURE_IDS).map(String::as_str));
+            }
             if event == "traceway.trigger.fired"
                 && let Some(store) = self.rows.store()
             {

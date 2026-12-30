@@ -273,25 +273,28 @@ fn time_left(until: Instant) -> io::Result<Duration> {
     Ok(left)
 }
 
-/// The first address that answers. Each gets a moment, and then those that said nothing the rest.
+/// The first address that answers. Each gets a moment, and then those that said nothing share the rest.
 fn reach(addresses: &[SocketAddr], until: Instant) -> io::Result<TcpStream> {
+    if let [only] = addresses {
+        return TcpStream::connect_timeout(only, time_left(until)?);
+    }
     let mut last = io::Error::new(ErrorKind::NotFound, "the host has no address");
-    for patience in [NEXT_ADDRESS, CONNECT_TIMEOUT] {
-        let is_only_round = addresses.len() == 1 || patience == CONNECT_TIMEOUT;
-        for address in addresses {
-            let left = time_left(until)?;
-            let limit = if is_only_round {
-                left
-            } else {
-                left.min(patience)
-            };
-            match TcpStream::connect_timeout(address, limit) {
-                Ok(stream) => return Ok(stream),
-                Err(error) => last = error,
+    let mut silent = vec![];
+    for address in addresses {
+        match TcpStream::connect_timeout(address, time_left(until)?.min(NEXT_ADDRESS)) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => {
+                if is_timeout(&error) {
+                    silent.push(address);
+                }
+                last = error;
             }
         }
-        if is_only_round || !is_timeout(&last) {
-            break;
+    }
+    for (address, sharing) in silent.iter().zip((1..=silent.len() as u32).rev()) {
+        match TcpStream::connect_timeout(address, time_left(until)? / sharing) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last = error,
         }
     }
     Err(last)

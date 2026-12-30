@@ -294,11 +294,7 @@ pub fn stored_attrs<'a>(attributes: &[KeyValue<'a>]) -> Map<'a> {
             Some(Field::StringValue(text)) => (*text).into(),
             Some(Field::IntValue(number)) => number.to_string().into(),
             Some(Field::BoolValue(flag)) => if *flag { "true" } else { "false" }.into(),
-            Some(Field::StringValueStrindex(_)) | None => {
-                // Without a value it is not stored, and neither is what it was before.
-                entries.retain(|(key, _)| *key != field.key);
-                continue;
-            }
+            Some(Field::StringValueStrindex(_)) | None => continue,
             Some(_) => match json_value(field.value.as_ref()) {
                 Value::String(text) => text.into(),
                 value => canonical(&value).unwrap_or_default().into(),

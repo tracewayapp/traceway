@@ -3,7 +3,9 @@
 
 use std::{
     collections::VecDeque,
-    mem, slice,
+    mem,
+    panic::{AssertUnwindSafe, catch_unwind},
+    slice,
     sync::{
         Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -185,9 +187,14 @@ impl<W, E: Failure> Together<W, E> {
         let took = begun.elapsed().as_nanos() as u64;
         self.last.store(took, Ordering::Relaxed);
         if !turn.others.is_empty() && stored.as_ref().is_err_and(E::is_refusal) {
-            let own = store(&writes[..1]);
+            // One that panics fails alone too.
+            let alone = |write| {
+                catch_unwind(AssertUnwindSafe(|| store(slice::from_ref(write))))
+                    .unwrap_or_else(|_| Err(E::panicked()))
+            };
+            let own = alone(&writes[0]);
             for write in &writes[1..] {
-                let result = store(slice::from_ref(write));
+                let result = alone(write);
                 if let Some(call) = turn.others.pop_front() {
                     call.tell(News::Done(result));
                 }

@@ -270,19 +270,36 @@ impl Turn {
         self.has_begun.set(true);
     }
 
-    /// Sends what is in line on another thread, and outside of the caller's request.
+    /// Sends what is in line on another thread, and outside of the caller's request. It is none of the
+    /// runtime's: all of those may be waiting in line.
     fn hand_over(self) {
-        drop(tokio::task::spawn_blocking(move || {
-            self.has_begun();
-            let store = Store::new(self.server.clone());
-            loop {
-                let group = self.line.next(&self);
-                if group.is_empty() {
-                    break;
-                }
-                self.line.store(group, &store);
+        let runtime = Handle::current();
+        let turn = Arc::new(Mutex::new(Some(self)));
+        let same = turn.clone();
+        let begun = thread::Builder::new().spawn({
+            let runtime = runtime.clone();
+            move || {
+                let _entered = runtime.enter();
+                let turn = same.guard().take();
+                turn.into_iter().for_each(Self::send_all);
             }
-        }));
+        });
+        if begun.is_err() {
+            let turn = turn.guard().take();
+            runtime.spawn_blocking(move || turn.into_iter().for_each(Self::send_all));
+        }
+    }
+
+    fn send_all(self) {
+        self.has_begun();
+        let store = Store::new(self.server.clone());
+        loop {
+            let group = self.line.next(&self);
+            if group.is_empty() {
+                break;
+            }
+            self.line.store(group, &store);
+        }
     }
 }
 
@@ -467,6 +484,39 @@ mod tests {
             runtime.unwrap().block_on(sent).unwrap_err().to_string(),
             "sent"
         );
+    }
+
+    #[test]
+    fn threads_that_wait_do_not_keep_the_turn_from_starting() {
+        let mut runtime = tokio::runtime::Builder::new_multi_thread();
+        let runtime = runtime.worker_threads(1).enable_all();
+        let runtime = runtime.max_blocking_threads(2).build().unwrap();
+        let (store, comes, say) = server();
+        let all: Vec<_> = (0..6)
+            .map(|_| {
+                let store = store.writer();
+                runtime.spawn_blocking(move || {
+                    store.begin();
+                    let row = vec!["x".into()];
+                    store.execute("INSERT INTO t(name) VALUES(?)", row)?;
+                    store.flush()
+                })
+            })
+            .collect();
+        comes.recv().unwrap();
+        // The second one is in line by then, and the others wait for a thread.
+        thread::sleep(Duration::from_millis(100));
+        for _ in 0..all.len() {
+            say.send("200 OK").unwrap();
+        }
+        let stored = async {
+            for one in all {
+                one.await.unwrap().unwrap();
+            }
+        };
+        let done = runtime.block_on(async { timeout(LATE * 3, stored).await });
+        runtime.shutdown_background();
+        assert!(done.is_ok(), "all wait for a turn that has no thread");
     }
 
     #[tokio::test(flavor = "multi_thread")]

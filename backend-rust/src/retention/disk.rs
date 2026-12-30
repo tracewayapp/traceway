@@ -72,7 +72,9 @@ impl Cleanup {
             monitoring::log(&format!("The {name} disk cleanup is off ({setting}=0)"));
             return None;
         };
-        let path = normalized(&path::absolute(storage).ok()?.join(directory));
+        // As the storage does, which lets the system follow links before it goes up a directory.
+        let storage = fs::canonicalize(storage).or_else(|_| path::absolute(storage));
+        let path = normalized(&storage.ok()?.join(directory));
         if !is_safe(&path) {
             monitoring::capture(format!(
                 "retention: refusing to clean shallow {directory} dir {path:?} — set STORAGE_PATH to a dedicated directory"

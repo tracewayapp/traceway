@@ -28,6 +28,7 @@ static READERS: Mutex<Readers> = Mutex::new(Readers {
     waiting: VecDeque::new(),
     reading: 0,
     replaced: 0,
+    stuck: 0,
     taken: 0,
 });
 
@@ -37,13 +38,15 @@ struct Readers {
     reading: usize,
     /// How many of those that may be stuck do not count any more.
     replaced: usize,
+    /// They have a job that was taken no later than this one.
+    stuck: u64,
     /// How many jobs were taken so far.
     taken: u64,
 }
 
 thread_local! {
-    /// Whether this thread is one of the readers.
-    static READS: Cell<bool> = const { Cell::new(false) };
+    /// Which job this thread took, if it is one of the readers.
+    static READS: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 /// Runs `work` as soon as a CPU is free for it. If it has to wait for something, it calls [`leave`].
@@ -68,10 +71,10 @@ pub async fn read<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 
 /// This thread is about to wait for something else than the CPU, so another may read meanwhile.
 pub fn leave() {
-    if READS.replace(false)
-        && let Some(job) = next()
+    if let Some(number) = READS.take()
+        && let Some((job, number)) = next(number)
     {
-        start(job);
+        start(job, number);
     }
 }
 
@@ -83,30 +86,29 @@ fn submit(job: Job) {
     }
     readers.reading += 1;
     readers.taken += 1;
+    let number = readers.taken;
     drop(readers);
-    start(job);
+    start(job, number);
 }
 
-fn start(mut job: Job) {
+fn start(mut job: Job, mut number: u64) {
     drop(spawn_blocking(move || {
         loop {
-            READS.set(true);
+            READS.set(Some(number));
             job();
-            if !READS.replace(false) {
-                return;
-            }
-            match next() {
-                Some(other) => job = other,
+            let Some(done) = READS.take() else { return };
+            match next(done) {
+                Some(other) => (job, number) = other,
                 None => return,
             }
         }
     }));
 }
 
-/// What the thread that calls this reads next, if it is to go on.
-fn next() -> Option<Job> {
+/// What the thread that has read `done` reads next, if it is to go on.
+fn next(done: u64) -> Option<(Job, u64)> {
     let mut readers = READERS.guard();
-    if readers.replaced > 0 {
+    if readers.replaced > 0 && done <= readers.stuck {
         readers.replaced -= 1;
         return None;
     }
@@ -115,7 +117,7 @@ fn next() -> Option<Job> {
         Some(_) => readers.taken += 1,
         None => readers.reading -= 1,
     }
-    job
+    job.map(|job| (job, readers.taken))
 }
 
 /// Starts another reader if none has taken a job since `taken`.
@@ -126,8 +128,9 @@ fn replace(taken: u64) {
     {
         readers.taken += 1;
         readers.replaced += 1;
+        readers.stuck = taken;
         drop(readers);
-        start(job);
+        start(job, taken + 1);
     }
 }
 
@@ -210,6 +213,31 @@ mod tests {
         };
         let (stuck, ()) = tokio::join!(join_all(stuck), release);
         assert!(stuck.into_iter().all(|result| result.is_ok()));
+    }
+
+    #[tokio::test]
+    async fn a_replacement_goes_on_reading() {
+        let _turn = TURN.lock().await;
+        let (send, receive) = std::sync::mpsc::channel();
+        let receive = Arc::new(Mutex::new(receive));
+        let stuck: Vec<_> = (0..available())
+            .map(|_| {
+                let receive = receive.clone();
+                tokio::spawn(read(move || receive.guard().recv().unwrap()))
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        let started = std::time::Instant::now();
+        let others = join_all((0..200).map(|_| read(|| ()))).await;
+        assert!(others.into_iter().all(|result| result.is_ok()));
+        assert!(started.elapsed() < PATIENCE * 50);
+        for _ in &stuck {
+            send.send(()).unwrap();
+        }
+        assert!(join_all(stuck).await.into_iter().all(|done| done.is_ok()));
+        // Whoever was stuck has left, so there are as many readers as before.
+        let readers = READERS.guard();
+        assert_eq!((readers.reading, readers.replaced), (0, 0));
     }
 
     #[tokio::test]

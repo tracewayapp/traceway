@@ -27,6 +27,8 @@ use sandbox::Sandbox;
 
 const MAX_OUTPUT: usize = 16 << 10;
 const DEFAULT_TIMEOUT: u64 = 60;
+/// How long the output is read after the script ended.
+const LAST_OUTPUT: Duration = Duration::from_secs(10);
 
 /// Whether this process ends, and how many scripts it runs.
 static STOPPING: AtomicBool = AtomicBool::new(false);
@@ -134,11 +136,12 @@ impl Harness {
             started + job.timeout(),
             !self.sandbox.is_isolated(),
         )?;
-        if let Some(handle) = out_reader {
-            let _ = handle.join();
-        }
-        if let Some(handle) = err_reader {
-            let _ = handle.join();
+        // A process the script left behind may still hold them.
+        let until = Instant::now() + LAST_OUTPUT;
+        for reader in [out_reader, err_reader].into_iter().flatten() {
+            while !reader.is_finished() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(10));
+            }
         }
         if stopping() {
             return Ok(None);

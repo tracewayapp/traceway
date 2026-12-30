@@ -14,7 +14,7 @@ use std::{
 };
 
 use super::r8;
-use crate::{monitoring, storage, unwind::Lock};
+use crate::{monitoring, readers, storage, unwind::Lock};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// Short, because another server's upload reaches this one only when the refusal ends, and until
@@ -258,6 +258,8 @@ pub fn get(
         if let Some(found) = cache.get(key) {
             return Some(found);
         }
+        // Either way this takes a while: a file is read from the storage, or another thread does so.
+        readers::leave();
         if let Some(build) = cache.building.get(key).cloned() {
             drop(cache);
             let found = build.wait();

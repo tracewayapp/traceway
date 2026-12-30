@@ -11,11 +11,11 @@ use reqwest::Proxy;
 use reqwest::blocking::{Client, ClientBuilder};
 use url::{Host, Url};
 
+pub const USER_AGENT: &str = concat!("traceway/", env!("CARGO_PKG_VERSION"));
+
 /// A client that goes through the proxy and trusts the system's certificate authorities.
 pub fn builder() -> ClientBuilder {
-    Client::builder()
-        .proxy(proxy())
-        .user_agent(concat!("traceway/", env!("CARGO_PKG_VERSION")))
+    Client::builder().proxy(proxy()).user_agent(USER_AGENT)
 }
 
 /// Asks [`proxy_for`] about every request, redirects included.

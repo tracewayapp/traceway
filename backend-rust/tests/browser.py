@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import secrets
 import signal
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -81,8 +82,11 @@ class Stop(unittest.TestCase):
         c.register()
         process = c.process
         if mode == 'remote':
+            # Never answers, so the runner lives on for seconds after the signal.
+            silent = self.enterContext(socket.create_server(('127.0.0.1', 0)))
             process = subprocess.Popen([os.environ['RUNNER']], env=dict(
                 PATH=os.environ['PATH'], **cfg, TRACEWAY_RUNNER_SECRET=secret, TRACEWAY_RUNNER_NAME='fixture',
+                TRACEWAY_RUNNER_MONITORING=f'token@http://127.0.0.1:{silent.getsockname()[1]}',
                 TRACEWAY_URL=f'http://127.0.0.1:{c.conn.port}'))
             self.addCleanup(process.wait, 10)
             self.addCleanup(process.kill)

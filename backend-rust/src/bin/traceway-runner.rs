@@ -13,9 +13,11 @@ use anyhow::{Result, bail, ensure};
 use reqwest::{
     StatusCode,
     blocking::{Client, RequestBuilder},
+    header::{AUTHORIZATION, HeaderMap, HeaderValue},
 };
 use serde::Deserialize;
 use serde_json::json;
+use tokio::{runtime::Runtime, sync::watch};
 use traceway_rust::{
     browser::{self, Harness, Job, Report},
     egress, runner_monitoring as monitoring,
@@ -29,9 +31,11 @@ const RETRY: Duration = Duration::from_secs(3);
 
 struct Runner {
     client: Client,
+    /// For the requests for work, which end at once when the runner stops.
+    poller: reqwest::Client,
+    runtime: Runtime,
+    stopped: watch::Receiver<bool>,
     server: String,
-    secret: String,
-    name: String,
     workers: usize,
     harness: Harness,
 }
@@ -43,18 +47,36 @@ struct Work {
 }
 
 impl Runner {
-    fn from_environment() -> Result<Self> {
+    fn from_environment(stopped: watch::Receiver<bool>) -> Result<Self> {
         let server = variable("TRACEWAY_URL");
         let secret = variable("TRACEWAY_RUNNER_SECRET");
         ensure!(
             !server.is_empty() && !secret.is_empty(),
             "TRACEWAY_URL and TRACEWAY_RUNNER_SECRET are required"
         );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {secret}"))?,
+        );
+        headers.insert(
+            "x-traceway-runner-name",
+            HeaderValue::from_bytes(name().as_bytes())?,
+        );
+        headers.insert(
+            "x-traceway-runner-version",
+            HeaderValue::from_static(VERSION),
+        );
         Ok(Self {
-            client: egress::builder().build()?,
+            client: egress::builder().default_headers(headers.clone()).build()?,
+            poller: reqwest::Client::builder()
+                .proxy(egress::proxy())
+                .user_agent(egress::USER_AGENT)
+                .default_headers(headers)
+                .build()?,
+            runtime: Runtime::new()?,
+            stopped,
             server: server.trim_end_matches('/').to_owned(),
-            secret,
-            name: name(),
             workers: variable("RUNNER_WORKERS")
                 .parse()
                 .ok()
@@ -65,27 +87,44 @@ impl Runner {
     }
 
     fn post(&self, path: &str) -> RequestBuilder {
-        self.client
-            .post(format!("{}/api/runners/{path}", self.server))
-            .bearer_auth(&self.secret)
-            .header("X-Traceway-Runner-Name", &self.name)
-            .header("X-Traceway-Runner-Version", VERSION)
+        self.client.post(self.url(path))
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/api/runners/{path}", self.server)
+    }
+
+    /// Asks for a script. Returns nothing when the runner stops: the server would give work to a request
+    /// that is still open, and nobody would do it.
+    fn poll(&self) -> Option<reqwest::Result<reqwest::Response>> {
+        let request = self
+            .poller
+            .post(self.url("poll"))
+            .timeout(POLL_TIMEOUT)
+            .json(&json!({"maxJobs": 1}));
+        let mut stopped = self.stopped.clone();
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = stopped.wait_for(|stopped| *stopped) => None,
+                answer = request.send() => Some(answer),
+            }
+        })
     }
 
     /// Asks for a script at a time, until the server refuses the secret or the runner stops.
     fn work(&self) -> Result<()> {
-        while !browser::stopping() {
-            let answer = self
-                .post("poll")
-                .timeout(POLL_TIMEOUT)
-                .json(&json!({"maxJobs": 1}))
-                .send();
+        while let Some(answer) = self.poll() {
             if let Ok(answer) = &answer
                 && answer.status() == StatusCode::UNAUTHORIZED
             {
                 bail!("the runner secret was rejected");
             }
-            match answer.and_then(|answer| answer.error_for_status()?.json::<Work>()) {
+            let work = answer.and_then(|answer| {
+                let answer = answer.error_for_status()?;
+                self.runtime.block_on(answer.json::<Work>())
+            });
+            match work {
                 Ok(work) => self.run_all(&work.jobs.unwrap_or_default()),
                 Err(_) => thread::sleep(RETRY),
             }
@@ -197,7 +236,8 @@ fn monitor(name: &str) {
 /// SIGTERM and SIGINT wait on a thread of their own, which kills the running scripts and sends the
 /// buffered telemetry before the process ends.
 #[expect(unsafe_code)]
-fn stop_on_signal() {
+fn stop_on_signal() -> watch::Receiver<bool> {
+    let (stop, stopped) = watch::channel(false);
     // SAFETY: plain signal-mask calls on a zeroed set, before any other thread exists.
     unsafe {
         let mut set: libc::sigset_t = mem::zeroed();
@@ -208,6 +248,7 @@ fn stop_on_signal() {
         thread::spawn(move || {
             let mut signal = 0;
             if libc::sigwait(&set, &mut signal) == 0 {
+                stop.send_replace(true);
                 browser::stop(Duration::from_secs(5));
                 monitoring::stop(Duration::from_secs(5));
                 libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, ptr::null_mut());
@@ -218,13 +259,14 @@ fn stop_on_signal() {
             }
         });
     }
+    stopped
 }
 
 fn main() -> Result<()> {
     // Before any other thread starts, which has to inherit the blocked signals.
-    stop_on_signal();
+    let stopped = stop_on_signal();
     monitor(&name());
-    let runner = Arc::new(Runner::from_environment()?);
+    let runner = Arc::new(Runner::from_environment(stopped)?);
     let (refused, wait) = mpsc::channel();
     for _ in 0..runner.workers {
         let (runner, refused) = (runner.clone(), refused.clone());

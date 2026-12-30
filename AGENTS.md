@@ -41,7 +41,7 @@ Traceway Cloud, the cloud-hosted version, is a separate repository: `../traceway
 | CLI | `cd cli && just eval-harness` | Eval tests plus every case's oracle, played through `traceway-sre-agent` with a scripted stand-in for the coding tool; no model ($0). Needs an agent binary (`TWEVALS_SRE_AGENT`, or on `PATH`) |
 | CLI | `cd cli && just eval-plan --preset smoke --models astra-6.2` | What a run would start: cases, models and the worst case in coding tool time ($0) |
 | CLI | `cd cli && just eval-run --cases perf-db-n-plus-1 --models astra-6.2` | A benchmark run: every case goes through `traceway-sre-agent` (`../traceway-ai-sre-agent`, its `task` command) and a coding tool logged in on this machine, which pays. Local only (`yes` typed on a terminal, refused without one and in CI) |
-| Any | `nix develop` (or direnv via `.envrc`) | Dev shell with the Go and Node versions read from `backend/go.mod` and `.nvmrc`, plus `just`, `golangci-lint`, `govulncheck` (`flake.nix`; shells `default`, `backend`, `frontend`, `oxc`). Put `JWT_SECRET` in the gitignored `.envrc.local` |
+| Any | `nix develop` (or direnv via `.envrc`) | Dev shell with the Go and Node versions read from `backend/go.mod` and `.nvmrc`, plus `just`, `golangci-lint`, `govulncheck` and, in the default shell, `helm` (`flake.nix`; shells `default`, `backend`, `frontend`, `oxc`). Put `JWT_SECRET` in the gitignored `.envrc.local` |
 | Any | `./scripts/check-node-pins.sh` | Asserts every Dockerfile's `ARG NODE_VERSION` default matches `.nvmrc`; run by `release-traceway.yml` before it builds |
 
 **Node's version lives in `.nvmrc`** and nothing else derives it independently. To move Node, edit `.nvmrc` and the `ARG NODE_VERSION` default of each Dockerfile, then run `./scripts/check-node-pins.sh`.

@@ -100,7 +100,7 @@
         devShells = {
           default = mkShell {
             name = "default";
-            packages = goTools ++ jsTools ++ sharedTools;
+            packages = goTools ++ jsTools ++ sharedTools ++ [ pkgs.kubernetes-helm ];
             banner = ''
               ${goBanner}
               ${nodeBanner}

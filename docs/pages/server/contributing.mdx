@@ -57,7 +57,7 @@ Maintainers add labels after the issue is filed. You don't need to set them your
 
 - **Go** 1.26 or later
 - **Node.js** 22 and npm (`frontend/package.json` pins `engines.node` and `frontend/.npmrc` enforces it)
-- **Nix** (optional): `nix develop` at the repository root opens a shell with the pinned Go and Node plus `just`, `golangci-lint` and `govulncheck`. `.envrc` wires it into direnv, and `.envrc.local` (gitignored) is the place for `JWT_SECRET`.
+- **Nix** (optional): `nix develop` at the repository root opens a shell with the pinned Go and Node plus `just`, `golangci-lint`, `govulncheck` and `helm`. `.envrc` wires it into direnv, and `.envrc.local` (gitignored) is the place for `JWT_SECRET`.
 - **Docker** (for running the full ClickHouse + PostgreSQL test suite)
 - **ClickHouse** and **PostgreSQL** (only if running the standalone server locally; not needed for embedded/SQLite mode)
 

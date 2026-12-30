@@ -17,7 +17,7 @@ var geckoURLSepRe = regexp.MustCompile(`@(?:data:|blob:null/|(?:blob:)?[A-Za-z][
 
 // In "fn@@scope/pkg.js" the second '@' starts a package scope. In
 // "fn@@/app.js" the first '@' belongs to the function name.
-var geckoPathSepRe = regexp.MustCompile(`@(?:@[^@/?#]+/|[^@/?#]*[/?#])`)
+var geckoPathSepRe = regexp.MustCompile(`@(?:@?[^@/]+)?/`)
 
 func Canonicalize(trace string) (string, bool) {
 	lines := strings.Split(trace, "\n")
@@ -121,24 +121,37 @@ func parseV8Frame(line string) (jsStackFrame, bool) {
 	return jsStackFrame{fn: name, loc: loc}, true
 }
 
+func geckoFrameSeparator(s string) int {
+	first := strings.IndexByte(s, '@')
+	if first < 0 || !strings.Contains(s[first+1:], "@") {
+		return first
+	}
+
+	// A query or fragment can contain its own @https:// URL. Only limit
+	// the separator search, since the caller needs the full location.
+	if end := strings.IndexAny(s[first:], "?#"); end >= 0 {
+		s = s[:first+end]
+	}
+
+	// An explicit scheme is stronger evidence than a path in a function
+	// name such as "render@/foo". For "a@b@bundle.js" keep the last '@'.
+	if m := geckoURLSepRe.FindStringIndex(s); m != nil {
+		return m[0]
+	}
+	if m := geckoPathSepRe.FindStringIndex(s); m != nil {
+		return m[0]
+	}
+	return strings.LastIndexByte(s, '@')
+}
+
 func parseGeckoFrame(line string) (jsStackFrame, bool) {
 	s := strings.TrimSpace(line)
 	if name, ok := strings.CutSuffix(s, "@[native code]"); ok {
 		return jsStackFrame{fn: name}, true
 	}
-	i := strings.LastIndexByte(s, '@')
+	i := geckoFrameSeparator(s)
 	if i == -1 {
 		return jsStackFrame{}, false
-	}
-	// Both names and locations can contain '@'. A URL scheme is stronger
-	// evidence than a path (even a function can be named "render@/foo").
-	// For a bare filename keep the last separator, as in "a@b@bundle.js".
-	if strings.Contains(s[:i], "@") {
-		if m := geckoURLSepRe.FindStringIndex(s); m != nil {
-			i = m[0]
-		} else if m := geckoPathSepRe.FindStringIndex(s); m != nil {
-			i = m[0]
-		}
 	}
 	name, loc := s[:i], s[i+1:]
 	if !jsLocRe.MatchString(loc) {

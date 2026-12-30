@@ -259,6 +259,10 @@ func TestCanonicalizeAndParseFramesGeckoAtInName(t *testing.T) {
 		{"a@b", "@scope/mod.js"},
 		{"load", "bundle.js?from=a@b.test"},
 		{"load", "bundle.js#user@host"},
+		{"load", "/assets/app.js?redirect=@https://cdn.test/other.js"},
+		{"load", "/assets/app.js#redirect=@https://cdn.test/other.js"},
+		{"a@b", "bundle.js?redirect=@https://cdn.test/other.js"},
+		{"#save@/foo", "https://app.test/@scope/app.js?next=@https://cdn.test/other.js"},
 	} {
 		input := tc.name + "@" + tc.loc + ":1:2"
 		want := tc.name + "()\n    " + tc.loc + ":1:2"

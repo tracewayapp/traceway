@@ -13,6 +13,12 @@ type jsStackFrame struct {
 var jsLocRe = regexp.MustCompile(`^.+:\d+:\d+$`)
 var jsEvalLocRe = regexp.MustCompile(`\(([^()]+:\d+:\d+)\)`)
 var geckoEvalLocRe = regexp.MustCompile(`^(.*?) line (\d+) > (?:eval|Function)(?: line \d+ > (?:eval|Function))*:\d+:\d+$`)
+var geckoURLSepRe = regexp.MustCompile(`@(?:data:|blob:null/|(?:blob:)?[A-Za-z][A-Za-z0-9+.-]*:/)`)
+
+// A slash covers both URLs and paths, including "fn@@scope/pkg.js".
+// Require an extension before treating '?' or '#' in a bare filename
+// as part of the location, since either can occur in a name like "a@b#c".
+var geckoLocationSepRe = regexp.MustCompile(`@(?:data:|(?:@?[^@/?#]+)?/|[^@/?#]+\.[^@/?#]+[?#])`)
 
 func Canonicalize(trace string) (string, bool) {
 	lines := strings.Split(trace, "\n")
@@ -116,16 +122,49 @@ func parseV8Frame(line string) (jsStackFrame, bool) {
 	return jsStackFrame{fn: name, loc: loc}, true
 }
 
+func geckoFrameSeparator(s string) int {
+	first := strings.IndexByte(s, '@')
+	if first < 0 || !strings.Contains(s[first+1:], "@") {
+		return first
+	}
+
+	loc := geckoLocationSepRe.FindStringIndex(s)
+	if loc == nil {
+		// "a@b@bundle.js" is ambiguous. Keep the existing bare filename split.
+		return strings.LastIndexByte(s, '@')
+	}
+
+	// A name like "render@http://route" can itself look like a URL.
+	// Prefer a later scheme unless it is embedded in a query, fragment,
+	// data URL or a path segment like "/proxy/@https://...".
+	sep := loc[0]
+	for {
+		rest := s[sep+1:]
+		if strings.HasPrefix(rest, "data:") {
+			return sep
+		}
+		next := geckoURLSepRe.FindStringIndex(rest)
+		if next == nil {
+			return sep
+		}
+		prefix := rest[:next[0]]
+		if strings.ContainsAny(prefix, "?#") || strings.HasSuffix(prefix, "/") {
+			return sep
+		}
+		sep += 1 + next[0]
+	}
+}
+
 func parseGeckoFrame(line string) (jsStackFrame, bool) {
 	s := strings.TrimSpace(line)
-	i := strings.LastIndex(s, "@")
+	if name, ok := strings.CutSuffix(s, "@[native code]"); ok {
+		return jsStackFrame{fn: name}, true
+	}
+	i := geckoFrameSeparator(s)
 	if i == -1 {
 		return jsStackFrame{}, false
 	}
 	name, loc := s[:i], s[i+1:]
-	if loc == "[native code]" {
-		return jsStackFrame{fn: name}, true
-	}
 	if !jsLocRe.MatchString(loc) {
 		return jsStackFrame{}, false
 	}

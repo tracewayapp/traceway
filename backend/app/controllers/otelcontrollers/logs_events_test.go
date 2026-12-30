@@ -52,6 +52,50 @@ func eventRecord(name string, at time.Time, attrs ...*commonpb.KeyValue) *logspb
 	return &logspb.LogRecord{EventName: name, TimeUnixNano: uint64(at.UnixNano()), Attributes: attrs}
 }
 
+func TestConvertLogs_GeckoAndV8GroupTogether(t *testing.T) {
+	projectId := uuid.New()
+	setFakeStore(t, map[string][]byte{
+		services.SourceMapStorageKey(projectId, "bundle.js.map"): []byte(testSourceMap),
+		services.SourceMapStorageKey(projectId, "cart@5.js.map"): []byte(testSourceMap),
+	})
+	project := browserProject(projectId)
+	at := time.Now()
+	issue := func(stack string) models.ExceptionStackTrace {
+		t.Helper()
+		req := eventLogs(browserResource(), eventRecord(eventException, at,
+			strKV("exception.type", "TypeError"),
+			strKV("exception.message", "boom"),
+			strKV("exception.stacktrace", stack),
+		))
+		got := convertLogs(t.Context(), project, projectId, "", req)
+		if len(got.Exceptions) != 1 {
+			t.Fatalf("got %d exceptions for %q", len(got.Exceptions), stack)
+		}
+		return got.Exceptions[0]
+	}
+	for _, tc := range []struct {
+		name, loc string
+		mapped    bool
+	}{
+		{"render", "https://cdn.test/npm/@pkg/lib@4/dist/index.js:5:15", false},
+		{"@/store/save", "https://app.test/assets/state.js:5:15", false},
+		{"render@http://route", "https://app.test/app.js:5:15", false},
+		{"a@b", "bundle.js:1:11", true},
+		{"load", "/assets/bundle.js?redirect=@https://cdn.test/other.js:1:11", true},
+		{"load", "/assets/bundle.js#redirect=@https://cdn.test/other.js:1:11", true},
+		{"render", "https://cdn.test/cart@5.js:1:11", true},
+	} {
+		v8 := issue("TypeError: boom\n    at " + tc.name + " (" + tc.loc + ")")
+		gecko := issue(tc.name + "@" + tc.loc)
+		if gecko.StackTrace != v8.StackTrace || gecko.ExceptionHash != v8.ExceptionHash {
+			t.Errorf("%s: Gecko %q (%s), V8 %q (%s)", tc.loc, gecko.StackTrace, gecko.ExceptionHash, v8.StackTrace, v8.ExceptionHash)
+		}
+		if strings.Contains(gecko.StackTrace, "original.js") != tc.mapped {
+			t.Errorf("%s: expected mapped=%t, got %q", tc.loc, tc.mapped, gecko.StackTrace)
+		}
+	}
+}
+
 func TestConvertLogs_ExceptionEventBecomesIssue(t *testing.T) {
 	projectId := uuid.MustParse("00000000-0000-0000-0000-0000000001a1")
 	setFakeStore(t, map[string][]byte{

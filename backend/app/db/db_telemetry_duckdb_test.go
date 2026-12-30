@@ -120,6 +120,13 @@ func TestOpenDuckDB_MemoryLimit(t *testing.T) {
 			if limit != tt.want {
 				t.Errorf("memory_limit = %s, want %s", limit, tt.want)
 			}
+			var background bool
+			if err := TelemetryDB.QueryRow("SELECT current_setting('allocator_background_threads')").Scan(&background); err != nil {
+				t.Fatal(err)
+			}
+			if background != (tt.setting == "") {
+				t.Errorf("allocator_background_threads = %t with DUCKDB_MEMORY_LIMIT=%q", background, tt.setting)
+			}
 		})
 	}
 }

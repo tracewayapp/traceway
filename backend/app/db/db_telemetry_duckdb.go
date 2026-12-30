@@ -83,6 +83,12 @@ func openDuckDB(path string) (description string, err error) {
 	q.Set("preserve_insertion_order", "false")
 	memory := memlimit.Detect()
 	limit, description := duckDBMemoryLimit(memory, 0)
+	automatic := memory.Bytes > 0 && strings.TrimSpace(config.Config.DuckDBMemoryLimit) == ""
+	if automatic {
+		// Ingest moves between OS threads. Without background purging,
+		// idle allocator arenas can retain more than the buffer budget.
+		q.Set("allocator_background_threads", "true")
+	}
 	if limit != "" {
 		q.Set("memory_limit", limit)
 	}
@@ -112,7 +118,7 @@ func openDuckDB(path string) (description string, err error) {
 	}
 
 	var budget *duckDBSpanBudget
-	if memory.Bytes > 0 && strings.TrimSpace(config.Config.DuckDBMemoryLimit) == "" {
+	if automatic {
 		// The index stays on disk until the first write.
 		spans, err := duckDBStoredSpans(d)
 		if err != nil {

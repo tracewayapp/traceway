@@ -135,7 +135,7 @@ duckdb:
   retentionDays: "30"
   # DuckDB buffer manager limit, e.g. "2GB". Empty starts at half of
   # resources.limits.memory (or node memory) and can grow to 80% for
-  # the span index. Large queries can allocate additional memory.
+  # large indexes. Large queries can allocate additional memory.
   # An explicit value stays fixed. Set a pod limit on shared nodes.
   memoryLimit: ""
   # Caps the engine's threads, e.g. "4". Empty uses every core of the node.

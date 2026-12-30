@@ -17,7 +17,7 @@ This is the single-container deployment we recommend. On the same box, DuckDB ke
 Two operational differences from the SQLite image:
 
 - **The image is Debian, not Alpine.** The DuckDB engine links glibc static libraries, so this build cannot run on musl-based images.
-- **Allow extra memory for queries.** On Linux, DuckDB's buffer manager starts with half of the container limit or, without one, half of host memory. The budget can grow to 80% for the span index. See [Memory sizing](#memory-sizing).
+- **Allow extra memory for queries.** On Linux, DuckDB's buffer manager starts with half of the container limit or, without one, half of host memory. The budget can grow to 80% for large indexes. See [Memory sizing](#memory-sizing).
 
 ## Quick Start
 
@@ -62,7 +62,7 @@ On top of those, the DuckDB build has these knobs:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DUCKDB_RETENTION_DAYS` | `30` | Days to keep telemetry rows in the DuckDB store. Not a hard cutoff: a cleanup task runs once an hour and deletes rows older than the window, so expired rows can linger until the next run. Set to `0` to disable pruning. Falls back to `SQLITE_RETENTION_DAYS` when unset. |
-| `DUCKDB_MEMORY_LIMIT` | *automatic* | Buffer manager budget, e.g. `2GB`. Traceway sizes it at startup and can raise it as spans arrive. An explicit setting stays fixed. See [Memory sizing](#memory-sizing) before setting it lower. |
+| `DUCKDB_MEMORY_LIMIT` | *automatic* | Buffer manager budget, e.g. `2GB`. Traceway sizes it at startup and can raise it as spans arrive or before retention runs. An explicit setting stays fixed. See [Memory sizing](#memory-sizing) before setting it lower. |
 | `DUCKDB_THREADS` | *(unset, DuckDB uses all cores)* | Caps the engine's thread count, e.g. `4`. Useful on shared hosts. |
 | `DUCKDB_CHECKPOINT_THRESHOLD` | *(unset, DuckDB default 16MB)* | WAL size that triggers a checkpoint, e.g. `256MB`. Raise it under sustained ingest to reduce checkpoint stalls; the cost is a larger WAL on disk and a longer replay after a restart. |
 
@@ -76,19 +76,21 @@ DuckDB telemetry database opened at /data/traceway_telemetry.duckdb (memory limi
 
 Allow additional memory for Traceway and for queries that allocate outside the buffer manager. Computing percentiles over 20 million requests can use about 1 GB extra per concurrent query. When Traceway cannot detect available memory, it leaves sizing to DuckDB.
 
-The index of stored spans can take about 70 MB per million spans. Traceway allows 90 bytes per span to leave room for writes. In a 2 GB container the default starts to rise at about 12 million spans. Traceway counts existing spans at startup and checks for growth as new batches arrive. Expired spans stop counting towards future increases. The budget can rise to 80% of available memory and can decrease on restart.
+The index of stored spans can take about 70 MB per million spans. Traceway allows 90 bytes per span to leave room for writes. In a 2 GB container the default starts to rise at about 12 million spans. Traceway counts existing spans at startup and checks for growth as new batches arrive. Expired spans stop counting towards future increases.
+
+Before deleting expired data, Traceway also counts the indexes on sessions, recording reasons, profiling stacks and SLO buckets. A database with few spans can still need a larger budget. Traceway logs each increase, up to 80% of available memory. The budget can decrease on restart.
 
 ```
 DuckDB telemetry database opened at /data/traceway_telemetry.duckdb (memory limit: 1638MiB, sized from a cgroup memory limit of 2048 MB and raised from 1024MiB for the index of 20000000 spans)
 ```
 
-If a retention pass cannot fit the index, DuckDB can stop serving queries or abort the server. An example error follows.
+If a retention pass cannot fit the indexes it updates, DuckDB can stop serving queries or abort the server. An example error follows.
 
 ```
 Out of Memory Error: could not allocate block of size 256.0 KiB (1023.8 MiB/1.0 GiB used)
 ```
 
-- **With the default**, give the container more memory if the index needs more than the 80% cap. A restart alone can fail again because retention runs at startup.
+- **With the default**, give the container more memory if the indexes need more than the 80% cap. A restart alone can fail again because retention runs at startup.
 - **With `DUCKDB_MEMORY_LIMIT` set**, remove a low override or raise it and the container limit together before restarting. For example, 1 GB is too little for an index of 20 million distinct traces.
 
 ### Upgrading from v2.2.1 or earlier

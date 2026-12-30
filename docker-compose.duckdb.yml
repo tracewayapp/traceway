@@ -15,7 +15,7 @@ services:
       # TRUSTED_PROXY_HEADER: "X-Real-IP"
 
       # DuckDB's buffer manager defaults to half of the container limit
-      # (or host memory) and can grow to 80% for the span index. A value
+      # (or host memory) and can grow to 80% for large indexes. A value
       # set here stays fixed. Allow extra memory for large queries.
       # DUCKDB_MEMORY_LIMIT: "4GB"
       # DUCKDB_THREADS: "4"

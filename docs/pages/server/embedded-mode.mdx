@@ -229,7 +229,7 @@ The embedded server reads these from your process environment. Set them before `
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `DUCKDB_MEMORY_LIMIT` | *automatic* | DuckDB's buffer manager starts at half the available memory on Linux and can grow to 80% for the span index. Queries and the host application need additional memory. A value such as `1GB` stays fixed. On macOS and Windows, DuckDB chooses its own default. |
+| `DUCKDB_MEMORY_LIMIT` | *automatic* | DuckDB's buffer manager starts at half the available memory on Linux and can grow to 80% for large indexes. Queries and the host application need additional memory. A value such as `1GB` stays fixed. On macOS and Windows, DuckDB chooses its own default. |
 | `DUCKDB_THREADS` | *(unset, all cores)* | Caps the engine's thread count, for example `2`. |
 | `DUCKDB_CHECKPOINT_THRESHOLD` | *(unset, 16MB)* | WAL size that triggers a checkpoint, for example `256MB`. Rarely needs changing in development. |
 | `DUCKDB_RETENTION_DAYS` | `30` | Days of telemetry to keep. A cleanup pass runs at startup and then every hour. Set to `0` to keep everything. |

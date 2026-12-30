@@ -19,7 +19,7 @@ There are three shapes:
 | Deployment | Minimum to start | Comfortable | Notes |
 |------------|------------------|-------------|-------|
 | **SQLite** (single binary) | 1 vCPU, 512 MB RAM | 2 vCPU, 1 to 2 GB RAM | The backend process idles at ~30 MB RSS. Memory grows with the SQLite page cache and source map cache. The page cache is sized from the available memory and takes at most a quarter of it, never more than 512 MB. |
-| **DuckDB** (single container) | 2 vCPU, 2 GB RAM | 2 to 4 vCPU, 4 to 8 GB RAM | DuckDB's buffer manager starts at half of available memory and can grow to 80% for the span index. Percentile queries over many millions of rows need about 1 GB each on top. |
+| **DuckDB** (single container) | 2 vCPU, 2 GB RAM | 2 to 4 vCPU, 4 to 8 GB RAM | DuckDB's buffer manager starts at half of available memory and can grow to 80% for large indexes. Percentile queries over many millions of rows need about 1 GB each on top. |
 | **ClickHouse + PostgreSQL** | 2 vCPU, 4 GB RAM | 4 vCPU, 8 GB+ RAM | ClickHouse is the floor here, not Traceway. It claims up to 80% of host RAM by design. |
 
 If you just want "the smallest box that runs it," that is the SQLite deployment, and it is genuinely small. The Go process is not where your money goes.
@@ -79,7 +79,7 @@ The [DuckDB deployment](/server/duckdb) keeps the single-container shape: the ma
 
 Two things differ from the SQLite sizing story:
 
-- **Memory grows with the data.** The default buffer manager budget starts at half the container limit or, without one, half of host memory. The span index can take about 70 MB per million spans. Traceway can raise the budget to 80% as the index grows. Each percentile query over 20 million rows can use about 1 GB more. See [Memory sizing](/server/duckdb#memory-sizing).
+- **Memory grows with the data.** The default buffer manager budget starts at half the container limit or, without one, half of host memory. The span index can take about 70 MB per million spans. Traceway can raise the budget to 80% as spans arrive or before deleting expired data from indexed tables. Each percentile query over 20 million rows can use about 1 GB more. See [Memory sizing](/server/duckdb#memory-sizing).
 - **The image is Debian, not Alpine.** The DuckDB driver bundles glibc static libraries, so this build cannot run on musl-based images.
 
 Under sustained ingest, `DUCKDB_CHECKPOINT_THRESHOLD` (default 16MB) can be raised to reduce WAL checkpoint stalls at the cost of a larger WAL and longer restart replay.
@@ -111,7 +111,7 @@ If you are sizing a small box, these are the knobs that matter.
 | Source map cache (in memory) | 500 MB cap, 200 resolvers | `SOURCEMAP_CACHE_MAX_BYTES_MB`, `SOURCEMAP_CACHE_MAX_ENTRIES` | JS/TS projects that upload source maps. On a 1 to 2 GB box, set the cap to `100`. |
 | Source map cache (disk tier) | off | `SOURCEMAP_CACHE_TYPE=disk`, `SOURCEMAP_DISK_CACHE_MAX_MB` (2048) | Many active maps, or multiple backend instances. Moves `.tw` resolvers to memory-mapped files. |
 | SQLite page cache | Available memory in MB divided by 32, bounded between 4 and 64 MB per connection. Up to 4 connections, about twice that in real memory | `SQLITE_CACHE_SIZE_MB` | SQLite mode. The default fits the container or host. See [Memory sizing](/server/sqlite#memory-sizing). |
-| DuckDB memory budget | Half of the available memory, up to 80% when the stored spans need it | `DUCKDB_MEMORY_LIMIT`, `DUCKDB_THREADS` | DuckDB mode. Some queries allocate memory outside the buffer manager. See [Memory sizing](/server/duckdb#memory-sizing). |
+| DuckDB memory budget | Half of the available memory, up to 80% for large indexes | `DUCKDB_MEMORY_LIMIT`, `DUCKDB_THREADS` | DuckDB mode. Some queries allocate memory outside the buffer manager. See [Memory sizing](/server/duckdb#memory-sizing). |
 | Session-recording uploader | 32 workers, 2048 queue | `SESSION_RECORDING_UPLOAD_WORKERS`, `SESSION_RECORDING_UPLOAD_QUEUE_SIZE` | Browser/mobile session replay. Set workers to `0` to disable entirely. |
 
 On a memory-constrained host, the most effective change is lowering `SOURCEMAP_CACHE_MAX_BYTES_MB`, because resolving a minified stack frame means holding a built resolver in memory.

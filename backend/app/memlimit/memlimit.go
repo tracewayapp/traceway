@@ -66,17 +66,11 @@ func hostMemory(root string) int64 {
 	return 0
 }
 
-// cgroupLimit is the lowest limit on the way from the process's cgroup up to the
-// root of the mount, 0 when there is none: a limit on a parent, such as a systemd
-// slice, binds as well. In a container the path can be the host's, which does not
-// exist in there. The container's own limit then sits at the root of the mount, so
-// the root is always read and missing files are skipped.
-func cgroupLimit(root string) int64 {
-	unified, memory := "/", "/"
+func cgroupMembership(root string) (unified, memory string) {
 	data, _ := os.ReadFile(filepath.Join(root, "proc/self/cgroup"))
 	for line := range strings.Lines(string(data)) {
-		parts := strings.SplitN(strings.TrimSpace(line), ":", 3)
-		if len(parts) != 3 {
+		parts := strings.SplitN(strings.TrimSuffix(line, "\n"), ":", 3)
+		if len(parts) != 3 || !path.IsAbs(parts[2]) {
 			continue
 		}
 		if parts[0] == "0" && parts[1] == "" {
@@ -89,7 +83,56 @@ func cgroupLimit(root string) int64 {
 			}
 		}
 	}
+	return unified, memory
+}
 
+var mountEscapes = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+
+// A parent slice can impose a tighter limit than the process's own cgroup.
+// Walk up to the root of each visible mount, including the root itself.
+func cgroupLimit(root string) int64 {
+	unified, memory := cgroupMembership(root)
+	mounts, _ := os.ReadFile(filepath.Join(root, "proc/self/mountinfo"))
+	var lowest int64
+	haveMount := false
+	for line := range strings.Lines(string(mounts)) {
+		before, after, ok := strings.Cut(line, " - ")
+		if !ok || !strings.HasPrefix(after, "cgroup") {
+			continue
+		}
+		fields, fs := strings.Fields(before), strings.Fields(after)
+		if len(fields) < 5 || len(fs) < 3 {
+			continue
+		}
+		var group, file string
+		switch {
+		case fs[0] == "cgroup2":
+			group, file = unified, "memory.max"
+		case fs[0] == "cgroup" && strings.Contains(","+fs[2]+",", ",memory,"):
+			group, file = memory, "memory.limit_in_bytes"
+		default:
+			continue
+		}
+
+		haveMount = true
+
+		// A bind mount can expose just one subtree. When membership is
+		// hidden, the limit at the mount point may still be readable.
+		subtree := mountEscapes.Replace(fields[3])
+		if group != "" && subtree != "/" && group != subtree && !strings.HasPrefix(group, subtree+"/") {
+			continue
+		}
+		mount := filepath.Join(root, mountEscapes.Replace(fields[4]))
+		limit := lowestLimit(mount, strings.TrimPrefix(group, subtree), file)
+		if limit > 0 && (lowest == 0 || limit < lowest) {
+			lowest = limit
+		}
+	}
+	if haveMount {
+		return lowest
+	}
+
+	// Restricted procfs mounts may hide mountinfo.
 	mount := filepath.Join(root, "sys/fs/cgroup")
 	v2 := lowestLimit(mount, unified, "memory.max")
 	v1 := lowestLimit(filepath.Join(mount, "memory"), memory, "memory.limit_in_bytes")

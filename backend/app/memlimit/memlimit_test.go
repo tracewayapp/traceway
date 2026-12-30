@@ -68,6 +68,59 @@ func TestDetect(t *testing.T) {
 			want: Memory{Bytes: 512 * mb, Limited: true},
 		},
 		{
+			name: "cgroup v2 subtree mounted at the conventional path",
+			files: map[string]string{
+				"proc/meminfo":                   meminfo16GB,
+				"proc/self/cgroup":               "0::/sandbox/child\n",
+				"proc/self/mountinfo":            "47 45 0:31 /sandbox /sys/fs/cgroup rw shared:7 - cgroup2 cgroup rw\n",
+				"sys/fs/cgroup/memory.max":       "4294967296\n",
+				"sys/fs/cgroup/child/memory.max": "536870912\n",
+			},
+			want: Memory{Bytes: 512 * mb, Limited: true},
+		},
+		{
+			name: "v1 memory controller mounted elsewhere with a tighter parent limit",
+			files: map[string]string{
+				"proc/meminfo":                                   meminfo16GB,
+				"proc/self/cgroup":                               "9:cpu,memory:/tenant/team/service\n",
+				"proc/self/mountinfo":                            "31 20 0:21 /tenant /limits\\040here rw - cgroup cgroup rw,cpu,memory\n",
+				"limits here/team/memory.limit_in_bytes":         "268435456\n",
+				"limits here/team/service/memory.limit_in_bytes": "1073741824\n",
+			},
+			want: Memory{Bytes: 256 * mb, Limited: true},
+		},
+		{
+			name: "ignore a mount of a sibling cgroup with the same prefix",
+			files: map[string]string{
+				"proc/meminfo":     meminfo16GB,
+				"proc/self/cgroup": "0::/tenant2/service\n",
+				"proc/self/mountinfo": "47 45 0:31 /tenant /other rw - cgroup2 cgroup rw\n" +
+					"48 45 0:31 / /sys/fs/cgroup rw - cgroup2 cgroup rw\n",
+				"other/memory.max":                 "268435456\n",
+				"sys/fs/cgroup/tenant2/memory.max": "1073741824\n",
+			},
+			want: Memory{Bytes: 1024 * mb, Limited: true},
+		},
+		{
+			name: "a mount of a different subtree is never the process root",
+			files: map[string]string{
+				"proc/meminfo":             meminfo16GB,
+				"proc/self/cgroup":         "0::/tenant2/service\n",
+				"proc/self/mountinfo":      "47 45 0:31 /tenant /sys/fs/cgroup rw - cgroup2 cgroup rw\n",
+				"sys/fs/cgroup/memory.max": "268435456\n",
+			},
+			want: Memory{Bytes: 16384 * mb},
+		},
+		{
+			name: "mount point limit when membership is unreadable",
+			files: map[string]string{
+				"proc/meminfo":        meminfo16GB,
+				"proc/self/mountinfo": "47 45 0:31 /tenant /limits rw - cgroup2 cgroup rw\n",
+				"limits/memory.max":   "268435456\n",
+			},
+			want: Memory{Bytes: 256 * mb, Limited: true},
+		},
+		{
 			name: "limit on a parent slice",
 			files: map[string]string{
 				"proc/meminfo":     meminfo16GB,

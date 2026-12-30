@@ -79,6 +79,7 @@ func TestConvertLogs_GeckoAndV8GroupTogether(t *testing.T) {
 	}{
 		{"render", "https://cdn.test/npm/@pkg/lib@4/dist/index.js:5:15", false},
 		{"@/store/save", "https://app.test/assets/state.js:5:15", false},
+		{"render@http://route", "https://app.test/app.js:5:15", false},
 		{"a@b", "bundle.js:1:11", true},
 		{"load", "/assets/bundle.js?redirect=@https://cdn.test/other.js:1:11", true},
 		{"load", "/assets/bundle.js#redirect=@https://cdn.test/other.js:1:11", true},

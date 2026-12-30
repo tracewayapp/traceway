@@ -15,10 +15,10 @@ var jsEvalLocRe = regexp.MustCompile(`\(([^()]+:\d+:\d+)\)`)
 var geckoEvalLocRe = regexp.MustCompile(`^(.*?) line (\d+) > (?:eval|Function)(?: line \d+ > (?:eval|Function))*:\d+:\d+$`)
 var geckoURLSepRe = regexp.MustCompile(`@(?:data:|blob:null/|(?:blob:)?[A-Za-z][A-Za-z0-9+.-]*:/)`)
 
-// A path can start with a package scope ("fn@@scope/pkg.js"). For a
-// bare filename, require an extension before treating '?' or '#' as
-// part of the location, since either can occur in a name like "a@b#c".
-var geckoPathSepRe = regexp.MustCompile(`@(?:@?[^@/?#]+)?/|@[^@/?#]+\.[^@/?#]+[?#]`)
+// A slash covers both URLs and paths, including "fn@@scope/pkg.js".
+// Require an extension before treating '?' or '#' in a bare filename
+// as part of the location, since either can occur in a name like "a@b#c".
+var geckoLocationSepRe = regexp.MustCompile(`@(?:data:|(?:@?[^@/?#]+)?/|[^@/?#]+\.[^@/?#]+[?#])`)
 
 func Canonicalize(trace string) (string, bool) {
 	lines := strings.Split(trace, "\n")
@@ -128,22 +128,31 @@ func geckoFrameSeparator(s string) int {
 		return first
 	}
 
-	// A scheme beats a path in a name like "render@/foo", unless the
-	// scheme itself belongs to an earlier path's query or fragment.
-	scheme := geckoURLSepRe.FindStringIndex(s)
-	if scheme != nil {
-		s = s[:scheme[0]]
+	loc := geckoLocationSepRe.FindStringIndex(s)
+	if loc == nil {
+		// "a@b@bundle.js" is ambiguous. Keep the existing bare filename split.
+		return strings.LastIndexByte(s, '@')
 	}
-	if path := geckoPathSepRe.FindStringIndex(s); path != nil {
-		if scheme == nil || strings.ContainsAny(s[path[0]:], "?#") {
-			return path[0]
+
+	// A name like "render@http://route" can itself look like a URL.
+	// Prefer a later scheme unless it is embedded in a query, fragment,
+	// data URL or a path segment like "/proxy/@https://...".
+	sep := loc[0]
+	for {
+		rest := s[sep+1:]
+		if strings.HasPrefix(rest, "data:") {
+			return sep
 		}
+		next := geckoURLSepRe.FindStringIndex(rest)
+		if next == nil {
+			return sep
+		}
+		prefix := rest[:next[0]]
+		if strings.ContainsAny(prefix, "?#") || strings.HasSuffix(prefix, "/") {
+			return sep
+		}
+		sep += 1 + next[0]
 	}
-	if scheme != nil {
-		return scheme[0]
-	}
-	// "a@b@bundle.js" is ambiguous. Keep the existing bare filename split.
-	return strings.LastIndexByte(s, '@')
 }
 
 func parseGeckoFrame(line string) (jsStackFrame, bool) {

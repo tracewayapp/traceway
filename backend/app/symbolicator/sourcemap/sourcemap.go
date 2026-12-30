@@ -124,7 +124,6 @@ func (m *ParsedMap) decodeMappings(mappings string) error {
 			genCol += nums[0]
 			t := Token{
 				GenLine: genLine,
-				GenCol:  uint32(genCol),
 				SrcID:   NoID,
 				SrcLine: unmapped,
 				SrcCol:  unmapped,
@@ -134,11 +133,16 @@ func (m *ParsedMap) decodeMappings(mappings string) error {
 				srcID += nums[1]
 				srcLine += nums[2]
 				srcCol += nums[3]
-				t.SrcID = int32(srcID)
-				t.SrcLine = uint32(srcLine)
-				t.SrcCol = uint32(srcCol)
-				if int(srcID) >= len(m.Sources) || srcID < 0 {
-					t.SrcID = NoID
+				// A negative or overflowing source position would wrap
+				// in the uint32 fields (and the TW builder's +1 turns
+				// 4294967295 into line 0); leave the token unmapped,
+				// as for an out-of-range source index.
+				if srcID >= 0 && int(srcID) < len(m.Sources) &&
+					srcLine >= 0 && srcLine < int64(unmapped) &&
+					srcCol >= 0 && srcCol < int64(unmapped) {
+					t.SrcID = int32(srcID)
+					t.SrcLine = uint32(srcLine)
+					t.SrcCol = uint32(srcCol)
 				}
 			}
 			if len(nums) >= 5 {
@@ -147,6 +151,12 @@ func (m *ParsedMap) decodeMappings(mappings string) error {
 					t.NameID = int32(nameID)
 				}
 			}
+			if genCol < 0 || genCol > int64(unmapped) {
+				// No valid generated position; the relative state
+				// above still advances for later segments.
+				continue
+			}
+			t.GenCol = uint32(genCol)
 			m.Tokens = append(m.Tokens, t)
 		}
 		genLine++

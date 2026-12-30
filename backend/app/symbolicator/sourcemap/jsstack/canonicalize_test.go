@@ -242,15 +242,32 @@ func TestCanonicalizeAndParseFramesGeckoAtInURL(t *testing.T) {
 }
 
 func TestCanonicalizeAndParseFramesGeckoAtInName(t *testing.T) {
-	for _, loc := range []string{"/srv/x.js", "blob:null/1234", "data:text/javascript,foo()"} {
-		input := "a@b@" + loc + ":1:2"
-		want := "a@b()\n    " + loc + ":1:2"
+	for _, tc := range []struct{ name, loc string }{
+		{"a@b", "/srv/x.js"},
+		{"load@", "/srv/x.js"},
+		{"a@b", "blob:null/1234"},
+		{"a@b", "blob:https://example.test/1234"},
+		{"a@b", "data:text/javascript,foo()"},
+		{"render@/foo", "https://cdn.test/@scope/mod@1/index.js"},
+		{"@/store/save", "https://app.test/assets/state.js"},
+		{"a@b", "moz-extension://abc/@scope/bundle.js"},
+		{"a@b", "file:/tmp/foo.js"},
+		{"render", "webpack:///src/@scope/mod.js"},
+		{"a@b", "bundle.js"},
+		{"a@b", "./lib/foo.js"},
+		{"a@b", "src/@scope/bundle.js"},
+		{"a@b", "@scope/mod.js"},
+		{"load", "bundle.js?from=a@b.test"},
+		{"load", "bundle.js#user@host"},
+	} {
+		input := tc.name + "@" + tc.loc + ":1:2"
+		want := tc.name + "()\n    " + tc.loc + ":1:2"
 		if got, ok := Canonicalize(input); !ok || got != want {
 			t.Errorf("Canonicalize(%q) = %q, %v, want %q, true", input, got, ok, want)
 		}
 
 		frames := ParseFrames(input)
-		wantFrame := Frame{Function: "a@b", URL: loc, Line: 1, Col: 2}
+		wantFrame := Frame{Function: tc.name, URL: tc.loc, Line: 1, Col: 2}
 		if len(frames) != 1 || frames[0] != wantFrame {
 			t.Errorf("ParseFrames(%q) = %+v, want [%+v]", input, frames, wantFrame)
 		}

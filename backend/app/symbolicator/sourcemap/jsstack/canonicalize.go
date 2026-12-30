@@ -13,7 +13,11 @@ type jsStackFrame struct {
 var jsLocRe = regexp.MustCompile(`^.+:\d+:\d+$`)
 var jsEvalLocRe = regexp.MustCompile(`\(([^()]+:\d+:\d+)\)`)
 var geckoEvalLocRe = regexp.MustCompile(`^(.*?) line (\d+) > (?:eval|Function)(?: line \d+ > (?:eval|Function))*:\d+:\d+$`)
-var geckoURLSepRe = regexp.MustCompile(`@(?:/|data:|blob:null/|(?:blob:)?[A-Za-z][A-Za-z0-9+.-]*://)`)
+var geckoURLSepRe = regexp.MustCompile(`@(?:data:|blob:null/|(?:blob:)?[A-Za-z][A-Za-z0-9+.-]*:/)`)
+
+// In "fn@@scope/pkg.js" the second '@' starts a package scope. In
+// "fn@@/app.js" the first '@' belongs to the function name.
+var geckoPathSepRe = regexp.MustCompile(`@(?:@[^@/?#]+/|[^@/?#]*[/?#])`)
 
 func Canonicalize(trace string) (string, bool) {
 	lines := strings.Split(trace, "\n")
@@ -122,12 +126,19 @@ func parseGeckoFrame(line string) (jsStackFrame, bool) {
 	if name, ok := strings.CutSuffix(s, "@[native code]"); ok {
 		return jsStackFrame{fn: name}, true
 	}
-	i := strings.IndexByte(s, '@')
+	i := strings.LastIndexByte(s, '@')
 	if i == -1 {
 		return jsStackFrame{}, false
 	}
-	if m := geckoURLSepRe.FindStringIndex(s); m != nil {
-		i = m[0]
+	// Both names and locations can contain '@'. A URL scheme is stronger
+	// evidence than a path (even a function can be named "render@/foo").
+	// For a bare filename keep the last separator, as in "a@b@bundle.js".
+	if strings.Contains(s[:i], "@") {
+		if m := geckoURLSepRe.FindStringIndex(s); m != nil {
+			i = m[0]
+		} else if m := geckoPathSepRe.FindStringIndex(s); m != nil {
+			i = m[0]
+		}
 	}
 	name, loc := s[:i], s[i+1:]
 	if !jsLocRe.MatchString(loc) {

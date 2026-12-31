@@ -43,6 +43,7 @@ var chatProviders = []struct {
 	{"OPENROUTER", "openrouter", "https://openrouter.ai/api/v1/chat/completions", "anthropic/claude-sonnet-5"},
 	{"TRUSTEDROUTER", "trustedrouter", "https://api.trustedrouter.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
 	{"AIAPI_NETWORK", aiAPINetwork, "https://api.aiapi.network/v1/chat/completions", "deepseek-v4.1-flash"},
+	{"GMI", "gmicloud", "https://api.gmi-serving.com/v1/chat/completions", "deepseek-ai/DeepSeek-V4.1-Flash"},
 }
 
 type chatGateway struct {

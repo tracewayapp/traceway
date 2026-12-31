@@ -945,7 +945,10 @@
 		{/each}
 	</Sidebar.SidebarContent>
 	<Sidebar.SidebarFooter
-		class="border-border p-2 transition-[padding] group-data-[collapsible=icon]:border-t group-data-[collapsible=icon]:p-2.5"
+		class={cn(
+			'border-border p-2 transition-[padding] group-data-[collapsible=icon]:border-t group-data-[collapsible=icon]:p-2.5 md:pb-0',
+			!iconMode && 'relative z-10 shadow-[0_-8px_8px_-8px_rgb(15_23_42/0.1)] dark:shadow-black/90'
+		)}
 	>
 		<Sidebar.SidebarMenu>
 			<Sidebar.SidebarMenuItem>
@@ -1062,9 +1065,9 @@
 		{#if !iconMode}
 			<div
 				data-testid="sidebar-version"
-				class="flex shrink-0 items-center justify-center gap-1.5 border-t border-border px-2 pt-2.5 pb-1 font-mono text-xs leading-4 wrap-anywhere text-muted-foreground select-text"
+				class="flex shrink-0 items-center justify-center gap-1 border-t border-border px-2 pt-1.5 font-mono text-[11px] leading-4 wrap-anywhere text-muted-foreground select-text"
 			>
-				<Tag class="size-3.5 shrink-0" aria-hidden="true" />
+				<Tag class="size-2.75 shrink-0" aria-hidden="true" />
 				{m.shell_version_number({ version })}
 			</div>
 		{/if}

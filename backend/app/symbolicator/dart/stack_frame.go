@@ -25,7 +25,7 @@ var (
 	osArchRe  = regexp.MustCompile(`os:\s*(\S+)\s+arch:\s*(\S+)`)
 
 	frameRe = regexp.MustCompile(
-		`^\s*#(\d+)\s+abs\s+[0-9a-fA-F]+(?:\s+virt\s+[0-9a-fA-F]+)?\s+(_kDart(?:Isolate|Vm)SnapshotInstructions)\+0x([0-9a-fA-F]+)`,
+		`^\s*#(\d+)\s+abs\s+[0-9a-fA-F]+(?:\s+virt\s+[0-9a-fA-F]+)?\s+(_kDart(?:(?:Isolate|Vm)SnapshotInstructions|SnapshotText))\+0x([0-9a-fA-F]+)`,
 	)
 )
 
@@ -46,8 +46,11 @@ func ParseTrace(text string) StackTrace {
 			idx, _ := strconv.Atoi(m[1])
 			off, _ := strconv.ParseUint(m[3], 16, 64)
 			section := "isolate"
-			if strings.Contains(m[2], "Vm") {
+			switch m[2] {
+			case vmInstructionsSymbol:
 				section = "vm"
+			case snapshotTextSymbol:
+				section = "text"
 			}
 			t.Frames = append(t.Frames, StackFrame{
 				Index:   idx,

@@ -45,7 +45,7 @@ func dwarfFromELF(elfBytes []byte) (*dwarf.Data, map[string]uint64, string, erro
 	base := map[string]uint64{}
 	for _, s := range syms {
 		switch s.Name {
-		case isolateInstructionsSymbol:
+		case isolateInstructionsSymbol, snapshotTextSymbol:
 			base["isolate"] = s.Value
 		case vmInstructionsSymbol:
 			base["vm"] = s.Value
@@ -62,11 +62,17 @@ func ReadBuildID(elfBytes []byte) (string, error) {
 const (
 	isolateInstructionsSymbol = "_kDartIsolateSnapshotInstructions"
 	vmInstructionsSymbol      = "_kDartVmSnapshotInstructions"
+
+	// Newer Dart (3.14, not yet 3.10) has this one section in place of the two above. Its base is stored as the isolate's.
+	snapshotTextSymbol = "_kDartSnapshotText"
 )
 
 func InstructionSymbol(section string) string {
-	if section == "vm" {
+	switch section {
+	case "vm":
 		return vmInstructionsSymbol
+	case "text":
+		return snapshotTextSymbol
 	}
 	return isolateInstructionsSymbol
 }

@@ -1,0 +1,16 @@
+Unhandled exception:
+Bad state: boom from level3
+*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+pid: 1624819, tid: 128246768566592, name Dart_Initialize
+os: linux arch: x64 comp: no sim: no
+build_id: '062877d9dafcab30e07b900e3255fba0'
+isolate_dso_base: 74a3c70d9000, vm_dso_base: 0
+isolate_instructions: 74a3c710d000, vm_instructions: 0
+    #00 abs 000074a3c7140882 virt 0000000000067882 _kDartSnapshotText+0x33882
+    #01 abs 000074a3c7140852 virt 0000000000067852 _kDartSnapshotText+0x33852
+    #02 abs 000074a3c714082e virt 000000000006782e _kDartSnapshotText+0x3382e
+    #03 abs 000074a3c7140806 virt 0000000000067806 _kDartSnapshotText+0x33806
+    #04 abs 000074a3c714ab5a virt 0000000000071b5a _kDartSnapshotText+0x3db5a
+    #05 abs 000074a3c7140cb6 virt 0000000000067cb6 _kDartSnapshotText+0x33cb6
+    #06 abs 000074a3c714a458 virt 0000000000071458 _kDartSnapshotText+0x3d458
+    #07 abs 000074a3c7142568 virt 0000000000069568 _kDartSnapshotText+0x35568

@@ -245,3 +245,37 @@ func TestResolveDartStackTraceInvalidationParity(t *testing.T) {
 		t.Errorf("symbols not picked up after invalidation:\n%s", out)
 	}
 }
+
+func TestResolveDartStackTraceSnapshotText(t *testing.T) {
+	useMemCache(t)
+	prev := storage.Store
+	defer func() { storage.Store = prev }()
+	store := newDartMemStore()
+	storage.Store = store
+
+	dir := "../symbolicator/dart/fixtures/dartaot-linux-x64-dart3.14.4"
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	raw := string(read("trace.txt"))
+
+	projectId := uuid.New()
+	store.data[DartSymbolsKey(projectId, "062877d9dafcab30e07b900e3255fba0", "x64")] = read("app.debug.elf")
+	out := ResolveDartStackTrace(context.Background(), projectId, raw)
+	got, want := resolvedFrameLines(out), expectedLines(read("expected.txt"))
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	without := ResolveDartStackTrace(context.Background(), uuid.New(), raw)
+	if other := ResolveDartStackTrace(context.Background(), uuid.New(), shiftAbsAddresses(raw)); without != other {
+		t.Errorf("same crash, different abs -> different output:\n%s\n---\n%s", without, other)
+	}
+	if !strings.Contains(without, "#0  _kDartSnapshotText+33882") || strings.Contains(without, "build_id:") {
+		t.Errorf("expected stable offset frames in:\n%s", without)
+	}
+}

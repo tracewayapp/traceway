@@ -13,7 +13,7 @@ Use a disposable local instance on a trusted network. The test sends logs and re
 Two pages show their filter bars only when they have data. Without these steps, the test times out waiting for a combobox on **Metrics** or the organization **Overview**.
 
 1. Sign in at [the local dashboard](http://127.0.0.1:5180) with `admin@localhost.com` and password `admin`. Open **Backend API** and select **Metrics > Browse Dashboards & Templates > OTelemetry Server Agent**.
-2. Send a CPU measurement so the organization overview shows its server list. This example uses the embedded project’s default token.
+2. Send a CPU measurement before each run. **Overview** lists servers that reported metrics in the last 30 minutes. On an idle instance, the test will time out once the sample ages out. This command uses the embedded project's default token.
 
 ```bash
 curl -fsS http://127.0.0.1:8082/api/otel/v1/metrics \

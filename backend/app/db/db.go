@@ -4,14 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"sync"
-	"time"
+	"math"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db/dbtrace"
 
 	_ "github.com/lib/pq"
 	"github.com/tracewayapp/lit/v2"
+	"golang.org/x/sync/semaphore"
 )
 
 var DB *sql.DB          // PostgreSQL-replacement: relational/config data (transactional)
@@ -20,32 +20,24 @@ var Driver lit.Driver = lit.PostgreSQL
 
 var telemetryIsDuckDB bool
 
-// TelemetryIngestGate lets DuckDB retention pause bulk inserts, which hold it for reading.
-var TelemetryIngestGate sync.RWMutex
+// Each DuckDB appender takes one permit. Asking for all of them queues new
+// appenders behind retention and lets either side cancel its wait.
+var TelemetryIngestGate = ingestGate{semaphore.NewWeighted(math.MaxInt64)}
 
-// RLockTelemetryIngest waits for the ingest gate until ctx is cancelled.
-// sync.RWMutex.RLock itself cannot be interrupted.
-func RLockTelemetryIngest(ctx context.Context) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if TelemetryIngestGate.TryRLock() {
-			if err := ctx.Err(); err != nil {
-				TelemetryIngestGate.RUnlock()
-				return err
-			}
-			return nil
-		}
-		timer := time.NewTimer(time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
+type ingestGate struct{ permits *semaphore.Weighted }
+
+func (g ingestGate) LockContext(ctx context.Context) error {
+	return g.permits.Acquire(ctx, math.MaxInt64)
 }
+
+func (g ingestGate) RLockContext(ctx context.Context) error {
+	return g.permits.Acquire(ctx, 1)
+}
+
+func (g ingestGate) Lock()    { _ = g.LockContext(context.Background()) }
+func (g ingestGate) Unlock()  { g.permits.Release(math.MaxInt64) }
+func (g ingestGate) RLock()   { _ = g.RLockContext(context.Background()) }
+func (g ingestGate) RUnlock() { g.permits.Release(1) }
 
 func IsSQLite() bool {
 	return Driver == lit.SQLite

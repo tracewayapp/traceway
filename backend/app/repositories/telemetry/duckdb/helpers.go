@@ -90,7 +90,7 @@ func withAppenderColumns(ctx context.Context, table string, columns []string, fn
 }
 
 func appendRows(ctx context.Context, table string, columns []string, fn func(*duckdb.Appender)) error {
-	if err := db.RLockTelemetryIngest(ctx); err != nil {
+	if err := db.TelemetryIngestGate.RLockContext(ctx); err != nil {
 		return err
 	}
 	defer db.TelemetryIngestGate.RUnlock()

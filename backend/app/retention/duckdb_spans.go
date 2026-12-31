@@ -3,13 +3,14 @@ package retention
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
-	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
 const (
@@ -25,9 +26,24 @@ type duckDBExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// pruneDuckDBSpans drops the index around the delete, because a DuckDB checkpoint
-// frees deleted rows only in tables without one.
-func pruneDuckDBSpans(ctx context.Context, cutoff string) (err error) {
+// An unsuccessful merge can leave more than a row group of dead rows
+// scattered among live ones. Give DuckDB new rows to work with before
+// pausing the entire database for the same layout again.
+type stalledSpanCompaction struct {
+	database *sql.DB
+	stored   int64
+	dead     int64
+}
+
+var stalledCompaction atomic.Pointer[stalledSpanCompaction]
+
+func (s *stalledSpanCompaction) unchanged(stored, dead int64) bool {
+	return s != nil && s.database == db.TelemetryDB &&
+		stored >= s.stored && stored-s.stored < duckDBRowGroupRows &&
+		dead >= s.dead && dead-s.dead < duckDBRowGroupRows
+}
+
+func pruneDuckDBSpans(ctx context.Context, cutoff string) error {
 	var stored, live, expired int64
 	var metadataAtEnd bool
 	// estimated_size still counts deleted rows.
@@ -38,88 +54,111 @@ func pruneDuckDBSpans(ctx context.Context, cutoff string) (err error) {
 		FROM `+shared.SpansTable, shared.SpansTable, cutoff).Scan(&stored, &metadataAtEnd, &live, &expired); err != nil {
 		return fmt.Errorf("count: %w", err)
 	}
-	deleteExpired := func(conn duckDBExecer) (int64, error) {
-		result, err := conn.ExecContext(ctx, "DELETE FROM "+shared.SpansTable+" WHERE recorded_at < ?", cutoff)
-		if err != nil {
-			return 0, err
-		}
-		return result.RowsAffected()
-	}
+
 	deleteOnly := func() error {
-		removed, err := deleteExpired(db.TelemetryDB)
-		db.ReleaseDuckDBSpans(removed)
-		return err
-	}
-	dead := max(stored-live, 0) + expired
-	// A failed rebuild is retried here even when this pass will not compact.
-	_ = ensureDuckDBSpansIndex(ctx)
-	// While the index exists, the metadata of dead rows does not move either and can hold the end of the file.
-	if !worthReclaiming(dead, live+dead-expired) && !(metadataAtEnd && dead > 0) {
 		if expired > 0 {
-			if err := deleteOnly(); err != nil {
+			removed, err := deleteExpiredSpans(ctx, db.TelemetryDB, cutoff)
+			db.ReleaseDuckDBSpans(removed)
+			if err != nil {
 				return err
 			}
+			config.LogfContext(ctx, "Telemetry retention deleted %d expired spans without compacting", removed)
 		}
-		config.LogfContext(ctx, "Telemetry retention deleted %d expired spans. %d of %d stored spans are dead now, too few to free their space in this pass", expired, dead, live+dead-expired)
-		return ensureDuckDBSpansIndex(ctx)
+		// A previous rebuild may have failed even if nothing expired this time.
+		return ensureDuckDBSpansIndex(ctx, db.TelemetryDB)
 	}
 
-	// A checkpoint keeps the rows a running query can still see, and later ones do not
-	// come back for them.
-	conn, release, err := holdTelemetryPool(ctx)
-	if err != nil {
-		config.LogfContext(ctx, "Telemetry retention could not free the space of %d expired spans, the next pass tries again: %v", dead, err)
-		if err := deleteOnly(); err != nil {
-			return err
-		}
-		return ensureDuckDBSpansIndex(ctx)
+	stored = max(stored, live)
+	dead := stored - live + expired
+	lastSpansExpire := expired > 0 && expired == live
+	if !lastSpansExpire && stalledCompaction.Load().unchanged(stored, dead) {
+		return deleteOnly()
 	}
-	defer release()
-	db.TelemetryIngestGate.Lock()
-	defer db.TelemetryIngestGate.Unlock()
+	// A busy database or failed pass should be retried on the next tick.
+	stalledCompaction.Store(nil)
+	// Even a few dead rows can pin metadata at the end of the file.
+	if !worthReclaiming(dead, stored) && !(metadataAtEnd && dead > 0) {
+		return deleteOnly()
+	}
+
+	conn, resume, err := pauseDuckDBTelemetry(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		config.LogfContext(ctx, "Telemetry retention deferring span compaction until the next pass (%v)", err)
+		return deleteOnly()
+	}
+
+	// Ingest can hold the budget lock while waiting for the pool. Return
+	// every connection and let appenders resume before taking that lock.
+	var removed int64
+	defer func() { db.ReleaseDuckDBSpans(removed) }()
+	defer resume()
 
 	start := time.Now()
-	if _, err := conn.ExecContext(ctx, dropSpansIndex); err != nil {
-		return fmt.Errorf("drop index: %w", err)
+	removed, err = compactDuckDBSpans(ctx, conn, cutoff)
+	if err != nil {
+		return err
 	}
-	var removed int64
+	if err := conn.QueryRowContext(ctx, `SELECT
+		(SELECT estimated_size FROM duckdb_tables() WHERE table_name = ? AND schema_name = 'main' AND NOT temporary), COUNT(*)
+		FROM `+shared.SpansTable, shared.SpansTable).Scan(&stored, &live); err != nil {
+		return fmt.Errorf("count after checkpoint: %w", err)
+	}
+	if err := moveDuckDBMigrations(ctx, conn); err != nil {
+		return fmt.Errorf("relocate migration records: %w", err)
+	}
+	left := max(0, stored-live)
+	if left >= dead {
+		stalledCompaction.Store(&stalledSpanCompaction{db.TelemetryDB, stored, left})
+	}
+	config.LogfContext(ctx, "Telemetry retention deleted %d expired spans and compacted in %s (estimated dead rows %d -> %d)", removed, time.Since(start).Round(time.Millisecond), dead, left)
+	return nil
+}
+
+func deleteExpiredSpans(ctx context.Context, conn duckDBExecer, cutoff string) (int64, error) {
+	result, err := conn.ExecContext(ctx, "DELETE FROM "+shared.SpansTable+" WHERE recorded_at < ?", cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("delete: %w", err)
+	}
+	return result.RowsAffected()
+}
+
+// DuckDB needs to change row IDs to reclaim space before surviving spans.
+// Rebuild on the reserved connection before queued reads can take the pool.
+func compactDuckDBSpans(ctx context.Context, conn *sql.Conn, cutoff string) (removed int64, err error) {
 	defer func() {
-		// Ingest that raises the memory limit locks the budget and then waits for the
-		// pool, so the pool has to go first.
-		release()
-		db.ReleaseDuckDBSpans(removed)
-		if indexErr := ensureDuckDBSpansIndex(context.WithoutCancel(ctx)); err == nil {
-			err = indexErr
+		if indexErr := ensureDuckDBSpansIndex(context.WithoutCancel(ctx), conn); indexErr != nil {
+			err = errors.Join(err, indexErr)
 		}
 	}()
-	if removed, err = deleteExpired(conn); err != nil {
-		return fmt.Errorf("delete: %w", err)
+	if _, err := conn.ExecContext(ctx, dropSpansIndex); err != nil {
+		return 0, fmt.Errorf("drop index: %w", err)
 	}
+	removed, err = deleteExpiredSpans(ctx, conn, cutoff)
+	if err != nil {
+		return removed, err
+	}
+
 	// The first checkpoint can only write past the space it frees. The second one moves
 	// those spans down, so the file can shrink.
 	for range 2 {
 		if err := moveLastDuckDBSpan(ctx, conn); err != nil {
-			return fmt.Errorf("move last span: %w", err)
+			return removed, fmt.Errorf("move last span: %w", err)
 		}
 		if err := checkpointDuckDBFile(ctx, conn, "FORCE CHECKPOINT"); err != nil {
-			return err
+			return removed, err
 		}
 		var mostlyFree bool
 		if err := conn.QueryRowContext(ctx, "SELECT total_blocks > 2 * used_blocks FROM pragma_database_size() WHERE database_name = current_database()").Scan(&mostlyFree); err != nil {
-			return fmt.Errorf("file size after checkpoint: %w", err)
+			return removed, fmt.Errorf("file size after checkpoint: %w", err)
 		}
 		if !mostlyFree {
 			break
 		}
 	}
-	var left int64
-	if err := conn.QueryRowContext(ctx, `SELECT
-		(SELECT estimated_size FROM duckdb_tables() WHERE table_name = ? AND schema_name = 'main' AND NOT temporary) - COUNT(*)
-		FROM `+shared.SpansTable, shared.SpansTable).Scan(&left); err != nil {
-		return fmt.Errorf("count after checkpoint: %w", err)
-	}
-	config.LogfContext(ctx, "Telemetry retention freed %d of %d expired spans in %s", dead-max(left, 0), dead, time.Since(start).Round(time.Millisecond))
-	return nil
+	return removed, nil
 }
 
 // moveLastDuckDBSpan writes one span again. A checkpoint rewrites a partly dead row group
@@ -129,7 +168,8 @@ func moveLastDuckDBSpan(ctx context.Context, conn *sql.Conn) error {
 	if err := conn.QueryRowContext(ctx, "SELECT MAX(rowid) FROM "+shared.SpansTable).Scan(&last); err != nil || !last.Valid {
 		return err
 	}
-	tx, err := conn.BeginTx(ctx, nil)
+	// Keep rollback synchronous with index restoration on this connection.
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
 	}
@@ -159,12 +199,13 @@ func checkpointDuckDBFile(ctx context.Context, conn duckDBExecer, checkpoint str
 	return nil
 }
 
-// moveDuckDBMigrations rewrites schema_migrations when most of the file is free. Its rows
-// or its primary key can hold the end of the file, and DuckDB does not show where the key is.
-func moveDuckDBMigrations(ctx context.Context) error {
+// A span compaction can leave schema_migrations or its primary key at the
+// end of a mostly free file. DuckDB does not show where the key is. Only
+// try moving it after a compaction, never on every idle checkpoint.
+func moveDuckDBMigrations(ctx context.Context, conn *sql.Conn) error {
 	var total, used int64
 	var ddl string
-	if err := db.TelemetryDB.QueryRowContext(ctx, `SELECT
+	if err := conn.QueryRowContext(ctx, `SELECT
 		(SELECT total_blocks FROM pragma_database_size() WHERE database_name = current_database()),
 		(SELECT used_blocks FROM pragma_database_size() WHERE database_name = current_database()),
 		(SELECT sql FROM duckdb_tables() WHERE table_name = 'schema_migrations' AND schema_name = 'main' AND NOT temporary)`).Scan(&total, &used, &ddl); err != nil {
@@ -173,7 +214,7 @@ func moveDuckDBMigrations(ctx context.Context) error {
 	if total <= 2*used {
 		return nil
 	}
-	tx, err := db.TelemetryDB.BeginTx(ctx, nil)
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -192,9 +233,9 @@ func moveDuckDBMigrations(ctx context.Context) error {
 	return tx.Commit()
 }
 
-// holdTelemetryPool gives up after poolWait, because a query that needs a second
-// connection would never finish.
-func holdTelemetryPool(ctx context.Context) (*sql.Conn, func(), error) {
+// Use one deadline for both waits. A query may need a second connection,
+// and appenders use dedicated connections outside this pool.
+func pauseDuckDBTelemetry(ctx context.Context) (*sql.Conn, func(), error) {
 	waitCtx, cancel := context.WithTimeout(ctx, poolWait)
 	defer cancel()
 	var conns []*sql.Conn
@@ -212,7 +253,14 @@ func holdTelemetryPool(ctx context.Context) (*sql.Conn, func(), error) {
 		}
 		conns = append(conns, conn)
 	}
-	return conns[0], release, nil
+	if err := db.TelemetryIngestGate.LockContext(waitCtx); err != nil {
+		release()
+		return nil, nil, fmt.Errorf("wait for active appenders: %w", err)
+	}
+	return conns[0], func() {
+		db.TelemetryIngestGate.Unlock()
+		release()
+	}, nil
 }
 
 var poolWait = 30 * time.Second
@@ -223,10 +271,10 @@ func worthReclaiming(dead, stored int64) bool {
 
 // ensureDuckDBSpansIndex also runs at startup, in case the process died between the
 // drop and the rebuild.
-func ensureDuckDBSpansIndex(ctx context.Context) error {
-	if _, err := db.TelemetryDB.ExecContext(ctx, createSpansIndex); err != nil {
+func ensureDuckDBSpansIndex(ctx context.Context, conn duckDBExecer) error {
+	if _, err := conn.ExecContext(ctx, createSpansIndex); err != nil {
 		err = fmt.Errorf("retention: create index on telemetry.%s failed: %w", shared.SpansTable, err)
-		traceway.CaptureExceptionContext(ctx, err)
+		config.LogfContext(ctx, "WARNING %v", err)
 		return err
 	}
 	return nil

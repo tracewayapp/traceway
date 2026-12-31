@@ -20,7 +20,7 @@
     "restart_default_settings_peak_memory_mb": { "measured": 17, "limit": 26 },
     "filled_disk_mb": { "measured": 130, "limit": 195 },
     "retention_peak_memory_mb": { "measured": 67, "limit": 101 },
-    "retained_disk_mb": { "measured": 133, "note": "no limit yet: expired spans do not give their space back" },
-    "retained_disk_percent": { "measured": 113, "note": "no limit yet: expired spans do not give their space back" }
+    "retained_disk_mb": { "measured": 133, "note": "Measured before span compaction. A new limit needs five runs on GitHub runners." },
+    "retained_disk_percent": { "measured": 113, "note": "Measured before span compaction. A new limit needs five runs on GitHub runners." }
   }
 }

@@ -57,9 +57,18 @@ func startSQLiteRetention(ctx context.Context, days int, source string) <-chan s
 		close(done)
 		return done
 	}
-	if db.IsDuckDBTelemetry() && db.TelemetryDB != nil {
-		_ = ensureDuckDBSpansIndex(ctx)
+	needsIndex := db.IsDuckDBTelemetry() && db.TelemetryDB != nil
+	repairIndex := func(ctx context.Context) {
+		if !needsIndex {
+			return
+		}
+		if err := ensureDuckDBSpansIndex(ctx, db.TelemetryDB); err != nil {
+			traceway.CaptureExceptionContext(ctx, err)
+			return
+		}
+		needsIndex = false
 	}
+	repairIndex(ctx)
 	if days == 0 {
 		config.Logf("Telemetry retention disabled (%s=0)", source)
 		// Folding histogram minute rows into hour rows is not retention: without it every read of
@@ -84,6 +93,7 @@ func startSQLiteRetention(ctx context.Context, days int, source string) <-chan s
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					repairIndex(ctx)
 					compact()
 				}
 			}
@@ -140,7 +150,7 @@ func pruneTelemetry(ctx context.Context, days int) {
 			}
 			if tgt.table == shared.SpansTable && db.IsDuckDBTelemetry() {
 				if err := pruneDuckDBSpans(ctx, cutoff); err != nil {
-					traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: delete from telemetry.%s failed: %w", tgt.table, err))
+					traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: prune telemetry.%s: %w", tgt.table, err))
 				}
 				continue
 			}
@@ -162,9 +172,6 @@ func reclaimTelemetryDisk(ctx context.Context) {
 		return
 	}
 	if db.IsDuckDBTelemetry() {
-		if err := moveDuckDBMigrations(ctx); err != nil {
-			traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: %w", err))
-		}
 		if err := checkpointDuckDBFile(ctx, db.TelemetryDB, "CHECKPOINT"); err != nil {
 			traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: telemetry maintenance %q failed: %w", "CHECKPOINT", err))
 		}

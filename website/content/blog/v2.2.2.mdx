@@ -1,0 +1,11 @@
+---
+title: "Backend v2.2.2"
+date: "2026-12-31"
+version: "2.2.2"
+---
+
+- SQLite and DuckDB images: default memory use now follows the container limit, or the host memory if there is no limit. If you copied `DUCKDB_MEMORY_LIMIT=2GB` from our old DuckDB example, remove it to get [automatic sizing](https://docs.tracewayapp.com/server/duckdb#memory-sizing).
+- DuckDB: disk space from expired spans is now given back, so the telemetry file can shrink. Queries and ingest pause while this runs.
+- Alerts: with several backend instances, you no longer get the same alert from each one. Cooldowns for new issues, regressions and AI rules now also survive a restart.
+- Sidebar: when collapsed, a section such as Alerts opens its pages beside the icon. The installed version is shown below your account again.
+- Fix: Firefox and Safari errors from scripts with `@` in the URL, such as scoped npm packages on a CDN, now use the right source map and group with the same error from Chrome. They may appear once more as new issues.
